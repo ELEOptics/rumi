@@ -21,7 +21,7 @@ ruststep coverage of AP242 entities; foxtrot's STEP handling; truck-stepio; OCCT
 pythonocc: STEP import fidelity, ShapeFix healing, BRepMesh parameters (linear/angular
 deflection), exporting tessellation with face ids.
 
-## Optics coupling references
+## Optics coupling references (aurora's side, ADR-0014)
 Which Zernike normalizations `aurora` uses; SigFit conventions (Doyle et al.) for RBM and
 figure fitting; interpolation from FEA nodes to optical grid (RBF vs barycentric).
 

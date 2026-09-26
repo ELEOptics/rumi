@@ -1,6 +1,6 @@
 # ADR-0008: MCP server per discipline on rmcp; CLI mirrors every tool
 
-Status: accepted
+Status: superseded in part by ADR-0014 (the optics and STOP servers live in aurora)
 Date: 2026-09-24
 
 ## Context

@@ -2,10 +2,10 @@
 
 Status: active
 Issue: #1 (label `roadmap`)
-Goal: STOP (structural-thermal-optical performance) analysis of an optomechanical assembly, end to end,
-driven by agents: STEP + optics + materials + loads in, wavefront and pointing changes out, every result
-reproducible. Architecture and data flow: `README.md`.
-ADRs: 0001, 0003–0013 (0002 superseded in part by 0013). 0003–0006 are `proposed` until a walking skeleton gives them a verdict.
+Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
+analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
+out, every result reproducible. aurora builds the optical half on top (ADR-0014). Architecture and data flow: `README.md`.
+ADRs: 0001–0014 (0002 and 0008 superseded in part by 0013 and 0014). 0003–0006 are `proposed` until a walking skeleton gives them a verdict.
 
 A living document: the only agent_docs artifact edited as work lands. The planner scopes the next plan
 from it; the orchestrator ticks the plan's row at plan end.
@@ -14,10 +14,10 @@ from it; the orchestrator ticks the plan's row at plan end.
 horizontal layers; the workflow wants vertical plans with a walking skeleton first. The first `/plan`
 session re-slices them. Proposed starting point: a thin end-to-end skeleton on the subprocess backends
 ADR-0004/0005 already allow (STEP → OCCT tessellate → Gmsh tet → Tet4 steady thermal → linear static →
-RBM fit → `sk-optics-null`), then plans that replace one layer at a time in-house against the skeleton's
+displacements on tagged optical faces; the optical half is aurora's), then plans that replace one layer at a time in-house against the skeleton's
 output. E3 (11 items) and E4 (13 items) each need about two plans once milestones are vertical.
-Facts for that session: aurora already ships NURBS surfaces in `aurora_tools` (no `aurora-nurbs` crate
-exists yet, OQ-1); `ELEOptics/ro-nurbs` (public) wraps openNURBS, a possible oracle for the ON_Brep port
+Facts for that session: aurora's NURBS code (about 4,200 lines in `aurora_tools`, `geometry/nurbs` and
+`geometry/b_spline`; it also uses aurora's `bvh`, `error` and `sample`) moves into `sk-nurbs` (OQ-1); `ELEOptics/ro-nurbs` (public) wraps openNURBS, a possible oracle for the ON_Brep port
 (ADR-0003); aurora is private (OQ-3).
 
 ## Plans
@@ -33,8 +33,8 @@ are the original epic gates. E4 and E5 can run in parallel after E3; E6 after E5
 | E4 Meshing | Backlog table E4 below | Tet mesh of sample assembly: min dihedral >15°, all checkers pass, all optical faces tagged; corpus scoreboard published | later |
 | E5 FEM core and thermal | Backlog table E5 below | Thermal benchmarks and MMS order pass | later |
 | E6 Structural | Backlog table E6 below | Structural benchmarks and MMS order pass; cross-check vs external solver within tolerance | later |
-| E7 STOP coupling and optics | Backlog table E7 below | End-to-end STOP on sample assembly < 5 min; analytic soak test passes | later |
-| E8 MCP servers, CLI, agent guide | Backlog table E8 below | Fresh agent completes a run from the guide; contract tests green | later |
+| E7 Fields for aurora | Backlog table E7 below (the rest moved to aurora, ADR-0014) | Temperature and displacement fields on the sample assembly's tagged optical faces, with frames and provenance, readable by aurora; free thermal expansion matches analytic | later |
+| E8 MCP servers, CLI, agent guide | Backlog table E8 below | Fresh agent completes a thermal-structural run from the guide; contract tests green | later |
 | E9 UI spec | Backlog table E9 below | UI spec approved | later |
 
 ## Shared tables
@@ -44,15 +44,16 @@ Each blocks specific backlog items, not the roadmap.
 
 | ID | Question | Default until answered | Blocks | Discussion |
 |---|---|---|---|---|
-| OQ-1 | `aurora` NURBS scope: curves only or surfaces? rational? derivative order? knot insertion? crate name/path? | Assume curves+surfaces, rational, 2nd derivatives, no knot insertion | E3-01 | If surfaces or second derivatives are missing, E3-01 grows by ~1 session; knot insertion is needed for trim splitting in healing (E3-10) and can be added in `sk-brep` if aurora lacks it. |
-| OQ-2 | `aurora` optical surface types that can be perturbed, and which metrics exist (WFE, Strehl, LOS, fiber coupling) | Assume sphere/conic/asphere/Zernike sag; WFE and spot exist; LOS and fiber coupling do not | E7-01 | Grid sag support determines whether E7-05 can apply residuals directly; if absent, Zernike only in v1 and grid sag via a new aurora surface type PR. |
+| OQ-1 | `aurora` NURBS scope: curves only or surfaces? rational? derivative order? knot insertion? crate name/path? | **Answered 2026-09-26:** aurora's NURBS code moves into stopkit's `sk-nurbs`; aurora re-exports it (ADR-0014). Scope questions remain for E1-05; default: curves+surfaces, rational, 2nd derivatives, no knot insertion | E3-01 | If surfaces or second derivatives are missing, E3-01 grows by ~1 session; knot insertion is needed for trim splitting in healing (E3-10) and can be added in `sk-brep` if aurora lacks it. |
+| OQ-2 | `aurora` optical surface types that can be perturbed, and which metrics exist (WFE, Strehl, LOS, fiber coupling) | **Moved to aurora** (ADR-0014) | E7-01 | Grid sag support determines whether E7-05 can apply residuals directly; if absent, Zernike only in v1 and grid sag via a new aurora surface type PR. |
 | OQ-3 | Is `aurora` public or private? | **Answered 2026-09-26:** private and proprietary, like stopkit (ADR-0013). Optics adapter is a trait; stopkit builds and tests with the `null` backend | E7-01 | Determines whether `sk-optics-aurora` lives in this repo (feature-gated) or in the aurora repo. |
-| OQ-4 | One monorepo or per-family repos? | **Answered 2026-09-26:** one private ELEO repo `ELEOptics/stopkit` for the stopkit crates. Whether it later merges into aurora is OQ-9 | E0-01 | Default monorepo; `aurora-nurbs` as git dep. |
+| OQ-4 | One monorepo or per-family repos? | **Answered 2026-09-26:** one private ELEO repo `ELEOptics/stopkit` for the stopkit crates. Whether it later merges into aurora is OQ-9 | E0-01 | Default monorepo; NURBS lives in `sk-nurbs` (OQ-1). |
 | OQ-5 | Codename | `stopkit`, crate prefix `sk-` | E0-01 | Placeholder `stopkit`, prefix `sk-`. |
 | OQ-6 | Team: human lead + agents only? | Yes. Plan assumes up to 4 parallel worker branches | Sizing of every work item | Plan assumes 1 human + up to 4 agent workers. |
-| OQ-7 | Coupling model | One-way: thermal → structural → optical (standard STOP). Iteration is a later feature | E7-03 | One-way. Two-way iteration (deformation changes thermal paths) is rare in lens assemblies and deferred. |
+| OQ-7 | Coupling model | One-way: thermal → structural → optical (standard STOP); the optical step is aurora's. Iteration is a later feature | E7-03 | One-way. Two-way iteration (deformation changes thermal paths) is rare in lens assemblies and deferred. |
 | OQ-8 | Sample assembly | 3-element refractive lens, aluminum barrel, two spacers, one retaining ring. Human builds in Onshape, exports STEP to `fixtures/step/` | E1-07 | Built by human in Onshape; AP242 STEP with named faces if possible (face names become tags). |
-| OQ-9 | Where the aurora boundary sits: stopkit and aurora as separate repos with aurora depending on stopkit (NURBS moved from `aurora_tools` into `sk-nurbs`, B-rep and STEP shared, the aurora optics backend living in aurora), or stopkit folded into the aurora repo | Separate repos; aurora → stopkit only, never the reverse | E3-01, E7-02 | Monorepo: atomic cross-cutting changes. Separate: fast gate, small agent context, clean-room scope. The coupling is narrow (NURBS types, the `OpticalSystem` trait, optional STEP import in aurora), and most rows (E1–E6) never touch aurora. Merging later (git subtree) is cheap; splitting later is not. Revisit if paired stopkit+aurora PRs become routine. |
+| OQ-9 | Where the aurora boundary sits: stopkit and aurora as separate repos with aurora depending on stopkit (NURBS moved from `aurora_tools` into `sk-nurbs`, B-rep and STEP shared, the aurora optics backend living in aurora), or stopkit folded into the aurora repo | **Answered 2026-09-26:** separate repos; aurora → stopkit only (ADR-0014). STOP analyses live in aurora | E3-01 | Monorepo: atomic cross-cutting changes. Separate: fast gate, small agent context, clean-room scope. The coupling is narrow (NURBS types, the `OpticalSystem` trait, optional STEP import in aurora), and most rows (E1–E6) never touch aurora. Merging later (git subtree) is cheap; splitting later is not. Revisit if paired stopkit+aurora PRs become routine. |
+| OQ-10 | Materials: stopkit needs thermo-mechanical properties (E, ν, ρ, α, k, cp) for metals and glasses; aurora has a glass database with optical properties (n, dn/dT) | stopkit's `sk-materials` holds thermo-mechanical properties, aurora keeps optical ones, keyed by the same material name | E2-03 | One name key keeps a glass consistent across both. Decide before E2-03 |
 
 ### Backlog
 Work-item candidates per row. Ids are stable: ADRs, specs and knowledge docs cite them. The planner turns
@@ -81,7 +82,7 @@ Adjust estimates as we learn.
 | E1-02 | License audit: verify every row of `agent_docs/knowledge/06-licenses.md` against upstream; record dates and URLs | | E0 | 0.5 |
 | E1-03 | Evaluate `ruststep`: parse the fixtures and 50 ABC models; failure taxonomy; decide use vs fork | [ADR] | E0-05 | 1 |
 | E1-04 | Evaluate `faer` sparse direct (LU/Cholesky) and CG+preconditioner on 100k-DOF synthetic systems; timings | | E0 | 1 |
-| E1-05 | Survey `aurora-nurbs` API against OQ-1; write extraction spec: what moves, what stays, versioning | [SPEC] [HUMAN] | OQ-1 | 1 |
+| E1-05 | Survey aurora's NURBS code (`aurora_tools::geometry::{nurbs,b_spline}`) against OQ-1; write the move spec: what moves into `sk-nurbs`, what stays (its `bvh`, `sample` coupling), how aurora re-exports | [SPEC] [HUMAN] | OQ-1 | 1 |
 | E1-06 | ON_Brep port spec: entity set (Vertex, Edge, Trim, Loop, Face, Surface, Curve2d/3d), tolerance fields, orientation rules, what is out of scope (booleans, fillets) | [SPEC] | E0 | 2 |
 | E1-07 | Sample assembly: human builds in Onshape, exports STEP (AP242) + parts; agent writes `fixtures/README.md` with face-tag expectations | [HUMAN] | OQ-8 | 0.5 |
 | E1-08 | Corpus: ABC subset selection script (200 models, size-bounded, licence-checked), checksums, download in `corpus.yml` | | E0-05 | 1 |
@@ -93,7 +94,7 @@ Adjust estimates as we learn.
 |---|---|---|---|---|
 | E2-01 | `sk-core`: units (Length, Temperature, Force, Angle, Stress), `Frame`, `Transform`, ids, error enum with `NotImplemented` | [SPEC] | E0 | 1 |
 | E2-02 | `sk-core::tolerance`: `DistTol`, `AngTol`, `ParamTol` newtypes; single registry module; doc comment per constant with unit and justification | [ADR] | E2-01 | 0.5 |
-| E2-03 | `sk-materials`: schema (E, ν, ρ, α, k, cp, dn/dT, validity range, citation); seed set; TOML loader; lookup by name+temperature | | E2-01 | 1 |
+| E2-03 | `sk-materials`: schema (E, ν, ρ, α, k, cp, validity range, citation; dn/dT is aurora's, OQ-10); seed set; TOML loader; lookup by name+temperature | | E2-01 | 1 |
 | E2-04 | `sk-jobs`: run dir layout, manifest schema (`schemars`), content-hash cache, provenance DAG, `submit/status/result/cancel` | [SPEC] | E2-01 | 2 |
 | E2-05 | `sk-validate` skeleton: `Validate` trait, report type, debug-build auto-run hook | | E2-01 | 0.5 |
 | E2-06 | `sk-predicates`: wrap or port; interval filter + exact fallback; property tests vs arbitrary-precision (`rug`) | [ORACLE] | E1-09 | 1.5 |
@@ -102,7 +103,7 @@ Adjust estimates as we learn.
 
 | Id | Title | Tags | Deps | Est |
 |---|---|---|---|---|
-| E3-01 | Extract `aurora-nurbs` per E1-05 spec; publish as git dependency; reference evaluator in `rug` for tests | [HUMAN] | E1-05 | 2 |
+| E3-01 | Move NURBS into `sk-nurbs` per the E1-05 spec; reference evaluator in `rug` for tests. aurora's side (re-export, switch the call sites) is an aurora plan | [HUMAN] | E1-05 | 2 |
 | E3-02 | `sk-brep` topology: port ON_Brep entities per E1-06; arena storage; Euler-Poincaré check in `sk-validate` | [SPEC] | E1-06, E2 | 3 |
 | E3-03 | `sk-brep` trims and pcurves: 2D curves in surface parameter space, loop orientation, trim ↔ edge sense; checker: loops close, senses opposite on shared edges | [SPEC] | E3-02 | 2 |
 | E3-04 | `sk-brep` tolerance model: per-entity tolerances (Jackson 1995); ADR on global vs local | [ADR] | E3-02 | 1 |
@@ -154,28 +155,28 @@ Adjust estimates as we learn.
 | E6-05 | Structural verification suite: patch tests, cantilever, free plate ΔT, constrained bar ΔT; MMS | | E6-02 | 1.5 |
 | E6-06 | Cross-check vs open-source solver chosen in E1-01, run as subprocess on the same mesh; stored references | [ORACLE] | E6-05 | 1.5 |
 
-#### E7 — STOP coupling and optics (G7: end-to-end run on sample assembly; thin-lens soak matches analytic thermal defocus)
+#### E7 — Fields for aurora (was: STOP coupling and optics; most items moved to aurora, ADR-0014)
 
 | Id | Title | Tags | Deps | Est |
 |---|---|---|---|---|
-| E7-01 | `sk-optics-api`: trait `OpticalSystem` (list surfaces, apply RBM, apply sag perturbation as Zernike or grid, set index delta, evaluate metrics); `sk-optics-null` backend | [SPEC] [HUMAN] | OQ-2, OQ-3 | 1.5 |
-| E7-02 | `sk-optics-aurora` backend (private or feature-gated); API additions proposed as PRs to `aurora` | [HUMAN] | E7-01, E3-01 | 2 |
-| E7-03 | `sk-stop` surface extraction: displacement field on tagged optical faces; interpolation from nodes to a uniform aperture grid | | E6-04, E4-09 | 1.5 |
-| E7-04 | `sk-stop` RBM fit: 6-DOF least squares per surface; residual; conditioning report | [SPEC] | E7-03 | 1 |
-| E7-05 | `sk-stop` figure fit: Zernike (Noll/Fringe selectable, normalized on aperture), grid sag; fit quality; flag poor fits | [SPEC] | E7-04 | 1.5 |
-| E7-06 | `sk-stop` thermo-optic: bulk dn/dT per element from thermal field (volume-weighted); v1.1 per-element ray path | | E5-04, E2-03 | 1 |
-| E7-07 | `sk-stop` pipeline: full run orchestration through `sk-jobs`; compare-runs; sensitivity table (per-surface contribution to WFE) | | E7-05, E7-06 | 2 |
-| E7-08 | STOP verification: RBM and Zernike recovery to 1e-9; thin-lens soak focal shift vs analytic; gravity in 3 orientations sanity | | E7-07 | 1 |
+| E7-01 | **Moved to aurora** (ADR-0014). Was: `sk-optics-api`: trait `OpticalSystem` (list surfaces, apply RBM, apply sag perturbation as Zernike or grid, set index delta, evaluate metrics); `sk-optics-null` backend | [SPEC] [HUMAN] | OQ-2, OQ-3 | 1.5 |
+| E7-02 | **Moved to aurora** (ADR-0014). Was: `sk-optics-aurora` backend (private or feature-gated); API additions proposed as PRs to `aurora` | [HUMAN] | E7-01, E3-01 | 2 |
+| E7-03 | Field export: temperature and displacement fields on tagged faces and elements, with frames, units and provenance, in a form aurora reads (interpolation to an aperture grid is aurora's) | | E6-04, E4-09 | 1.5 |
+| E7-04 | **Moved to aurora** (ADR-0014). Was: `sk-stop` RBM fit: 6-DOF least squares per surface; residual; conditioning report | [SPEC] | E7-03 | 1 |
+| E7-05 | **Moved to aurora** (ADR-0014). Was: `sk-stop` figure fit: Zernike (Noll/Fringe selectable, normalized on aperture), grid sag; fit quality; flag poor fits | [SPEC] | E7-04 | 1.5 |
+| E7-06 | **Moved to aurora** (ADR-0014). Was: `sk-stop` thermo-optic: bulk dn/dT per element from thermal field (volume-weighted); v1.1 per-element ray path | | E5-04, E2-03 | 1 |
+| E7-07 | **Moved to aurora** (ADR-0014). Was: `sk-stop` pipeline: full run orchestration through `sk-jobs`; compare-runs; sensitivity table (per-surface contribution to WFE) | | E7-05, E7-06 | 2 |
+| E7-08 | **Moved to aurora** (ADR-0014). Was: STOP verification: RBM and Zernike recovery to 1e-9; thin-lens soak focal shift vs analytic; gravity in 3 orientations sanity | | E7-07 | 1 |
 
-#### E8 — MCP servers, CLI, agent guide (G8: a fresh agent completes a STOP run from `docs/agent-guide.md` alone)
+#### E8 — MCP servers, CLI, agent guide (G8: a fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone)
 
 | Id | Title | Tags | Deps | Est |
 |---|---|---|---|---|
 | E8-01 | MCP scaffolding on `rmcp`: shared tool-registration macro, schema generation, job-backed long calls | [SPEC] | E2-04 | 1.5 |
 | E8-02 | `sk-mcp-geom`, `sk-mcp-mesh`: import, tag, mesh, inspect | | E8-01, E4 | 1 |
 | E8-03 | `sk-mcp-thermal`, `sk-mcp-structural` | | E8-01, E5, E6 | 1 |
-| E8-04 | `sk-mcp-optics`, `sk-mcp-stop`: run_full, run_thermal, run_structural, map_to_optics, evaluate, compare_runs, provenance | | E8-01, E7 | 1.5 |
-| E8-05 | `sk-cli` mirroring every tool; scripted end-to-end session in CI | | E8-04 | 1 |
+| E8-04 | **Moved to aurora** (ADR-0014). Was: `sk-mcp-optics`, `sk-mcp-stop`: run_full, run_thermal, run_structural, map_to_optics, evaluate, compare_runs, provenance | | E8-01, E7 | 1.5 |
+| E8-05 | `sk-cli` mirroring every tool; scripted end-to-end session in CI | | E8-03 | 1 |
 | E8-06 | `docs/agent-guide.md`: sequencing, failure modes, what to check after each step; contract tests | | E8-05 | 1 |
 
 #### E9 — UI spec (G9)
@@ -191,7 +192,7 @@ Adjust estimates as we learn.
 | `ruststep` too incomplete | E1-03 taxonomy shows >20% entity gaps on AP242 | Fork and extend; ADR |
 | Surface mesher watertightness across faces | E4-05 oracle diffs on shared edges | Snap to shared edge samples first; edge-first meshing |
 | Sliver long tail | E4-11 scoreboard plateaus below 90% | Add exudation + local remesh; do not lower thresholds |
-| `aurora` API gaps | E7-02 needs >3 new entry points | Batch as one PR; feature-gate |
+| stopkit API churn breaks aurora | aurora follow-ups pile up after stopkit changes | Public API is core (CLAUDE.md); additive changes; merge the repos if paired PRs become routine (OQ-9) |
 | Agent test gaming | CI `#[ignore]` diff or tolerance diff fires | Reject PR; add to `agent_docs/knowledge/05-ai-failure-modes.md` |
 | GPL contamination | `cargo-deny` or container scan finds GPL source | Purge, document, rewrite from paper |
 
@@ -202,3 +203,6 @@ directory, §2–3 moved to `README.md`, §4 replaced by `agent_docs/agents/work
 Status column.
 2026-09-26: ADR-0013 (ELEO-owned, private, proprietary) supersedes ADR-0002's license clauses. OQ-3 and OQ-4
 answered; OQ-9 (aurora boundary) added. The solver-sourcing ADR is no longer pre-numbered 0013.
+2026-09-26: ADR-0014: aurora depends on stopkit and owns everything optical. E7 becomes "Fields for aurora";
+E7-01/02/04–08 and E8-04 move to aurora (kept here, marked, so their ids stay citable). OQ-1, OQ-2, OQ-9
+answered; OQ-10 (materials split) added.

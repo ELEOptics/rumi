@@ -24,6 +24,6 @@ Last verified: 2026-09-24
 
 ## Scope of `sk-brep` v1
 In: vertices, edges, trims, loops, faces, shells, solids; 2D/3D curves; surfaces via
-`aurora-nurbs` plus analytic (plane, cylinder, cone, sphere, torus); local tolerances;
+`sk-nurbs` (moved from aurora, ADR-0014) plus analytic (plane, cylinder, cone, sphere, torus); local tolerances;
 queries (bbox, closest point, normal, mass properties); minimal healing (sew, trim gaps).
 Out: booleans, fillets, offsets, surface-surface intersection.

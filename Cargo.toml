@@ -25,4 +25,3 @@ proptest = "1"
 rug = "1"
 rmcp = "*"          # official Rust MCP SDK; pin at E8-01
 ruststep = "*"      # pin at E1-03
-# aurora-nurbs = { git = "<AURORA_REPO>", package = "aurora-nurbs" }  # set at E3-01

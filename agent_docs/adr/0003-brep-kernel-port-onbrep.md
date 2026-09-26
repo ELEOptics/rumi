@@ -1,4 +1,4 @@
-# ADR-0003: B-rep kernel: port the ON_Brep data model; NURBS evaluation from aurora
+# ADR-0003: B-rep kernel: port the ON_Brep data model; NURBS in sk-nurbs
 
 Status: proposed
 Date: 2026-09-24
@@ -12,8 +12,8 @@ openNURBS (MIT) has the most battle-tested permissive B-rep data model (ON_Brep:
 loops, faces, 2D pcurves, per-entity tolerances). `aurora` already has NURBS evaluation.
 
 ## Decision
-Port the ON_Brep entity model and its invariants to `sk-brep`. Take NURBS evaluation from `aurora`
-(extracted as `aurora-nurbs`, roadmap item E3-01) and depend on it. Use `truck` and `foxtrot` as reading
+Port the ON_Brep entity model and its invariants to `sk-brep`. NURBS evaluation moves from aurora's
+`aurora_tools` into stopkit's `sk-nurbs` (roadmap item E3-01; aurora re-exports it, ADR-0014). Use `truck` and `foxtrot` as reading
 references. Scope excludes booleans, fillets, offsets.
 
 ## Alternatives

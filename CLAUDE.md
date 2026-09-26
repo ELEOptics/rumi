@@ -1,6 +1,7 @@
 # stopkit (agent entry)
 
-Rust workspace for STOP (structural-thermal-optical performance) analysis of optomechanical assemblies.
+Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
+performance) analysis. aurora builds the optical side on top of it.
 Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/stopkit.md`.
 Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and humans: `README.md`.
 Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
@@ -52,6 +53,8 @@ On top of `agent_docs/agents/workflow.md`:
 - **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a solver to return
   plausible output. Never report a benchmark you did not run.
 - **Provenance.** Every tool that produces a result writes it through `sk-jobs` (ADR-0010).
+- **stopkit knows no optics and depends on no ELEO crate.** aurora depends on stopkit, never the reverse.
+  Output ends at fields (temperature, displacement) on tagged faces and elements (ADR-0014).
 - **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `sk-validate`
   except in `dev-dependencies`. Debug builds run the `sk-validate` checkers after every mutating operation.
 - **Conventions** (full text `CONVENTIONS.md`): right-handed frames, outward face normals; mm, K, rad, Pa
@@ -62,7 +65,7 @@ On top of `agent_docs/agents/workflow.md`:
 `agent_docs/adr/`, this file, `CONVENTIONS.md`, `Cargo.toml` (`[workspace.dependencies]`), approved specs
 in `agent_docs/specs/`, `sk-core` units, tolerance and error types, `sk-predicates`' public API, the
 oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/`, `scripts/`,
-`.githooks/`.
+`.githooks/`, and every public API aurora consumes (a breaking change needs an aurora follow-up).
 
 ## Gotchas
 - Cargo errors on a workspace with no members, and on a `crates/*` glob that matches nothing:
