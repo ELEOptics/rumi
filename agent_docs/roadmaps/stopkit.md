@@ -53,7 +53,7 @@ Each blocks specific backlog items, not the roadmap.
 | OQ-7 | Coupling model | One-way: thermal → structural → optical (standard STOP); the optical step is aurora's. Iteration is a later feature | E7-03 | One-way. Two-way iteration (deformation changes thermal paths) is rare in lens assemblies and deferred. |
 | OQ-8 | Sample assembly | 3-element refractive lens, aluminum barrel, two spacers, one retaining ring. Human builds in Onshape, exports STEP to `fixtures/step/` | E1-07 | Built by human in Onshape; AP242 STEP with named faces if possible (face names become tags). |
 | OQ-9 | Where the aurora boundary sits: stopkit and aurora as separate repos with aurora depending on stopkit (NURBS moved from `aurora_tools` into `sk-nurbs`, B-rep and STEP shared, the aurora optics backend living in aurora), or stopkit folded into the aurora repo | **Answered 2026-09-26:** separate repos; aurora → stopkit only (ADR-0014). STOP analyses live in aurora | E3-01 | Monorepo: atomic cross-cutting changes. Separate: fast gate, small agent context, clean-room scope. The coupling is narrow (NURBS types, the `OpticalSystem` trait, optional STEP import in aurora), and most rows (E1–E6) never touch aurora. Merging later (git subtree) is cheap; splitting later is not. Revisit if paired stopkit+aurora PRs become routine. |
-| OQ-10 | Materials: stopkit needs thermo-mechanical properties (E, ν, ρ, α, k, cp) for metals and glasses; aurora has a glass database with optical properties (n, dn/dT) | stopkit's `sk-materials` holds thermo-mechanical properties, aurora keeps optical ones, keyed by the same material name | E2-03 | One name key keeps a glass consistent across both. Decide before E2-03 |
+| OQ-10 | Materials: stopkit needs thermo-mechanical properties (E, ν, ρ, α, k, cp) for metals and glasses; aurora has a glass database with optical properties (n, dn/dT) | **Adopted 2026-09-26, flagged for careful review before E2-03 commits to it:** `sk-materials` holds thermo-mechanical properties, aurora keeps optical ones, keyed by the same material name | E2-03 | The name key is a brittle cross-repo interface: catalog spellings differ (N-BK7 / NBK7), vendor equivalents (Schott vs Ohara), renames and catalog versions, and temperature-range mismatches, all failing silently. Alternatives to weigh at the review: solver APIs take material properties by value so the name is only a convenience lookup; a stable material id (catalog + name + catalog version) with an explicit mapping table; aurora supplying the full record. The E2-03 planner raises this with the human before scoping |
 
 ### Backlog
 Work-item candidates per row. Ids are stable: ADRs, specs and knowledge docs cite them. The planner turns
@@ -192,6 +192,7 @@ Adjust estimates as we learn.
 | `ruststep` too incomplete | E1-03 taxonomy shows >20% entity gaps on AP242 | Fork and extend; ADR |
 | Surface mesher watertightness across faces | E4-05 oracle diffs on shared edges | Snap to shared edge samples first; edge-first meshing |
 | Sliver long tail | E4-11 scoreboard plateaus below 90% | Add exudation + local remesh; do not lower thresholds |
+| Material name key drifts between stopkit and aurora (OQ-10) | The same glass resolves to different records, or to none, in the two repos | Review OQ-10 before E2-03; prefer properties passed by value at solver boundaries; test that every aurora catalog glass resolves in `sk-materials` |
 | stopkit API churn breaks aurora | aurora follow-ups pile up after stopkit changes | Public API is core (CLAUDE.md); additive changes; merge the repos if paired PRs become routine (OQ-9) |
 | Agent test gaming | CI `#[ignore]` diff or tolerance diff fires | Reject PR; add to `agent_docs/knowledge/05-ai-failure-modes.md` |
 | GPL contamination | `cargo-deny` or container scan finds GPL source | Purge, document, rewrite from paper |
@@ -206,3 +207,4 @@ answered; OQ-9 (aurora boundary) added. The solver-sourcing ADR is no longer pre
 2026-09-26: ADR-0014: aurora depends on stopkit and owns everything optical. E7 becomes "Fields for aurora";
 E7-01/02/04–08 and E8-04 move to aurora (kept here, marked, so their ids stay citable). OQ-1, OQ-2, OQ-9
 answered; OQ-10 (materials split) added.
+2026-09-26: OQ-10 default adopted, flagged for review before E2-03 (material name key is brittle); risk added.
