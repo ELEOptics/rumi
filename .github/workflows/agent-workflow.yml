@@ -1,0 +1,18 @@
+# Installed by agents/workflow/adopt.sh. Per commit: a test touched with source.
+name: agent-workflow
+on: pull_request
+# A newer push to the same PR cancels the older run; pushes to main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }  # the checks diff against the PR base; shallow clones have no base
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do sh scripts/check-tests-touched.sh "$c^..$c"; done
