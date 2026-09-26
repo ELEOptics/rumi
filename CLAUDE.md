@@ -1,85 +1,75 @@
-# CLAUDE.md — stopkit
+# stopkit (agent entry)
 
-You are working in an agent-driven Rust workspace for STOP (Structural-Thermal-Optical
-Performance) analysis. Read in this order before any task:
-1. This file.
-2. `PLAN.md` §0 (open questions), §1 (decisions), §4 (workflow), and the work item you were given.
-3. `CONVENTIONS.md`.
-4. `docs/knowledge/README.md` and every knowledge doc linked from your work item.
-5. The crate README for each crate you will touch.
+Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
+performance) analysis. aurora builds the optical side on top of it.
+Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/stopkit.md`.
+Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and humans: `README.md`.
+Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
+`agent_docs/knowledge/` (index in its README) and read the docs your work item links.
 
-## Hard rules (violations fail review)
+## Commands (verified 2026-09-26, macOS, rustc 1.94.1 stable)
+- Setup: stable Rust, edition 2024. No crates exist yet: each plan adds the crates it creates to
+  `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
+- Tests: `cargo test --workspace`
+- Everything CI runs: `scripts/check.sh` (fmt, clippy `-D warnings`, test, rustdoc `-D warnings`). Prints
+  "no crates yet" and passes until the first crate exists.
+- Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
+  gate when `Cargo.toml` or `Cargo.lock` changed)
+- Hooks: `git config core.hooksPath .githooks` once per clone.
 
-- **Clean room.** Never read, fetch, vendor, or paraphrase GPL, AGPL, or LGPL source
-  (Gmsh, TetGen, CalculiX, Code_Aster, OpenCASCADE source, Netgen, deal.II, FEniCS).
-  Permissive sources are allowed and encouraged: openNURBS (MIT), truck (Apache-2.0),
-  foxtrot (Apache-2.0), ruststep (MIT/Apache), MFEM (BSD-3), published papers, textbooks.
-  If you are stuck and want to "see how X does it", stop and ask the human.
+Keep this section to commands. No counts or dated measurements: they rot.
+
+## Workflow
+Parallel waves: off
+
+On top of `agent_docs/agents/workflow.md`:
+- Roadmap backlog ids (`E4-06`) are stable names; cite them in issues, specs and ADRs.
+- `[SPEC]` backlog item: a spec work item writes `agent_docs/specs/<id>-<slug>.md` from its template
+  first; the human approves it on the issue; the implementing items run `After` it (ADR-0012).
+- `[ADR]` backlog item: the ADR is drafted `proposed` and decided before the code that rests on it.
+- `[HUMAN]` backlog item: needs the human (Onshape exports, decisions); the planner says what and when.
+- Capture learning in the same work item: anything a future agent would otherwise rediscover (a crate
+  quirk, a degenerate case, a paper's unstated assumption) goes in `agent_docs/knowledge/`
+  (quirks: `11-quirks.md`, append-only). Each crate has a `README.md` (purpose, key types, how to test);
+  update it in the item that changes them.
+
+## Invariants
+- **Clean room.** Never read, fetch, vendor or paraphrase GPL, AGPL or LGPL source (Gmsh, TetGen,
+  CalculiX, Code_Aster, OpenCASCADE source, Netgen, deal.II, FEniCS). Permissive sources are allowed:
+  openNURBS (MIT), truck (Apache-2.0), foxtrot (Apache-2.0), ruststep (MIT/Apache), MFEM (BSD-3), papers,
+  textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002). A file ported from
+  permissive code keeps the original copyright and license notice in its header (ADR-0013).
 - **Subprocess boundary.** OCCT and Gmsh run only as separate processes exchanging files
-  (`tools/oracle-occt`, `tools/oracle-gmsh`). Never add them as link dependencies.
-- **Tests are immutable.** You may add tests. You may not edit an existing assertion,
-  tolerance, expected value, or add `#[ignore]` without an ADR and explicit human approval
-  in the PR. CI checks this.
-- **Exact predicates.** Any topological decision (orientation, in-sphere, in-circle,
-  intersection side) goes through `sk-predicates`. No raw `f64` comparisons for these.
-  CI greps for it.
-- **Tolerances live in one place.** `sk-core::tolerance`. Every constant has a unit, a
-  type (distance / angle / parametric), and a justification comment. No inline epsilons.
-- **Spec before code** for any work item tagged `[SPEC]`. Write `docs/specs/<wi>.md` from
-  the template, stop, and wait for approval. Then implement on a new branch.
-- **ADR before cross-crate change** or for any `[ADR]` work item. Use `docs/adr/0000-template.md`.
-- **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a
-  solver to return plausible output. Never report a benchmark you did not run.
-- **Units and types at boundaries.** No bare `f64` in a public function signature. Use the
-  `sk-core` newtypes.
-- **Provenance.** Any tool that produces a result writes it through `sk-jobs`.
-- **Capture learning.** If you discovered something a future agent would otherwise
-  rediscover (a crate quirk, a degenerate case, a paper's unstated assumption), add it to
-  the right file in `docs/knowledge/` in the same PR.
+  (`tools/oracle-occt`, `tools/oracle-gmsh`). Never a link dependency.
+- **Tests are immutable.** Add tests freely. Changing an existing assertion, tolerance or expected value
+  needs an ADR and the human's `tests-changed-approved` label on the PR. Every `#[ignore]` states why and
+  names the issue that removes it: `#[ignore = "#<issue>: why"]`. A bare `#[ignore]` fails (ADR-0011).
+- **Exact predicates.** Every topological decision (orientation, in-sphere, in-circle, intersection side)
+  goes through `sk-predicates`. No raw `f64` comparisons for these (ADR-0007).
+- **Tolerances live in one place:** `sk-core::tolerance`. Each constant has a unit, a kind (distance /
+  angle / parametric) and a justification comment. No inline epsilons, in code or tests.
+- **Units and types at boundaries.** No bare `f64` in a public signature; use the `sk-core` newtypes
+  (ADR-0009).
+- **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a solver to return
+  plausible output. Never report a benchmark you did not run.
+- **Provenance.** Every tool that produces a result writes it through `sk-jobs` (ADR-0010).
+- **stopkit knows no optics and depends on no ELEO crate.** aurora depends on stopkit, never the reverse.
+  Output ends at fields (temperature, displacement) on tagged faces and elements (ADR-0014).
+- **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `sk-validate`
+  except in `dev-dependencies`. Debug builds run the `sk-validate` checkers after every mutating operation.
+- **Conventions** (full text `CONVENTIONS.md`): right-handed frames, outward face normals; mm, K, rad, Pa
+  internally; surface parameter domain is the knot range, not [0,1]; optical axis +Z; VTK node ordering;
+  mesh face tags are `sk-brep` face tags, never renumbered.
 
-## Build and test
+## Core (change request required, see agent_docs/agents/workflow.md)
+`agent_docs/adr/`, this file, `CONVENTIONS.md`, `Cargo.toml` (`[workspace.dependencies]`), approved specs
+in `agent_docs/specs/`, `sk-core` units, tolerance and error types, `sk-predicates`' public API, the
+oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/`, `scripts/`,
+`.githooks/`, and every public API aurora consumes (a breaking change needs an aurora follow-up).
 
-```
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo doc --workspace --no-deps
-just gate            # runs all of the above + predicate lint + license scan + ignore-diff
-just oracle          # runs OCCT oracle comparisons (needs tools/oracle-occt env)
-just corpus          # runs corpus scoreboard on the fetched ABC subset
-```
-
-Debug builds auto-run `sk-validate` checkers after every mutating operation. Keep it that way.
-
-## How to work a work item
-
-1. Confirm deps in `PLAN.md` are merged. If not, code against the approved spec and say so in the PR.
-2. Branch: `wi/<id>-<slug>`.
-3. Write or update the spec if tagged. Wait for approval.
-4. Implement smallest vertical slice. Add: unit tests, property tests with the adversarial
-   generators in `sk-validate::gen`, oracle test if tagged, checker calls.
-5. Run `just gate`. Fix everything. Do not weaken anything.
-6. Update crate README and knowledge base. Open PR in the stack. Post the gate summary
-   (done / verified / open questions).
-
-## Conventions summary (full text in CONVENTIONS.md)
-
-Right-handed frames. Outward face normals. Lengths in millimetres, temperatures in kelvin,
-angles in radians, stress in pascals internally. Surface parameter domain is the knot
-range, not [0,1]. Optical axis is +Z in the optical frame. Element node ordering follows
-VTK. Mesh face tags are strings from `sk-brep` face tags; never renumber them.
-
-## Phase status
-
-| Epic | Gate | Status |
-|---|---|---|
-| E0 Foundation | G0 | not started |
-| E1 Research | G1 | not started |
-| E2 Core | G2 | not started |
-| E3 Kernel | G3 | not started |
-| E4 Meshing | G4 | not started |
-| E5 FEM+Thermal | G5 | not started |
-| E6 Structural | G6 | not started |
-| E7 STOP | G7 | not started |
-| E8 MCP+CLI | G8 | not started |
-| E9 UI spec | G9 | not started |
+## Gotchas
+- Cargo errors on a workspace with no members, and on a `crates/*` glob that matches nothing:
+  `scripts/check.sh` skips cargo until the first crate; delete its guard in that work item.
+- `rmcp` and `ruststep` are `"*"` in `Cargo.toml`: pin them in the first item that uses them. Verify every
+  crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
+- Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · stopkit).
