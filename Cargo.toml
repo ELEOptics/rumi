@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/sk-core",
+  "crates/sk-predicates",
+  "crates/sk-validate",
+  "crates/sk-materials",
+  "crates/sk-jobs",
+  "crates/sk-brep",
+  "crates/sk-step",
+  "crates/sk-geom-occt",
+  "crates/sk-mesh",
+  "crates/sk-mesh-surf",
+  "crates/sk-mesh-tet",
+  "crates/sk-mesh-axi",
+  "crates/sk-mesh-gmsh",
+  "crates/sk-fem",
+  "crates/sk-thermal",
+  "crates/sk-structural",
+  "crates/sk-optics-api",
+  "crates/sk-optics-null",
+  "crates/sk-optics-aurora",
+  "crates/sk-stop",
+  "crates/sk-mcp-common",
+  "crates/sk-mcp-geom",
+  "crates/sk-mcp-mesh",
+  "crates/sk-mcp-thermal",
+  "crates/sk-mcp-structural",
+  "crates/sk-mcp-optics",
+  "crates/sk-mcp-stop",
+  "crates/sk-cli",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/<ORG>/stopkit"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# Verify every version at E0-01. Do not guess.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "0.8"
+thiserror = "2"
+nalgebra = "0.33"
+faer = "0.20"
+robust = "1"
+spade = "2"
+proptest = "1"
+rug = "1"
+rmcp = "*"          # official Rust MCP SDK; pin at E8-01
+ruststep = "*"      # pin at E1-03
+# aurora-nurbs = { git = "<AURORA_REPO>", package = "aurora-nurbs" }  # set at E3-01

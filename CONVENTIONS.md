@@ -1,0 +1,63 @@
+# CONVENTIONS.md
+
+Changing anything here needs an ADR. Agents: read fully before touching geometry, mesh,
+or solver code. Convention drift across sessions is a known failure mode.
+
+## Frames and orientation
+- All frames right-handed. `Frame { origin, x, y, z }` with orthonormal axes stored explicitly.
+- Global frame: `G`. Optical frame: `O`, optical axis is **+Z**, light travels +Z unless
+  the `OpticalSystem` says otherwise. Mechanical parts are placed in `G`; the optics
+  model carries the `G→O` transform.
+- Face normals point **outward** from the solid. A face with `Reversed` sense flips the
+  surface normal; the stored surface normal is never mutated.
+- Loop orientation: outer loop counter-clockwise in (u,v) when viewed with the outward
+  normal toward the viewer; inner loops clockwise.
+- Edge sense: each edge has exactly two coedges (trims) in a closed shell, with opposite
+  sense. `sk-validate` checks this.
+
+## Units (internal storage; conversions only at I/O)
+| Quantity | Unit | Type |
+|---|---|---|
+| Length | mm | `Length` |
+| Angle | rad | `Angle` |
+| Temperature | K | `Temperature` |
+| Force | N | `Force` |
+| Stress, modulus, pressure | Pa | `Stress` |
+| Density | kg/m³ | `Density` |
+| Conductivity | W/(m·K) | `Conductivity` |
+| Specific heat | J/(kg·K) | `SpecificHeat` |
+| CTE | 1/K | `Cte` |
+| dn/dT | 1/K | `DnDt` |
+| Wavelength | µm | `Wavelength` |
+Mixed mm/m is deliberate (optics and CAD in mm; materials in SI). Conversions are inside
+`sk-core::units`; never hand-convert in solver code.
+
+## Tolerances
+Three kinds, three types: `DistTol` (mm), `AngTol` (rad), `ParamTol` (dimensionless, in
+the parameter space of a specific curve or surface). Never compare a `ParamTol` to a
+distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live in
+`sk-core::tolerance` with a justification per constant.
+
+## NURBS and surfaces
+- Parameter domain is the knot range `[u_min, u_max]`. Do not normalize to [0,1].
+- Degree, not order, in all APIs.
+- Weights positive. Rational flag explicit.
+- Derivative order requested explicitly; functions return `[S, S_u, S_v, S_uu, S_uv, S_vv]` in that order.
+
+## Meshes
+- Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22.
+- Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
+- Face tags are strings inherited from `sk-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the `OpticalSystem` surface id.
+- Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
+
+## Zernike
+- Noll indexing by default; Fringe selectable. Normalized on the surface's clear aperture
+  (from the optics model), not on the mesh extent. Report RMS in waves at the evaluation
+  wavelength and in nm.
+
+## Errors
+- One `Error` enum per crate, all convertible into `sk_core::Error`. Every variant carries
+  enough to act on: entity id, tolerance involved, suggested fix.
+
+## Naming
+- Crates: `sk-<name>`. Modules: snake_case. Types: CamelCase. No abbreviations in public API except `bbox`, `rbm`, `wfe`.

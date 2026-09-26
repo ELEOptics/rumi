@@ -1,0 +1,8 @@
+# Quirks and gotchas (append-only; date + work item + one paragraph)
+
+- 2026-09-24 (plan) — Rhino's public openNURBS lacks meshing/intersection; those functions
+  exist only in Rhino's private build; do not expect `ON_Brep::CreateMesh` in the public source.
+- 2026-09-24 (plan) — Gmsh has a stable C API (`gmshc.h`); FFI would be easy, but GPL makes
+  linking impossible for us. Subprocess only.
+- 2026-09-24 (plan) — truck-meshalgo already uses `spade` for parametric-space CDT; useful
+  reading for E4-05.

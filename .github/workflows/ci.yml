@@ -1,0 +1,5 @@
+# Fill in at E0-02. Jobs: fmt, clippy, test, doc, deny (licenses), predicate-lint,
+# test-immutability, corpus-smoke (20 models). Nightly corpus.yml runs the full subset.
+name: ci
+on: [pull_request, push]
+jobs: {}
