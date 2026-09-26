@@ -1,6 +1,6 @@
 # ADR-0002: MIT OR Apache-2.0, everything public, clean-room from papers and permissive code
 
-Status: accepted
+Status: superseded by ADR-0013 (license and visibility only; the clean-room clauses stand)
 Date: 2026-09-24
 
 ## Context

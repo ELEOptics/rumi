@@ -1,7 +1,8 @@
 # License table
 
 Last verified: NOT YET — from memory; E1-02 must verify each row with URL and date.
-Rule: only permissive code may be read, ported, or linked. GPL-family only as subprocess.
+Rule: only permissive code may be read, ported, or linked. GPL-family only as subprocess (ADR-0002).
+stopkit is ELEO-proprietary (ADR-0013): ported permissive code keeps its original notice in the file header.
 
 | Project | License (believed) | Allowed use |
 |---|---|---|

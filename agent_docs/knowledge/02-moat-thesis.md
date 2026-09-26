@@ -20,5 +20,6 @@ Last updated: 2026-09-24
    tools (descriptions, retrieval, catalogs), not weights. Build a domain eval set
    (aberration reasoning, tolerancing, glass conventions). Fine-tune (LoRA, on-prem) only
    if frontier models demonstrably fail.
-6. **Open source, all of it** (ADR 0002). The moat is data, workflow, coupling correctness,
+6. **Open source, all of it** (ADR 0002; superseded 2026-09-26 by ADR-0013: ELEO-owned, private and
+   proprietary until ELEO decides otherwise. Kept as the case for opening it later). The moat is data, workflow, coupling correctness,
    and execution speed — not code secrecy. Open kernels and meshers build ecosystem presence.

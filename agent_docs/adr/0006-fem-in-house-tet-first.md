@@ -4,7 +4,7 @@ Status: proposed
 Date: 2026-09-24
 
 Proposed until a walking skeleton tests the premise (the first plan's M1 verdict) and E1-01's solver
-research confirms in-house (planned as ADR-0013).
+research confirms in-house (a solver-sourcing ADR, E1-01).
 
 ## Context
 The human prefers in-house solvers for API control and direct integration, and wants E1-01 deep research

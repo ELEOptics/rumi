@@ -36,7 +36,8 @@ On top of `agent_docs/agents/workflow.md`:
 - **Clean room.** Never read, fetch, vendor or paraphrase GPL, AGPL or LGPL source (Gmsh, TetGen,
   CalculiX, Code_Aster, OpenCASCADE source, Netgen, deal.II, FEniCS). Permissive sources are allowed:
   openNURBS (MIT), truck (Apache-2.0), foxtrot (Apache-2.0), ruststep (MIT/Apache), MFEM (BSD-3), papers,
-  textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002).
+  textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002). A file ported from
+  permissive code keeps the original copyright and license notice in its header (ADR-0013).
 - **Subprocess boundary.** OCCT and Gmsh run only as separate processes exchanging files
   (`tools/oracle-occt`, `tools/oracle-gmsh`). Never a link dependency.
 - **Tests are immutable.** Add tests freely. Changing an existing assertion, tolerance or expected value

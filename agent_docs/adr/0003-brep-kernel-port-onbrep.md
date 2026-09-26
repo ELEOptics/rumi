@@ -19,7 +19,7 @@ references. Scope excludes booleans, fillets, offsets.
 ## Alternatives
 - Fork truck: thinner model, would inherit its unresolved design; kept as reference only.
 - OCCT via FFI: LGPL boundary and C++ FFI pain; kept as subprocess oracle instead (ADR-0004).
-- Commercial kernel (Parasolid, ACIS, C3D): cost, closed, contradicts the public strategy.
+- Commercial kernel (Parasolid, ACIS, C3D): cost, closed, and no way to own the kernel.
 
 ## Consequences
 - We own topology and trims. Surface-surface intersection is out of scope. STEP import is our own

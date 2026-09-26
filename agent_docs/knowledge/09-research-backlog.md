@@ -31,4 +31,4 @@ avoids assemblies >50 faces for v1); checksum manifest.
 
 ## Output
 `agent_docs/knowledge/10-solver-options.md` (new file) with comparison tables and a recommendation, and
-ADR 0013 confirming or changing ADR 0006.
+a solver-sourcing ADR confirming or changing ADR-0006.

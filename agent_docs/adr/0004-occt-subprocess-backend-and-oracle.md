@@ -8,7 +8,7 @@ Proposed until a walking skeleton tests the premise (the first plan's M1 verdict
 ## Context
 v1 needs robust STEP import, healing and surface tessellation before `sk-brep`/`sk-mesh-surf` mature.
 OCCT is LGPL; linking creates obligations and C++ FFI pain. Rhino.Compute: per-core-hour, historically
-Windows-only, closed runtime; rejected for an all-public, Linux-first project. Onshape (Parasolid) is
+Windows-only, closed runtime; rejected for a Linux-first project that must own its toolchain. Onshape (Parasolid) is
 available manually only.
 
 ## Decision

@@ -5,7 +5,7 @@ Issue: #1 (label `roadmap`)
 Goal: STOP (structural-thermal-optical performance) analysis of an optomechanical assembly, end to end,
 driven by agents: STEP + optics + materials + loads in, wavefront and pointing changes out, every result
 reproducible. Architecture and data flow: `README.md`.
-ADRs: 0001–0012. 0003–0006 are `proposed` until a walking skeleton gives them a verdict.
+ADRs: 0001, 0003–0013 (0002 superseded in part by 0013). 0003–0006 are `proposed` until a walking skeleton gives them a verdict.
 
 A living document: the only agent_docs artifact edited as work lands. The planner scopes the next plan
 from it; the orchestrator ticks the plan's row at plan end.
@@ -27,7 +27,7 @@ are the original epic gates. E4 and E5 can run in parallel after E3; E6 after E5
 | Plan | Scope | Exit criterion | Status |
 |---|---|---|---|
 | E0 Foundation | Backlog table E0 below | CI green on empty workspace; license scan active; knowledge base indexed | next |
-| E1 Research and specs | Backlog table E1 below | ADR 0013 (solver sourcing) approved; E1-05 and E1-06 specs approved; fixtures present | later |
+| E1 Research and specs | Backlog table E1 below | Solver-sourcing ADR approved; E1-05 and E1-06 specs approved; fixtures present | later |
 | E2 Core crates | Backlog table E2 below | Core crates documented and tested; predicates pass adversarial suites vs `rug` | later |
 | E3 Kernel | Backlog table E3 below | STEP round trip matches OCCT on all fixtures; ≥90% corpus pass on face/edge/bbox/area/volume | later |
 | E4 Meshing | Backlog table E4 below | Tet mesh of sample assembly: min dihedral >15°, all checkers pass, all optical faces tagged; corpus scoreboard published | later |
@@ -46,12 +46,13 @@ Each blocks specific backlog items, not the roadmap.
 |---|---|---|---|---|
 | OQ-1 | `aurora` NURBS scope: curves only or surfaces? rational? derivative order? knot insertion? crate name/path? | Assume curves+surfaces, rational, 2nd derivatives, no knot insertion | E3-01 | If surfaces or second derivatives are missing, E3-01 grows by ~1 session; knot insertion is needed for trim splitting in healing (E3-10) and can be added in `sk-brep` if aurora lacks it. |
 | OQ-2 | `aurora` optical surface types that can be perturbed, and which metrics exist (WFE, Strehl, LOS, fiber coupling) | Assume sphere/conic/asphere/Zernike sag; WFE and spot exist; LOS and fiber coupling do not | E7-01 | Grid sag support determines whether E7-05 can apply residuals directly; if absent, Zernike only in v1 and grid sag via a new aurora surface type PR. |
-| OQ-3 | Is `aurora` public or private? | Private. Optics adapter is a trait; public crates build with a `null` backend | E7-01 | Determines whether `sk-optics-aurora` lives in this repo (feature-gated) or in the aurora repo. |
-| OQ-4 | One monorepo or per-family repos? | One public monorepo `stopkit`; `aurora-nurbs` is an external git dependency | E0-01 | Default monorepo; `aurora-nurbs` as git dep. |
+| OQ-3 | Is `aurora` public or private? | **Answered 2026-09-26:** private and proprietary, like stopkit (ADR-0013). Optics adapter is a trait; stopkit builds and tests with the `null` backend | E7-01 | Determines whether `sk-optics-aurora` lives in this repo (feature-gated) or in the aurora repo. |
+| OQ-4 | One monorepo or per-family repos? | **Answered 2026-09-26:** one private ELEO repo `ELEOptics/stopkit` for the stopkit crates. Whether it later merges into aurora is OQ-9 | E0-01 | Default monorepo; `aurora-nurbs` as git dep. |
 | OQ-5 | Codename | `stopkit`, crate prefix `sk-` | E0-01 | Placeholder `stopkit`, prefix `sk-`. |
 | OQ-6 | Team: human lead + agents only? | Yes. Plan assumes up to 4 parallel worker branches | Sizing of every work item | Plan assumes 1 human + up to 4 agent workers. |
 | OQ-7 | Coupling model | One-way: thermal → structural → optical (standard STOP). Iteration is a later feature | E7-03 | One-way. Two-way iteration (deformation changes thermal paths) is rare in lens assemblies and deferred. |
 | OQ-8 | Sample assembly | 3-element refractive lens, aluminum barrel, two spacers, one retaining ring. Human builds in Onshape, exports STEP to `fixtures/step/` | E1-07 | Built by human in Onshape; AP242 STEP with named faces if possible (face names become tags). |
+| OQ-9 | Where the aurora boundary sits: stopkit and aurora as separate repos with aurora depending on stopkit (NURBS moved from `aurora_tools` into `sk-nurbs`, B-rep and STEP shared, the aurora optics backend living in aurora), or stopkit folded into the aurora repo | Separate repos; aurora → stopkit only, never the reverse | E3-01, E7-02 | Monorepo: atomic cross-cutting changes. Separate: fast gate, small agent context, clean-room scope. The coupling is narrow (NURBS types, the `OpticalSystem` trait, optional STEP import in aurora), and most rows (E1–E6) never touch aurora. Merging later (git subtree) is cheap; splitting later is not. Revisit if paired stopkit+aurora PRs become routine. |
 
 ### Backlog
 Work-item candidates per row. Ids are stable: ADRs, specs and knowledge docs cite them. The planner turns
@@ -76,7 +77,7 @@ Adjust estimates as we learn.
 
 | Id | Title | Tags | Deps | Est |
 |---|---|---|---|---|
-| E1-01 | Deep research: open-source FEM/mesh/CAD options per `agent_docs/knowledge/09-research-backlog.md`; output `agent_docs/knowledge/10-solver-options.md` + ADR 0013 confirming in-house | [ADR] | E0 | 2 |
+| E1-01 | Deep research: open-source FEM/mesh/CAD options per `agent_docs/knowledge/09-research-backlog.md`; output `agent_docs/knowledge/10-solver-options.md` + a solver-sourcing ADR confirming in-house | [ADR] | E0 | 2 |
 | E1-02 | License audit: verify every row of `agent_docs/knowledge/06-licenses.md` against upstream; record dates and URLs | | E0 | 0.5 |
 | E1-03 | Evaluate `ruststep`: parse the fixtures and 50 ABC models; failure taxonomy; decide use vs fork | [ADR] | E0-05 | 1 |
 | E1-04 | Evaluate `faer` sparse direct (LU/Cholesky) and CG+preconditioner on 100k-DOF synthetic systems; timings | | E0 | 1 |
@@ -199,3 +200,5 @@ Adjust estimates as we learn.
 criteria, §0 open questions merged with `knowledge/08-open-questions.md`, §8 risks kept. §1 is the ADR
 directory, §2–3 moved to `README.md`, §4 replaced by `agent_docs/agents/workflow.md`, §7 status → the
 Status column.
+2026-09-26: ADR-0013 (ELEO-owned, private, proprietary) supersedes ADR-0002's license clauses. OQ-3 and OQ-4
+answered; OQ-9 (aurora boundary) added. The solver-sourcing ADR is no longer pre-numbered 0013.

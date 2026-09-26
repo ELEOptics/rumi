@@ -8,7 +8,7 @@ drive it through MCP servers, one per discipline; a CLI mirrors every tool.
 
 **Status:** planning; no code yet. The roadmap is `agent_docs/roadmaps/stopkit.md` (issue #1).
 
-License: MIT OR Apache-2.0 (ADR-0002). Clean-room: no GPL-family source; OCCT and Gmsh run only as
+Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT and Gmsh run only as
 subprocesses exchanging files.
 
 ## Architecture (target)
