@@ -1,10 +1,15 @@
-# 0008 — MCP server per discipline on rmcp; CLI mirrors every tool
+# ADR-0008: MCP server per discipline on rmcp; CLI mirrors every tool
 
-- Status: accepted
-- Date: 2026-09-24
+Status: accepted
+Date: 2026-09-24
+
+## Context
+Agents drive the whole pipeline; humans and CI need the same operations without an agent.
 
 ## Decision
-One server per discipline (geom, mesh, thermal, structural, optics, stop). Tools are thin wrappers over typed core functions. Long calls go through `sk-jobs` (submit/status/result/cancel). `sk-cli` exposes every tool for humans and CI. Tool descriptions are written for an agent reader.
+One server per discipline (geom, mesh, thermal, structural, optics, stop). Tools are thin wrappers over
+typed core functions. Long calls go through `sk-jobs` (submit/status/result/cancel). `sk-cli` exposes
+every tool for humans and CI. Tool descriptions are written for an agent reader.
 
-## Verification
-E8-06 contract tests; G8 fresh-agent test.
+## Consequences
+- Verified by: E8-06 contract tests; roadmap row E8 fresh-agent test.

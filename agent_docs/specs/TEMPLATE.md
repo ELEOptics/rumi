@@ -1,4 +1,4 @@
-# <WI id> — <Algorithm / component name>
+# <backlog id> (#<issue>): <Algorithm / component name>
 
 - Status: draft | approved | implemented
 - Source: <paper, edition, section, algorithm number> — must be permissive or a paper
@@ -34,4 +34,4 @@ Expected complexity; budget on the sample assembly and on the corpus.
 - Corpus impact:
 
 ## Out of scope
-What this WI deliberately does not do.
+What this work item deliberately does not do.

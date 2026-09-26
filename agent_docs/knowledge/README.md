@@ -14,7 +14,7 @@ six months about companies, licenses, or crate versions must be re-verified befo
 | 05-ai-failure-modes.md | Where agents fail on kernel code and the harness defense for each |
 | 06-licenses.md | License table for every candidate dependency; verify status |
 | 07-references.md | Papers and books, by topic, with what each is used for |
-| 08-open-questions.md | Mirror of PLAN.md §0 with discussion |
 | 09-research-backlog.md | What E1-01 must investigate; the questions to answer per candidate |
-| 10-solver-options.md | (E1-01 output) |
 | 11-quirks.md | Crate quirks, degenerate cases, and gotchas discovered during work (append-only) |
+
+Open questions live in the roadmap (`agent_docs/roadmaps/stopkit.md`). `10-solver-options.md` is written by roadmap item E1-01.

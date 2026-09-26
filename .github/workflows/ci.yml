@@ -1,5 +1,17 @@
-# Fill in at E0-02. Jobs: fmt, clippy, test, doc, deny (licenses), predicate-lint,
-# test-immutability, corpus-smoke (20 models). Nightly corpus.yml runs the full subset.
+# CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds deny, predicate lint,
+# test immutability). Nightly corpus.yml arrives with E1-08.
 name: ci
-on: [pull_request, push]
-jobs: {}
+on:
+  push: { branches: [main] }
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - run: scripts/check.sh

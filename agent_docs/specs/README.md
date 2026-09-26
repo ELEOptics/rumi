@@ -1,6 +1,6 @@
-# Specs
+# Specs (ADR-0012)
 
-One file per `[SPEC]` work item: `E4-06-delaunay-core.md`. Written by the agent from
-TEMPLATE.md, approved by the human before implementation. The spec is the contract the
-tests enforce. If implementation reveals the spec was wrong, update the spec in the same
-PR and say so in the PR description.
+One file per algorithm work item, named after its roadmap backlog id: `E4-06-delaunay-core.md`. Written
+by a spec work item from `TEMPLATE.md` and approved by the human on that issue before the implementing
+items start. The spec is the contract the tests enforce. If implementation shows the spec was wrong, the
+implementing item updates the spec and says so in its commit body.

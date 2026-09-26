@@ -1,6 +1,6 @@
 # Testing harness
 
-Layers, bottom to top. Every WI must say which layers it adds to.
+Layers, bottom to top. Every work item says which layers it adds to.
 
 1. **Unit tests** in each crate.
 2. **Property tests** (`proptest`) with named adversarial generators in `sk-validate::gen`.
@@ -11,14 +11,16 @@ Layers, bottom to top. Every WI must say which layers it adds to.
 5. **Oracles** (subprocess): OCCT via `tools/oracle-occt`; external FEM solver chosen in
    E1-01 for E6-06; Onshape manual references stored as hashed goldens (ADR-guarded).
 6. **Corpus scoreboard**: ABC subset; per-model metrics JSON; CI artifact; regression gate.
-7. **Mutation testing**: `cargo-mutants` weekly; score recorded in `docs/testing/mutation-log.md`.
+7. **Mutation testing**: `cargo-mutants` weekly; score recorded in `agent_docs/testing/mutation-log.md` (created by the first run).
 8. **Fuzzing**: `cargo-fuzz` on `sk-step` parser and mesh IO.
 9. **Contract tests**: every MCP tool schema round-trips; scripted end-to-end session in CI.
 
-## Immutability
-CI job `test-immutability` fails a PR that modifies an existing `assert`, a value in
-`sk-core::tolerance`, an expected file under `fixtures/`, or adds `#[ignore]`, unless the
-PR links an accepted ADR and carries the `tests-changed-approved` label set by the human.
+## Immutability (ADR-0011)
+CI job `test-immutability` fails a PR that modifies an existing assertion, a value in
+`sk-core::tolerance`, or an expected file under `fixtures/`, unless the PR links an accepted ADR and
+carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
+ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
+start that way and are unskipped by their milestone's last work item (`agent_docs/agents/workflow.md`).
 
 ## Tolerances in tests
 Every numeric tolerance in a test is a named constant from `sk-core::tolerance` or from the
@@ -28,3 +30,11 @@ crate's `tests/tolerances.rs` with a justification comment. No inline numbers.
 - In repo: fixtures < 5 MB total.
 - Fetched: ABC subset (200 models) by checksum manifest in `fixtures/corpus.toml`.
 - Nightly `corpus.yml` runs the full subset; PR CI runs a 20-model smoke subset.
+
+## Fixture layout
+- `fixtures/step/`: sample assembly (E1-07) and small adversarial parts (cylinder, torus, thin fin, sliver face).
+  Face-tag expectations for the sample assembly in `fixtures/step/sample-assembly.tags.toml`.
+- `fixtures/msh/`: reference meshes and Onshape/OCCT tessellations.
+- `fixtures/optics/`: sample optical prescription for the assembly (format per aurora).
+- `fixtures/repro/`: auto-minimized failure cases (E4-12); never deleted; each has a README line.
+- `fixtures/corpus.toml`: checksum manifest of the fetched ABC subset (E1-08).

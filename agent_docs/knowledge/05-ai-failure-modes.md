@@ -10,9 +10,9 @@ Last updated: 2026-09-24. Append new observed failures with date and work item.
 | 4 | Local fix, global break | Steiner point fixes one face, breaks Delaunay elsewhere | Whole-mesh checkers after every op; corpus scoreboard must not regress |
 | 5 | Convention drift | re-derives parameter domain, normal direction, units per session | `CONVENTIONS.md` read-first rule; newtypes; spec template records conventions |
 | 6 | Cannot see the mesh | wall of numbers, guesses | `inspect_mesh`: worst-10 report + histograms + PNG render (agents read images) |
-| 7 | Reaches for GPL source | "check how TetGen does it" | Clean-room rule in CLAUDE.md; container has no GPL repos; `cargo-deny`; papers provided as files |
+| 7 | Reaches for GPL source | "check how TetGen does it" | Clean-room invariant in CLAUDE.md; container has no GPL repos; `cargo-deny`; papers provided as files |
 | 8 | Hallucinated APIs | uses crate functions or versions that do not exist | Pin versions at E0-01; `cargo doc` open in context; verify before use |
-| 9 | Naive complexity | O(n²) point location "works" on demos | Scoreboard records time; perf budget per WI |
+| 9 | Naive complexity | O(n²) point location "works" on demos | Scoreboard records time; perf budget per work item |
 | 10 | Fake progress | stub returns plausible numbers | `NotImplemented` typed error; "no fake numbers" rule; benchmark must be run to be reported |
 
 ## Harness principles

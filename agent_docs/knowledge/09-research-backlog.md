@@ -30,5 +30,5 @@ ABC dataset access and terms; selection criteria (size, solid count, has cylinde
 avoids assemblies >50 faces for v1); checksum manifest.
 
 ## Output
-`docs/knowledge/10-solver-options.md` with comparison tables and a recommendation, and
+`agent_docs/knowledge/10-solver-options.md` (new file) with comparison tables and a recommendation, and
 ADR 0013 confirming or changing ADR 0006.
