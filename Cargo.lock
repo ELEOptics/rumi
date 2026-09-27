@@ -646,6 +646,7 @@ name = "rumi-structural"
 version = "0.1.0"
 dependencies = [
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-thermal",

@@ -10,9 +10,10 @@ rust-version.workspace = true
 
 [dependencies]
 rumi-core = { path = "../rumi-core" }
+rumi-fem = { path = "../rumi-fem" }
 rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 rumi-thermal = { path = "../rumi-thermal" }
-serde_json = { workspace = true }

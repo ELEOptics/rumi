@@ -21,7 +21,6 @@ fn upstream_of(manifest: &Value) -> &str {
 }
 
 #[test]
-#[ignore = "#16: M2 acceptance"]
 fn bar_free_expansion() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md). Aluminium-like material.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
