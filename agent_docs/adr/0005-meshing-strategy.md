@@ -11,10 +11,10 @@ development is months for the algorithmic core (`agent_docs/knowledge/04-meshing
 over a B-rep is the true bottleneck. Gmsh is GPL.
 
 ## Decision
-Build `sk-mesh-surf` (parametric-space CDT per face, edge-first for watertightness) and `sk-mesh-tet`
+Build `rumi-mesh-surf` (parametric-space CDT per face, edge-first for watertightness) and `rumi-mesh-tet`
 (Bowyer-Watson + Si 2015 boundary recovery + Shewchuk refinement + sliver pass) clean-room.
-`sk-mesh-gmsh` wraps the Gmsh CLI as a subprocess behind the `Mesher` trait, marked temporary, to unblock
-solver work. `sk-mesh-axi` (2D CDT + revolve → hex) follows once hex elements exist.
+`rumi-mesh-gmsh` wraps the Gmsh CLI as a subprocess behind the `Mesher` trait, marked temporary, to unblock
+solver work. `rumi-mesh-axi` (2D CDT + revolve → hex) follows once hex elements exist.
 
 ## Alternatives
 - Port Gmsh: GPL derivative, and hundreds of thousands of lines.

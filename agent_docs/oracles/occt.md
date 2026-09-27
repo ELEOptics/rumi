@@ -1,6 +1,6 @@
 # OCCT oracle (tools/oracle-occt)
 
-Runs pythonocc in a pinned conda env as a separate process. Protocol: `sk-geom-occt`
+Runs pythonocc in a pinned conda env as a separate process. Protocol: `rumi-geom-occt`
 writes a request JSON and input files to a temp dir, spawns `python -m oracle_occt <dir>`,
 reads `response.json` plus output files.
 

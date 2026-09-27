@@ -1,6 +1,6 @@
 # ADR-0001: Rust stable, edition 2024, Cargo workspace, one crate per responsibility
 
-Status: accepted
+Status: superseded in part by ADR-0015 (crate naming only)
 Date: 2026-09-24
 
 ## Context
@@ -9,7 +9,7 @@ crates that have one job and one README.
 
 ## Decision
 Rust stable, edition 2024 (fallback 2021 if a dependency blocks). One Cargo workspace. Crates named
-`sk-<name>`; dependencies point downward only (layer diagram in `README.md`).
+`rumi-<name>`; dependencies point downward only (layer diagram in `README.md`).
 
 ## Alternatives
 - C++ core with Rust bindings: FFI pain, unsafe surface, no reason given aurora is Rust.

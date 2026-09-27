@@ -11,8 +11,8 @@ The human prefers in-house solvers for API control and direct integration, and w
 first. Tet elements come first because the tet mesher is the first volume mesher.
 
 ## Decision
-`sk-fem` implements Tet4 and Tet10 with standard Gauss quadrature; `sk-thermal` and `sk-structural` build
-on it. Hex8/Hex20 follow with `sk-mesh-axi`. Sparse direct via `faer`; CG fallback.
+`rumi-fem` implements Tet4 and Tet10 with standard Gauss quadrature; `rumi-thermal` and `rumi-structural` build
+on it. Hex8/Hex20 follow with `rumi-mesh-axi`. Sparse direct via `faer`; CG fallback.
 
 ## Alternatives
 - Wrap CalculiX/Code_Aster: GPL, subprocess only; retained as cross-check oracle (E6-06).

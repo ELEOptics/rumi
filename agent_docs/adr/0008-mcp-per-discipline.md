@@ -8,7 +8,7 @@ Agents drive the whole pipeline; humans and CI need the same operations without 
 
 ## Decision
 One server per discipline (geom, mesh, thermal, structural, optics, stop). Tools are thin wrappers over
-typed core functions. Long calls go through `sk-jobs` (submit/status/result/cancel). `sk-cli` exposes
+typed core functions. Long calls go through `rumi-jobs` (submit/status/result/cancel). `rumi-cli` exposes
 every tool for humans and CI. Tool descriptions are written for an agent reader.
 
 ## Consequences

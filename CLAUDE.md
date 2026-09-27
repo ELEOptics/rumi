@@ -1,8 +1,9 @@
-# stopkit (agent entry)
+# rumi (agent entry)
 
+rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi-<name>`, ADR-0015).
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
 performance) analysis. aurora builds the optical side on top of it.
-Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/stopkit.md`.
+Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/rumi.md`.
 Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and humans: `README.md`.
 Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.
@@ -45,25 +46,25 @@ On top of `agent_docs/agents/workflow.md`:
   needs an ADR and the human's `tests-changed-approved` label on the PR. Every `#[ignore]` states why and
   names the issue that removes it: `#[ignore = "#<issue>: why"]`. A bare `#[ignore]` fails (ADR-0011).
 - **Exact predicates.** Every topological decision (orientation, in-sphere, in-circle, intersection side)
-  goes through `sk-predicates`. No raw `f64` comparisons for these (ADR-0007).
-- **Tolerances live in one place:** `sk-core::tolerance`. Each constant has a unit, a kind (distance /
+  goes through `rumi-predicates`. No raw `f64` comparisons for these (ADR-0007).
+- **Tolerances live in one place:** `rumi-core::tolerance`. Each constant has a unit, a kind (distance /
   angle / parametric) and a justification comment. No inline epsilons, in code or tests.
-- **Units and types at boundaries.** No bare `f64` in a public signature; use the `sk-core` newtypes
+- **Units and types at boundaries.** No bare `f64` in a public signature; use the `rumi-core` newtypes
   (ADR-0009).
 - **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a solver to return
   plausible output. Never report a benchmark you did not run.
-- **Provenance.** Every tool that produces a result writes it through `sk-jobs` (ADR-0010).
-- **stopkit knows no optics and depends on no ELEO crate.** aurora depends on stopkit, never the reverse.
+- **Provenance.** Every tool that produces a result writes it through `rumi-jobs` (ADR-0010).
+- **rumi knows no optics and depends on no ELEO crate.** aurora depends on rumi, never the reverse.
   Output ends at fields (temperature, displacement) on tagged faces and elements (ADR-0014).
-- **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `sk-validate`
-  except in `dev-dependencies`. Debug builds run the `sk-validate` checkers after every mutating operation.
+- **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `rumi-validate`
+  except in `dev-dependencies`. Debug builds run the `rumi-validate` checkers after every mutating operation.
 - **Conventions** (full text `CONVENTIONS.md`): right-handed frames, outward face normals; mm, K, rad, Pa
   internally; surface parameter domain is the knot range, not [0,1]; optical axis +Z; VTK node ordering;
-  mesh face tags are `sk-brep` face tags, never renumbered.
+  mesh face tags are `rumi-brep` face tags, never renumbered.
 
 ## Core (change request required, see agent_docs/agents/workflow.md)
 `agent_docs/adr/`, this file, `CONVENTIONS.md`, `Cargo.toml` (`[workspace.dependencies]`), approved specs
-in `agent_docs/specs/`, `sk-core` units, tolerance and error types, `sk-predicates`' public API, the
+in `agent_docs/specs/`, `rumi-core` units, tolerance and error types, `rumi-predicates`' public API, the
 oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/`, `scripts/`,
 `.githooks/`, and every public API aurora consumes (a breaking change needs an aurora follow-up).
 
@@ -72,4 +73,4 @@ oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/
   `scripts/check.sh` skips cargo until the first crate; delete its guard in that work item.
 - `rmcp` and `ruststep` are `"*"` in `Cargo.toml`: pin them in the first item that uses them. Verify every
   crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
-- Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · stopkit).
+- Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).
