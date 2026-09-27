@@ -642,6 +642,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-structural"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-thermal",
+ "serde_json",
+]
+
+[[package]]
 name = "rumi-thermal"
 version = "0.1.0"
 dependencies = [
