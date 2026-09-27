@@ -27,6 +27,8 @@ Keep this section to commands. No counts or dated measurements: they rot.
 Parallel waves: off
 
 On top of `agent_docs/agents/workflow.md`:
+- CI does not gate (no self-hosted runners, no paid Actions minutes; human, 2026-09-26). Wherever
+  `workflow.md` says "CI green", read: full `scripts/check.sh` green locally with `.githooks` active.
 - Roadmap backlog ids (`E4-06`) are stable names; cite them in issues, specs and ADRs.
 - `[SPEC]` backlog item: a spec work item writes `agent_docs/specs/<id>-<slug>.md` from its template
   first; the human approves it on the issue; the implementing items run `After` it (ADR-0012).

@@ -98,7 +98,7 @@ Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed stru
 | #15 | `rumi-fem` linear elasticity Tet4: B matrix, isotropic D, thermal-strain load, vector assembly, per-component Dirichlet | `crates/rumi-fem/src/elastic.rs` | patch tests on a small cube: uniform strain reproduced; uniaxial stress equals E·ε; uniform ΔT with rollers gives α·ΔT·x | #12 |
 | #16 | `rumi-structural` static: open the thermal run, read its mesh through the upstream chain and its `nodal.json`, rollers by plane → u; `nodal.json` and `fields.json` in a run whose upstream is the thermal run; unskip O2; ADR-0006 verdict | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/tests/o2_free_expansion.rs` (+ `agent_docs/adr/0006-fem-in-house-tet-first.md`) | O2 green | #14, #15 |
 
-### M3: See the fields   GitHub: `P4 M3: See the fields`
+### M3: See the fields ✅ done 2026-09-26   GitHub: `P4 M3: See the fields`
 Demo: run O1 and O2, `tools/render/render.py` on each printed run's `result.vtk` (O2 with `--warp`), then `gh pr edit 17 --attach` both PNGs: T along the bar, and the expanded bar coloured by T.   Proves: O4
 
 | Issue | Work item | Files | Test | After |
@@ -120,3 +120,4 @@ Demo: run O1 and O2, `tools/render/render.py` on each printed run's `result.vtk`
 2026-09-26: CR #20 accepted (orchestrator): `rumi_core::Error::Failed` so #13 can return mesh, solve and io failures; work item #21, #13 now After #21.
 2026-09-26: M3 added at the M1 review (human): passing tests are not enough evidence to review; results as VTK plus PNGs attached to the PR (never committed). Work item #22, O4, milestone P4 M3.
 2026-09-26: CR #23 accepted (orchestrator): `FacePlane` and `Axis` move to `rumi-mesh` so structural can use them without depending on thermal; work item #24, #14 now After #24.
+2026-09-26: CI does not gate (human): no runners and no paid Actions minutes, so the local `scripts/check.sh` is the gate for M3 and plan end (recorded in `CLAUDE.md`).
