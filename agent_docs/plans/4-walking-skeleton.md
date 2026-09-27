@@ -93,7 +93,8 @@ Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed stru
 
 | Issue | Work item | Files | Test | After |
 |---|---|---|---|---|
-| #14 | O2 acceptance test, skipped: `rumi-structural` with `run_static(thermal_run, t_ref: Temperature, e: Stress, nu: Ratio, alpha: Cte, rollers: &[(FacePlane, Axis)], runs_root) -> Result<RunId>` returning `Error::NotImplemented` (`FacePlane` moves down to `rumi-mesh` if both solvers need it; structural never depends on `rumi-thermal`) | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/tests/o2_free_expansion.rs` | `o2_free_expansion.rs::bar_free_expansion`, `#[ignore = "#16: M2 acceptance"]` | #13 |
+| #24 | Move `Axis` and `FacePlane` (with `pub contains`) from `rumi-thermal` down to `rumi-mesh`; thermal re-exports them. CR #23 | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` (+ both READMEs) | `FacePlane::contains` on and off the plane; O1 stays green | #13 |
+| #14 | O2 acceptance test, skipped: `rumi-structural` with `run_static(thermal_run, t_ref: Temperature, e: Stress, nu: Ratio, alpha: Cte, rollers: &[(FacePlane, Axis)], runs_root) -> Result<RunId>` returning `Error::NotImplemented` (`FacePlane` moves down to `rumi-mesh` if both solvers need it; structural never depends on `rumi-thermal`) | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/tests/o2_free_expansion.rs` | `o2_free_expansion.rs::bar_free_expansion`, `#[ignore = "#16: M2 acceptance"]` | #13, #24 |
 | #15 | `rumi-fem` linear elasticity Tet4: B matrix, isotropic D, thermal-strain load, vector assembly, per-component Dirichlet | `crates/rumi-fem/src/elastic.rs` | patch tests on a small cube: uniform strain reproduced; uniaxial stress equals E·ε; uniform ΔT with rollers gives α·ΔT·x | #12 |
 | #16 | `rumi-structural` static: open the thermal run, read its mesh through the upstream chain and its `nodal.json`, rollers by plane → u; `nodal.json` and `fields.json` in a run whose upstream is the thermal run; unskip O2; ADR-0006 verdict | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/tests/o2_free_expansion.rs` (+ `agent_docs/adr/0006-fem-in-house-tet-first.md`) | O2 green | #14, #15 |
 
@@ -118,3 +119,4 @@ Demo: run O1 and O2, `tools/render/render.py` on each printed run's `result.vtk`
 2026-09-26: CR #18 accepted (orchestrator): `HeatFlow` unit for #12's reaction; work item #19, #12 now After #19.
 2026-09-26: CR #20 accepted (orchestrator): `rumi_core::Error::Failed` so #13 can return mesh, solve and io failures; work item #21, #13 now After #21.
 2026-09-26: M3 added at the M1 review (human): passing tests are not enough evidence to review; results as VTK plus PNGs attached to the PR (never committed). Work item #22, O4, milestone P4 M3.
+2026-09-26: CR #23 accepted (orchestrator): `FacePlane` and `Axis` move to `rumi-mesh` so structural can use them without depending on thermal; work item #24, #14 now After #24.
