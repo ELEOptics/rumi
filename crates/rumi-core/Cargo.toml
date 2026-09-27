@@ -1,0 +1,9 @@
+[package]
+name = "rumi-core"
+version = "0.1.0"
+description = "Units, tolerances and the error type shared by every rumi crate"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true

@@ -5,8 +5,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# ponytail: cargo errors on a workspace with no members; delete this guard with the first crate.
-if ! ls crates/*/Cargo.toml >/dev/null 2>&1; then echo "check.sh: no crates yet, nothing to check"; exit 0; fi
+# Every #[ignore] states why and names its issue: #[ignore = "#<issue>: why"] (ADR-0011).
+bare=$(grep -rn --include='*.rs' '#\[ignore' crates | grep -vE '#\[ignore = "#[0-9]+: [^"]+"\]' || true)
+[ -z "$bare" ] || { printf 'check.sh: #[ignore] without "#<issue>: why" (ADR-0011):\n%s\n' "$bare"; exit 1; }
+# No GPL-family dependency (deny.toml allow-list; clean room, ADR-0002).
+cargo deny check licenses
 
 if [ "${1:-}" = --fast ]; then
   # What the worker touched: tracked changes plus new files.

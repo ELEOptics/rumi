@@ -1,0 +1,274 @@
+//! Steady heat conduction: a STEP part in, nodal temperatures on tagged faces out, as a provenance run.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use rumi_core::{Conductivity, Error, Length, Temperature};
+use rumi_jobs::Run;
+pub use rumi_jobs::RunId;
+use rumi_mesh::VolumeMesh;
+pub use rumi_mesh::{Axis, FacePlane};
+use serde_json::{Map, Value, json};
+
+/// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
+/// solves steady conduction with conductivity `k`, and writes `nodal.json`, `fields.json`,
+/// `reactions.json` and `result.vtk` (legacy VTK, point data `T_K`) in a run under `runs_root` whose
+/// upstream is the mesh run.
+///
+/// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
+/// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
+/// tags (an edge) splits its reaction equally among them, so the tags' reactions still sum to the total.
+pub fn run_steady_from_step(
+    step: &Path,
+    mesh_size: Length,
+    fixed: &[(FacePlane, Temperature)],
+    k: Conductivity,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let (mesh_run, mesh) =
+        rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
+        })?;
+    steady_run(&mesh, &mesh_run.id, fixed, k, runs_root)
+}
+
+/// Everything after meshing: select, solve, write the run.
+fn steady_run(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    fixed: &[(FacePlane, Temperature)],
+    k: Conductivity,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    // Each boundary tag's distinct nodes.
+    let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
+        .boundary
+        .iter()
+        .map(|(tag, tris)| (tag.as_str(), tris.iter().flatten().copied().collect()))
+        .collect();
+
+    let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
+    let mut fixed_tags: Vec<&str> = Vec::new();
+    for (plane, t) in fixed {
+        let before = fixed_tags.len();
+        for (tag, nodes) in &tag_nodes {
+            if !nodes.iter().all(|&n| plane.contains(&mesh.nodes[n])) {
+                continue;
+            }
+            fixed_tags.push(tag);
+            for &n in nodes {
+                if fixed_t.insert(n, *t).is_some_and(|old| old != *t) {
+                    let detail = format!("node {n} is fixed at two temperatures ({plane:?})");
+                    return Err(failed("face selection", detail));
+                }
+            }
+        }
+        if fixed_tags.len() == before {
+            return Err(failed(
+                "face selection",
+                format!("no face lies in {plane:?}"),
+            ));
+        }
+    }
+
+    let sol = rumi_fem::solve_conduction(mesh, k, &fixed_t)
+        .map_err(|e| failed("conduction solve", e.to_string()))?;
+
+    let xyz = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    let nodal: Vec<Value> = (0..mesh.nodes.len())
+        .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": sol.temperature[n].value()}))
+        .collect();
+    let fields: Map<String, Value> = tag_nodes
+        .iter()
+        .map(|(tag, nodes)| {
+            let field = json!({
+                "nodes": nodes,
+                "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
+                "T_K": nodes.iter().map(|&n| sol.temperature[n].value()).collect::<Vec<_>>(),
+            });
+            (tag.to_string(), field)
+        })
+        .collect();
+    // A node on several fixed tags (an edge) splits its reaction equally among them.
+    let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
+    for tag in &fixed_tags {
+        for &n in &tag_nodes[tag] {
+            *shares.entry(n).or_default() += 1.0;
+        }
+    }
+    let reactions: Map<String, Value> = fixed_tags
+        .iter()
+        .map(|tag| {
+            let q: f64 = tag_nodes[tag]
+                .iter()
+                .map(|n| sol.reaction[n].value() / shares[n])
+                .sum();
+            (tag.to_string(), json!(q))
+        })
+        .collect();
+
+    let fixed_json: Vec<Value> = fixed
+        .iter()
+        .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
+        .collect();
+    let fixed_bytes = serde_json::to_vec(&fixed_json).map_err(|e| failed("json", e.to_string()))?;
+    let k_bytes = k.value().to_string();
+    let run = Run::create(
+        runs_root,
+        "rumi-thermal",
+        env!("CARGO_PKG_VERSION"),
+        &[("fixed", &fixed_bytes), ("k", k_bytes.as_bytes())],
+        std::slice::from_ref(mesh_run),
+    )?;
+    for (name, value) in [
+        ("nodal.json", Value::from(nodal)),
+        ("fields.json", Value::from(fields)),
+        ("reactions.json", Value::from(reactions)),
+    ] {
+        let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
+        std::fs::write(run.dir.join(name), text)?;
+    }
+    let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
+    std::fs::write(run.dir.join("result.vtk"), vtk)?;
+    Ok(run.id)
+}
+
+#[cfg(test)]
+#[path = "../tests/tolerances.rs"]
+mod tolerances;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::Point3;
+    use rumi_predicates::{Orientation, orient3d};
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A 1 mm cube in six positive Kuhn tets. Node `i` is the corner with bits (x, y, z) of `i`. Every face
+    /// is one tag of two triangles, except z = 0, which is two tags of one triangle each sharing an edge.
+    fn cube() -> VolumeMesh {
+        let nodes: Vec<Point3> = (0..8)
+            .map(|i| p((i & 1) as f64, ((i >> 1) & 1) as f64, ((i >> 2) & 1) as f64))
+            .collect();
+        let mut tets = Vec::new();
+        for perm in [
+            [1, 2, 4],
+            [1, 4, 2],
+            [2, 1, 4],
+            [2, 4, 1],
+            [4, 1, 2],
+            [4, 2, 1],
+        ] {
+            let a = perm[0];
+            let mut t = [0, a, a + perm[1], 7];
+            let o = |t: [usize; 4]| orient3d(nodes[t[0]], nodes[t[1]], nodes[t[2]], nodes[t[3]]);
+            if o(t) == Orientation::Negative {
+                t.swap(1, 2);
+            }
+            assert_eq!(o(t), Orientation::Positive);
+            tets.push(t);
+        }
+        let quad = |q: [usize; 4]| vec![[q[0], q[1], q[2]], [q[0], q[2], q[3]]];
+        let boundary = BTreeMap::from([
+            ("t:z0a".to_string(), vec![[0, 1, 3]]),
+            ("t:z0b".to_string(), vec![[0, 3, 2]]),
+            ("t:z1".to_string(), quad([4, 5, 7, 6])),
+            ("t:x0".to_string(), quad([0, 2, 6, 4])),
+            ("t:x1".to_string(), quad([1, 3, 7, 5])),
+            ("t:y0".to_string(), quad([0, 1, 5, 4])),
+            ("t:y1".to_string(), quad([2, 3, 7, 6])),
+        ]);
+        VolumeMesh {
+            nodes,
+            tets,
+            boundary,
+        }
+    }
+
+    fn read(path: &Path) -> Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn cube_linear_profile_reactions_and_provenance() {
+        let root = std::env::temp_dir().join(format!("rumi-thermal-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let id = steady_run(&cube(), &mesh_run.id, &fixed, Conductivity::new(1.0), &root)
+            .expect("thermal run");
+        let dir = root.join(id.as_str());
+
+        for n in read(&dir.join("nodal.json")).as_array().unwrap() {
+            let (z, t) = (n["xyz_mm"][2].as_f64().unwrap(), n["T_K"].as_f64().unwrap());
+            assert!((t - (300.0 + 100.0 * z)).abs() <= tolerances::TEMPERATURE_K);
+        }
+        let fields = read(&dir.join("fields.json"));
+        assert_eq!(fields.as_object().unwrap().len(), 7);
+        assert_eq!(fields["t:z1"]["nodes"], json!([4, 5, 6, 7]));
+
+        // Q = k A dT / L = 1 W/(m K) * 1e-6 m^2 * 100 K / 1e-3 m = 0.1 W, out at z = 0, in at z = 1.
+        let r = read(&dir.join("reactions.json"));
+        let r = r.as_object().unwrap();
+        assert_eq!(r.len(), 3, "fixed tags only: {r:?}");
+        let q = |t: &str| r[t].as_f64().unwrap();
+        assert!((q("t:z0a") + q("t:z0b") + 0.1).abs() <= tolerances::HEAT_FLOW_REL * 0.1);
+        assert!((q("t:z1") - 0.1).abs() <= tolerances::HEAT_FLOW_REL * 0.1);
+
+        let m = Run::open(&root, &id).unwrap().manifest;
+        assert_eq!(m.tool, "rumi-thermal");
+        assert_eq!(m.upstream, vec![mesh_run.id]);
+        assert!(m.inputs.contains_key("fixed") && m.inputs.contains_key("k"));
+
+        // A different BC is a different run.
+        let hotter = [fixed[0], (plane(1.0), Temperature::new(500.0))];
+        let other = steady_run(
+            &cube(),
+            &m.upstream[0],
+            &hotter,
+            Conductivity::new(1.0),
+            &root,
+        );
+        assert_ne!(other.unwrap(), id);
+    }
+
+    #[test]
+    fn plane_that_selects_no_face_is_an_error() {
+        let root = std::env::temp_dir().join(format!("rumi-thermal-none-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let off = FacePlane {
+            axis: Axis::X,
+            at: Length::new(0.5),
+        };
+        let fixed = [(off, Temperature::new(300.0))];
+        let e = steady_run(&cube(), &mesh_run.id, &fixed, Conductivity::new(1.0), &root);
+        assert!(
+            matches!(
+                e,
+                Err(Error::Failed {
+                    what: "face selection",
+                    ..
+                })
+            ),
+            "{e:?}"
+        );
+    }
+}

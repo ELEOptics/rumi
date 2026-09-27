@@ -2,7 +2,7 @@
 resolver = "2"
 # Each plan adds the crates it creates (crates/<name>, package name = dir name; scripts/check.sh relies on it).
 # Target set: README.md layer diagram. A "crates/*" glob errors while crates/ is empty.
-members = []
+members = ["crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-predicates", "crates/rumi-structural", "crates/rumi-thermal"]
 
 [workspace.package]
 edition = "2024"
@@ -15,10 +15,11 @@ rust-version = "1.85"
 # Verify every version before first use (E0-01). Do not guess.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"       # verified 2026-09-26: 0.11.0, rust-version 1.85
 schemars = "0.8"
 thiserror = "2"
 nalgebra = "0.33"
-faer = "0.20"
+faer = { version = "0.24.4", default-features = false, features = ["std", "sparse-linalg"] }  # verified 2026-09-26: 0.24.4, MIT, rust-version 1.84
 robust = "1"
 spade = "2"
 proptest = "1"

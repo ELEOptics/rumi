@@ -1,0 +1,19 @@
+[package]
+name = "rumi-structural"
+version = "0.1.0"
+description = "Linear static thermo-elasticity on a tet mesh, driven by a thermal run's temperatures"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { path = "../rumi-core" }
+rumi-fem = { path = "../rumi-fem" }
+rumi-jobs = { path = "../rumi-jobs" }
+rumi-mesh = { path = "../rumi-mesh" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+rumi-thermal = { path = "../rumi-thermal" }

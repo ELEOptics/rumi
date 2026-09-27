@@ -1,0 +1,17 @@
+[package]
+name = "rumi-fem"
+version = "0.1.0"
+description = "In-house Tet4 finite elements: steady conduction assembly and sparse Cholesky solve"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+faer = { workspace = true }
+rumi-core = { path = "../rumi-core" }
+rumi-mesh = { path = "../rumi-mesh" }
+
+[dev-dependencies]
+rumi-predicates = { path = "../rumi-predicates" }

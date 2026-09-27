@@ -1,0 +1,29 @@
+# render
+
+Demo tool: turns a run's `result.vtk` (from `rumi-thermal` or `rumi-structural`) into a PNG with pyvista,
+off-screen. Not in CI (headless GL on Ubuntu is its own problem). PNGs are never committed
+(`.gitignore` here ignores `*.png` and `.venv/`).
+
+## Setup (once)
+```sh
+python3 -m venv tools/render/.venv
+tools/render/.venv/bin/pip install -r tools/render/requirements.txt
+```
+
+## Use
+```sh
+tools/render/.venv/bin/python tools/render/render.py <run dir>/result.vtk o1.png
+tools/render/.venv/bin/python tools/render/render.py <run dir>/result.vtk o2.png --warp [--scale S]
+```
+The image shows the mesh edges and `T_K` as a colour map with a labelled colour bar. A uniform field (its
+range only round-off) is drawn over T +- 0.5 K. `--warp` needs `u_mm`: the mesh is warped by `u_mm` times
+the scale factor printed on the image (default: largest |u| drawn as 5% of the bounding-box diagonal),
+see-through, with the undeformed bounding box in black.
+
+The O1 and O2 tests print their run directories (`cargo test -p rumi-thermal -p rumi-structural -- --nocapture`).
+
+## Attach to a PR
+```sh
+gh pr edit <pr> --attach './o1.png#O1: T along the bar' --attach './o2.png#O2: free expansion, warped'
+```
+Without a body flag the PR body is kept and the images are appended to it.

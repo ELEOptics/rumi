@@ -1,4 +1,4 @@
-# CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds deny, predicate lint,
+# CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds predicate lint,
 # test immutability). Nightly corpus.yml arrives with E1-08.
 name: ci
 on:
@@ -14,4 +14,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
+      - uses: taiki-e/install-action@v2   # prebuilt binary; same version as CLAUDE.md Commands
+        with: { tool: cargo-deny@0.20.2 }
+      # Gmsh (tools/oracle-gmsh/README.md). libgmsh.so needs these even headless (knowledge/11-quirks.md).
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2
+          libfontconfig1 libxinerama1 libx11-6 libgomp1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          python -m venv tools/oracle-gmsh/.venv
+          tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
+          echo "$PWD/tools/oracle-gmsh/.venv/bin" >> "$GITHUB_PATH"
+      - run: gmsh --version
       - run: scripts/check.sh

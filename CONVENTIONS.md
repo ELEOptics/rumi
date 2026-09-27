@@ -25,8 +25,10 @@ or solver code. Convention drift across sessions is a known failure mode.
 | Stress, modulus, pressure | Pa | `Stress` |
 | Density | kg/m³ | `Density` |
 | Conductivity | W/(m·K) | `Conductivity` |
+| Heat flow | W | `HeatFlow` |
 | Specific heat | J/(kg·K) | `SpecificHeat` |
 | CTE | 1/K | `Cte` |
+| Ratio (e.g. Poisson) | 1 | `Ratio` |
 | dn/dT | 1/K | `DnDt` |
 | Wavelength | µm | `Wavelength` |
 Mixed mm/m is deliberate (optics and CAD in mm; materials in SI). Conversions are inside
