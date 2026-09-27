@@ -24,7 +24,7 @@ parallel sessions.
 
 | Plan | Scope | Exit criterion | Status |
 |---|---|---|---|
-| R1 Walking skeleton | STEP → Gmsh subprocess → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run. Minimal slices of E0-01, E0-02 (license scan, bare-ignore check), E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in CI: linear T profile, free thermal expansion u = αΔT·x | active (plan #4, `agent_docs/plans/4-walking-skeleton.md`) |
+| R1 Walking skeleton | STEP → Gmsh subprocess → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run. Minimal slices of E0-01, E0-02 (license scan, bare-ignore check), E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in CI: linear T profile, free thermal expansion u = αΔT·x | done (plan #4, `agent_docs/plans/4-walking-skeleton.md`) |
 | R2 Trustworthy solvers | E1-01 (solver-sourcing ADR), E1-04, E2-03 (OQ-10 review first), E5-05, E6-03, E6-04, E6-05 | E5 and E6 exit criteria on the skeleton's mesh path | later |
 | R3 Sample assembly to aurora | E1-07 [HUMAN], E0-05, E3-09 (tags from STEP names), E7-03 (aurora field format, ADR) | E7 exit criterion: fields on the lens assembly's `opt:` faces, readable by aurora | later |
 | R4 Harness | Rest of E0-02 (predicate lint, immutability diff), E1-08, E1-09, E2-05, E2-06, E4-02, E4-03, E4-11, E4-12 | Predicates pass adversarial suites vs `rug`; mesh checkers and corpus scoreboard run in CI | later |
@@ -206,3 +206,5 @@ answered; OQ-10 (materials split) added.
 2026-09-26: renamed stopkit → rumi, crate prefix `sk-` → `rumi-` (ADR-0015). Entries above use the new names.
 2026-09-26 (plan #4): Plans table reshaped into vertical rows R1–R7; R1 walking skeleton active. R1 skips OCCT
 (Gmsh imports STEP itself), so ADR-0004 waits for R5.
+2026-09-26 (plan #4): R1 done. Its exit criterion said "green in CI"; CI does not gate (no runners, no paid
+minutes; human), so the analytic bar tests are green in the local `scripts/check.sh`.

@@ -1,7 +1,7 @@
 # Plan #4: Walking skeleton: STEP to temperature and displacement fields
 
-Status: approved 2026-09-26
-Branch: `plan/4-walking-skeleton`   PR: #<pr>   Depends on: none   Roadmap: `agent_docs/roadmaps/rumi.md`
+Status: done 2026-09-26
+Branch: `plan/4-walking-skeleton`   PR: #17   Depends on: none   Roadmap: `agent_docs/roadmaps/rumi.md`
 
 ## Problem
 rumi has no code. The roadmap's rows are horizontal layers, and no one can yet see a STEP file turn into
@@ -121,3 +121,4 @@ Demo: run O1 and O2, `tools/render/render.py` on each printed run's `result.vtk`
 2026-09-26: M3 added at the M1 review (human): passing tests are not enough evidence to review; results as VTK plus PNGs attached to the PR (never committed). Work item #22, O4, milestone P4 M3.
 2026-09-26: CR #23 accepted (orchestrator): `FacePlane` and `Axis` move to `rumi-mesh` so structural can use them without depending on thermal; work item #24, #14 now After #24.
 2026-09-26: CI does not gate (human): no runners and no paid Actions minutes, so the local `scripts/check.sh` is the gate for M3 and plan end (recorded in `CLAUDE.md`).
+2026-09-26: done; M1–M3 demoed, PR #17 ready for review.
