@@ -10,32 +10,27 @@ ADRs: 0001–0015 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014
 A living document: the only agent_docs artifact edited as work lands. The planner scopes the next plan
 from it; the orchestrator ticks the plan's row at plan end.
 
-**Next step: reshape.** The rows below are the original epics, translated verbatim (2026-09-26). They are
-horizontal layers; the workflow wants vertical plans with a walking skeleton first. The first `/plan`
-session re-slices them. Proposed starting point: a thin end-to-end skeleton on the subprocess backends
-ADR-0004/0005 already allow (STEP → OCCT tessellate → Gmsh tet → Tet4 steady thermal → linear static →
-displacements on tagged optical faces; the optical half is aurora's), then plans that replace one layer at a time in-house against the skeleton's
-output. E3 (11 items) and E4 (13 items) each need about two plans once milestones are vertical.
-Facts for that session: aurora's NURBS code (about 4,200 lines in `aurora_tools`, `geometry/nurbs` and
+**Reshaped 2026-09-26** (plan #4): the E0–E9 epics were horizontal layers; the Plans table now lists vertical
+rows, walking skeleton first. The backlog tables below keep the original ids.
+Facts for later rows: aurora's NURBS code (about 4,200 lines in `aurora_tools`, `geometry/nurbs` and
 `geometry/b_spline`; it also uses aurora's `bvh`, `error` and `sample`) moves into `rumi-nurbs` (OQ-1); `ELEOptics/ro-nurbs` (public) wraps openNURBS, a possible oracle for the ON_Brep port
 (ADR-0003); aurora is private (OQ-3).
 
 ## Plans
-In order. A row becomes a plan (`agent_docs/plans/<n>-<slug>.md`) only when it is next. Exit criteria
-are the original epic gates. E4 and E5 can run in parallel after E3; E6 after E5-03; E7 after E4 and E6.
+In order. A row becomes a plan (`agent_docs/plans/<n>-<slug>.md`) only when it is next. Rows are vertical
+slices (reshaped 2026-09-26); the Scope column cites the backlog ids below, which keep their E-numbers.
+After R1, rows R2 and R3 are independent (disjoint crates), as are R4 and R5: each pair can run in
+parallel sessions.
 
 | Plan | Scope | Exit criterion | Status |
 |---|---|---|---|
-| E0 Foundation | Backlog table E0 below | CI green on empty workspace; license scan active; knowledge base indexed | next |
-| E1 Research and specs | Backlog table E1 below | Solver-sourcing ADR approved; E1-05 and E1-06 specs approved; fixtures present | later |
-| E2 Core crates | Backlog table E2 below | Core crates documented and tested; predicates pass adversarial suites vs `rug` | later |
-| E3 Kernel | Backlog table E3 below | STEP round trip matches OCCT on all fixtures; ≥90% corpus pass on face/edge/bbox/area/volume | later |
-| E4 Meshing | Backlog table E4 below | Tet mesh of sample assembly: min dihedral >15°, all checkers pass, all optical faces tagged; corpus scoreboard published | later |
-| E5 FEM core and thermal | Backlog table E5 below | Thermal benchmarks and MMS order pass | later |
-| E6 Structural | Backlog table E6 below | Structural benchmarks and MMS order pass; cross-check vs external solver within tolerance | later |
-| E7 Fields for aurora | Backlog table E7 below (the rest moved to aurora, ADR-0014) | Temperature and displacement fields on the sample assembly's tagged optical faces, with frames and provenance, readable by aurora; free thermal expansion matches analytic | later |
-| E8 MCP servers, CLI, agent guide | Backlog table E8 below | Fresh agent completes a thermal-structural run from the guide; contract tests green | later |
-| E9 UI spec | Backlog table E9 below | UI spec approved | later |
+| R1 Walking skeleton | STEP → Gmsh subprocess → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run. Minimal slices of E0-01, E0-02 (license scan, bare-ignore check), E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in CI: linear T profile, free thermal expansion u = αΔT·x | active (plan #4, `agent_docs/plans/4-walking-skeleton.md`) |
+| R2 Trustworthy solvers | E1-01 (solver-sourcing ADR), E1-04, E2-03 (OQ-10 review first), E5-05, E6-03, E6-04, E6-05 | E5 and E6 exit criteria on the skeleton's mesh path | later |
+| R3 Sample assembly to aurora | E1-07 [HUMAN], E0-05, E3-09 (tags from STEP names), E7-03 (aurora field format, ADR) | E7 exit criterion: fields on the lens assembly's `opt:` faces, readable by aurora | later |
+| R4 Harness | Rest of E0-02 (predicate lint, immutability diff), E1-08, E1-09, E2-05, E2-06, E4-02, E4-03, E4-11, E4-12 | Predicates pass adversarial suites vs `rug`; mesh checkers and corpus scoreboard run in CI | later |
+| R5 In-house STEP and B-rep, OCCT oracle (likely 2 plans) | E1-02, E1-03, E1-05, E1-06, E3-01–E3-11 | E3 exit criterion; ADR-0003 and ADR-0004 verdicts | later |
+| R6 In-house meshing (likely 2 plans) | E4-05–E4-10, E4-13; Gmsh stays as fallback | E4 exit criterion; ADR-0005 verdict | later |
+| R7 Agents | E8, E9 | E8 and E9 exit criteria | later |
 
 ## Shared tables
 
@@ -209,3 +204,5 @@ E7-01/02/04–08 and E8-04 move to aurora (kept here, marked, so their ids stay 
 answered; OQ-10 (materials split) added.
 2026-09-26: OQ-10 default adopted, flagged for review before E2-03 (material name key is brittle); risk added.
 2026-09-26: renamed stopkit → rumi, crate prefix `sk-` → `rumi-` (ADR-0015). Entries above use the new names.
+2026-09-26 (plan #4): Plans table reshaped into vertical rows R1–R7; R1 walking skeleton active. R1 skips OCCT
+(Gmsh imports STEP itself), so ADR-0004 waits for R5.
