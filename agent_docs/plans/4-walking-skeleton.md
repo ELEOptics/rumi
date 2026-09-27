@@ -70,7 +70,7 @@ New crates: `rumi-core`, `rumi-predicates`, `rumi-jobs`, `rumi-mesh`, `rumi-mesh
 
 ## Milestones
 
-### M1: STEP bar to temperatures on tagged faces   GitHub: `P4 M1: STEP to temperatures`
+### M1: STEP bar to temperatures on tagged faces ✅ done 2026-09-26   GitHub: `P4 M1: STEP to temperatures`
 Demo: `cargo test -p rumi-thermal --test o1_bar_steady`, then open the run directory it prints: `manifest.json` (Gmsh version, input hash, upstream mesh run), `fields.json` (T per tagged face), `reactions.json`. `scripts/check.sh` fails on a planted bare `#[ignore]`.   Proves: O1, O3
 
 | Issue | Work item | Files | Test | After |
