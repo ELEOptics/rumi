@@ -23,7 +23,7 @@ Performance is a non-issue: 1M tets/minute suffices. HXT-class speed not needed.
 Test corpus is no longer a decade of bug reports: ABC dataset (~1M STEP models from Onshape)
 gives real CAD at scale on day one.
 
-## Staged approach (roadmap row E4, `agent_docs/roadmaps/stopkit.md`)
+## Staged approach (roadmap row E4, `agent_docs/roadmaps/rumi.md`)
 Harness first (predicates, checkers, generators, scoreboard, minimizer) → Bowyer-Watson core
 → boundary recovery → refinement → slivers → Tet10 → axisymmetric hex mesher later.
 Surface mesher: per-face parametric-space CDT with curvature sizing; sample trim boundaries

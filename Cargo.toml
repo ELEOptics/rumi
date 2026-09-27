@@ -8,7 +8,7 @@ members = []
 edition = "2024"
 license-file = "LICENSE.md"   # ELEO proprietary (ADR-0013)
 publish = false
-repository = "https://github.com/ELEOptics/stopkit"
+repository = "https://github.com/ELEOptics/rumi"
 rust-version = "1.85"
 
 [workspace.dependencies]

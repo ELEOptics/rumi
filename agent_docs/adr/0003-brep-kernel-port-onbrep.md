@@ -1,4 +1,4 @@
-# ADR-0003: B-rep kernel: port the ON_Brep data model; NURBS in sk-nurbs
+# ADR-0003: B-rep kernel: port the ON_Brep data model; NURBS in rumi-nurbs
 
 Status: proposed
 Date: 2026-09-24
@@ -12,8 +12,8 @@ openNURBS (MIT) has the most battle-tested permissive B-rep data model (ON_Brep:
 loops, faces, 2D pcurves, per-entity tolerances). `aurora` already has NURBS evaluation.
 
 ## Decision
-Port the ON_Brep entity model and its invariants to `sk-brep`. NURBS evaluation moves from aurora's
-`aurora_tools` into stopkit's `sk-nurbs` (roadmap item E3-01; aurora re-exports it, ADR-0014). Use `truck` and `foxtrot` as reading
+Port the ON_Brep entity model and its invariants to `rumi-brep`. NURBS evaluation moves from aurora's
+`aurora_tools` into rumi's `rumi-nurbs` (roadmap item E3-01; aurora re-exports it, ADR-0014). Use `truck` and `foxtrot` as reading
 references. Scope excludes booleans, fillets, offsets.
 
 ## Alternatives
@@ -23,5 +23,5 @@ references. Scope excludes booleans, fillets, offsets.
 
 ## Consequences
 - We own topology and trims. Surface-surface intersection is out of scope. STEP import is our own
-  (`sk-step` on `ruststep`).
+  (`rumi-step` on `ruststep`).
 - Verified by: STEP round trip matches OCCT on fixtures and ≥90% of the corpus (roadmap row E3).

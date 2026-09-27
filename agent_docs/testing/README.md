@@ -3,8 +3,8 @@
 Layers, bottom to top. Every work item says which layers it adds to.
 
 1. **Unit tests** in each crate.
-2. **Property tests** (`proptest`) with named adversarial generators in `sk-validate::gen`.
-3. **Invariant checkers** (`sk-validate`), auto-run in debug after mutating ops; also
+2. **Property tests** (`proptest`) with named adversarial generators in `rumi-validate::gen`.
+3. **Invariant checkers** (`rumi-validate`), auto-run in debug after mutating ops; also
    called explicitly in tests.
 4. **Reference implementations**: brute-force O(n^4) empty-sphere for small n;
    arbitrary-precision NURBS evaluator (`rug`); analytic benchmarks (docs in each solver crate).
@@ -12,18 +12,18 @@ Layers, bottom to top. Every work item says which layers it adds to.
    E1-01 for E6-06; Onshape manual references stored as hashed goldens (ADR-guarded).
 6. **Corpus scoreboard**: ABC subset; per-model metrics JSON; CI artifact; regression gate.
 7. **Mutation testing**: `cargo-mutants` weekly; score recorded in `agent_docs/testing/mutation-log.md` (created by the first run).
-8. **Fuzzing**: `cargo-fuzz` on `sk-step` parser and mesh IO.
+8. **Fuzzing**: `cargo-fuzz` on `rumi-step` parser and mesh IO.
 9. **Contract tests**: every MCP tool schema round-trips; scripted end-to-end session in CI.
 
 ## Immutability (ADR-0011)
 CI job `test-immutability` fails a PR that modifies an existing assertion, a value in
-`sk-core::tolerance`, or an expected file under `fixtures/`, unless the PR links an accepted ADR and
+`rumi-core::tolerance`, or an expected file under `fixtures/`, unless the PR links an accepted ADR and
 carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
 start that way and are unskipped by their milestone's last work item (`agent_docs/agents/workflow.md`).
 
 ## Tolerances in tests
-Every numeric tolerance in a test is a named constant from `sk-core::tolerance` or from the
+Every numeric tolerance in a test is a named constant from `rumi-core::tolerance` or from the
 crate's `tests/tolerances.rs` with a justification comment. No inline numbers.
 
 ## Corpus policy

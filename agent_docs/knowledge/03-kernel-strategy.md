@@ -12,7 +12,7 @@ Last verified: 2026-09-24
 | Parasolid / ACIS | Commercial ISV | What SolidWorks/NX/Onshape run on; expensive, slow to negotiate | No |
 | C3D | Commercial, C++ API | More accessible pricing | Fallback only |
 | foxtrot (Formlabs) | Apache-2.0 | Rust STEP viewer with triangulation | Reading reference for STEP→triangles |
-| ruststep (ricosjp) | MIT/Apache | STEP Part 21 parser + EXPRESS codegen in Rust | Base for `sk-step` pending E1-03 |
+| ruststep (ricosjp) | MIT/Apache | STEP Part 21 parser + EXPRESS codegen in Rust | Base for `rumi-step` pending E1-03 |
 | Onshape | SaaS (human has access) | Parasolid; STEP export; tessellation endpoints | Manual oracle only (human decision) |
 
 ## Why porting ON_Brep beats extending truck
@@ -22,8 +22,8 @@ Last verified: 2026-09-24
   onto parametric-space surface meshing.
 - Our scope excludes what truck stalled on (booleans).
 
-## Scope of `sk-brep` v1
+## Scope of `rumi-brep` v1
 In: vertices, edges, trims, loops, faces, shells, solids; 2D/3D curves; surfaces via
-`sk-nurbs` (moved from aurora, ADR-0014) plus analytic (plane, cylinder, cone, sphere, torus); local tolerances;
+`rumi-nurbs` (moved from aurora, ADR-0014) plus analytic (plane, cylinder, cone, sphere, torus); local tolerances;
 queries (bbox, closest point, normal, mass properties); minimal healing (sew, trim gaps).
 Out: booleans, fillets, offsets, surface-surface intersection.

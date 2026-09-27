@@ -8,7 +8,7 @@ Raw float comparisons in orientation and in-sphere tests are the largest class o
 mesher failures (`agent_docs/knowledge/05-ai-failure-modes.md`).
 
 ## Decision
-`sk-predicates` provides orient2d/3d, incircle, insphere with a floating-point filter and exact fallback
+`rumi-predicates` provides orient2d/3d, incircle, insphere with a floating-point filter and exact fallback
 (`robust` crate or a port of Shewchuk 1997, public domain). All kernel and mesher decisions call these.
 CI lints for raw comparisons. Symbolic perturbation (SoS) handles degeneracies in Delaunay.
 

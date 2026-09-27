@@ -2,14 +2,14 @@
 
 - Status: draft | approved | implemented
 - Source: <paper, edition, section, algorithm number> — must be permissive or a paper
-- Crate: sk-<name>; public entry points: <fn signatures with sk-core types>
+- Crate: rumi-<name>; public entry points: <fn signatures with rumi-core types>
 
 ## Purpose
 One paragraph.
 
 ## Inputs and preconditions
-Types, units, tolerances used (by name from sk-core::tolerance), required invariants on
-input (which `sk-validate` checkers must pass first).
+Types, units, tolerances used (by name from rumi-core::tolerance), required invariants on
+input (which `rumi-validate` checkers must pass first).
 
 ## Outputs and postconditions
 Types, units, invariants guaranteed (which checkers the output passes), error variants and
@@ -27,7 +27,7 @@ Expected complexity; budget on the sample assembly and on the corpus.
 
 ## Test plan
 - Unit:
-- Property (named generators from sk-validate::gen):
+- Property (named generators from rumi-validate::gen):
 - Metamorphic:
 - Oracle (if tagged):
 - Checkers run:

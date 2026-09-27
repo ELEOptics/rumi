@@ -13,7 +13,7 @@ or solver code. Convention drift across sessions is a known failure mode.
 - Loop orientation: outer loop counter-clockwise in (u,v) when viewed with the outward
   normal toward the viewer; inner loops clockwise.
 - Edge sense: each edge has exactly two coedges (trims) in a closed shell, with opposite
-  sense. `sk-validate` checks this.
+  sense. `rumi-validate` checks this.
 
 ## Units (internal storage; conversions only at I/O)
 | Quantity | Unit | Type |
@@ -30,13 +30,13 @@ or solver code. Convention drift across sessions is a known failure mode.
 | dn/dT | 1/K | `DnDt` |
 | Wavelength | µm | `Wavelength` |
 Mixed mm/m is deliberate (optics and CAD in mm; materials in SI). Conversions are inside
-`sk-core::units`; never hand-convert in solver code.
+`rumi-core::units`; never hand-convert in solver code.
 
 ## Tolerances
 Three kinds, three types: `DistTol` (mm), `AngTol` (rad), `ParamTol` (dimensionless, in
 the parameter space of a specific curve or surface). Never compare a `ParamTol` to a
 distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live in
-`sk-core::tolerance` with a justification per constant.
+`rumi-core::tolerance` with a justification per constant.
 
 ## NURBS and surfaces
 - Parameter domain is the knot range `[u_min, u_max]`. Do not normalize to [0,1].
@@ -47,7 +47,7 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 ## Meshes
 - Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22.
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
-- Face tags are strings inherited from `sk-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the aurora surface id. stopkit treats tags as opaque strings.
+- Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the aurora surface id. rumi treats tags as opaque strings.
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike
@@ -57,8 +57,8 @@ Owned by aurora (ADR-0014); kept here so both repos read one convention.
   wavelength and in nm.
 
 ## Errors
-- One `Error` enum per crate, all convertible into `sk_core::Error`. Every variant carries
+- One `Error` enum per crate, all convertible into `rumi_core::Error`. Every variant carries
   enough to act on: entity id, tolerance involved, suggested fix.
 
 ## Naming
-- Crates: `sk-<name>`. Modules: snake_case. Types: CamelCase. No abbreviations in public API except `bbox`, `rbm`, `wfe`.
+- Crates: `rumi-<name>`. Modules: snake_case. Types: CamelCase. No abbreviations in public API except `bbox`, `rbm`, `wfe`.

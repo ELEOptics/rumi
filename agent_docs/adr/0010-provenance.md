@@ -7,7 +7,7 @@ Date: 2026-09-24
 STOP results feed engineering decisions; every number must be reproducible and traceable to its inputs.
 
 ## Decision
-Every tool result is written by `sk-jobs` into an immutable run directory keyed by input hash. The
+Every tool result is written by `rumi-jobs` into an immutable run directory keyed by input hash. The
 manifest records tool version, solver settings, git commit, timestamp, wall time and upstream run ids.
 Cache hits skip recomputation.
 

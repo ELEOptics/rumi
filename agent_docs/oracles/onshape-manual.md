@@ -7,6 +7,6 @@ Human-only procedure (agents do not call the Onshape API).
 3. Export tessellation (STL or Onshape tessellation export) at documented chord/angle
    tolerance → `fixtures/msh/<name>-onshape-<chord>-<angle>.stl`.
 4. Record mass properties from Onshape (volume, area, centroid) in `fixtures/<name>.props.toml`.
-5. Agent computes the same from `sk-brep` (E3-05) and compares within registry tolerances.
+5. Agent computes the same from `rumi-brep` (E3-05) and compares within registry tolerances.
 
 Goldens are hashed; changes need an ADR.
