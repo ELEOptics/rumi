@@ -186,3 +186,101 @@ LGPL (deal.II's Apache option is pending the human). This supports ADR-0006's in
 Two uses remain: MFEM (BSD-3) and fenris (MIT/Apache-2.0) as reading and porting sources for element
 formulas and quadrature, and CalculiX (GPL-2.0, subprocess, plain-text `.inp`/`.frd`) as the external
 cross-check oracle for E6-06 (#37), with Elmer as the fallback.
+
+## Meshing
+
+Licence: upstream licence file, licence page or README, checked 2026-09-27; crates.io metadata for crates.
+Maintenance: GitHub API (last push, latest release) or crates.io (last release), 2026-09-27. "Use" is what
+ADR-0002 allows. Only licence files, READMEs, product pages, user guides and papers were read; no mesher
+source. "(unverified)" marks a cell from general knowledge that no page read today confirms.
+
+### Mesh generators (C, C++)
+
+| Candidate | What it is | Licence (verified at) | Use | Maintenance | Fit for rumi |
+|---|---|---|---|---|---|
+| Gmsh 4.15.2 (in use, ADR-0005) | 1D–3D mesher with a CAD layer; reads STEP through its built-in OpenCASCADE; Delaunay, frontal and HXT tet algorithms (unverified); MSH 2/4 (rumi reads MSH), VTK, UNV and more (unverified) | GPL-2.0-or-later with an exception for linking Netgen, METIS, OpenCASCADE and ParaView (https://gmsh.info/LICENSE.txt; https://gmsh.info/ "version 4.15.2, 24 March 2026"). Commercial licence exists (06-licenses.md; not rechecked) | subprocess only | 4.15.2 on 2026-03-24; Université de Liège / Louvain team | **Keep as the temporary mesher and oracle** (`rumi-mesh-gmsh`, `tools/oracle-gmsh`, pin 4.15.2). It also does rumi's STEP import today, through its OCCT |
+| HXT (papers) | Parallel Delaunay tet generation: Hilbert-sorted incremental insertion, then parallel refinement and optimisation. Marot, Pellerin, Remacle, "One machine, one minute, three billion tetrahedra", IJNME 2019, https://arxiv.org/abs/1805.08831; Marot and Remacle, "Quality tetrahedral mesh generation with HXT", 2020 (unverified title) | Paper: arXiv. Code ships inside Gmsh; Gmsh's LICENSE.txt names no separate HXT licence, so treat it as GPL-2.0+ | read the papers; never the code | code in Gmsh | **Reading source** for `rumi-mesh-tet` (E4-06 onwards), if speed ever matters. 04-meshing.md says HXT speed is not needed |
+| TetGen 1.5.0 | Constrained Delaunay tet mesher, boundary recovery, quality refinement | AGPL-3.0-or-later; commercial licence for a one-time fee from WIAS (https://wias-berlin.de/software/tetgen/1.5/FAQ-license.html) | **do not read** (CLAUDE.md); subprocess allowed by licence but not planned | 1.5.0 on 2013-11-04 (https://wias-berlin.de/software/tetgen/) | No. Its algorithm is published in Si's papers (Si 2015, in 07-references.md), which `rumi-mesh-tet` follows |
+| Netgen 6.2.2604 | Advancing-front surface and volume mesher, with an OCC geometry kernel; Python front end with NGSolve (unverified) | LGPL-2.1 (GitHub licence detection on https://github.com/NGSolve/netgen, LICENSE) | subprocess only; do not read (CLAUDE.md) | release v6.2.2604 on 2026-04-30; pushed 2026-09-25; 395 stars, 116 open issues | No. Gmsh already covers the fallback role; a second GPL-family subprocess adds nothing now |
+| MMG 5.8.0 | Remeshing and metric adaptation of surface and tet meshes (mmg2d, mmgs, mmg3d); level-set discretisation (unverified) | LGPL-3.0-or-later (https://raw.githubusercontent.com/MmgTools/mmg/develop/LICENSE) | subprocess only | release v5.8.0 on 2024-10-31; pushed 2026-09-25; 487 stars | Not now. A candidate subprocess post-processor if in-house sliver removal (E4-09) falls short; its adaptation papers are readable |
+| Triangle (Shewchuk; 1.6, unverified) | 2D constrained Delaunay and quality mesher | Copyrighted; "may not be sold or included in commercial products without a license" (https://www.cs.cmu.edu/~quake/triangle.html). Its predicates are public domain (same page) | **no** (rumi is ELEO-proprietary, ADR-0013) | stable, unchanged for years (unverified) | No. Shewchuk's papers on Delaunay refinement are the lawful source; the predicates are already in `robust` |
+
+### Rust meshing crates
+
+Search: crates.io API for "tetrahedral", "tetrahedralization", "delaunay 3d", "tetrahedral mesh", "mesh
+generation" and "constrained delaunay", 2026-09-27. Rows: the backlog's crates, every 3D (tet) generator
+found, and the 2D CDTs a surface mesher could use. Graphics-only triangulators (polygon fill, terrain, games)
+are left out.
+
+| Crate (version) | What it is | Licence (crates.io; repo) | Link? | Maintenance | Fit for rumi |
+|---|---|---|---|---|---|
+| spade 2.15.1 (workspace dependency) | 2D Delaunay, 2D CDT, Delaunay refinement, vertex removal, Voronoi, natural-neighbour interpolation; exact predicates by default (README) | MIT OR Apache-2.0 (crates.io; README; repo LICENSE-MIT and LICENSE-APACHE, https://github.com/Stoeoef/spade) | yes | release 2026-03-24; 19.8M downloads, 339 stars, 16 open issues; one principal author | **Use** for the per-face parametric-space CDT in `rumi-mesh-surf` (E4-05, which already names it), or as its oracle if rumi writes its own; also the cross-section CDT of `rumi-mesh-axi` (E4-13). No 3D |
+| robust 1.2.0 (in use) | Shewchuk's adaptive orient2d/3d, incircle, insphere | MIT OR Apache-2.0 (crates.io; https://github.com/georust/robust) | yes | release 2025-05-10; 24.7M downloads | **Keep** behind `rumi-predicates` (ADR-0007) |
+| delaunator 1.1.0 | 2D Delaunay of points (port of Mapbox Delaunator); no constraints | ISC (crates.io; https://github.com/mourner/delaunator-rs) | yes | release 2026-05-12 | No: no constrained edges, which trimmed faces need |
+| cdt 0.1.0 (foxtrot) | 2D Delaunay and CDT with exact predicates (README) | MIT OR Apache-2.0 (crates.io; foxtrot README) | yes | single release 2021-06-25; foxtrot pushed 2022-09-06 | No as a dependency (unmaintained); spade does more |
+| tritet 3.4.0 | Rust wrapper of Triangle (always) and TetGen (feature `with_tetgen`); C code vendored in `c_code/` | "Without Tetgen, MIT. With Tetgen, AGPL" (README, https://github.com/cpmech/tritet); crates.io "MIT OR AGPL-3.0" | **no** | release 2026-09-24 | Excluded: the MIT half still compiles Triangle, whose licence bars commercial use; the other half is AGPL. Same trap as weka |
+| weka 0.1.0 | "Pure-Rust port of Shewchuk's Triangle" (#27's table) | MIT label (crates.io; repo) | **no** | single release 2026-08-16 | Excluded: a port of Triangle; see the open question in ADR-0016 |
+| delaunay 0.8.2 | d-dimensional Delaunay triangulations and convex hulls, exact predicates, deterministic degeneracy handling (description) | BSD-3-Clause (crates.io; https://github.com/acgetchell/delaunay) | yes | release 2026-09-15; 30 versions | Watch: the only active, permissive 3D Delaunay crate. Unconstrained (no boundary recovery, no refinement), so it is at most an oracle for `rumi-mesh-tet`'s Bowyer-Watson core (E4-06) |
+| dd-delaunay 0.1.1 | d-dimensional Delaunay, "inspired by CGAL" | BSD-3-Clause (crates.io) | licence yes, provenance unclear | single release 2025-03-27 | No. CGAL's triangulation packages are GPL; do not read it to find out how close the inspiration is |
+| rita 0.2.1 | 2D and 3D randomised incremental triangulation | MIT (crates.io; https://github.com/glennDittmann/rita) | yes | release 2025-04-29; 5k downloads | No: research-grade, unconstrained |
+| simple_delaunay_lib 0.2.0 | 2D and 3D Delaunay | MIT (crates.io) | yes | release 2024-02-02 | No: stale, unconstrained |
+| tpt-fem-mesh-gen 0.1.0 | "Dependency-free 3D tetrahedral mesh generation": Delaunay tetrahedralisation and structured meshes (description) | MIT OR Apache-2.0 (crates.io; tpt-fem repo, #27's table) | yes | single release 2026-08-23; 61 downloads | No: no track record (see tpt-fem in #27's table) |
+| gaia-mesh 0.4.0 | Watertight CFD meshes for millifluidic devices, BSP-based | MIT OR Apache-2.0 (crates.io) | yes | release 2026-08-11 | No: domain-specific |
+| outram-park-fork-cfmesh 0.0.1 | Rust port of cfMesh | GPL-3.0-only (crates.io) | **no** | single release 2026-08-04 | Excluded: GPL |
+| shull 0.3.0 | Sweep-hull Delaunay, 2D and 3D | GPL-3.0-only (crates.io) | **no** | release 2026-07-08 | Excluded: GPL |
+| ogeom-mesh 0.3.4, kika 0.7.1, neco-cdt 0.1.0, ghx_constrained_delaunay 0.2.0, i_triangle 0.49.0 | 2D CDTs; ogeom-mesh does per-face edge discretisation and CDT for a B-rep, like E4-05 | MIT OR Apache-2.0, MIT (neco-cdt) (crates.io) | yes | 2026 releases except ghx (2025-03-13) | No: spade covers 2D CDT with more users. ogeom-mesh is worth a look as a design reference for E4-05 |
+
+### Findings
+- No permissive tet mesher exists to depend on, in Rust or C/C++. Every mature one is GPL (Gmsh, with HXT
+  inside), AGPL (TetGen) or LGPL (Netgen, MMG); the permissive Rust 3D crates are unconstrained Delaunay
+  only. This supports ADR-0005: in-house `rumi-mesh-tet` from papers, Gmsh as the subprocess fallback.
+- 2D is solved: spade (MIT/Apache-2.0, exact predicates, CDT and refinement) is already in
+  `[workspace.dependencies]` and fits the per-face CDT of `rumi-mesh-surf`.
+- Licence labels lie in two new ways: tritet and weka carry MIT on crates.io but contain or port Triangle,
+  whose non-commercial clause survives any wrapper; cadrum and occt-wasm (CAD table below) carry MIT and
+  bundle OCCT (LGPL). Check what a crate compiles or ports, not just its `license =`.
+- Gmsh's licence exception covers linking Netgen, METIS, OpenCASCADE and ParaView into Gmsh; it does not
+  weaken the GPL for rumi. Subprocess use (ADR-0005) is unaffected.
+
+## CAD and STEP
+
+Same sources and dates as above. The OCCT rows come from OCCT 8.0.1's user guides (docs, not source).
+
+| Candidate | What it is | Licence (verified at) | Use | Maintenance | Fit for rumi |
+|---|---|---|---|---|---|
+| ruststep 0.4.0 (+ espr, ruststep-derive) | EXPRESS compiler (espr) and Part 21 deserialiser; the crate ships generated AP201 and AP203 modules only. The repo's `schemas/APs` holds AP201–AP240 EXPRESS (AP214 editions included) but **no AP242**. README: "still in experimental stage. DO NOT USE FOR PRODUCT"; serialisation and WHERE rules are TODO (issues #13, #43); open issue #122 "Parse ap214" | Apache-2.0 (crates.io; repo LICENSE, https://github.com/ricosjp/ruststep). 06-licenses.md says MIT/Apache: wrong | yes | release 0.4.0 on 2024-09-20; last push 2025-03-19; 176 stars, 26 open issues | **Doubtful as the base of `rumi-step`.** E1-03 must parse the fixtures and ABC models before rumi depends on it; the fallback is an in-house Part 21 tokenizer plus hand-written entity mapping for the AP203/214/242 geometry and topology subset (the entities `rumi-brep` needs are few) |
+| truck-stepio 0.3.0 | STEP I/O for truck; docs: "Shapes created by set operations cannot be output yet. Input will come further down the road" (docs.rs 0.3.0); master has a `step-to-mesh` example (README) | Apache-2.0 (crates.io; https://github.com/ricosjp/truck/blob/master/LICENSE) | yes | crates.io 0.3.0 on 2024-09-20; truck repo pushed 2026-09-07 (master ahead of crates.io); 1569 stars | Reading reference for mapping STEP entities to B-rep, not a dependency (released input is missing; tied to truck's types) |
+| foxtrot | STEP viewer: parser generated from EXPRESS, triangulation by its `cdt` crate. README: "a proof-of-concept demo, not an industrial-strength CAD kernel… a handful of surfaces that it fails to triangulate"; "No one at Formlabs is paid to maintain this" | MIT OR Apache-2.0 (README; repo LICENSE-MIT and LICENSE-APACHE, https://github.com/Formlabs/foxtrot). 06-licenses.md says Apache-2.0 only | read, port | last push 2022-09-06; 341 stars | **Reading reference** (as ADR-0003 says) for STEP→surface→triangles |
+| step-p21 0.1.1, step-io 0.2.4, stepperoni 0.1.0, cadmpeg-codec-step 0.5.5 | New Part 21 parsers; cadmpeg-codec-step claims AP203, AP214 and AP242 read and write | Apache-2.0; MIT OR Apache-2.0; MIT OR Apache-2.0; Apache-2.0 (crates.io) | yes | all first released 2026; 255–1113 downloads | Watch. None has a track record; E1-03 may compare one against ruststep on the same fixtures |
+| OCCT 8.0.1 | C++ CAD kernel. STEP reader: AP214 CC2, AP203 "and some parts of AP242"; AP242 tessellated entities with `read.step.tessellated`; names, colours and assemblies through XDE (`STEPCAFControl_Reader`); ShapeFix shape healing runs after translation by default, tuned by `read.precision.mode`, `read.precision.val` (default 0.0001 mm), `read.maxprecision.val` (https://occt3d.com/dev/doc/overview/html/occt_user_guides__step.html). BRepMesh_IncrementalMesh: linear and angular deflection, relative mode, InParallel, MinSize, InternalVerticesMode, ControlSurfaceDeflection; one `Poly_Triangulation` per `TopoDS_Face`, edges discretised once and shared by the adjacent faces through `Poly_PolygonOnTriangulation` (https://occt3d.com/dev/doc/overview/html/occt_user_guides__mesh.html) | LGPL-2.1 with the Open CASCADE exception 1.0 (https://raw.githubusercontent.com/Open-Cascade-SAS/OCCT/master/LICENSE_LGPL_21.txt and OCCT_LGPL_EXCEPTION.txt) | subprocess only (ADR-0004); docs readable, source not | release V8.0.1 on 2026-07-30; pushed 2026-09-05; 2918 stars | **Keep as oracle and v1 backend** (ADR-0004). Per-face triangulations with shared edge polygons give exactly the face-tagged, watertight surface mesh the oracle protocol needs |
+| pythonocc-core 8.0.1 | SWIG Python wrapper of OCCT 8.0.1; conda-forge; release notes: faster `ShapeTesselator` with parallel face processing, mesh face export (https://github.com/tpaviot/pythonocc-core/releases) | LGPL-3.0 (GitHub licence detection, https://github.com/tpaviot/pythonocc-core) | subprocess only | release 8.0.1 on 2026-09-23; 1975 stars, 297 open issues | **Keep** as the `tools/oracle-occt` runtime (ADR-0004); pin 8.0.1 when E3-08 builds it |
+| opencascade 0.3.0, occt-sys 7.8.1 | Rust bindings that statically build OCCT | LGPL-2.1 (crates.io; https://github.com/bschwind/opencascade-rs) | **no** | release 2026-08-24/22 | Excluded: links OCCT (ADR-0004 says never linked) |
+| cadrum 0.8.20, occt-wasm 4.0.0 | Rust CAD on statically linked OCCT; OCCT compiled to WebAssembly | MIT; MIT OR Apache-2.0 (crates.io) | **no** | 2026 releases | Excluded: the label is permissive, but both bundle OCCT (LGPL-2.1) |
+
+### Findings
+- ADR-0003's "STEP import is our own (`rumi-step` on `ruststep`)" rests on a crate that calls itself
+  experimental, has not released in two years and ships no AP242 schema. Treat ruststep as unproven until
+  E1-03 runs; plan for an in-house Part 21 reader as the fallback.
+- OCCT via pythonocc (subprocess) does everything the oracle needs: AP203/214 and partial AP242 import,
+  default ShapeFix healing, deflection-controlled per-face tessellation with shared edge nodes, so face ids
+  survive into the mesh. Today rumi reaches OCCT only inside Gmsh; `tools/oracle-occt` does not exist yet
+  (E3-08).
+- 06-licenses.md has three rows this section corrects: ruststep is Apache-2.0 only, foxtrot is MIT OR
+  Apache-2.0, MMG is LGPL-3.0-or-later. Netgen (LGPL-2.1) and pythonocc-core (LGPL-3.0) are not in it.
+
+## Recommendation (ADR-0016)
+
+Keep the in-house strategy; nothing found justifies superseding ADR-0006, and the meshing and CAD findings
+support ADR-0005, ADR-0003 and ADR-0004 as written, with one caveat on ruststep.
+
+| Layer | Build in-house | Depend on (permissive) | Read or port (permissive, papers) | Subprocess oracle or fallback (GPL family) |
+|---|---|---|---|---|
+| Sparse solve | thin wrappers in `rumi-fem` | faer 0.24 (Cholesky, LU, CG) | — | MUMPS: open question |
+| FEM | `rumi-fem` Tet4/Tet10, `rumi-thermal`, `rumi-structural` (ADR-0006) | — | MFEM, fenris | CalculiX (E6-06, #37); Elmer as fallback |
+| Surface mesh | `rumi-mesh-surf` (ADR-0005) | spade (2D CDT), robust (predicates) | foxtrot, truck-meshalgo, ogeom-mesh; Shewchuk's papers | Gmsh 4.15.2 |
+| Tet mesh | `rumi-mesh-tet` (ADR-0005) | — (delaunay 0.8 as a test oracle at most) | Si 2015, HXT papers, Shewchuk | Gmsh 4.15.2; MMG if slivers resist |
+| STEP, B-rep | `rumi-step`, `rumi-brep` (ADR-0003) | ruststep only if E1-03 passes | openNURBS, truck, foxtrot | OCCT 8.0.1 through pythonocc-core 8.0.1 (ADR-0004) |
+
+Risks: faer's and spade's bus factor of one (mitigation: each stays behind a rumi function); ruststep's
+maturity (mitigation: E1-03 decides, in-house Part 21 fallback); nested dissection and AMG for large 3D
+solves (kryst watched). The human's open questions are listed in ADR-0016.
