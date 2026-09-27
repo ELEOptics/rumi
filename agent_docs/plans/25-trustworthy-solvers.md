@@ -60,7 +60,7 @@ Not core: `rumi-fem` gains `rumi-mesh-gmsh` as a dev-dependency (its own `Cargo.
 
 ## Milestones
 
-### M1: Solver sourcing decided   GitHub: `P25 M1: Solver sourcing decided`
+### M1: Solver sourcing decided ✅ done 2026-09-27 (ADR-0016 awaits the human at the demo)   GitHub: `P25 M1: Solver sourcing decided`
 Demo: read `10-solver-options.md`, rerun the benchmark with the command it gives, decide ADR-0016.   Proves: O6
 No code acceptance test: the outcome is a decision.
 
