@@ -11,17 +11,34 @@ pub enum Error {
         /// What is missing, e.g. `"rumi_thermal::run_steady_from_step"`.
         what: &'static str,
     },
+    /// An operation that ran and failed: io, a subprocess, a solve.
+    Failed {
+        /// What failed, e.g. `"io"`, `"gmsh"`, `"cholesky"`.
+        what: &'static str,
+        /// The underlying cause, as text.
+        detail: String,
+    },
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
+            Error::Failed { what, detail } => write!(f, "{what}: {detail}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Failed {
+            what: "io",
+            detail: e.to_string(),
+        }
+    }
+}
 
 /// Quantities in rumi's internal units (`CONVENTIONS.md`, Units). Convert only at I/O.
 pub mod units {
@@ -157,5 +174,18 @@ mod tests {
             Some(&Error::NotImplemented { what: "stub" })
         );
         assert_eq!(e.to_string(), "not implemented: stub");
+    }
+
+    #[test]
+    fn io_error_converts_into_failed() {
+        fn open() -> Result<(), Error> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no mesh.msh",
+            ))?
+        }
+        let e = open().unwrap_err();
+        assert!(matches!(e, Error::Failed { what: "io", .. }), "{e:?}");
+        assert!(e.to_string().contains("no mesh.msh"), "{e}");
     }
 }
