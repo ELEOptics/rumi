@@ -117,6 +117,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-predicates",
+]
+
+[[package]]
 name = "rumi-predicates"
 version = "0.1.0"
 dependencies = [
