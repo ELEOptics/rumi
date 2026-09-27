@@ -88,7 +88,7 @@ Demo: `cargo test -p rumi-thermal --test o1_bar_steady`, then open the run direc
 | #21 | `rumi_core::Error::Failed { what, detail }` and `From<io::Error>`, CR #20 | `crates/rumi-core/src/lib.rs` | io error converts by `?` into `Failed` | #5 |
 | #13 | `rumi-thermal` steady conduction: pick faces by `FacePlane`, fixed T, k by value → nodal T; `nodal.json`, `fields.json`, `reactions.json` in a run whose upstream is the mesh run; wire `run_steady_from_step`; unskip O1 | `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/tests/o1_bar_steady.rs` | O1 green; unit test on a hand-built mesh | #7, #11, #12, #21 |
 
-### M2: temperatures drive displacements   GitHub: `P4 M2: Temperatures to displacements`
+### M2: temperatures drive displacements ✅ done 2026-09-26   GitHub: `P4 M2: Temperatures to displacements`
 Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed structural run's `fields.json` holds u per tagged face, and its manifest chains back through the thermal run to the mesh run. ADR-0006 verdict.   Proves: O2
 
 | Issue | Work item | Files | Test | After |
