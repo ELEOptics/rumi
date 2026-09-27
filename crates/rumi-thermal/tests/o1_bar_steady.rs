@@ -43,6 +43,11 @@ fn bar_linear_profile() {
     .expect("thermal run");
     let dir = runs_root.join(run.as_str());
     println!("thermal run: {}", dir.display());
+    assert!(
+        dir.join("result.vtk").is_file(),
+        "result.vtk in {}",
+        dir.display()
+    );
 
     // Every node: T = 300 K + z * 1 K/mm.
     let nodal = read_json(&dir.join("nodal.json"));

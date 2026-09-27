@@ -9,8 +9,10 @@ use rumi_core::{Length, Point3};
 use rumi_predicates::Orientation;
 
 pub mod msh;
+pub mod vtk;
 
 pub use msh::read_msh;
+pub use vtk::write_vtk;
 
 /// A Tet4 volume mesh with its tagged boundary triangles.
 #[derive(Debug, Clone, PartialEq, Default)]

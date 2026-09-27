@@ -11,8 +11,9 @@ pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
-/// solves steady conduction with conductivity `k`, and writes `nodal.json`, `fields.json` and
-/// `reactions.json` in a run under `runs_root` whose upstream is the mesh run.
+/// solves steady conduction with conductivity `k`, and writes `nodal.json`, `fields.json`,
+/// `reactions.json` and `result.vtk` (legacy VTK, point data `T_K`) in a run under `runs_root` whose
+/// upstream is the mesh run.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
@@ -132,6 +133,8 @@ fn steady_run(
         let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
         std::fs::write(run.dir.join(name), text)?;
     }
+    let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
+    std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
 }
 

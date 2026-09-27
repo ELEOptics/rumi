@@ -61,6 +61,11 @@ fn bar_free_expansion() {
     .expect("structural run");
     let dir = runs_root.join(run.as_str());
     println!("structural run: {}", dir.display());
+    assert!(
+        dir.join("result.vtk").is_file(),
+        "result.vtk in {}",
+        dir.display()
+    );
 
     // Every node: u = α·ΔT·(x, y, z).
     let nodal = read_json(&dir.join("nodal.json"));

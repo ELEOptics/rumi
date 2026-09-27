@@ -12,8 +12,9 @@ use serde_json::{Map, Value, json};
 
 /// Solves `K u = f_th` for the thermal strain `alpha (T - t_ref)`, with `T` read from `thermal_run` under
 /// `runs_root` and its mesh from the thermal run's upstream mesh run. Each `(plane, axis)` of `rollers` fixes
-/// the `axis` component of u to zero on the faces in `plane`. Writes `nodal.json` and `fields.json` in a
-/// run under `runs_root` whose upstream is `thermal_run`.
+/// the `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json` and
+/// `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under `runs_root` whose upstream is
+/// `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// run holding `mesh.msh` (a Gmsh mesh run).
@@ -133,5 +134,7 @@ pub fn run_static(
         let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
         std::fs::write(run.dir.join(name), text)?;
     }
+    let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
+    std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
 }
