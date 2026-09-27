@@ -9,11 +9,10 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.
 
 ## Commands (verified 2026-09-26, macOS, rustc 1.94.1 stable)
-- Setup: stable Rust, edition 2024. No crates exist yet: each plan adds the crates it creates to
+- Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Tests: `cargo test --workspace`
-- Everything CI runs: `scripts/check.sh` (fmt, clippy `-D warnings`, test, rustdoc `-D warnings`). Prints
-  "no crates yet" and passes until the first crate exists.
+- Everything CI runs: `scripts/check.sh` (fmt, clippy `-D warnings`, test, rustdoc `-D warnings`).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
 - Hooks: `git config core.hooksPath .githooks` once per clone.
@@ -69,8 +68,6 @@ oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/
 `.githooks/`, and every public API aurora consumes (a breaking change needs an aurora follow-up).
 
 ## Gotchas
-- Cargo errors on a workspace with no members, and on a `crates/*` glob that matches nothing:
-  `scripts/check.sh` skips cargo until the first crate; delete its guard in that work item.
 - `rmcp` and `ruststep` are `"*"` in `Cargo.toml`: pin them in the first item that uses them. Verify every
   crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
 - Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).

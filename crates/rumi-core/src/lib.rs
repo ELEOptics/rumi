@@ -1,0 +1,151 @@
+//! Units, tolerances and the error type shared by every rumi crate (ADR-0009, `CONVENTIONS.md`).
+
+pub mod tolerance;
+
+/// The error every rumi crate's own error converts into (`CONVENTIONS.md`, Errors).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// A path that exists in the API but has no implementation yet. Never a fake result.
+    NotImplemented {
+        /// What is missing, e.g. `"rumi_thermal::run_steady_from_step"`.
+        what: &'static str,
+    },
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Quantities in rumi's internal units (`CONVENTIONS.md`, Units). Convert only at I/O.
+pub mod units {
+    macro_rules! quantity {
+        ($(#[$doc:meta])* $name:ident, $unit:literal) => {
+            $(#[$doc])*
+            #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
+            pub struct $name(f64);
+
+            impl $name {
+                #[doc = concat!("From a value in ", $unit, ".")]
+                pub const fn new(value: f64) -> Self {
+                    Self(value)
+                }
+                #[doc = concat!("The value in ", $unit, ".")]
+                pub const fn value(self) -> f64 {
+                    self.0
+                }
+            }
+        };
+    }
+
+    quantity!(
+        /// Length, stored in mm.
+        Length,
+        "mm"
+    );
+    quantity!(
+        /// Absolute temperature, stored in K.
+        Temperature,
+        "K"
+    );
+    quantity!(
+        /// Thermal conductivity, stored in W/(m·K).
+        Conductivity,
+        "W/(m·K)"
+    );
+    quantity!(
+        /// Stress, modulus or pressure, stored in Pa.
+        Stress,
+        "Pa"
+    );
+    quantity!(
+        /// Coefficient of thermal expansion, stored in 1/K.
+        Cte,
+        "1/K"
+    );
+    quantity!(
+        /// Dimensionless ratio, e.g. Poisson's ratio.
+        Ratio,
+        "1 (dimensionless)"
+    );
+
+    /// mm per m.
+    const MM_PER_M: f64 = 1000.0;
+    /// 0 °C in K.
+    const ZERO_CELSIUS_K: f64 = 273.15;
+
+    impl Length {
+        /// From a value in m.
+        pub fn from_m(m: f64) -> Self {
+            Self(m * MM_PER_M)
+        }
+        /// The value in m.
+        pub fn m(self) -> f64 {
+            self.0 / MM_PER_M
+        }
+    }
+
+    impl Temperature {
+        /// From a value in °C.
+        pub fn from_celsius(c: f64) -> Self {
+            Self(c + ZERO_CELSIUS_K)
+        }
+        /// The value in °C.
+        pub fn celsius(self) -> f64 {
+            self.0 - ZERO_CELSIUS_K
+        }
+    }
+
+    /// A point in a right-handed frame, coordinates in mm.
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct Point3 {
+        pub x: Length,
+        pub y: Length,
+        pub z: Length,
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn length_round_trips_through_m() {
+            let l = Length::new(250.0);
+            assert_eq!(l.m(), 0.25);
+            assert_eq!(Length::from_m(l.m()), l);
+        }
+
+        #[test]
+        fn temperature_round_trips_through_celsius() {
+            assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
+            let t = Temperature::new(1000.0);
+            assert_eq!(Temperature::from_celsius(t.celsius()), t);
+        }
+    }
+}
+
+pub use units::{Conductivity, Cte, Length, Point3, Ratio, Stress, Temperature};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_implemented_converts_into_error() {
+        fn stub() -> Result<(), Box<dyn std::error::Error>> {
+            Err(Error::NotImplemented { what: "stub" })?
+        }
+        let e = stub().unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<Error>(),
+            Some(&Error::NotImplemented { what: "stub" })
+        );
+        assert_eq!(e.to_string(), "not implemented: stub");
+    }
+}

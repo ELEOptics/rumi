@@ -5,9 +5,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# ponytail: cargo errors on a workspace with no members; delete this guard with the first crate.
-if ! ls crates/*/Cargo.toml >/dev/null 2>&1; then echo "check.sh: no crates yet, nothing to check"; exit 0; fi
-
 if [ "${1:-}" = --fast ]; then
   # What the worker touched: tracked changes plus new files.
   changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
