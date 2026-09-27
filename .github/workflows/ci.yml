@@ -1,4 +1,4 @@
-# CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds deny, predicate lint,
+# CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds predicate lint,
 # test immutability). Nightly corpus.yml arrives with E1-08.
 name: ci
 on:
@@ -14,4 +14,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
+      - uses: taiki-e/install-action@v2   # prebuilt binary; same version as CLAUDE.md Commands
+        with: { tool: cargo-deny@0.20.2 }
       - run: scripts/check.sh

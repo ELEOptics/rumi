@@ -16,6 +16,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
 - Hooks: `git config core.hooksPath .githooks` once per clone.
+- License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
 
 Keep this section to commands. No counts or dated measurements: they rot.
 
