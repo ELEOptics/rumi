@@ -84,7 +84,8 @@ Demo: `cargo test -p rumi-thermal --test o1_bar_steady`, then open the run direc
 | #11 | `rumi-mesh-gmsh` and `tools/oracle-gmsh`: write the `.geo`, spawn the pinned `gmsh`, read the mesh, store `mesh.msh` in a `rumi-jobs` run with the Gmsh version; clear error when `gmsh` is missing; CI installs Gmsh; protocol doc; quirk in `11-quirks.md`; `CLAUDE.md` setup line | `crates/rumi-mesh-gmsh/src/lib.rs`, `tools/oracle-gmsh/requirements.txt` (+ `ci.yml`, `agent_docs/oracles/gmsh.md`, `11-quirks.md`, `CLAUDE.md`) | meshing `bar.step` gives 6 tags, bbox 10×10×100 mm; CI green | #6, #8, #10 |
 | #19 | `rumi-core` `HeatFlow` quantity (W), CR #18 | `crates/rumi-core/src/lib.rs` (+ `CONVENTIONS.md`) | `HeatFlow::new(x).value() == x` | #5 |
 | #12 | `rumi-fem`: Tet4 volume and gradients; conduction stiffness on a `VolumeMesh` to sparse; Dirichlet by elimination; `faer` Cholesky solve; reaction flux at fixed nodes | `crates/rumi-fem/src/tet4.rs`, `crates/rumi-fem/src/assemble.rs` | patch test: a linear T is recovered, and the reaction flux matches k·A·ΔT/L, on a small hand-built cube mesh | #10, #19 |
-| #13 | `rumi-thermal` steady conduction: pick faces by `FacePlane`, fixed T, k by value → nodal T; `nodal.json`, `fields.json`, `reactions.json` in a run whose upstream is the mesh run; wire `run_steady_from_step`; unskip O1 | `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/tests/o1_bar_steady.rs` | O1 green; unit test on a hand-built mesh | #7, #11, #12 |
+| #21 | `rumi_core::Error::Failed { what, detail }` and `From<io::Error>`, CR #20 | `crates/rumi-core/src/lib.rs` | io error converts by `?` into `Failed` | #5 |
+| #13 | `rumi-thermal` steady conduction: pick faces by `FacePlane`, fixed T, k by value → nodal T; `nodal.json`, `fields.json`, `reactions.json` in a run whose upstream is the mesh run; wire `run_steady_from_step`; unskip O1 | `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/tests/o1_bar_steady.rs` | O1 green; unit test on a hand-built mesh | #7, #11, #12, #21 |
 
 ### M2: temperatures drive displacements   GitHub: `P4 M2: Temperatures to displacements`
 Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed structural run's `fields.json` holds u per tagged face, and its manifest chains back through the thermal run to the mesh run. ADR-0006 verdict.   Proves: O2
@@ -107,3 +108,4 @@ Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed stru
 ## Change log
 2026-09-26: approved; issues #5–#16, milestones P4 M1 and P4 M2.
 2026-09-26: CR #18 accepted (orchestrator): `HeatFlow` unit for #12's reaction; work item #19, #12 now After #19.
+2026-09-26: CR #20 accepted (orchestrator): `rumi_core::Error::Failed` so #13 can return mesh, solve and io failures; work item #21, #13 now After #21.
