@@ -8,9 +8,11 @@ use std::collections::BTreeMap;
 use rumi_core::{HeatFlow, Temperature};
 
 mod assemble;
+mod elastic;
 mod tet4;
 
 pub use assemble::solve_conduction;
+pub use elastic::solve_elastic;
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,8 +34,9 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
-    /// The free-node system is not symmetric positive definite: a connected part of the mesh has no
-    /// fixed node, a free node is in no tet, or a tet is degenerate. Fix a temperature on every part.
+    /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
+    /// fixed temperature, or displacement components that leave a rigid-body motion free), a free node
+    /// is in no tet, or a tet is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,
@@ -48,7 +51,8 @@ impl std::fmt::Display for Error {
             }
             Error::Singular { detail } => write!(
                 f,
-                "conduction system is singular ({detail}); fix a temperature on every connected part \
+                "system is singular ({detail}); fix a temperature (conduction) or enough displacement \
+                 components to remove every rigid-body motion (elasticity) on every connected part, \
                  and check no free node is outside every tet"
             ),
         }
