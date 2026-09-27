@@ -60,6 +60,11 @@ pub mod units {
         "W/(m·K)"
     );
     quantity!(
+        /// Heat flow (power), stored in W.
+        HeatFlow,
+        "W"
+    );
+    quantity!(
         /// Stress, modulus or pressure, stored in Pa.
         Stress,
         "Pa"
@@ -122,6 +127,11 @@ pub mod units {
         }
 
         #[test]
+        fn heat_flow_stores_watts() {
+            assert_eq!(HeatFlow::new(2.5).value(), 2.5);
+        }
+
+        #[test]
         fn temperature_round_trips_through_celsius() {
             assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
             let t = Temperature::new(1000.0);
@@ -130,7 +140,7 @@ pub mod units {
     }
 }
 
-pub use units::{Conductivity, Cte, Length, Point3, Ratio, Stress, Temperature};
+pub use units::{Conductivity, Cte, HeatFlow, Length, Point3, Ratio, Stress, Temperature};
 
 #[cfg(test)]
 mod tests {
