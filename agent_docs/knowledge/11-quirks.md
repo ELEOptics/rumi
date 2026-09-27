@@ -12,3 +12,7 @@
   `PATH`. On Linux its `libgmsh.so` needs `libGLU`, `libGL`, `libXrender`, `libXcursor`, `libXfixes`,
   `libXext`, `libXft`, `libfontconfig`, `libXinerama`, `libX11`, `libgomp` (from `objdump -p`), even headless.
   `gmsh --version` prints the bare version on stdout.
+- 2026-09-27 (#26) — faer 0.24.4 `matrix_free::conjugate_gradient` with `InitialGuessStatus::Zero` never
+  writes b into its residual buffer: it returns `NonPositiveDefiniteOperator` or false convergence (true
+  ‖Ax−b‖/‖b‖ = 1). Zero x and pass `MaybeNonZero`. `Diag` as `Precond` multiplies, so Jacobi is the
+  inverse diagonal.
