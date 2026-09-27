@@ -100,3 +100,4 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 
 ## Change log
 2026-09-27: approved; issues #26–#33, milestones P25 M1–M3.
+2026-09-27: CR #38 accepted (orchestrator): `check-tests-touched` ignores `crates/*/examples`, so spike #26's example commits.
