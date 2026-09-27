@@ -10,6 +10,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   holds each fixed tag's heat flow into the body (W), a node on several fixed tags split equally among them.
   Run inputs `fixed` and `k`; upstream the mesh run.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
+  Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
 
 ## Test

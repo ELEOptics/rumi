@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::Point3;
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::{Length, Point3};
 use rumi_predicates::Orientation;
 
 pub mod msh;
@@ -20,6 +21,38 @@ pub struct VolumeMesh {
     pub tets: Vec<[usize; 4]>,
     /// Boundary Tri3 elements by face tag (`gmsh:<surface id>` for a Gmsh mesh). Tags are opaque.
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
+}
+
+/// A coordinate axis of the part's right-handed frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// The x axis.
+    X,
+    /// The y axis.
+    Y,
+    /// The z axis.
+    Z,
+}
+
+/// The plane `axis = at`. Selects every boundary face lying in it (within `rumi_core::tolerance::COINCIDENT`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FacePlane {
+    /// The axis normal to the plane.
+    pub axis: Axis,
+    /// The plane's coordinate along `axis`.
+    pub at: Length,
+}
+
+impl FacePlane {
+    /// True when `p` lies in the plane, within `rumi_core::tolerance::COINCIDENT`.
+    pub fn contains(&self, p: &Point3) -> bool {
+        let c = match self.axis {
+            Axis::X => p.x,
+            Axis::Y => p.y,
+            Axis::Z => p.z,
+        };
+        (c.value() - self.at.value()).abs() <= COINCIDENT.length().value()
+    }
 }
 
 /// Why a mesh could not be read.
@@ -66,3 +99,26 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_plane_contains_on_and_off() {
+        let plane = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(10.0),
+        };
+        let tol = COINCIDENT.length().value();
+        let p = |z: f64| Point3 {
+            x: Length::new(1.0),
+            y: Length::new(2.0),
+            z: Length::new(z),
+        };
+        assert!(plane.contains(&p(10.0)));
+        assert!(plane.contains(&p(10.0 + 0.5 * tol)));
+        assert!(!plane.contains(&p(10.0 + 2.0 * tol)));
+        assert!(!plane.contains(&p(9.0)));
+    }
+}

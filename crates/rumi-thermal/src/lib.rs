@@ -3,38 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::tolerance::COINCIDENT;
-use rumi_core::{Conductivity, Error, Length, Point3, Temperature};
+use rumi_core::{Conductivity, Error, Length, Temperature};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
+pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
-
-/// A coordinate axis of the part's right-handed frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axis {
-    X,
-    Y,
-    Z,
-}
-
-/// The plane `axis = at`. Selects every boundary face lying in it (within `rumi_core::tolerance::COINCIDENT`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FacePlane {
-    pub axis: Axis,
-    pub at: Length,
-}
-
-impl FacePlane {
-    fn contains(&self, p: &Point3) -> bool {
-        let c = match self.axis {
-            Axis::X => p.x,
-            Axis::Y => p.y,
-            Axis::Z => p.z,
-        };
-        (c.value() - self.at.value()).abs() <= COINCIDENT.length().value()
-    }
-}
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
 /// solves steady conduction with conductivity `k`, and writes `nodal.json`, `fields.json` and
@@ -168,6 +142,7 @@ mod tolerances;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::Point3;
     use rumi_predicates::{Orientation, orient3d};
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
