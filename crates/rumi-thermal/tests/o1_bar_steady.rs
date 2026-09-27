@@ -19,7 +19,6 @@ fn z_of(xyz: &Value) -> f64 {
 }
 
 #[test]
-#[ignore = "#13: M1 acceptance"]
 fn bar_linear_profile() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");

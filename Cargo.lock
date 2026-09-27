@@ -646,6 +646,11 @@ name = "rumi-thermal"
 version = "0.1.0"
 dependencies = [
  "rumi-core",
+ "rumi-fem",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-predicates",
  "serde_json",
 ]
 
