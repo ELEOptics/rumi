@@ -1,7 +1,7 @@
 # Plan #25: Trustworthy solvers
 
 Status: approved 2026-09-27
-Branch: `plan/25-trustworthy-solvers`   PR: #<pr>   Depends on: plan #4   Roadmap: `agent_docs/roadmaps/rumi.md` (row R2)
+Branch: `plan/25-trustworthy-solvers`   PR: #34   Depends on: plan #4   Roadmap: `agent_docs/roadmaps/rumi.md` (row R2)
 
 ## Problem
 The walking skeleton (plan #4) proves the Tet4 thermal and structural solvers only on linear fields,
