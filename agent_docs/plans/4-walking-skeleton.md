@@ -15,6 +15,7 @@ thermal strain, and temperatures and displacements out on tagged faces, each ste
 |---|---|---|---|
 | O1 | A STEP part becomes nodal temperatures on tagged faces, in a run directory with provenance | Given `fixtures/step/bar.step` (box 10×10×100 mm at the origin), T = 300 K on the face at z = 0 and 400 K on the face at z = 100 (faces picked by plane), k by value; when `rumi_thermal::run_steady_from_step` runs; then every node's T = 300 K + z·(1 K/mm) within the test tolerance, the heat flow through z = 0 is Q = k·A·ΔT/L (= 0.1·k W, catches mm/m slips), `fields.json` has an entry for each of the 6 `gmsh:<id>` tags, and the manifest chain is thermal → mesh with the Gmsh version recorded | `crates/rumi-thermal/tests/o1_bar_steady.rs::bar_linear_profile` |
 | O2 | The thermal result drives a linear static solve and yields displacements on tagged faces | Given a thermal run of the bar at uniform T0 + ΔT (both ends at the same T), T_ref = T0, α, E, ν by value, u_x = 0 on the face at x = 0, u_y = 0 at y = 0, u_z = 0 at z = 0 (the three rollers remove all six rigid-body modes); when `rumi_structural::run_static` runs on that thermal run; then every node's u = α·ΔT·(x, y, z) within the test tolerance (linear, so exact for Tet4), and the manifest chain is structural → thermal → mesh | `crates/rumi-structural/tests/o2_free_expansion.rs::bar_free_expansion` |
+| O4 | A reviewer sees the O1 and O2 fields as images, without the images entering git | Given the O1 and O2 runs; when they finish, each run dir holds `result.vtk` (legacy VTK, Tet4 as VTK_TETRA, point data `T_K` and/or `u_mm`), and `tools/render/render.py` turns it into a PNG; then the PNGs render in PR #17 via `gh pr edit --attach` and no PNG is committed | `crates/rumi-mesh/src/vtk.rs` unit test; `result.vtk` exists in O1 and O2; PNGs on the PR |
 | O3 | The gate rejects GPL-family dependencies and a bare `#[ignore]` | Given a planted bare `#[ignore]`, or a GPL-licensed dependency; when `scripts/check.sh` runs; then it fails and names the offence. Without them it passes | shell demo in the harness item, red and green recorded on its issue |
 
 ## Non-goals
@@ -26,7 +27,7 @@ thermal strain, and temperatures and displacements out on tagged faces, each ste
 - Full `rumi-predicates` (E2-06: incircle, insphere, filter proofs, `rug` property tests). The skeleton wraps `robust::orient3d` only, for the mesh reader's orientation check.
 - `rumi-validate` and mesh checkers (E2-05, E4-02).
 - Thermal and structural verification suites (E5-05, E6-05), MMS, mount idealizations (E6-03), stress recovery (E6-04), Tet10. Next: the trustworthy-solvers row.
-- VTK output, a CLI, MCP servers. Tests are the demo.
+- VTK XML, MSH and OBJ writers, a CLI, MCP servers, `inspect_mesh` (E4-03). M3 adds legacy VTK output and a demo-only PNG renderer; the rest of E4-01 IO waits for its SPEC.
 - The rest of E0-02: the predicate lint and the test-immutability diff. Next: the harness row.
 - The sample lens assembly (E1-07). Needs you in Onshape; the sample-assembly row.
 
@@ -96,6 +97,13 @@ Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed stru
 | #15 | `rumi-fem` linear elasticity Tet4: B matrix, isotropic D, thermal-strain load, vector assembly, per-component Dirichlet | `crates/rumi-fem/src/elastic.rs` | patch tests on a small cube: uniform strain reproduced; uniaxial stress equals E·ε; uniform ΔT with rollers gives α·ΔT·x | #12 |
 | #16 | `rumi-structural` static: open the thermal run, read its mesh through the upstream chain and its `nodal.json`, rollers by plane → u; `nodal.json` and `fields.json` in a run whose upstream is the thermal run; unskip O2; ADR-0006 verdict | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/tests/o2_free_expansion.rs` (+ `agent_docs/adr/0006-fem-in-house-tet-first.md`) | O2 green | #14, #15 |
 
+### M3: See the fields   GitHub: `P4 M3: See the fields`
+Demo: run O1 and O2, `tools/render/render.py` on each printed run's `result.vtk` (O2 with `--warp`), then `gh pr edit 17 --attach` both PNGs: T along the bar, and the expanded bar coloured by T.   Proves: O4
+
+| Issue | Work item | Files | Test | After |
+|---|---|---|---|---|
+| #22 | Legacy VTK writer in `rumi-mesh` (typed fields, ADR-0009); thermal and structural write `result.vtk` into their run; `tools/render` (pyvista, off-screen, pinned, not in CI) renders a PNG | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-thermal/src/lib.rs`, `crates/rumi-structural/src/lib.rs`, `tools/render/` (+ `crates/rumi-mesh/README.md`) | 1-tet mesh writes the expected VTK text; O1 and O2 gain a `result.vtk` exists assertion | #16 |
+
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
@@ -109,3 +117,4 @@ Demo: `cargo test -p rumi-structural --test o2_free_expansion`; the printed stru
 2026-09-26: approved; issues #5–#16, milestones P4 M1 and P4 M2.
 2026-09-26: CR #18 accepted (orchestrator): `HeatFlow` unit for #12's reaction; work item #19, #12 now After #19.
 2026-09-26: CR #20 accepted (orchestrator): `rumi_core::Error::Failed` so #13 can return mesh, solve and io failures; work item #21, #13 now After #21.
+2026-09-26: M3 added at the M1 review (human): passing tests are not enough evidence to review; results as VTK plus PNGs attached to the PR (never committed). Work item #22, O4, milestone P4 M3.
