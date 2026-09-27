@@ -23,11 +23,11 @@ evidence that the solvers are right and a decided solver-sourcing ADR.
 
 ## Non-goals
 - Convection (Robin) BC and the sphere benchmark (rest of E5-05). Next: R3, if the lens assembly needs a film coefficient.
-- Cantilever, more patch tests and the constrained-bar ΔT (rest of E6-05). A Tet4 cantilever locks in bending; it is meaningful with Tet10. The constrained bar needs reactions or stresses.
-- Tet10 (E5-01). The pre-mortem did not flag Tet4. Later row.
+- Cantilever, more patch tests and the constrained-bar ΔT (rest of E6-05). A Tet4 cantilever locks in bending; it is meaningful with Tet10. The constrained bar needs reactions or stresses. #36.
+- Tet10 (E5-01). The pre-mortem did not flag Tet4. Later row, #35.
 - `rumi-materials` and the OQ-10 review (E2-03), mount idealizations (E6-03), stress recovery (E6-04). Moved to R3, scoped against the lens assembly. So no `Density` or `Acceleration` units: `run_static` takes the body force ρg directly.
 - Nodal max-error order. L2 and H1 are the verification norms.
-- Cross-check against an external solver (E6-06). After ADR-0016 picks the oracle.
+- Cross-check against an external solver (E6-06). After ADR-0016 picks the oracle, #37.
 - Transient conduction (E5-06).
 - A public named-field VTK writer. The MMS tests append their error fields to `write_vtk`'s output (valid legacy VTK).
 
