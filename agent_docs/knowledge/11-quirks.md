@@ -6,3 +6,9 @@
   linking impossible for us. Subprocess only.
 - 2026-09-24 (plan) — truck-meshalgo already uses `spade` for parametric-space CDT; useful
   reading for E4-05.
+- 2026-09-26 (#11) — The pip `gmsh` wheel's `bin/gmsh` is a Python launcher with shebang
+  `#!/usr/bin/env python`, not a rewritten venv shebang. Called by path with the venv not on `PATH`, it runs
+  the system Python and fails with `ModuleNotFoundError: No module named 'gmsh'`. Put the venv's `bin` on
+  `PATH`. On Linux its `libgmsh.so` needs `libGLU`, `libGL`, `libXrender`, `libXcursor`, `libXfixes`,
+  `libXext`, `libXft`, `libfontconfig`, `libXinerama`, `libX11`, `libgomp` (from `objdump -p`), even headless.
+  `gmsh --version` prints the bare version on stdout.

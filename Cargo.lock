@@ -125,6 +125,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-gmsh"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+]
+
+[[package]]
 name = "rumi-predicates"
 version = "0.1.0"
 dependencies = [
