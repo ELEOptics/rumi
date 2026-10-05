@@ -65,6 +65,9 @@ the user's to approve.
   solid's region is `gmsh:<volume tag>` (bar callers pass `{"gmsh:1": k}`). The M1 spike confirms
   `getEntityName` after fragmenting and finds how to write a STEP that carries names (`setEntityName` then
   `gmsh.write`, else named `PRODUCT` lines in the fixture, recorded as its source).
+- Spike #62 answered it: only solid names reach Gmsh, from the STEP's `PRODUCT` name field (the last `/`
+  component of `getEntityName`), and they survive fragmenting; `setEntityName` reaches no STEP and no face name
+  reaches Gmsh by any route, so the fixture's solids are hand-named and faces are named by the #76 map (CR #75).
 - Properties go by value, keyed by region name; a region with no material is an error, never a default.
 - ADR-0018 links outside `agent_docs/adr/` by absolute GitHub URL, so the strict site build passes.
 - No item asserts on `fields.json` changes: the export is a new file, so plan #4's and #25's assertions on
@@ -96,7 +99,7 @@ Core changes, approved with this plan:
 
 ## Milestones
 
-### M1: Names and bonding answered   GitHub: `P60 M1: Names and bonding answered`
+### M1: Names and bonding answered ✅ done 2026-10-05   GitHub: `P60 M1: Names and bonding answered`
 
 Demo: the spike's issue comment and `11-quirks.md` entry (the script that writes a named two-part STEP, and
 the names `getEntityName` returns after fragmenting it); the full `scripts/check.sh` building the site.
@@ -175,3 +178,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: backlog #78 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #80 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #82 into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: M1 accepted: every acceptance check has a machine oracle (the spike's printed names, the full `scripts/check.sh` building the site) and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-05 headless: review M1 round 4 finding (stale Constraints) filed as #84 after round 3; the Constraints text is corrected here.
