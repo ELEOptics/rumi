@@ -8,7 +8,7 @@ Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and human
 Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.
 
-## Commands (verified 2026-09-26, macOS, rustc 1.94.1 stable)
+## Commands
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Tests: `cargo test --workspace`
