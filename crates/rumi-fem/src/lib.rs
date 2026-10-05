@@ -34,6 +34,13 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
+    /// A per-node input (heat source, body force) does not have one value per mesh node.
+    SourceLength {
+        /// How many values were given.
+        len: usize,
+        /// How many nodes the mesh has.
+        nodes: usize,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature, or displacement components that leave a rigid-body motion free), a free node
     /// is in no tet, or a tet is degenerate.
@@ -48,6 +55,12 @@ impl std::fmt::Display for Error {
         match self {
             Error::NodeOutOfRange { node, nodes } => {
                 write!(f, "fixed node {node} is not in the mesh ({nodes} nodes)")
+            }
+            Error::SourceLength { len, nodes } => {
+                write!(
+                    f,
+                    "{len} per-node source values for a mesh of {nodes} nodes"
+                )
             }
             Error::Singular { detail } => write!(
                 f,

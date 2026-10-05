@@ -22,10 +22,8 @@ use crate::{Conduction, Error, tet4};
 /// flow through that face.
 ///
 /// Every connected part of the mesh needs a fixed node and every free node must belong to a tet;
-/// otherwise the system is singular and this returns [`Error::Singular`].
-///
-/// # Panics
-/// When `source.len()` is not the node count.
+/// otherwise the system is singular and this returns [`Error::Singular`]. A `source` that is not one value
+/// per node returns [`Error::SourceLength`].
 pub fn solve_conduction(
     mesh: &VolumeMesh,
     k: Conductivity,
@@ -33,7 +31,12 @@ pub fn solve_conduction(
     fixed: &BTreeMap<usize, Temperature>,
 ) -> Result<Conduction, Error> {
     let n = mesh.nodes.len();
-    assert_eq!(source.len(), n, "one heat source value per node");
+    if source.len() != n {
+        return Err(Error::SourceLength {
+            len: source.len(),
+            nodes: n,
+        });
+    }
     if let Some((&node, _)) = fixed.range(n..).next() {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
@@ -126,4 +129,38 @@ pub fn solve_conduction(
             .map(|(node, r)| (node, HeatFlow::new(r)))
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Length, Point3};
+
+    fn point(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    #[test]
+    fn wrong_length_source_is_an_error() {
+        let mesh = VolumeMesh {
+            nodes: vec![
+                point(0.0, 0.0, 0.0),
+                point(1.0, 0.0, 0.0),
+                point(0.0, 1.0, 0.0),
+                point(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        };
+        let source = vec![HeatGeneration::new(0.0); 3];
+        let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+        assert_eq!(
+            solve_conduction(&mesh, Conductivity::new(1.0), &source, &fixed),
+            Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
+    }
 }
