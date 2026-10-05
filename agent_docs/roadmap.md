@@ -45,7 +45,7 @@ independent (disjoint crates).
 | Row | Plan | Scope | Exit criterion | Status |
 | -- | -- | -- | -- | -- |
 | A | [#4] | Walking skeleton (R1): minimal slices of E0-01, E0-02, E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in the local `scripts/check.sh` | done 2026-09-26 |
-| B | [#25] | Trustworthy solvers (R2): E1-01 (ADR-0016), E1-04, heat source and body force, MMS order and the closed-form slices of E5-05 and E6-05 (rod with generation, gravity column) | MMS L2 ≥ 1.8 and H1 ≥ 0.9, thermal and structural, on the Gmsh bar; rod and gravity column match closed form; ADR-0016 decided | active |
+| B | [#25] | Trustworthy solvers (R2): E1-01 (ADR-0016), E1-04, heat source and body force, MMS order and the closed-form slices of E5-05 and E6-05 (rod with generation, gravity column) | MMS L2 ≥ 1.8 and H1 ≥ 0.9, thermal and structural, on the Gmsh bar; rod and gravity column match closed form; ADR-0016 decided | done |
 | Sample assembly to phos-core |  | R3: E1-07 [HUMAN], E0-05, E2-03 (OQ-10 review first), E6-03, E6-04, convection BC and sphere (rest of E5-05), E3-09 v1 (tags from Gmsh `$PhysicalNames`), E7-03 (phos-core field format, ADR) | Fields on the lens assembly's `opt:` faces, read by phos-core | later |
 | Bending accuracy | [#35], [#36], [#37] | Tet10 (E5-01, E4-10 promotion on the Gmsh path), cantilever and constrained bar ΔT (rest of E6-05), cross-check against the external solver ADR-0016 picks (E6-06) | Tet10 cantilever and constrained bar match closed form; the external solver agrees on the bar and the lens assembly within a relative L2 displacement and a max \|ΔT\| tolerance the plan sets in `rumi-core::tolerance`, each justified | later |
 | Harness |  | R4: rest of E0-02 (predicate lint, tolerance and assertion diff), E2-05, E2-06, E4-02, E4-03 | Predicates pass adversarial suites vs `rug`; mesh checkers run in the local gate | later |
@@ -262,6 +262,7 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-10-05 (plan [#25]): row B done. MMS orders, rod and gravity column met; ADR-0016 accepted (in-house on faer, CalculiX as the external oracle). Backlog from its reviews: #44–#47, #51, #52, #54–#58.
 - 2026-10-04 approval (user): roadmap approved after the two groups and the E9 move.
 - 2026-10-04: aurora renamed phos-core (`ELEOptics/phos-core`, crates `phos_*`); phos is the GUI over phos-core and rumi (ADR-0017). Names outside this Change log updated; entries below keep "aurora".
 - 2026-10-04: review (roadmap-reviewer, claude-fable-5-1)

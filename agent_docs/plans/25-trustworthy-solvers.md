@@ -1,6 +1,6 @@
 # Plan #25: Trustworthy solvers
 
-Status: approved 2026-09-27
+Status: done 2026-10-05
 Branch: `plan/25-trustworthy-solvers`   PR: #34   Depends on: plan #4   Roadmap: `agent_docs/roadmap.md`, row B
 
 ## Problem
@@ -125,3 +125,6 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 2026-10-05: review M3 round 2: 0 blocking, 4 backlog. #53 (wrong-length `temperature` panics in `solve_elastic`) pulled into M3; #54 (`tests/tolerances.rs` comments; comment-only test change, waits as #47), #55 (`too_many_arguments` in both solvers; revisit at E6-01) and #56 (`common::errors` takes `Temperature` for displacements; with #51) stay plain issues. M2 heading marked demoed (#48).
 2026-10-05: review M3 round 3: 0 blocking, 2 backlog, nothing pulled in. #57 (`Error::SourceLength` doc and `Display` don't name `temperature`; a source-only change, waits as #47, or with #54) and #58 (shared one-tet test mesh; with #51, #56) stay plain issues. M3 ticked; O5's oracle is `user`, so the demo is escalated.
 2026-10-05 #59 (user): go
+2026-10-05: `CLAUDE.md` commands re-verified: `cargo test --workspace` and `scripts/check.sh` green on 22525e1 (0 ignored), `--fast` exists, `core.hooksPath` is `.githooks`, cargo-deny 0.20.2, Gmsh venv at `tools/oracle-gmsh/.venv`, stable Rust edition 2024. No change.
+2026-10-05: done. Every work item `done`, M1–M3 demoed, roadmap row B marked done.
+2026-10-05 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
