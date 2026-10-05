@@ -2,6 +2,7 @@
 # Everything CI runs, in one place. Green here = green in CI (modulo OS).
 # --fast: per work item, only the crates the uncommitted change touches (seconds, not minutes).
 #         The orchestrator runs the full gate after each wave (agent_docs/agents/workflow.md).
+# The full gate builds the docs site (zensical.toml): needs network on a cold uvx cache.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -33,3 +34,4 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+[ ! -f zensical.toml ] || uvx zensical@0.0.67 build --strict
