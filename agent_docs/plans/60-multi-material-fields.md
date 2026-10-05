@@ -109,6 +109,7 @@ the site build in the gate before M4's ADR adds a page.
 | #45 reuse | The full `check.sh` builds the docs site (`[ ! -f zensical.toml ] \|\| uvx zensical@0.0.67 build --strict`; the header notes it needs network on a cold `uvx` cache); `.gitignore` gains `site/` | forced (`workflow.md`, Docs: the site build line); first so the strict build guards M4's ADR page; considered stating in `CLAUDE.md` that the site stays out of the gate, ruled out because the workflow standard puts it in | `scripts/check.sh`, `.gitignore` | full `scripts/check.sh` green with the line; `--fast` unchanged | none |
 | #77 | `CLAUDE.md` Commands: Setup says to install `uv` once; the full gate's step list names the site build (review M1 finding 1) | in Setup beside `cargo-deny` and Gmsh, the other one-time gate prerequisites; considered `README.md` only, ruled out because `CLAUDE.md` is where agents read the gate's commands | `CLAUDE.md` | `grep -n uv CLAUDE.md` finds the Setup line | #45 |
 | #78 | `.gitignore` anchors `/site/` (review M1 finding 2) | anchored like `/target`; considered leaving `site/`, ruled out because it hides any `site` directory in the tree | `.gitignore` | `git check-ignore --no-index crates/foo/site/x.html` exits 1; `site/x.html` exits 0 | #45 |
+| #80 | `CLAUDE.md`'s full-gate step list names the ignore-reason check (review M1 round 2 finding 2) | forced: the list claims to be everything `check.sh` runs (#77) | `CLAUDE.md` | `sed -n 16p CLAUDE.md` names it | #77 |
 
 ### M2: Two materials conduct   GitHub: `P60 M2: Two materials conduct`
 
@@ -171,3 +172,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: CR #75 accepted: the face tag map (E3-09 v1's second half, the Risks row's fallback) becomes #76 in M2 after #65; #65's test drops `glass:top`; no oracle or acceptance test changes (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #77 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #78 into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: backlog #80 into M1 (row: Split, CR triage, commit order, wave dispatch).
