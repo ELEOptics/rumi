@@ -3,7 +3,7 @@
 Answer for each candidate: license (verify), API surface and ergonomics for agents, Rust
 binding feasibility, element library, mesh formats, parallelism, maintenance activity
 (last commit, open issues, bus factor), correctness evidence (verification suite), and
-integration cost with `aurora`.
+integration cost with `phos-core`.
 
 ## FEM frameworks
 MFEM (BSD-3), deal.II (LGPL), FEniCSx (LGPL), CalculiX (GPL), Code_Aster (GPL), Elmer,
@@ -21,8 +21,8 @@ ruststep coverage of AP242 entities; foxtrot's STEP handling; truck-stepio; OCCT
 pythonocc: STEP import fidelity, ShapeFix healing, BRepMesh parameters (linear/angular
 deflection), exporting tessellation with face ids.
 
-## Optics coupling references (aurora's side, ADR-0014)
-Which Zernike normalizations `aurora` uses; SigFit conventions (Doyle et al.) for RBM and
+## Optics coupling references (phos-core's side, ADR-0014, ADR-0017)
+Which Zernike normalizations `phos-core` uses; SigFit conventions (Doyle et al.) for RBM and
 figure fitting; interpolation from FEA nodes to optical grid (RBF vs barycentric).
 
 ## Corpus
