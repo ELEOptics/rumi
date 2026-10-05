@@ -70,6 +70,7 @@ fn cube() -> VolumeMesh {
         nodes,
         tets,
         boundary: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

@@ -21,7 +21,10 @@ pub struct VolumeMesh {
     pub nodes: Vec<Point3>,
     /// Tet4 elements in VTK_TETRA order, each positively oriented.
     pub tets: Vec<[usize; 4]>,
+    /// The region of each tet, parallel to `tets` (`gmsh:<volume entity tag>` for a Gmsh mesh). Opaque.
+    pub regions: Vec<String>,
     /// Boundary Tri3 elements by face tag (`gmsh:<surface id>` for a Gmsh mesh). Tags are opaque.
+    /// Interior surfaces (shared by two regions) are not boundary and are not here.
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
 }
 

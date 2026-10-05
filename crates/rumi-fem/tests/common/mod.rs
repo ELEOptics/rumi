@@ -200,6 +200,7 @@ mod tests {
                 .collect(),
             tets: vec![[0, 1, 2, 3]],
             boundary: BTreeMap::new(),
+            ..Default::default()
         }
     }
 

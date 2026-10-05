@@ -74,6 +74,7 @@ mod tests {
             ],
             tets: vec![[0, 1, 2, 3]],
             boundary: Default::default(),
+            ..Default::default()
         };
         let t = [300.0, 310.0, 320.0, 330.5].map(Temperature::new);
         let u = [

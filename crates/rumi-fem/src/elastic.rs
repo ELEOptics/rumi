@@ -262,6 +262,7 @@ mod tests {
             nodes,
             tets,
             boundary: BTreeMap::new(),
+            ..Default::default()
         }
     }
 

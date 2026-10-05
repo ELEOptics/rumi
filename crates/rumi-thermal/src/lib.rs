@@ -204,6 +204,7 @@ mod tests {
             nodes,
             tets,
             boundary,
+            ..Default::default()
         }
     }
 
