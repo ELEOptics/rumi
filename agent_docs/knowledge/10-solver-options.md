@@ -157,7 +157,7 @@ licence file where the two differ (noted). Maintenance: last release on crates.i
 | sim-lib-femm-* 0.4–0.5 | FEMM-style 2D magnetics, electrostatics, heat | MPL-2.0 | human decision | 2026-09-04 | No: 2D, low-frequency electromagnetics |
 | math-fem 0.4.0 (+ math-solvers, math-xem-common) | Multigrid Helmholtz FEM for room acoustics | math-fem GPL-3.0-or-later | **no** | 2026-03-11 | Excluded: GPL |
 | lobatto 0.1.3 | Gauss–Lobatto points and spectral-element basis | LGPL-3.0-only | **no** | 2026-07-29 | Excluded: LGPL |
-| gmt-fem 5.2.2, gmt_dos-clients_fem, fem-macros, fem-cuda-solver | State-space models built from the Giant Magellan Telescope's FEM (a Nastran-style modal model), not a solver | MIT | yes | 2026-04-25 / 2026-08-25 | No for rumi: it is aurora-side integrated modelling |
+| gmt-fem 5.2.2, gmt_dos-clients_fem, fem-macros, fem-cuda-solver | State-space models built from the Giant Magellan Telescope's FEM (a Nastran-style modal model), not a solver | MIT | yes | 2026-04-25 / 2026-08-25 | No for rumi: it is phos-core-side integrated modelling |
 | rlx-fem 0.2.16 | Nonlinear scalar P1 on triangles | MIT OR Apache-2.0 | yes | 2026-09-16, single release | No: 2D scalar |
 | section-properties 0.4.0 | Beam cross-section properties by 2D FE | MIT | yes | 2026-09-23 | No |
 | solid-mechanics 0.1.0, dualis-elastic 0.14.0, pantometry-elastic 0.22.0 | Mechanics-of-materials helpers; "elasticity as a field" | MIT OR Apache-2.0 | yes | 2026-06-02; 2026-08-19; 2026-09-26 | No: not general FEM |
