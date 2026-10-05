@@ -82,6 +82,16 @@ pub mod units {
         "W"
     );
     quantity!(
+        /// Volumetric heat generation, stored in W/m³.
+        HeatGeneration,
+        "W/m³"
+    );
+    quantity!(
+        /// Body force per unit volume (one component), stored in N/m³.
+        BodyForce,
+        "N/m³"
+    );
+    quantity!(
         /// Stress, modulus or pressure, stored in Pa.
         Stress,
         "Pa"
@@ -149,6 +159,16 @@ pub mod units {
         }
 
         #[test]
+        fn heat_generation_stores_watts_per_cubic_metre() {
+            assert_eq!(HeatGeneration::new(3.5e4).value(), 3.5e4);
+        }
+
+        #[test]
+        fn body_force_stores_newtons_per_cubic_metre() {
+            assert_eq!(BodyForce::new(-9.81e3).value(), -9.81e3);
+        }
+
+        #[test]
         fn temperature_round_trips_through_celsius() {
             assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
             let t = Temperature::new(1000.0);
@@ -157,7 +177,10 @@ pub mod units {
     }
 }
 
-pub use units::{Conductivity, Cte, HeatFlow, Length, Point3, Ratio, Stress, Temperature};
+pub use units::{
+    BodyForce, Conductivity, Cte, HeatFlow, HeatGeneration, Length, Point3, Ratio, Stress,
+    Temperature,
+};
 
 #[cfg(test)]
 mod tests {

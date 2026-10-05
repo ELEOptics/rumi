@@ -5,7 +5,7 @@ mod tolerances;
 
 use std::path::{Path, PathBuf};
 
-use rumi_core::{Conductivity, Cte, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
 use rumi_structural::{Axis, FacePlane, run_static};
 use serde_json::Value;
 
@@ -39,6 +39,7 @@ fn bar_free_expansion() {
         Length::new(5.0),
         &[(plane(Axis::Z, 0.0), hot), (plane(Axis::Z, length), hot)],
         Conductivity::new(1.0),
+        HeatGeneration::default(),
         &runs_root,
     )
     .expect("thermal run");
@@ -55,6 +56,7 @@ fn bar_free_expansion() {
         Stress::new(e),
         Ratio::new(nu),
         Cte::new(alpha),
+        [BodyForce::default(); 3],
         &rollers,
         &runs_root,
     )

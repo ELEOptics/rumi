@@ -5,7 +5,7 @@ mod tolerances;
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Conductivity, Length, Point3, Temperature};
+use rumi_core::{Conductivity, HeatGeneration, Length, Point3, Temperature};
 use rumi_fem::solve_conduction;
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
@@ -86,7 +86,13 @@ fn linear_temperature_and_heat_flow() {
         .map(|n| (n, Temperature::new(linear(mesh.nodes[n].z.value()))))
         .collect();
 
-    let sol = solve_conduction(&mesh, Conductivity::new(k), &fixed).expect("solve");
+    let sol = solve_conduction(
+        &mesh,
+        Conductivity::new(k),
+        &vec![HeatGeneration::default(); mesh.nodes.len()],
+        &fixed,
+    )
+    .expect("solve");
 
     assert_eq!(sol.temperature.len(), mesh.nodes.len());
     for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
@@ -118,4 +124,63 @@ fn linear_temperature_and_heat_flow() {
         "cold face: Q = {q_cold} W, want -{want_q} W"
     );
     assert_eq!(sol.reaction.len(), fixed.len());
+}
+
+/// Whether node `n` of [`cube`] is on its boundary.
+fn on_boundary(n: usize) -> bool {
+    let ijk = [
+        n % (N + 1),
+        (n / (N + 1)) % (N + 1),
+        n / ((N + 1) * (N + 1)),
+    ];
+    ijk.iter().any(|c| [0, N].contains(c))
+}
+
+/// A uniform source q in a cube held at one temperature on its whole boundary: the heat generated, q·V,
+/// leaves through the boundary, so the reactions (heat flow into the body) sum to −q·V.
+#[test]
+fn uniform_source_total_reaction() {
+    let mesh = cube();
+    let q = 1e6;
+    let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+        .filter(|&n| on_boundary(n))
+        .map(|n| (n, Temperature::new(300.0)))
+        .collect();
+    let source = vec![HeatGeneration::new(q); mesh.nodes.len()];
+
+    let sol = solve_conduction(&mesh, Conductivity::new(2.0), &source, &fixed).expect("solve");
+
+    let side_m = Length::new(SIDE_MM).m();
+    let want = -q * side_m.powi(3);
+    let total: f64 = sol.reaction.values().map(|r| r.value()).sum();
+    assert!(
+        (total - want).abs() <= tolerances::HEAT_FLOW_REL * want.abs(),
+        "total reaction {total} W, want {want} W"
+    );
+}
+
+/// The source load is consistent (`∫ N_i q_h dV`, q_h linear per tet), not lumped. With every node fixed
+/// at 0 K the reactions are minus the load vector, and its first moment in z, Σ_n f_n z_n = ∫ q_h z dV, is
+/// exact for a consistent load: for q = c·z it is c·A·L³/3. A lumped load (V/4 per corner) misses it.
+#[test]
+fn linear_source_is_consistent() {
+    let mesh = cube();
+    let c = 1e8; // W/m⁴
+    let z_m = |n: usize| mesh.nodes[n].z.m();
+    let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+        .map(|n| (n, Temperature::new(0.0)))
+        .collect();
+    let source: Vec<HeatGeneration> = (0..mesh.nodes.len())
+        .map(|n| HeatGeneration::new(c * z_m(n)))
+        .collect();
+
+    let sol = solve_conduction(&mesh, Conductivity::new(2.0), &source, &fixed).expect("solve");
+
+    let side_m = Length::new(SIDE_MM).m();
+    let want = -c * side_m.powi(5) / 3.0;
+    let moment: f64 = sol.reaction.iter().map(|(&n, r)| r.value() * z_m(n)).sum();
+    assert!(
+        (moment - want).abs() <= tolerances::HEAT_FLOW_REL * want.abs(),
+        "z-moment of the reactions {moment} W·m, want {want} W·m"
+    );
 }

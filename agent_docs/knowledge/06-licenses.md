@@ -25,5 +25,9 @@ rumi is ELEO-proprietary (ADR-0013): ported permissive code keeps its original n
 | Code_Aster | GPL | Subprocess only |
 | Elmer | GPL (solver) / LGPL (lib) | Subprocess only |
 | FEniCSx | LGPL-3.0 | Do not read |
-| deal.II | LGPL-2.1+ | Do not read |
+| deal.II | LGPL-2.1+; Apache-2.0 WITH LLVM-exception offered, relicensing open (dealii/dealii#16665) | Do not read (ADR-0016; revisit when the relicensing closes) |
+| Triangle (Shewchuk) | Not for sale or commercial products without a licence | Do not read |
+| weka, tritet | MIT-labelled, but a port of Triangle (weka) and a build of Triangle's C code (tritet) | Excluded: a port or binding of a restrictively licensed program is treated like the program (ADR-0016) |
+| MUMPS | CeCILL-C | Not used, not even as a subprocess (ADR-0016; revisit if faer's direct and CG solves stop fitting) |
+| rsparse | MIT label; README names CSparse (LGPL-2.1+) as a source | Not used. A provenance check against CSparse's public docs (never its source) is allowed if a row wants rsparse (ADR-0016) |
 | ABC dataset | Per-model Onshape public-doc terms; check redistribution | Fetch in CI, do not redistribute |

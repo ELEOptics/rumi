@@ -1,12 +1,12 @@
-//! Linear isotropic elasticity on Tet4 with a thermal-strain load: element stiffness, vector assembly,
-//! per-component Dirichlet by elimination and a sparse Cholesky solve.
+//! Linear isotropic elasticity on Tet4 with thermal-strain and body-force loads: element stiffness,
+//! vector assembly, per-component Dirichlet by elimination and a sparse Cholesky solve.
 //!
 //! Voigt order `[xx, yy, zz, xy, yz, zx]`, engineering shear strains. SI inside: m, Pa, N.
 
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
-use rumi_core::{Cte, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Cte, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
@@ -44,18 +44,24 @@ fn bt(bi: &[[f64; 3]; 6], s: [f64; 6]) -> [f64; 3] {
     [0, 1, 2].map(|c| (0..6).map(|k| bi[k][c] * s[k]).sum())
 }
 
-/// Element stiffness `K = V Bᵀ D B` (N/m) and thermal load `f = V Bᵀ D ε_th` (N), local dof `3 a + c`
+/// Element stiffness `K = V Bᵀ D B` (N/m) and load `f = V Bᵀ D ε_th + ∫ N b dV` (N), local dof `3 a + c`
 /// for node `a`, component `c`, for a uniform thermal strain `eps_th` (a linear ΔT integrates exactly to
-/// its nodal mean).
-fn element(x: [Xyz; 4], dm: &[[f64; 6]; 6], eps_th: f64) -> ([[f64; 12]; 12], [f64; 12]) {
+/// its nodal mean) and the nodal body force `body` (N/m³, linear in the tet: `V/20 · (b_a + Σ_d b_d)`).
+fn element(
+    x: [Xyz; 4],
+    dm: &[[f64; 6]; 6],
+    eps_th: f64,
+    body: [[f64; 3]; 4],
+) -> ([[f64; 12]; 12], [f64; 12]) {
     let (v, g) = tet4::volume_and_gradients(x);
     let bs = g.map(b);
     let mut k = [[0.0; 12]; 12];
     let mut f = [0.0; 12];
     let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
+    let body_sum = [0, 1, 2].map(|c| body.iter().map(|ba| ba[c]).sum::<f64>());
     for (a, ba) in bs.iter().enumerate() {
         for (c, fc) in bt(ba, sigma_th).into_iter().enumerate() {
-            f[3 * a + c] = v * fc;
+            f[3 * a + c] = v * fc + v / 20.0 * (body[a][c] + body_sum[c]);
         }
         for (bb, bj) in bs.iter().enumerate() {
             for cb in 0..3 {
@@ -78,16 +84,19 @@ fn component(axis: Axis) -> usize {
     }
 }
 
-/// Solves static linear elasticity `K u = f_th` on `mesh` for Young's modulus `e`, Poisson's ratio `nu`
+/// Solves static linear elasticity `K u = f` on `mesh` for Young's modulus `e`, Poisson's ratio `nu`
 /// and CTE `alpha`. The load is the thermal strain `alpha (T - t_ref)` from the nodal `temperature`
-/// (indexed like `mesh.nodes`); there are no other loads. `fixed` prescribes displacement components
-/// `(node, axis, u)`; a later entry for the same component wins. Returns u per node, in mm.
+/// (indexed like `mesh.nodes`) plus the body force `body_force` (one `[x, y, z]` per node, N/m³,
+/// interpolated linearly in each tet). `fixed` prescribes displacement components `(node, axis, u)`; a
+/// later entry for the same component wins. Returns u per node, in mm.
+///
+/// The body-force load is consistent, `f_i = ∫ N_i b dV`: for a tet of volume V, component c,
+/// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
 ///
 /// The fixed components must remove every rigid-body motion of every connected part, and every free
-/// node must belong to a tet; otherwise this returns [`Error::Singular`].
-///
-/// # Panics
-/// When `temperature` is shorter than `mesh.nodes`.
+/// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
+/// that is not one value per node returns [`Error::SourceLength`].
+#[allow(clippy::too_many_arguments)]
 pub fn solve_elastic(
     mesh: &VolumeMesh,
     e: Stress,
@@ -95,9 +104,15 @@ pub fn solve_elastic(
     alpha: Cte,
     temperature: &[Temperature],
     t_ref: Temperature,
+    body_force: &[[BodyForce; 3]],
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
     let n = mesh.nodes.len();
+    for len in [temperature.len(), body_force.len()] {
+        if len != n {
+            return Err(Error::SourceLength { len, nodes: n });
+        }
+    }
     let mut prescribed = vec![None; 3 * n];
     for &(node, axis, u) in fixed {
         if node >= n {
@@ -132,7 +147,8 @@ pub fn solve_elastic(
             .map(|&i| temperature[i].value() - t_ref.value())
             .sum::<f64>()
             / 4.0;
-        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, alpha.value() * dt);
+        let body = t.map(|i| body_force[i].map(|b| b.value()));
+        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, alpha.value() * dt, body);
         let dofs: [usize; 12] = std::array::from_fn(|p| 3 * t[p / 3] + p % 3);
         for (p, &gp) in dofs.iter().enumerate() {
             let Some(i) = eq[gp] else { continue };
@@ -284,6 +300,7 @@ mod tests {
             Cte::new(ALPHA),
             &temperature,
             t_ref,
+            &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
             fixed,
         )
         .expect("solve")
@@ -385,5 +402,144 @@ mod tests {
         assert_field(&mesh, &u, ALPHA * dt * SIDE_MM, |x| {
             x.map(|c| ALPHA * dt * c)
         });
+    }
+
+    #[test]
+    fn uniform_body_force_total_reaction_is_minus_b_v() {
+        // Every boundary node fixed at u = 0, so only the centre node is free. The reaction at a fixed
+        // dof is (K u - f), with f the consistent load of a uniform b: V/4 · b to each node of a tet. The
+        // reactions hold the body up against its weight, so they sum to -b·V over the cube.
+        let mesh = cube();
+        let centre = node(1, 1, 1);
+        let b = [1.0e4, -2.0e4, 3.0e4];
+        let fixed: Vec<_> = (0..mesh.nodes.len())
+            .filter(|&n| n != centre)
+            .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
+            .collect();
+        let t_ref = Temperature::new(293.15);
+        let u = solve_elastic(
+            &mesh,
+            Stress::new(E_PA),
+            Ratio::new(NU),
+            Cte::new(ALPHA),
+            &vec![t_ref; mesh.nodes.len()],
+            t_ref,
+            &vec![b.map(BodyForce::new); mesh.nodes.len()],
+            &fixed,
+        )
+        .expect("solve");
+
+        let dm = d(E_PA, NU);
+        let mut reaction = [0.0; 3];
+        for tet in &mesh.tets {
+            let x = tet.map(|i| mm(&mesh.nodes[i]).map(|c| Length::new(c).m()));
+            let (v, _) = tet4::volume_and_gradients(x);
+            let (ke, _) = element(x, &dm, 0.0, [[0.0; 3]; 4]);
+            let ue: [f64; 12] = std::array::from_fn(|q| u[tet[q / 3]][q % 3].m());
+            for (a, &i) in tet.iter().enumerate() {
+                if i == centre {
+                    continue;
+                }
+                for (c, r) in reaction.iter_mut().enumerate() {
+                    let ku: f64 = (0..12).map(|q| ke[3 * a + c][q] * ue[q]).sum();
+                    *r += ku - v / 4.0 * b[c];
+                }
+            }
+        }
+        let volume = Length::new(SIDE_MM).m().powi(3);
+        let scale = b.iter().fold(0.0_f64, |m, x| m.max(x.abs())) * volume;
+        for c in 0..3 {
+            // A reaction is Σ V Bᵀ σ: roundoff only, as for the element stress.
+            assert!(
+                (reaction[c] + b[c] * volume).abs() <= tolerances::STRESS_REL * scale,
+                "component {c}: total reaction {} N, want {} N",
+                reaction[c],
+                -b[c] * volume
+            );
+        }
+    }
+
+    #[test]
+    fn body_force_at_one_node_gives_consistent_split() {
+        // oracle: closed-form ∫ N_a N_d dV = V (1 + δ_ad) / 20 over a tet (volume-coordinate integration,
+        // Zienkiewicz–Taylor), so b non-zero only at node a loads a with V/10 · b and each other node with
+        // V/20 · b. A lumped split (V/4 · b at a, nothing elsewhere) fails it; a uniform b cannot tell.
+        let h = Length::new(10.0).m();
+        let x = [[0.0, 0.0, 0.0], [h, 0.0, 0.0], [0.0, h, 0.0], [0.0, 0.0, h]];
+        let v = h.powi(3) / 6.0;
+        let b = [1.0e4, -2.0e4, 3.0e4];
+        let a = 2;
+        let mut body = [[0.0; 3]; 4];
+        body[a] = b;
+        let (_, f) = element(x, &d(E_PA, NU), 0.0, body);
+        let scale = b.iter().fold(0.0_f64, |m, x| m.max(x.abs())) * v;
+        for n in 0..4 {
+            let weight = if n == a { 2.0 } else { 1.0 };
+            for c in 0..3 {
+                let want = v / 20.0 * weight * b[c];
+                // f is a sum of four products: roundoff only, as for the element stress.
+                assert!(
+                    (f[3 * n + c] - want).abs() <= tolerances::STRESS_REL * scale,
+                    "node {n} component {c}: f = {} N, want {want} N",
+                    f[3 * n + c]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_length_body_force_is_an_error() {
+        let mesh = cube();
+        let t_ref = Temperature::new(293.15);
+        let n = mesh.nodes.len();
+        assert_eq!(
+            solve_elastic(
+                &mesh,
+                Stress::new(E_PA),
+                Ratio::new(NU),
+                Cte::new(ALPHA),
+                &vec![t_ref; n],
+                t_ref,
+                &vec![[BodyForce::default(); 3]; n - 1],
+                &rollers(&mesh),
+            ),
+            Err(Error::SourceLength {
+                len: n - 1,
+                nodes: n
+            })
+        );
+    }
+
+    #[test]
+    fn wrong_length_temperature_is_an_error() {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        };
+        let t_ref = Temperature::new(293.15);
+        assert_eq!(
+            solve_elastic(
+                &mesh,
+                Stress::new(E_PA),
+                Ratio::new(NU),
+                Cte::new(ALPHA),
+                &[t_ref; 3],
+                t_ref,
+                &[[BodyForce::default(); 3]; 4],
+                &rollers(&mesh),
+            ),
+            Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
     }
 }

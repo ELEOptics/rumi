@@ -31,8 +31,46 @@ pub(crate) fn volume_and_gradients(x: [Xyz; 4]) -> (f64, [Xyz; 4]) {
     (det / 6.0, [g0, g[0], g[1], g[2]])
 }
 
-/// Conduction stiffness `K_ij = k V ∇N_i · ∇N_j`, in W/K for `k` in W/(m·K) and `x` in m.
-pub(crate) fn conduction(x: [Xyz; 4], k: f64) -> [[f64; 4]; 4] {
+/// Volume (m³) and conduction stiffness `K_ij = k V ∇N_i · ∇N_j`, in W/K for `k` in W/(m·K) and `x` in m.
+pub(crate) fn conduction(x: [Xyz; 4], k: f64) -> (f64, [[f64; 4]; 4]) {
     let (v, g) = volume_and_gradients(x);
-    g.map(|gi| g.map(|gj| k * v * dot(gi, gj)))
+    (v, g.map(|gi| g.map(|gj| k * v * dot(gi, gj))))
+}
+
+#[cfg(test)]
+mod tests {
+    //! oracle: property: the volume `conduction` returns is the one `volume_and_gradients` computes
+    //! (1/6 on the unit tet, exactly), and each row of K sums to zero because `Σ_j ∇N_j = 0`, so a
+    //! uniform temperature drives no heat flow.
+
+    use super::*;
+
+    const UNIT: [Xyz; 4] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    const SKEWED: [Xyz; 4] = [
+        [0.1, 0.2, 0.0],
+        [1.3, 0.1, 0.2],
+        [0.4, 1.1, 0.3],
+        [0.2, 0.5, 0.9],
+    ];
+
+    #[test]
+    fn conduction_returns_the_volume() {
+        assert_eq!(conduction(UNIT, 2.0).0, 1.0 / 6.0);
+        assert_eq!(conduction(SKEWED, 2.0).0, volume_and_gradients(SKEWED).0);
+    }
+
+    #[test]
+    fn conduction_rows_sum_to_zero() {
+        // On the unit tet with k = 6 W/(m·K), k·V is exactly 1 and the gradients are 0 or ±1, so every
+        // entry of K is a small integer and the row sums are exactly zero: no tolerance is needed.
+        let (_, ke) = conduction(UNIT, 6.0);
+        for row in ke {
+            assert_eq!(row.iter().sum::<f64>(), 0.0, "row {row:?}");
+        }
+    }
 }

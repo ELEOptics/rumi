@@ -4,26 +4,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{Cte, Error, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Cte, Error, Length, Ratio, Stress, Temperature};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
-/// Solves `K u = f_th` for the thermal strain `alpha (T - t_ref)`, with `T` read from `thermal_run` under
-/// `runs_root` and its mesh from the thermal run's upstream mesh run. Each `(plane, axis)` of `rollers` fixes
-/// the `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json` and
-/// `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under `runs_root` whose upstream is
-/// `thermal_run`.
+/// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
+/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run. Each
+/// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
+/// `nodal.json`, `fields.json` and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
+/// `runs_root` whose upstream is `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// run holding `mesh.msh` (a Gmsh mesh run).
+///
+/// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
+/// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
+#[allow(clippy::too_many_arguments)]
 pub fn run_static(
     thermal_run: &RunId,
     t_ref: Temperature,
     e: Stress,
     nu: Ratio,
     alpha: Cte,
+    body_force: [BodyForce; 3],
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
@@ -82,8 +87,17 @@ pub fn run_static(
         }
     }
 
-    let u = rumi_fem::solve_elastic(&mesh, e, nu, alpha, &temperature, t_ref, &fixed)
-        .map_err(|e| failed("elastic solve", e.to_string()))?;
+    let u = rumi_fem::solve_elastic(
+        &mesh,
+        e,
+        nu,
+        alpha,
+        &temperature,
+        t_ref,
+        &vec![body_force; mesh.nodes.len()],
+        &fixed,
+    )
+    .map_err(|e| failed("elastic solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -117,6 +131,7 @@ pub fn run_static(
         alpha.value(),
         t_ref.value()
     );
+    let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
     let run = Run::create(
         runs_root,
         "rumi-structural",
@@ -124,6 +139,7 @@ pub fn run_static(
         &[
             ("rollers", &rollers_bytes),
             ("material", material.as_bytes()),
+            ("body_force", &body_force_bytes),
         ],
         std::slice::from_ref(thermal_run),
     )?;

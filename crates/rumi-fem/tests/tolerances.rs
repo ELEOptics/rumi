@@ -18,3 +18,21 @@ pub const DISPLACEMENT_REL: f64 = 1e-9;
 /// Element stress error, relative to the applied uniaxial stress E·ε. Roundoff only, as for
 /// `DISPLACEMENT_REL`: σ is D·B·u with B of order 1/h, and u exact to roundoff.
 pub const STRESS_REL: f64 = 1e-9;
+
+/// Relative error of the helper's quadrature (`tests/common`) on a polynomial it integrates exactly. The
+/// Duffy-collapsed 4×4×4 Gauss–Legendre rule is exact to degree 7 in each collapsed variable; the squared
+/// error of a quadratic field against its linear interpolant has degree 4, which the collapse raises to at
+/// most 6. Only roundoff remains: 64 terms of about 1e-16 each, so under 1e-14. 1e-12 sits clear of that.
+pub const QUADRATURE_REL: f64 = 1e-12;
+
+/// Lowest acceptable observed order of the L2 error of Tet4 conduction (O1). Linear elements with a source
+/// interpolated linearly per tet converge as O(h²) in L2 (Brenner and Scott, *The Mathematical Theory of
+/// Finite Element Methods*, 3rd ed.: ch. 4 interpolation estimates, ch. 5 elliptic error estimates, the
+/// L2 rate by the Aubin–Nitsche duality argument).
+/// 1.8 leaves 10% for unstructured meshes whose h, taken from the tet count, is only proportional to the
+/// true mesh size.
+pub const L2_ORDER_MIN: f64 = 1.8;
+
+/// Lowest acceptable observed order of the H1-seminorm error (O1): O(h) for linear elements (Brenner and
+/// Scott, ch. 4–5, Céa's lemma with the interpolation estimate). 0.9 leaves the same 10% as `L2_ORDER_MIN`.
+pub const H1_ORDER_MIN: f64 = 0.9;

@@ -5,7 +5,7 @@ mod tolerances;
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::COINCIDENT;
-use rumi_core::{Conductivity, Length, Temperature};
+use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
 use rumi_thermal::{Axis, FacePlane, run_steady_from_step};
 use serde_json::Value;
 
@@ -38,6 +38,7 @@ fn bar_linear_profile() {
             (plane(length), Temperature::new(t1)),
         ],
         Conductivity::new(k),
+        HeatGeneration::default(),
         &runs_root,
     )
     .expect("thermal run");

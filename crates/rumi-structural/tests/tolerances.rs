@@ -1,7 +1,19 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
+//! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`); each uses
+//! a subset.
+#![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
 /// (plan #4, O2), so only the direct solve's roundoff remains: about 1e-16 × cond(K) × 0.25 mm (above the largest
 /// u in O2), with cond(K) below 1e6 for a 5 mm mesh of a 100 mm bar, is under 1e-10 mm. 1e-8 mm sits
 /// clear of that and more than four decades below the smallest nonzero u a node 1 mm off a roller plane gets.
 pub const DISPLACEMENT_MM: f64 = 1e-8;
+
+/// Relative L2 error, over the nodes, of the O4 column's displacement against (0, 0, −ρ|g|·(L·z − z²/2)/E)
+/// (plan #25), justified as the O2 rod's `ROD_PROFILE_REL` in rumi-thermal. Tet4 converges as O(h²) in L2
+/// (Brenner and Scott, *The Mathematical Theory of Finite Element Methods*, ch. 4–5). On each element of
+/// length h the linear interpolant of the parabola misses by c·(z − a)(b − z), c = ρ|g|/(2E), with RMS
+/// c·h²/√30; the sag's RMS over the column is (ρ|g|/E)·L²·√(2/15). Their ratio is (h/L)²/4: 6.25e-4 at the
+/// 5 mm mesh of the 100 mm bar. A safety factor of 4 for the unstructured tets (edges longer than the
+/// nominal size, the Galerkin constant, and the lateral components the 3D mesh adds) gives 2.5e-3.
+pub const COLUMN_SAG_REL: f64 = 2.5e-3;
