@@ -61,7 +61,7 @@ Not core: `rumi-fem` gains `rumi-mesh-gmsh` as a dev-dependency (its own `Cargo.
 
 ## Milestones
 
-### M1: Solver sourcing decided ✅ done 2026-09-27 (ADR-0016 awaits the human at the demo)   GitHub: `P25 M1: Solver sourcing decided`
+### M1: Solver sourcing decided ✅ done 2026-09-27, demoed 2026-10-04 (ADR-0016 accepted)   GitHub: `P25 M1: Solver sourcing decided`
 Demo: read `10-solver-options.md`, rerun the benchmark with the command it gives, decide ADR-0016.   Proves: O6
 No code acceptance test: the outcome is a decision.
 
@@ -103,3 +103,4 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 2026-09-27: approved; issues #26–#33, milestones P25 M1–M3.
 2026-09-27: CR #38 accepted (orchestrator): `check-tests-touched` ignores `crates/*/examples`, so spike #26's example commits.
 2026-10-04: CR #40 accepted (orchestrator, keeps every invariant): plan adopts workflow 87bcd07 after main was merged (317b618): roadmap row B, Oracle column (R2's oracles, approved by the user 2026-10-04), `oracle:` lines in #30's and #32's new test files, aurora → phos-core (ADR-0017).
+2026-10-04: M1 demo (user): benchmark rerun reproduced within 2%; ADR-0016 accepted. Open questions: MUMPS not used; rsparse provenance check allowed only if a row wants it; deal.II stays excluded; weka and tritet excluded under the rule that a port or binding counts as the program (`CLAUDE.md`, `06-licenses.md`). M2 may start.

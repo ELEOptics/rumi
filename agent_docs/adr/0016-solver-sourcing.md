@@ -1,11 +1,11 @@
 # ADR-0016: Solver sourcing: in-house on faer and spade, permissive sources to read, GPL tools as subprocess oracles
 
-Status: proposed
+Status: accepted
 Date: 2026-09-27
 
 Confirms ADR-0006. Also confirms ADR-0005, and ADR-0003 and ADR-0004 with one caveat on `ruststep`.
 Evidence: `agent_docs/knowledge/10-solver-options.md` (E1-01, E1-04; plan #25 M1, issues #26–#28).
-The human decides it at the M1 demo of plan #25.
+Decided by the human at plan #25's M1 demo, 2026-10-04.
 
 ## Context
 ADR-0006 was accepted on plan #4's walking skeleton with E1-01's research still owed: build FEM in-house
@@ -52,19 +52,17 @@ geometry and topology subset `rumi-brep` needs.
   appears; direct and CG solves stop fitting the problem sizes; or the human answers an open question
   below in a way that opens a new source.
 
-## Open questions for the human (M1 demo)
-Each has a default that holds until the human decides otherwise.
-1. **MUMPS as a subprocess oracle.** MUMPS 5.9.1 is CeCILL-C (a file-level copyleft, LGPL-like). It is
-   never linked. May it run as a subprocess oracle for large sparse solves? Default: no; not needed while
-   faer handles plan #25's sizes.
-2. **rsparse's provenance.** rsparse 1.2.1 is labelled MIT but its README names CSparse (LGPL-2.1+) and
-   Davis's book as sources. Whether it translates CSparse can be settled only by reading its source, which
-   no agent does without the human's say (ADR-0002). Default: not used, not read.
-3. **deal.II's new licence.** deal.II's LICENSE.md now offers Apache-2.0 WITH LLVM-exception as well as
-   LGPL-2.1-or-later, but relicensing issue dealii/dealii#16665 is open and some files keep their own
-   licence. CLAUDE.md and ADR-0002 list deal.II as do-not-read. Amend ADR-0002 to allow reading the
-   Apache-licensed files? Default: stays excluded.
-4. **weka and tritet (Triangle).** weka 0.1.0 is an MIT-labelled "pure-Rust port of Shewchuk's Triangle";
-   tritet 3.4.0 is MIT-labelled and compiles Triangle's C code (AGPL with its TetGen feature). Triangle
-   "may not be sold or included in commercial products without a license". Confirm both stay excluded,
-   and that a port of a restrictively licensed program is treated like the program. Default: excluded.
+## Decisions on the open questions (human, M1 demo, 2026-10-04)
+1. **MUMPS** (CeCILL-C): not used, not even as a subprocess oracle. Revisit with the "direct and CG solves
+   stop fitting" trigger above.
+2. **rsparse** (MIT label, CSparse named as a source): not used. If a row ever wants it, an agent may settle
+   its provenance by comparing it against CSparse's public documentation, never CSparse's source.
+3. **deal.II**: stays do-not-read (ADR-0002, `CLAUDE.md`). Revisit when dealii/dealii#16665 closes.
+4. **weka and tritet** (Triangle): both excluded. Rule: a port or binding of a restrictively licensed
+   program counts as that program. Recorded in `CLAUDE.md` (Clean room) and `06-licenses.md`.
+
+## Verdict
+Go. M1 of plan #25 tested the premise that faer carries rumi's solves: the human reran
+`/usr/bin/time -l cargo run --release -p rumi-fem --example faer_bench` on 2026-10-04 and it reproduced
+`10-solver-options.md` within 2% (98,304-DOF block LLᵀ: 19.1 s factor, 0.07 s solve; Jacobi CG 0.3 s;
+6.8 GB peak resident, single-threaded). Nothing in the Decision changed.
