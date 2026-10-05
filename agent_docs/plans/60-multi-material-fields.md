@@ -1,7 +1,7 @@
 # Plan #60: Multi-material fields on named faces
 
 Status: approved 2026-10-05
-Branch: `plan/60-multi-material-fields`   PR: #<pr>   Depends on: plan #25   Roadmap: `agent_docs/roadmap.md`, row C
+Branch: `plan/60-multi-material-fields`   PR: #74   Depends on: plan #25   Roadmap: `agent_docs/roadmap.md`, row C
 
 ## Problem
 
