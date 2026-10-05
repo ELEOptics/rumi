@@ -13,8 +13,9 @@ elasticity with thermal strain; Tet10 later.
   generated).
 - `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input without one value per node), `Singular` (a mesh part with no fixed temperature, or displacement
   components that leave a rigid-body motion free; or a free node in no tet).
-- `solve_elastic(mesh, e, nu, alpha, temperature, t_ref, fixed) -> Result<Vec<[Length; 3]>, Error>`:
-  isotropic `K u = f_th` with the thermal strain `alpha (T - t_ref)` as the only load; `fixed` is
+- `solve_elastic(mesh, e, nu, alpha, temperature, t_ref, body_force, fixed) -> Result<Vec<[Length; 3]>, Error>`:
+  isotropic `K u = f` with two loads: the thermal strain `alpha (T - t_ref)` and the consistent load
+  `∫ N_i b dV` of the per-node `body_force` (`[BodyForce; 3]`, N/m³, linear per tet); `fixed` is
   `(node, Axis, u)` per displacement component (rollers, clamps). Returns u per node in mm.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 

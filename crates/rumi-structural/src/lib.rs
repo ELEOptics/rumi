@@ -10,11 +10,11 @@ pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
-/// Solves `K u = f_th` for the thermal strain `alpha (T - t_ref)`, with `T` read from `thermal_run` under
-/// `runs_root` and its mesh from the thermal run's upstream mesh run. Each `(plane, axis)` of `rollers` fixes
-/// the `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json` and
-/// `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under `runs_root` whose upstream is
-/// `thermal_run`.
+/// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
+/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run. Each
+/// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
+/// `nodal.json`, `fields.json` and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
+/// `runs_root` whose upstream is `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// run holding `mesh.msh` (a Gmsh mesh run).

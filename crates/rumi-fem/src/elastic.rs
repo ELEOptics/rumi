@@ -1,5 +1,5 @@
-//! Linear isotropic elasticity on Tet4 with a thermal-strain load: element stiffness, vector assembly,
-//! per-component Dirichlet by elimination and a sparse Cholesky solve.
+//! Linear isotropic elasticity on Tet4 with thermal-strain and body-force loads: element stiffness,
+//! vector assembly, per-component Dirichlet by elimination and a sparse Cholesky solve.
 //!
 //! Voigt order `[xx, yy, zz, xy, yz, zx]`, engineering shear strains. SI inside: m, Pa, N.
 
@@ -460,6 +460,34 @@ mod tests {
                 reaction[c],
                 -b[c] * volume
             );
+        }
+    }
+
+    #[test]
+    fn body_force_at_one_node_gives_consistent_split() {
+        // oracle: closed-form ∫ N_a N_d dV = V (1 + δ_ad) / 20 over a tet (volume-coordinate integration,
+        // Zienkiewicz–Taylor), so b non-zero only at node a loads a with V/10 · b and each other node with
+        // V/20 · b. A lumped split (V/4 · b at a, nothing elsewhere) fails it; a uniform b cannot tell.
+        let h = Length::new(10.0).m();
+        let x = [[0.0, 0.0, 0.0], [h, 0.0, 0.0], [0.0, h, 0.0], [0.0, 0.0, h]];
+        let v = h.powi(3) / 6.0;
+        let b = [1.0e4, -2.0e4, 3.0e4];
+        let a = 2;
+        let mut body = [[0.0; 3]; 4];
+        body[a] = b;
+        let (_, f) = element(x, &d(E_PA, NU), 0.0, body);
+        let scale = b.iter().fold(0.0_f64, |m, x| m.max(x.abs())) * v;
+        for n in 0..4 {
+            let weight = if n == a { 2.0 } else { 1.0 };
+            for c in 0..3 {
+                let want = v / 20.0 * weight * b[c];
+                // f is a sum of four products: roundoff only, as for the element stress.
+                assert!(
+                    (f[3 * n + c] - want).abs() <= tolerances::STRESS_REL * scale,
+                    "node {n} component {c}: f = {} N, want {want} N",
+                    f[3 * n + c]
+                );
+            }
         }
     }
 
