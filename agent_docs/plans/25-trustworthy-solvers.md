@@ -71,7 +71,7 @@ No code acceptance test: the outcome is a decision.
 | #27 | Research (E1-01, FEM): MFEM, deal.II, FEniCSx, CalculiX, Code_Aster, Elmer, fenris and every Rust FEM crate on crates.io, against 09's criteria | `agent_docs/knowledge/10-solver-options.md` | spike: as above | #26 |
 | #28 | Research (E1-01, meshing and CAD/STEP): the meshing and CAD/STEP candidates in 09; recommendation; ADR-0016 `proposed`; knowledge README index | `agent_docs/knowledge/10-solver-options.md`, `agent_docs/adr/0016-solver-sourcing.md` (+ `agent_docs/knowledge/README.md`) | human decides ADR-0016 at the demo | #27 |
 
-### M2: Thermal converges   GitHub: `P25 M2: Thermal converges`
+### M2: Thermal converges ✅ done 2026-10-04 (awaiting demo)   GitHub: `P25 M2: Thermal converges`
 Demo: `cargo test -p rumi-fem --test mms_thermal -- --nocapture` prints the L2 and H1 errors and orders per size;
 `cargo test -p rumi-thermal --test o2_rod_generation`; PNGs of the 1.25 mm error field and the rod on the PR.   Proves: O1, O2, O5 (thermal)
 
@@ -111,3 +111,5 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 2026-10-04 headless: backlog #42 into M2 (row: Split, CR triage, commit order, wave dispatch).
 2026-10-04 headless: backlog #43 into M2 (row: Split, CR triage, commit order, wave dispatch).
 2026-10-04: review M2 round 1: 0 blocking, 4 backlog. #42 and #43 pulled into M2; #44 (ADR-0011, a test asserting a temporary guard was replaced in #31; needs the human's label) and #45 (`check.sh` lacks the zensical build; core) stay plain issues. #32 gets a note: its guard is not asserted by a test that #33 would delete, and `solve_elastic` returns `SourceLength`.
+2026-10-04 headless: #47 (review M2 round 2 finding 2, `tet4.rs` oracle-line colon) stays a plain issue, not pulled into M2: a comment-only source change fails `check-tests-touched.sh`, so it waits for the next item that touches `tet4.rs`'s tests (row: Split, CR triage, commit order, wave dispatch).
+2026-10-04: review M2 round 2: 0 blocking, 2 backlog, nothing pulled in. #46 (`check-tests-touched.sh` single-ref range; core) and #47 stay plain issues. M2 ticked; O5's oracle is `user`, so the demo is escalated.
