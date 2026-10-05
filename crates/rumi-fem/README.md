@@ -11,7 +11,7 @@ elasticity with thermal strain; Tet10 later.
 - `Conduction`: `temperature` per node; `reaction` per fixed node as `HeatFlow` (W), the heat entering the
   body there (`(K T − f)_n`: positive on the hot side, negative on the cold side, summing to minus the heat
   generated).
-- `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input without one value per node), `Singular` (a mesh part with no fixed temperature, or displacement
+- `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input, `source`, `temperature` or `body_force`, without one value per node), `Singular` (a mesh part with no fixed temperature, or displacement
   components that leave a rigid-body motion free; or a free node in no tet).
 - `solve_elastic(mesh, e, nu, alpha, temperature, t_ref, body_force, fixed) -> Result<Vec<[Length; 3]>, Error>`:
   isotropic `K u = f` with two loads: the thermal strain `alpha (T - t_ref)` and the consistent load

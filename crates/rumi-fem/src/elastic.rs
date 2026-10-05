@@ -94,11 +94,8 @@ fn component(axis: Axis) -> usize {
 /// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
 ///
 /// The fixed components must remove every rigid-body motion of every connected part, and every free
-/// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `body_force` that is not one
-/// value per node returns [`Error::SourceLength`].
-///
-/// # Panics
-/// When `temperature` is shorter than `mesh.nodes`.
+/// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
+/// that is not one value per node returns [`Error::SourceLength`].
 #[allow(clippy::too_many_arguments)]
 pub fn solve_elastic(
     mesh: &VolumeMesh,
@@ -111,11 +108,10 @@ pub fn solve_elastic(
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
     let n = mesh.nodes.len();
-    if body_force.len() != n {
-        return Err(Error::SourceLength {
-            len: body_force.len(),
-            nodes: n,
-        });
+    for len in [temperature.len(), body_force.len()] {
+        if len != n {
+            return Err(Error::SourceLength { len, nodes: n });
+        }
     }
     let mut prescribed = vec![None; 3 * n];
     for &(node, axis, u) in fixed {
@@ -511,6 +507,39 @@ mod tests {
                 len: n - 1,
                 nodes: n
             })
+        );
+    }
+
+    #[test]
+    fn wrong_length_temperature_is_an_error() {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        };
+        let t_ref = Temperature::new(293.15);
+        assert_eq!(
+            solve_elastic(
+                &mesh,
+                Stress::new(E_PA),
+                Ratio::new(NU),
+                Cte::new(ALPHA),
+                &[t_ref; 3],
+                t_ref,
+                &[[BodyForce::default(); 3]; 4],
+                &rollers(&mesh),
+            ),
+            Err(Error::SourceLength { len: 3, nodes: 4 })
         );
     }
 }
