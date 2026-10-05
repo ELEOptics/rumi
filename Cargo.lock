@@ -604,6 +604,7 @@ dependencies = [
  "faer",
  "rumi-core",
  "rumi-mesh",
+ "rumi-mesh-gmsh",
  "rumi-predicates",
 ]
 

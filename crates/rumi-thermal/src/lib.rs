@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{Conductivity, Error, Length, Temperature};
+use rumi_core::{Conductivity, Error, HeatGeneration, Length, Temperature};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -11,20 +11,28 @@ pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
-/// solves steady conduction with conductivity `k`, and writes `nodal.json`, `fields.json`,
+/// solves steady conduction with conductivity `k` and the uniform heat source `q`, and writes `nodal.json`, `fields.json`,
 /// `reactions.json` and `result.vtk` (legacy VTK, point data `T_K`) in a run under `runs_root` whose
 /// upstream is the mesh run.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
 /// tags (an edge) splits its reaction equally among them, so the tags' reactions still sum to the total.
+///
+/// A non-zero `q` returns [`Error::NotImplemented`] (plan #25, #31 wires it), before meshing.
 pub fn run_steady_from_step(
     step: &Path,
     mesh_size: Length,
     fixed: &[(FacePlane, Temperature)],
     k: Conductivity,
+    q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    if q != HeatGeneration::default() {
+        return Err(Error::NotImplemented {
+            what: "rumi_thermal::run_steady_from_step: a non-zero heat source",
+        });
+    }
     let (mesh_run, mesh) =
         rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
             what: "gmsh",
@@ -73,8 +81,13 @@ fn steady_run(
         }
     }
 
-    let sol = rumi_fem::solve_conduction(mesh, k, &fixed_t)
-        .map_err(|e| failed("conduction solve", e.to_string()))?;
+    let sol = rumi_fem::solve_conduction(
+        mesh,
+        k,
+        &vec![HeatGeneration::default(); mesh.nodes.len()],
+        &fixed_t,
+    )
+    .map_err(|e| failed("conduction solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -269,6 +282,26 @@ mod tests {
                 })
             ),
             "{e:?}"
+        );
+    }
+
+    #[test]
+    fn non_zero_source_is_not_implemented() {
+        // Checked before meshing: no STEP file or Gmsh is needed to see it.
+        let root = std::env::temp_dir().join(format!("rumi-thermal-source-{}", std::process::id()));
+        let e = run_steady_from_step(
+            Path::new("no-such.step"),
+            Length::new(5.0),
+            &[],
+            Conductivity::new(1.0),
+            HeatGeneration::new(1e5),
+            &root,
+        );
+        assert_eq!(
+            e,
+            Err(Error::NotImplemented {
+                what: "rumi_thermal::run_steady_from_step: a non-zero heat source"
+            })
         );
     }
 }
