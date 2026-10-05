@@ -83,7 +83,7 @@ Demo: `cargo test -p rumi-fem --test mms_thermal -- --nocapture` prints the L2 a
 | #42 | Review M2 finding 2: `solve_conduction` returns `Error::SourceLength { len, nodes }` for a wrong-length source instead of panicking (approach: a `#[non_exhaustive]` variant beside `NodeOutOfRange`, so the change doesn't break callers; #32 returns it from `solve_elastic`) | `crates/rumi-fem/src/lib.rs`, `crates/rumi-fem/src/assemble.rs` (+ `crates/rumi-fem/README.md`) | unit: a one-tet mesh with three source values returns `SourceLength { len: 3, nodes: 4 }` | #31 |
 | #43 | Review M2 finding 4: one `volume_and_gradients` evaluation per tet in `solve_conduction` (approach: compute the consistent load in the same per-tet pass as the element matrix; `tet4.rs` unchanged unless needed) | `crates/rumi-fem/src/assemble.rs` | refactor: the existing unit tests, `patch.rs` and `mms_thermal` orders unchanged to 3 decimals | #42 |
 
-### M3: Structural converges ✅ done 2026-10-05   GitHub: `P25 M3: Structural converges`
+### M3: Structural converges ✅ done 2026-10-05, demoed 2026-10-05 (#59: go)   GitHub: `P25 M3: Structural converges`
 Demo: `cargo test -p rumi-fem --test mms_elastic -- --nocapture`; `cargo test -p rumi-structural --test o4_gravity_column`;
 PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3, O4, O5 (structural)
 
@@ -124,3 +124,4 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 2026-10-05 headless: backlog #53 into M3 (row: Split, CR triage, commit order, wave dispatch).
 2026-10-05: review M3 round 2: 0 blocking, 4 backlog. #53 (wrong-length `temperature` panics in `solve_elastic`) pulled into M3; #54 (`tests/tolerances.rs` comments; comment-only test change, waits as #47), #55 (`too_many_arguments` in both solvers; revisit at E6-01) and #56 (`common::errors` takes `Temperature` for displacements; with #51) stay plain issues. M2 heading marked demoed (#48).
 2026-10-05: review M3 round 3: 0 blocking, 2 backlog, nothing pulled in. #57 (`Error::SourceLength` doc and `Display` don't name `temperature`; a source-only change, waits as #47, or with #54) and #58 (shared one-tet test mesh; with #51, #56) stay plain issues. M3 ticked; O5's oracle is `user`, so the demo is escalated.
+2026-10-05 #59 (user): go
