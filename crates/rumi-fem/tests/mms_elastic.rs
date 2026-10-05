@@ -88,7 +88,6 @@ fn body_force(p: Xyz) -> [BodyForce; 3] {
 }
 
 #[test]
-#[ignore = "#33: M3 acceptance"]
 fn elastic_converges() {
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mms_elastic");
     let meshes = common::meshes(&common::bar_step(), &SIZES_MM, &out);

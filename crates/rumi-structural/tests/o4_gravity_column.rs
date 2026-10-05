@@ -25,7 +25,6 @@ fn upstream_of(manifest: &Value) -> &str {
 }
 
 #[test]
-#[ignore = "#33: M3 acceptance"]
 fn column_under_self_weight() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md), standing on z = 0.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");

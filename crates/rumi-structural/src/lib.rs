@@ -19,8 +19,8 @@ use serde_json::{Map, Value, json};
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// run holding `mesh.msh` (a Gmsh mesh run).
 ///
-/// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity). A non-zero one returns
-/// [`Error::NotImplemented`] (plan #25, #33 wires it), before any run is read.
+/// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
+/// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
 #[allow(clippy::too_many_arguments)]
 pub fn run_static(
     thermal_run: &RunId,
@@ -32,11 +32,6 @@ pub fn run_static(
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    if body_force != [BodyForce::default(); 3] {
-        return Err(Error::NotImplemented {
-            what: "rumi_structural::run_static: a non-zero body force",
-        });
-    }
     let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
@@ -92,7 +87,6 @@ pub fn run_static(
         }
     }
 
-    let no_body_force = vec![[BodyForce::default(); 3]; mesh.nodes.len()];
     let u = rumi_fem::solve_elastic(
         &mesh,
         e,
@@ -100,7 +94,7 @@ pub fn run_static(
         alpha,
         &temperature,
         t_ref,
-        &no_body_force,
+        &vec![body_force; mesh.nodes.len()],
         &fixed,
     )
     .map_err(|e| failed("elastic solve", e.to_string()))?;
@@ -137,6 +131,7 @@ pub fn run_static(
         alpha.value(),
         t_ref.value()
     );
+    let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
     let run = Run::create(
         runs_root,
         "rumi-structural",
@@ -144,6 +139,7 @@ pub fn run_static(
         &[
             ("rollers", &rollers_bytes),
             ("material", material.as_bytes()),
+            ("body_force", &body_force_bytes),
         ],
         std::slice::from_ref(thermal_run),
     )?;
