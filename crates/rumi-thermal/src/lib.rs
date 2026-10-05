@@ -19,7 +19,8 @@ use serde_json::{Map, Value, json};
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
 /// tags (an edge) splits its reaction equally among them, so the tags' reactions still sum to the total.
 ///
-/// A non-zero `q` returns [`Error::NotImplemented`] (plan #25, #31 wires it), before meshing.
+/// `q` is applied at every node (consistent load, `rumi_fem::solve_conduction`), so the reactions include
+/// the heat generated; it is a run input, so a different `q` is a different run.
 pub fn run_steady_from_step(
     step: &Path,
     mesh_size: Length,
@@ -28,17 +29,12 @@ pub fn run_steady_from_step(
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    if q != HeatGeneration::default() {
-        return Err(Error::NotImplemented {
-            what: "rumi_thermal::run_steady_from_step: a non-zero heat source",
-        });
-    }
     let (mesh_run, mesh) =
         rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
             what: "gmsh",
             detail: e.to_string(),
         })?;
-    steady_run(&mesh, &mesh_run.id, fixed, k, runs_root)
+    steady_run(&mesh, &mesh_run.id, fixed, k, q, runs_root)
 }
 
 /// Everything after meshing: select, solve, write the run.
@@ -47,6 +43,7 @@ fn steady_run(
     mesh_run: &RunId,
     fixed: &[(FacePlane, Temperature)],
     k: Conductivity,
+    q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
@@ -81,13 +78,8 @@ fn steady_run(
         }
     }
 
-    let sol = rumi_fem::solve_conduction(
-        mesh,
-        k,
-        &vec![HeatGeneration::default(); mesh.nodes.len()],
-        &fixed_t,
-    )
-    .map_err(|e| failed("conduction solve", e.to_string()))?;
+    let sol = rumi_fem::solve_conduction(mesh, k, &vec![q; mesh.nodes.len()], &fixed_t)
+        .map_err(|e| failed("conduction solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -131,11 +123,16 @@ fn steady_run(
         .collect();
     let fixed_bytes = serde_json::to_vec(&fixed_json).map_err(|e| failed("json", e.to_string()))?;
     let k_bytes = k.value().to_string();
+    let q_bytes = q.value().to_string();
     let run = Run::create(
         runs_root,
         "rumi-thermal",
         env!("CARGO_PKG_VERSION"),
-        &[("fixed", &fixed_bytes), ("k", k_bytes.as_bytes())],
+        &[
+            ("fixed", &fixed_bytes),
+            ("k", k_bytes.as_bytes()),
+            ("q", q_bytes.as_bytes()),
+        ],
         std::slice::from_ref(mesh_run),
     )?;
     for (name, value) in [
@@ -226,8 +223,15 @@ mod tests {
             (plane(0.0), Temperature::new(300.0)),
             (plane(1.0), Temperature::new(400.0)),
         ];
-        let id = steady_run(&cube(), &mesh_run.id, &fixed, Conductivity::new(1.0), &root)
-            .expect("thermal run");
+        let id = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            Conductivity::new(1.0),
+            HeatGeneration::default(),
+            &root,
+        )
+        .expect("thermal run");
         let dir = root.join(id.as_str());
 
         for n in read(&dir.join("nodal.json")).as_array().unwrap() {
@@ -258,6 +262,7 @@ mod tests {
             &m.upstream[0],
             &hotter,
             Conductivity::new(1.0),
+            HeatGeneration::default(),
             &root,
         );
         assert_ne!(other.unwrap(), id);
@@ -272,7 +277,14 @@ mod tests {
             at: Length::new(0.5),
         };
         let fixed = [(off, Temperature::new(300.0))];
-        let e = steady_run(&cube(), &mesh_run.id, &fixed, Conductivity::new(1.0), &root);
+        let e = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            Conductivity::new(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
         assert!(
             matches!(
                 e,
@@ -286,22 +298,40 @@ mod tests {
     }
 
     #[test]
-    fn non_zero_source_is_not_implemented() {
-        // Checked before meshing: no STEP file or Gmsh is needed to see it.
+    fn uniform_source_splits_between_the_fixed_ends() {
+        // Both ends at 300 K: every cube node is on an end, so T stays 300 K and each end's reaction is minus
+        // the consistent load on its nodes, -q·V/2 by the cube's symmetry. q = 1e8 W/m³ in V = 1e-9 m³: 0.1 W.
         let root = std::env::temp_dir().join(format!("rumi-thermal-source-{}", std::process::id()));
-        let e = run_steady_from_step(
-            Path::new("no-such.step"),
-            Length::new(5.0),
-            &[],
-            Conductivity::new(1.0),
-            HeatGeneration::new(1e5),
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let t0 = Temperature::new(300.0);
+        let fixed = [(plane(0.0), t0), (plane(1.0), t0)];
+        let k = Conductivity::new(1.0);
+        let q = HeatGeneration::new(1e8);
+        let id = steady_run(&cube(), &mesh_run.id, &fixed, k, q, &root).expect("thermal run");
+        let dir = root.join(id.as_str());
+
+        let r = read(&dir.join("reactions.json"));
+        let r = r.as_object().unwrap();
+        let flow = |t: &str| r[t].as_f64().unwrap();
+        let half = -0.05;
+        assert!((flow("t:z0a") + flow("t:z0b") - half).abs() <= tolerances::HEAT_FLOW_REL * 0.05);
+        assert!((flow("t:z1") - half).abs() <= tolerances::HEAT_FLOW_REL * 0.05);
+
+        // q is a run input: no source is a different run.
+        let m = Run::open(&root, &id).unwrap().manifest;
+        assert!(m.inputs.contains_key("q"));
+        let none = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            k,
+            HeatGeneration::default(),
             &root,
         );
-        assert_eq!(
-            e,
-            Err(Error::NotImplemented {
-                what: "rumi_thermal::run_steady_from_step: a non-zero heat source"
-            })
-        );
+        assert_ne!(none.unwrap(), id);
     }
 }

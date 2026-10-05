@@ -23,7 +23,6 @@ fn z_of(xyz: &Value) -> f64 {
 }
 
 #[test]
-#[ignore = "#31: M2 acceptance"]
 fn rod_parabolic_profile() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");

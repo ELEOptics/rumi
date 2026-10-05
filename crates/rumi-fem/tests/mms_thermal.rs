@@ -57,7 +57,6 @@ fn source(p: Xyz) -> HeatGeneration {
 }
 
 #[test]
-#[ignore = "#31: M2 acceptance"]
 fn conduction_converges() {
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mms_thermal");
     let meshes = common::meshes(&common::bar_step(), &SIZES_MM, &out);

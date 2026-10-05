@@ -1,6 +1,7 @@
-"""Render a rumi result.vtk to a PNG: mesh edges and the T_K colour map, optionally warped by u_mm.
+"""Render a rumi result.vtk to a PNG: mesh edges and a point-data colour map (T_K by default), optionally
+warped by u_mm.
 
-Demo tool, not in CI. Usage: render.py RESULT_VTK OUT_PNG [--warp] [--scale S]
+Demo tool, not in CI. Usage: render.py RESULT_VTK OUT_PNG [--field NAME] [--clip] [--warp] [--scale S]
 """
 
 import argparse
@@ -13,6 +14,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("vtk", help="a rumi result.vtk")
     ap.add_argument("png", help="output PNG path")
+    ap.add_argument(
+        "--field",
+        default="T_K",
+        help="scalar point data to colour by, e.g. T_err_K (default: T_K); its unit is the name's suffix",
+    )
+    ap.add_argument(
+        "--clip",
+        action="store_true",
+        help="cut away the x > centre half, to show the interior (an error field is zero on fixed faces)",
+    )
     ap.add_argument("--warp", action="store_true", help="warp the mesh by u_mm")
     ap.add_argument(
         "--scale",
@@ -22,13 +33,21 @@ def main():
     args = ap.parse_args()
 
     mesh = pv.read(args.vtk)
-    if "T_K" not in mesh.point_data:
-        raise SystemExit(f"{args.vtk}: no T_K point data")
-    title = "T [K]"
+    field = args.field
+    if field not in mesh.point_data:
+        raise SystemExit(f"{args.vtk}: no {field} point data")
+    # "T_err_K" -> "T_err [K]"
+    name, _, unit = field.rpartition("_")
+    label = f"{name} [{unit}]" if name else field
+    title = label
+    # T_K keeps one decimal; an error field is small, so significant digits.
+    fmt = "%.1f" if field == "T_K" else "%.3g"
     undeformed = mesh.outline()
-    t = mesh.point_data["T_K"]
+    if args.clip:
+        mesh = mesh.clip(normal="x", origin=mesh.center)
+    t = mesh.point_data[field]
     clim = [t.min(), t.max()]
-    # A uniform field has only solver round-off as its range; show it as uniform, +-0.5 K.
+    # A uniform field has only solver round-off as its range; show it as uniform, +-0.5 (K for T_K).
     if clim[1] - clim[0] < 1e-6 * max(abs(clim[1]), 1.0):
         clim = [clim[0] - 0.5, clim[1] + 0.5]
     if args.warp:
@@ -44,13 +63,14 @@ def main():
     p = pv.Plotter(off_screen=True, window_size=(1600, 1000))
     p.add_mesh(
         mesh,
-        scalars="T_K",
+        scalars=field,
         cmap="coolwarm",
         clim=clim,
         # See-through when warped, so the undeformed bounds inside stay visible.
         opacity=0.6 if args.warp else 1.0,
-        show_edges=True,
-        scalar_bar_args={"title": "T [K]", "vertical": True, "fmt": "%.1f"},
+        # Edges hide the colours on a clipped, fine mesh.
+        show_edges=not args.clip,
+        scalar_bar_args={"title": label, "vertical": True, "fmt": fmt},
     )
     if args.warp:
         p.add_mesh(undeformed, color="black", line_width=3)

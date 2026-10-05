@@ -14,13 +14,21 @@ tools/render/.venv/bin/pip install -r tools/render/requirements.txt
 ```sh
 tools/render/.venv/bin/python tools/render/render.py <run dir>/result.vtk o1.png
 tools/render/.venv/bin/python tools/render/render.py <run dir>/result.vtk o2.png --warp [--scale S]
+tools/render/.venv/bin/python tools/render/render.py target/tmp/mms_thermal/bar_1.25mm.vtk err.png --field T_err_K --clip
 ```
-The image shows the mesh edges and `T_K` as a colour map with a labelled colour bar. A uniform field (its
+The image shows the mesh edges and `T_K` (or the point field `--field` names, e.g. `T_err_K` from the MMS
+tests; the bar's label is the name with its last `_` suffix as the unit) as a colour map with a labelled
+colour bar. `--clip` cuts away the x > centre half and hides the edges, to show the interior: an error field
+is zero on the fixed boundary. A uniform field (its
 range only round-off) is drawn over T +- 0.5 K. `--warp` needs `u_mm`: the mesh is warped by `u_mm` times
 the scale factor printed on the image (default: largest |u| drawn as 5% of the bounding-box diagonal),
 see-through, with the undeformed bounding box in black.
 
-The O1 and O2 tests print their run directories (`cargo test -p rumi-thermal -p rumi-structural -- --nocapture`).
+The O1 and O2 tests print their run directories (`cargo test -p rumi-thermal -p rumi-structural -- --nocapture`);
+`cargo test -p rumi-fem --test mms_thermal -- --nocapture` prints its VTK paths.
+
+## Test
+`tools/render/.venv/bin/python -m unittest tools/render/test_render.py` (not in `check.sh`: needs the venv).
 
 ## Attach to a PR
 ```sh
