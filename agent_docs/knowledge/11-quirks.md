@@ -16,3 +16,15 @@
   writes b into its residual buffer: it returns `NonPositiveDefiniteOperator` or false convergence (true
   ‖Ax−b‖/‖b‖ = 1). Zero x and pass `MaybeNonZero`. `Diag` as `Precond` multiplies, so Jacobi is the
   inverse diagonal.
+- 2026-10-05 (#62) — Gmsh 4.15.2 (pip wheel, OCCT 7.8) and STEP names. (1) `setEntityName` and named physical
+  groups do not reach `gmsh.write("x.step")`: every `PRODUCT` is `'Open CASCADE STEP translator 7.8 1.<n>'`
+  and every `ADVANCED_FACE` label is `''`. (2) On `gmsh.merge` (`Geometry.OCCImportLabels` = 1, default) a
+  solid's `getEntityName` is the assembly path `Shapes/<root PRODUCT>/<NAUO id>/<part PRODUCT>`, built from
+  `PRODUCT`'s second field (name), not the first (id): hand-editing `PRODUCT('metal','metal',...)` gives
+  `Shapes/two_slab/1/metal`, so take the last `/` component. Face labels (`ADVANCED_FACE('top',...)`) are
+  not read: every surface name is `''`, Gmsh-written or hand-edited. (3) `occ.fragment` of two touching boxes
+  keeps volume tags and names; the two coincident interface surfaces become one (the first part's, (2,6)),
+  and surfaces after the dropped tag shift down (glass top (2,12) becomes (2,11)), so build any tag map
+  after fragmenting, never from the import tags. (4) With the venv's `bin` first on `PATH`, `python3`
+  resolves to `.venv/bin/python3` (a symlink to the base interpreter; `pyvenv.cfg` makes `import gmsh`
+  work, also from a child process and under `env -i PATH=...`). Script and output: issue #62.
