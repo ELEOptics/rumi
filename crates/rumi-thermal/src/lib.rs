@@ -78,8 +78,13 @@ fn steady_run(
         }
     }
 
-    let sol = rumi_fem::solve_conduction(mesh, k, &vec![q; mesh.nodes.len()], &fixed_t)
-        .map_err(|e| failed("conduction solve", e.to_string()))?;
+    let sol = rumi_fem::solve_conduction(
+        mesh,
+        &vec![k; mesh.tets.len()],
+        &vec![q; mesh.nodes.len()],
+        &fixed_t,
+    )
+    .map_err(|e| failed("conduction solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];

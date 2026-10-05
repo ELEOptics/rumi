@@ -89,7 +89,7 @@ fn linear_temperature_and_heat_flow() {
 
     let sol = solve_conduction(
         &mesh,
-        Conductivity::new(k),
+        &vec![Conductivity::new(k); mesh.tets.len()],
         &vec![HeatGeneration::default(); mesh.nodes.len()],
         &fixed,
     )
@@ -149,7 +149,13 @@ fn uniform_source_total_reaction() {
         .collect();
     let source = vec![HeatGeneration::new(q); mesh.nodes.len()];
 
-    let sol = solve_conduction(&mesh, Conductivity::new(2.0), &source, &fixed).expect("solve");
+    let sol = solve_conduction(
+        &mesh,
+        &vec![Conductivity::new(2.0); mesh.tets.len()],
+        &source,
+        &fixed,
+    )
+    .expect("solve");
 
     let side_m = Length::new(SIDE_MM).m();
     let want = -q * side_m.powi(3);
@@ -175,7 +181,13 @@ fn linear_source_is_consistent() {
         .map(|n| HeatGeneration::new(c * z_m(n)))
         .collect();
 
-    let sol = solve_conduction(&mesh, Conductivity::new(2.0), &source, &fixed).expect("solve");
+    let sol = solve_conduction(
+        &mesh,
+        &vec![Conductivity::new(2.0); mesh.tets.len()],
+        &source,
+        &fixed,
+    )
+    .expect("solve");
 
     let side_m = Length::new(SIDE_MM).m();
     let want = -c * side_m.powi(5) / 3.0;
@@ -184,4 +196,48 @@ fn linear_source_is_consistent() {
         (moment - want).abs() <= tolerances::HEAT_FLOW_REL * want.abs(),
         "z-moment of the reactions {moment} W·m, want {want} W·m"
     );
+}
+
+/// Two materials in series (plan #60, #66): the lower layer of cells (z < SIDE/2) has k₁, the upper k₂, with
+/// T₀ fixed on z = 0 and T₁ on z = SIDE. Equal heat flux through both layers of equal thickness gives
+/// k₁(T_i − T₀) = k₂(T₁ − T_i), so the shared face sits at T_i = (k₁T₀ + k₂T₁)/(k₁ + k₂). The field is
+/// linear in each layer, so Tet4 reproduces it exactly and only roundoff remains.
+#[test]
+fn series_layers_interface_temperature() {
+    let mesh = cube();
+    let (t0, t1) = (300.0, 400.0);
+    let (k1, k2) = (2.0, 150.0);
+    let k: Vec<Conductivity> = mesh
+        .tets
+        .iter()
+        .map(|t| {
+            let z = t.iter().map(|&n| mesh.nodes[n].z.value()).sum::<f64>() / 4.0;
+            Conductivity::new(if z < SIDE_MM / 2.0 { k1 } else { k2 })
+        })
+        .collect();
+    let plane = |n: usize| n / ((N + 1) * (N + 1));
+    let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+        .filter_map(|n| match plane(n) {
+            0 => Some((n, Temperature::new(t0))),
+            p if p == N => Some((n, Temperature::new(t1))),
+            _ => None,
+        })
+        .collect();
+
+    let sol = solve_conduction(
+        &mesh,
+        &k,
+        &vec![HeatGeneration::default(); mesh.nodes.len()],
+        &fixed,
+    )
+    .expect("solve");
+
+    let want = (k1 * t0 + k2 * t1) / (k1 + k2);
+    for n in (0..mesh.nodes.len()).filter(|&n| plane(n) == N / 2) {
+        let t = sol.temperature[n].value();
+        assert!(
+            (t - want).abs() <= tolerances::TEMPERATURE_K,
+            "interface node {n}: T = {t} K, want {want} K"
+        );
+    }
 }

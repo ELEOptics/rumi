@@ -10,7 +10,8 @@ use rumi_mesh::VolumeMesh;
 
 use crate::{Conduction, Error, tet4};
 
-/// Solves steady conduction `K T = f` on `mesh` with uniform conductivity `k`, the heat source `source`
+/// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per tet, indexed like
+/// `VolumeMesh::tets`, constant in each tet), the heat source `source`
 /// (one value per node, interpolated linearly in each tet) and the nodal temperatures in `fixed`
 /// (node index → T). Every face not fixed is insulated.
 ///
@@ -23,10 +24,11 @@ use crate::{Conduction, Error, tet4};
 ///
 /// Every connected part of the mesh needs a fixed node and every free node must belong to a tet;
 /// otherwise the system is singular and this returns [`Error::Singular`]. A `source` that is not one value
-/// per node returns [`Error::SourceLength`].
+/// per node, or a `k` that is not one value per tet, returns [`Error::SourceLength`] (for `k`, `nodes` is
+/// the tet count).
 pub fn solve_conduction(
     mesh: &VolumeMesh,
-    k: Conductivity,
+    k: &[Conductivity],
     source: &[HeatGeneration],
     fixed: &BTreeMap<usize, Temperature>,
 ) -> Result<Conduction, Error> {
@@ -35,6 +37,12 @@ pub fn solve_conduction(
         return Err(Error::SourceLength {
             len: source.len(),
             nodes: n,
+        });
+    }
+    if k.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: k.len(),
+            nodes: mesh.tets.len(),
         });
     }
     if let Some((&node, _)) = fixed.range(n..).next() {
@@ -59,7 +67,8 @@ pub fn solve_conduction(
     let elements: Vec<[[f64; 4]; 4]> = mesh
         .tets
         .iter()
-        .map(|t| {
+        .zip(k)
+        .map(|(t, k)| {
             let (v, ke) = tet4::conduction(t.map(|i| xyz[i]), k.value());
             let q = t.map(|i| source[i].value());
             let sum: f64 = q.iter().sum();
@@ -145,6 +154,26 @@ mod tests {
     }
 
     #[test]
+    fn wrong_length_conductivity_is_an_error() {
+        let mesh = VolumeMesh {
+            nodes: vec![
+                point(0.0, 0.0, 0.0),
+                point(1.0, 0.0, 0.0),
+                point(0.0, 1.0, 0.0),
+                point(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        };
+        let source = vec![HeatGeneration::new(0.0); 4];
+        let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+        assert_eq!(
+            solve_conduction(&mesh, &[Conductivity::new(1.0); 2], &source, &fixed),
+            Err(Error::SourceLength { len: 2, nodes: 1 })
+        );
+    }
+
+    #[test]
     fn wrong_length_source_is_an_error() {
         let mesh = VolumeMesh {
             nodes: vec![
@@ -159,7 +188,7 @@ mod tests {
         let source = vec![HeatGeneration::new(0.0); 3];
         let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
         assert_eq!(
-            solve_conduction(&mesh, Conductivity::new(1.0), &source, &fixed),
+            solve_conduction(&mesh, &[Conductivity::new(1.0)], &source, &fixed),
             Err(Error::SourceLength { len: 3, nodes: 4 })
         );
     }

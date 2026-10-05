@@ -39,7 +39,7 @@ pub(crate) fn conduction(x: [Xyz; 4], k: f64) -> (f64, [[f64; 4]; 4]) {
 
 #[cfg(test)]
 mod tests {
-    //! oracle: property: the volume `conduction` returns is the one `volume_and_gradients` computes
+    //! oracle: property the volume `conduction` returns is the one `volume_and_gradients` computes
     //! (1/6 on the unit tet, exactly), and each row of K sums to zero because `Σ_j ∇N_j = 0`, so a
     //! uniform temperature drives no heat flow.
 

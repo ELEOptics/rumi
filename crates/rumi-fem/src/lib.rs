@@ -34,7 +34,8 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
-    /// A per-node input (heat source, body force) does not have one value per mesh node.
+    /// A per-node input (heat source, body force) does not have one value per mesh node, or the per-tet
+    /// conductivity does not have one value per tet (then `nodes` is the tet count).
     SourceLength {
         /// How many values were given.
         len: usize,
