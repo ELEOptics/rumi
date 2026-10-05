@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{Cte, Error, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Cte, Error, Length, Ratio, Stress, Temperature};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
@@ -18,15 +18,25 @@ use serde_json::{Map, Value, json};
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// run holding `mesh.msh` (a Gmsh mesh run).
+///
+/// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity). A non-zero one returns
+/// [`Error::NotImplemented`] (plan #25, #33 wires it), before any run is read.
+#[allow(clippy::too_many_arguments)]
 pub fn run_static(
     thermal_run: &RunId,
     t_ref: Temperature,
     e: Stress,
     nu: Ratio,
     alpha: Cte,
+    body_force: [BodyForce; 3],
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    if body_force != [BodyForce::default(); 3] {
+        return Err(Error::NotImplemented {
+            what: "rumi_structural::run_static: a non-zero body force",
+        });
+    }
     let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
@@ -82,8 +92,18 @@ pub fn run_static(
         }
     }
 
-    let u = rumi_fem::solve_elastic(&mesh, e, nu, alpha, &temperature, t_ref, &fixed)
-        .map_err(|e| failed("elastic solve", e.to_string()))?;
+    let no_body_force = vec![[BodyForce::default(); 3]; mesh.nodes.len()];
+    let u = rumi_fem::solve_elastic(
+        &mesh,
+        e,
+        nu,
+        alpha,
+        &temperature,
+        t_ref,
+        &no_body_force,
+        &fixed,
+    )
+    .map_err(|e| failed("elastic solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
