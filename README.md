@@ -8,7 +8,8 @@ aurora), ELEO's optics engine, depends on rumi and builds the optical half on to
 perturbations, wavefront and pointing evaluation (ADR-0014). phos wraps phos-core and rumi in a GUI (ADR-0017). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
 a CLI mirrors every tool.
 
-**Status:** planning; no code yet. The roadmap is `agent_docs/roadmaps/rumi.md` (issue #1).
+**Status:** walking skeleton done (plan #4); solver verification in progress (plan #25). The roadmap is
+`agent_docs/roadmap.md`.
 
 Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT and Gmsh run only as
 subprocesses exchanging files.
@@ -81,7 +82,7 @@ CONVENTIONS.md            frames, units, tolerances, NURBS, mesh ordering, Zerni
 Cargo.toml                workspace; crates/<crate>/ added as plans need them
 scripts/check.sh          the gate: everything CI runs (--fast: only what changed)
 agent_docs/agents/        the agent workflow standard (from itrumper/agents)
-agent_docs/roadmaps/      rumi.md: plans in order, open questions, backlog, risks
+agent_docs/roadmap.md     plans in order, outcomes, kill criteria, open questions, backlog, risks
 agent_docs/plans/         one file per plan
 agent_docs/adr/           decisions
 agent_docs/specs/         one spec per algorithm work item, approved before code (ADR-0012)

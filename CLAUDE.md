@@ -4,7 +4,7 @@ rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
 performance) analysis. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical side on top
 of it; phos wraps both in a GUI (ADR-0017).
-Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/rumi.md`.
+Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmap.md`.
 Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and humans: `README.md`.
 Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.

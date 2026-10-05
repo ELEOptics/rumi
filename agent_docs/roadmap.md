@@ -1,12 +1,20 @@
-# Roadmap: <title>
+# Roadmap: rumi v1
 
-Status: active | done YYYY-MM-DD
-Goal: one or two sentences, in the user's words.
-ADRs: the decisions every plan on this roadmap inherits.
+Status: active
+Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
+analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
+out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
+phos wraps phos-core and rumi in a GUI (ADR-0017). Architecture and data flow: `README.md`.
+ADRs: 0001–0015, 0017 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0006, 0007, 0009–0015
+accepted (0017: aurora renamed phos-core); 0003, 0004 and 0005 `proposed` until the rows that exercise them give a verdict. 0016 (solver
+sourcing) `proposed` on plan [#25]'s branch, decided at its M1 demo.
 
 The one living roadmap of this repo: the only agent_docs artifact edited and appended as work lands. The
 planner scopes the next plan from it; the orchestrator ticks the plan's row at plan end. A goal that needs
 several plans is a group of rows under its own `### <goal>` heading in Plans. Done rows stay one line.
+
+Migrated 2026-10-04 from `agent_docs/roadmaps/rumi.md` (issue [#1]). Outcome ids R1–R7 are that file's
+row ids, so "R3" in plan [#25], issues and ADRs still names the same goal; plan rows now take letters.
 
 ## Outcomes
 
@@ -15,17 +23,46 @@ workflow.md TDD > Oracles). Agents propose the oracles; the user approves the co
 
 | ID | Outcome | Oracle | Plan |
 | -- | -- | -- | -- |
-| R1 |  | `<kind> <source>` | #<n> |
+| R1 | Walking skeleton: STEP → Gmsh → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run | `closed-form` linear T profile on the bar; free expansion u = αΔT·x | A ([#4]) |
+| R2 | Trustworthy solvers: thermal and structural converge at Tet4's rate; source and body force match closed forms; solver sourcing decided | `property` MMS observed order (L2 ≥ 1.8, H1 ≥ 0.9; Brenner and Scott ch. 4–5); `closed-form` rod with generation, gravity column; `user` ADR-0016 at the M1 demo | B ([#25]) |
+| R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the Onshape lens assembly STEP (E1-07, pending its export) with its face-tag expectations; `user` phos-core reads the exported fields | Sample assembly to phos-core |
+| R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation in `rug`; `property` mesh checker invariants (Euler, conformity, orientation) | Harness |
+| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through `tools/oracle-occt` (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11) | B-rep core; STEP reader and OCCT oracle |
+| R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | Surface mesher; Volume mesher |
+| R7 | A fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (E8 exit) | `user` the human watches a fresh-agent run | Agents |
 
 ## Plans
 
 In order. A row becomes a plan (`agent_docs/plans/<n>-<slug>.md`) only when it is next.
 
-Row letters and the Plan column: `agent_docs/agents/workflow.md`, Artifacts (Roadmap).
+Row letters and the Plan column: `agent_docs/agents/workflow.md`, Artifacts (Roadmap). Scope cites the
+backlog ids in Shared tables, which keep their E-numbers. Two groups: v1 delivers the goal on the Gmsh path; v2 brings the
+kernel and mesher in-house (review finding 1, user). After B, "Sample assembly to phos-core" and "Harness" are
+independent (disjoint crates).
+
+### rumi v1
 
 | Row | Plan | Scope | Exit criterion | Status |
 | -- | -- | -- | -- | -- |
-| A | #<n> |  |  | done YYYY-MM-DD / active / next / later |
+| A | [#4] | Walking skeleton (R1): minimal slices of E0-01, E0-02, E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in the local `scripts/check.sh` | done 2026-09-26 |
+| B | [#25] | Trustworthy solvers (R2): E1-01 (ADR-0016), E1-04, heat source and body force, MMS order and the closed-form slices of E5-05 and E6-05 (rod with generation, gravity column) | MMS L2 ≥ 1.8 and H1 ≥ 0.9, thermal and structural, on the Gmsh bar; rod and gravity column match closed form; ADR-0016 decided | active |
+| Sample assembly to phos-core |  | R3: E1-07 [HUMAN], E0-05, E2-03 (OQ-10 review first), E6-03, E6-04, convection BC and sphere (rest of E5-05), E3-09 v1 (tags from Gmsh `$PhysicalNames`), E7-03 (phos-core field format, ADR) | Fields on the lens assembly's `opt:` faces, read by phos-core | later |
+| Bending accuracy | [#35], [#36], [#37] | Tet10 (E5-01, E4-10 promotion on the Gmsh path), cantilever and constrained bar ΔT (rest of E6-05), cross-check against the external solver ADR-0016 picks (E6-06) | Tet10 cantilever and constrained bar match closed form; the external solver agrees on the bar and the lens assembly within a relative L2 displacement and a max \|ΔT\| tolerance the plan sets in `rumi-core::tolerance`, each justified | later |
+| Harness |  | R4: rest of E0-02 (predicate lint, tolerance and assertion diff), E2-05, E2-06, E4-02, E4-03 | Predicates pass adversarial suites vs `rug`; mesh checkers run in the local gate | later |
+| Agents |  | R7: E8-01–E8-03, E8-05, E8-06 | E8 exit criterion | later |
+
+### rumi v2: in-house kernel and mesher
+
+After v1. Replaces the Gmsh and OCCT subprocess path with rumi's own; ADR-0003, ADR-0004 and ADR-0005 get their verdicts here.
+
+| Row | Plan | Scope | Exit criterion | Status |
+| -- | -- | -- | -- | -- |
+| B-rep core |  | R5: E1-05 [SPEC] [HUMAN], E1-06 [SPEC], E3-01–E3-04 | NURBS moved into `rumi-nurbs`; `rumi-brep` topology, trims and tolerances pass `rumi-validate` | later |
+| STEP reader and OCCT oracle |  | R5: E1-02, E1-03, E3-05–E3-08, E3-10, E3-11 | E3 exit criterion; ADR-0003 and ADR-0004 verdicts | later |
+| Surface mesher |  | R6: E4-05 | Watertight surface meshes of the fixtures, matched to OCCT tessellation | later |
+| Volume mesher |  | R6: E4-06–E4-12, E1-08 (corpus); Gmsh stays as fallback | E4 exit criterion; ADR-0005 verdict | later |
+
+Not on a row: E4-13 (axisymmetric mesher, waits for Hex elements), E5-06 (transient, v1.1).
 
 ## Decision rights
 
@@ -41,12 +78,11 @@ Who decides what. The default below; change a row only with the user. Anything n
 
 ## Design references
 
-What the UI must look like: screenshots, Figma or Design-canvas links, tokens, apps to match. Each UI
-outcome names the baseline the user approves; that baseline is its oracle (`user <artifact>`).
+No UI outcome: the UI is phos's (ADR-0017; E9 moved there). A UI row added later names its reference here.
 
 | Outcome | Reference | Baseline |
 | -- | -- | -- |
-| R<k> |  | approved YYYY-MM-DD / pending |
+| none |  |  |
 
 ## Kill criteria
 
@@ -54,15 +90,226 @@ Per row, the signal that makes the agent stop and ask the user whether to pivot.
 
 | Row | Signal | Ask |
 | -- | -- | -- |
-| #<n> / R<k> |  | pivot, cut, or continue? |
+| B / R2 | ADR-0016 finds against in-house solvers | pivot, cut, or continue? |
+| B / R2 | MMS order still below threshold after a finer mesh is added by CR | pivot, cut, or continue? |
+| STEP reader and OCCT oracle | E1-03 taxonomy shows >20% entity gaps in `ruststep` on AP242 | fork, write an own Part 21 reader, or continue? |
+| Volume mesher | E4-07 boundary recovery fails to recover every face of the bar and lens-assembly fixtures without Steiner points on optical faces | pivot, cut, or continue? |
+| all rows / R3 | paired rumi + phos-core (or phos) PRs needed on more than one row (OQ-9) | reopen OQ-9 (merge the repos), or continue? |
+| Sample assembly to phos-core | E2-03's resolve test fails: a phos-core catalog glass resolves to a different record, or none, in rumi (OQ-10) | pivot, cut, or continue? |
 
 ## Shared tables
 
-Anything several plans draw from and that changes as they land (a hook list, a unit order, a catalog
-coverage table). Each row names the plan that delivers it.
+### Facts for later rows
+
+phos-core's NURBS code (`phos_tools`, formerly `aurora_tools`: `geometry/nurbs` and `geometry/b_spline`; it also
+uses phos-core's `bvh`, `error` and `sample`) moves into `rumi-nurbs` (OQ-1). `ELEOptics/ro-nurbs` (public)
+wraps openNURBS, a possible oracle for the ON_Brep port (ADR-0003). phos-core is private (OQ-3).
+
+### Open questions
+
+Each blocks specific backlog items, not the roadmap.
+
+| ID | Question | Default until answered | Blocks | Discussion |
+| -- | -- | -- | -- | -- |
+| OQ-1 | `phos-core` NURBS scope: curves only or surfaces? rational? derivative order? knot insertion? crate name/path? | **Answered 2026-09-26:** phos-core's NURBS code moves into rumi's `rumi-nurbs`; phos-core re-exports it (ADR-0014). Scope questions remain for E1-05; default: curves+surfaces, rational, 2nd derivatives, no knot insertion | E3-01 | If surfaces or second derivatives are missing, E3-01 grows by ~1 session; knot insertion is needed for trim splitting in healing (E3-10) and can be added in `rumi-brep` if phos-core lacks it. |
+| OQ-2 | phos-core optical surface types and metrics | **Moved to phos-core** (ADR-0014) | E7-01 | |
+| OQ-3 | Is the downstream optics repo public? | **Answered 2026-09-26:** private and proprietary (ADR-0013); it calls rumi (ADR-0014) | E7-01 | |
+| OQ-4 | One monorepo or per-family repos? | **Answered 2026-09-26:** one private repo `ELEOptics/rumi` for the rumi crates | E0-01 | |
+| OQ-5 | Codename | **Answered 2026-09-26:** rumi, crate prefix `rumi-` (ADR-0015) | E0-01 | |
+| OQ-6 | Team: human lead + agents only? | Yes. Waves run one item at a time (`Parallel waves: off`, CLAUDE.md) | Sizing of every work item | |
+| OQ-7 | Coupling model | One-way: thermal → structural → optical (standard STOP); the optical step is phos-core's. Iteration is a later feature | E7-03 | One-way. Two-way iteration (deformation changes thermal paths) is rare in lens assemblies and deferred. |
+| OQ-8 | Sample assembly | 3-element refractive lens, aluminum barrel, two spacers, one retaining ring. Human builds in Onshape, exports STEP to `fixtures/step/` | E1-07 | Built by human in Onshape; AP242 STEP with named faces if possible (face names become tags). |
+| OQ-9 | Fold rumi into phos-core, or keep separate repos? | **Answered 2026-09-26:** separate repos; phos-core and phos depend on rumi only (ADR-0014, ADR-0017). Revisit if paired PRs become routine (kill criterion) | E3-01 | |
+| OQ-10 | Materials: rumi needs thermo-mechanical properties (E, ν, ρ, α, k, cp) for metals and glasses; phos-core has a glass database with optical properties (n, dn/dT) | **Adopted 2026-09-26, flagged for careful review before E2-03 commits to it:** `rumi-materials` holds thermo-mechanical properties, phos-core keeps optical ones, keyed by the same material name | E2-03 | The name key is a brittle cross-repo interface: catalog spellings differ (N-BK7 / NBK7), vendor equivalents (Schott vs Ohara), renames and catalog versions, and temperature-range mismatches, all failing silently. Alternatives to weigh at the review: solver APIs take material properties by value so the name is only a convenience lookup; a stable material id (catalog + name + catalog version) with an explicit mapping table; phos-core supplying the full record. The E2-03 planner raises this with the human before scoping |
+
+### Backlog
+
+Work-item candidates per row. Ids are stable: ADRs, specs and knowledge docs cite them. The planner turns
+the next row's items into work-item issues; an item tagged `[SPEC]` gets a spec work item first (ADR-0012).
+Estimates are agent-sessions (one focused worker session ≈ half a day).
+
+Legend: `[SPEC]` spec required; `[ADR]` ADR required; `[ORACLE]` needs oracle harness;
+`[HUMAN]` needs human action (Onshape, decisions); `G` gate at end of epic.
+Adjust estimates as we learn.
+
+#### E0 — Foundation (G0)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E0-01 | Scaffold workspace: `Cargo.toml`, crates as each plan needs them, `scripts/check.sh` (the gate; replaces the `just` recipes). Partly done at adoption: workspace manifest and `check.sh` exist, no crates yet (`check.sh` skips cargo until one does) |  | OQ-4, OQ-5 | 1 |
+| E0-02 | Gate additions to `scripts/check.sh` (the license scan and bare-`#[ignore]` check are in it since plan #4): predicate lint (grep for raw float compare near `orient`/`insphere`), tolerance and assertion diff (ADR-0011) | | E0-01 | 1 |
+| E0-03 | ~~`CLAUDE.md`, `CONVENTIONS.md`, ADR log seeded with 0001–0012, spec template, WI template~~ Done at workflow adoption (2026-09-26) |  | E0-01 | 1 |
+| E0-04 | ~~Knowledge base import: move `docs/knowledge/*` from this bundle, verify links, add index~~ Done at workflow adoption (2026-09-26) |  | E0-01 | 0.5 |
+| E0-05 | Fixture policy: what lives in repo (\<5 MB), what is fetched (ABC subset script, checksummed) | [ADR] | E0-01 | 0.5 |
+
+#### E1 — Research and specs (G1: human confirms solver sourcing and kernel port scope)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E1-01 | Deep research: open-source FEM/mesh/CAD options per `agent_docs/knowledge/09-research-backlog.md`; output `agent_docs/knowledge/10-solver-options.md` + a solver-sourcing ADR confirming in-house | [ADR] | E0 | 2 |
+| E1-02 | License audit of the "read, port" rows of `agent_docs/knowledge/06-licenses.md` (openNURBS, truck, foxtrot, MFEM, Shewchuk, fenris) against upstream, plus the corrections ADR-0016 lists; linked deps are gated by `cargo deny` | | E0 | 0.5 |
+| E1-03 | Evaluate `ruststep`: parse the fixtures and 50 ABC models; failure taxonomy; decide use vs fork | [ADR] | E0-05 | 1 |
+| E1-04 | Evaluate `faer` sparse direct (LU/Cholesky) and CG+preconditioner on 100k-DOF synthetic systems; timings |  | E0 | 1 |
+| E1-05 | Survey phos-core's NURBS code (`phos_tools::geometry::{nurbs,b_spline}`) against OQ-1; write the move spec: what moves into `rumi-nurbs`, what stays (its `bvh`, `sample` coupling), how phos-core re-exports | [SPEC] [HUMAN] | OQ-1 | 1 |
+| E1-06 | ON_Brep port spec: entity set (Vertex, Edge, Trim, Loop, Face, Surface, Curve2d/3d), tolerance fields, orientation rules, what is out of scope (booleans, fillets) | [SPEC] | E0 | 2 |
+| E1-07 | Sample assembly: human builds in Onshape, exports STEP (AP242) + parts; agent writes `fixtures/README.md` with face-tag expectations | [HUMAN] | OQ-8 | 0.5 |
+| E1-08 | Corpus: ABC subset selection script (200 models, size-bounded, licence-checked), checksums, download in `corpus.yml` |  | E0-05 | 1 |
+| E1-09 | ~~Evaluate `robust`~~ Settled by plan #4: `rumi-predicates` wraps `robust` (adaptive precision, exact fallback) | | | 0 |
+
+#### E2 — Core crates (G2)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E2-01 | `rumi-core`: units (Length, Temperature, Force, Angle, Stress), `Frame`, `Transform`, ids, error enum with `NotImplemented` | [SPEC] | E0 | 1 |
+| E2-02 | `rumi-core::tolerance`: `DistTol`, `AngTol`, `ParamTol` newtypes; single registry module; doc comment per constant with unit and justification | [ADR] | E2-01 | 0.5 |
+| E2-03 | `rumi-materials`: schema (E, ν, ρ, α, k, cp, validity range, citation; dn/dT is phos-core's, OQ-10); seed set; TOML loader; lookup by name+temperature; a test that every phos-core catalog glass resolves |  | E2-01 | 1 |
+| E2-04 | `rumi-jobs`: run dir layout, manifest schema (`schemars`), content-hash cache, provenance DAG, `submit/status/result/cancel` | [SPEC] | E2-01 | 2 |
+| E2-05 | `rumi-validate` skeleton: `Validate` trait, report type, debug-build auto-run hook |  | E2-01 | 0.5 |
+| E2-06 | `rumi-predicates`: wrap the remaining `robust` predicates (incircle, insphere); property tests vs arbitrary precision (`rug`) | [ORACLE] | E2-01 | 0.5 |
+
+#### E3 — Kernel (G3: STEP → rumi-brep round trip matches OCCT on fixtures + 90% of corpus)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E3-01 | Move NURBS into `rumi-nurbs` per the E1-05 spec; reference evaluator in `rug` for tests. phos-core's side (re-export, switch the call sites) is an phos-core plan | [HUMAN] | E1-05 | 2 |
+| E3-02 | `rumi-brep` topology: port ON_Brep entities per E1-06; arena storage; Euler-Poincaré check in `rumi-validate` | [SPEC] | E1-06, E2 | 3 |
+| E3-03 | `rumi-brep` trims and pcurves: 2D curves in surface parameter space, loop orientation, trim ↔ edge sense; checker: loops close, senses opposite on shared edges | [SPEC] | E3-02 | 2 |
+| E3-04 | `rumi-brep` tolerance model: per-entity tolerances (Jackson 1995); ADR on global vs local | [ADR] | E3-02 | 1 |
+| E3-05 | `rumi-brep` queries: bbox, point-on-face, closest point (Newton on surface), face normal, edge tangent, mass properties by divergence theorem | [SPEC] | E3-03 | 2 |
+| E3-06 | `rumi-step` reader: AP203/214/242 subset → `rumi-brep`; entity coverage table; unsupported → typed error | [SPEC] | E1-03, E3-03 | 3 |
+| E3-07 | `rumi-geom-occt` client: JSON protocol to `tools/oracle-occt`; STEP import, heal, tessellate; timeouts; version pin | [ORACLE] | E0 | 1.5 |
+| E3-08 | Oracle tests: for each fixture and corpus model, compare `rumi-step` vs OCCT on face count, edge count, bbox, area, volume (tolerances in registry) | [ORACLE] | E3-06, E3-07 | 1 |
+| E3-09 | Face tagging. v1 on the Gmsh path: read `$PhysicalNames` (Gmsh imports STEP face labels, `Geometry.OCCImportLabels`) in `read_msh` and map `name → opt:<id>`; a human-editable tag map file. v2 from STEP names and colours plus a geometric fallback, after E3-06 | | E4-04 (v1), E3-06 (v2) | 1 |
+| E3-10 | Minimal healing: sew faces within tolerance, fix trim gaps, report what changed | [SPEC] | E3-04 | 2 |
+| E3-11 | Manual Onshape oracle procedure: human exports tessellation at fixed chord/angle tolerance for fixtures; stored as golden reference with ADR-guarded hashes | [HUMAN] | E1-07 | 0.5 |
+
+#### E4 — Meshing (G4: tet mesh of sample assembly with min dihedral > 15°, all optical faces tagged, passes all checkers)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E4-01 | `rumi-mesh` types: `SurfaceMesh`, `VolumeMesh`, tags, sizing field trait, IO (legacy VTK, MSH 4.1; XML or OBJ only when a consumer needs one, via `vtkio`) | [SPEC] | E2 | 1.5 |
+| E4-02 | `rumi-validate` mesh checkers: conformity, orientation, manifoldness, watertightness, Euler, Delaunay property, quality histograms |  | E4-01 | 1.5 |
+| E4-03 | `inspect_mesh` tool: text report (worst 10 elements, histograms, components) ; quality fields (dihedral, aspect) as VTK cell data that `tools/render/render.py` draws |  | E4-02 | 1.5 |
+| E4-04 | `rumi-mesh-gmsh` subprocess fallback behind `Mesher`; temporary; documented GPL isolation |  | E4-01 | 1 |
+| E4-05 | `rumi-mesh-surf` v1: per-face parametric-space CDT (Ruppert via `spade` (`ConstrainedDelaunayTriangulation::refine`)), curvature sizing, trim boundaries sampled to chord tolerance, edge matching across faces → watertight | [SPEC] [ORACLE] | E3-05, E4-02 | 3 |
+| E4-06 | 3D Delaunay core: Bowyer-Watson with `rumi-predicates`, point location, symbolic perturbation for degeneracies; property tests on adversarial generators | [SPEC] | E2-06, E4-02 | 3 |
+| E4-07 | Boundary recovery (Si 2015): constrained facets/segments, Steiner insertion policy, recovery report | [SPEC] | E4-06 | 3 |
+| E4-08 | Delaunay refinement with sizing field (Shewchuk 1998 / CDS ch. 8); termination guarantees documented | [SPEC] | E4-07 | 2 |
+| E4-09 | Sliver handling: quality measure, perturbation/exudation pass, fallback to local remesh; report | [SPEC] | E4-08 | 2 |
+| E4-10 | Tet10 promotion: mid-edge nodes projected to surface for boundary edges |  | E4-08 | 1 |
+| E4-11 | Corpus scoreboard: per-model pass/fail, min dihedral, max aspect, count, time; JSON in the run dir; regression check in the local gate |  | E4-06, E1-08 | 1 |
+| E4-12 | Auto-minimizer: shrink failing point sets / STEP entity sets to smallest repro; store in `fixtures/repro/` |  | E4-06 | 1.5 |
+| E4-13 | `rumi-mesh-axi`: 2D CDT of cross-section + revolve/sweep → Hex8/Wedge6 (deferred until Hex elements exist) | [SPEC] | E5-01 | 2 |
+
+#### E5 — FEM core and thermal (G5: all analytic thermal benchmarks pass; MMS convergence order verified)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E5-01 | `rumi-fem`: element trait, Tet4/Tet10 shape functions and derivatives, Gauss quadrature tables, Jacobian checks | [SPEC] | E4-01 | 2 |
+| E5-02 | `rumi-fem` assembly: DOF numbering, sparse COO→CSR, Dirichlet by elimination or penalty (ADR), Neumann/Robin integration on tagged faces | [ADR] | E5-01 | 2 |
+| E5-03 | `rumi-fem` solve: `faer` sparse Cholesky/LU; CG+Jacobi/IC fallback; solver report (residual, time, nnz) |  | E1-04, E5-02 | 1 |
+| E5-04 | `rumi-thermal` steady conduction: BC set per §2.3; typed load/BC model; result type with units | [SPEC] | E5-03 | 2 |
+| E5-05 | Thermal verification suite: 1D rod linear, rod with generation, sphere with convection; MMS order test; tolerances in registry |  | E5-04 | 1.5 |
+| E5-06 | Thermal transient (implicit Euler), time-step control, checkpointing to run dir (v1.1) | [SPEC] | E5-04 | 2 |
+
+#### E6 — Structural (G6: patch tests, cantilever, free/constrained thermal expansion pass; MMS order verified)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E6-01 | `rumi-structural` linear elastic static: B-matrix, isotropic constitutive, body loads (gravity), traction on tagged faces, point loads via nearest node with warning | [SPEC] | E5-03 | 2.5 |
+| E6-02 | Thermal strain load from `rumi-thermal` result on same mesh; reference temperature per material |  | E6-01, E5-04 | 1 |
+| E6-03 | Mount idealizations: fixed, pinned, prescribed displacement, kinematic (3-2-1) via local frames and MPC/penalty (ADR) | [ADR] | E6-01 | 2 |
+| E6-04 | Stress recovery: element stress, von Mises, principal; nodal averaging with flag |  | E6-01 | 1 |
+| E6-05 | Structural verification suite: patch tests, cantilever, free plate ΔT, constrained bar ΔT; MMS |  | E6-02 | 1.5 |
+| E6-06 | Cross-check vs open-source solver chosen in E1-01, run as subprocess on the same mesh; stored references | [ORACLE] | E6-05 | 1.5 |
+
+#### E7 — Fields for phos-core (was: STOP coupling and optics; most items moved to phos-core, ADR-0014)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E7-01, E7-02, E7-04–E7-08 | Moved to phos-core (ADR-0014, ADR-0017); ids stay reserved | | | |
+| E7-03 | Field export: temperature and displacement fields on tagged faces and elements, with frames, units and provenance, in a form phos-core reads (interpolation to an aperture grid is phos-core's) |  | E6-04, E4-09 | 1.5 |
+
+#### E8 — MCP servers, CLI, agent guide (G8: a fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E8-01 | MCP scaffolding on `rmcp` (pin it; its `#[tool]` macros and schemars schemas, no macro of our own), one job-backed long-call helper | [SPEC] | E2-04 | 1.5 |
+| E8-02 | `rumi-mcp-geom`, `rumi-mcp-mesh`: import, tag, mesh, inspect |  | E8-01, E4 | 1 |
+| E8-03 | `rumi-mcp-thermal`, `rumi-mcp-structural` |  | E8-01, E5, E6 | 1 |
+| E8-04 | Moved to phos-core (ADR-0014, ADR-0017); id stays reserved | | | |
+| E8-05 | `rumi-cli` mirroring every tool; scripted end-to-end session in the local gate |  | E8-03 | 1 |
+| E8-06 | `docs/agent-guide.md`: sequencing, failure modes, what to check after each step; contract tests |  | E8-05 | 1 |
+
+#### E9 — UI spec (G9)
+
+| Id | Title | Tags | Deps | Est |
+| -- | -- | -- | -- | -- |
+| E9-01 | Moved to phos, the GUI over phos-core and rumi (ADR-0017); id stays reserved | | | |
+
+### Risks
+
+| Risk | Signal | Response |
+| -- | -- | -- |
+| Surface mesher watertightness across faces | E4-05 oracle diffs on shared edges | Snap to shared edge samples first; edge-first meshing |
+| rumi API churn breaks phos-core | phos-core follow-ups pile up after rumi changes | Public API is core (CLAUDE.md); additive changes; merge the repos if paired PRs become routine (OQ-9) |
+| Agent test gaming | the gate's `#[ignore]` or tolerance diff fires | Reject PR; add to `agent_docs/knowledge/05-ai-failure-modes.md` |
+| GPL contamination | `cargo-deny` or container scan finds GPL source | Purge, document, rewrite from paper |
+
+The `ruststep`, sliver and material-key risks are kill criteria above.
 
 ## Change log
 
-One bullet per entry (bare lines render as one paragraph).
+One bullet per entry (bare lines render as one paragraph). Newest first.
 
-- YYYY-MM-DD: what changed and why (a plan finished, a CR re-ordered the rows).
+- 2026-10-04 approval (user): roadmap approved after the two groups and the E9 move.
+- 2026-10-04: aurora renamed phos-core (`ELEOptics/phos-core`, crates `phos_*`); phos is the GUI over phos-core and rumi (ADR-0017). Names outside this Change log updated; entries below keep "aurora".
+- 2026-10-04: review (roadmap-reviewer, claude-fable-5-1)
+  - 1: accepted (user): R5 and R6 rows move to a "rumi v2" group in this file
+  - 2: accepted (user): E9 moves to phos
+  - 3: accepted (user): the corpus (E1-08) goes with v2's Volume mesher row
+  - 4: accepted
+  - 5: accepted: answered OQs cut to one line, ids kept (ADRs cite them)
+  - 6: accepted
+  - 7: accepted
+  - 8: accepted
+  - 9: accepted: E4-11 and E4-12 move to Volume mesher
+  - 10: accepted: E3-09 v1 reads Gmsh `$PhysicalNames`, depends on E4-04
+  - 11: accepted
+  - 12: accepted: the plan sets the tolerances; no numbers invented here
+  - 13: accepted
+  - 14: accepted
+  - 15: accepted
+  - 16: accepted
+  - 17: accepted
+  - 18: accepted
+  - 19: rejected: one MCP binary supersedes ADR-0008 in part, a user decision; the Agents planner raises it
+  - 20: accepted
+- 2026-10-04 round 3 (user): #37 stays in Bending accuracy; the FEA agreement is that row's exit (bar and lens assembly), not R3's.
+- 2026-10-04 round 2 (user): the E1-07 lens-assembly STEP exists before plan #25 ends, so sample assembly stays next after B; no date or external deadline; pre-mortem: numbers disagreeing with commercial FEA and painful aurora integration (kill criterion added on paired PRs); no general overrun criterion.
+- 2026-10-04 round 1 (user): Outcomes oracle column approved as drafted; [#35]–[#37] form one "Bending accuracy" row after sample assembly; default Decision rights kept; row order aurora-first as drafted.
+
+- 2026-10-04: migrated from `agent_docs/roadmaps/rumi.md` (issue [#1]) into this file, the workflow 87bcd07 roadmap. Old rows R1–R7 become outcomes R1–R7 with oracles; plan rows take letters (A = plan [#4], B = plan [#25]) and one plan each (R5 and R6 split); [#35]–[#37] get the "Bending accuracy" row; measurable risks become kill criteria; plan [#25]'s roadmap edit (below) carried over from its branch.
+
+- 2026-09-27 (plan [#25]): R2 active, scoped to MMS order, the rod-with-generation and gravity-column closed forms, and full E1-01 and E1-04. E2-03, E6-03, E6-04 and the rest of E5-05 move to R3 (scoped against the lens assembly); cantilever, constrained bar and Tet10 wait for a later row.
+
+- 2026-09-26 (plan [#4]): R1 done. Its exit criterion said "green in CI"; CI does not gate (no runners, no paid minutes; human), so the analytic bar tests are green in the local `scripts/check.sh`.
+
+- 2026-09-26 (plan [#4]): Plans table reshaped into vertical rows R1–R7; R1 walking skeleton active. R1 skips OCCT (Gmsh imports STEP itself), so ADR-0004 waits for R5.
+
+- 2026-09-26: renamed stopkit → rumi, crate prefix `sk-` → `rumi-` (ADR-0015). Entries below use the new names.
+
+- 2026-09-26: OQ-10 default adopted, flagged for review before E2-03 (material name key is brittle); risk added.
+
+- 2026-09-26: ADR-0014: aurora depends on rumi and owns everything optical. E7 becomes "Fields for aurora"; E7-01/02/04–08 and E8-04 move to aurora (kept here, marked, so their ids stay citable). OQ-1, OQ-2, OQ-9 answered; OQ-10 (materials split) added.
+
+- 2026-09-26: ADR-0013 (ELEO-owned, private, proprietary) supersedes ADR-0002's license clauses. OQ-3 and OQ-4 answered; OQ-9 (aurora boundary) added. The solver-sourcing ADR is no longer pre-numbered 0013.
+
+- 2026-09-26: created from PLAN.md v0.1 (2026-09-24) at workflow adoption. Epics → rows, gates → exit criteria, §0 open questions merged with `knowledge/08-open-questions.md`, §8 risks kept. §1 is the ADR directory, §2–3 moved to `README.md`, §4 replaced by `agent_docs/agents/workflow.md`, §7 status → the Status column.
+
+[#1]: https://github.com/ELEOptics/rumi/issues/1
+[#25]: https://github.com/ELEOptics/rumi/issues/25
+[#35]: https://github.com/ELEOptics/rumi/issues/35
+[#36]: https://github.com/ELEOptics/rumi/issues/36
+[#37]: https://github.com/ELEOptics/rumi/issues/37
+[#4]: https://github.com/ELEOptics/rumi/issues/4

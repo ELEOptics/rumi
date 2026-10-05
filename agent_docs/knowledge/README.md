@@ -17,4 +17,4 @@ six months about companies, licenses, or crate versions must be re-verified befo
 | 09-research-backlog.md | What E1-01 must investigate; the questions to answer per candidate |
 | 11-quirks.md | Crate quirks, degenerate cases, and gotchas discovered during work (append-only) |
 
-Open questions live in the roadmap (`agent_docs/roadmaps/rumi.md`). `10-solver-options.md` is written by roadmap item E1-01.
+Open questions live in the roadmap (`agent_docs/roadmap.md`). `10-solver-options.md` is written by roadmap item E1-01.
