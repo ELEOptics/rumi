@@ -55,20 +55,20 @@ pub fn solve_conduction(
         .iter()
         .map(|p| [p.x.m(), p.y.m(), p.z.m()])
         .collect();
+    let mut load = vec![0.0; n];
     let elements: Vec<[[f64; 4]; 4]> = mesh
         .tets
         .iter()
-        .map(|t| tet4::conduction(t.map(|i| xyz[i]), k.value()))
+        .map(|t| {
+            let (v, ke) = tet4::conduction(t.map(|i| xyz[i]), k.value());
+            let q = t.map(|i| source[i].value());
+            let sum: f64 = q.iter().sum();
+            for (a, &node) in t.iter().enumerate() {
+                load[node] += v / 20.0 * (q[a] + sum);
+            }
+            ke
+        })
         .collect();
-    let mut load = vec![0.0; n];
-    for t in &mesh.tets {
-        let (v, _) = tet4::volume_and_gradients(t.map(|i| xyz[i]));
-        let q = t.map(|i| source[i].value());
-        let sum: f64 = q.iter().sum();
-        for (a, &node) in t.iter().enumerate() {
-            load[node] += v / 20.0 * (q[a] + sum);
-        }
-    }
 
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
