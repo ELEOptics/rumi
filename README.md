@@ -3,12 +3,13 @@
 **R**ust **U**nified **M**ulti-physics **I**mplementation. The geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis for optomechanical assemblies, in Rust. It takes a STEP assembly, materials, loads and boundary
 conditions; it builds a B-rep, meshes it, solves the thermal and structural response, and returns
-temperature and displacement fields on tagged faces and elements. aurora, ELEO's optics engine, depends on
-rumi and builds the optical half on top: surface fits, perturbations, wavefront and pointing
-evaluation (ADR-0014). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
+temperature and displacement fields on tagged faces and elements. phos-core (`ELEOptics/phos-core`, formerly
+aurora), ELEO's optics engine, depends on rumi and builds the optical half on top: surface fits,
+perturbations, wavefront and pointing evaluation (ADR-0014). phos wraps phos-core and rumi in a GUI (ADR-0017). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
 a CLI mirrors every tool.
 
-**Status:** planning; no code yet. The roadmap is `agent_docs/roadmaps/rumi.md` (issue #1).
+**Status:** walking skeleton done (plan #4); solver verification in progress (plan #25). The roadmap is
+`agent_docs/roadmap.md`.
 
 Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT and Gmsh run only as
 subprocesses exchanging files.
@@ -18,8 +19,9 @@ subprocesses exchanging files.
 ### Layer diagram
 
 ```
- aurora (separate repo, depends on rumi): RBM/Zernike fits, dn/dT, perturb + evaluate, STOP pipeline,
-                                             optics and STOP MCP servers
+ phos (GUI, depends on phos-core and rumi)
+ phos-core (separate repo, depends on rumi): RBM/Zernike fits, dn/dT, perturb + evaluate, STOP pipeline,
+                                            optics and STOP MCP servers
  ════════════════════════════════════════════════════════════════════════════════
  MCP servers (rumi-mcp-geom, -mesh, -thermal, -structural)   rumi-cli
  ────────────────────────────────────────────────────────────────────────────────
@@ -32,7 +34,7 @@ subprocesses exchanging files.
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (on `ruststep`)
  rumi-geom-occt   OCCT subprocess client (STEP, heal, tessellate)  [oracle + v1 backend]
- rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from aurora_tools)
+ rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-predicates  exact orient/insphere/incircle (+ interval filter)
  rumi-validate    invariant checkers for every structure above
@@ -42,11 +44,11 @@ subprocesses exchanging files.
 ```
 
 Rules (Core: changing them needs a change request):
-- aurora depends on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014).
+- phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
 - Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
 - Every solver and mesher is reachable through a trait (`Mesher`, `ThermalSolver`, `StructuralSolver`, `CadBackend`). Backends are swappable.
 - Subprocess backends (`rumi-geom-occt`, `rumi-mesh-gmsh`) exchange files only. No linking. This is the license boundary.
-- The crates aurora consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
+- The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
 
 ### Data flow for one STOP run
 
@@ -58,7 +60,7 @@ STEP + materials + loads + BCs
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements
   → fields on tagged faces and elements, with frames and provenance (rumi-jobs)
-═══ aurora ═══
+═══ phos-core ═══
   → per optical face: RBM (6-DOF) + residual → Zernike + grid sag; dn/dT per element
   → apply perturbations → evaluate WFE, focus shift, LOS, MTF, (fiber coupling)
 ```
@@ -69,8 +71,8 @@ STEP + materials + loads + BCs
 |---|---|---|---|
 | Thermal | Steady linear conduction; fixed T, flux, convection film, volumetric source | Transient (implicit Euler) | Radiation, orbit-driven loads |
 | Structural | Linear elastic static; thermal strain, gravity, point/pressure; fixed/pinned/prescribed; kinematic mount idealizations | Hex elements; bolt preload idealization | Modal, nonlinear |
-| Coupling (aurora) | One-way T→U→optics; RBM + Zernike + grid sag; bulk dn/dT | Per-element dn/dT ray-trace; stress birefringence flag | Two-way iteration; adjoint sensitivities |
-| Optics (aurora) | Perturb surfaces, evaluate WFE/spot/focus/LOS | MTF, fiber coupling (FSOC) | Polarization |
+| Coupling (phos-core) | One-way T→U→optics; RBM + Zernike + grid sag; bulk dn/dT | Per-element dn/dT ray-trace; stress birefringence flag | Two-way iteration; adjoint sensitivities |
+| Optics (phos-core) | Perturb surfaces, evaluate WFE/spot/focus/LOS | MTF, fiber coupling (FSOC) | Polarization |
 
 ## Layout
 
@@ -80,7 +82,7 @@ CONVENTIONS.md            frames, units, tolerances, NURBS, mesh ordering, Zerni
 Cargo.toml                workspace; crates/<crate>/ added as plans need them
 scripts/check.sh          the gate: everything CI runs (--fast: only what changed)
 agent_docs/agents/        the agent workflow standard (from itrumper/agents)
-agent_docs/roadmaps/      rumi.md: plans in order, open questions, backlog, risks
+agent_docs/roadmap.md     plans in order, outcomes, kill criteria, open questions, backlog, risks
 agent_docs/plans/         one file per plan
 agent_docs/adr/           decisions
 agent_docs/specs/         one spec per algorithm work item, approved before code (ADR-0012)

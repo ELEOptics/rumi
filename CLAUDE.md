@@ -2,13 +2,14 @@
 
 rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi-<name>`, ADR-0015).
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
-performance) analysis. aurora builds the optical side on top of it.
-Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmaps/rumi.md`.
+performance) analysis. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical side on top
+of it; phos wraps both in a GUI (ADR-0017).
+Read `agent_docs/agents/workflow.md` before any task. Roadmap: `agent_docs/roadmap.md`.
 Plans: `agent_docs/plans/`. Decisions: `agent_docs/adr/`. Architecture and humans: `README.md`.
 Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching anything, check
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.
 
-## Commands (verified 2026-09-26, macOS, rustc 1.94.1 stable)
+## Commands
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Tests: `cargo test --workspace`
@@ -59,7 +60,7 @@ On top of `agent_docs/agents/workflow.md`:
 - **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a solver to return
   plausible output. Never report a benchmark you did not run.
 - **Provenance.** Every tool that produces a result writes it through `rumi-jobs` (ADR-0010).
-- **rumi knows no optics and depends on no ELEO crate.** aurora depends on rumi, never the reverse.
+- **rumi knows no optics and depends on no ELEO crate.** phos-core and phos depend on rumi, never the reverse.
   Output ends at fields (temperature, displacement) on tagged faces and elements (ADR-0014).
 - **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `rumi-validate`
   except in `dev-dependencies`. Debug builds run the `rumi-validate` checkers after every mutating operation.
@@ -71,7 +72,7 @@ On top of `agent_docs/agents/workflow.md`:
 `agent_docs/adr/`, this file, `CONVENTIONS.md`, `Cargo.toml` (`[workspace.dependencies]`), approved specs
 in `agent_docs/specs/`, `rumi-core` units, tolerance and error types, `rumi-predicates`' public API, the
 oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/`, `scripts/`,
-`.githooks/`, and every public API aurora consumes (a breaking change needs an aurora follow-up).
+`.githooks/`, and every public API phos-core or phos consumes (a breaking change needs a follow-up in that repo).
 
 ## Gotchas
 - `rmcp` and `ruststep` are `"*"` in `Cargo.toml`: pin them in the first item that uses them. Verify every

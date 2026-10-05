@@ -18,4 +18,4 @@ six months about companies, licenses, or crate versions must be re-verified befo
 | 10-solver-options.md | Sparse solvers (faer benchmark), FEM frameworks, meshers and CAD/STEP readers: licences verified, fit for rumi; recommendation behind ADR-0016 |
 | 11-quirks.md | Crate quirks, degenerate cases, and gotchas discovered during work (append-only) |
 
-Open questions live in the roadmap (`agent_docs/roadmaps/rumi.md`). `10-solver-options.md` was written by roadmap items E1-01 and E1-04 (plan #25 M1).
+Open questions live in the roadmap (`agent_docs/roadmap.md`). `10-solver-options.md` was written by roadmap items E1-01 and E1-04 (plan #25 M1).

@@ -6,7 +6,7 @@ or solver code. Convention drift across sessions is a known failure mode.
 ## Frames and orientation
 - All frames right-handed. `Frame { origin, x, y, z }` with orthonormal axes stored explicitly.
 - Global frame: `G`. Optical frame: `O`, optical axis is **+Z**, light travels +Z unless
-  aurora's optical model says otherwise (optics live in aurora, ADR-0014). Mechanical parts are placed in `G`; the optics
+  phos-core's optical model says otherwise (optics live in phos-core, ADR-0014, ADR-0017). Mechanical parts are placed in `G`; the optics
   model carries the `G→O` transform.
 - Face normals point **outward** from the solid. A face with `Reversed` sense flips the
   surface normal; the stored surface normal is never mutated.
@@ -49,11 +49,11 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 ## Meshes
 - Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22.
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
-- Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the aurora surface id. rumi treats tags as opaque strings.
+- Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the phos-core surface id. rumi treats tags as opaque strings.
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike
-Owned by aurora (ADR-0014); kept here so both repos read one convention.
+Owned by phos-core (ADR-0014, ADR-0017); kept here so both repos read one convention.
 - Noll indexing by default; Fringe selectable. Normalized on the surface's clear aperture
   (from the optics model), not on the mesh extent. Report RMS in waves at the evaluation
   wavelength and in nm.

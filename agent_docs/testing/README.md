@@ -35,6 +35,6 @@ crate's `tests/tolerances.rs` with a justification comment. No inline numbers.
 - `fixtures/step/`: sample assembly (E1-07) and small adversarial parts (cylinder, torus, thin fin, sliver face).
   Face-tag expectations for the sample assembly in `fixtures/step/sample-assembly.tags.toml`.
 - `fixtures/msh/`: reference meshes and Onshape/OCCT tessellations.
-- `fixtures/optics/`: sample optical prescription for the assembly (format per aurora).
+- `fixtures/optics/`: sample optical prescription for the assembly (format per phos-core).
 - `fixtures/repro/`: auto-minimized failure cases (E4-12); never deleted; each has a README line.
 - `fixtures/corpus.toml`: checksum manifest of the fetched ABC subset (E1-08).
