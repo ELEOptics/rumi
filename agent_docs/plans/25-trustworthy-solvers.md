@@ -71,7 +71,7 @@ No code acceptance test: the outcome is a decision.
 | #27 | Research (E1-01, FEM): MFEM, deal.II, FEniCSx, CalculiX, Code_Aster, Elmer, fenris and every Rust FEM crate on crates.io, against 09's criteria | `agent_docs/knowledge/10-solver-options.md` | spike: as above | #26 |
 | #28 | Research (E1-01, meshing and CAD/STEP): the meshing and CAD/STEP candidates in 09; recommendation; ADR-0016 `proposed`; knowledge README index | `agent_docs/knowledge/10-solver-options.md`, `agent_docs/adr/0016-solver-sourcing.md` (+ `agent_docs/knowledge/README.md`) | human decides ADR-0016 at the demo | #27 |
 
-### M2: Thermal converges ✅ done 2026-10-04 (awaiting demo)   GitHub: `P25 M2: Thermal converges`
+### M2: Thermal converges ✅ done 2026-10-04, demoed 2026-10-04 (#48: go)   GitHub: `P25 M2: Thermal converges`
 Demo: `cargo test -p rumi-fem --test mms_thermal -- --nocapture` prints the L2 and H1 errors and orders per size;
 `cargo test -p rumi-thermal --test o2_rod_generation`; PNGs of the 1.25 mm error field and the rod on the PR.   Proves: O1, O2, O5 (thermal)
 
@@ -93,6 +93,7 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 | #33 | `rumi-structural` wires the body force; unskip O3 and O4; PNGs on the PR; structural README; `CLAUDE.md` commands re-verified | `crates/rumi-structural/src/lib.rs` (+ tests, `README.md`, `CLAUDE.md`) | O3 and O4 green | #32 |
 | #49 | Review M3 finding 1: the docs name `solve_elastic`'s body-force load (approach: `body_force` in the fem README signature, the consistent load `∫ N_i b dV` beside the thermal strain; module doc and `run_static` doc say both loads) | `crates/rumi-fem/README.md`, `crates/rumi-fem/src/elastic.rs` (module doc), `crates/rumi-structural/src/lib.rs` (doc) | docs: `scripts/check.sh --fast` green (rustdoc `-D warnings`) | #33 |
 | #50 | Review M3 finding 2: a unit test pins the consistent body-force split (approach: one tet, b at one node, zero thermal strain; the element load equals `V/20·[2,1,1,1]·b`; red shown against a lumped split; `element` stays private, so the test is in `mod tests`) | `crates/rumi-fem/src/elastic.rs` (`mod tests`) | unit: `body_force_at_one_node_gives_consistent_split`, oracle closed-form `∫ N_a N_d dV = V(1+δ_ad)/20` | #49 |
+| #53 | Review M3 round 2 finding 2: `solve_elastic` returns `Error::SourceLength` for a wrong-length `temperature`, as for `body_force` (approach: the same length check before assembly; drop the `# Panics` doc section; the README `Error` line covers both inputs) | `crates/rumi-fem/src/elastic.rs` (+ `mod tests`, `crates/rumi-fem/README.md`) | unit: `wrong_length_temperature_is_an_error`, a one-tet mesh with three temperatures returns `SourceLength { len: 3, nodes: 4 }` | #50 |
 
 ## Risks and spikes
 
@@ -120,3 +121,5 @@ PNGs of the u error field and the sagged column (warped) on the PR.   Proves: O3
 2026-10-05 headless: backlog #50 into M3 (row: Split, CR triage, commit order, wave dispatch).
 2026-10-05: review M3 round 1: 0 blocking, 3 backlog. #49 (stale `solve_elastic` docs) and #50 (consistent-split unit test) pulled into M3; #51 (duplicated structural test helpers) stays a plain issue until a third structural test lands. #52 (`render.py --field` vector clim, from #33's worker) filed. #33 kept `CLAUDE.md` unchanged: its commands re-verified correct on 2026-10-04, and the dated heading the item named was dropped from the workflow standard.
 2026-10-05 headless: #49 and #50 land in one commit: #49 is docs-only in `elastic.rs` and `rumi-structural/src/lib.rs`, which `check-tests-touched.sh` refuses alone (as #47), and #50's inline test in `elastic.rs` satisfies it (row: Split, CR triage, commit order, wave dispatch).
+2026-10-05 headless: backlog #53 into M3 (row: Split, CR triage, commit order, wave dispatch).
+2026-10-05: review M3 round 2: 0 blocking, 4 backlog. #53 (wrong-length `temperature` panics in `solve_elastic`) pulled into M3; #54 (`tests/tolerances.rs` comments; comment-only test change, waits as #47), #55 (`too_many_arguments` in both solvers; revisit at E6-01) and #56 (`common::errors` takes `Temperature` for displacements; with #51) stay plain issues. M2 heading marked demoed (#48).
