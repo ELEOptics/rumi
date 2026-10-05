@@ -13,11 +13,12 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Tests: `cargo test --workspace`
-- Everything CI runs: `scripts/check.sh` (fmt, clippy `-D warnings`, test, rustdoc `-D warnings`).
+- Everything CI runs: `scripts/check.sh` (licenses, fmt, clippy and rustdoc `-D warnings`, test, docs site build).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
 - Hooks: `git config core.hooksPath .githooks` once per clone.
 - License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
+- Site build (the full `scripts/check.sh` runs `uvx zensical`): install `uv` once (`brew install uv`).
 - Gmsh (tests that mesh need it; they fail, never skip, without it): `python3 -m venv tools/oracle-gmsh/.venv`
   and `tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt` once, then
   `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"` in every shell (`tools/oracle-gmsh/README.md`).
