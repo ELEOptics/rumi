@@ -26,6 +26,8 @@ or solver code. Convention drift across sessions is a known failure mode.
 | Density | kg/m³ | `Density` |
 | Conductivity | W/(m·K) | `Conductivity` |
 | Heat flow | W | `HeatFlow` |
+| Heat generation (volumetric) | W/m³ | `HeatGeneration` |
+| Body force (per volume) | N/m³ | `BodyForce` |
 | Specific heat | J/(kg·K) | `SpecificHeat` |
 | CTE | 1/K | `Cte` |
 | Ratio (e.g. Poisson) | 1 | `Ratio` |
