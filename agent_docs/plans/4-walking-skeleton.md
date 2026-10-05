@@ -1,7 +1,7 @@
 # Plan #4: Walking skeleton: STEP to temperature and displacement fields
 
 Status: done 2026-09-26
-Branch: `plan/4-walking-skeleton`   PR: #17   Depends on: none   Roadmap: `agent_docs/roadmaps/rumi.md`
+Branch: `plan/4-walking-skeleton`   PR: #17   Depends on: none   Roadmap: `agent_docs/roadmap.md`, row A
 
 ## Problem
 rumi has no code. The roadmap's rows are horizontal layers, and no one can yet see a STEP file turn into
