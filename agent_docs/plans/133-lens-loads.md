@@ -1,7 +1,7 @@
 # Plan #133: Lens loads: face-map hardening, convection, stress recovery
 
 Status: approved 2026-10-06
-Branch: `plan/133-lens-loads`   PR: #<pr>   Depends on: plan #60   Roadmap: `agent_docs/roadmap.md`, row D
+Branch: `plan/133-lens-loads`   PR: #144   Depends on: plan #60   Roadmap: `agent_docs/roadmap.md`, row D
 
 ## Problem
 
