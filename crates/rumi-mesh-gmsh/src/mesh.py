@@ -5,7 +5,8 @@ rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `fa
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
 name must appear once, its point be three numbers and lie, within `params["coincident_mm"]`, on exactly one surface after
-fragmenting, or the run fails naming the face. `names.json` lists every named volume (Gmsh's raw
+fragmenting, and not equal `gmsh:<tag>` of any other surface, interior ones included, or the run fails
+naming the face. `names.json` lists every named volume (Gmsh's raw
 `getEntityName`, which the Rust reader turns into a region) and every mapped surface (the map name).
 """
 
@@ -71,6 +72,14 @@ try:
         if len(hits) != 1:
             print(
                 f"faces.json: face {name!r} at {point} mm lies on {len(hits)} surfaces {hits}, want 1",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        # Checked here, where interior surfaces are still known: the client sees only boundary tags.
+        clash = [tag for tag in surfaces if tag != hits[0] and name == f"gmsh:{tag}"]
+        if clash:
+            print(
+                f"faces.json: face {name!r} at {point} mm has the tag of surface {clash[0]}",
                 file=sys.stderr,
             )
             sys.exit(1)

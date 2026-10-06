@@ -511,13 +511,32 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "#105: mesh.py accepts the tag of an interior surface as a name"]
     fn faces_map_name_of_an_interior_tag_is_an_error_naming_it() {
         // #105's reproduction: `gmsh:6` is the bonded metal/glass interface (Gmsh 4.15.2), an interior
         // surface, so the name would shadow it.
         let text =
             faces_map_error("rumi-mesh-gmsh-interiortag", r#"{"gmsh:6": [5, 5, 50]}"#).to_string();
         assert!(text.contains("gmsh:6"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_name_of_its_own_surface_tag_is_accepted() {
+        // The collision, not the `gmsh:` prefix, is the fault: surface 11 is the z = 50 mm face
+        // (Gmsh 4.15.2), so naming it `gmsh:11` shadows nothing.
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-owntag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"gmsh:11": [5, 5, 50]}"#,
+        )
+        .unwrap();
+        let (_, mesh) = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap();
+        assert!(mesh.boundary.contains_key("gmsh:11"));
     }
 
     #[test]
