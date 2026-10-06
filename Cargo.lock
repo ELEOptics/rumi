@@ -652,6 +652,7 @@ dependencies = [
  "rumi-fem",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-mesh-gmsh",
  "rumi-thermal",
  "serde_json",
 ]

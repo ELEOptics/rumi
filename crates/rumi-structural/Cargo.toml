@@ -13,6 +13,7 @@ rumi-core = { path = "../rumi-core" }
 rumi-fem = { path = "../rumi-fem" }
 rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
 serde_json = { workspace = true }
 
 [dev-dependencies]

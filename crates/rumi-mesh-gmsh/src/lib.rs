@@ -40,6 +40,12 @@ pub enum Error {
     Mesh(rumi_mesh::Error),
     /// The `names.json` `mesh.py` wrote could not be read.
     Names(serde_json::Error),
+    /// [`open_mesh`] could not apply a face-map name from `names.json`. [`mesh_step`] reports it as
+    /// [`Error::GmshFailed`].
+    FaceMap {
+        /// Which face name, and why.
+        detail: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -54,6 +60,7 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
+            Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
         }
     }
 }
@@ -130,10 +137,27 @@ fn mesh_step_with(
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         });
     }
-    let msh = std::fs::read_to_string(run.dir.join("mesh.msh"))?;
+    // A face-map problem `open_mesh` finds is a failure of this Gmsh run.
+    let mesh = open_mesh(&run.dir).map_err(|e| match e {
+        Error::FaceMap { detail } => Error::GmshFailed {
+            status: out.status,
+            stderr: detail,
+        },
+        e => e,
+    })?;
+    Ok((run, mesh))
+}
+
+/// Reads the mesh of a [`mesh_step`] run directory: `mesh.msh` with the region and face names from
+/// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
+/// get its STEP name as region; the faces the face map named take their map names. A map name on an
+/// interior surface, on a surface another name already took, or equal to another surface's
+/// `gmsh:<id>` tag is [`Error::FaceMap`].
+pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
+    let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
     let names: Vec<EntityName> =
-        serde_json::from_slice(&std::fs::read(run.dir.join("names.json"))?)
+        serde_json::from_slice(&std::fs::read(run_dir.join("names.json"))?)
             .map_err(Error::Names)?;
     let regions: BTreeMap<String, &str> = names
         .iter()
@@ -154,9 +178,8 @@ fn mesh_step_with(
     let original: BTreeSet<String> = mesh.boundary.keys().cloned().collect();
     for face in names.iter().filter(|n| n.dim == 2) {
         if let Some(first) = renamed.get(&face.tag) {
-            return Err(Error::GmshFailed {
-                status: out.status,
-                stderr: format!(
+            return Err(Error::FaceMap {
+                detail: format!(
                     "faces {:?} and {:?} both lie on surface {}; the map may name a surface once",
                     first, face.name, face.tag
                 ),
@@ -165,9 +188,8 @@ fn mesh_step_with(
         renamed.insert(face.tag, &face.name);
         let own = format!("gmsh:{}", face.tag);
         let Some(tris) = mesh.boundary.remove(&own) else {
-            return Err(Error::GmshFailed {
-                status: out.status,
-                stderr: format!(
+            return Err(Error::FaceMap {
+                detail: format!(
                     "face {:?} lies on surface {}, which is not a boundary face \
                      (an interior surface between two volumes)",
                     face.name, face.tag
@@ -177,9 +199,8 @@ fn mesh_step_with(
         // A map name equal to another surface's `gmsh:<id>` tag would replace that surface's triangles,
         // or, once that surface is renamed, hand its tag to this one.
         if face.name != own && original.contains(&face.name) {
-            return Err(Error::GmshFailed {
-                status: out.status,
-                stderr: format!(
+            return Err(Error::FaceMap {
+                detail: format!(
                     "face {:?} on surface {} has the name of boundary tag {:?}, \
                      which another surface already holds",
                     face.name, face.tag, face.name
@@ -188,7 +209,7 @@ fn mesh_step_with(
         }
         mesh.boundary.insert(face.name.clone(), tris);
     }
-    Ok((run, mesh))
+    Ok(mesh)
 }
 
 /// One entry of `names.json`: Gmsh's `getEntityName` for entity (`dim`, `tag`) after fragmenting.
@@ -333,6 +354,20 @@ mod tests {
             }
         }
         assert!(run.dir.join("faces.json").is_file());
+    }
+
+    #[test]
+    fn open_mesh_reads_a_run_with_its_names() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-open-{}", std::process::id()));
+        let (run, mesh) =
+            mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let opened = open_mesh(&run.dir).unwrap_or_else(|e| panic!("{e}"));
+        let regions: BTreeSet<&str> = opened.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, ["glass", "metal"].into(), "regions");
+        assert!(opened == mesh, "open_mesh differs from mesh_step's mesh");
     }
 
     #[test]
