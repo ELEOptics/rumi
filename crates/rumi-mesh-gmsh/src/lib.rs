@@ -84,10 +84,10 @@ impl From<std::io::Error> for Error {
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
 /// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A name given
-/// twice, a point that is not three numbers, a point on no surface, on more than one, or on an interior
-/// surface (a bonded interface between two solids), two names on one surface, or a name equal to another
-/// surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the face (the
-/// list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
+/// twice, a point that is not three finite numbers, a point on no surface, on more than one, or on an
+/// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
+/// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
+/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -584,6 +584,19 @@ mod tests {
         // oracle: spec agent_docs/oracles/gmsh.md
         let text =
             faces_map_error("rumi-mesh-gmsh-nanpoint", r#"{"glass:top": [5, 5, NaN]}"#).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_infinite_point_is_an_error_naming_it() {
+        // #149: the second non-finite literal Python's `json` reads as a float.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-infpoint",
+            r#"{"glass:top": [5, Infinity, 5]}"#,
+        )
+        .to_string();
         assert!(text.contains("glass:top"), "{text}");
         assert!(text.contains("wants [x, y, z] mm"), "{text}");
     }
