@@ -9,7 +9,12 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   `python3 mesh.py` there (Gmsh's Python API, a subprocess), and returns the mesh read from `mesh.msh`
   with the names from `names.json` applied. `mesh.py` fragments the solids, so bonded parts share one
   conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
-  `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`.
+  `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
+- Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
+  on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
+  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
+  (passed in `params.json`) of each point and that face's boundary tag becomes the name. A point on no
+  surface or on several (an edge) fails with `Error::GmshFailed` naming the face.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.

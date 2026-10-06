@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rumi_core::Length;
+use rumi_core::tolerance::COINCIDENT;
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use serde::Deserialize;
@@ -69,7 +70,10 @@ impl From<std::io::Error> for Error {
 /// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
 /// `mesh.msh` and `names.json`. `python3 mesh.py` (Gmsh's Python API, still a subprocess) fragments the
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
-/// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`. `python3` on
+/// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
+/// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
+/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A point on no
+/// surface, or on more than one, is [`Error::GmshFailed`] naming the face. `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -90,22 +94,31 @@ fn mesh_step_with(
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
     let step_bytes = std::fs::read(step)?;
-    // A hashed input, so the mesh size is part of the run id.
-    let params = serde_json::json!({ "mesh_size_mm": mesh_size.value() }).to_string();
-    let run = Run::create(
-        runs_root,
-        "gmsh",
-        GMSH_VERSION,
-        &[
-            ("input.step", &step_bytes),
-            ("params.json", params.as_bytes()),
-            ("mesh.py", MESH_PY.as_bytes()),
-        ],
-        &[],
-    )?;
-    std::fs::write(run.dir.join("input.step"), &step_bytes)?;
-    std::fs::write(run.dir.join("params.json"), &params)?;
-    std::fs::write(run.dir.join("mesh.py"), MESH_PY)?;
+    // The optional face map `<stem>.faces.json` beside the STEP: face name to a point on it, mm.
+    let faces_path = step.with_extension("faces.json");
+    let faces_bytes = faces_path
+        .is_file()
+        .then(|| std::fs::read(&faces_path))
+        .transpose()?;
+    // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
+    // within `COINCIDENT`, passed here so no tolerance is inlined in the script.
+    let params = serde_json::json!({
+        "mesh_size_mm": mesh_size.value(),
+        "coincident_mm": COINCIDENT.length().value(),
+    })
+    .to_string();
+    let mut inputs: Vec<(&str, &[u8])> = vec![
+        ("input.step", &step_bytes),
+        ("params.json", params.as_bytes()),
+        ("mesh.py", MESH_PY.as_bytes()),
+    ];
+    if let Some(faces) = &faces_bytes {
+        inputs.push(("faces.json", faces));
+    }
+    let run = Run::create(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])?;
+    for (name, bytes) in &inputs {
+        std::fs::write(run.dir.join(name), bytes)?;
+    }
     let out = Command::new(python)
         .arg("mesh.py")
         .current_dir(&run.dir)
@@ -129,6 +142,12 @@ fn mesh_step_with(
     for region in &mut mesh.regions {
         if let Some(name) = regions.get(region.as_str()) {
             *region = (*name).to_string();
+        }
+    }
+    // Every dim-2 entry is a face the map named; its boundary triangles take the map name.
+    for face in names.iter().filter(|n| n.dim == 2) {
+        if let Some(tris) = mesh.boundary.remove(&format!("gmsh:{}", face.tag)) {
+            mesh.boundary.insert(face.name.clone(), tris);
         }
     }
     Ok((run, mesh))
@@ -172,7 +191,6 @@ fn check_version(python: &OsStr) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::COINCIDENT;
     use std::path::PathBuf;
 
     #[test]
@@ -209,9 +227,15 @@ mod tests {
 
     #[test]
     fn two_slab_step_gives_metal_and_glass_bonded() {
-        let step =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
         let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-slab-{}", std::process::id()));
+        // A copy with no `two_slab.faces.json` beside it (#76), so every face keeps `gmsh:<id>`.
+        std::fs::create_dir_all(&root).unwrap();
+        let step = root.join("two_slab.step");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step"),
+            &step,
+        )
+        .unwrap();
         let (run, mesh) =
             mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
 
@@ -239,6 +263,57 @@ mod tests {
             }
         }
         assert!(run.dir.join("names.json").is_file());
+    }
+
+    #[test]
+    fn two_slab_faces_map_names_top_and_bottom() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-faces-{}", std::process::id()));
+        let (run, mesh) =
+            mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert!(tags.contains(&"glass:top"), "tags: {tags:?}");
+        assert!(tags.contains(&"metal:bottom"), "tags: {tags:?}");
+        assert_eq!(tags.len(), 10, "tags: {tags:?}");
+        assert!(
+            tags.iter()
+                .filter(|t| !matches!(**t, "glass:top" | "metal:bottom"))
+                .all(|t| t.starts_with("gmsh:")),
+            "tags: {tags:?}"
+        );
+        // glass:top is the z = 50 mm face, metal:bottom the z = 0 face (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for (tag, z) in [("glass:top", 50.0), ("metal:bottom", 0.0)] {
+            for tri in &mesh.boundary[tag] {
+                for &n in tri {
+                    let got = mesh.nodes[n].z.value();
+                    assert!((got - z).abs() <= tol, "{tag} node at z = {got}, want {z}");
+                }
+            }
+        }
+        assert!(run.dir.join("faces.json").is_file());
+    }
+
+    #[test]
+    fn faces_map_point_on_no_face_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-badmap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "glass:nowhere": [5, 5, 75]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("glass:nowhere"), "{e}");
     }
 
     #[test]
