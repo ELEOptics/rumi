@@ -19,18 +19,24 @@ elasticity with thermal strain; Tet10 later.
   entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
   on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
   node it is its convective heat flow; at a node both fixed and convective, the sum of the two.
-- `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature` or `body_force`,
+- `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
   without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
-  `solve_elastic`, indexed like `mesh.nodes`.
+  `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
+  thermal load of the solve (#113).
 - `solve_elastic(mesh, material, loads, fixed) -> Result<Vec<[Length; 3]>, Error>`: isotropic `K u = f`
   with `material: &[ElasticMaterial]` one per tet (indexed like `mesh.tets`, constant in each tet) and two
   loads: the thermal strain `alpha (T - t_ref)` and the consistent load `∫ N_i b dV` of the per-node
   `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per displacement component (rollers,
   clamps). Returns u per node in mm.
+- `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
+  `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
+  node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
+  `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
+  constant in each tet. `loads.body_force` does not enter.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -44,7 +50,9 @@ orders of a manufactured solution; its helper `tests/common` (Gauss quadrature, 
 `T_err_K` field appended to the VTK) has its own tests. Tolerances and order thresholds: `tests/tolerances.rs`. The unit tests in `src/elastic.rs` are
 the elasticity patch tests on the same cube: a linear u is reproduced, uniaxial stress is E·ε in every tet,
 a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes with α₁ below and α₂ above
-(ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). The unit tests in
+(ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). Its stress tests use one
+tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, and free thermal expansion
+u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
 `src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
 every face and no fixed node, T = T∞ everywhere.
