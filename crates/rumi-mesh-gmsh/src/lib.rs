@@ -602,6 +602,18 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_oversized_integer_point_is_an_error_naming_it() {
+        // #151's reproduction: Python's `json` reads a 400-digit integer as an `int` too large for a
+        // float, and `math.isfinite` raised `OverflowError` naming no face.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let faces = format!(r#"{{"glass:top": [5, 5, {}]}}"#, "9".repeat(400));
+        let text = faces_map_error("rumi-mesh-gmsh-bigintpoint", &faces).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn faces_map_not_an_object_is_an_error() {
         // #146's reproduction: a list of pairs is not a map from face name to point.
         let text = faces_map_error("rumi-mesh-gmsh-notobject", r#"[["glass:top", [5, 5, 50]]]"#)

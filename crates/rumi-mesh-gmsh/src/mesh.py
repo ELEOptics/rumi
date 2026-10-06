@@ -42,17 +42,26 @@ if os.path.exists("faces.json"):
 if not isinstance(faces, dict):
     print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
     sys.exit(1)
+
+
+def finite_number(c):
+    # `bool` is an `int` in Python, so exclude it; Python's `json` reads `NaN` and `Infinity` as
+    # floats, so require finite; it reads a long integer literal as an `int` too large for a float,
+    # on which `math.isfinite` raises `OverflowError`, so such an `int` counts only if `float` takes it.
+    if isinstance(c, bool):
+        return False
+    if isinstance(c, int):
+        try:
+            float(c)
+        except OverflowError:
+            return False
+        return True
+    return isinstance(c, float) and math.isfinite(c)
+
+
 for name, point in faces.items():
-    # Gmsh's own error for a bad point names no face; `bool` is an `int` in Python, so exclude it;
-    # Python's `json` reads `NaN` and `Infinity` as floats, so require finite.
-    if not (
-        isinstance(point, list)
-        and len(point) == 3
-        and all(
-            isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)
-            for c in point
-        )
-    ):
+    # Gmsh's own error for a bad point names no face.
+    if not (isinstance(point, list) and len(point) == 3 and all(finite_number(c) for c in point)):
         print(f"faces.json: face {name!r} wants [x, y, z] mm, got {point!r}", file=sys.stderr)
         sys.exit(1)
 
