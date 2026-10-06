@@ -1,7 +1,2 @@
 #!/usr/bin/env sh
-# The local gate (CI is off): TDD check on the staged change, then check.sh --fast on the touched crates.
-set -e
-top="$(git rev-parse --show-toplevel)"
-[ -d "$top/tools/oracle-gmsh/.venv/bin" ] && PATH="$top/tools/oracle-gmsh/.venv/bin:$PATH"   # tests that mesh
-"$top/scripts/check-tests-touched.sh"
-exec "$top/scripts/check.sh" --fast
+exec "$(git rev-parse --show-toplevel)/scripts/check-tests-touched.sh"

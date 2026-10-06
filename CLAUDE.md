@@ -16,8 +16,8 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
-- Hooks: `git config core.hooksPath .githooks` once per clone. pre-commit runs `scripts/check.sh --fast`,
-  pre-push the full `scripts/check.sh` (on the working tree: commit or stash unrelated edits first).
+- Hooks: `git config core.hooksPath .githooks` once per clone. pre-push runs the full `scripts/check.sh`
+  (on the working tree: commit or stash unrelated edits first).
 - License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
 - Site build (the full `scripts/check.sh` runs `uvx zensical`): install `uv` once (`brew install uv`).
 - Gmsh (tests that mesh need it; they fail, never skip, without it): `python3 -m venv tools/oracle-gmsh/.venv`
