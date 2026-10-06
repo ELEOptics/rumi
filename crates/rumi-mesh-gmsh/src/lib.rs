@@ -579,6 +579,16 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_non_finite_point_is_an_error_naming_it() {
+        // #147's reproduction: Python's `json` reads the non-standard `NaN` as a float.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text =
+            faces_map_error("rumi-mesh-gmsh-nanpoint", r#"{"glass:top": [5, 5, NaN]}"#).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+    }
+
+    #[test]
     fn faces_map_not_an_object_is_an_error() {
         // #146's reproduction: a list of pairs is not a map from face name to point.
         let text = faces_map_error("rumi-mesh-gmsh-notobject", r#"[["glass:top", [5, 5, 50]]]"#)

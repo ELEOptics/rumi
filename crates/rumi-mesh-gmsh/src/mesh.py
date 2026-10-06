@@ -4,13 +4,14 @@ rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `fa
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
-name must appear once, its point be three numbers and lie, within `params["coincident_mm"]`, on exactly one surface after
+name must appear once, its point be three finite numbers and lie, within `params["coincident_mm"]`, on exactly one surface after
 fragmenting, and not equal `gmsh:<tag>` of any other surface, interior ones included, or the run fails
 naming the face. `names.json` lists every named volume (Gmsh's raw
 `getEntityName`, which the Rust reader turns into a region) and every mapped surface (the map name).
 """
 
 import json
+import math
 import os
 import sys
 
@@ -38,11 +39,15 @@ if not isinstance(faces, dict):
     print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
     sys.exit(1)
 for name, point in faces.items():
-    # Gmsh's own error for a bad point names no face; `bool` is an `int` in Python, so exclude it.
+    # Gmsh's own error for a bad point names no face; `bool` is an `int` in Python, so exclude it;
+    # Python's `json` reads `NaN` and `Infinity` as floats, so require finite.
     if not (
         isinstance(point, list)
         and len(point) == 3
-        and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in point)
+        and all(
+            isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)
+            for c in point
+        )
     ):
         print(f"faces.json: face {name!r} wants [x, y, z] mm, got {point!r}", file=sys.stderr)
         sys.exit(1)
