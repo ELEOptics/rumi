@@ -87,17 +87,14 @@ pub fn run_static(
         }
     }
 
-    let u = rumi_fem::solve_elastic(
-        &mesh,
-        e,
-        nu,
-        alpha,
-        &temperature,
+    let material = rumi_fem::ElasticMaterial { e, nu, alpha };
+    let loads = rumi_fem::Loads {
+        temperature: &temperature,
         t_ref,
-        &vec![body_force; mesh.nodes.len()],
-        &fixed,
-    )
-    .map_err(|e| failed("elastic solve", e.to_string()))?;
+        body_force: &vec![body_force; mesh.nodes.len()],
+    };
+    let u = rumi_fem::solve_elastic(&mesh, &vec![material; mesh.tets.len()], &loads, &fixed)
+        .map_err(|e| failed("elastic solve", e.to_string()))?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];

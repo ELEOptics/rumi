@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use common::Xyz;
 use rumi_core::{BodyForce, Cte, Length, Ratio, Stress, Temperature};
-use rumi_fem::solve_elastic;
+use rumi_fem::{ElasticMaterial, Loads, solve_elastic};
 use rumi_mesh::Axis;
 
 /// Mesh sizes, in mm (plan #25, O1 and O3).
@@ -108,24 +108,24 @@ fn elastic_converges() {
             .collect();
         let b: Vec<[BodyForce; 3]> = (0..n).map(|i| body_force(common::xyz(mesh, i))).collect();
 
-        let u = solve_elastic(
-            mesh,
-            Stress::new(E_PA),
-            Ratio::new(NU),
-            Cte::new(0.0),
-            &vec![t_ref; n],
+        let material = ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(NU),
+            alpha: Cte::new(0.0),
+        };
+        let loads = Loads {
+            temperature: &vec![t_ref; n],
             t_ref,
-            &b,
-            &fixed,
-        )
-        .expect("solve");
+            body_force: &b,
+        };
+        let u =
+            solve_elastic(mesh, &vec![material; mesh.tets.len()], &loads, &fixed).expect("solve");
 
-        // The helper integrates one scalar field typed as a temperature; each component goes through it
-        // as its value in mm, and the vector norms are the root sum of squares of the components'.
+        // Each component goes through the scalar helper as its value in mm; the vector norms are the root
+        // sum of squares of the components'.
         let (mut l2, mut h1) = (0.0, 0.0);
         for c in 0..3 {
-            let u_c: Vec<Temperature> =
-                u.iter().map(|ui| Temperature::new(ui[c].value())).collect();
+            let u_c: Vec<f64> = u.iter().map(|ui| ui[c].value()).collect();
             let e = common::errors(mesh, &u_c, |p| exact(c, p), |p| exact_grad(c, p));
             l2 += e.l2 * e.l2;
             h1 += e.h1 * e.h1;

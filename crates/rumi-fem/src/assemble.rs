@@ -143,28 +143,10 @@ pub fn solve_conduction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::{Length, Point3};
-
-    fn point(x: f64, y: f64, z: f64) -> Point3 {
-        Point3 {
-            x: Length::new(x),
-            y: Length::new(y),
-            z: Length::new(z),
-        }
-    }
 
     #[test]
     fn wrong_length_conductivity_is_an_error() {
-        let mesh = VolumeMesh {
-            nodes: vec![
-                point(0.0, 0.0, 0.0),
-                point(1.0, 0.0, 0.0),
-                point(0.0, 1.0, 0.0),
-                point(0.0, 0.0, 1.0),
-            ],
-            tets: vec![[0, 1, 2, 3]],
-            ..Default::default()
-        };
+        let mesh = crate::one_tet();
         let source = vec![HeatGeneration::new(0.0); 4];
         let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
         assert_eq!(
@@ -175,16 +157,7 @@ mod tests {
 
     #[test]
     fn wrong_length_source_is_an_error() {
-        let mesh = VolumeMesh {
-            nodes: vec![
-                point(0.0, 0.0, 0.0),
-                point(1.0, 0.0, 0.0),
-                point(0.0, 1.0, 0.0),
-                point(0.0, 0.0, 1.0),
-            ],
-            tets: vec![[0, 1, 2, 3]],
-            ..Default::default()
-        };
+        let mesh = crate::one_tet();
         let source = vec![HeatGeneration::new(0.0); 3];
         let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
         assert_eq!(

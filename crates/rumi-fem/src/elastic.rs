@@ -84,29 +84,58 @@ fn component(axis: Axis) -> usize {
     }
 }
 
-/// Solves static linear elasticity `K u = f` on `mesh` for Young's modulus `e`, Poisson's ratio `nu`
-/// and CTE `alpha`. The load is the thermal strain `alpha (T - t_ref)` from the nodal `temperature`
-/// (indexed like `mesh.nodes`) plus the body force `body_force` (one `[x, y, z]` per node, N/m³,
-/// interpolated linearly in each tet). `fixed` prescribes displacement components `(node, axis, u)`; a
-/// later entry for the same component wins. Returns u per node, in mm.
+/// An isotropic thermo-elastic material: Young's modulus `e`, Poisson's ratio `nu` and CTE `alpha`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElasticMaterial {
+    /// Young's modulus.
+    pub e: Stress,
+    /// Poisson's ratio.
+    pub nu: Ratio,
+    /// Coefficient of thermal expansion.
+    pub alpha: Cte,
+}
+
+/// The loads of [`solve_elastic`]: the thermal strain `alpha (T - t_ref)` from the nodal `temperature`
+/// and the nodal `body_force`, both indexed like `mesh.nodes`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loads<'a> {
+    /// Temperature at every node.
+    pub temperature: &'a [Temperature],
+    /// The stress-free temperature.
+    pub t_ref: Temperature,
+    /// Body force `[x, y, z]` at every node, in N/m³, interpolated linearly in each tet.
+    pub body_force: &'a [[BodyForce; 3]],
+}
+
+/// Solves static linear elasticity `K u = f` on `mesh` with `material[t]` in tet `t` (indexed like
+/// `mesh.tets`, constant in each tet). The load is the thermal strain `alpha (T - t_ref)` of
+/// `loads.temperature` plus `loads.body_force` ([`Loads`]). `fixed` prescribes displacement components
+/// `(node, axis, u)`; a later entry for the same component wins. Returns u per node, in mm.
 ///
 /// The body-force load is consistent, `f_i = ∫ N_i b dV`: for a tet of volume V, component c,
 /// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
 ///
 /// The fixed components must remove every rigid-body motion of every connected part, and every free
 /// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
-/// that is not one value per node returns [`Error::SourceLength`].
-#[allow(clippy::too_many_arguments)]
+/// that is not one value per node, or a `material` that is not one per tet (then `nodes` is the tet
+/// count), returns [`Error::SourceLength`].
 pub fn solve_elastic(
     mesh: &VolumeMesh,
-    e: Stress,
-    nu: Ratio,
-    alpha: Cte,
-    temperature: &[Temperature],
-    t_ref: Temperature,
-    body_force: &[[BodyForce; 3]],
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
+    let &Loads {
+        temperature,
+        t_ref,
+        body_force,
+    } = loads;
+    if material.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: material.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
     let n = mesh.nodes.len();
     for len in [temperature.len(), body_force.len()] {
         if len != n {
@@ -137,18 +166,17 @@ pub fn solve_elastic(
         .iter()
         .map(|p| [p.x.m(), p.y.m(), p.z.m()])
         .collect();
-    let dm = d(e.value(), nu.value());
-
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
-    for t in &mesh.tets {
+    for (t, m) in mesh.tets.iter().zip(material) {
+        let dm = d(m.e.value(), m.nu.value());
         let dt = t
             .iter()
             .map(|&i| temperature[i].value() - t_ref.value())
             .sum::<f64>()
             / 4.0;
         let body = t.map(|i| body_force[i].map(|b| b.value()));
-        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, alpha.value() * dt, body);
+        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
         let dofs: [usize; 12] = std::array::from_fn(|p| 3 * t[p / 3] + p % 3);
         for (p, &gp) in dofs.iter().enumerate() {
             let Some(i) = eq[gp] else { continue };
@@ -212,13 +240,21 @@ mod tests {
         (k * (N + 1) + j) * (N + 1) + i
     }
 
-    /// N³ cells, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1) diagonal, made positive.
+    /// N³ cells of side `SIDE_MM / N`, each split into the 6 Kuhn tets.
     fn cube() -> VolumeMesh {
-        let h = SIDE_MM / N as f64;
+        kuhn_box([N; 3], SIDE_MM / N as f64)
+    }
+
+    /// `cells[0] × cells[1] × cells[2]` cells of side `h` mm from the origin, each split into the 6 Kuhn
+    /// tets along its (0,0,0)-(1,1,1) diagonal, made positive. Node `(i, j, k)` is
+    /// `(k (cells[1] + 1) + j) (cells[0] + 1) + i`.
+    fn kuhn_box(cells: [usize; 3], h: f64) -> VolumeMesh {
+        let [nx, ny, nz] = cells;
+        let node = |i: usize, j: usize, k: usize| (k * (ny + 1) + j) * (nx + 1) + i;
         let mut nodes = Vec::new();
-        for k in 0..=N {
-            for j in 0..=N {
-                for i in 0..=N {
+        for k in 0..=nz {
+            for j in 0..=ny {
+                for i in 0..=nx {
                     nodes.push(Point3 {
                         x: Length::new(i as f64 * h),
                         y: Length::new(j as f64 * h),
@@ -236,9 +272,9 @@ mod tests {
             [2, 1, 0],
         ];
         let mut tets = Vec::new();
-        for k in 0..N {
-            for j in 0..N {
-                for i in 0..N {
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
                     for perm in perms {
                         let mut c = [i, j, k];
                         let mut tet = [node(i, j, k); 4];
@@ -291,20 +327,24 @@ mod tests {
         fixed
     }
 
+    /// `E_PA`, `NU` and `ALPHA` in every tet of `mesh`.
+    fn aluminium(mesh: &VolumeMesh) -> Vec<ElasticMaterial> {
+        let m = ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(NU),
+            alpha: Cte::new(ALPHA),
+        };
+        vec![m; mesh.tets.len()]
+    }
+
     fn solve(mesh: &VolumeMesh, dt: f64, fixed: &[(usize, Axis, Length)]) -> Vec<[Length; 3]> {
         let t_ref = Temperature::new(293.15);
-        let temperature = vec![Temperature::new(t_ref.value() + dt); mesh.nodes.len()];
-        solve_elastic(
-            mesh,
-            Stress::new(E_PA),
-            Ratio::new(NU),
-            Cte::new(ALPHA),
-            &temperature,
+        let loads = Loads {
+            temperature: &vec![Temperature::new(t_ref.value() + dt); mesh.nodes.len()],
             t_ref,
-            &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
-            fixed,
-        )
-        .expect("solve")
+            body_force: &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
+        };
+        solve_elastic(mesh, &aluminium(mesh), &loads, fixed).expect("solve")
     }
 
     /// Asserts every node's u (mm) equals `want(xyz mm)` within `DISPLACEMENT_REL` of `scale` (mm).
@@ -406,6 +446,62 @@ mod tests {
     }
 
     #[test]
+    fn stacked_cubes_expand_by_their_own_alpha() {
+        // Two unit cubes stacked in z, α₁ below z = 1 and α₂ above, ν = 0, rollers on the four sides and
+        // the base, top free, uniform ΔT. ν = 0 decouples z from the side constraints, so each layer is
+        // stress-free along z: u_z = α₁ΔT·z below the shared face and α₁ΔT + α₂ΔT·(z − 1) above it,
+        // piecewise linear with its kink on the shared face, which Tet4 reproduces exactly.
+        let mesh = kuhn_box([1, 1, 2], 1.0);
+        let (alpha_1, alpha_2, dt) = (10e-6, 30e-6, 50.0);
+        let material: Vec<ElasticMaterial> = mesh
+            .tets
+            .iter()
+            .map(|t| {
+                let z = t.iter().map(|&i| mesh.nodes[i].z.value()).sum::<f64>() / 4.0;
+                ElasticMaterial {
+                    e: Stress::new(E_PA),
+                    nu: Ratio::new(0.0),
+                    alpha: Cte::new(if z < 1.0 { alpha_1 } else { alpha_2 }),
+                }
+            })
+            .collect();
+        let mut fixed = Vec::new();
+        for (n, p) in mesh.nodes.iter().enumerate() {
+            for (axis, at) in [
+                (Axis::X, 0.0),
+                (Axis::X, 1.0),
+                (Axis::Y, 0.0),
+                (Axis::Y, 1.0),
+            ] {
+                if on_plane(p, axis, at) {
+                    fixed.push((n, axis, Length::new(0.0)));
+                }
+            }
+            if on_plane(p, Axis::Z, 0.0) {
+                fixed.push((n, Axis::Z, Length::new(0.0)));
+            }
+        }
+        let t_ref = Temperature::new(293.15);
+        let n = mesh.nodes.len();
+        let loads = Loads {
+            temperature: &vec![Temperature::new(t_ref.value() + dt); n],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; n],
+        };
+        let u = solve_elastic(&mesh, &material, &loads, &fixed).expect("solve");
+        let scale = (alpha_1 + alpha_2) * dt;
+        assert_field(&mesh, &u, scale, |x| {
+            let z = x[2];
+            let uz = if z <= 1.0 {
+                alpha_1 * dt * z
+            } else {
+                alpha_1 * dt + alpha_2 * dt * (z - 1.0)
+            };
+            [0.0, 0.0, uz]
+        });
+    }
+
+    #[test]
     fn uniform_body_force_total_reaction_is_minus_b_v() {
         // Every boundary node fixed at u = 0, so only the centre node is free. The reaction at a fixed
         // dof is (K u - f), with f the consistent load of a uniform b: V/4 · b to each node of a tet. The
@@ -418,17 +514,12 @@ mod tests {
             .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
             .collect();
         let t_ref = Temperature::new(293.15);
-        let u = solve_elastic(
-            &mesh,
-            Stress::new(E_PA),
-            Ratio::new(NU),
-            Cte::new(ALPHA),
-            &vec![t_ref; mesh.nodes.len()],
+        let loads = Loads {
+            temperature: &vec![t_ref; mesh.nodes.len()],
             t_ref,
-            &vec![b.map(BodyForce::new); mesh.nodes.len()],
-            &fixed,
-        )
-        .expect("solve");
+            body_force: &vec![b.map(BodyForce::new); mesh.nodes.len()],
+        };
+        let u = solve_elastic(&mesh, &aluminium(&mesh), &loads, &fixed).expect("solve");
 
         let dm = d(E_PA, NU);
         let mut reaction = [0.0; 3];
@@ -493,17 +584,13 @@ mod tests {
         let mesh = cube();
         let t_ref = Temperature::new(293.15);
         let n = mesh.nodes.len();
+        let loads = Loads {
+            temperature: &vec![t_ref; n],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; n - 1],
+        };
         assert_eq!(
-            solve_elastic(
-                &mesh,
-                Stress::new(E_PA),
-                Ratio::new(NU),
-                Cte::new(ALPHA),
-                &vec![t_ref; n],
-                t_ref,
-                &vec![[BodyForce::default(); 3]; n - 1],
-                &rollers(&mesh),
-            ),
+            solve_elastic(&mesh, &aluminium(&mesh), &loads, &rollers(&mesh)),
             Err(Error::SourceLength {
                 len: n - 1,
                 nodes: n
@@ -513,34 +600,32 @@ mod tests {
 
     #[test]
     fn wrong_length_temperature_is_an_error() {
-        let p = |x: f64, y: f64, z: f64| Point3 {
-            x: Length::new(x),
-            y: Length::new(y),
-            z: Length::new(z),
-        };
-        let mesh = VolumeMesh {
-            nodes: vec![
-                p(0.0, 0.0, 0.0),
-                p(1.0, 0.0, 0.0),
-                p(0.0, 1.0, 0.0),
-                p(0.0, 0.0, 1.0),
-            ],
-            tets: vec![[0, 1, 2, 3]],
-            ..Default::default()
-        };
+        let mesh = crate::one_tet();
         let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t_ref; 3],
+            t_ref,
+            body_force: &[[BodyForce::default(); 3]; 4],
+        };
         assert_eq!(
-            solve_elastic(
-                &mesh,
-                Stress::new(E_PA),
-                Ratio::new(NU),
-                Cte::new(ALPHA),
-                &[t_ref; 3],
-                t_ref,
-                &[[BodyForce::default(); 3]; 4],
-                &rollers(&mesh),
-            ),
+            solve_elastic(&mesh, &aluminium(&mesh), &loads, &rollers(&mesh)),
             Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
+    }
+
+    #[test]
+    fn wrong_length_material_is_an_error() {
+        let mesh = crate::one_tet();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t_ref; 4],
+            t_ref,
+            body_force: &[[BodyForce::default(); 3]; 4],
+        };
+        let material = aluminium(&mesh).repeat(2);
+        assert_eq!(
+            solve_elastic(&mesh, &material, &loads, &rollers(&mesh)),
+            Err(Error::SourceLength { len: 2, nodes: 1 })
         );
     }
 }

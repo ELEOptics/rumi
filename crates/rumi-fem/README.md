@@ -12,13 +12,18 @@ elasticity with thermal strain; Tet10 later.
 - `Conduction`: `temperature` per node; `reaction` per fixed node as `HeatFlow` (W), the heat entering the
   body there (`(K T − f)_n`: positive on the hot side, negative on the cold side, summing to minus the heat
   generated).
-- `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input, `source`, `temperature` or `body_force`, without one value per node, or
-  `k` without one value per tet), `Singular` (a mesh part with no fixed temperature, or displacement
-  components that leave a rigid-body motion free; or a free node in no tet).
-- `solve_elastic(mesh, e, nu, alpha, temperature, t_ref, body_force, fixed) -> Result<Vec<[Length; 3]>, Error>`:
-  isotropic `K u = f` with two loads: the thermal strain `alpha (T - t_ref)` and the consistent load
-  `∫ N_i b dV` of the per-node `body_force` (`[BodyForce; 3]`, N/m³, linear per tet); `fixed` is
-  `(node, Axis, u)` per displacement component (rollers, clamps). Returns u per node in mm.
+- `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input, `source`, `temperature` or `body_force`,
+  without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
+  with no fixed temperature, or displacement components that leave a rigid-body motion free; or a free
+  node in no tet).
+- `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
+- `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
+  `solve_elastic`, indexed like `mesh.nodes`.
+- `solve_elastic(mesh, material, loads, fixed) -> Result<Vec<[Length; 3]>, Error>`: isotropic `K u = f`
+  with `material: &[ElasticMaterial]` one per tet (indexed like `mesh.tets`, constant in each tet) and two
+  loads: the thermal strain `alpha (T - t_ref)` and the consistent load `∫ N_i b dV` of the per-node
+  `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per displacement component (rollers,
+  clamps). Returns u per node in mm.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -31,4 +36,5 @@ plan #25) meshes `fixtures/step/bar.step` at 5, 2.5 and 1.25 mm and checks the o
 orders of a manufactured solution; its helper `tests/common` (Gauss quadrature, observed order, the
 `T_err_K` field appended to the VTK) has its own tests. Tolerances and order thresholds: `tests/tolerances.rs`. The unit tests in `src/elastic.rs` are
 the elasticity patch tests on the same cube: a linear u is reproduced, uniaxial stress is E·ε in every tet,
-and a uniform ΔT on rollers gives u = α·ΔT·x.
+a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes with α₁ below and α₂ above
+(ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1).
