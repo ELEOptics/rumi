@@ -469,6 +469,57 @@ mod tests {
         assert!(!text.contains("interior"), "{text}");
     }
 
+    /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns
+    /// the error the run must fail with, printed for the milestone demo.
+    // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three
+    // numbers, on one boundary surface whose tag no other surface holds.
+    fn faces_map_error(dir_name: &str, faces: &str) -> Error {
+        let dir = std::env::temp_dir().join(format!("{dir_name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(dir.join("two_slab.faces.json"), faces).unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        println!("{e}");
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        e
+    }
+
+    #[test]
+    #[ignore = "#104: mesh.py accepts a repeated name"]
+    fn faces_map_repeated_name_is_an_error_naming_it() {
+        // #104's reproduction: JSON keeps the last of a repeated key, so glass:top silently names z = 0.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-repeated",
+            r#"{"glass:top": [5, 5, 50], "glass:top": [5, 5, 0]}"#,
+        )
+        .to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "#105: mesh.py accepts the tag of an interior surface as a name"]
+    fn faces_map_name_of_an_interior_tag_is_an_error_naming_it() {
+        // #105's reproduction: `gmsh:6` is the bonded metal/glass interface (Gmsh 4.15.2), an interior
+        // surface, so the name would shadow it.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-interiortag", r#"{"gmsh:6": [5, 5, 50]}"#).to_string();
+        assert!(text.contains("gmsh:6"), "{text}");
+    }
+
+    #[test]
+    #[ignore = "#106: mesh.py raises a Python traceback on a malformed point"]
+    fn faces_map_malformed_point_is_an_error_naming_it() {
+        // #106's reproduction: a point of two coordinates.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-badpoint", r#"{"glass:top": [5, 50]}"#).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
     #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));

@@ -173,6 +173,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "#131: write_export writes a non-finite value as null"]
+    fn non_finite_value_panics() {
+        // oracle: spec ADR-0018 and crates/rumi-mesh/schema/export.schema.json: `T_K` and `u_mm` items
+        // are numbers, and JSON has no NaN or Inf.
+        let message = |r: std::thread::Result<String>| -> String {
+            let e = r.expect_err("write_export returned text for a non-finite value");
+            e.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default()
+        };
+        let mesh = two_tets();
+
+        // Node 4 lies on both tags, so either may be named.
+        let mut t = [300.0; 5].map(Temperature::new);
+        t[4] = Temperature::new(f64::NAN);
+        let text = message(std::panic::catch_unwind(|| {
+            write_export(&mesh, "run-t", &["mesh-0"], Some(&t), None)
+        }));
+        assert!(text.contains("T_K"), "{text}");
+        assert!(
+            text.contains("glass:top") || text.contains("gmsh:7"),
+            "{text}"
+        );
+
+        // Node 0 lies on `gmsh:7` only.
+        let t = [300.0; 5].map(Temperature::new);
+        let mut u = [[0.0; 3]; 5].map(|c| c.map(Length::new));
+        u[0][2] = Length::new(f64::INFINITY);
+        let text = message(std::panic::catch_unwind(|| {
+            write_export(&mesh, "run-s", &["run-t"], Some(&t), Some(&u))
+        }));
+        assert!(text.contains("u_mm"), "{text}");
+        assert!(text.contains("gmsh:7"), "{text}");
+    }
+
+    #[test]
     fn schema_pins_version_1() {
         let schema =
             serde_json::to_value(schemars::schema_for!(FieldExport)).expect("schema serialises");
