@@ -180,3 +180,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: backlog #82 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: M1 accepted: every acceptance check has a machine oracle (the spike's printed names, the full `scripts/check.sh` building the site) and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-10-05 headless: review M1 round 4 finding (stale Constraints) filed as #84 after round 3; the Constraints text is corrected here.
+- 2026-10-05 #86 (user): accept
