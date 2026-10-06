@@ -9,6 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import numpy as np
+import pyvista as pv
 
 RENDER = pathlib.Path(__file__).with_name("render.py")
 
@@ -33,6 +37,11 @@ LOOKUP_TABLE default
 SCALARS T_err_K double 1
 LOOKUP_TABLE default
 -0.01 0.02 0 0.005
+VECTORS u_err_mm double
+0 0 0
+-3 0 4
+0 -1 0
+1 -2 2
 """
 
 
@@ -77,6 +86,33 @@ class FieldTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no u_mm_x point data", r.stderr)
         self.assertFalse(png.exists())
+
+
+class VectorClimTest(unittest.TestCase):
+    """oracle: closed-form the colour limits of a 3-component field are 0 to max |v| (5 here), as pyvista
+    colours by magnitude; the min and max over components (-3 to 4) would show negative values."""
+
+    def test_vector_field_clim_is_magnitude(self):
+        sys.path.insert(0, str(RENDER.parent))
+        sys.dont_write_bytecode = True  # no __pycache__ beside render.py
+        import render as render_mod
+
+        with tempfile.TemporaryDirectory() as d:
+            vtk = pathlib.Path(d) / "result.vtk"
+            vtk.write_text(VTK)
+            png = pathlib.Path(d) / "u.png"
+            seen = {}
+            real = pv.Plotter.add_mesh
+
+            def add_mesh(self, mesh, *a, **kw):
+                if "clim" in kw:
+                    seen["clim"] = kw["clim"]
+                return real(self, mesh, *a, **kw)
+
+            argv = ["render.py", str(vtk), str(png), "--field", "u_err_mm"]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(pv.Plotter, "add_mesh", add_mesh):
+                render_mod.main()
+        np.testing.assert_allclose(seen["clim"], [0.0, 5.0])
 
 
 if __name__ == "__main__":
