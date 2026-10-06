@@ -59,8 +59,8 @@ pub enum Error {
         nodes: usize,
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
-    /// fixed temperature, or displacement components that leave a rigid-body motion free), a free node
-    /// is in no tet, or a tet is degenerate.
+    /// fixed temperature and no convective face, or displacement components that leave a rigid-body
+    /// motion free), a free node is in no tet, or a tet is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,
@@ -85,9 +85,9 @@ impl std::fmt::Display for Error {
             }
             Error::Singular { detail } => write!(
                 f,
-                "system is singular ({detail}); fix a temperature (conduction) or enough displacement \
-                 components to remove every rigid-body motion (elasticity) on every connected part, \
-                 and check no free node is outside every tet"
+                "system is singular ({detail}); fix a temperature or add a convective face \
+                 (conduction) or fix enough displacement components to remove every rigid-body motion \
+                 (elasticity) on every connected part, and check no free node is outside every tet"
             ),
         }
     }
@@ -113,5 +113,28 @@ pub(crate) fn one_tet() -> rumi_mesh::VolumeMesh {
         ],
         tets: vec![[0, 1, 2, 3]],
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Conductivity, HeatGeneration};
+
+    /// Oracle: `spec` #137, a convective face holds a part (`convection_alone_holds_a_part`), so the
+    /// singular message names it as a remedy.
+    #[test]
+    fn singular_message_names_convection() {
+        let mesh = one_tet();
+        let err = solve_conduction_with(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::default(); 4],
+            &BTreeMap::new(),
+            &[],
+        )
+        .expect_err("no fixed node and no convective face");
+        assert!(matches!(err, Error::Singular { .. }), "{err:?}");
+        assert!(err.to_string().contains("convective face"), "{err}");
     }
 }

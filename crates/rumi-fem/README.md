@@ -21,7 +21,7 @@ elasticity with thermal strain; Tet10 later.
   node it is its convective heat flow; at a node both fixed and convective, the sum of the two.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature` or `body_force`,
   without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
-  with no fixed temperature, or displacement components that leave a rigid-body motion free; or a free
+  with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
