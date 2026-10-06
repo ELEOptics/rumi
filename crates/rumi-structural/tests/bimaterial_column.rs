@@ -13,7 +13,9 @@ mod tolerances;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
+use rumi_core::{
+    BodyForce, Conductivity, Cte, Error, HeatGeneration, Length, Ratio, Stress, Temperature,
+};
 use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 
 use common::{read_json, upstream_of};
@@ -78,6 +80,35 @@ fn bimaterial_column() {
         ),
     ]
     .into();
+
+    // A region with no material, and a material for no region, are each an error naming it.
+    let material_error =
+        |materials: &BTreeMap<String, ElasticMaterial>, name: &str| match run_static(
+            &thermal,
+            Temperature::new(t_ref),
+            materials,
+            [BodyForce::default(); 3],
+            &rollers,
+            &runs_root,
+        ) {
+            Err(Error::Failed { what, detail }) => {
+                assert_eq!(what, "material", "{detail}");
+                assert!(detail.contains(name), "want {name} in {detail}");
+                detail
+            }
+            other => {
+                panic!("want Error::Failed {{ what: \"material\" }} naming {name}, got {other:?}")
+            }
+        };
+    let mut no_glass = materials.clone();
+    no_glass.remove("glass");
+    material_error(&no_glass, "glass");
+    let mut typo = materials.clone();
+    typo.insert("glas".to_string(), materials["glass"]);
+    let detail = material_error(&typo, "glas");
+    // `glas` is in `glass`: the detail must name the unused key, not the region.
+    assert!(!detail.contains("glass"), "{detail}");
+
     let run = run_static(
         &thermal,
         Temperature::new(t_ref),
