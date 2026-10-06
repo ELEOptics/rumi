@@ -611,6 +611,15 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_not_json_is_an_error() {
+        // #150's reproduction: a truncated object is a JSON syntax error, which died in a traceback.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-notjson", r#"{"glass:top": [5, 5, 50],"#).to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
         assert_eq!(
