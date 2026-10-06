@@ -8,9 +8,11 @@ use rumi_core::tolerance::COINCIDENT;
 use rumi_core::{Length, Point3};
 use rumi_predicates::Orientation;
 
+pub mod export;
 pub mod msh;
 pub mod vtk;
 
+pub use export::{FaceField, FieldExport, write_export};
 pub use msh::read_msh;
 pub use vtk::write_vtk;
 

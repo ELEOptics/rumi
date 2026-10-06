@@ -18,7 +18,13 @@ IO and the mesh checkers are E4-02.
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
   `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
+- `write_export(mesh, run, upstream, temperature, displacement) -> String`: `export.json` text per ADR-0018:
+  per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
+  and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types
+  (`serde`, `schemars::JsonSchema`); `schema/export.schema.json` is `schema_for!(FieldExport)`, committed.
 
 ## Test
 `cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
-the VTK test compares a one-tet mesh against hand-written legacy VTK text.
+the VTK test compares a one-tet mesh against hand-written legacy VTK text. The export tests parse a two-tet
+mesh's export back into `FieldExport` and check the committed schema equals `schema_for!(FieldExport)`: after
+changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.
