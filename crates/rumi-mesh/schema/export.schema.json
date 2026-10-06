@@ -34,10 +34,11 @@
       }
     },
     "version": {
-      "description": "The export format's version: 1 for ADR-0018.",
+      "description": "The export format's version: 1 for ADR-0018. The schema pins it, so a reader validating against the schema alone rejects any other version.",
       "type": "integer",
       "format": "uint32",
-      "minimum": 0.0
+      "maximum": 1.0,
+      "minimum": 1.0
     }
   },
   "definitions": {

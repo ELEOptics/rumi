@@ -15,7 +15,9 @@ use crate::VolumeMesh;
 /// A run's fields on its boundary faces (ADR-0018), written as `export.json` in the run directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FieldExport {
-    /// The export format's version: 1 for ADR-0018.
+    /// The export format's version: 1 for ADR-0018. The schema pins it, so a reader validating against
+    /// the schema alone rejects any other version.
+    #[schemars(range(min = 1, max = 1))]
     pub version: u32,
     /// The id of the run that wrote this file (its directory name).
     pub run: String,
@@ -168,6 +170,15 @@ mod tests {
             assert!(face.get("u_mm").is_none(), "{tag} has u_mm");
             assert!(face.get("T_K").is_some(), "{tag} has no T_K");
         }
+    }
+
+    #[test]
+    fn schema_pins_version_1() {
+        let schema =
+            serde_json::to_value(schemars::schema_for!(FieldExport)).expect("schema serialises");
+        let version = &schema["properties"]["version"];
+        assert_eq!(version["minimum"].as_f64(), Some(1.0), "{version}");
+        assert_eq!(version["maximum"].as_f64(), Some(1.0), "{version}");
     }
 
     #[test]
