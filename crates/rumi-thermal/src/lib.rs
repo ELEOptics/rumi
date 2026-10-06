@@ -236,7 +236,11 @@ fn steady_run_with(
         .collect();
     let k_bytes = serde_json::to_vec(&k_json).map_err(|e| failed("json", e.to_string()))?;
     let q_bytes = q.value().to_string();
-    let convection_json: Vec<Value> = convection
+    // Hashed in face order, so the order a caller lists them in does not change the run id (names are
+    // distinct, so the order is total; one convection hashes as before).
+    let mut by_face: Vec<&Convection> = convection.iter().collect();
+    by_face.sort_by(|a, b| a.face.cmp(&b.face));
+    let convection_json: Vec<Value> = by_face
         .iter()
         .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
         .collect();
@@ -676,6 +680,24 @@ mod tests {
         );
         let m = Run::open(&root, &plain).unwrap().manifest;
         assert!(!m.inputs.contains_key("convection"));
+    }
+
+    #[test]
+    fn convection_order_does_not_change_the_run_id() {
+        // ADR-0010: a run id is the hash of its inputs, and the same convections in either order are the
+        // same inputs.
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convorder-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let q0 = HeatGeneration::default();
+        let run = |conv: &[Convection]| {
+            steady_run_with(&cube(), &mesh_run.id, &[], conv, &k_t(1.0), q0, &root)
+                .expect("thermal run")
+        };
+        assert_eq!(
+            run(&[convect("t:z0a"), convect("t:z1")]),
+            run(&[convect("t:z1"), convect("t:z0a")])
+        );
     }
 
     #[test]
