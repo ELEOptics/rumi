@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{Conductivity, Error, HeatGeneration, Length, Temperature};
+use rumi_core::{Conductivity, Error, HeatGeneration, HeatTransferCoeff, Length, Temperature};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -40,6 +40,38 @@ pub fn run_steady_from_step(
             detail: e.to_string(),
         })?;
     steady_run(&mesh, &mesh_run.id, fixed, k, q, runs_root)
+}
+
+/// Convection on one boundary face: heat leaves through it at `h` × (T − `ambient`) per unit area.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Convection {
+    /// The boundary tag it applies to, as in `fields.json` (e.g. `sphere:outer`).
+    pub face: String,
+    /// The heat transfer coefficient.
+    pub h: HeatTransferCoeff,
+    /// The ambient (free-stream) temperature T∞.
+    pub ambient: Temperature,
+}
+
+/// `run_steady_from_step` with convection on the faces `convection` names.
+///
+/// With no convection it is `run_steady_from_step`, the same run. Applying convection is not implemented
+/// yet (#139): any `convection` returns `Error::NotImplemented`.
+pub fn run_steady_with_convection(
+    step: &Path,
+    mesh_size: Length,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    if !convection.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "rumi_thermal::run_steady_with_convection",
+        });
+    }
+    run_steady_from_step(step, mesh_size, fixed, k, q, runs_root)
 }
 
 /// Everything after meshing: select, solve, write the run.

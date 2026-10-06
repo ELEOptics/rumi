@@ -1,6 +1,6 @@
 //! Test tolerances for rumi-thermal (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (the unit tests in `src/lib.rs`, `tests/o1_bar_steady.rs`,
-//! `tests/o2_rod_generation.rs`); each uses a subset.
+//! `tests/o2_rod_generation.rs`, `tests/two_slab.rs`, `tests/sphere_convection.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. A Tet4 Galerkin solve reproduces a linear field exactly (plan #4),
@@ -32,3 +32,23 @@ pub const SERIES_WALL_TEMPERATURE_K: f64 = 1e-4;
 /// k·A_node/h = 200 W/(m·K) × 2.5e-5 m² / 5e-3 m = 1 W/K, is about 1e-4 W against the 0.099 W heat flow,
 /// so 1e-3. A mm/m slip is off by 1e3; the metal's resistance alone (no glass) gives 67 W.
 pub const SERIES_WALL_HEAT_FLOW_REL: f64 = 1e-3;
+
+/// Relative L2 error, over the nodes, of the O3 sphere's rise T − T∞ against the closed form
+/// q·R/(3h) + q·(R² − r²)/(6k) (plan #133, `tests/sphere_convection.rs`), at a 1 mm mesh of the R = 10 mm
+/// sphere. Two sources, both O(h²):
+/// - Tet4: the field is a constant plus a parabola in r; as for `ROD_PROFILE_REL`, the linear interpolant's
+///   relative L2 error of a parabola over its length scale R is (h/R)² = 1e-2, and the parabola's part
+///   (1.67 K of rise at the centre) is at most half the total rise (3.33 K to 5.00 K), so 5e-3.
+/// - Faceting: the boundary triangles lie inside the sphere by up to their sagitta, h²/(6R) for an
+///   equilateral triangle of edge h, so the convective area and the generating volume shrink by up to
+///   2·h²/(6R²) and 3·h²/(6R²); the surface term q·V/(h·A) moves by about h²/(6R²) ≈ 1.7e-3.
+///
+/// Together 6.7e-3; a safety factor of about 3 for the unstructured tets (edges up to 1.5× the nominal size
+/// square to 2.25×) gives 2e-2. A mm/m slip in h moves the surface term 3.33 K by 1e3 or more.
+pub const SPHERE_PROFILE_REL: f64 = 2e-2;
+
+/// Relative error of the O3 sphere's convective heat flow against −q·(4/3)πR³. The consistent Galerkin
+/// assembly keeps the energy balance Σ reactions = −q·V_mesh to round-off, so only the faceted mesh's volume
+/// deficit remains: up to 3 × the sagitta h²/(6R) over R, h²/(2R²) = 5e-3 at h = 1 mm and R = 10 mm, and
+/// 1.1e-2 with edges up to 1.5× the nominal size; 2e-2 sits clear of that. A mm/m slip is off by 1e3 or more.
+pub const SPHERE_OUTFLOW_REL: f64 = 2e-2;

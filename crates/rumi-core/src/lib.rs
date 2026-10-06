@@ -82,6 +82,11 @@ pub mod units {
         "W"
     );
     quantity!(
+        /// Convective heat transfer coefficient, stored in W/(m²·K).
+        HeatTransferCoeff,
+        "W/(m²·K)"
+    );
+    quantity!(
         /// Volumetric heat generation, stored in W/m³.
         HeatGeneration,
         "W/m³"
@@ -164,6 +169,11 @@ pub mod units {
         }
 
         #[test]
+        fn heat_transfer_coeff_stores_watts_per_square_metre_kelvin() {
+            assert_eq!(HeatTransferCoeff::new(100.0).value(), 100.0);
+        }
+
+        #[test]
         fn body_force_stores_newtons_per_cubic_metre() {
             assert_eq!(BodyForce::new(-9.81e3).value(), -9.81e3);
         }
@@ -178,8 +188,8 @@ pub mod units {
 }
 
 pub use units::{
-    BodyForce, Conductivity, Cte, HeatFlow, HeatGeneration, Length, Point3, Ratio, Stress,
-    Temperature,
+    BodyForce, Conductivity, Cte, HeatFlow, HeatGeneration, HeatTransferCoeff, Length, Point3,
+    Ratio, Stress, Temperature,
 };
 
 #[cfg(test)]
