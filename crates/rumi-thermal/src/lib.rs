@@ -50,8 +50,9 @@ pub struct Convection {
 
 /// `run_steady_from_step` with convection on the boundary tags `convection` names (`rumi_fem::solve_conduction_with`).
 ///
-/// A name no boundary tag has, or a tag also fixed, is `Error::Failed` naming it. `convection` is a run
-/// input only when given, so with no convection this is `run_steady_from_step`, the same run id.
+/// A name no boundary tag has, a tag also fixed, or a name listed twice is `Error::Failed` naming it.
+/// `convection` is a run input only when given, so with no convection this is `run_steady_from_step`, the
+/// same run id.
 /// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
 /// body loses heat). A node on several fixed or convective tags (an edge, including one between a fixed and
 /// a convective tag, where the solver's reaction sums both) splits its reaction equally among them, so the
@@ -151,7 +152,14 @@ fn steady_run_with(
     }
 
     let mut faces = Vec::with_capacity(convection.len());
+    let mut convective: BTreeSet<&str> = BTreeSet::new();
     for c in convection {
+        if !convective.insert(c.face.as_str()) {
+            return Err(failed(
+                "face selection",
+                format!("{} is convective twice", c.face),
+            ));
+        }
         let Some(triangles) = mesh.boundary.get(&c.face) else {
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
@@ -560,6 +568,27 @@ mod tests {
             &mesh_run.id,
             &fixed,
             &[convect("t:z1")],
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:z1"), "{detail}"),
+            other => panic!("want Error::Failed naming t:z1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convection_on_a_face_twice_is_an_error_naming_it() {
+        // The rustdoc's invariant (the tags' flows sum to -∫ q dV) needs each tag counted once.
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convtwice-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let e = steady_run_with(
+            &cube(),
+            &mesh_run.id,
+            &[],
+            &[convect("t:z1"), convect("t:z1")],
             &k_t(1.0),
             HeatGeneration::default(),
             &root,
