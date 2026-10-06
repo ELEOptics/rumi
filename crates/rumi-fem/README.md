@@ -9,10 +9,17 @@ elasticity with thermal strain; Tet10 later.
   tet; coordinates converted mm → m, so `k` is in W/(m·K)) and the consistent load
   `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet), eliminates the fixed
   nodes, and solves the free ones with `faer`'s sparse Cholesky.
-- `Conduction`: `temperature` per node; `reaction` per fixed node as `HeatFlow` (W), the heat entering the
-  body there (`(K T − f)_n`: positive on the hot side, negative on the cold side, summing to minus the heat
-  generated).
-- `Error`: `NodeOutOfRange`, `SourceLength` (a per-node input, `source`, `temperature` or `body_force`,
+- `solve_conduction_with(mesh, k, source, fixed, convection: &[ConvectiveFace])`: the same with convective
+  (Robin) faces. Each `ConvectiveFace { triangles, h: HeatTransferCoeff, t_inf }` adds, per triangle of
+  area A, the consistent term `h·A/12·(1 + δ_ab)` to K and `h·T∞·A/3` per node to f (Zienkiewicz, Taylor
+  and Zhu, 7th ed., ch. 3); consistent, not lumped, so the reactions still sum to −∫q dV. Convection alone
+  holds a part (no fixed node needed); a node both fixed and convective keeps its fixed T.
+  `solve_conduction` is this with `&[]`.
+- `Conduction`: `temperature` per node; `reaction` per fixed or convective node as `HeatFlow` (W), the heat
+  entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
+  on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
+  node it is its convective heat flow; at a node both fixed and convective, the sum of the two.
+- `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature` or `body_force`,
   without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
   with no fixed temperature, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
@@ -37,4 +44,7 @@ orders of a manufactured solution; its helper `tests/common` (Gauss quadrature, 
 `T_err_K` field appended to the VTK) has its own tests. Tolerances and order thresholds: `tests/tolerances.rs`. The unit tests in `src/elastic.rs` are
 the elasticity patch tests on the same cube: a linear u is reproduced, uniaxial stress is E·ε in every tet,
 a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes with α₁ below and α₂ above
-(ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1).
+(ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). The unit tests in
+`src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
+linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
+every face and no fixed node, T = T∞ everywhere.

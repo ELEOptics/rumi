@@ -1,17 +1,18 @@
-//! In-house Tet4 finite elements (ADR-0006): steady conduction on a `VolumeMesh`.
+//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
+//! and linear thermo-elasticity on a `VolumeMesh`.
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
 
 use std::collections::BTreeMap;
 
-use rumi_core::{HeatFlow, Temperature};
+use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
 mod tet4;
 
-pub use assemble::solve_conduction;
+pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{ElasticMaterial, Loads, solve_elastic};
 
 /// A steady conduction solution.
@@ -19,15 +20,29 @@ pub use elastic::{ElasticMaterial, Loads, solve_elastic};
 pub struct Conduction {
     /// Temperature at every mesh node, indexed like `VolumeMesh::nodes`.
     pub temperature: Vec<Temperature>,
-    /// Heat flow into the body at each fixed node (sign convention: [`solve_conduction`]).
+    /// Heat flow into the body at each fixed node and each convective node (meaning and sign convention:
+    /// [`solve_conduction`], [`solve_conduction_with`]).
     pub reaction: BTreeMap<usize, HeatFlow>,
+}
+
+/// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
+/// [`solve_conduction_with`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConvectiveFace {
+    /// The face's boundary triangles, as mesh node indices (`VolumeMesh::boundary`'s Tri3). Orientation is
+    /// not used.
+    pub triangles: Vec<[usize; 3]>,
+    /// Heat transfer coefficient.
+    pub h: HeatTransferCoeff,
+    /// Ambient temperature T∞.
+    pub t_inf: Temperature,
 }
 
 /// Why a solve failed.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Error {
-    /// A fixed node index is not a mesh node.
+    /// A fixed node or a convective triangle's node is not a mesh node.
     NodeOutOfRange {
         /// The offending index.
         node: usize,
@@ -56,7 +71,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NodeOutOfRange { node, nodes } => {
-                write!(f, "fixed node {node} is not in the mesh ({nodes} nodes)")
+                write!(
+                    f,
+                    "fixed or convective node {node} is not in the mesh ({nodes} nodes)"
+                )
             }
             Error::SourceLength { len, nodes } => {
                 write!(
