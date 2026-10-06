@@ -488,7 +488,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "#104: mesh.py accepts a repeated name"]
     fn faces_map_repeated_name_is_an_error_naming_it() {
         // #104's reproduction: JSON keeps the last of a repeated key, so glass:top silently names z = 0.
         let text = faces_map_error(
@@ -498,6 +497,17 @@ mod tests {
         .to_string();
         assert!(text.contains("glass:top"), "{text}");
         assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_name_repeated_with_one_point_is_an_error_naming_it() {
+        // Even a harmless-looking exact repeat is refused: the map is one entry per name.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-repeatedsame",
+            r#"{"glass:top": [5, 5, 50], "glass:top": [5, 5, 50]}"#,
+        )
+        .to_string();
+        assert!(text.contains("'glass:top' given twice"), "{text}");
     }
 
     #[test]

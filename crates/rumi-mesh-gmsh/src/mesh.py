@@ -4,9 +4,9 @@ rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `fa
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
-point must lie, within `params["coincident_mm"]`, on exactly one surface after fragmenting, or the run
-fails naming the face. `names.json` lists every named volume (Gmsh's raw `getEntityName`, which the Rust
-reader turns into a region) and every mapped surface (the map name).
+name must appear once and its point lie, within `params["coincident_mm"]`, on exactly one surface after
+fragmenting, or the run fails naming the face. `names.json` lists every named volume (Gmsh's raw
+`getEntityName`, which the Rust reader turns into a region) and every mapped surface (the map name).
 """
 
 import json
@@ -15,12 +15,24 @@ import sys
 
 import gmsh
 
+
+def unique_names(pairs):
+    """`object_pairs_hook` for `faces.json`: a repeated name fails the run (JSON keeps only the last)."""
+    out = {}
+    for name, value in pairs:
+        if name in out:
+            print(f"faces.json: face {name!r} given twice", file=sys.stderr)
+            sys.exit(1)
+        out[name] = value
+    return out
+
+
 with open("params.json") as f:
     params = json.load(f)
 faces = {}
 if os.path.exists("faces.json"):
     with open("faces.json") as f:
-        faces = json.load(f)
+        faces = json.load(f, object_pairs_hook=unique_names)
 
 
 def on_surface(tag, point):
