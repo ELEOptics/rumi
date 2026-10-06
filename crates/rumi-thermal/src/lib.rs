@@ -165,11 +165,9 @@ fn steady_run_with(
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
         };
-        // A tag in no fixed plane can still have every node fixed by other tags' planes: then h and T∞
-        // never enter the solve.
-        if fixed_tags.contains(&c.face.as_str())
-            || triangles.iter().flatten().all(|n| fixed_t.contains_key(n))
-        {
+        // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
+        // solve.
+        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
             let detail = format!("{} is both fixed and convective", c.face);
             return Err(failed("face selection", detail));
         }
@@ -637,6 +635,32 @@ mod tests {
             Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:x0"), "{detail}"),
             other => panic!("want Error::Failed naming t:x0, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn convection_on_a_partly_fixed_face_is_allowed() {
+        // The rustdoc: a tag partly fixed (an edge on a fixed tag) is allowed. t:x0 shares its z = 1 edge
+        // (nodes 4, 6) with the fixed t:z1; its nodes 0 and 2 stay free.
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convedge-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let id = steady_run_with(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &[convect("t:x0")],
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        assert!(id.is_ok(), "want Ok, got {id:?}");
     }
 
     #[test]
