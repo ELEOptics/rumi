@@ -146,8 +146,20 @@ fn mesh_step_with(
         }
     }
     // Every dim-2 entry is a face the map named; its boundary triangles take the map name. A named
-    // surface with no boundary triangles is interior (a bonded interface between two volumes).
+    // surface with no boundary triangles is interior (a bonded interface between two volumes), unless an
+    // earlier map name already took its triangles.
+    let mut renamed: BTreeMap<u64, &str> = BTreeMap::new();
     for face in names.iter().filter(|n| n.dim == 2) {
+        if let Some(first) = renamed.get(&face.tag) {
+            return Err(Error::GmshFailed {
+                status: out.status,
+                stderr: format!(
+                    "faces {:?} and {:?} both lie on surface {}; the map may name a surface once",
+                    first, face.name, face.tag
+                ),
+            });
+        }
+        renamed.insert(face.tag, &face.name);
         let Some(tris) = mesh.boundary.remove(&format!("gmsh:{}", face.tag)) else {
             return Err(Error::GmshFailed {
                 status: out.status,
@@ -371,6 +383,29 @@ mod tests {
         let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
         assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
         assert!(e.to_string().contains("gmsh:1"), "{e}");
+    }
+
+    #[test]
+    fn two_faces_map_names_on_one_surface_is_an_error_naming_both() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-twonames-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // Both points lie on the z = 50 mm boundary face (fixtures/README.md).
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "glass:lid": [2, 2, 50]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        let text = e.to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("glass:lid"), "{text}");
+        assert!(!text.contains("interior"), "{text}");
     }
 
     #[test]
