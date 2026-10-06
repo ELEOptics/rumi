@@ -119,3 +119,125 @@ fn series_wall() {
         "end reactions {q0} W and {q1} W have one sign"
     );
 }
+
+/// The committed ADR-0018 schema (`crates/rumi-mesh/schema/export.schema.json`).
+fn export_schema() -> Value {
+    read_json(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rumi-mesh/schema/export.schema.json"),
+    )
+}
+
+/// Asserts `obj` has every key `schema` requires and no key outside its `properties`.
+fn assert_keys(what: &str, obj: &Value, schema: &Value) {
+    let obj = obj
+        .as_object()
+        .unwrap_or_else(|| panic!("{what} is an object"));
+    let props = schema["properties"].as_object().expect("schema properties");
+    for key in schema["required"].as_array().expect("schema required") {
+        let key = key.as_str().expect("required key");
+        assert!(obj.contains_key(key), "{what} has no {key}");
+    }
+    for key in obj.keys() {
+        assert!(
+            props.contains_key(key),
+            "{what} has {key}, not in the schema"
+        );
+    }
+}
+
+/// The run's upstream chain, nearest first, read from each run's `manifest.json`.
+fn chain(runs_root: &Path, run: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut id = run.to_string();
+    loop {
+        let manifest = read_json(&runs_root.join(&id).join("manifest.json"));
+        let up = manifest["upstream"].as_array().expect("upstream");
+        match up.as_slice() {
+            [] => return out,
+            [one] => {
+                id = one.as_str().expect("upstream id").to_string();
+                out.push(id.clone());
+            }
+            _ => panic!("{id}: one upstream run, got {up:?}"),
+        }
+    }
+}
+
+#[test]
+#[ignore = "#73: the thermal run writes export.json there"]
+fn export_matches_nodal() {
+    // O3 (plan #60): the O1 run's export.json, per ADR-0018.
+    // oracle: spec ADR-0018 and its committed JSON Schema; property every export value equals the
+    // run's nodal.json value at that node.
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("two_slab_export");
+    let plane = |z: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(z),
+    };
+    let k: BTreeMap<String, Conductivity> = [
+        ("metal".to_string(), Conductivity::new(200.0)),
+        ("glass".to_string(), Conductivity::new(1.0)),
+    ]
+    .into();
+    let run = run_steady_from_step(
+        &step,
+        Length::new(5.0),
+        &[
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(50.0), Temperature::new(320.0)),
+        ],
+        &k,
+        HeatGeneration::default(),
+        &runs_root,
+    )
+    .expect("thermal run");
+    let dir = runs_root.join(run.as_str());
+    println!("thermal run: {}", dir.display());
+
+    let schema = export_schema();
+    let export = read_json(&dir.join("export.json"));
+    assert_keys("export.json", &export, &schema);
+    assert_eq!(export["version"], 1);
+    assert_eq!(export["run"], run.as_str());
+    assert_eq!(export["frame"], "step");
+    let upstream: Vec<String> = export["upstream"]
+        .as_array()
+        .expect("upstream")
+        .iter()
+        .map(|u| u.as_str().expect("upstream id").to_string())
+        .collect();
+    assert_eq!(upstream, chain(&runs_root, run.as_str()));
+
+    // Every boundary face, named or `gmsh:<id>`, as in fields.json.
+    let faces = export["faces"].as_object().expect("faces");
+    let fields = read_json(&dir.join("fields.json"));
+    let tags: Vec<&String> = fields.as_object().expect("fields.json").keys().collect();
+    assert_eq!(faces.keys().collect::<Vec<_>>(), tags);
+    for name in ["glass:top", "metal:bottom"] {
+        assert!(faces.contains_key(name), "{name} in {:?}", faces.keys());
+    }
+
+    // Every value equals nodal.json's at that node.
+    let nodal = read_json(&dir.join("nodal.json"));
+    let nodal = nodal.as_array().expect("nodal.json is an array");
+    let face_schema = &schema["definitions"]["FaceField"];
+    for (tag, face) in faces {
+        assert_keys(tag, face, face_schema);
+        assert!(
+            face.get("u_mm").is_none(),
+            "{tag}: a thermal run has no u_mm"
+        );
+        let nodes = face["nodes"].as_array().expect("nodes");
+        assert!(!nodes.is_empty(), "{tag} has nodes");
+        let (xyz, t) = (&face["xyz_mm"], &face["T_K"]);
+        assert_eq!(xyz.as_array().expect("xyz_mm").len(), nodes.len(), "{tag}");
+        assert_eq!(t.as_array().expect("T_K").len(), nodes.len(), "{tag}");
+        for (i, n) in nodes.iter().enumerate() {
+            let n = n.as_u64().expect("node id") as usize;
+            assert_eq!(nodal[n]["id"], n, "nodal.json is in id order");
+            assert_eq!(xyz[i], nodal[n]["xyz_mm"], "{tag} node {n} xyz_mm");
+            assert_eq!(t[i], nodal[n]["T_K"], "{tag} node {n} T_K");
+        }
+    }
+}

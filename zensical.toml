@@ -6,4 +6,7 @@ docs_dir = "dev_docs"
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
+  { "Decisions" = [
+    { "ADR-0018 Field export" = "adr/0018-field-export.md" },
+  ] },
 ]
