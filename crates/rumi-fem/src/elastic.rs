@@ -97,6 +97,9 @@ pub struct ElasticMaterial {
 
 /// The loads of [`solve_elastic`]: the thermal strain `alpha (T - t_ref)` from the nodal `temperature`
 /// and the nodal `body_force`, both indexed like `mesh.nodes`.
+///
+/// One struct, not separate arguments, because [`element_stress`] takes the same `Loads` as the solve: the
+/// thermal strain it subtracts is then the one the solve loaded with, and cannot drift from it (#113).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Loads<'a> {
     /// Temperature at every node.
@@ -161,20 +164,12 @@ pub fn solve_elastic(
         })
         .collect();
 
-    let xyz: Vec<Xyz> = mesh
-        .nodes
-        .iter()
-        .map(|p| [p.x.m(), p.y.m(), p.z.m()])
-        .collect();
+    let xyz = nodes_m(mesh);
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
     for (t, m) in mesh.tets.iter().zip(material) {
         let dm = d(m.e.value(), m.nu.value());
-        let dt = t
-            .iter()
-            .map(|&i| temperature[i].value() - t_ref.value())
-            .sum::<f64>()
-            / 4.0;
+        let dt = mean_dt(t, temperature, t_ref);
         let body = t.map(|i| body_force[i].map(|b| b.value()));
         let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
         let dofs: [usize; 12] = std::array::from_fn(|p| 3 * t[p / 3] + p % 3);
@@ -212,6 +207,69 @@ pub fn solve_elastic(
     Ok(u.chunks_exact(3)
         .map(|c| [c[0], c[1], c[2]].map(Length::from_m))
         .collect())
+}
+
+/// Per-tet stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
+/// displacement `u` (mm, per node, as [`solve_elastic`] returns it) on `mesh` with `material[t]` in tet `t`.
+/// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`solve_elastic`] loads
+/// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
+/// stress is constant in each tet. `loads.body_force` does not enter.
+///
+/// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
+/// not one value per node, returns [`Error::SourceLength`].
+pub fn element_stress(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> Result<Vec<[Stress; 6]>, Error> {
+    if material.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: material.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    let n = mesh.nodes.len();
+    for len in [loads.temperature.len(), u.len()] {
+        if len != n {
+            return Err(Error::SourceLength { len, nodes: n });
+        }
+    }
+    let xyz = nodes_m(mesh);
+    Ok(mesh
+        .tets
+        .iter()
+        .zip(material)
+        .map(|(t, m)| {
+            let (_, g) = tet4::volume_and_gradients(t.map(|i| xyz[i]));
+            let eps_th = m.alpha.value() * mean_dt(t, loads.temperature, loads.t_ref);
+            let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
+            for (ga, &i) in g.into_iter().zip(t) {
+                let ba = b(ga);
+                for (s, row) in strain.iter_mut().zip(&ba) {
+                    *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
+                }
+            }
+            d(m.e.value(), m.nu.value())
+                .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum()))
+        })
+        .collect())
+}
+
+/// Node coordinates in m, indexed like `mesh.nodes`.
+fn nodes_m(mesh: &VolumeMesh) -> Vec<Xyz> {
+    mesh.nodes
+        .iter()
+        .map(|p| [p.x.m(), p.y.m(), p.z.m()])
+        .collect()
+}
+
+/// The mean of `T − t_ref` over tet `t`'s nodes, in K: a linear ΔT's uniform part, the tet's thermal load.
+fn mean_dt(t: &[usize; 4], temperature: &[Temperature], t_ref: Temperature) -> f64 {
+    t.iter()
+        .map(|&i| temperature[i].value() - t_ref.value())
+        .sum::<f64>()
+        / 4.0
 }
 
 #[cfg(test)]
@@ -577,6 +635,110 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Lamé form of Hooke's law, `σ = λ tr(ε) I + 2 μ ε`, independent of `d`: Voigt `[xx, yy, zz, xy, yz,
+    /// zx]` of a symmetric tensor strain `eps`, in Pa for `e` in Pa.
+    fn hooke(e: f64, nu: f64, eps: [[f64; 3]; 3]) -> [f64; 6] {
+        let lambda = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+        let mu = e / (2.0 * (1.0 + nu));
+        let tr = eps[0][0] + eps[1][1] + eps[2][2];
+        let s = |i: usize, j: usize| 2.0 * mu * eps[i][j] + if i == j { lambda * tr } else { 0.0 };
+        [s(0, 0), s(1, 1), s(2, 2), s(0, 1), s(1, 2), s(2, 0)]
+    }
+
+    #[test]
+    fn uniform_strain_gives_hookes_law() {
+        // oracle: closed-form Hooke's law. u = ε·x is linear, so B u is ε exactly in Voigt form
+        // (engineering shears 2 ε_ij) and the stress is σ = λ tr(ε) I + 2 μ ε.
+        let mesh = crate::one_tet();
+        let nu = 0.3;
+        let eps = [
+            [1.0e-3, 0.2e-3, -0.4e-3],
+            [0.2e-3, -0.5e-3, 0.3e-3],
+            [-0.4e-3, 0.3e-3, 0.8e-3],
+        ];
+        let u: Vec<[Length; 3]> = mesh
+            .nodes
+            .iter()
+            .map(|p| {
+                let x = mm(p);
+                eps.map(|row| Length::new(row[0] * x[0] + row[1] * x[1] + row[2] * x[2]))
+            })
+            .collect();
+        let material = [ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(nu),
+            alpha: Cte::new(ALPHA),
+        }];
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t_ref; 4],
+            t_ref,
+            body_force: &[[BodyForce::default(); 3]; 4],
+        };
+        let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
+        assert_eq!(sigma.len(), 1);
+        let want = hooke(E_PA, nu, eps);
+        let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        for (k, (s, w)) in sigma[0].iter().zip(want).enumerate() {
+            assert!(
+                (s.value() - w).abs() <= tolerances::STRESS_REL * scale,
+                "σ[{k}] = {} Pa, want {w} Pa",
+                s.value()
+            );
+        }
+    }
+
+    #[test]
+    fn free_thermal_expansion_is_stress_free() {
+        // oracle: closed-form Hooke's law with σ = D (ε − α ΔT [1, 1, 1, 0, 0, 0]). The nodal ΔT differ
+        // and u = α ΔT̄ x with ΔT̄ their mean, the tet's thermal strain, so the mechanical strain is zero.
+        let mesh = crate::one_tet();
+        let t_ref = Temperature::new(293.15);
+        let dts = [20.0, 40.0, 60.0, 80.0];
+        let dt_mean = dts.iter().sum::<f64>() / 4.0;
+        let u: Vec<[Length; 3]> = mesh
+            .nodes
+            .iter()
+            .map(|p| mm(p).map(|c| Length::new(ALPHA * dt_mean * c)))
+            .collect();
+        let loads = Loads {
+            temperature: &dts.map(|dt| Temperature::new(t_ref.value() + dt)),
+            t_ref,
+            body_force: &[[BodyForce::default(); 3]; 4],
+        };
+        let sigma = element_stress(&mesh, &aluminium(&mesh), &loads, &u).expect("stress");
+        assert_eq!(sigma.len(), 1);
+        // The stress α ΔT̄ would give if fully constrained in one direction sets the scale.
+        let scale = E_PA * ALPHA * dt_mean;
+        for (k, s) in sigma[0].iter().enumerate() {
+            assert!(
+                s.value().abs() <= tolerances::STRESS_REL * scale,
+                "σ[{k}] = {} Pa, want 0 Pa",
+                s.value()
+            );
+        }
+    }
+
+    #[test]
+    fn element_stress_wrong_length_displacement_is_an_error() {
+        let mesh = crate::one_tet();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t_ref; 4],
+            t_ref,
+            body_force: &[[BodyForce::default(); 3]; 4],
+        };
+        assert_eq!(
+            element_stress(
+                &mesh,
+                &aluminium(&mesh),
+                &loads,
+                &[[Length::default(); 3]; 3]
+            ),
+            Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
-//! and linear thermo-elasticity on a `VolumeMesh`.
+//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet.
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
@@ -13,7 +13,7 @@ mod elastic;
 mod tet4;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{ElasticMaterial, Loads, solve_elastic};
+pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +49,7 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
-    /// A per-node input (heat source, temperature, body force) does not have one value per mesh node, or
+    /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
     /// a per-tet input (conductivity, elastic material) does not have one value per tet (then `nodes` is
     /// the tet count).
     SourceLength {
