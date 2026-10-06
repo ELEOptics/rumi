@@ -73,7 +73,8 @@ impl From<std::io::Error> for Error {
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
 /// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A point on no
-/// surface, or on more than one, is [`Error::GmshFailed`] naming the face. `python3` on
+/// surface, on more than one, or on an interior surface (a bonded interface between two solids) is
+/// [`Error::GmshFailed`] naming the face. `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -144,11 +145,20 @@ fn mesh_step_with(
             *region = (*name).to_string();
         }
     }
-    // Every dim-2 entry is a face the map named; its boundary triangles take the map name.
+    // Every dim-2 entry is a face the map named; its boundary triangles take the map name. A named
+    // surface with no boundary triangles is interior (a bonded interface between two volumes).
     for face in names.iter().filter(|n| n.dim == 2) {
-        if let Some(tris) = mesh.boundary.remove(&format!("gmsh:{}", face.tag)) {
-            mesh.boundary.insert(face.name.clone(), tris);
-        }
+        let Some(tris) = mesh.boundary.remove(&format!("gmsh:{}", face.tag)) else {
+            return Err(Error::GmshFailed {
+                status: out.status,
+                stderr: format!(
+                    "face {:?} lies on surface {}, which is not a boundary face \
+                     (an interior surface between two volumes)",
+                    face.name, face.tag
+                ),
+            });
+        };
+        mesh.boundary.insert(face.name.clone(), tris);
     }
     Ok((run, mesh))
 }
@@ -314,6 +324,26 @@ mod tests {
         let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
         assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
         assert!(e.to_string().contains("glass:nowhere"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_point_on_the_interface_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-ifacemap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // z = 30 mm is the bonded metal-glass interface (fixtures/README.md): an interior surface.
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "iface": [5, 5, 30]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("iface"), "{e}");
     }
 
     #[test]
