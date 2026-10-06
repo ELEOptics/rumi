@@ -61,10 +61,11 @@ fn steady_run(
                 .ok_or_else(|| failed("material", format!("region {r} has no conductivity")))
         })
         .collect::<Result<_, _>>()?;
+    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
     let unused: Vec<&str> = k
         .keys()
-        .filter(|name| !mesh.regions.contains(name))
         .map(String::as_str)
+        .filter(|name| !region_names.contains(name))
         .collect();
     if !unused.is_empty() {
         let detail = format!(
@@ -425,6 +426,39 @@ mod tests {
         match e {
             Err(Error::Failed { detail, .. }) => assert!(detail.contains("glas"), "{detail}"),
             other => panic!("want Error::Failed naming glas, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_materials_for_no_region_are_one_error_naming_both() {
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-extramat2-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let mut k = k_t(1.0);
+        k.insert("glas".to_string(), Conductivity::new(1.0));
+        k.insert("metl".to_string(), Conductivity::new(1.0));
+        let e = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &k,
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert!(detail.contains("glas, metl"), "{detail}");
+            }
+            other => panic!("want one Error::Failed naming glas and metl, got {other:?}"),
         }
     }
 }
