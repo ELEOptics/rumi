@@ -18,8 +18,9 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
 - Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
   on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
   input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
-  (passed in `params.json`) of each point and that face's boundary tag becomes the name. A point on no
-  surface or on several (an edge) fails with `Error::GmshFailed` naming the face.
+  (passed in `params.json`) of each point and that face's boundary tag becomes the name. A map that
+  cannot be applied fails with `Error::GmshFailed` naming the face: the cases are the
+  [face-map errors](../../agent_docs/oracles/gmsh.md#face-map-errors).
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.
