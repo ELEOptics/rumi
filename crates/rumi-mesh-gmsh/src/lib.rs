@@ -614,6 +614,21 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_huge_finite_point_is_an_error_naming_it() {
+        // #155's reproduction: `1e200` is a finite float, but squaring the gap to the closest point in
+        // `on_surface` raised `OverflowError` naming no face.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-hugepoint",
+            r#"{"glass:top": [5, 5, 1e200]}"#,
+        )
+        .to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("lies on 0 surfaces"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn faces_map_not_an_object_is_an_error() {
         // #146's reproduction: a list of pairs is not a map from face name to point.
         let text = faces_map_error("rumi-mesh-gmsh-notobject", r#"[["glass:top", [5, 5, 50]]]"#)
