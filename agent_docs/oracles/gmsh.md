@@ -40,8 +40,8 @@ object.
 `mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
 `Error::FaceMap`.
 
-- `mesh.py`: a file that is not valid JSON, e.g. a syntax error or an empty file (`not JSON: <decoder
-  message>`, which gives the line and column).
+- `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file or a
+  Latin-1 name (`not JSON: <decoder message>`, which gives the line and column, or the byte position).
 - `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
 - `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last.
 - `mesh.py`: a point that is not a list of three finite numbers (`wants [x, y, z] mm`).

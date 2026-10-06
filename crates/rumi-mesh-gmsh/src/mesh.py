@@ -36,7 +36,7 @@ if os.path.exists("faces.json"):
     with open("faces.json") as f:
         try:
             faces = json.load(f, object_pairs_hook=unique_names)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             print(f"faces.json: not JSON: {e}", file=sys.stderr)
             sys.exit(1)
 if not isinstance(faces, dict):

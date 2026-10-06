@@ -492,7 +492,7 @@ mod tests {
     /// the error the run must fail with, printed for the milestone demo.
     // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three
     // numbers, on one boundary surface whose tag no other surface holds.
-    fn faces_map_error(dir_name: &str, faces: &str) -> Error {
+    fn faces_map_error(dir_name: &str, faces: impl AsRef<[u8]>) -> Error {
         let dir = std::env::temp_dir().join(format!("{dir_name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
@@ -642,6 +642,16 @@ mod tests {
         // #150's reproduction: a truncated object is a JSON syntax error, which died in a traceback.
         let text =
             faces_map_error("rumi-mesh-gmsh-notjson", r#"{"glass:top": [5, 5, 50],"#).to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_not_utf8_is_an_error() {
+        // #156's reproduction: a Latin-1 `é` is not UTF-8, and the decode error died in a traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error("rumi-mesh-gmsh-notutf8", b"{\"gl\xe9ss:top\": [5, 5, 50]}")
+            .to_string();
         assert!(text.contains("not JSON"), "{text}");
         assert!(!text.contains("Traceback"), "{text}");
     }
