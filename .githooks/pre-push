@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# The local gate (CI is off): nothing is pushed without a green full scripts/check.sh.
+# It checks the working tree, so commit or stash unrelated edits first.
+top="$(git rev-parse --show-toplevel)"
+[ -d "$top/tools/oracle-gmsh/.venv/bin" ] && PATH="$top/tools/oracle-gmsh/.venv/bin:$PATH"   # tests that mesh
+exec "$top/scripts/check.sh"

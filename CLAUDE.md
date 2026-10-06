@@ -16,7 +16,8 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
-- Hooks: `git config core.hooksPath .githooks` once per clone.
+- Hooks: `git config core.hooksPath .githooks` once per clone. pre-commit runs `scripts/check.sh --fast`,
+  pre-push the full `scripts/check.sh` (on the working tree: commit or stash unrelated edits first).
 - License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
 - Site build (the full `scripts/check.sh` runs `uvx zensical`): install `uv` once (`brew install uv`).
 - Gmsh (tests that mesh need it; they fail, never skip, without it): `python3 -m venv tools/oracle-gmsh/.venv`
@@ -29,8 +30,9 @@ Keep this section to commands. No counts or dated measurements: they rot.
 Parallel waves: off
 
 On top of `agent_docs/agents/workflow.md`:
-- CI does not gate (no self-hosted runners, no paid Actions minutes; human, 2026-09-26). Wherever
-  `workflow.md` says "CI green", read: full `scripts/check.sh` green locally with `.githooks` active.
+- CI does not gate: `ci.yml` is `workflow_dispatch` only (flaky; human, 2026-10-05). Wherever
+  `workflow.md` says "CI green", read: full `scripts/check.sh` green locally; the `.githooks` pre-push
+  hook enforces it.
 - Roadmap backlog ids (`E4-06`) are stable names; cite them in issues, specs and ADRs.
 - `[SPEC]` backlog item: a spec work item writes `agent_docs/specs/<id>-<slug>.md` from its template
   first; the human approves it on the issue; the implementing items run `After` it (ADR-0012).
