@@ -158,6 +158,17 @@ fn mesh_step_with(
                 ),
             });
         };
+        // A map name equal to another surface's `gmsh:<id>` tag would replace that surface's triangles.
+        if mesh.boundary.contains_key(&face.name) {
+            return Err(Error::GmshFailed {
+                status: out.status,
+                stderr: format!(
+                    "face {:?} on surface {} has the name of boundary tag {:?}, \
+                     which another surface already holds",
+                    face.name, face.tag, face.name
+                ),
+            });
+        }
         mesh.boundary.insert(face.name.clone(), tris);
     }
     Ok((run, mesh))
@@ -344,6 +355,22 @@ mod tests {
         let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
         assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
         assert!(e.to_string().contains("iface"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_name_equal_to_a_boundary_tag_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-tagname-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // The z = 50 mm face is not surface 1, so the name would overwrite the real `gmsh:1` triangles.
+        std::fs::write(dir.join("two_slab.faces.json"), r#"{"gmsh:1": [5, 5, 50]}"#).unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("gmsh:1"), "{e}");
     }
 
     #[test]
