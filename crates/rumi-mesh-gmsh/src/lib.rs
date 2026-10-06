@@ -579,6 +579,15 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_not_an_object_is_an_error() {
+        // #146's reproduction: a list of pairs is not a map from face name to point.
+        let text = faces_map_error("rumi-mesh-gmsh-notobject", r#"[["glass:top", [5, 5, 50]]]"#)
+            .to_string();
+        assert!(text.contains("want an object"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
         assert_eq!(

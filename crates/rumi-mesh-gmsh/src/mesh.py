@@ -34,6 +34,9 @@ faces = {}
 if os.path.exists("faces.json"):
     with open("faces.json") as f:
         faces = json.load(f, object_pairs_hook=unique_names)
+if not isinstance(faces, dict):
+    print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
+    sys.exit(1)
 for name, point in faces.items():
     # Gmsh's own error for a bad point names no face; `bool` is an `int` in Python, so exclude it.
     if not (

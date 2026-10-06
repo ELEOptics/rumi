@@ -35,9 +35,11 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
 
 ## Face-map errors
 
-Each is an error whose message names the face (or both faces). `mesh_step` returns every one as
-`Error::GmshFailed`; `open_mesh` returns those the client finds as `Error::FaceMap`.
+Each is an error whose message names the face (or both faces), except a map that is not an object.
+`mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
+`Error::FaceMap`.
 
+- `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
 - `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last.
 - `mesh.py`: a point that is not a list of three numbers (`wants [x, y, z] mm`).
 - `mesh.py`: a point on no surface (`lies on 0 surfaces`).
