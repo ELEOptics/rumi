@@ -521,13 +521,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "#106: mesh.py raises a Python traceback on a malformed point"]
     fn faces_map_malformed_point_is_an_error_naming_it() {
         // #106's reproduction: a point of two coordinates.
         let text =
             faces_map_error("rumi-mesh-gmsh-badpoint", r#"{"glass:top": [5, 50]}"#).to_string();
         assert!(text.contains("glass:top"), "{text}");
         assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_point_with_a_bool_coordinate_is_an_error_naming_it() {
+        // Python counts `true` as the number 1, so the check must refuse a `bool` by name.
+        let text = faces_map_error("rumi-mesh-gmsh-boolpoint", r#"{"glass:top": [5, 5, true]}"#)
+            .to_string();
+        assert!(
+            text.contains("face 'glass:top' wants [x, y, z] mm, got [5, 5, True]"),
+            "{text}"
+        );
     }
 
     #[test]
