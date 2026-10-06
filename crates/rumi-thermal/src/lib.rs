@@ -50,7 +50,8 @@ pub struct Convection {
 
 /// `run_steady_from_step` with convection on the boundary tags `convection` names (`rumi_fem::solve_conduction_with`).
 ///
-/// A name no boundary tag has, a tag also fixed, or a name listed twice is `Error::Failed` naming it.
+/// A name no boundary tag has, a tag also fixed (or whose every node other tags fix), or a name listed twice
+/// is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is allowed.
 /// `convection` is a run input only when given, so with no convection this is `run_steady_from_step`, the
 /// same run id.
 /// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
@@ -164,7 +165,11 @@ fn steady_run_with(
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
         };
-        if fixed_tags.contains(&c.face.as_str()) {
+        // A tag in no fixed plane can still have every node fixed by other tags' planes: then h and T∞
+        // never enter the solve.
+        if fixed_tags.contains(&c.face.as_str())
+            || triangles.iter().flatten().all(|n| fixed_t.contains_key(n))
+        {
             let detail = format!("{} is both fixed and convective", c.face);
             return Err(failed("face selection", detail));
         }
@@ -596,6 +601,37 @@ mod tests {
         match e {
             Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:z1"), "{detail}"),
             other => panic!("want Error::Failed naming t:z1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convection_on_a_wholly_fixed_face_is_an_error_naming_it() {
+        // z = 0 and z = 1 fix all 8 nodes, so t:x0 lies in no fixed plane yet every node of it is fixed:
+        // its h and T∞ would never enter the solve.
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convallfixed-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [0.0, 1.0].map(|z| {
+            (
+                FacePlane {
+                    axis: Axis::Z,
+                    at: Length::new(z),
+                },
+                Temperature::new(400.0),
+            )
+        });
+        let e = steady_run_with(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &[convect("t:x0")],
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:x0"), "{detail}"),
+            other => panic!("want Error::Failed naming t:x0, got {other:?}"),
         }
     }
 
