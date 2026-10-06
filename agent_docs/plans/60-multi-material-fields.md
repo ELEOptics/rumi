@@ -152,7 +152,7 @@ Proves: O2
 | #115 | `bimaterial_column.rs`'s `oracle:` rationale states the stresses right: with ν = 0 the side rollers carry σ_xx = σ_yy = −EαΔT per part, σ_zz = 0 (review M3 round 2 finding 1) | the reviewer's wording, matching `elastic.rs`'s sibling unit test comment; considered deleting the rationale, ruled out because the `oracle:` line should say why the closed form is exact | `crates/rumi-structural/tests/bimaterial_column.rs` (comment only) | none: a comment; `bimaterial_column` stays green | #111 |
 | #117 | `tools/render/README.md`'s Use paragraph says a 3-component field (`u_mm`, `u_err_mm`) is coloured by its magnitude, from 0 (review M3 round 3 finding 2) | one clause in the existing paragraph, the reviewer's wording; considered a new subsection, ruled out because the paragraph already lists what `--field` draws | `tools/render/README.md` | none: a doc; `test_render.py::VectorClimTest` already covers it | #52 |
 
-### M4: Fields phos-core can read   GitHub: `P60 M4: Fields phos-core can read`
+### M4: Fields phos-core can read ✅ done 2026-10-06   GitHub: `P60 M4: Fields phos-core can read`
 
 Demo: `cat <run>/export.json` for the O1 and O2 runs and the O3 tests (schema sync, values equal `nodal.json`);
 the human decides ADR-0018 before the export code.   Proves: O3
@@ -228,3 +228,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: review M4 round 1 finding 1 stays plain issue #128: `scripts/` is Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #129 into M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 2 finding 2 stays plain issue #130: two fixes, and ADR-0018 accepts the risk (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: review M4 round 3: 0 blocking, nothing pulled in; its one finding stays plain issue #131: two fixes, not part of M4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: M4 accepted: O3's oracles are spec (ADR-0018 and its committed schema, `committed_schema_matches_type` green) and property (export values equal `nodal.json`; both `export_matches_nodal` green), and ADR-0018 was accepted before the export code (row: Choose, add or reorder rows, milestone acceptance within the plan).
