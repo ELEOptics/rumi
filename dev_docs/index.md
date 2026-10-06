@@ -2,7 +2,7 @@
 
 The developer site for this repo: for the people who build and run it, how it works and why. The agents' own docs are in `agent_docs/`.
 
-Replace this stub with the repo's own pages, and add each page to `nav` in `zensical.toml`.
+It holds one section so far, Decisions, which shows ADR-0018 (field export). Add each new page to `nav` in `zensical.toml`.
 
 ## Decisions
 
@@ -17,7 +17,7 @@ or be an absolute GitHub URL: `--strict` fails on a relative link such as `../ag
 uvx zensical@0.0.67 serve
 ```
 
-`serve` (and `build`) write the site to `site_dir` (`site/`). The workflow doesn't touch your `.gitignore`, so add `site/` to it.
+`serve` (and `build`) write the site to `site_dir` (`site/`), which `.gitignore` already ignores (`/site/`).
 A new repo's `scripts/check.sh` runs `build --strict` in its full gate; `--fast` never builds. A repo that
 already had its own `check.sh` keeps it, so add this line to its full branch, outside `--fast`:
 

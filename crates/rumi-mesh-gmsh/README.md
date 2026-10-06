@@ -4,13 +4,27 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
 `agent_docs/oracles/gmsh.md`). Temporary: the in-house mesher replaces it.
 
 ## Key types
+
 - `mesh_step(step, mesh_size, runs_root) -> Result<(Run, VolumeMesh), Error>`: makes a `rumi-jobs` run
-  (tool `gmsh`, version `GMSH_VERSION`) holding `input.step`, `mesh.geo` and `mesh.msh`, and returns the
-  mesh. Face tags are `gmsh:<surface id>`.
-- `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` is refused.
-- `Error::GmshUnavailable`: `gmsh` missing, broken or the wrong version; the message names
-  `tools/oracle-gmsh/requirements.txt`.
+  (tool `gmsh`, version `GMSH_VERSION`) holding `input.step`, `params.json` and `mesh.py`, runs
+  `python3 mesh.py` there (Gmsh's Python API, a subprocess), and returns the mesh read from `mesh.msh`
+  with the names from `names.json` applied. `mesh.py` fragments the solids, so bonded parts share one
+  conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
+  `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
+- `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: reads a `mesh_step` run directory's `mesh.msh` and
+  applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
+  returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
+  A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
+- Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
+  on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
+  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
+  (passed in `params.json`) of each point and that face's boundary tag becomes the name. A point on no
+  surface or on several (an edge) fails with `Error::GmshFailed` naming the face.
+- `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
+- `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
+  names `tools/oracle-gmsh/requirements.txt`.
 
 ## Test
-Set up Gmsh (`tools/oracle-gmsh/README.md`), then `cargo test -p rumi-mesh-gmsh`. Without `gmsh` on
-`PATH` the bar test fails with that setup hint; it never skips.
+
+Set up Gmsh (`tools/oracle-gmsh/README.md`), then `cargo test -p rumi-mesh-gmsh`. Without the venv's
+`python3` first on `PATH` the meshing tests fail with that setup hint; they never skip.

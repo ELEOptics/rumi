@@ -12,7 +12,7 @@ mod elastic;
 mod tet4;
 
 pub use assemble::solve_conduction;
-pub use elastic::solve_elastic;
+pub use elastic::{ElasticMaterial, Loads, solve_elastic};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +34,9 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
-    /// A per-node input (heat source, body force) does not have one value per mesh node.
+    /// A per-node input (heat source, temperature, body force) does not have one value per mesh node, or
+    /// a per-tet input (conductivity, elastic material) does not have one value per tet (then `nodes` is
+    /// the tet count).
     SourceLength {
         /// How many values were given.
         len: usize,
@@ -59,7 +61,8 @@ impl std::fmt::Display for Error {
             Error::SourceLength { len, nodes } => {
                 write!(
                     f,
-                    "{len} per-node source values for a mesh of {nodes} nodes"
+                    "{len} values for a per-node input on a mesh of {nodes} nodes (or a per-tet \
+                     input on a mesh of {nodes} tets)"
                 )
             }
             Error::Singular { detail } => write!(
@@ -73,3 +76,24 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The unit tet `(0,0,0), (1,0,0), (0,1,0), (0,0,1)` mm: the smallest mesh for input-length checks.
+#[cfg(test)]
+pub(crate) fn one_tet() -> rumi_mesh::VolumeMesh {
+    use rumi_core::{Length, Point3};
+    let p = |x: f64, y: f64, z: f64| Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    };
+    rumi_mesh::VolumeMesh {
+        nodes: vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+        ],
+        tets: vec![[0, 1, 2, 3]],
+        ..Default::default()
+    }
+}

@@ -29,7 +29,7 @@ subprocesses exchanging files.
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, temporary)
- rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ)
+ rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (on `ruststep`)
@@ -59,10 +59,26 @@ STEP + materials + loads + BCs
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements
-  → fields on tagged faces and elements, with frames and provenance (rumi-jobs)
+  → fields on tagged faces and elements, with frames and provenance (rumi-jobs):
+    each thermal and structural run dir holds export.json (ADR-0018), the file phos-core reads
 ═══ phos-core ═══
   → per optical face: RBM (6-DOF) + residual → Zernike + grid sag; dn/dT per element
   → apply perturbations → evaluate WFE, focus shift, LOS, MTF, (fiber coupling)
+```
+
+Materials are given per region, keyed by the part's STEP name (a part with no name is `gmsh:<volume tag>`);
+a region with no material is an error, never a default:
+
+```rust
+let k = BTreeMap::from([
+    ("metal".to_string(), Conductivity::new(200.0)),
+    ("glass".to_string(), Conductivity::new(1.0)),
+]);
+let thermal = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed, &k, q, &runs_root)?;
+let aluminium = ElasticMaterial { e: Stress::new(70e9), nu: Ratio::new(0.33), alpha: Cte::new(23e-6) };
+let silica = ElasticMaterial { e: Stress::new(73e9), nu: Ratio::new(0.17), alpha: Cte::new(0.5e-6) };
+let materials = BTreeMap::from([("metal".to_string(), aluminium), ("glass".to_string(), silica)]);
+let run = rumi_structural::run_static(&thermal, t_ref, &materials, body_force, &rollers, &runs_root)?;
 ```
 
 ### Physics scope by version

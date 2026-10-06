@@ -125,11 +125,30 @@ pub struct Errors {
     pub h1: f64,
 }
 
+/// A nodal value [`errors`] integrates: a typed temperature, or a bare `f64` (one displacement component).
+pub trait NodalValue: Copy {
+    /// The value in the field's unit.
+    fn value(self) -> f64;
+}
+
+impl NodalValue for Temperature {
+    fn value(self) -> f64 {
+        Temperature::value(self)
+    }
+}
+
+impl NodalValue for f64 {
+    fn value(self) -> f64 {
+        self
+    }
+}
+
 /// The error of the Tet4 field with nodal values `t_h` against `exact` (T in K at a point in mm) and its
-/// gradient `grad` (K/mm), integrated tet by tet with [`reference_rule`].
+/// gradient `grad` (K/mm), integrated tet by tet with [`reference_rule`]. A displacement component goes
+/// through as its `f64` values in mm, and the error is then in mm·mm^(3/2) and mm·mm^(1/2).
 pub fn errors(
     mesh: &VolumeMesh,
-    t_h: &[Temperature],
+    t_h: &[impl NodalValue],
     exact: impl Fn(Xyz) -> f64,
     grad: impl Fn(Xyz) -> Xyz,
 ) -> Errors {
@@ -200,6 +219,7 @@ mod tests {
                 .collect(),
             tets: vec![[0, 1, 2, 3]],
             boundary: BTreeMap::new(),
+            ..Default::default()
         }
     }
 

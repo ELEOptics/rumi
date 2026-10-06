@@ -1,12 +1,16 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
-//! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`); each uses
-//! a subset.
+//! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
+//! `tests/bimaterial_column.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
 /// (plan #4, O2), so only the direct solve's roundoff remains: about 1e-16 × cond(K) × 0.25 mm (above the largest
 /// u in O2), with cond(K) below 1e6 for a 5 mm mesh of a 100 mm bar, is under 1e-10 mm. 1e-8 mm sits
 /// clear of that and more than four decades below the smallest nonzero u a node 1 mm off a roller plane gets.
+/// Plan #60's O2 bimaterial column holds the same: its Tet4 solution is exact too (piecewise linear, the
+/// interface a mesh face), its 50 mm column at 5 mm has a smaller cond(K) (E contrast 8:7), and its largest u
+/// is 0.017 mm, so round-off sits further below 1e-8 mm; the smallest nonzero u_z, a node 1 mm above the
+/// base, is 4.6e-4 mm.
 pub const DISPLACEMENT_MM: f64 = 1e-8;
 
 /// Relative L2 error, over the nodes, of the O4 column's displacement against (0, 0, −ρ|g|·(L·z − z²/2)/E)

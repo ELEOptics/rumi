@@ -18,8 +18,9 @@ tools/render/.venv/bin/python tools/render/render.py target/tmp/mms_thermal/bar_
 ```
 The image shows the mesh edges and `T_K` (or the point field `--field` names, e.g. `T_err_K` from the MMS
 tests; the bar's label is the name with its last `_` suffix as the unit) as a colour map with a labelled
-colour bar. `--clip` cuts away the x > centre half and hides the edges, to show the interior: an error field
-is zero on the fixed boundary. A uniform field (its
+colour bar. A 3-component field (`u_mm`, `u_err_mm`) is coloured by its magnitude, from 0. `--clip` cuts
+away the x > centre half and hides the edges, to show the interior: an error field is zero on the fixed
+boundary. A uniform field (its
 range only round-off) is drawn over T +- 0.5 K. `--warp` needs `u_mm`: the mesh is warped by `u_mm` times
 the scale factor printed on the image (default: largest |u| drawn as 5% of the bounding-box diagonal),
 see-through, with the undeformed bounding box in black.

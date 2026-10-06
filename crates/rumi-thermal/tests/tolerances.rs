@@ -19,3 +19,16 @@ pub const HEAT_FLOW_REL: f64 = 1e-6;
 /// the parabola's RMS c·L²/√30). At the 5 mm mesh of the 100 mm bar that is 2.5e-3; a safety factor of 4
 /// for the unstructured tets (edges longer than the nominal size, and the Galerkin constant) gives 1e-2.
 pub const ROD_PROFILE_REL: f64 = 1e-2;
+
+/// Nodal temperature error of the O1 series wall (plan #60, `tests/two_slab.rs`), in K. Tet4 reproduces the
+/// piecewise-linear solution exactly, since the interface z = 30 mm is a mesh face (one conformal mesh), so
+/// only the direct solve's roundoff remains. The 200:1 conductivity contrast multiplies cond(K) by up to 200:
+/// 2.2e-16 × (1e6 × 200) × 320 K ≈ 1.4e-5 K at most; 1e-4 K sits clear of that and far below the metal's
+/// 0.15 K rise, which a single-conductivity or swapped-conductivity solve misses by more than 0.1 K.
+pub const SERIES_WALL_TEMPERATURE_K: f64 = 1e-4;
+
+/// Relative error of an O1 series-wall end reaction. Roundoff only, as `SERIES_WALL_TEMPERATURE_K`: a
+/// `SERIES_WALL_TEMPERATURE_K` slip on the metal nodes next to z = 0, through stiffness entries of about
+/// k·A_node/h = 200 W/(m·K) × 2.5e-5 m² / 5e-3 m = 1 W/K, is about 1e-4 W against the 0.099 W heat flow,
+/// so 1e-3. A mm/m slip is off by 1e3; the metal's resistance alone (no glass) gives 67 W.
+pub const SERIES_WALL_HEAT_FLOW_REL: f64 = 1e-3;

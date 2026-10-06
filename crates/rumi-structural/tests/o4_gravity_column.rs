@@ -5,24 +5,16 @@
 //! oracle: closed-form u = (0, 0, −ρ|g|·(L·z − z²/2)/E): with ν = 0 the 1D column solution satisfies the
 //! 3D equations and the roller base exactly (σ_zz = −ρ|g|(L − z), every other stress zero).
 
+mod common;
 mod tolerances;
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{Axis, FacePlane, run_static};
-use serde_json::Value;
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 
-fn read_json(path: &Path) -> Value {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-fn upstream_of(manifest: &Value) -> &str {
-    let up = manifest["upstream"].as_array().expect("upstream");
-    assert_eq!(up.len(), 1, "one upstream run: {up:?}");
-    up[0].as_str().expect("upstream id")
-}
+use common::{read_json, upstream_of};
 
 #[test]
 fn column_under_self_weight() {
@@ -43,7 +35,7 @@ fn column_under_self_weight() {
         &step,
         Length::new(5.0),
         &[(plane(Axis::Z, 0.0), t), (plane(Axis::Z, length_mm), t)],
-        Conductivity::new(1.0),
+        &BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(1.0))]),
         HeatGeneration::default(),
         &runs_root,
     )
@@ -57,9 +49,14 @@ fn column_under_self_weight() {
     let run = run_static(
         &thermal,
         Temperature::new(t0),
-        Stress::new(e),
-        Ratio::new(0.0),
-        Cte::new(alpha),
+        &BTreeMap::from([(
+            "gmsh:1".to_string(),
+            ElasticMaterial {
+                e: Stress::new(e),
+                nu: Ratio::new(0.0),
+                alpha: Cte::new(alpha),
+            },
+        )]),
         [
             BodyForce::new(0.0),
             BodyForce::new(0.0),

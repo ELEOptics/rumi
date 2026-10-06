@@ -1,5 +1,6 @@
 //! Test tolerances for rumi-fem (`agent_docs/testing/README.md`, Tolerances in tests).
-//! Shared by several test targets (`tests/patch.rs`, the unit tests in `src/elastic.rs`); each uses a subset.
+//! Shared by several test targets (`tests/patch.rs`, `tests/mms_thermal.rs`, `tests/mms_elastic.rs`,
+//! the unit tests in `src/elastic.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. Tet4 reproduces a linear field exactly, so only the direct solve's
@@ -25,8 +26,8 @@ pub const STRESS_REL: f64 = 1e-9;
 /// most 6. Only roundoff remains: 64 terms of about 1e-16 each, so under 1e-14. 1e-12 sits clear of that.
 pub const QUADRATURE_REL: f64 = 1e-12;
 
-/// Lowest acceptable observed order of the L2 error of Tet4 conduction (O1). Linear elements with a source
-/// interpolated linearly per tet converge as O(h²) in L2 (Brenner and Scott, *The Mathematical Theory of
+/// Lowest acceptable observed order of the L2 error of Tet4 conduction (O1) and elasticity (O3). Linear
+/// elements with a source interpolated linearly per tet converge as O(h²) in L2 (Brenner and Scott, *The Mathematical Theory of
 /// Finite Element Methods*, 3rd ed.: ch. 4 interpolation estimates, ch. 5 elliptic error estimates, the
 /// L2 rate by the Aubin–Nitsche duality argument).
 /// 1.8 leaves 10% for unstructured meshes whose h, taken from the tet count, is only proportional to the

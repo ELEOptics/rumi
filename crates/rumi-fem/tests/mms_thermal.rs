@@ -70,7 +70,13 @@ fn conduction_converges() {
             .collect();
         let q: Vec<HeatGeneration> = (0..n).map(|i| source(common::xyz(mesh, i))).collect();
 
-        let sol = solve_conduction(mesh, Conductivity::new(K), &q, &fixed).expect("solve");
+        let sol = solve_conduction(
+            mesh,
+            &vec![Conductivity::new(K); mesh.tets.len()],
+            &q,
+            &fixed,
+        )
+        .expect("solve");
 
         let e = common::errors(mesh, &sol.temperature, exact, exact_grad);
         let t_err: Vec<f64> = (0..n)

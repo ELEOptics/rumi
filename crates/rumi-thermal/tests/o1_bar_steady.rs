@@ -2,6 +2,7 @@
 
 mod tolerances;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::COINCIDENT;
@@ -37,7 +38,7 @@ fn bar_linear_profile() {
             (plane(0.0), Temperature::new(t0)),
             (plane(length), Temperature::new(t1)),
         ],
-        Conductivity::new(k),
+        &BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(k))]),
         HeatGeneration::default(),
         &runs_root,
     )

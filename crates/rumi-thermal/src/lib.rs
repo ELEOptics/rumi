@@ -11,9 +11,14 @@ pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
-/// solves steady conduction with conductivity `k` and the uniform heat source `q`, and writes `nodal.json`, `fields.json`,
+/// solves steady conduction with the conductivity `k[region]` in each region's tets and the uniform heat
+/// source `q`, and writes `nodal.json`, `fields.json`, `export.json` (ADR-0018, `T_K` per face),
 /// `reactions.json` and `result.vtk` (legacy VTK, point data `T_K`) in a run under `runs_root` whose
 /// upstream is the mesh run.
+///
+/// `k` is keyed by region name (`VolumeMesh::regions`: a part's STEP name, else `gmsh:<volume tag>`). A
+/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` naming it; there is no
+/// default material.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
@@ -25,7 +30,7 @@ pub fn run_steady_from_step(
     step: &Path,
     mesh_size: Length,
     fixed: &[(FacePlane, Temperature)],
-    k: Conductivity,
+    k: &BTreeMap<String, Conductivity>,
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
@@ -42,11 +47,33 @@ fn steady_run(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
     fixed: &[(FacePlane, Temperature)],
-    k: Conductivity,
+    k: &BTreeMap<String, Conductivity>,
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
+    let k_tet: Vec<Conductivity> = mesh
+        .regions
+        .iter()
+        .map(|r| {
+            k.get(r)
+                .copied()
+                .ok_or_else(|| failed("material", format!("region {r} has no conductivity")))
+        })
+        .collect::<Result<_, _>>()?;
+    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+    let unused: Vec<&str> = k
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !region_names.contains(name))
+        .collect();
+    if !unused.is_empty() {
+        let detail = format!(
+            "conductivity for no region of the mesh: {}",
+            unused.join(", ")
+        );
+        return Err(failed("material", detail));
+    }
     // Each boundary tag's distinct nodes.
     let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
         .boundary
@@ -78,7 +105,7 @@ fn steady_run(
         }
     }
 
-    let sol = rumi_fem::solve_conduction(mesh, k, &vec![q; mesh.nodes.len()], &fixed_t)
+    let sol = rumi_fem::solve_conduction(mesh, &k_tet, &vec![q; mesh.nodes.len()], &fixed_t)
         .map_err(|e| failed("conduction solve", e.to_string()))?;
 
     let xyz = |n: usize| {
@@ -122,7 +149,11 @@ fn steady_run(
         .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
         .collect();
     let fixed_bytes = serde_json::to_vec(&fixed_json).map_err(|e| failed("json", e.to_string()))?;
-    let k_bytes = k.value().to_string();
+    let k_json: Map<String, Value> = k
+        .iter()
+        .map(|(r, c)| (r.clone(), json!(c.value())))
+        .collect();
+    let k_bytes = serde_json::to_vec(&k_json).map_err(|e| failed("json", e.to_string()))?;
     let q_bytes = q.value().to_string();
     let run = Run::create(
         runs_root,
@@ -130,7 +161,7 @@ fn steady_run(
         env!("CARGO_PKG_VERSION"),
         &[
             ("fixed", &fixed_bytes),
-            ("k", k_bytes.as_bytes()),
+            ("k", &k_bytes),
             ("q", q_bytes.as_bytes()),
         ],
         std::slice::from_ref(mesh_run),
@@ -143,6 +174,14 @@ fn steady_run(
         let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
         std::fs::write(run.dir.join(name), text)?;
     }
+    let export = rumi_mesh::write_export(
+        mesh,
+        run.id.as_str(),
+        &[mesh_run.as_str()],
+        Some(&sol.temperature),
+        None,
+    );
+    std::fs::write(run.dir.join("export.json"), export)?;
     let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
@@ -202,9 +241,15 @@ mod tests {
         ]);
         VolumeMesh {
             nodes,
+            regions: vec!["t".to_string(); tets.len()],
             tets,
             boundary,
         }
+    }
+
+    /// One conductivity for the cube's one region `t`.
+    fn k_t(k: f64) -> BTreeMap<String, Conductivity> {
+        BTreeMap::from([("t".to_string(), Conductivity::new(k))])
     }
 
     fn read(path: &Path) -> Value {
@@ -227,7 +272,7 @@ mod tests {
             &cube(),
             &mesh_run.id,
             &fixed,
-            Conductivity::new(1.0),
+            &k_t(1.0),
             HeatGeneration::default(),
             &root,
         )
@@ -261,7 +306,7 @@ mod tests {
             &cube(),
             &m.upstream[0],
             &hotter,
-            Conductivity::new(1.0),
+            &k_t(1.0),
             HeatGeneration::default(),
             &root,
         );
@@ -281,7 +326,7 @@ mod tests {
             &cube(),
             &mesh_run.id,
             &fixed,
-            Conductivity::new(1.0),
+            &k_t(1.0),
             HeatGeneration::default(),
             &root,
         );
@@ -309,9 +354,9 @@ mod tests {
         };
         let t0 = Temperature::new(300.0);
         let fixed = [(plane(0.0), t0), (plane(1.0), t0)];
-        let k = Conductivity::new(1.0);
+        let k = k_t(1.0);
         let q = HeatGeneration::new(1e8);
-        let id = steady_run(&cube(), &mesh_run.id, &fixed, k, q, &root).expect("thermal run");
+        let id = steady_run(&cube(), &mesh_run.id, &fixed, &k, q, &root).expect("thermal run");
         let dir = root.join(id.as_str());
 
         let r = read(&dir.join("reactions.json"));
@@ -328,10 +373,100 @@ mod tests {
             &cube(),
             &mesh_run.id,
             &fixed,
-            k,
+            &k,
             HeatGeneration::default(),
             &root,
         );
         assert_ne!(none.unwrap(), id);
+    }
+
+    #[test]
+    fn region_without_a_material_is_an_error_naming_it() {
+        let root = std::env::temp_dir().join(format!("rumi-thermal-nomat-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let mut mesh = cube();
+        mesh.regions[0] = "glass".to_string();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let e = steady_run(
+            &mesh,
+            &mesh_run.id,
+            &fixed,
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("glass"), "{detail}"),
+            other => panic!("want Error::Failed naming glass, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn material_for_no_region_is_an_error_naming_it() {
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-extramat-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let mut k = k_t(1.0);
+        k.insert("glas".to_string(), Conductivity::new(1.0));
+        let e = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &k,
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("glas"), "{detail}"),
+            other => panic!("want Error::Failed naming glas, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn two_materials_for_no_region_are_one_error_naming_both() {
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-extramat2-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let mut k = k_t(1.0);
+        k.insert("glas".to_string(), Conductivity::new(1.0));
+        k.insert("metl".to_string(), Conductivity::new(1.0));
+        let e = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &k,
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert!(detail.contains("glas, metl"), "{detail}");
+            }
+            other => panic!("want one Error::Failed naming glas and metl, got {other:?}"),
+        }
     }
 }

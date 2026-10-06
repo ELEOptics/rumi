@@ -1,6 +1,6 @@
 //! Gmsh MSH 4.1 ASCII reader (Gmsh reference manual, "MSH file format version 4.1").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::SplitWhitespace;
 
 use rumi_core::{Length, Point3};
@@ -8,9 +8,11 @@ use rumi_predicates::{Orientation, orient3d};
 
 use crate::{Error, VolumeMesh};
 
-/// Reads a Gmsh MSH 4.1 ASCII mesh: nodes (coordinates taken as mm), 4-node tets (type 4) and boundary
-/// 3-node triangles (type 2), each triangle tagged `gmsh:<surface entity tag>`. Points and lines are
-/// skipped, as is every section other than `$MeshFormat`, `$Nodes` and `$Elements`.
+/// Reads a Gmsh MSH 4.1 ASCII mesh: nodes (coordinates taken as mm), 4-node tets (type 4), each in
+/// region `gmsh:<volume entity tag>`, and boundary 3-node triangles (type 2), each tagged
+/// `gmsh:<surface entity tag>`. A surface that `$Entities` lists as bounding two or more volumes is
+/// interior (a bonded interface) and its triangles are left out of `boundary`. Points and lines are
+/// skipped, as is every section other than `$MeshFormat`, `$Entities`, `$Nodes` and `$Elements`.
 ///
 /// Errors on any other element type, and on a tet that `orient3d` does not find `Positive`.
 pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
@@ -18,6 +20,7 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
     let mut index = HashMap::new(); // node tag -> index in mesh.nodes
     let mut lines = text.lines().map(str::trim);
     let mut seen_format = false;
+    let mut interior = HashSet::new(); // surface tags bounding two or more volumes
     while let Some(line) = lines.next() {
         let Some(name) = line.strip_prefix('$') else {
             continue;
@@ -38,6 +41,39 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                     )));
                 }
                 seen_format = true;
+            }
+            "Entities" => {
+                let counts = [t.num()?, t.num()?, t.num()?, t.num()?];
+                let mut volumes_of = HashMap::<u64, u32>::new();
+                for (dim, &n) in counts.iter().enumerate() {
+                    for _ in 0..n {
+                        t.num()?; // entity tag
+                        let coords = if dim == 0 { 3 } else { 6 };
+                        for _ in 0..coords {
+                            t.float()?;
+                        }
+                        let physical = t.num()?;
+                        for _ in 0..physical {
+                            t.int()?;
+                        }
+                        if dim == 0 {
+                            continue;
+                        }
+                        let bounding = t.num()?;
+                        for _ in 0..bounding {
+                            let surface = t.int()?.unsigned_abs();
+                            if dim == 3 {
+                                *volumes_of.entry(surface).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+                interior.extend(
+                    volumes_of
+                        .into_iter()
+                        .filter(|&(_, n)| n >= 2)
+                        .map(|(s, _)| s),
+                );
             }
             "Nodes" => {
                 let (blocks, _, _, _) = (t.num()?, t.num()?, t.num()?, t.num()?);
@@ -81,6 +117,7 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                             })?;
                         }
                         match kind {
+                            2 if interior.contains(&entity) => {}
                             2 => mesh
                                 .boundary
                                 .entry(format!("gmsh:{entity}"))
@@ -96,6 +133,7 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                                     });
                                 }
                                 mesh.tets.push(v);
+                                mesh.regions.push(format!("gmsh:{entity}"));
                             }
                             _ => {}
                         }
@@ -125,6 +163,11 @@ impl<'a> Tokens<'a> {
             .ok_or_else(|| parse(format!("{}: ends early", self.1)))
     }
     fn num(&mut self) -> Result<u64, Error> {
+        let s = self.next()?;
+        s.parse()
+            .map_err(|_| parse(format!("{}: expected an integer, got {s:?}", self.1)))
+    }
+    fn int(&mut self) -> Result<i64, Error> {
         let s = self.next()?;
         s.parse()
             .map_err(|_| parse(format!("{}: expected an integer, got {s:?}", self.1)))
@@ -202,6 +245,61 @@ $EndElements
         assert_eq!(mesh.boundary.len(), 2);
         assert_eq!(mesh.boundary["gmsh:1"], [[0, 2, 1]]);
         assert_eq!(mesh.boundary["gmsh:2"], [[0, 3, 2]]);
+    }
+
+    /// Two tets in two volumes sharing the triangle 1-2-3 (surface 1), laid out as `one_tet`. `$Entities`
+    /// per the same manual section: `numPoints numCurves numSurfaces numVolumes`, then per surface
+    /// `tag minX minY minZ maxX maxY maxZ numPhysicalTags numBoundingCurves`, per volume the same with
+    /// `numBoundingSurfaces surfaceTag...` (signed by orientation). Both volumes list surface 1.
+    const TWO_VOLUMES: &str = "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Entities
+0 0 3 2
+1 0 0 0 1 1 0 0 0
+2 0 0 0 0 1 1 0 0
+3 0 0 -1 0 1 0 0 0
+1 0 0 0 1 1 1 0 2 1 2
+2 0 0 -1 1 1 0 0 2 -1 3
+$EndEntities
+$Nodes
+1 5 1 5
+3 1 0 5
+1
+2
+3
+4
+5
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+0 0 -1
+$EndNodes
+$Elements
+5 5 1 5
+2 1 2 1
+1 1 2 3
+2 2 2 1
+2 1 4 3
+2 3 2 1
+3 1 3 5
+3 1 4 1
+4 1 2 3 4
+3 2 4 1
+5 1 3 2 5
+$EndElements
+";
+
+    #[test]
+    fn regions_per_volume_and_shared_surface_not_boundary() {
+        let mesh = read_msh(TWO_VOLUMES).unwrap();
+        assert_eq!(mesh.tets.len(), 2);
+        assert_eq!(mesh.regions, ["gmsh:1", "gmsh:2"]);
+        assert_eq!(
+            mesh.boundary.keys().collect::<Vec<_>>(),
+            ["gmsh:2", "gmsh:3"]
+        );
     }
 
     #[test]

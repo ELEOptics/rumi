@@ -1,0 +1,68 @@
+"""rumi-mesh-gmsh's Gmsh driver (protocol v3, agent_docs/oracles/gmsh.md). Run as `python3 mesh.py` in a
+rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json`; writes
+`mesh.msh` and `names.json`.
+
+Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
+faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
+point must lie, within `params["coincident_mm"]`, on exactly one surface after fragmenting, or the run
+fails naming the face. `names.json` lists every named volume (Gmsh's raw `getEntityName`, which the Rust
+reader turns into a region) and every mapped surface (the map name).
+"""
+
+import json
+import os
+import sys
+
+import gmsh
+
+with open("params.json") as f:
+    params = json.load(f)
+faces = {}
+if os.path.exists("faces.json"):
+    with open("faces.json") as f:
+        faces = json.load(f)
+
+
+def on_surface(tag, point):
+    """True when `point` is within `coincident_mm` of surface `tag`, inside its trimmed face."""
+    closest, uv = gmsh.model.getClosestPoint(2, tag, point)
+    distance = sum((c - p) ** 2 for c, p in zip(closest, point)) ** 0.5
+    # The projection is onto the untrimmed surface: check it lies on this face, not a coplanar neighbour.
+    return distance <= params["coincident_mm"] and gmsh.model.isInside(2, tag, uv, parametric=True) > 0
+
+
+gmsh.initialize()
+try:
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", params["mesh_size_mm"])
+    gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
+    gmsh.option.setNumber("Mesh.SaveAll", 1)
+    gmsh.merge("input.step")
+    occ = gmsh.model.occ
+    volumes = occ.getEntities(3)
+    if len(volumes) > 1:
+        occ.fragment(volumes[:1], volumes[1:])
+        occ.synchronize()
+    surfaces = [tag for _, tag in gmsh.model.getEntities(2)]
+    face_names = []
+    for name, point in faces.items():
+        hits = [tag for tag in surfaces if on_surface(tag, point)]
+        if len(hits) != 1:
+            print(
+                f"faces.json: face {name!r} at {point} mm lies on {len(hits)} surfaces {hits}, want 1",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        face_names.append({"dim": 2, "tag": hits[0], "name": name})
+    gmsh.model.mesh.generate(3)
+    gmsh.write("mesh.msh")
+    names = [
+        {"dim": 3, "tag": tag, "name": name}
+        for _, tag in gmsh.model.getEntities(3)
+        if (name := gmsh.model.getEntityName(3, tag))
+    ] + face_names
+    with open("names.json", "w") as f:
+        json.dump(names, f, indent=1)
+        f.write("\n")
+finally:
+    gmsh.finalize()

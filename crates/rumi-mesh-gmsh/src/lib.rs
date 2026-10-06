@@ -1,13 +1,16 @@
 //! STEP to a Tet4 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
 use rumi_core::Length;
+use rumi_core::tolerance::COINCIDENT;
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use serde::Deserialize;
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
 pub const GMSH_VERSION: &str = "4.15.2";
@@ -19,12 +22,12 @@ const REQUIREMENTS: &str = "tools/oracle-gmsh/requirements.txt";
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// `gmsh` is missing, broken or not [`GMSH_VERSION`].
+    /// `python3` is missing, cannot import `gmsh`, or `gmsh` is not [`GMSH_VERSION`].
     GmshUnavailable {
-        /// What went wrong when asking `gmsh --version`.
+        /// What went wrong when asking `python3` for `gmsh.__version__`.
         detail: String,
     },
-    /// `gmsh` ran and failed.
+    /// `python3 mesh.py` ran and failed.
     GmshFailed {
         /// Its exit status.
         status: std::process::ExitStatus,
@@ -35,6 +38,14 @@ pub enum Error {
     Io(std::io::Error),
     /// The MSH Gmsh wrote could not be read.
     Mesh(rumi_mesh::Error),
+    /// The `names.json` `mesh.py` wrote could not be read.
+    Names(serde_json::Error),
+    /// [`open_mesh`] could not apply a face-map name from `names.json`. [`mesh_step`] reports it as
+    /// [`Error::GmshFailed`].
+    FaceMap {
+        /// Which face name, and why.
+        detail: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -48,6 +59,8 @@ impl std::fmt::Display for Error {
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
+            Error::Names(e) => write!(f, "gmsh names.json: {e}"),
+            Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
         }
     }
 }
@@ -61,40 +74,61 @@ impl From<std::io::Error> for Error {
 }
 
 /// Meshes the STEP file `step` with Tet4 of at most `mesh_size`, in a new `rumi-jobs` run under
-/// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `mesh.geo` and `mesh.msh`.
-/// Face tags are `gmsh:<surface id>`. `gmsh` must be on `PATH`.
+/// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
+/// `mesh.msh` and `names.json`. `python3 mesh.py` (Gmsh's Python API, still a subprocess) fragments the
+/// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
+/// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
+/// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
+/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A point on no
+/// surface, on more than one, or on an interior surface (a bonded interface between two solids) is
+/// [`Error::GmshFailed`] naming the face. `python3` on
+/// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
     mesh_size: Length,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
-    mesh_step_with(OsStr::new("gmsh"), step, mesh_size, runs_root)
+    mesh_step_with(OsStr::new("python3"), step, mesh_size, runs_root)
 }
 
+/// The Gmsh driver the run directory gets as `mesh.py`.
+const MESH_PY: &str = include_str!("mesh.py");
+
 fn mesh_step_with(
-    gmsh: &OsStr,
+    python: &OsStr,
     step: &Path,
     mesh_size: Length,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
-    check_version(gmsh)?;
+    check_version(python)?;
     let step_bytes = std::fs::read(step)?;
-    // Relative names: the run directory is Gmsh's working directory, and the .geo hashes the same anywhere.
-    let geo = format!(
-        "Merge \"input.step\";\nMesh.MeshSizeMax = {};\nMesh.MshFileVersion = 4.1;\nMesh.SaveAll = 1;\n",
-        mesh_size.value()
-    );
-    let run = Run::create(
-        runs_root,
-        "gmsh",
-        GMSH_VERSION,
-        &[("input.step", &step_bytes), ("mesh.geo", geo.as_bytes())],
-        &[],
-    )?;
-    std::fs::write(run.dir.join("input.step"), &step_bytes)?;
-    std::fs::write(run.dir.join("mesh.geo"), &geo)?;
-    let out = Command::new(gmsh)
-        .args(["mesh.geo", "-3", "-o", "mesh.msh"])
+    // The optional face map `<stem>.faces.json` beside the STEP: face name to a point on it, mm.
+    let faces_path = step.with_extension("faces.json");
+    let faces_bytes = faces_path
+        .is_file()
+        .then(|| std::fs::read(&faces_path))
+        .transpose()?;
+    // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
+    // within `COINCIDENT`, passed here so no tolerance is inlined in the script.
+    let params = serde_json::json!({
+        "mesh_size_mm": mesh_size.value(),
+        "coincident_mm": COINCIDENT.length().value(),
+    })
+    .to_string();
+    let mut inputs: Vec<(&str, &[u8])> = vec![
+        ("input.step", &step_bytes),
+        ("params.json", params.as_bytes()),
+        ("mesh.py", MESH_PY.as_bytes()),
+    ];
+    if let Some(faces) = &faces_bytes {
+        inputs.push(("faces.json", faces));
+    }
+    let run = Run::create(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])?;
+    for (name, bytes) in &inputs {
+        std::fs::write(run.dir.join(name), bytes)?;
+    }
+    let out = Command::new(python)
+        .arg("mesh.py")
         .current_dir(&run.dir)
         .output()?;
     if !out.status.success() {
@@ -103,20 +137,106 @@ fn mesh_step_with(
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         });
     }
-    let msh = std::fs::read_to_string(run.dir.join("mesh.msh"))?;
-    let mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
+    // A face-map problem `open_mesh` finds is a failure of this Gmsh run.
+    let mesh = open_mesh(&run.dir).map_err(|e| match e {
+        Error::FaceMap { detail } => Error::GmshFailed {
+            status: out.status,
+            stderr: detail,
+        },
+        e => e,
+    })?;
     Ok((run, mesh))
 }
 
-/// Errors unless `gmsh --version` runs and prints [`GMSH_VERSION`].
-fn check_version(gmsh: &OsStr) -> Result<(), Error> {
+/// Reads the mesh of a [`mesh_step`] run directory: `mesh.msh` with the region and face names from
+/// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
+/// get its STEP name as region; the faces the face map named take their map names. A map name on an
+/// interior surface, on a surface another name already took, or equal to another surface's
+/// `gmsh:<id>` tag is [`Error::FaceMap`].
+pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
+    let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
+    let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
+    let names: Vec<EntityName> =
+        serde_json::from_slice(&std::fs::read(run_dir.join("names.json"))?)
+            .map_err(Error::Names)?;
+    let regions: BTreeMap<String, &str> = names
+        .iter()
+        .filter(|n| n.dim == 3)
+        .filter_map(|n| region_name(&n.name).map(|r| (format!("gmsh:{}", n.tag), r)))
+        .collect();
+    for region in &mut mesh.regions {
+        if let Some(name) = regions.get(region.as_str()) {
+            *region = (*name).to_string();
+        }
+    }
+    // Every dim-2 entry is a face the map named; its boundary triangles take the map name. A named
+    // surface with no boundary triangles is interior (a bonded interface between two volumes), unless an
+    // earlier map name already took its triangles.
+    let mut renamed: BTreeMap<u64, &str> = BTreeMap::new();
+    // The tags before any rename, so whether a map name takes another surface's tag does not depend on
+    // the order of `faces.json`.
+    let original: BTreeSet<String> = mesh.boundary.keys().cloned().collect();
+    for face in names.iter().filter(|n| n.dim == 2) {
+        if let Some(first) = renamed.get(&face.tag) {
+            return Err(Error::FaceMap {
+                detail: format!(
+                    "faces {:?} and {:?} both lie on surface {}; the map may name a surface once",
+                    first, face.name, face.tag
+                ),
+            });
+        }
+        renamed.insert(face.tag, &face.name);
+        let own = format!("gmsh:{}", face.tag);
+        let Some(tris) = mesh.boundary.remove(&own) else {
+            return Err(Error::FaceMap {
+                detail: format!(
+                    "face {:?} lies on surface {}, which is not a boundary face \
+                     (an interior surface between two volumes)",
+                    face.name, face.tag
+                ),
+            });
+        };
+        // A map name equal to another surface's `gmsh:<id>` tag would replace that surface's triangles,
+        // or, once that surface is renamed, hand its tag to this one.
+        if face.name != own && original.contains(&face.name) {
+            return Err(Error::FaceMap {
+                detail: format!(
+                    "face {:?} on surface {} has the name of boundary tag {:?}, \
+                     which another surface already holds",
+                    face.name, face.tag, face.name
+                ),
+            });
+        }
+        mesh.boundary.insert(face.name.clone(), tris);
+    }
+    Ok(mesh)
+}
+
+/// One entry of `names.json`: Gmsh's `getEntityName` for entity (`dim`, `tag`) after fragmenting.
+#[derive(Deserialize)]
+struct EntityName {
+    dim: u8,
+    tag: u64,
+    name: String,
+}
+
+/// The region a solid's Gmsh name gives, or `None` when the STEP left it unnamed. Gmsh names a solid by
+/// its assembly path `Shapes/<root>/<id>/<part>`; the region is the last component. A part OCCT named
+/// itself (`Open CASCADE STEP translator 7.8 1`, Gmsh 4.15.2 on `bar.step`) counts as unnamed.
+fn region_name(gmsh_name: &str) -> Option<&str> {
+    let last = gmsh_name.rsplit('/').next()?;
+    (!last.is_empty() && !last.starts_with("Open CASCADE STEP translator")).then_some(last)
+}
+
+/// Errors unless `python` runs and imports `gmsh` at [`GMSH_VERSION`].
+fn check_version(python: &OsStr) -> Result<(), Error> {
     let unavailable = |detail: String| Error::GmshUnavailable { detail };
-    let out = Command::new(gmsh)
-        .arg("--version")
+    let out = Command::new(python)
+        .args(["-c", "import gmsh; print(gmsh.__version__)"])
         .output()
-        .map_err(|e| unavailable(format!("{}: {e}", gmsh.to_string_lossy())))?;
+        .map_err(|e| unavailable(format!("{}: {e}", python.to_string_lossy())))?;
     if !out.status.success() {
-        // The pip launcher run without its venv on PATH lands here (knowledge/11-quirks.md).
+        // A `python3` outside the venv lands here: `ModuleNotFoundError: gmsh` (knowledge/11-quirks.md).
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(unavailable(format!("{}: {}", out.status, stderr.trim())));
     }
@@ -130,7 +250,6 @@ fn check_version(gmsh: &OsStr) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::COINCIDENT;
     use std::path::PathBuf;
 
     #[test]
@@ -163,6 +282,201 @@ mod tests {
         assert_eq!(run.manifest.tool, "gmsh");
         assert_eq!(run.manifest.version, GMSH_VERSION);
         assert!(run.dir.join("mesh.msh").is_file());
+    }
+
+    #[test]
+    fn two_slab_step_gives_metal_and_glass_bonded() {
+        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-slab-{}", std::process::id()));
+        // A copy with no `two_slab.faces.json` beside it (#76), so every face keeps `gmsh:<id>`.
+        std::fs::create_dir_all(&root).unwrap();
+        let step = root.join("two_slab.step");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step"),
+            &step,
+        )
+        .unwrap();
+        let (run, mesh) =
+            mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let regions: std::collections::BTreeSet<&str> =
+            mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, ["glass", "metal"].into(), "regions");
+        // Two boxes have 12 faces; fragmenting merges the two interface faces into one interior surface.
+        assert_eq!(mesh.boundary.len(), 10, "tags: {:?}", mesh.boundary.keys());
+        assert!(mesh.boundary.keys().all(|t| t.starts_with("gmsh:")));
+
+        // Bonded: one conformal mesh, so no two nodes coincide (sorted by z, a sweep finds any pair).
+        let tol = COINCIDENT.length().value();
+        let mut nodes: Vec<_> = mesh.nodes.iter().collect();
+        nodes.sort_by(|a, b| a.z.value().total_cmp(&b.z.value()));
+        for (i, a) in nodes.iter().enumerate() {
+            for b in nodes[i + 1..]
+                .iter()
+                .take_while(|b| b.z.value() - a.z.value() <= tol)
+            {
+                let d = ((a.x.value() - b.x.value()).powi(2)
+                    + (a.y.value() - b.y.value()).powi(2)
+                    + (a.z.value() - b.z.value()).powi(2))
+                .sqrt();
+                assert!(d > tol, "nodes {a:?} and {b:?} coincide");
+            }
+        }
+        assert!(run.dir.join("names.json").is_file());
+    }
+
+    #[test]
+    fn two_slab_faces_map_names_top_and_bottom() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-faces-{}", std::process::id()));
+        let (run, mesh) =
+            mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert!(tags.contains(&"glass:top"), "tags: {tags:?}");
+        assert!(tags.contains(&"metal:bottom"), "tags: {tags:?}");
+        assert_eq!(tags.len(), 10, "tags: {tags:?}");
+        assert!(
+            tags.iter()
+                .filter(|t| !matches!(**t, "glass:top" | "metal:bottom"))
+                .all(|t| t.starts_with("gmsh:")),
+            "tags: {tags:?}"
+        );
+        // glass:top is the z = 50 mm face, metal:bottom the z = 0 face (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for (tag, z) in [("glass:top", 50.0), ("metal:bottom", 0.0)] {
+            for tri in &mesh.boundary[tag] {
+                for &n in tri {
+                    let got = mesh.nodes[n].z.value();
+                    assert!((got - z).abs() <= tol, "{tag} node at z = {got}, want {z}");
+                }
+            }
+        }
+        assert!(run.dir.join("faces.json").is_file());
+    }
+
+    #[test]
+    fn open_mesh_reads_a_run_with_its_names() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-open-{}", std::process::id()));
+        let (run, mesh) =
+            mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let opened = open_mesh(&run.dir).unwrap_or_else(|e| panic!("{e}"));
+        let regions: BTreeSet<&str> = opened.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, ["glass", "metal"].into(), "regions");
+        assert!(opened == mesh, "open_mesh differs from mesh_step's mesh");
+    }
+
+    #[test]
+    fn faces_map_point_on_no_face_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-badmap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "glass:nowhere": [5, 5, 75]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("glass:nowhere"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_point_on_the_interface_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-ifacemap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // z = 30 mm is the bonded metal-glass interface (fixtures/README.md): an interior surface.
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "iface": [5, 5, 30]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("iface"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_name_equal_to_a_boundary_tag_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-tagname-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // The z = 50 mm face is not surface 1, so the name would overwrite the real `gmsh:1` triangles.
+        std::fs::write(dir.join("two_slab.faces.json"), r#"{"gmsh:1": [5, 5, 50]}"#).unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("gmsh:1"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-renamedtag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // Surface 11 is the z = 50 mm face, surface 5 the z = 0 face (Gmsh 4.15.2). "x" renames surface
+        // 11 first, so `gmsh:11` is no longer a live tag when the z = 0 face asks for it.
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"x": [5, 5, 50], "gmsh:11": [5, 5, 0]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("gmsh:11"), "{e}");
+    }
+
+    #[test]
+    fn two_faces_map_names_on_one_surface_is_an_error_naming_both() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-twonames-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // Both points lie on the z = 50 mm boundary face (fixtures/README.md).
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"glass:top": [5, 5, 50], "glass:lid": [2, 2, 50]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        let text = e.to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("glass:lid"), "{text}");
+        assert!(!text.contains("interior"), "{text}");
+    }
+
+    #[test]
+    fn region_is_the_last_path_component_unless_occt_named_it() {
+        assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
+        assert_eq!(
+            region_name("Shapes/Open CASCADE STEP translator 7.8 1"),
+            None
+        );
+        assert_eq!(region_name(""), None);
     }
 
     #[test]

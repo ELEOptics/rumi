@@ -17,7 +17,8 @@ def main():
     ap.add_argument(
         "--field",
         default="T_K",
-        help="scalar point data to colour by, e.g. T_err_K (default: T_K); its unit is the name's suffix",
+        help="point data to colour by (a 3-component field by its magnitude, from 0), e.g. T_err_K or u_mm "
+        "(default: T_K); its unit is the name's suffix",
     )
     ap.add_argument(
         "--clip",
@@ -46,7 +47,8 @@ def main():
     if args.clip:
         mesh = mesh.clip(normal="x", origin=mesh.center)
     t = mesh.point_data[field]
-    clim = [t.min(), t.max()]
+    # pyvista colours a 3-component field by its magnitude, so its limits are 0 to max |v|.
+    clim = [0.0, np.linalg.norm(t, axis=1).max()] if t.ndim == 2 else [t.min(), t.max()]
     # A uniform field has only solver round-off as its range; show it as uniform, +-0.5 (K for T_K).
     if clim[1] - clim[0] < 1e-6 * max(abs(clim[1]), 1.0):
         clim = [clim[0] - 0.5, clim[1] + 0.5]
