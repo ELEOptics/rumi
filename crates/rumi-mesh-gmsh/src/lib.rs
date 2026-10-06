@@ -27,11 +27,11 @@ pub enum Error {
         /// What went wrong when asking `python3` for `gmsh.__version__`.
         detail: String,
     },
-    /// `python3 mesh.py` ran and failed.
+    /// `python3 mesh.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
     GmshFailed {
         /// Its exit status.
         status: std::process::ExitStatus,
-        /// Its stderr, which carries Gmsh's error lines.
+        /// Its stderr, which carries Gmsh's error lines, or the face-map error when `status` is 0.
         stderr: String,
     },
     /// Reading the STEP file or writing the run directory.
@@ -56,6 +56,10 @@ impl std::fmt::Display for Error {
                 "gmsh {GMSH_VERSION} is not usable ({detail}); install it from {REQUIREMENTS} \
                  and put the venv's bin on PATH (tools/oracle-gmsh/README.md)"
             ),
+            // Exit 0 means Gmsh meshed and the client then found a face-map problem.
+            Error::GmshFailed { status, stderr } if status.success() => {
+                write!(f, "gmsh faces.json: {stderr}")
+            }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
@@ -79,9 +83,11 @@ impl From<std::io::Error> for Error {
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
-/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A point on no
-/// surface, on more than one, or on an interior surface (a bonded interface between two solids) is
-/// [`Error::GmshFailed`] naming the face. `python3` on
+/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A name given
+/// twice, a point that is not three numbers, a point on no surface, on more than one, or on an interior
+/// surface (a bonded interface between two solids), two names on one surface, or a name equal to another
+/// surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the face (the
+/// list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -467,6 +473,19 @@ mod tests {
         assert!(text.contains("glass:top"), "{text}");
         assert!(text.contains("glass:lid"), "{text}");
         assert!(!text.contains("interior"), "{text}");
+    }
+
+    #[test]
+    fn face_map_error_after_gmsh_exit_0_does_not_say_failed() {
+        // #102: the client finds two names on one surface after Gmsh exited 0, so Gmsh did not fail.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-exit0",
+            r#"{"glass:top": [5, 5, 50], "glass:lid": [2, 2, 50]}"#,
+        )
+        .to_string();
+        assert!(!text.contains("exit status: 0"), "{text}");
+        assert!(text.starts_with("gmsh faces.json: "), "{text}");
+        assert!(text.contains("glass:lid"), "{text}");
     }
 
     /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns
