@@ -122,7 +122,7 @@ Core changes, approved with this plan:
 
 ## Milestones
 
-### M1: Face-map holes closed   GitHub: `P133 M1: Face-map holes closed`
+### M1: Face-map holes closed ✅ done 2026-10-06   GitHub: `P133 M1: Face-map holes closed`
 
 Demo: `cargo test -p rumi-mesh-gmsh faces_map -- --nocapture` prints each bad map's error, naming its face;
 `cargo test -p rumi-mesh non_finite`.   Proves: O1, O2
@@ -201,3 +201,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: #147's worker noticed a stale doc, `crates/rumi-mesh-gmsh/src/lib.rs:87` (`mesh_step`'s rustdoc: "three numbers", now three finite numbers); filed as CR #149, accepted (not Core) as an M1 work item after #148, with an `Infinity` regression test so the hook accepts the rustdoc edit (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M1 review round 2: 0 blocking, 5 backlog. Findings 1 and 2 are small and named, on `mesh.py`, which M1 changed: backlog #150 into M1 and backlog #151 into M1 (#151 after #150, same file). Finding 3 names no needed fix: plain issue #152. Findings 4 and 5 restructure existing tests' bodies for no behaviour change (ADR-0011): plain issues #153, #154. M1 is ticked after round 3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M1 review round 3: 0 blocking, 3 backlog, each small and named on a file M1 changed: backlog #155, #156 and #157 into M1, in that order (same files). Finding 3's `mesh.py` docstring wording rides #155, because `check-tests-touched.sh` refuses a source diff without a test, and #157 edits `gmsh.md` only. Round 3 is the last round that pulls findings in; M1 is ticked after round 4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: M1 review round 4: 0 blocking, 2 backlog (#159, #160). Both were found after round 3, so they stay plain issues and the M1 reviews end here (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: M1 accepted. O1 and O2 have machine oracles (`spec`: `gmsh.md` steps 2–5, ADR-0018 and its schema), and both run unskipped and green. M1 runs only ADR-0005's Gmsh-fallback clause, so ADR-0005 stays `proposed`, as plan #4 recorded (row: Choose, add or reorder rows, milestone acceptance within the plan).
