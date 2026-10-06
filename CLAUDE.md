@@ -29,6 +29,8 @@ Keep this section to commands. No counts or dated measurements: they rot.
 ## Workflow
 Parallel waves: off
 
+Director: on MacMini2
+
 On top of `agent_docs/agents/workflow.md`:
 - CI does not gate: `ci.yml` is `workflow_dispatch` only (flaky; human, 2026-10-05). Wherever
   `workflow.md` says "CI green", read: full `scripts/check.sh` green locally; the `.githooks` pre-push
