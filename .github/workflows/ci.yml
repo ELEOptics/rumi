@@ -23,6 +23,7 @@ jobs:
           libfontconfig1 libxinerama1 libx11-6 libgomp1
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - run: pip install uv==0.12.21   # scripts/check.sh builds the docs site with uvx zensical
       - run: |
           python -m venv tools/oracle-gmsh/.venv
           tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
