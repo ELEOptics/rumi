@@ -16,8 +16,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   generated.
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
   convection `h (T − T∞)` on each boundary tag a `Convection { face, h, ambient }` names
-  (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed, or a name listed twice is
-  `Error::Failed` naming it. `reactions.json` also holds each convective tag's heat flow into the body (W,
+  (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed (or whose every node other tags
+  fix), or a name listed twice is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is
+  allowed. `reactions.json` also holds each convective tag's heat flow into the body (W,
   negative where it loses heat); a node on several fixed or convective tags splits its reaction equally
   among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
