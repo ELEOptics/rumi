@@ -167,6 +167,7 @@ the human decides ADR-0018 before the export code.   Proves: O3
 | #123 | `zensical.toml`'s `site_dir` comment says `.gitignore` already ignores it (CR #122) | reword the one comment, because only it is untrue; considered deleting it, ruled out because it says where serve and build write | `zensical.toml` | none: a comment; `zensical build --strict` green | none |
 | #126 | `export.schema.json` pins `version` to 1 (`minimum` = `maximum` = 1), so a reader validating against the schema alone rejects a version 2 file (review M4 finding 2) | `#[schemars(range(min = 1, max = 1))]` on `FieldExport::version`, schema regenerated; considered pinning `frame` to `step` too, ruled out because ADR-0018 makes another frame a revisit, not a version bump | `crates/rumi-mesh/src/export.rs`, `crates/rumi-mesh/schema/export.schema.json` | `schema_pins_version_1`; `committed_schema_matches_type` stays green | #73 |
 | #127 | Both O3 tests parse the run's `export.json` into `rumi_mesh::FieldExport`, as O3's row says (review M4 finding 3) | one added line beside `assert_keys`, which stays because serde ignores unknown keys; considered replacing `assert_keys`, ruled out for that reason | `crates/rumi-thermal/tests/two_slab.rs`, `crates/rumi-structural/tests/bimaterial_column.rs` | both `export_matches_nodal` green with the parse | #73 |
+| #129 | The top-level and rumi-mesh READMEs name the JSON field export among `rumi-mesh`'s IO (review M4 round 2 finding 1) | the two sentences edited in place, as the finding states them; considered rewriting the rumi-mesh README's opening paragraph, ruled out because only its first sentence is incomplete | `README.md`, `crates/rumi-mesh/README.md` | none: a doc; `scripts/check.sh --fast` green | #127 |
 
 ## Risks and spikes
 
@@ -225,3 +226,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: backlog #126 into M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #127 into M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 1 finding 1 stays plain issue #128: `scripts/` is Core (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: backlog #129 into M4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: review M4 round 2 finding 2 stays plain issue #130: two fixes, and ADR-0018 accepts the risk (row: Split, CR triage, commit order, wave dispatch).
