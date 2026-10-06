@@ -6,6 +6,7 @@
 //! T_i = (T₀·k_m/L_m + T₁·k_g/L_g)/(k_m/L_m + k_g/L_g), and the heat flow is (T₁ − T₀)·A/(L_m/k_m + L_g/k_g).
 //! Exact for Tet4: the solution is piecewise linear and the interface is a mesh face.
 
+mod common;
 mod tolerances;
 
 use std::collections::BTreeMap;
@@ -16,10 +17,7 @@ use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
 use rumi_thermal::{Axis, FacePlane, run_steady_from_step};
 use serde_json::Value;
 
-fn read_json(path: &Path) -> Value {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+use common::read_json;
 
 fn z_of(xyz: &Value) -> f64 {
     xyz[2].as_f64().expect("xyz_mm[2] is a number")

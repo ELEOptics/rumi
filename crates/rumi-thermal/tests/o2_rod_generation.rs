@@ -4,20 +4,18 @@
 //! oracle: closed-form T − 300 K = q·z·(L − z)/(2k); each end's reaction −q·A·L/2 (exact for Galerkin:
 //! the test function z/L is in the FE space, so the end flux is exact).
 
+mod common;
 mod tolerances;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
 use rumi_thermal::{Axis, FacePlane, run_steady_from_step};
 use serde_json::Value;
 
-fn read_json(path: &Path) -> Value {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+use common::read_json;
 
 fn z_of(xyz: &Value) -> f64 {
     xyz[2].as_f64().expect("xyz_mm[2] is a number")
