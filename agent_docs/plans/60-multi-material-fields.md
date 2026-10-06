@@ -1,6 +1,6 @@
 # Plan #60: Multi-material fields on named faces
 
-Status: approved 2026-10-05
+Status: done 2026-10-06
 Branch: `plan/60-multi-material-fields`   PR: #74   Depends on: plan #25   Roadmap: `agent_docs/roadmap.md`, row C
 
 ## Problem
@@ -230,3 +230,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: review M4 round 2 finding 2 stays plain issue #130: two fixes, and ADR-0018 accepts the risk (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 3: 0 blocking, nothing pulled in; its one finding stays plain issue #131: two fixes, not part of M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M4 accepted: O3's oracles are spec (ADR-0018 and its committed schema, `committed_schema_matches_type` green) and property (export values equal `nodal.json`; both `export_matches_nodal` green), and ADR-0018 was accepted before the export code (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-06 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green (fmt, clippy, tests, rustdoc, `cargo deny` 0.20.2, `uvx zensical` site build) and `scripts/check.sh --fast` green, with Gmsh 4.15.2 from `tools/oracle-gmsh/.venv` on `PATH`, `uv` 0.12.23, rustc 1.94.1.
+- 2026-10-06 headless: plan done; merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).

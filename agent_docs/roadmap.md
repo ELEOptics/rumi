@@ -46,7 +46,7 @@ crates). C was split into C, "Lens loads" and "Lens assembly" when plan [#60] wa
 | -- | -- | -- | -- | -- |
 | A | [#4] | Walking skeleton (R1): minimal slices of E0-01, E0-02, E2-01, E2-02, E2-04, E4-01, E4-04, E5-01–E5-04, E6-01, E6-02; E7-03 provisional | Analytic bar tests green in the local `scripts/check.sh` | done 2026-09-26 |
 | B | [#25] | Trustworthy solvers (R2): E1-01 (ADR-0016), E1-04, heat source and body force, MMS order and the closed-form slices of E5-05 and E6-05 (rod with generation, gravity column) | MMS L2 ≥ 1.8 and H1 ≥ 0.9, thermal and structural, on the Gmsh bar; rod and gravity column match closed form; ADR-0016 decided | done |
-| C | [#60] | Multi-material fields on named faces (toward R3): E3-09 v1 (solid and face names from the STEP through Gmsh's Python API, `names.json`), bonded parts on one conformal mesh, a conductivity and an elastic material per region, E7-03 (field export, ADR-0018), on a stand-in two-slab fixture. Absorbs [#45], [#46] (`scripts/`, core: listed in the plan), [#47], [#54], [#57] (comment-only, ride with a test), [#51], [#55], [#56], [#58] (fem and structural helpers), [#52] (`render.py` vector colour limits) | Two-slab series wall and bimaterial column match closed form; each run writes `export.json` per ADR-0018 on named faces | active |
+| C | [#60] | Multi-material fields on named faces (toward R3): E3-09 v1 (solid and face names from the STEP through Gmsh's Python API, `names.json`), bonded parts on one conformal mesh, a conductivity and an elastic material per region, E7-03 (field export, ADR-0018), on a stand-in two-slab fixture. Absorbs [#45], [#46] (`scripts/`, core: listed in the plan), [#47], [#54], [#57] (comment-only, ride with a test), [#51], [#55], [#56], [#58] (fem and structural helpers), [#52] (`render.py` vector colour limits) | Two-slab series wall and bimaterial column match closed form; each run writes `export.json` per ADR-0018 on named faces | done |
 | Lens loads |  | Toward R3: convection BC and sphere (rest of E5-05), E6-03 (mount idealizations, ADR), E6-04 (stress recovery), E2-03 (OQ-10 review first) | Convection sphere matches closed form; mounts and stress recovery on the two-slab fixture; E2-03 resolve test green | later |
 | Lens assembly |  | R3: E1-07 [HUMAN] (the Onshape lens assembly STEP, export asked on [#61]), E0-05, the run on the Onshape STEP, phos-core reads the export | Fields on the lens assembly's `opt:` faces, read by phos-core | later |
 | Bending accuracy | [#35], [#36], [#37] | Tet10 (E5-01, E4-10 promotion on the Gmsh path), cantilever and constrained bar ΔT (rest of E6-05), cross-check against the external solver ADR-0016 picks (E6-06) | Tet10 cantilever and constrained bar match closed form; the external solver agrees on the bar and the lens assembly within a relative L2 displacement and a max \|ΔT\| tolerance the plan sets in `rumi-core::tolerance`, each justified | later |
@@ -267,6 +267,7 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-10-06 (plan [#60] done, headless): row C done on PR #74: O1–O3 green against closed form and ADR-0018. Left for later rows: [#93] (`region_name` merges parts whose names end alike, which the lens assembly will hit), [#116] (per-region resolution duplicated), [#130], [#131] (export version and NaN hardening), [#128] (`scripts/`, Core). E1-07 has still not landed.
 - 2026-10-05 (`/roadmap next`, headless): C = Sample assembly to phos-core next, the order as written. The E1-07 STEP has not landed (`fixtures/step/` holds `bar.step` only), so the planner escalates the export and orders the fixture-free items first. Runner-up: Harness, independent of C and with no human dependency; it moves up if the export stalls. Backlog weighed: no verified bug fails open ([#46] fails closed, the hook and `a..b` forms work); C absorbs [#45]–[#47], [#51], [#52], [#54]–[#58] (churn: its items touch their files); 1 issue deferred ([#44], the human's ADR-0011 verdict on PR [#34]). ADR-0016's `ruststep` note added to Facts for later rows.
 
 - 2026-10-05 (plan [#25]): row B done. MMS orders, rod and gravity column met; ADR-0016 accepted (in-house on faer, CalculiX as the external oracle). Backlog from its reviews: [#44]–[#47], [#51], [#52], [#54]–[#58].
@@ -342,3 +343,8 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#58]: https://github.com/ELEOptics/rumi/issues/58
 [#60]: https://github.com/ELEOptics/rumi/issues/60
 [#61]: https://github.com/ELEOptics/rumi/issues/61
+[#93]: https://github.com/ELEOptics/rumi/issues/93
+[#116]: https://github.com/ELEOptics/rumi/issues/116
+[#128]: https://github.com/ELEOptics/rumi/issues/128
+[#130]: https://github.com/ELEOptics/rumi/issues/130
+[#131]: https://github.com/ELEOptics/rumi/issues/131
