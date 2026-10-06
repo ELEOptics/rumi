@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{Axis, FacePlane, run_static};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 
 use common::{read_json, upstream_of};
 
@@ -45,9 +45,14 @@ fn bar_free_expansion() {
     let run = run_static(
         &thermal,
         Temperature::new(t0),
-        Stress::new(e),
-        Ratio::new(nu),
-        Cte::new(alpha),
+        &BTreeMap::from([(
+            "gmsh:1".to_string(),
+            ElasticMaterial {
+                e: Stress::new(e),
+                nu: Ratio::new(nu),
+                alpha: Cte::new(alpha),
+            },
+        )]),
         [BodyForce::default(); 3],
         &rollers,
         &runs_root,

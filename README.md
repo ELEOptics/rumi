@@ -73,7 +73,11 @@ let k = BTreeMap::from([
     ("metal".to_string(), Conductivity::new(200.0)),
     ("glass".to_string(), Conductivity::new(1.0)),
 ]);
-let run = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed, &k, q, &runs_root)?;
+let thermal = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed, &k, q, &runs_root)?;
+let aluminium = ElasticMaterial { e: Stress::new(70e9), nu: Ratio::new(0.33), alpha: Cte::new(23e-6) };
+let silica = ElasticMaterial { e: Stress::new(73e9), nu: Ratio::new(0.17), alpha: Cte::new(0.5e-6) };
+let materials = BTreeMap::from([("metal".to_string(), aluminium), ("glass".to_string(), silica)]);
+let run = rumi_structural::run_static(&thermal, t_ref, &materials, body_force, &rollers, &runs_root)?;
 ```
 
 ### Physics scope by version

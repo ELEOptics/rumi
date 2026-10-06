@@ -11,42 +11,14 @@ mod common;
 mod tolerances;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use rumi_core::{
-    BodyForce, Conductivity, Cte, Error, HeatGeneration, Length, Ratio, Stress, Temperature,
-};
-use rumi_structural::{Axis, FacePlane, RunId};
+use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 
 use common::{read_json, upstream_of};
 
-/// One part's elastic material, the shape plan #60 names (`rumi_fem::ElasticMaterial`, #69).
-/// #70 replaces it with the crate's type.
-#[allow(dead_code)] // the stub below reads no field; #70's run_static does
-#[derive(Clone, Copy)]
-struct ElasticMaterial {
-    e: Stress,
-    nu: Ratio,
-    alpha: Cte,
-}
-
-/// `rumi_structural::run_static` with an elastic material per region, the signature plan #60 names.
-/// #70 gives it that signature, replaces this body with the call and unskips the test.
-fn run_static(
-    _thermal_run: &RunId,
-    _t_ref: Temperature,
-    _materials: &BTreeMap<String, ElasticMaterial>,
-    _body_force: [BodyForce; 3],
-    _rollers: &[(FacePlane, Axis)],
-    _runs_root: &Path,
-) -> Result<RunId, Error> {
-    Err(Error::NotImplemented {
-        what: "rumi_structural::run_static with an elastic material per region (#70)",
-    })
-}
-
 #[test]
-#[ignore = "#70: run_static takes an elastic material per region in the last M3 item"]
 fn bimaterial_column() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");

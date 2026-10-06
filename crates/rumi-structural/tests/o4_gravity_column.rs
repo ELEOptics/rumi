@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{Axis, FacePlane, run_static};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 
 use common::{read_json, upstream_of};
 
@@ -49,9 +49,14 @@ fn column_under_self_weight() {
     let run = run_static(
         &thermal,
         Temperature::new(t0),
-        Stress::new(e),
-        Ratio::new(0.0),
-        Cte::new(alpha),
+        &BTreeMap::from([(
+            "gmsh:1".to_string(),
+            ElasticMaterial {
+                e: Stress::new(e),
+                nu: Ratio::new(0.0),
+                alpha: Cte::new(alpha),
+            },
+        )]),
         [
             BodyForce::new(0.0),
             BodyForce::new(0.0),

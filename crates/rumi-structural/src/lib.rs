@@ -4,30 +4,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Cte, Error, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Error, Length, Temperature};
+pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
-/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run. Each
+/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
+/// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
+/// to its material; a region with no material, or a material for no region, is `Error::Failed`. Each
 /// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
 /// `nodal.json`, `fields.json` and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
 /// `runs_root` whose upstream is `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
-/// run holding `mesh.msh` (a Gmsh mesh run).
+/// Gmsh mesh run, read with `rumi_mesh_gmsh::open_mesh`.
 ///
 /// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
 /// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
-#[allow(clippy::too_many_arguments)]
 pub fn run_static(
     thermal_run: &RunId,
     t_ref: Temperature,
-    e: Stress,
-    nu: Ratio,
-    alpha: Cte,
+    materials: &BTreeMap<String, ElasticMaterial>,
     body_force: [BodyForce; 3],
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
@@ -44,8 +44,32 @@ pub fn run_static(
         );
         return Err(failed("thermal run", detail));
     };
-    let msh = std::fs::read_to_string(runs_root.join(mesh_run.as_str()).join("mesh.msh"))?;
-    let mesh = rumi_mesh::read_msh(&msh).map_err(|e| failed("mesh run", e.to_string()))?;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+        .map_err(|e| failed("mesh run", e.to_string()))?;
+
+    // A material per tet, by its region's name.
+    let material_tet: Vec<ElasticMaterial> =
+        mesh.regions
+            .iter()
+            .map(|r| {
+                materials.get(r).copied().ok_or_else(|| {
+                    failed("material", format!("region {r} has no elastic material"))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+    let unused: Vec<&str> = materials
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !region_names.contains(name))
+        .collect();
+    if !unused.is_empty() {
+        let detail = format!(
+            "elastic material for no region of the mesh: {}",
+            unused.join(", ")
+        );
+        return Err(failed("material", detail));
+    }
 
     // Nodal temperatures, by node id.
     let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
@@ -87,13 +111,12 @@ pub fn run_static(
         }
     }
 
-    let material = rumi_fem::ElasticMaterial { e, nu, alpha };
     let loads = rumi_fem::Loads {
         temperature: &temperature,
         t_ref,
         body_force: &vec![body_force; mesh.nodes.len()],
     };
-    let u = rumi_fem::solve_elastic(&mesh, &vec![material; mesh.tets.len()], &loads, &fixed)
+    let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
 
     let xyz = |n: usize| {
@@ -121,13 +144,18 @@ pub fn run_static(
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
     let rollers_bytes = serde_json::to_vec(&rollers_json).map_err(json_err)?;
-    let material = format!(
-        "e={} nu={} alpha={} t_ref={}",
-        e.value(),
-        nu.value(),
-        alpha.value(),
-        t_ref.value()
-    );
+    let mut material: String = materials
+        .iter()
+        .map(|(region, m)| {
+            format!(
+                "{region}: e={} nu={} alpha={}\n",
+                m.e.value(),
+                m.nu.value(),
+                m.alpha.value()
+            )
+        })
+        .collect();
+    material.push_str(&format!("t_ref={}", t_ref.value()));
     let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
     let run = Run::create(
         runs_root,
