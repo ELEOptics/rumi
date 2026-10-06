@@ -1,25 +1,16 @@
 //! O2 (plan #4): a uniform-ΔT thermal run of the bar drives a static solve on three rollers, giving free
 //! expansion u = α·ΔT·(x, y, z) at every node, in a run chained structural → thermal → mesh.
 
+mod common;
 mod tolerances;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
 use rumi_structural::{Axis, FacePlane, run_static};
-use serde_json::Value;
 
-fn read_json(path: &Path) -> Value {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-fn upstream_of(manifest: &Value) -> &str {
-    let up = manifest["upstream"].as_array().expect("upstream");
-    assert_eq!(up.len(), 1, "one upstream run: {up:?}");
-    up[0].as_str().expect("upstream id")
-}
+use common::{read_json, upstream_of};
 
 #[test]
 fn bar_free_expansion() {
