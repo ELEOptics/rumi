@@ -115,7 +115,7 @@ the site build in the gate before M4's ADR adds a page.
 | #80 | `CLAUDE.md`'s full-gate step list names the ignore-reason check (review M1 round 2 finding 2) | forced: the list claims to be everything `check.sh` runs (#77) | `CLAUDE.md` | `sed -n 16p CLAUDE.md` names it | #77 |
 | #82 | `CLAUDE.md`'s gate step list in `check.sh`'s order (review M1 round 3 finding 2) | forced: the list mirrors `check.sh:33-37` | `CLAUDE.md` | `sed -n 16p CLAUDE.md` lists test before rustdoc | #80 |
 
-### M2: Two materials conduct   GitHub: `P60 M2: Two materials conduct`
+### M2: Two materials conduct ✅ done 2026-10-05   GitHub: `P60 M2: Two materials conduct`
 
 Demo: `cargo test -p rumi-thermal --test two_slab -- --nocapture` prints the max nodal error and the interface
 temperature; a PNG of T on the PR.   Proves: O1
@@ -198,3 +198,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: review M2 round 2 findings 3 and 5 stay plain issues #98, #99: 3 needs a Core CR (`CLAUDE.md`, `ci.yml`), 5 adds a file and can ride M4's #73 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #101 into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: review M2 round 3 findings 2 and 3 stay plain issues #102, #103: 2 needs a test edit or an error-type choice, 3 needs a Core CR (`gmsh.md`) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: review M2 round 4: 0 blocking; its five findings came after round 3 and stay plain issues #104–#108 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: M2 accepted: O1's oracle is closed-form (`two_slab.rs::series_wall`, green, max nodal error 9.1e-13 K) and M2 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
