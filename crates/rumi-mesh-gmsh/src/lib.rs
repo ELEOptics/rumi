@@ -1,7 +1,7 @@
 //! STEP to a Tet4 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -149,6 +149,9 @@ fn mesh_step_with(
     // surface with no boundary triangles is interior (a bonded interface between two volumes), unless an
     // earlier map name already took its triangles.
     let mut renamed: BTreeMap<u64, &str> = BTreeMap::new();
+    // The tags before any rename, so whether a map name takes another surface's tag does not depend on
+    // the order of `faces.json`.
+    let original: BTreeSet<String> = mesh.boundary.keys().cloned().collect();
     for face in names.iter().filter(|n| n.dim == 2) {
         if let Some(first) = renamed.get(&face.tag) {
             return Err(Error::GmshFailed {
@@ -160,7 +163,8 @@ fn mesh_step_with(
             });
         }
         renamed.insert(face.tag, &face.name);
-        let Some(tris) = mesh.boundary.remove(&format!("gmsh:{}", face.tag)) else {
+        let own = format!("gmsh:{}", face.tag);
+        let Some(tris) = mesh.boundary.remove(&own) else {
             return Err(Error::GmshFailed {
                 status: out.status,
                 stderr: format!(
@@ -170,8 +174,9 @@ fn mesh_step_with(
                 ),
             });
         };
-        // A map name equal to another surface's `gmsh:<id>` tag would replace that surface's triangles.
-        if mesh.boundary.contains_key(&face.name) {
+        // A map name equal to another surface's `gmsh:<id>` tag would replace that surface's triangles,
+        // or, once that surface is renamed, hand its tag to this one.
+        if face.name != own && original.contains(&face.name) {
             return Err(Error::GmshFailed {
                 status: out.status,
                 stderr: format!(
@@ -383,6 +388,27 @@ mod tests {
         let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
         assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
         assert!(e.to_string().contains("gmsh:1"), "{e}");
+    }
+
+    #[test]
+    fn faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-renamedtag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        // Surface 11 is the z = 50 mm face, surface 5 the z = 0 face (Gmsh 4.15.2). "x" renames surface
+        // 11 first, so `gmsh:11` is no longer a live tag when the z = 0 face asks for it.
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"x": [5, 5, 50], "gmsh:11": [5, 5, 0]}"#,
+        )
+        .unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        assert!(e.to_string().contains("gmsh:11"), "{e}");
     }
 
     #[test]
