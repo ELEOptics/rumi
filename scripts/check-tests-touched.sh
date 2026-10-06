@@ -6,8 +6,14 @@ cd "$(git rev-parse --show-toplevel)"
 . scripts/workflow.env
 range=${1:-}
 changed() { if [ -n "$range" ]; then git diff "$range" "$@"; else git diff --cached "$@"; fi; }
-# a file as committed at the range's end, or as staged
-blob() { git show "${range:+${range##*..}}:$1"; }
+# a file as staged, as committed at an `a..b` range's end, or in the working tree for a single ref
+blob() {
+  case $range in
+    '') git show ":$1" ;;
+    *..*) git show "${range##*..}:$1" ;;
+    *) cat "$1" ;;
+  esac
+}
 
 files=$(changed --name-only)
 
