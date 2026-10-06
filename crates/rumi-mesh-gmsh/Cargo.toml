@@ -12,3 +12,5 @@ rust-version.workspace = true
 rumi-core = { path = "../rumi-core" }
 rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
+serde = { workspace = true }
+serde_json = { workspace = true }

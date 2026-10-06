@@ -11,16 +11,17 @@ From the repo root:
 python3 -m venv tools/oracle-gmsh/.venv
 tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"   # every shell that runs the tests
-gmsh --version                                          # 4.15.2
+python3 -c "import gmsh; print(gmsh.__version__)"     # 4.15.2
 ```
 
-The venv's `bin` must be on `PATH`, not just `gmsh` called by its path: the pip launcher starts with
-`#!/usr/bin/env python` and fails with `ModuleNotFoundError: gmsh` otherwise
-(`agent_docs/knowledge/11-quirks.md`). `.venv/` is git-ignored.
+`rumi-mesh-gmsh` runs `python3 mesh.py` (Gmsh's Python API) in each run directory, not the `gmsh` CLI.
+
+The venv's `bin` must be first on `PATH`: then `python3` is the venv's and imports `gmsh`; any other
+`python3` fails with `ModuleNotFoundError: gmsh` (`agent_docs/knowledge/11-quirks.md`). `.venv/` is git-ignored.
 
 On Linux the wheel's `libgmsh.so` needs X11/GL libraries; `.github/workflows/ci.yml` lists the apt packages.
 
-A test that needs Gmsh fails, never skips, when `gmsh` is missing.
+A test that needs Gmsh fails, never skips, when `python3` cannot import `gmsh`.
 
 ## Changing the pin
 Edit `requirements.txt` and `GMSH_VERSION` in `crates/rumi-mesh-gmsh/src/lib.rs` together; the crate

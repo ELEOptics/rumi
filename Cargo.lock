@@ -632,6 +632,8 @@ dependencies = [
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
