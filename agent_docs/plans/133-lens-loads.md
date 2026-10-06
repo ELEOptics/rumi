@@ -1,0 +1,185 @@
+# Plan #133: Lens loads: face-map hardening, convection, stress recovery
+
+Status: draft
+Branch: `plan/133-lens-loads`   PR: #<pr>   Depends on: plan #60   Roadmap: `agent_docs/roadmap.md`, row D
+
+## Problem
+
+Plan #60 left the face map failing open: a repeated `faces.json` name exits 0 and names the wrong face
+(#104), a name equal to an interior surface's tag is accepted (#105), and a malformed point dies in a
+traceback that names no face (#106). A non-finite field value is written to `export.json` as `null`,
+breaking its schema while the run reports success (#131). Beyond that, the lens assembly's loads are not
+there yet: a lens loses heat by convection, which rumi cannot model (only fixed temperatures and insulated
+faces), and phos-core will need stresses, which rumi does not compute. This plan closes the face-map holes
+first, then adds a convective boundary and element stress recovery, each checked against a closed form on
+a stand-in fixture, so none of it waits on the Onshape STEP (E1-07, #132).
+
+## Outcomes
+
+Oracle: where the expected values come from (`agent_docs/agents/workflow.md`, Oracles). None of O1–O4 is in
+the roadmap's Oracle column (R3's is the Onshape STEP and phos-core reading it, the "Lens assembly" row's
+exit), so all four are new and the user's to approve.
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | A bad `faces.json` entry fails the mesh run naming the face, never a silent mis-name | Given a copy of `fixtures/step/two_slab.step` with, beside it, one of: (a) `{"glass:top": [5, 5, 50], "glass:top": [5, 5, 0]}` (a repeated name, #104's reproduction); (b) `{"gmsh:6": [5, 5, 50]}` (the name of the interior metal/glass interface, #105's); (c) `{"glass:top": [5, 50]}` (two coordinates, #106's); when `rumi_mesh_gmsh::mesh_step` runs; then it returns `Error::GmshFailed` whose message contains the face name (`glass:top`, `gmsh:6`) and no Python traceback | `spec` `agent_docs/oracles/gmsh.md` steps 2–5: each map entry is one name, a point of three numbers, on one boundary surface whose tag no other surface holds; inputs are #104–#106's recorded reproductions | `crates/rumi-mesh-gmsh/src/lib.rs::tests::faces_map_repeated_name_is_an_error_naming_it`, `::faces_map_name_of_an_interior_tag_is_an_error_naming_it`, `::faces_map_malformed_point_is_an_error_naming_it` |
+| O2 | A non-finite field value fails before `export.json` is written | Given the two-tet mesh of `export.rs`'s tests with one nodal temperature `f64::NAN` (and, separately, a displacement component `f64::INFINITY`); when `write_export` runs; then it panics naming the face tag and the field (`T_K`, `u_mm`) instead of returning text with `null` | `spec` ADR-0018 and `crates/rumi-mesh/schema/export.schema.json`: `T_K`, `u_mm` and `xyz_mm` items are `number`, and JSON has no NaN or Inf | `crates/rumi-mesh/src/export.rs::tests::non_finite_value_panics` |
+| O3 | Steady conduction with a convective face matches the convection sphere | Given `fixtures/step/sphere.step` (a solid `sphere` of radius R = 10 mm at the origin) and `sphere.faces.json` (`sphere:outer` at (0, 10, 0) mm), k = 1 W/(m·K), uniform q = 1e5 W/m³, convection h = 100 W/(m²·K) to T∞ = 300 K on `sphere:outer`, no fixed face, mesh size 1 mm; when `rumi_thermal::run_steady_with_convection` runs; then the nodal T − T∞ matches T(r) − T∞ = qR/(3h) + q(R² − r²)/(6k) (3.33 K at the surface, 5.00 K at the centre) to a relative L2 error under a tolerance justified in `crates/rumi-thermal/tests/tolerances.rs` (Tet4's O(h²) rate plus the faceted surface), and `reactions.json` gives `sphere:outer` a heat flow of −q·(4/3)πR³ (−0.419 W) within the faceting's volume deficit | `closed-form` solid sphere with uniform generation and a convective surface (Incropera and DeWitt, *Fundamentals of Heat and Mass Transfer*, §3.5 radial systems with generation); `property` energy balance: the convective outflow equals the heat generated | `crates/rumi-thermal/tests/sphere_convection.rs::sphere_with_convection` |
+| O4 | Each structural run writes its element stresses, von Mises and principal stresses | Given plan #60's O2 set-up (`two_slab.step` at a uniform 320 K, t_ref = 300 K, ν = 0, `metal` E = 70 GPa, α = 23e-6 /K, `glass` E = 80 GPa, α = 7e-6 /K, rollers on z = 0 and the four sides); when `run_static` runs; then its `stress.json` gives every tet σ_xx = σ_yy = −E·α·ΔT of its region, σ_zz = σ_xy = σ_yz = σ_zx = 0, von Mises E·α·ΔT and principal stresses (−EαΔT, −EαΔT, 0) ascending, to round-off | `closed-form` laterally constrained bimaterial column, ν = 0 (plan #60 O2's oracle, `bimaterial_column.rs`): piecewise-linear u, so Tet4's constant element stress is exact | `crates/rumi-structural/tests/bimaterial_stress.rs::bimaterial_column_stress` |
+
+## Non-goals
+
+- Mount idealizations (E6-03, ADR: fixed, pinned, prescribed displacement, kinematic 3-2-1 through local
+  frames, MPC or penalty) and selecting a mount face by name: next plan, the new "Lens mounts and materials"
+  row. It needs an ADR with a real alternative; this plan's convection item builds selection by face tag,
+  which the mounts reuse.
+- `rumi-materials` and the OQ-10 review (E2-03), with #107 and #116: next plan, the same new row. The roadmap
+  has the planner raise OQ-10 with the human before scoping E2-03; properties stay by value per region here,
+  which every OQ-10 alternative keeps.
+- Nodal stress averaging with a flag (the rest of E6-04), and stress in `export.json`: next plan ("Lens mounts
+  and materials"). Tet4 stress is constant per element, averaging across a bonded interface is wrong without a
+  per-region rule, and no reader needs nodal stress until phos-core's birefringence does. O4's per-tet file
+  leaves ADR-0018's format as it is.
+- Radiation, temperature-dependent h or k, contact conductance: no outcome needs them; first-order STOP models
+  of a lens assembly use linear convection.
+- The face-map hardening only the Onshape STEP exercises (#93, #91, #108, #114, #118, #119) and #130: the
+  "Lens assembly" row, as the roadmap orders them.
+- Flattening `solve_elastic`'s `Loads` (#113's first option): it edits seven call sites for no outcome; #113
+  takes its second option (keep `Loads`, record the real reason).
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #103 | absorb | `#103 reuse` in M1 (`gmsh.md` and the README list the face-map errors; Core: `gmsh.md`) |
+| #104 | absorb | `#104 reuse` in M1 |
+| #106 | absorb | `#106 reuse` in M1 |
+| #105 | absorb | `#105 reuse` in M1 |
+| #102 | absorb | `#102 reuse` in M1 (`Display` only, when `status.success()`: no test edit, as the roadmap pins it) |
+| #131 | absorb | `#131 reuse` in M1 (`write_export` asserts finite values, as the roadmap pins it) |
+| #99 | absorb | `#99 reuse` in M2: the fourth thermal test with `read_json` is O3's |
+| #92 | absorb | rides the items that touch each README: rumi-fem (convection solve), rumi-thermal (convection run), rumi-structural (stress run) |
+| #113 | absorb | rides the element-stress item, which edits `elastic.rs`: `Loads` stays, its doc gives the real reason |
+| #107, #116 | related | go with E2-03's resolution item, "Lens mounts and materials" row (roadmap review finding 2) |
+| #93, #91, #108, #114, #118, #119, #130, #132 | related | "Lens assembly" row |
+| #94 | related | "Lens assembly" row re-weighs it before phos-core reads regions |
+| #35, #36, #37 | related | "Bending accuracy" row |
+| #44 | related | the human's ADR-0011 verdict; workers never assert a temporary `NotImplemented` guard (its ask 2) |
+| #79, #81, #87, #98, #125, #128 | related | deferred by the roadmap (CI off, `scripts/` Core, workflow level) |
+
+## Constraints and assumptions
+
+- Gmsh stays a subprocess (`CLAUDE.md`, Subprocess boundary); tests that mesh fail without it, never skip.
+- `mesh.py` and `agent_docs/oracles/gmsh.md` are oracle protocol (Core), listed below. The new checks add
+  failures on bad input only, so the protocol stays v3; `mesh.py` is a hashed run input, so mesh run ids
+  change with it, which no test asserts.
+- The face-map collision rule stays "the collision, not the prefix, is the fault" (plan #60's #95): #105
+  checks a map name against every post-fragment surface's `gmsh:<tag>` in `mesh.py`, where the interior
+  surfaces are still known, rather than reserving the `gmsh:` prefix.
+- No existing assertion, tolerance or expected value changes (ADR-0011). New entry points are additive where
+  a changed signature would edit existing tests: `run_steady_from_step` and `solve_conduction` keep their
+  signatures (`solve_conduction` has eight call sites, four in `rumi-fem/tests/patch.rs`) and delegate to the
+  new entry points with no convection.
+- An API a skipped acceptance test calls exists before the test, returning `Error::NotImplemented` until the
+  item that builds it (`CLAUDE.md`, No fake numbers); no test asserts that guard (#44 ask 2).
+- Convection is `h (T − T∞)` on a boundary face tag, integrated consistently on each triangle
+  (`H_ab = h·A/12·(1 + δ_ab)`, `f_a = h·T∞·A/3`; Zienkiewicz, Taylor and Zhu, *The Finite Element Method:
+  Its Basis and Fundamentals*, 7th ed., ch. 3). With h > 0 on a face the system is SPD without a fixed node.
+- Tet4 stress is constant per tet: `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])`, ΔT the tet's mean, Voigt order
+  `[xx, yy, zz, xy, yz, zx]` as `elastic.rs`. Principal stresses come from faer's self-adjoint eigenvalues
+  (faer is already rumi-fem's dependency).
+- Test tolerances live in each crate's `tests/tolerances.rs`, each justified (`agent_docs/testing/README.md`).
+  O3's is a discretisation bound, argued before the run, never fitted to it.
+- phos-core and phos call none of the public APIs this plan changes (plan #60, Decisions; phos-core reads
+  `export.json`, whose format is unchanged), so no follow-up there.
+
+## Decisions
+
+Relies on ADR-0005, 0006, 0007, 0009, 0010, 0011, 0014, 0016, 0018. Writes no ADR: convection's consistent
+integration and Tet4 stress recovery are textbook with no real alternative at this order; where results go
+(`reactions.json`, `stress.json`) is an Approach cell each.
+
+Roadmap (director: Choose, add or reorder rows): row D is split. D keeps the face-map bugs, the convection
+sphere (rest of E5-05) and element stress recovery (E6-04 without nodal averaging), with #99, #92, #113. A new
+`later` row "Lens mounts and materials" follows D, before "Lens assembly": E6-03 (mount idealizations, ADR),
+the rest of E6-04 (nodal averaging with a flag), E2-03 (OQ-10 review first; its resolution item absorbs #107,
+#116). Exit criterion: mounts on the two-slab fixture; E2-03 resolve test green. The kill criterion
+"D (Lens loads) / R3" on E2-03 moves to it, and "Lens assembly"'s E1-07 criterion names it as the row before.
+
+Core changes, approved with this plan:
+- `crates/rumi-mesh-gmsh/src/mesh.py` and `agent_docs/oracles/gmsh.md` (#103, #104, #105, #106): the
+  face-map checks and the protocol's list of face-map errors.
+- `rumi-core` units: `HeatTransferCoeff`, W/(m²·K).
+- Public API (phos-core and phos call none of it): `rumi_fem::solve_conduction_with` and
+  `rumi_fem::ConvectiveFace`, `element_stress`, `von_mises`, `principal_stresses` (new);
+  `rumi_thermal::run_steady_with_convection` and `rumi_thermal::Convection` (new); `rumi_mesh::write_export`
+  panics on a non-finite value (documented under Panics).
+- `agent_docs/roadmap.md`: the split above. It rewrites D's exit criterion (mounts and E2-03 move out) and
+  moves a kill criterion, which reads as "deviating from this roadmap" (the user's), so the user's approval of
+  this plan is the approval of the split (critic finding 5).
+- No `Cargo.toml` change: faer 0.24's `self_adjoint_eigenvalues` comes with the `linalg` feature, which the
+  workspace's `sparse-linalg` implies (critic's check).
+
+## Milestones
+
+### M1: Face-map holes closed   GitHub: `P133 M1: Face-map holes closed`
+
+Demo: `cargo test -p rumi-mesh-gmsh faces_map -- --nocapture` prints each bad map's error, naming its face;
+`cargo test -p rumi-mesh non_finite`.   Proves: O1, O2
+
+M1's acceptance tests are the fixes' own tests, one per hole, so each is skipped citing the item that fixes
+it and that item unskips it; the milestone is done when none is skipped.
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O1 and O2 acceptance tests, skipped, each citing the item that unskips it | forced (`workflow.md`, TDD: the first item writes them skipped); each in the module whose behaviour it pins, beside plan #60's face-map tests, reusing their temp-copy set-up | `crates/rumi-mesh-gmsh/src/lib.rs` (tests), `crates/rumi-mesh/src/export.rs` (tests) | the four O1/O2 tests listed, ignored (`#[ignore = "#<item>: ..."]`, ADR-0011), each O1 test `println!`s the error for the demo; oracle lines `spec agent_docs/oracles/gmsh.md` and `spec ADR-0018` | none |
+| #103 reuse | `gmsh.md` gains a "Face-map errors" list (no surface, several, an interior surface, two names on one surface, a name equal to another surface's tag); the README's face-map bullet links it instead of listing two cases; `mesh_step`'s rustdoc names all of them | one list in the protocol, the fact's owner (`workflow.md`, Docs), so each later M1 item adds one line there; considered #103's sentence in each of the three places, ruled out because three copies drift as M1 adds three errors | `agent_docs/oracles/gmsh.md`, `crates/rumi-mesh-gmsh/README.md` (+ rustdoc in `lib.rs`) | none: a doc; `scripts/check.sh --fast` green (rustdoc `-D warnings`) | none |
+| #104 reuse | `mesh.py` reads `faces.json` with an `object_pairs_hook` that rejects a repeated name: stderr `faces.json: face 'glass:top' given twice`, exit 1; unskip its O1 test | forced (#104's named fix); considered parsing `faces.json` in Rust before the run, ruled out because the protocol file would then have two parsers | `crates/rumi-mesh-gmsh/src/mesh.py`, `agent_docs/oracles/gmsh.md` | `faces_map_repeated_name_is_an_error_naming_it` | #103 |
+| #106 reuse | `mesh.py` checks each point is a list of three numbers (not `bool`) before matching: stderr `faces.json: face 'glass:top' wants [x, y, z] mm, got [5, 50]`, exit 1; unskip its O1 test | forced (#106's named fix); considered catching Gmsh's exception, ruled out because it fires only for some shapes (a string point fails elsewhere) | `crates/rumi-mesh-gmsh/src/mesh.py`, `agent_docs/oracles/gmsh.md` | `faces_map_malformed_point_is_an_error_naming_it` | #104 |
+| #105 reuse | `mesh.py` rejects a map name equal to `gmsh:<tag>` of any post-fragment surface other than its own match, interior ones included: stderr `faces.json: face 'gmsh:6' at [5, 5, 50] mm has the tag of surface 6`, exit 1; unskip its O1 test | in `mesh.py` because it is the one place that still knows the interior surfaces; considered #105's `read_msh` keeping interior tags, ruled out because it adds a `VolumeMesh` field (public API) for one check, and the doc-only option, because it leaves the silent mis-name | `crates/rumi-mesh-gmsh/src/mesh.py`, `agent_docs/oracles/gmsh.md` | `faces_map_name_of_an_interior_tag_is_an_error_naming_it` | #106 |
+| #102 reuse | `Error::GmshFailed`'s `Display` reads `gmsh faces.json: <detail>` when `status.success()` (a face-map problem found after Gmsh exited 0), `gmsh failed (<status>): <stderr>` otherwise | forced (roadmap row D: `Display` only, no test edit); considered #102's `FaceMap` variant for `mesh_step`, ruled out because three existing tests match `GmshFailed` (ADR-0011) | `crates/rumi-mesh-gmsh/src/lib.rs` | `face_map_error_after_gmsh_exit_0_does_not_say_failed`: a two-names-on-one-surface map's message lacks `exit status: 0` | #105 |
+| #131 reuse | `write_export` asserts every `xyz_mm`, `T_K` and `u_mm` value is finite, panicking with the face tag and field (`export.json: face "glass:top" T_K is NaN`); rustdoc Panics updated; unskip O2 | forced (roadmap row D: `write_export` asserts finite values); a panic as it already asserts lengths; considered rejecting non-finite inputs at each solver's boundary, ruled out because two entry points need it and a NaN can still arise inside a solve | `crates/rumi-mesh/src/export.rs` (+ `crates/rumi-mesh/README.md`) | `non_finite_value_panics` | none |
+
+### M2: A lens can lose heat by convection   GitHub: `P133 M2: A lens can lose heat by convection`
+
+Demo: `cargo test -p rumi-thermal --test sphere_convection -- --nocapture` prints the relative L2 error,
+T at the centre and surface against 5.00 K and 3.33 K above T∞, and the outflow against −0.419 W; a PNG of T
+on the sphere on the PR (`tools/render/render.py` on the run's `result.vtk`, by the orchestrator at the demo).   Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #99 reuse | `crates/rumi-thermal/tests/common/mod.rs` holds `read_json`; `o1_bar_steady.rs`, `o2_rod_generation.rs` and `two_slab.rs` use it, so O3's test starts on it | forced (#99's named fix); first, so O3's test never adds a fourth copy (critic finding 4) | `crates/rumi-thermal/tests/common/mod.rs` (+ the three tests' `mod common;`) | refactor: the three tests still pass | none |
+| # | The `sphere` fixture: `fixtures/step/sphere.py` (OCC sphere R = 10 mm, the lone `PRODUCT` `Open CASCADE STEP translator 7.8 1` renamed `sphere`, `FILE_NAME` pinned, as `two_slab.py`), `sphere.step`, `sphere.faces.json` (`sphere:outer` at (0, 10, 0) mm), recorded in `fixtures/README.md` with its SHA-256; the OCC seam (y = 0, x > 0) and poles (±z) go in `agent_docs/knowledge/11-quirks.md` | a script as `two_slab.py` so it regenerates byte for byte; considered `bar.geo`'s `.geo` route, ruled out because it cannot rename the `PRODUCT`; the point (0, 10, 0) is off the seam and poles (critic's run: uv (π/2, 0), inside) | `fixtures/step/sphere.py`, `fixtures/step/sphere.step` (+ `sphere.faces.json`, `fixtures/README.md`, `11-quirks.md`, test in `crates/rumi-mesh-gmsh/src/lib.rs`) | `sphere_step_gives_region_sphere_and_face_outer`: `mesh_step` gives one region `sphere`, one boundary tag `sphere:outer`, its nodes at r = 10 mm within `COINCIDENT` (oracle: `fixture` `sphere.py`) | none |
+| # | O3 acceptance test, skipped; `HeatTransferCoeff` (W/(m²·K)); `rumi_thermal::Convection { face, h, ambient }` and `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`, which with no convection is `run_steady_from_step` and otherwise returns `Error::NotImplemented` | forced (`workflow.md`, TDD; the test must compile, `CLAUDE.md`, No fake numbers); a second entry point because a seventh parameter on `run_steady_from_step` edits eight call sites in two crates' tests; considered a loads struct, ruled out because only one more input arrives here | `crates/rumi-core/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` (+ `tests/sphere_convection.rs`, `tests/tolerances.rs`) | `sphere_with_convection` ignored citing the last M2 item; oracle line `closed-form` Incropera §3.5 | #99, the fixture item |
+| # | `rumi_fem::solve_conduction_with(mesh, k, source, fixed, convection: &[ConvectiveFace])` (each a face's triangles, h and T∞): `H_ab = h·A/12·(1 + δ_ab)` added to K and `h·T∞·A/3` to f per triangle; `Conduction::reaction` also maps each convective node to its convective heat flow into the body, and its rustdoc says so; a node both fixed and convective keeps its fixed T (documented); `solve_conduction` delegates with `&[]`; rumi-fem README (#92) | additive because `solve_conduction` has eight call sites, four in `tests/patch.rs` (critic finding 1); in the assembly because the Robin term is a matrix term like conduction; consistent because it is the Galerkin form of the Robin term, so the energy balance Σ reactions = −∫q dV that O3's `property` oracle relies on holds to round-off; considered lumped h·A/3 per node, ruled out for that reason | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-fem/src/lib.rs` (+ `crates/rumi-fem/README.md`) | `convective_wall_matches_closed_form`: stacked unit-cube tets, T₀ fixed on x = 0, h to T∞ on x = 1 mm, gives the linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) to round-off (oracle: `closed-form` plane wall with a convective end, Incropera ch. 3); `convection_alone_holds_a_part`: no fixed node, h on every face, q = 0, gives T∞ everywhere | none |
+| # | `run_steady_with_convection` applies each `Convection` to the boundary tag it names (a name no tag has, or a tag also fixed, is `Error::Failed` naming it), passes them to `solve_conduction_with`, records `convection` as a hashed run input (only when given, so existing run ids stay), and adds each convective tag's heat flow to `reactions.json`; rumi-thermal README (#92); unskip O3 | by tag name because a lens's convective faces are named, not planar; considered `FacePlane` selection like `fixed`, ruled out because the sphere and a lens's curved faces lie in no plane; flows in `reactions.json` because it already maps a tag to its heat flow in W; considered a new `convection.json`, ruled out because the outflow is one more boundary heat flow | `crates/rumi-thermal/src/lib.rs` (+ `crates/rumi-thermal/README.md`) | O3 green; `convection_on_an_unknown_face_is_an_error_naming_it` | all above |
+
+### M3: Stresses on every element   GitHub: `P133 M3: Stresses on every element`
+
+Demo: `cargo test -p rumi-structural --test bimaterial_stress -- --nocapture` prints per region the max
+deviation of σ, von Mises and the principal stresses from the closed form; `head <run>/stress.json`.
+Proves: O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O4 acceptance test, skipped | forced (`workflow.md`, TDD); a new file reusing `tests/common` and plan #60 O2's set-up, so `bimaterial_column.rs` is untouched; it reads `stress.json`, so it compiles before the writer exists | `crates/rumi-structural/tests/bimaterial_stress.rs` (+ `tests/tolerances.rs`: a stress tolerance derived as `rumi-fem`'s `STRESS_REL`, σ = D·B·u with u at round-off, not from `DISPLACEMENT_MM`) | `bimaterial_column_stress` ignored citing the last M3 item; oracle line `closed-form` plan #60 O2 | none |
+| # | `rumi_fem::element_stress(mesh, material, loads, u) -> Vec<[Stress; 6]>`: per tet `D (B u − α ΔT [1, 1, 1, 0, 0, 0])`, Voigt as `elastic.rs`; `Loads`' rustdoc records why it stays (#113: the stress pass takes the same thermal load) | reusing `element`'s B and D in `elastic.rs`, so stiffness and stress cannot disagree; takes `&Loads` so the thermal strain is the one the solve used; considered recomputing B in a new module, ruled out because it duplicates the kernel | `crates/rumi-fem/src/elastic.rs`, `crates/rumi-fem/src/lib.rs` | `uniform_strain_gives_hookes_law`: one tet, u = ε·x with ν = 0.3, gives σ = D ε exactly; `free_thermal_expansion_is_stress_free`: u = αΔT·x gives σ = 0 (oracle: `closed-form` Hooke's law) | none |
+| # | `rumi_fem::von_mises([Stress; 6]) -> Stress` and `principal_stresses([Stress; 6]) -> [Stress; 3]` ascending | faer's `self_adjoint_eigenvalues` (sorted ascending; no `Cargo.toml` change, the `linalg` feature is already on) because faer is already rumi-fem's dependency and handles repeated roots; considered the trigonometric closed form (Smith 1961), ruled out because it is hand-built and loses accuracy near repeated eigenvalues, which O4's (s, s, 0) is | `crates/rumi-fem/src/stress.rs`, `crates/rumi-fem/src/lib.rs` | `von_mises_and_principal_closed_forms`: uniaxial s gives (0, 0, s) and \|s\|; pure shear τ gives (−τ, 0, τ) and √3·τ; hydrostatic p gives (p, p, p) and 0 (oracle: `closed-form`) | the element-stress item |
+| # | `run_static` writes `stress.json`: per tet its id, region, `sigma_Pa` (Voigt), `von_mises_Pa` and `principal_Pa`; rumi-structural README (#92); unskip O4 | a per-tet file because Tet4 stress is constant per element and nodal averaging is the next row's; considered a key in `export.json`, ruled out because its faces carry nodal values (ADR-0018) and averaging across the bonded interface is wrong | `crates/rumi-structural/src/lib.rs` (+ `crates/rumi-structural/README.md`) | O4 green | all above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| O3's faceting error is larger than the a-priori bound | the tolerance cannot be justified at 1 mm | the bound is argued before the run (surface nodes lie on the sphere; the volume deficit is O(h²/R²)); if it fails, a CR proposes a finer mesh or a metamorphic check, the user's call (an acceptance test) |
+| `getClosestPoint` or `isInside` misbehaves on the sphere's seam or poles | `sphere:outer` matches no surface | the map point (0, 10, 0) is off the OCC seam (y = 0) and the poles; the fixture item's unit test pins the match |
+| A face both fixed and convective | double BC, unclear meaning | rejected naming the tag (M2 last item) |
+| `Error::GmshFailed` text change breaks a caller's string match | a confusing message elsewhere | only the `status.success()` branch changes; existing tests match the variant and the face names, which stay |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-06 headless: row D split into D (this plan: face-map bugs, convection sphere, element stress) and a new `later` row "Lens mounts and materials" (E6-03, the rest of E6-04, E2-03 with the OQ-10 review, #107, #116): D as written is about 25 items in five milestones, and two of its parts need the human (E6-03's ADR, OQ-10's review) while the rest needs nothing (row: Choose, add or reorder rows).
+- 2026-10-06 headless: critic (claude-fable-5-1) findings applied: 1 `solve_conduction` stays and `solve_conduction_with` is added (eight call sites, four in `patch.rs`); 2 the consistent-vs-lumped reason is the energy balance, not the wall test; 3 the sphere fixture is its own item with its unit test in `rumi-mesh-gmsh`; 4 #99 runs first; 5 the split goes to the user with the oracles; 6 O4's tolerance derived from `STRESS_REL`; 8 no `Cargo.toml` change for faer's eigenvalues; 9 demo output and the PNG's producer named; 10 the fem type is `ConvectiveFace`; 11 `reaction`'s rustdoc, fixed-wins at fem level, and the OCC sphere quirks in `11-quirks.md`. Findings 6 and 7 verified the O4 exactness and the compile order; nothing rejected (row: Choose, add or reorder rows).
+- 2026-10-06 headless: #113 takes its second option, keep `Loads` and record the reason, because flattening edits seven call sites for no outcome (row: Choose, add or reorder rows).
