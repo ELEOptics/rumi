@@ -363,6 +363,33 @@ mod tests {
     }
 
     #[test]
+    fn sphere_step_gives_region_sphere_and_face_outer() {
+        // oracle: fixture fixtures/step/sphere.py (an OCC sphere of R = 10 mm at the origin)
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");
+        let root =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-sphere-{}", std::process::id()));
+        let (_, mesh) = mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, ["sphere"].into(), "regions");
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert_eq!(tags, ["sphere:outer"], "tags");
+        // Every node of the outer face lies on the sphere r = 10 mm (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for tri in &mesh.boundary["sphere:outer"] {
+            for &n in tri {
+                let p = &mesh.nodes[n];
+                let r = (p.x.value().powi(2) + p.y.value().powi(2) + p.z.value().powi(2)).sqrt();
+                assert!(
+                    (r - 10.0).abs() <= tol,
+                    "sphere:outer node {p:?} at r = {r}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn open_mesh_reads_a_run_with_its_names() {
         let step =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
