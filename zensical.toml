@@ -2,7 +2,7 @@
 [project]
 site_name = "Developer docs"
 docs_dir = "dev_docs"
-# serve and build write here: add it to .gitignore
+# serve and build write here; .gitignore already ignores it (/site/)
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
