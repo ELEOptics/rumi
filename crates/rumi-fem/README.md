@@ -37,6 +37,11 @@ elasticity with thermal strain; Tet10 later.
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
   constant in each tet. `loads.body_force` does not enter.
+- `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
+  `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
+- `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
+  (the eigenvalues of the symmetric 3×3 tensor, from faer's self-adjoint eigensolver, which handles repeated
+  roots). All three are NaN if that solver does not converge, possible only for non-finite components.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -55,4 +60,7 @@ tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, an
 u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
 `src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
-every face and no fixed node, T = T∞ everywhere.
+every face and no fixed node, T = T∞ everywhere. The unit test in `src/stress.rs`
+(`von_mises_and_principal_closed_forms`) checks `von_mises` and `principal_stresses` against closed forms:
+uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0, τ) and √3 τ, hydrostatic p gives
+(p, p, p) and 0.

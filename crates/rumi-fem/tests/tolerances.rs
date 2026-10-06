@@ -1,6 +1,6 @@
 //! Test tolerances for rumi-fem (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/patch.rs`, `tests/mms_thermal.rs`, `tests/mms_elastic.rs`,
-//! the unit tests in `src/elastic.rs` and `src/assemble.rs`); each uses a subset.
+//! the unit tests in `src/elastic.rs`, `src/assemble.rs` and `src/stress.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. Tet4 reproduces a linear field exactly, so only the direct solve's
