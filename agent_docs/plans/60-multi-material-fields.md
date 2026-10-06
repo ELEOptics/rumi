@@ -165,6 +165,8 @@ the human decides ADR-0018 before the export code.   Proves: O3
 | #46 reuse | `check-tests-touched.sh` reads the working tree for a single-ref range | forced (#46's fix, named there); considered documenting that the range must be `a..b`, ruled out because its usage takes any `git diff` range, a single ref included | `scripts/check-tests-touched.sh` | `scripts/check-tests-touched.sh 7753b9b` reports no missing `oracle:` line | none |
 | #121 | `dev_docs/index.md` describes the site (its Decisions section, ADR-0018), not the adoption stub, and drops the `.gitignore` step `/site/` already did (CR #120) | edit the two sentences in place, because the rest of the page stays true; considered deleting the adoption text wholesale, ruled out because its Decisions and Serve sections guide the next ADR page | `dev_docs/index.md` | none: a doc; `zensical build --strict` green, no `Replace this stub` line | none |
 | #123 | `zensical.toml`'s `site_dir` comment says `.gitignore` already ignores it (CR #122) | reword the one comment, because only it is untrue; considered deleting it, ruled out because it says where serve and build write | `zensical.toml` | none: a comment; `zensical build --strict` green | none |
+| #126 | `export.schema.json` pins `version` to 1 (`minimum` = `maximum` = 1), so a reader validating against the schema alone rejects a version 2 file (review M4 finding 2) | `#[schemars(range(min = 1, max = 1))]` on `FieldExport::version`, schema regenerated; considered pinning `frame` to `step` too, ruled out because ADR-0018 makes another frame a revisit, not a version bump | `crates/rumi-mesh/src/export.rs`, `crates/rumi-mesh/schema/export.schema.json` | `schema_pins_version_1`; `committed_schema_matches_type` stays green | #73 |
+| #127 | Both O3 tests parse the run's `export.json` into `rumi_mesh::FieldExport`, as O3's row says (review M4 finding 3) | one added line beside `assert_keys`, which stays because serde ignores unknown keys; considered replacing `assert_keys`, ruled out for that reason | `crates/rumi-thermal/tests/two_slab.rs`, `crates/rumi-structural/tests/bimaterial_column.rs` | both `export_matches_nodal` green with the parse | #73 |
 
 ## Risks and spikes
 
@@ -220,3 +222,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: CR #122 accepted (stale comment from #121's worker, `zensical.toml` is not Core): work item #123 in M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 #124 (user): accept
 - 2026-10-06 headless: ADR-0018 accepted per #124; #72 and #73 unblocked (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-06 headless: backlog #126 into M4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: backlog #127 into M4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: review M4 round 1 finding 1 stays plain issue #128: `scripts/` is Core (row: Split, CR triage, commit order, wave dispatch).
