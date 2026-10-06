@@ -17,7 +17,8 @@ use serde_json::{Map, Value, json};
 /// upstream is the mesh run.
 ///
 /// `k` is keyed by region name (`VolumeMesh::regions`: a part's STEP name, else `gmsh:<volume tag>`). A
-/// region with no entry is `Error::Failed` naming it; there is no default material.
+/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` naming it; there is no
+/// default material.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
@@ -60,6 +61,18 @@ fn steady_run(
                 .ok_or_else(|| failed("material", format!("region {r} has no conductivity")))
         })
         .collect::<Result<_, _>>()?;
+    let unused: Vec<&str> = k
+        .keys()
+        .filter(|name| !mesh.regions.contains(name))
+        .map(String::as_str)
+        .collect();
+    if !unused.is_empty() {
+        let detail = format!(
+            "conductivity for no region of the mesh: {}",
+            unused.join(", ")
+        );
+        return Err(failed("material", detail));
+    }
     // Each boundary tag's distinct nodes.
     let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
         .boundary
@@ -383,6 +396,35 @@ mod tests {
         match e {
             Err(Error::Failed { detail, .. }) => assert!(detail.contains("glass"), "{detail}"),
             other => panic!("want Error::Failed naming glass, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn material_for_no_region_is_an_error_naming_it() {
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-extramat-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let mut k = k_t(1.0);
+        k.insert("glas".to_string(), Conductivity::new(1.0));
+        let e = steady_run(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &k,
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("glas"), "{detail}"),
+            other => panic!("want Error::Failed naming glas, got {other:?}"),
         }
     }
 }
