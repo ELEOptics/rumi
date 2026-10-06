@@ -22,9 +22,11 @@ IO and the mesh checkers are E4-02.
   per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
   and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types
   (`serde`, `schemars::JsonSchema`); `schema/export.schema.json` is `schema_for!(FieldExport)`, committed.
+  Panics when a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
+  not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
 
 ## Test
 `cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
 the VTK test compares a one-tet mesh against hand-written legacy VTK text. The export tests parse a two-tet
-mesh's export back into `FieldExport` and check the committed schema equals `schema_for!(FieldExport)`: after
+mesh's export back into `FieldExport`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
 changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.
