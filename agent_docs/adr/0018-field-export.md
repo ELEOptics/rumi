@@ -1,10 +1,11 @@
 # ADR-0018: Field export on named faces, `export.json`
 
-Status: proposed
+Status: accepted
 Date: 2026-10-05
 
 Backlog: E7-03. Plan: [#60], outcome O3. Builds on ADR-0010 (provenance) and ADR-0014 (rumi's output ends at
 fields on tagged faces).
+Decided by the human on [#124], 2026-10-06: accepted as written (frame `"step"`; `rumi-mesh` gains `schemars`).
 
 ## Context
 
@@ -67,6 +68,7 @@ keeps the two equal. One writer, `rumi_mesh::write_export`, takes the run id and
 - Revisit when phos-core needs element fields (stress, E6-04), a frame other than the STEP's, or JSON size
   matters on the lens assembly mesh.
 
+[#124]: https://github.com/ELEOptics/rumi/issues/124
 [#25]: https://github.com/ELEOptics/rumi/issues/25
 [#4]: https://github.com/ELEOptics/rumi/issues/4
 [#60]: https://github.com/ELEOptics/rumi/issues/60

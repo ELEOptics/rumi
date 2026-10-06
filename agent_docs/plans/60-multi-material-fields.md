@@ -219,3 +219,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: #72's Files gain `crates/rumi-mesh/Cargo.toml` and `Cargo.lock`: #71 generated the schema with `schemars` 0.8, a workspace dependency no crate uses yet, so the sync test needs it in `rumi-mesh` ; the generator source is on #72 (row: Split, CR triage, commit order, wave dispatch). The edge itself puts a new crate in `Cargo.lock`, so it is the user's (row: adding a dependency, as #86) and goes to them with ADR-0018's decision.
 - 2026-10-05 headless: CR #122 accepted (stale comment from #121's worker, `zensical.toml` is not Core): work item #123 in M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 #124 (user): accept
+- 2026-10-06 headless: ADR-0018 accepted per #124; #72 and #73 unblocked (row: Choose, add or reorder rows, milestone acceptance within the plan).
