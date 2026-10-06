@@ -29,7 +29,7 @@ subprocesses exchanging files.
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, temporary)
- rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ)
+ rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (on `ruststep`)

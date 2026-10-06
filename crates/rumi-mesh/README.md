@@ -1,6 +1,6 @@
 # rumi-mesh
 
-Volume meshes and the Gmsh MSH 4.1 ASCII reader. Walking-skeleton subset of plan #4: Tet4 only; VTK XML/OBJ
+Volume meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4 only; VTK XML/OBJ
 IO and the mesh checkers are E4-02.
 
 ## Key types
