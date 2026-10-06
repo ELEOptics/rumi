@@ -27,7 +27,6 @@ fn r_m(xyz: &Value) -> f64 {
 }
 
 #[test]
-#[ignore = "#139: run_steady_with_convection does not apply convection yet"]
 fn sphere_with_convection() {
     // Solid sphere R = 10 mm at the origin, one face named `sphere:outer` (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");

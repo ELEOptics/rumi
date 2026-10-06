@@ -34,12 +34,7 @@ pub fn run_steady_from_step(
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    let (mesh_run, mesh) =
-        rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
-            what: "gmsh",
-            detail: e.to_string(),
-        })?;
-    steady_run(&mesh, &mesh_run.id, fixed, k, q, runs_root)
+    run_steady_with_convection(step, mesh_size, fixed, &[], k, q, runs_root)
 }
 
 /// Convection on one boundary face: heat leaves through it at `h` × (T − `ambient`) per unit area.
@@ -53,10 +48,14 @@ pub struct Convection {
     pub ambient: Temperature,
 }
 
-/// `run_steady_from_step` with convection on the faces `convection` names.
+/// `run_steady_from_step` with convection on the boundary tags `convection` names (`rumi_fem::solve_conduction_with`).
 ///
-/// With no convection it is `run_steady_from_step`, the same run. Applying convection is not implemented
-/// yet (#139): any `convection` returns `Error::NotImplemented`.
+/// A name no boundary tag has, or a tag also fixed, is `Error::Failed` naming it. `convection` is a run
+/// input only when given, so with no convection this is `run_steady_from_step`, the same run id.
+/// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
+/// body loses heat). A node on several fixed or convective tags (an edge, including one between a fixed and
+/// a convective tag, where the solver's reaction sums both) splits its reaction equally among them, so the
+/// tags' flows still sum to the total, `-∫ q dV` in steady state.
 pub fn run_steady_with_convection(
     step: &Path,
     mesh_size: Length,
@@ -66,19 +65,33 @@ pub fn run_steady_with_convection(
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    if !convection.is_empty() {
-        return Err(Error::NotImplemented {
-            what: "rumi_thermal::run_steady_with_convection",
-        });
-    }
-    run_steady_from_step(step, mesh_size, fixed, k, q, runs_root)
+    let (mesh_run, mesh) =
+        rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
+        })?;
+    steady_run_with(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
 }
 
-/// Everything after meshing: select, solve, write the run.
+/// Everything after meshing, with no convection.
+#[cfg(test)]
 fn steady_run(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
     fixed: &[(FacePlane, Temperature)],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_with(mesh, mesh_run, fixed, &[], k, q, runs_root)
+}
+
+/// Everything after meshing: select, solve, write the run.
+fn steady_run_with(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
     k: &BTreeMap<String, Conductivity>,
     q: HeatGeneration,
     runs_root: &Path,
@@ -137,7 +150,25 @@ fn steady_run(
         }
     }
 
-    let sol = rumi_fem::solve_conduction(mesh, &k_tet, &vec![q; mesh.nodes.len()], &fixed_t)
+    let mut faces = Vec::with_capacity(convection.len());
+    for c in convection {
+        let Some(triangles) = mesh.boundary.get(&c.face) else {
+            let detail = format!("convection on {}, which no boundary face has", c.face);
+            return Err(failed("face selection", detail));
+        };
+        if fixed_tags.contains(&c.face.as_str()) {
+            let detail = format!("{} is both fixed and convective", c.face);
+            return Err(failed("face selection", detail));
+        }
+        faces.push(rumi_fem::ConvectiveFace {
+            triangles: triangles.clone(),
+            h: c.h,
+            t_inf: c.ambient,
+        });
+    }
+
+    let source = vec![q; mesh.nodes.len()];
+    let sol = rumi_fem::solve_conduction_with(mesh, &k_tet, &source, &fixed_t, &faces)
         .map_err(|e| failed("conduction solve", e.to_string()))?;
 
     let xyz = |n: usize| {
@@ -158,14 +189,19 @@ fn steady_run(
             (tag.to_string(), field)
         })
         .collect();
-    // A node on several fixed tags (an edge) splits its reaction equally among them.
+    // A node on several fixed or convective tags (an edge) splits its reaction equally among them.
+    let flow_tags: Vec<&str> = fixed_tags
+        .iter()
+        .copied()
+        .chain(convection.iter().map(|c| c.face.as_str()))
+        .collect();
     let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
-    for tag in &fixed_tags {
+    for tag in &flow_tags {
         for &n in &tag_nodes[tag] {
             *shares.entry(n).or_default() += 1.0;
         }
     }
-    let reactions: Map<String, Value> = fixed_tags
+    let reactions: Map<String, Value> = flow_tags
         .iter()
         .map(|tag| {
             let q: f64 = tag_nodes[tag]
@@ -187,15 +223,26 @@ fn steady_run(
         .collect();
     let k_bytes = serde_json::to_vec(&k_json).map_err(|e| failed("json", e.to_string()))?;
     let q_bytes = q.value().to_string();
+    let convection_json: Vec<Value> = convection
+        .iter()
+        .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
+        .collect();
+    let convection_bytes =
+        serde_json::to_vec(&convection_json).map_err(|e| failed("json", e.to_string()))?;
+    let mut inputs: Vec<(&str, &[u8])> = vec![
+        ("fixed", &fixed_bytes),
+        ("k", &k_bytes),
+        ("q", q_bytes.as_bytes()),
+    ];
+    // Only when given, so a run with no convection keeps the id it had before convection existed.
+    if !convection.is_empty() {
+        inputs.push(("convection", &convection_bytes));
+    }
     let run = Run::create(
         runs_root,
         "rumi-thermal",
         env!("CARGO_PKG_VERSION"),
-        &[
-            ("fixed", &fixed_bytes),
-            ("k", &k_bytes),
-            ("q", q_bytes.as_bytes()),
-        ],
+        &inputs,
         std::slice::from_ref(mesh_run),
     )?;
     for (name, value) in [
@@ -467,6 +514,103 @@ mod tests {
             Err(Error::Failed { detail, .. }) => assert!(detail.contains("glas"), "{detail}"),
             other => panic!("want Error::Failed naming glas, got {other:?}"),
         }
+    }
+
+    fn convect(face: &str) -> Convection {
+        Convection {
+            face: face.to_string(),
+            h: HeatTransferCoeff::new(10.0),
+            ambient: Temperature::new(300.0),
+        }
+    }
+
+    #[test]
+    fn convection_on_an_unknown_face_is_an_error_naming_it() {
+        let root = std::env::temp_dir().join(format!("rumi-thermal-conv-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let e = steady_run_with(
+            &cube(),
+            &mesh_run.id,
+            &[],
+            &[convect("t:z2")],
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:z2"), "{detail}"),
+            other => panic!("want Error::Failed naming t:z2, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convection_on_a_fixed_face_is_an_error_naming_it() {
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convfix-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let e = steady_run_with(
+            &cube(),
+            &mesh_run.id,
+            &fixed,
+            &[convect("t:z1")],
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
+        match e {
+            Err(Error::Failed { detail, .. }) => assert!(detail.contains("t:z1"), "{detail}"),
+            other => panic!("want Error::Failed naming t:z1, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convective_and_fixed_flows_balance_and_convection_is_a_run_input() {
+        // Fixed at 400 K on z = 1, convection to 300 K on z = 0 (both its tags), no source: in steady state
+        // the heat in through z = 1 leaves through z = 0, and the reactions of all three tags sum to zero.
+        let root =
+            std::env::temp_dir().join(format!("rumi-thermal-convbal-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let conv = [convect("t:z0a"), convect("t:z0b")];
+        let q0 = HeatGeneration::default();
+        let id = steady_run_with(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
+            .expect("thermal run");
+        let dir = root.join(id.as_str());
+        let r = read(&dir.join("reactions.json"));
+        let r = r.as_object().unwrap();
+        assert_eq!(r.len(), 3, "fixed and convective tags: {r:?}");
+        let flow = |t: &str| r[t].as_f64().unwrap();
+        let (into, out) = (flow("t:z1"), flow("t:z0a") + flow("t:z0b"));
+        assert!(into > 0.0 && out < 0.0, "{r:?}");
+        assert!(
+            (into + out).abs() <= tolerances::HEAT_FLOW_REL * into,
+            "{r:?}"
+        );
+
+        let m = Run::open(&root, &id).unwrap().manifest;
+        assert!(m.inputs.contains_key("convection"));
+        // No convection: the run's inputs are those of `steady_run`, so existing run ids stay.
+        let plain = steady_run_with(&cube(), &mesh_run.id, &fixed, &[], &k_t(1.0), q0, &root)
+            .expect("thermal run");
+        assert_eq!(
+            plain,
+            steady_run(&cube(), &mesh_run.id, &fixed, &k_t(1.0), q0, &root).unwrap()
+        );
+        let m = Run::open(&root, &plain).unwrap().manifest;
+        assert!(!m.inputs.contains_key("convection"));
     }
 
     #[test]
