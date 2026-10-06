@@ -8,7 +8,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   fix T on faces picked by plane, solve, write `nodal.json`, `fields.json`, `reactions.json` (provisional
   formats, plan #4 Decisions). A tag is fixed when all its boundary nodes lie in a plane; `reactions.json`
   holds each fixed tag's heat flow into the body (W), a node on several fixed tags split equally among them.
-  Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
+  `k` is a `&BTreeMap<String, Conductivity>` keyed by region (`VolumeMesh::regions`: the STEP part name, e.g.
+  `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry is
+  `Error::Failed` naming it, never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
   applied at every node as a consistent load (`rumi_fem::solve_conduction`), so the reactions include the heat
   generated.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
@@ -17,5 +19,6 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 
 ## Test
 `cargo test -p rumi-thermal`. Unit tests use a hand-built cube (no Gmsh). The acceptance tests `tests/o1_bar_steady.rs` (plan #4)
-and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, the parabola q·z·(L − z)/(2k))
+and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, the parabola q·z·(L − z)/(2k)),
+and `tests/two_slab.rs` (plan #60 O1: `metal` under `glass`, series conduction through a composite wall),
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.

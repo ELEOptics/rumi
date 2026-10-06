@@ -7,6 +7,7 @@
 
 mod tolerances;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
@@ -43,7 +44,7 @@ fn column_under_self_weight() {
         &step,
         Length::new(5.0),
         &[(plane(Axis::Z, 0.0), t), (plane(Axis::Z, length_mm), t)],
-        Conductivity::new(1.0),
+        &BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(1.0))]),
         HeatGeneration::default(),
         &runs_root,
     )

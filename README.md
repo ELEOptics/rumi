@@ -65,6 +65,17 @@ STEP + materials + loads + BCs
   → apply perturbations → evaluate WFE, focus shift, LOS, MTF, (fiber coupling)
 ```
 
+Materials are given per region, keyed by the part's STEP name (a part with no name is `gmsh:<volume tag>`);
+a region with no material is an error, never a default:
+
+```rust
+let k = BTreeMap::from([
+    ("metal".to_string(), Conductivity::new(200.0)),
+    ("glass".to_string(), Conductivity::new(1.0)),
+]);
+let run = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed, &k, q, &runs_root)?;
+```
+
 ### Physics scope by version
 
 | Domain | v1 | v1.1 | Later |

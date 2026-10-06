@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::COINCIDENT;
-use rumi_core::{Conductivity, Error, HeatGeneration, Length, Temperature};
-use rumi_thermal::{Axis, FacePlane, RunId};
+use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
+use rumi_thermal::{Axis, FacePlane, run_steady_from_step};
 use serde_json::Value;
 
 fn read_json(path: &Path) -> Value {
@@ -25,23 +25,7 @@ fn z_of(xyz: &Value) -> f64 {
     xyz[2].as_f64().expect("xyz_mm[2] is a number")
 }
 
-/// `rumi_thermal::run_steady_from_step` with a conductivity per region, the signature plan #60 names.
-/// #67 gives it that signature, replaces this body with the call and unskips the test.
-fn run_steady_from_step(
-    _step: &Path,
-    _mesh_size: Length,
-    _fixed: &[(FacePlane, Temperature)],
-    _k: &BTreeMap<String, Conductivity>,
-    _q: HeatGeneration,
-    _runs_root: &Path,
-) -> Result<RunId, Error> {
-    Err(Error::NotImplemented {
-        what: "rumi_thermal::run_steady_from_step with a conductivity per region (#67)",
-    })
-}
-
 #[test]
-#[ignore = "#67: run_steady_from_step takes a conductivity per region in the last M2 item"]
 fn series_wall() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");

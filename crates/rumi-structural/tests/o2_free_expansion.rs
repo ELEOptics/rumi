@@ -3,6 +3,7 @@
 
 mod tolerances;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
@@ -38,7 +39,7 @@ fn bar_free_expansion() {
         &step,
         Length::new(5.0),
         &[(plane(Axis::Z, 0.0), hot), (plane(Axis::Z, length), hot)],
-        Conductivity::new(1.0),
+        &BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(1.0))]),
         HeatGeneration::default(),
         &runs_root,
     )

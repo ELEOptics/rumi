@@ -6,6 +6,7 @@
 
 mod tolerances;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::COINCIDENT;
@@ -42,7 +43,7 @@ fn rod_parabolic_profile() {
             (plane(0.0), Temperature::new(t0)),
             (plane(length_mm), Temperature::new(t0)),
         ],
-        Conductivity::new(k),
+        &BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(k))]),
         HeatGeneration::new(q),
         &runs_root,
     )
