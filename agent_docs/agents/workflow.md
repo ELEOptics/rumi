@@ -98,10 +98,13 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   new run starts: those repos log `skipped: updating director` until the runs still going finish. A background run that exits 0 and commits starts the next tick at once; a failed
   or no-op run waits the 5 minutes. To tick now by hand: `launchctl kickstart gui/$(id -u)/com.cure.director`.
 - **Pushes** (Pushover). Normal: a decision is needed (with its code), an escalation was closed without an
-  answer and reopened, a plan PR is ready for review. Low: an answer was applied, a run failed, a plan issue
+  answer and reopened, a plan PR is ready for review, `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
+  `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is). Low: an answer was applied, a run failed, a plan issue
   has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
-  holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), `~/.config/cure`
+  holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
+  `repos.txt` isn't `owner/name [tree=own] [path]` (`bad repos.txt line`, one push per line, logged as
+  `skipped: bad line`; nothing runs for it), `~/.config/cure`
   couldn't fast-forward for a day (`<host>: config stuck (dirty | diverged | pull failed)`; this Mac runs with old
   settings until it's clean).
 - **Escalations**: a question you own becomes a `decision-needed` issue with Context, Options and its
@@ -271,6 +274,8 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 - A CR parks its item, not the plan. The orchestrator discards the item's partial changes, labels it
   `blocked`, and carries on with other ready items. The accepted core change becomes a work item that
   the parked item runs `After`. CRs that need you are asked together at the end of the wave.
+- A stale doc a worker reports is filed as a CR by the orchestrator after the item is committed; its fix
+  is a work item in the same milestone (an ADR: reported to the user, not filed).
 - Who decides: the orchestrator decides CRs that keep every invariant. You decide CRs that change an
   invariant, an ADR, or plan scope. A decision is a comment, a label (`cr:accepted` or `cr:rejected`)
   and a reason. An accepted CR becomes work items in the current milestone. Rejected CRs stay, so the
@@ -281,7 +286,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 
 ## Done
 
-- Work item: its test was red, then green. `check.sh --fast` is green. Only its files changed. Committed, labelled `done`, the red and green output on the issue, and listed in the PR body.
+- Work item: its test was red, then green. `check.sh --fast` is green. Only its files changed. The docs that describe what it changed are true; a stale one outside its Files is reported. Committed, labelled `done`, the red and green output on the issue, and listed in the PR body.
 - Wave: its items committed, full `check.sh` green, pushed.
 - Milestone: all its items `done`, acceptance tests unskipped and green, full `check.sh` green on the pushed head (run by the orchestrator), `Review M<k>: 0 blocking` on the PR, demoed.
 - Plan: every milestone done, full `check.sh` green on the pushed head, docs updated where behaviour changed, `CLAUDE.md` commands re-verified
