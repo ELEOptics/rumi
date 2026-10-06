@@ -94,7 +94,7 @@ class VectorClimTest(unittest.TestCase):
 
     def test_vector_field_clim_is_magnitude(self):
         sys.path.insert(0, str(RENDER.parent))
-        sys.dont_write_bytecode = True  # no __pycache__ beside render.py
+        sys.dont_write_bytecode = True  # keeps the render import from writing bytecode
         import render as render_mod
 
         with tempfile.TemporaryDirectory() as d:
