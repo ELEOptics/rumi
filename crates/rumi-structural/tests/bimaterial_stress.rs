@@ -20,7 +20,6 @@ use rumi_structural::{Axis, ElasticMaterial, FacePlane, run_static};
 use common::{read_json, upstream_of};
 
 #[test]
-#[ignore = "#143: run_static does not write stress.json yet"]
 fn bimaterial_column_stress() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");

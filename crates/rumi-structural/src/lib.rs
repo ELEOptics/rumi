@@ -16,8 +16,10 @@ use serde_json::{Map, Value, json};
 /// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
 /// to its material; a region with no material, or a material for no region, is `Error::Failed`. Each
 /// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
-/// `nodal.json`, `fields.json`, `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK,
-/// point data `T_K` and `u_mm`) in a run under `runs_root` whose upstream is `thermal_run`.
+/// `nodal.json`, `fields.json`, `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt
+/// `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`),
+/// `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a
+/// run under `runs_root` whose upstream is `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// Gmsh mesh run, read with `rumi_mesh_gmsh::open_mesh`.
@@ -118,6 +120,23 @@ pub fn run_static(
     };
     let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
+    // Tet4 stress is constant per tet: one entry per tet, in tet id order.
+    let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
+        .map_err(|e| failed("element stress", e.to_string()))?;
+    let stress: Vec<Value> = sigma
+        .iter()
+        .zip(&mesh.regions)
+        .enumerate()
+        .map(|(t, (&s, region))| {
+            json!({
+                "id": t,
+                "region": region,
+                "sigma_Pa": s.map(|c| c.value()),
+                "von_mises_Pa": rumi_fem::von_mises(s).value(),
+                "principal_Pa": rumi_fem::principal_stresses(s).map(|c| c.value()),
+            })
+        })
+        .collect();
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -171,6 +190,7 @@ pub fn run_static(
     for (name, value) in [
         ("nodal.json", Value::from(nodal)),
         ("fields.json", Value::from(fields)),
+        ("stress.json", Value::from(stress)),
     ] {
         let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
         std::fs::write(run.dir.join(name), text)?;
