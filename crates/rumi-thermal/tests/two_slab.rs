@@ -197,6 +197,8 @@ fn export_matches_nodal() {
     let schema = export_schema();
     let export = read_json(&dir.join("export.json"));
     assert_keys("export.json", &export, &schema);
+    let _: rumi_mesh::FieldExport =
+        serde_json::from_value(export.clone()).expect("export.json parses into FieldExport");
     assert_eq!(export["version"], 1);
     assert_eq!(export["run"], run.as_str());
     assert_eq!(export["frame"], "step");
