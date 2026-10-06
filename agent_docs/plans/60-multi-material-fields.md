@@ -149,6 +149,7 @@ Proves: O2
 | #70 | `run_static` takes `&BTreeMap<String, ElasticMaterial>` per region; unskip O2 | a map, as `run_steady_from_step`, so both products take materials one way; considered `&[(&str, ElasticMaterial)]`, ruled out as there (a repeated name) | `crates/rumi-structural/src/lib.rs` (loads the mesh through `open_mesh`) (+ call sites in `o2_free_expansion.rs`, `o4_gravity_column.rs`; `crates/rumi-structural/README.md`, `README.md`) | O2 green | #68, #69, #52, #110 |
 | #111 | `run_static`'s two material errors are tested: a missing region and an unused key each give `Failed { what: "material" }` naming it (review M3 finding 1) | in `bimaterial_column.rs`, reusing its thermal run, so no new Gmsh call; considered unit tests in `rumi-structural/src/lib.rs`, ruled out because `run_static` needs a thermal run on disk | `crates/rumi-structural/tests/bimaterial_column.rs` | `bimaterial_column` asserts both errors and their names | #70 |
 | #112 | `.gitignore` ignores `__pycache__/`; `test_render.py`'s `dont_write_bytecode` comment says what it does (review M3 finding 3) | ignore rather than `python -B` in the README, so no run can dirty the tree; considered documenting `-B`, ruled out because it relies on every caller | `.gitignore`, `tools/render/test_render.py` | running `test_render` leaves `git status --short` clean | #52 |
+| #115 | `bimaterial_column.rs`'s `oracle:` rationale states the stresses right: with ν = 0 the side rollers carry σ_xx = σ_yy = −EαΔT per part, σ_zz = 0 (review M3 round 2 finding 1) | the reviewer's wording, matching `elastic.rs`'s sibling unit test comment; considered deleting the rationale, ruled out because the `oracle:` line should say why the closed form is exact | `crates/rumi-structural/tests/bimaterial_column.rs` (comment only) | none: a comment; `bimaterial_column` stays green | #111 |
 
 ### M4: Fields phos-core can read   GitHub: `P60 M4: Fields phos-core can read`
 
@@ -207,3 +208,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: backlog #111 into M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #112 into M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: review M3 round 1 findings 2 and 4 stay plain issues #113, #114: 2's fix is a choice the #69 Behaviour cell already made, 4 is file-wide across ten tests (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: backlog #115 into M3 (row: Split, CR triage, commit order, wave dispatch).
