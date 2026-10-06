@@ -16,8 +16,8 @@ use serde_json::{Map, Value, json};
 /// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
 /// to its material; a region with no material, or a material for no region, is `Error::Failed`. Each
 /// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
-/// `nodal.json`, `fields.json` and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
-/// `runs_root` whose upstream is `thermal_run`.
+/// `nodal.json`, `fields.json`, `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK,
+/// point data `T_K` and `u_mm`) in a run under `runs_root` whose upstream is `thermal_run`.
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// Gmsh mesh run, read with `rumi_mesh_gmsh::open_mesh`.
@@ -175,6 +175,14 @@ pub fn run_static(
         let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
         std::fs::write(run.dir.join(name), text)?;
     }
+    let export = rumi_mesh::write_export(
+        &mesh,
+        run.id.as_str(),
+        &[thermal_run.as_str(), mesh_run.as_str()],
+        None,
+        Some(&u),
+    );
+    std::fs::write(run.dir.join("export.json"), export)?;
     let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)

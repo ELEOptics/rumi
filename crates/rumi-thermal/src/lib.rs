@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
 /// solves steady conduction with the conductivity `k[region]` in each region's tets and the uniform heat
-/// source `q`, and writes `nodal.json`, `fields.json`,
+/// source `q`, and writes `nodal.json`, `fields.json`, `export.json` (ADR-0018, `T_K` per face),
 /// `reactions.json` and `result.vtk` (legacy VTK, point data `T_K`) in a run under `runs_root` whose
 /// upstream is the mesh run.
 ///
@@ -174,6 +174,14 @@ fn steady_run(
         let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
         std::fs::write(run.dir.join(name), text)?;
     }
+    let export = rumi_mesh::write_export(
+        mesh,
+        run.id.as_str(),
+        &[mesh_run.as_str()],
+        Some(&sol.temperature),
+        None,
+    );
+    std::fs::write(run.dir.join("export.json"), export)?;
     let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)

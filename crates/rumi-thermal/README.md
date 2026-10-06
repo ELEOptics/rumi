@@ -6,7 +6,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 ## Key types
 - `run_steady_from_step(step, mesh_size, fixed, k, q, runs_root) -> Result<RunId, Error>`: mesh with Gmsh,
   fix T on faces picked by plane, solve, write `nodal.json`, `fields.json`, `reactions.json` (provisional
-  formats, plan #4 Decisions). A tag is fixed when all its boundary nodes lie in a plane; `reactions.json`
+  formats, plan #4 Decisions), `export.json` (ADR-0018: per face tag `nodes`, `xyz_mm`, `T_K`, with `run`,
+  `upstream` and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`). A tag is fixed when all its boundary nodes lie in a plane; `reactions.json`
   holds each fixed tag's heat flow into the body (W), a node on several fixed tags split equally among them.
   `k` is a `&BTreeMap<String, Conductivity>` keyed by region (`VolumeMesh::regions`: the STEP part name, e.g.
   `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry is

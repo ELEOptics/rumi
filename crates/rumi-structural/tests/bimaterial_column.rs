@@ -194,7 +194,6 @@ fn assert_keys(what: &str, obj: &Value, schema: &Value) {
 }
 
 #[test]
-#[ignore = "#73: the structural run writes export.json there"]
 fn export_matches_nodal() {
     // O3 (plan #60): the O2 run's export.json, per ADR-0018.
     // oracle: spec ADR-0018 and its committed JSON Schema; property every export value equals the

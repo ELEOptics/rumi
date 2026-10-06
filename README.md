@@ -59,7 +59,8 @@ STEP + materials + loads + BCs
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements
-  → fields on tagged faces and elements, with frames and provenance (rumi-jobs)
+  → fields on tagged faces and elements, with frames and provenance (rumi-jobs):
+    each thermal and structural run dir holds export.json (ADR-0018), the file phos-core reads
 ═══ phos-core ═══
   → per optical face: RBM (6-DOF) + residual → Zernike + grid sag; dn/dT per element
   → apply perturbations → evaluate WFE, focus shift, LOS, MTF, (fiber coupling)

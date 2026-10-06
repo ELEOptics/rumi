@@ -14,7 +14,8 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   on the faces in the plane. Reads the mesh from the thermal run's upstream mesh run with `rumi_mesh_gmsh::open_mesh` (so regions carry
   `names.json`'s names) and T from the
   thermal run's `nodal.json`; writes `nodal.json` (`id`, `xyz_mm`, `u_mm`) and `fields.json` (per face tag:
-  `nodes`, `xyz_mm`, `u_mm`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`
+  `nodes`, `xyz_mm`, `u_mm`), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
+  and mesh runs) and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`
   and `body_force`; upstream the thermal run.
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
