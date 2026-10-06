@@ -3,9 +3,11 @@
 //! all four sides, expands along z only, each part at its own α.
 //!
 //! oracle: closed-form laterally constrained bimaterial column with ν = 0: u_x = u_y = 0 and
-//! u_z = α_m·ΔT·z below the interface, α_m·ΔT·L_m + α_g·ΔT·(z − L_m) above it. With ν = 0 the lateral
-//! rollers carry no stress and every stress is zero, so the 1D solution satisfies the 3D equations exactly;
-//! it is piecewise linear with the interface a mesh face, so Tet4 reproduces it to round-off.
+//! u_z = α_m·ΔT·z below the interface, α_m·ΔT·L_m + α_g·ΔT·(z − L_m) above it. With ν = 0, σ_zz
+//! depends on ε_zz alone, so σ_zz = 0 gives ε_zz = αΔT in each part; the side rollers carry the uniform
+//! σ_xx = σ_yy = −EαΔT per part, and the interface (normal z) carries no traction, so the 1D solution
+//! satisfies the 3D equations exactly; it is piecewise linear with the interface a mesh face, so Tet4
+//! reproduces it to round-off.
 
 mod common;
 mod tolerances;
