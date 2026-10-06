@@ -10,10 +10,12 @@ use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod stress;
 mod tet4;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
+pub use stress::{principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
