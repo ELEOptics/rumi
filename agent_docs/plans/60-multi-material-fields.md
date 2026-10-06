@@ -135,7 +135,7 @@ temperature; a PNG of T on the PR.   Proves: O1
 | #97 | `steady_run`'s unused-material check tests keys against a set of the regions, not a scan per key (review M2 round 2 finding 4) | a `BTreeSet<&str>` built once; considered reusing the `k_tet` pass, ruled out because it mixes the two checks whose order 859c614 fixes | `crates/rumi-thermal/src/lib.rs` | refactor: `material_for_no_region_is_an_error_naming_it` and `region_without_a_material_is_an_error_naming_it` stay green | #90 |
 | #101 | A `gmsh:<id>` face-map name is checked against the tags before any rename, so key order in `faces.json` does not decide it (review M2 round 3 finding 1) | a snapshot of the boundary tags taken once before the dim-2 loop; considered checking the live map plus the renamed record, ruled out because the snapshot states the rule (a name may not take another surface's original tag) directly | `crates/rumi-mesh-gmsh/src/lib.rs` | `faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it`: `{"x": [5, 5, 50], "gmsh:11": [5, 5, 0]}` is an error naming `gmsh:11` | #96 |
 
-### M3: Two materials deform   GitHub: `P60 M3: Two materials deform`
+### M3: Two materials deform ✅ done 2026-10-05   GitHub: `P60 M3: Two materials deform`
 
 Demo: `cargo test -p rumi-structural --test bimaterial_column -- --nocapture`; a PNG of u (warped) on the PR.
 Proves: O2
@@ -211,3 +211,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-05 headless: review M3 round 1 findings 2 and 4 stay plain issues #113, #114: 2's fix is a choice the #69 Behaviour cell already made, 4 is file-wide across ten tests (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #115 into M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-05 headless: backlog #117 into M3; review M3 round 3 finding 1 stays plain issue #116: it adds a function to `rumi-mesh`, outside M3's Files, across three files (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: review M3 round 4: 0 blocking; its two findings came after round 3 and stay plain issues #118, #119 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-05 headless: M3 accepted: O2's oracle is closed-form (`bimaterial_column.rs::bimaterial_column`, green, max nodal error 2.2e-16 mm) and M3 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
