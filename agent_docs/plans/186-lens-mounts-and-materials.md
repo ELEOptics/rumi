@@ -1,6 +1,6 @@
 # Plan #186: Lens mounts and materials: verified bugs, mounts by face name, nodal stress, rumi-materials
 
-Status: approved 2026-10-06
+Status: done 2026-10-06
 Branch: `plan/186-lens-mounts-and-materials`   PR: #203   Depends on: plan #133   Roadmap: `agent_docs/roadmap.md`, row E
 
 ## Problem
@@ -304,3 +304,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: #248's Test is a new `records_hold_physical_values`, not an extended `records_are_well_formed`: `check-tests-touched.sh` needs an added `#[test]`. CR #249 (stale `rumi-materials` README after #248) accepted as #250 in M4; a crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 4: 0 blocking, 1 backlog (the #248 row's Behaviour cell named the wrong test), fixed in this plan file, which the orchestrator owns; nothing pulled in (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M4 accepted. O7 (`url` MIL-HDBK-5J, `spec` #107) has machine oracles and runs unskipped and green; the full `scripts/check.sh` is green on 8033349 (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-06 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green on 742f6f4 (bare-`#[ignore]` check, `cargo deny` 0.20.2, fmt, clippy, tests, rustdoc, `uvx zensical` site build) and `scripts/check.sh --fast` green, with `core.hooksPath` `.githooks`, Gmsh 4.15.2 from `tools/oracle-gmsh/.venv` on `PATH`, `uv` 0.12.23, rustc 1.94.1.
+- 2026-10-06 headless: plan done; merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
