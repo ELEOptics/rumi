@@ -8,12 +8,13 @@ use faer::{Mat, Side};
 use rumi_core::{Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
-use crate::{Conduction, Error, tet4};
+use crate::{Conduction, ConvectiveFace, Error, tet4};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per tet, indexed like
 /// `VolumeMesh::tets`, constant in each tet), the heat source `source`
 /// (one value per node, interpolated linearly in each tet) and the nodal temperatures in `fixed`
-/// (node index → T). Every face not fixed is insulated.
+/// (node index → T). Every face not fixed is insulated: this is [`solve_conduction_with`] with no
+/// convective face.
 ///
 /// `f` is the consistent load `f_i = ∫ N_i q dV`: for a tet of volume V, `f_a = V/20 · (q_a + Σ_b q_b)`.
 ///
@@ -32,6 +33,34 @@ pub fn solve_conduction(
     source: &[HeatGeneration],
     fixed: &BTreeMap<usize, Temperature>,
 ) -> Result<Conduction, Error> {
+    solve_conduction_with(mesh, k, source, fixed, &[])
+}
+
+/// [`solve_conduction`] with convective faces: through each [`ConvectiveFace`] the heat flow
+/// `h (T∞ − T)` per unit area enters the body (a Robin condition).
+///
+/// Each face triangle of area A (in m²) adds the consistent Galerkin term `H_ab = h·A/12·(1 + δ_ab)` to K
+/// and `h·T∞·A/3` to each of its three nodes in f (Zienkiewicz, Taylor and Zhu, *The Finite Element
+/// Method: Its Basis and Fundamentals*, 7th ed., ch. 3). Consistent, not lumped, so that the energy
+/// balance below holds to round-off.
+///
+/// `reaction[n]` holds every fixed node and every node of a convective triangle. Its value is the heat flow
+/// entering the body at `n` from outside, `(K_c T − f_q)_n` with `K_c` the conduction matrix and `f_q`
+/// the source load alone: at a fixed node the flow that holds its temperature (sign convention:
+/// [`solve_conduction`]); at a free convective node its convective heat flow `(f_h − H T)_n`, positive
+/// where the ambient heats the body; at a node both fixed and convective, the sum of the two. A node both
+/// fixed and convective keeps its fixed temperature. The reactions sum to `-∫ q dV`.
+///
+/// Convection with `h > 0` holds a part on its own, so a part with a convective face needs no fixed node.
+/// A triangle node that is not a mesh node returns [`Error::NodeOutOfRange`]; the other errors are
+/// [`solve_conduction`]'s.
+pub fn solve_conduction_with(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+) -> Result<Conduction, Error> {
     let n = mesh.nodes.len();
     if source.len() != n {
         return Err(Error::SourceLength {
@@ -46,6 +75,13 @@ pub fn solve_conduction(
         });
     }
     if let Some((&node, _)) = fixed.range(n..).next() {
+        return Err(Error::NodeOutOfRange { node, nodes: n });
+    }
+    if let Some(&node) = convection
+        .iter()
+        .flat_map(|c| c.triangles.iter().flatten())
+        .find(|&&node| node >= n)
+    {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
     // Free node → equation number.
@@ -78,27 +114,49 @@ pub fn solve_conduction(
             ke
         })
         .collect();
+    // The convective load f_h, apart from the source load so the reactions can leave it out.
+    let mut load_h = vec![0.0; n];
+    let robin: Vec<([usize; 3], [[f64; 3]; 3])> = convection
+        .iter()
+        .flat_map(|c| c.triangles.iter().map(move |t| (c, t)))
+        .map(|(c, &t)| {
+            let ha = c.h.value() * triangle_area(t.map(|i| xyz[i]));
+            for &node in &t {
+                load_h[node] += ha * c.t_inf.value() / 3.0;
+            }
+            let he = std::array::from_fn(|a| {
+                std::array::from_fn(|b| ha / 12.0 * if a == b { 2.0 } else { 1.0 })
+            });
+            (t, he)
+        })
+        .collect();
 
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
     for (node, e) in eq.iter().enumerate() {
         if let &Some(i) = e {
-            rhs[(i, 0)] = load[node];
+            rhs[(i, 0)] = load[node] + load_h[node];
         }
     }
-    for (t, ke) in mesh.tets.iter().zip(&elements) {
-        for a in 0..4 {
-            let Some(i) = eq[t[a]] else { continue };
-            for b in 0..4 {
-                match (eq[t[b]], fixed.get(&t[b])) {
+    let mut scatter = |nodes: &[usize], ke: &dyn Fn(usize, usize) -> f64| {
+        for (a, &na) in nodes.iter().enumerate() {
+            let Some(i) = eq[na] else { continue };
+            for (b, &nb) in nodes.iter().enumerate() {
+                match (eq[nb], fixed.get(&nb)) {
                     // Lower triangle only: that is the side the Cholesky reads.
-                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke[a][b])),
+                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke(a, b))),
                     (Some(_), _) => {}
-                    (None, Some(tb)) => rhs[(i, 0)] -= ke[a][b] * tb.value(),
+                    (None, Some(tb)) => rhs[(i, 0)] -= ke(a, b) * tb.value(),
                     (None, None) => unreachable!("a node is free or fixed"),
                 }
             }
         }
+    };
+    for (t, ke) in mesh.tets.iter().zip(&elements) {
+        scatter(t, &|a, b| ke[a][b]);
+    }
+    for (t, he) in &robin {
+        scatter(t, &|a, b| he[a][b]);
     }
 
     let mut temperature: Vec<Temperature> = (0..n)
@@ -120,8 +178,12 @@ pub fn solve_conduction(
         }
     }
 
-    let mut reaction: BTreeMap<usize, f64> =
-        fixed.keys().map(|&node| (node, -load[node])).collect();
+    let mut reaction: BTreeMap<usize, f64> = fixed
+        .keys()
+        .copied()
+        .chain(robin.iter().flat_map(|(t, _)| *t))
+        .map(|node| (node, -load[node]))
+        .collect();
     for (t, ke) in mesh.tets.iter().zip(&elements) {
         for a in 0..4 {
             if let Some(r) = reaction.get_mut(&t[a]) {
@@ -140,9 +202,193 @@ pub fn solve_conduction(
     })
 }
 
+/// Area of the triangle `x` (m² for `x` in m).
+fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
+    let [u, v] = [1, 2].map(|i| [0, 1, 2].map(|c| x[i][c] - x[0][c]));
+    let w = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
+}
+
+// `src/elastic.rs` loads the same file privately; one shared crate-level `mod` would mean editing it.
+#[cfg(test)]
+#[allow(clippy::duplicate_mod)]
+#[path = "../tests/tolerances.rs"]
+mod tolerances;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::{HeatTransferCoeff, Length, Point3};
+    use rumi_predicates::{Orientation, orient3d};
+
+    /// `nx` cubes of side `side` mm stacked along x from the origin, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1)
+    /// diagonal and made positive. Node `(i, j, k)` is `(k · 2 + j) (nx + 1) + i`.
+    fn stacked_cubes(nx: usize, side: f64) -> VolumeMesh {
+        let node = |i: usize, j: usize, k: usize| (k * 2 + j) * (nx + 1) + i;
+        let mut nodes = Vec::new();
+        for k in 0..=1 {
+            for j in 0..=1 {
+                for i in 0..=nx {
+                    nodes.push(Point3 {
+                        x: Length::new(i as f64 * side),
+                        y: Length::new(j as f64 * side),
+                        z: Length::new(k as f64 * side),
+                    });
+                }
+            }
+        }
+        let perms = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let mut tets = Vec::new();
+        for i in 0..nx {
+            for perm in perms {
+                let mut c = [i, 0, 0];
+                let mut tet = [node(i, 0, 0); 4];
+                for (step, &a) in perm.iter().enumerate() {
+                    c[a] += 1;
+                    tet[step + 1] = node(c[0], c[1], c[2]);
+                }
+                let o =
+                    |t: [usize; 4]| orient3d(nodes[t[0]], nodes[t[1]], nodes[t[2]], nodes[t[3]]);
+                if o(tet) == Orientation::Negative {
+                    tet.swap(2, 3);
+                }
+                assert_eq!(o(tet), Orientation::Positive);
+                tets.push(tet);
+            }
+        }
+        VolumeMesh {
+            nodes,
+            tets,
+            ..Default::default()
+        }
+    }
+
+    /// The tet faces that belong to one tet only: the mesh's boundary triangles.
+    fn boundary_triangles(mesh: &VolumeMesh) -> Vec<[usize; 3]> {
+        let mut count: BTreeMap<[usize; 3], usize> = BTreeMap::new();
+        for t in &mesh.tets {
+            for skip in 0..4 {
+                let mut f = [0; 3];
+                let mut m = 0;
+                for (a, &n) in t.iter().enumerate() {
+                    if a != skip {
+                        f[m] = n;
+                        m += 1;
+                    }
+                }
+                f.sort_unstable();
+                *count.entry(f).or_default() += 1;
+            }
+        }
+        count
+            .into_iter()
+            .filter(|&(_, c)| c == 1)
+            .map(|(f, _)| f)
+            .collect()
+    }
+
+    #[test]
+    fn convective_wall_matches_closed_form() {
+        // Plane wall of length L = 1 mm along x: T0 fixed on x = 0, h to T∞ on x = L, insulated
+        // elsewhere. T is linear with T(L) = (k T0/L + h T∞)/(k/L + h) (Incropera, ch. 3). Tet4 holds a
+        // linear field and the consistent Robin term integrates h T v exactly, so only round-off remains.
+        let side_mm = 0.5;
+        let mesh = stacked_cubes(2, side_mm);
+        let (k, h, t0, t_inf) = (1.0, 1000.0, 400.0, 300.0);
+        let l_mm = 1.0;
+        let l_m = Length::new(l_mm).m();
+        let t_l = (k * t0 / l_m + h * t_inf) / (k / l_m + h);
+        // The node coordinates are multiples of 0.5 mm, exact in binary, so x compares exactly.
+        let on = |n: usize, x: f64| mesh.nodes[n].x.value() == x;
+        let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+            .filter(|&n| on(n, 0.0))
+            .map(|n| (n, Temperature::new(t0)))
+            .collect();
+        let face = ConvectiveFace {
+            triangles: boundary_triangles(&mesh)
+                .into_iter()
+                .filter(|f| f.iter().all(|&n| on(n, l_mm)))
+                .collect(),
+            h: HeatTransferCoeff::new(h),
+            t_inf: Temperature::new(t_inf),
+        };
+        assert_eq!(face.triangles.len(), 2);
+        let sol = solve_conduction_with(
+            &mesh,
+            &vec![Conductivity::new(k); mesh.tets.len()],
+            &vec![HeatGeneration::default(); mesh.nodes.len()],
+            &fixed,
+            std::slice::from_ref(&face),
+        )
+        .expect("solve");
+        for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
+            let want = t0 + (t_l - t0) * p.x.value() / l_mm;
+            assert!(
+                (t.value() - want).abs() <= super::tolerances::TEMPERATURE_K,
+                "node {n}: T = {} K, want {want} K",
+                t.value()
+            );
+        }
+        // Q = k A (T0 − T(L)) / L enters at x = 0 and leaves by convection at x = L.
+        let area_m2 = Length::new(side_mm).m().powi(2);
+        let want_q = k * area_m2 * (t0 - t_l) / l_m;
+        let q = |x: f64| -> f64 {
+            sol.reaction
+                .iter()
+                .filter(|&(&n, _)| on(n, x))
+                .map(|(_, r)| r.value())
+                .sum()
+        };
+        let rel = super::tolerances::HEAT_FLOW_REL;
+        assert!(
+            (q(0.0) - want_q).abs() <= rel * want_q,
+            "Q in = {} W, want {want_q} W",
+            q(0.0)
+        );
+        assert!(
+            (q(l_mm) + want_q).abs() <= rel * want_q,
+            "Q conv = {} W, want {} W",
+            q(l_mm),
+            -want_q
+        );
+    }
+
+    #[test]
+    fn convection_alone_holds_a_part() {
+        let mesh = stacked_cubes(2, 0.5);
+        let t_inf = 293.15;
+        let face = ConvectiveFace {
+            triangles: boundary_triangles(&mesh),
+            h: HeatTransferCoeff::new(10.0),
+            t_inf: Temperature::new(t_inf),
+        };
+        let sol = solve_conduction_with(
+            &mesh,
+            &vec![Conductivity::new(1.0); mesh.tets.len()],
+            &vec![HeatGeneration::default(); mesh.nodes.len()],
+            &BTreeMap::new(),
+            &[face],
+        )
+        .expect("solve");
+        for (n, t) in sol.temperature.iter().enumerate() {
+            assert!(
+                (t.value() - t_inf).abs() <= super::tolerances::TEMPERATURE_K,
+                "node {n}: T = {} K, want {t_inf} K",
+                t.value()
+            );
+        }
+    }
 
     #[test]
     fn wrong_length_conductivity_is_an_error() {

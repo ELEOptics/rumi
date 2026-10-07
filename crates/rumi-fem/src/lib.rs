@@ -1,40 +1,57 @@
-//! In-house Tet4 finite elements (ADR-0006): steady conduction on a `VolumeMesh`.
+//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
+//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet.
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
 
 use std::collections::BTreeMap;
 
-use rumi_core::{HeatFlow, Temperature};
+use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod stress;
 mod tet4;
 
-pub use assemble::solve_conduction;
-pub use elastic::{ElasticMaterial, Loads, solve_elastic};
+pub use assemble::{solve_conduction, solve_conduction_with};
+pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
+pub use stress::{principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conduction {
     /// Temperature at every mesh node, indexed like `VolumeMesh::nodes`.
     pub temperature: Vec<Temperature>,
-    /// Heat flow into the body at each fixed node (sign convention: [`solve_conduction`]).
+    /// Heat flow into the body at each fixed node and each convective node (meaning and sign convention:
+    /// [`solve_conduction`], [`solve_conduction_with`]).
     pub reaction: BTreeMap<usize, HeatFlow>,
+}
+
+/// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
+/// [`solve_conduction_with`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConvectiveFace {
+    /// The face's boundary triangles, as mesh node indices (`VolumeMesh::boundary`'s Tri3). Orientation is
+    /// not used.
+    pub triangles: Vec<[usize; 3]>,
+    /// Heat transfer coefficient.
+    pub h: HeatTransferCoeff,
+    /// Ambient temperature T∞.
+    pub t_inf: Temperature,
 }
 
 /// Why a solve failed.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Error {
-    /// A fixed node index is not a mesh node.
+    /// A fixed node or a convective triangle's node is not a mesh node.
     NodeOutOfRange {
         /// The offending index.
         node: usize,
         /// How many nodes the mesh has.
         nodes: usize,
     },
-    /// A per-node input (heat source, temperature, body force) does not have one value per mesh node, or
+    /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
     /// a per-tet input (conductivity, elastic material) does not have one value per tet (then `nodes` is
     /// the tet count).
     SourceLength {
@@ -44,8 +61,8 @@ pub enum Error {
         nodes: usize,
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
-    /// fixed temperature, or displacement components that leave a rigid-body motion free), a free node
-    /// is in no tet, or a tet is degenerate.
+    /// fixed temperature and no convective face, or displacement components that leave a rigid-body
+    /// motion free), a free node is in no tet, or a tet is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,
@@ -56,7 +73,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NodeOutOfRange { node, nodes } => {
-                write!(f, "fixed node {node} is not in the mesh ({nodes} nodes)")
+                write!(
+                    f,
+                    "fixed or convective node {node} is not in the mesh ({nodes} nodes)"
+                )
             }
             Error::SourceLength { len, nodes } => {
                 write!(
@@ -67,9 +87,9 @@ impl std::fmt::Display for Error {
             }
             Error::Singular { detail } => write!(
                 f,
-                "system is singular ({detail}); fix a temperature (conduction) or enough displacement \
-                 components to remove every rigid-body motion (elasticity) on every connected part, \
-                 and check no free node is outside every tet"
+                "system is singular ({detail}); fix a temperature or add a convective face \
+                 (conduction) or fix enough displacement components to remove every rigid-body motion \
+                 (elasticity) on every connected part, and check no free node is outside every tet"
             ),
         }
     }
@@ -95,5 +115,28 @@ pub(crate) fn one_tet() -> rumi_mesh::VolumeMesh {
         ],
         tets: vec![[0, 1, 2, 3]],
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Conductivity, HeatGeneration};
+
+    /// Oracle: `spec` #137, a convective face holds a part (`convection_alone_holds_a_part`), so the
+    /// singular message names it as a remedy.
+    #[test]
+    fn singular_message_names_convection() {
+        let mesh = one_tet();
+        let err = solve_conduction_with(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::default(); 4],
+            &BTreeMap::new(),
+            &[],
+        )
+        .expect_err("no fixed node and no convective face");
+        assert!(matches!(err, Error::Singular { .. }), "{err:?}");
+        assert!(err.to_string().contains("convective face"), "{err}");
     }
 }

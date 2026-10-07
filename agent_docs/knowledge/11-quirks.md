@@ -28,3 +28,10 @@
   after fragmenting, never from the import tags. (4) With the venv's `bin` first on `PATH`, `python3`
   resolves to `.venv/bin/python3` (a symlink to the base interpreter; `pyvenv.cfg` makes `import gmsh`
   work, also from a child process and under `env -i PATH=...`). Script and output: issue #62.
+- 2026-10-06 (#136) — Gmsh 4.15.2's OCC sphere (`occ.addSphere(0, 0, 0, R)`, `fixtures/step/sphere.py`) is
+  one surface with parameters (u, v) in [0, 2π] × [−π/2, π/2]: u is the longitude from +x towards +y, v the
+  latitude. Its seam is the half meridian u = 0 = 2π (y = 0, x > 0) and its poles are v = ±π/2 (±z), where
+  the parametrization is two-valued or degenerate (not tested there); keep a face-map point off both, e.g.
+  (0, R, 0) at (u, v) = (π/2, 0). Gmsh writes the lone solid's `PRODUCT` as
+  `'Open CASCADE STEP translator 7.8 1'` (no `.1` suffix, unlike an assembly's parts) in both its id and name
+  fields; after renaming, `getEntityName(3, 1)` on merge is `Shapes/sphere`.

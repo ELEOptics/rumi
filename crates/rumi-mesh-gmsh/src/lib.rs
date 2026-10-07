@@ -27,11 +27,11 @@ pub enum Error {
         /// What went wrong when asking `python3` for `gmsh.__version__`.
         detail: String,
     },
-    /// `python3 mesh.py` ran and failed.
+    /// `python3 mesh.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
     GmshFailed {
         /// Its exit status.
         status: std::process::ExitStatus,
-        /// Its stderr, which carries Gmsh's error lines.
+        /// Its stderr, which carries Gmsh's error lines, or the face-map error when `status` is 0.
         stderr: String,
     },
     /// Reading the STEP file or writing the run directory.
@@ -56,6 +56,10 @@ impl std::fmt::Display for Error {
                 "gmsh {GMSH_VERSION} is not usable ({detail}); install it from {REQUIREMENTS} \
                  and put the venv's bin on PATH (tools/oracle-gmsh/README.md)"
             ),
+            // Exit 0 means Gmsh meshed and the client then found a face-map problem.
+            Error::GmshFailed { status, stderr } if status.success() => {
+                write!(f, "gmsh faces.json: {stderr}")
+            }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
@@ -79,9 +83,11 @@ impl From<std::io::Error> for Error {
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
-/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A point on no
-/// surface, on more than one, or on an interior surface (a bonded interface between two solids) is
-/// [`Error::GmshFailed`] naming the face. `python3` on
+/// `[x, y, z]` on the face, mm; a hashed run input `faces.json`): each takes its map name. A name given
+/// twice, a point that is not three finite numbers, a point on no surface, on more than one, or on an
+/// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
+/// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
+/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -357,6 +363,33 @@ mod tests {
     }
 
     #[test]
+    fn sphere_step_gives_region_sphere_and_face_outer() {
+        // oracle: fixture fixtures/step/sphere.py (an OCC sphere of R = 10 mm at the origin)
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");
+        let root =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-sphere-{}", std::process::id()));
+        let (_, mesh) = mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, ["sphere"].into(), "regions");
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert_eq!(tags, ["sphere:outer"], "tags");
+        // Every node of the outer face lies on the sphere r = 10 mm (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for tri in &mesh.boundary["sphere:outer"] {
+            for &n in tri {
+                let p = &mesh.nodes[n];
+                let r = (p.x.value().powi(2) + p.y.value().powi(2) + p.z.value().powi(2)).sqrt();
+                assert!(
+                    (r - 10.0).abs() <= tol,
+                    "sphere:outer node {p:?} at r = {r}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn open_mesh_reads_a_run_with_its_names() {
         let step =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -467,6 +500,187 @@ mod tests {
         assert!(text.contains("glass:top"), "{text}");
         assert!(text.contains("glass:lid"), "{text}");
         assert!(!text.contains("interior"), "{text}");
+    }
+
+    #[test]
+    fn face_map_error_after_gmsh_exit_0_does_not_say_failed() {
+        // #102: the client finds two names on one surface after Gmsh exited 0, so Gmsh did not fail.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-exit0",
+            r#"{"glass:top": [5, 5, 50], "glass:lid": [2, 2, 50]}"#,
+        )
+        .to_string();
+        assert!(!text.contains("exit status: 0"), "{text}");
+        assert!(text.starts_with("gmsh faces.json: "), "{text}");
+        assert!(text.contains("glass:lid"), "{text}");
+    }
+
+    /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns
+    /// the error the run must fail with, printed for the milestone demo.
+    // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three
+    // numbers, on one boundary surface whose tag no other surface holds.
+    fn faces_map_error(dir_name: &str, faces: impl AsRef<[u8]>) -> Error {
+        let dir = std::env::temp_dir().join(format!("{dir_name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(dir.join("two_slab.faces.json"), faces).unwrap();
+        let e = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap_err();
+        println!("{e}");
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        e
+    }
+
+    #[test]
+    fn faces_map_repeated_name_is_an_error_naming_it() {
+        // #104's reproduction: JSON keeps the last of a repeated key, so glass:top silently names z = 0.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-repeated",
+            r#"{"glass:top": [5, 5, 50], "glass:top": [5, 5, 0]}"#,
+        )
+        .to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_name_repeated_with_one_point_is_an_error_naming_it() {
+        // Even a harmless-looking exact repeat is refused: the map is one entry per name.
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-repeatedsame",
+            r#"{"glass:top": [5, 5, 50], "glass:top": [5, 5, 50]}"#,
+        )
+        .to_string();
+        assert!(text.contains("'glass:top' given twice"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_name_of_an_interior_tag_is_an_error_naming_it() {
+        // #105's reproduction: `gmsh:6` is the bonded metal/glass interface (Gmsh 4.15.2), an interior
+        // surface, so the name would shadow it.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-interiortag", r#"{"gmsh:6": [5, 5, 50]}"#).to_string();
+        assert!(text.contains("gmsh:6"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_name_of_its_own_surface_tag_is_accepted() {
+        // The collision, not the `gmsh:` prefix, is the fault: surface 11 is the z = 50 mm face
+        // (Gmsh 4.15.2), so naming it `gmsh:11` shadows nothing.
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-owntag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            r#"{"gmsh:11": [5, 5, 50]}"#,
+        )
+        .unwrap();
+        let (_, mesh) = mesh_step(&step, Length::new(5.0), &dir.join("runs")).unwrap();
+        assert!(mesh.boundary.contains_key("gmsh:11"));
+    }
+
+    #[test]
+    fn faces_map_malformed_point_is_an_error_naming_it() {
+        // #106's reproduction: a point of two coordinates.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-badpoint", r#"{"glass:top": [5, 50]}"#).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_point_with_a_bool_coordinate_is_an_error_naming_it() {
+        // Python counts `true` as the number 1, so the check must refuse a `bool` by name.
+        let text = faces_map_error("rumi-mesh-gmsh-boolpoint", r#"{"glass:top": [5, 5, true]}"#)
+            .to_string();
+        assert!(
+            text.contains("face 'glass:top' wants [x, y, z] mm, got [5, 5, True]"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn faces_map_non_finite_point_is_an_error_naming_it() {
+        // #147's reproduction: Python's `json` reads the non-standard `NaN` as a float.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text =
+            faces_map_error("rumi-mesh-gmsh-nanpoint", r#"{"glass:top": [5, 5, NaN]}"#).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_infinite_point_is_an_error_naming_it() {
+        // #149: the second non-finite literal Python's `json` reads as a float.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-infpoint",
+            r#"{"glass:top": [5, Infinity, 5]}"#,
+        )
+        .to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_oversized_integer_point_is_an_error_naming_it() {
+        // #151's reproduction: Python's `json` reads a 400-digit integer as an `int` too large for a
+        // float, and `math.isfinite` raised `OverflowError` naming no face.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let faces = format!(r#"{{"glass:top": [5, 5, {}]}}"#, "9".repeat(400));
+        let text = faces_map_error("rumi-mesh-gmsh-bigintpoint", &faces).to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("wants [x, y, z] mm"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_huge_finite_point_is_an_error_naming_it() {
+        // #155's reproduction: `1e200` is a finite float, but squaring the gap to the closest point in
+        // `on_surface` raised `OverflowError` naming no face.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-hugepoint",
+            r#"{"glass:top": [5, 5, 1e200]}"#,
+        )
+        .to_string();
+        assert!(text.contains("glass:top"), "{text}");
+        assert!(text.contains("lies on 0 surfaces"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_not_an_object_is_an_error() {
+        // #146's reproduction: a list of pairs is not a map from face name to point.
+        let text = faces_map_error("rumi-mesh-gmsh-notobject", r#"[["glass:top", [5, 5, 50]]]"#)
+            .to_string();
+        assert!(text.contains("want an object"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_not_json_is_an_error() {
+        // #150's reproduction: a truncated object is a JSON syntax error, which died in a traceback.
+        let text =
+            faces_map_error("rumi-mesh-gmsh-notjson", r#"{"glass:top": [5, 5, 50],"#).to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_not_utf8_is_an_error() {
+        // #156's reproduction: a Latin-1 `é` is not UTF-8, and the decode error died in a traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let text = faces_map_error("rumi-mesh-gmsh-notutf8", b"{\"gl\xe9ss:top\": [5, 5, 50]}")
+            .to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
-//! `tests/bimaterial_column.rs`); each uses a subset.
+//! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -21,3 +21,14 @@ pub const DISPLACEMENT_MM: f64 = 1e-8;
 /// 5 mm mesh of the 100 mm bar. A safety factor of 4 for the unstructured tets (edges longer than the
 /// nominal size, the Galerkin constant, and the lateral components the 3D mesh adds) gives 2.5e-3.
 pub const COLUMN_SAG_REL: f64 = 2.5e-3;
+
+/// Element stress error, relative to E·α·ΔT of the element's region (plan #133, O4), derived as
+/// rumi-fem's `STRESS_REL`: σ = D·(B·u − αΔT·[1, 1, 1, 0, 0, 0]) with u exact to round-off, so only
+/// round-off remains. Not from `DISPLACEMENT_MM`, which bounds u far above its round-off. A priori, as for
+/// `DISPLACEMENT_MM`: δu is about 1e-16 × cond(K) × u_max, under 2e-12 mm for plan #60's O2 column
+/// (cond(K) below 1e6, u_max 0.017 mm); B's entries are about 1/h, so with four nodes and a tet height
+/// above 0.5 mm on the 5 mm mesh the strain error is under 2e-11, about 1.1e-7 of the smaller αΔT
+/// (glass, 1.4e-4). Von Mises and the principal stresses (a symmetric 3×3 eigenproblem) add only
+/// round-off relative to |σ|. 1e-6 sits clear of that and six decades below a missing thermal strain
+/// or a region given the other part's material (both off by more than 10%).
+pub const STRESS_REL: f64 = 1e-6;

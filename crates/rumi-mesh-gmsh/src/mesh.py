@@ -4,29 +4,73 @@ rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `fa
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
-point must lie, within `params["coincident_mm"]`, on exactly one surface after fragmenting, or the run
-fails naming the face. `names.json` lists every named volume (Gmsh's raw `getEntityName`, which the Rust
-reader turns into a region) and every mapped surface (the map name).
+name must appear once, its point be three finite numbers a double can hold and lie, within `params["coincident_mm"]`, on exactly one surface after
+fragmenting, and not equal `gmsh:<tag>` of any other surface, interior ones included, or the run fails
+naming the face. `names.json` lists every named volume (Gmsh's raw
+`getEntityName`, which the Rust reader turns into a region) and every mapped surface (the map name).
 """
 
 import json
+import math
 import os
 import sys
 
 import gmsh
+
+
+def unique_names(pairs):
+    """`object_pairs_hook` for `faces.json`: a repeated name fails the run (JSON keeps only the last)."""
+    out = {}
+    for name, value in pairs:
+        if name in out:
+            print(f"faces.json: face {name!r} given twice", file=sys.stderr)
+            sys.exit(1)
+        out[name] = value
+    return out
+
 
 with open("params.json") as f:
     params = json.load(f)
 faces = {}
 if os.path.exists("faces.json"):
     with open("faces.json") as f:
-        faces = json.load(f)
+        try:
+            faces = json.load(f, object_pairs_hook=unique_names)
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            print(f"faces.json: not JSON: {e}", file=sys.stderr)
+            sys.exit(1)
+if not isinstance(faces, dict):
+    print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
+    sys.exit(1)
+
+
+def finite_number(c):
+    # `bool` is an `int` in Python, so exclude it; Python's `json` reads `NaN` and `Infinity` as
+    # floats, so require finite; it reads a long integer literal as an `int` too large for a float,
+    # on which `math.isfinite` raises `OverflowError`, so such an `int` counts only if `float` takes it.
+    if isinstance(c, bool):
+        return False
+    if isinstance(c, int):
+        try:
+            float(c)
+        except OverflowError:
+            return False
+        return True
+    return isinstance(c, float) and math.isfinite(c)
+
+
+for name, point in faces.items():
+    # Gmsh's own error for a bad point names no face.
+    if not (isinstance(point, list) and len(point) == 3 and all(finite_number(c) for c in point)):
+        print(f"faces.json: face {name!r} wants [x, y, z] mm, got {point!r}", file=sys.stderr)
+        sys.exit(1)
 
 
 def on_surface(tag, point):
     """True when `point` is within `coincident_mm` of surface `tag`, inside its trimmed face."""
     closest, uv = gmsh.model.getClosestPoint(2, tag, point)
-    distance = sum((c - p) ** 2 for c, p in zip(closest, point)) ** 0.5
+    # Not `(c - p) ** 2`: float `**` raises `OverflowError` for a large finite point; `math.dist` does not.
+    distance = math.dist(closest, point)
     # The projection is onto the untrimmed surface: check it lies on this face, not a coplanar neighbour.
     return distance <= params["coincident_mm"] and gmsh.model.isInside(2, tag, uv, parametric=True) > 0
 
@@ -50,6 +94,14 @@ try:
         if len(hits) != 1:
             print(
                 f"faces.json: face {name!r} at {point} mm lies on {len(hits)} surfaces {hits}, want 1",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        # Checked here, where interior surfaces are still known: the client sees only boundary tags.
+        clash = [tag for tag in surfaces if tag != hits[0] and name == f"gmsh:{tag}"]
+        if clash:
+            print(
+                f"faces.json: face {name!r} at {point} mm has the tag of surface {clash[0]}",
                 file=sys.stderr,
             )
             sys.exit(1)

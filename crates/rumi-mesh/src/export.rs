@@ -47,7 +47,13 @@ pub struct FaceField {
 /// `export.json` text (ADR-0018) for `mesh`'s boundary faces, written by run `run` whose upstream chain,
 /// nearest first, is `upstream`. Each face carries its nodes ascending with their coordinates, nodal
 /// `temperature` (`T_K`) and `displacement` (`u_mm`), each when `Some`. The frame is `step`: the mesh's
-/// coordinates are the STEP file's. Panics when a field's length is not the node count.
+/// coordinates are the STEP file's.
+///
+/// # Panics
+///
+/// When a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
+/// not finite (JSON has no NaN or Inf; `serde_json` would write `null`, breaking the schema). The message
+/// names the face and field: `export.json: face "glass:top" T_K is NaN`.
 pub fn write_export(
     mesh: &VolumeMesh,
     run: &str,
@@ -82,6 +88,13 @@ pub fn write_export(
                 u_mm: displacement
                     .map(|u| nodes.iter().map(|&i| u[i].map(|c| c.value())).collect()),
             };
+            assert_finite(tag, "xyz_mm", field.xyz_mm.iter().flatten());
+            if let Some(t) = &field.t_k {
+                assert_finite(tag, "T_K", t.iter());
+            }
+            if let Some(u) = &field.u_mm {
+                assert_finite(tag, "u_mm", u.iter().flatten());
+            }
             (tag.clone(), field)
         })
         .collect();
@@ -94,6 +107,13 @@ pub fn write_export(
     };
     // Plain structs, string keys and numbers: serialising cannot fail.
     serde_json::to_string_pretty(&export).expect("FieldExport serialises")
+}
+
+/// Panics naming `tag` and `field` when a value in `values` is not finite.
+fn assert_finite<'a>(tag: &str, field: &str, mut values: impl Iterator<Item = &'a f64>) {
+    if let Some(v) = values.find(|v| !v.is_finite()) {
+        panic!("export.json: face {tag:?} {field} is {v}");
+    }
 }
 
 #[cfg(test)]
@@ -170,6 +190,60 @@ mod tests {
             assert!(face.get("u_mm").is_none(), "{tag} has u_mm");
             assert!(face.get("T_K").is_some(), "{tag} has no T_K");
         }
+    }
+
+    #[test]
+    fn non_finite_value_panics() {
+        // oracle: spec ADR-0018 and crates/rumi-mesh/schema/export.schema.json: `T_K` and `u_mm` items
+        // are numbers, and JSON has no NaN or Inf.
+        let message = |r: std::thread::Result<String>| -> String {
+            let e = r.expect_err("write_export returned text for a non-finite value");
+            e.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default()
+        };
+        let mesh = two_tets();
+
+        // Node 4 lies on both tags, so either may be named.
+        let mut t = [300.0; 5].map(Temperature::new);
+        t[4] = Temperature::new(f64::NAN);
+        let text = message(std::panic::catch_unwind(|| {
+            write_export(&mesh, "run-t", &["mesh-0"], Some(&t), None)
+        }));
+        assert!(text.contains("T_K"), "{text}");
+        assert!(
+            text.contains("glass:top") || text.contains("gmsh:7"),
+            "{text}"
+        );
+
+        // Node 0 lies on `gmsh:7` only.
+        let t = [300.0; 5].map(Temperature::new);
+        let mut u = [[0.0; 3]; 5].map(|c| c.map(Length::new));
+        u[0][2] = Length::new(f64::INFINITY);
+        let text = message(std::panic::catch_unwind(|| {
+            write_export(&mesh, "run-s", &["run-t"], Some(&t), Some(&u))
+        }));
+        assert!(text.contains("u_mm"), "{text}");
+        assert!(text.contains("gmsh:7"), "{text}");
+    }
+
+    #[test]
+    fn non_finite_node_coordinate_panics() {
+        // oracle: spec ADR-0018 and crates/rumi-mesh/schema/export.schema.json: `xyz_mm` items are
+        // numbers, and JSON has no NaN or Inf.
+        let mut mesh = two_tets();
+        // Node 0 lies on `gmsh:7` only.
+        mesh.nodes[0].x = Length::new(f64::NAN);
+        let e = std::panic::catch_unwind(|| write_export(&mesh, "run-m", &[], None, None))
+            .expect_err("write_export returned text for a non-finite coordinate");
+        let text = e
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(text.contains("xyz_mm"), "{text}");
+        assert!(text.contains("gmsh:7"), "{text}");
     }
 
     #[test]

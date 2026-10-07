@@ -20,16 +20,38 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one
    surface whose closest point (`getClosestPoint`) is within `coincident_mm` of its point and inside the
    trimmed face (`isInside`, parametric), so a coplanar neighbour does not count; exits non-zero with a
-   stderr line naming the face when no surface or more than one matches (the client returns
-   `Error::GmshFailed`); meshes in 3D; writes `mesh.msh` and `names.json`.
+   stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
+   hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
+   ones included ([face-map errors](#face-map-errors));
+   meshes in 3D; writes `mesh.msh` and `names.json`.
 4. `names.json` is a list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
 5. The client reads `mesh.msh` (MSH 4.1 ASCII) with `rumi_mesh::read_msh`, then applies the names: a
    volume's region is the last `/` component of its name (`glass`). A volume with no name, or one OCCT
    named itself (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps
-   region `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name;
-   unmapped faces stay `gmsh:<surface tag>`.
+   region `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
+   unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.
+
+## Face-map errors
+
+Each is an error whose message names the face (or both faces), except a map that is not JSON or not an
+object.
+`mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
+`Error::FaceMap`.
+
+- `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file or a
+  Latin-1 name (`not JSON: <decoder message>`, which gives the line and column, or the byte position).
+- `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
+- `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last.
+- `mesh.py`: a point that is not a list of three finite numbers a double can hold (`wants [x, y, z] mm`).
+- `mesh.py`: a point on no surface (`lies on 0 surfaces`).
+- `mesh.py`: a point on several surfaces, e.g. on an edge (`lies on 2 surfaces`).
+- `mesh.py`: a name equal to another surface's `gmsh:<tag>`, interior ones included (`has the tag of
+  surface`); the `gmsh:` prefix itself is not reserved.
+- client: a point on an interior surface, a bonded interface between two volumes (`not a boundary face`).
+- client: two names on one surface (`both lie on surface`).
+- client: a name equal to another surface's `gmsh:<id>` tag (`has the name of boundary tag`).
 
 Units: Gmsh keeps the STEP's mm (the OpenCASCADE import does not rescale an mm STEP).
 Face tags: faces are named by the optional point map `faces.json` (E3-09 v1); the rest are
