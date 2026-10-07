@@ -229,3 +229,4 @@ errors; `cargo test -p rumi-structural material_missing -- --nocapture` names bo
 One bullet per entry (bare lines render as one paragraph).
 
 - 2026-10-06 headless: critic (claude-fable-5-1) findings applied: 1 the conflict check runs over rollers and mounts merged (`solve_elastic` keeps the last duplicate silently); 2 O3 sets the locale through an `sh` wrapper passed as `mesh_step_with`'s `python`; 3 O1 cites `HEAT_FLOW_REL`; 4 O7 asserts tabulated values exactly after conversion and figure read-offs within a justified `READ_OFF_REL`; 5 the root `README.md` layer diagram joins the crate item; 6 roadmap-absorbed items say so, and #165 with #98's `ci.yml` line move to M1; 7 the no-constraint test moves to `face_mounts.rs` and says it meshes; 8 `nodal_stress` is a hashed run input; the #152 hook approach is spelled out. Nothing rejected; no Approach cell contested (row: Choose, add or reorder rows).
+- 2026-10-06 #187 (user): byvalue
