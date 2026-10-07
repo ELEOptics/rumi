@@ -1,7 +1,7 @@
 # Plan #252: Harness: mesh checkers in the gate, predicate lint, test immutability diff
 
 Status: approved 2026-10-06
-Branch: `plan/252-harness`   PR: #<pr>   Depends on: plan #186   Roadmap: `agent_docs/roadmap.md`, row F
+Branch: `plan/252-harness`   PR: #266   Depends on: plan #186   Roadmap: `agent_docs/roadmap.md`, row F
 
 ## Problem
 
