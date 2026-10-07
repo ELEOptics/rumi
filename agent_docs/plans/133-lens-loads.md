@@ -1,6 +1,6 @@
 # Plan #133: Lens loads: face-map hardening, convection, stress recovery
 
-Status: approved 2026-10-06
+Status: done 2026-10-06
 Branch: `plan/133-lens-loads`   PR: #144   Depends on: plan #60   Roadmap: `agent_docs/roadmap.md`, row D
 
 ## Problem
@@ -235,3 +235,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: M3 review round 3: 0 blocking, 2 backlog. Finding 1 is small and named, on `rumi-fem/src/stress.rs`, which M3 changed: backlog #182 into M3, as a finiteness check that makes the documented three-NaN contract true rather than a docs-only reword. Finding 2 (`CLAUDE.md` and ADR-0014 omit element stress) is Core: plain issue #183. M3 is ticked after round 4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M3 review round 4: 0 blocking, 2 backlog (#184, #185). Both were found after round 3, so they stay plain issues and the M3 reviews end here (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M3 accepted. O4 has a machine oracle (`closed-form` laterally constrained bimaterial column, plan #60 O2) and runs unskipped and green; M3 exercises no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-06 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green (bare-`#[ignore]` check, `cargo deny` 0.20.2, fmt, clippy, tests with none ignored, rustdoc, `uvx zensical` site build) and `scripts/check.sh --fast` green, with Gmsh 4.15.2 from `tools/oracle-gmsh/.venv` on `PATH`, `uv` 0.12.23, rustc 1.94.1.
+- 2026-10-06 headless: plan done; merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
