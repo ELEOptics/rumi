@@ -19,7 +19,7 @@ mod tolerances;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
-pub use stress::{principal_stresses, von_mises};
+pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +60,7 @@ pub enum Error {
         nodes: usize,
     },
     /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
-    /// a per-tet input (conductivity, elastic material) does not have one value per tet (then `nodes` is
+    /// a per-tet input (conductivity, elastic material, region, stress) does not have one value per tet (then `nodes` is
     /// the tet count).
     SourceLength {
         /// How many values were given.

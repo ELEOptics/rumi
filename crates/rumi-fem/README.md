@@ -23,7 +23,7 @@ elasticity with thermal strain; Tet10 later.
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
+  without one value per node, or `k`, `material`, `mesh.regions` or `sigma` without one value per tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
@@ -45,6 +45,12 @@ elasticity with thermal strain; Tet10 later.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
   (the eigenvalues of the symmetric 3×3 tensor, from faer's self-adjoint eigensolver, which handles repeated
   roots). A non-finite component, or a solver that does not converge, gives three NaN.
+- `nodal_stress(mesh, sigma) -> Result<NodalStress, Error>` (`NodalStress = BTreeMap<String, Vec<(usize,
+  [Stress; 6])>>`): per region of
+  `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
+  mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
+  stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
+  region's mean, never a blend. `regions` or `sigma` without one entry per tet is `SourceLength`.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -67,4 +73,6 @@ every face and no fixed node, T = T∞ everywhere; on one tet with a fixed node 
 a source, `convective` gives h·A·(T∞ − T̄) for the face and the consistent Robin flow at each node. The unit test in `src/stress.rs`
 (`von_mises_and_principal_closed_forms`) checks `von_mises` and `principal_stresses` against closed forms:
 uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0, τ) and √3 τ, hydrostatic p gives
-(p, p, p) and 0.
+(p, p, p) and 0. Its `nodal_stress` tests: two tets in two regions sharing a face give each shared node
+each region's σ (`nodal_stress_never_mixes_regions`); two tets of one region with volumes 1:8 sharing a
+node give it (σ₁ + 8 σ₂)/9.

@@ -1,8 +1,59 @@
 //! Scalar measures of a Voigt stress `[xx, yy, zz, xy, yz, zx]` (the order [`crate::element_stress`]
-//! returns): von Mises equivalent stress and the principal stresses.
+//! returns): von Mises equivalent stress and the principal stresses; and nodal stress averaged per region.
+
+use std::collections::BTreeMap;
 
 use faer::{Mat, Side};
 use rumi_core::Stress;
+use rumi_mesh::VolumeMesh;
+
+use crate::Error;
+
+/// [`nodal_stress`]'s result: region -> `(node, σ)` per node of that region, ascending by node; σ is a Voigt
+/// stress `[xx, yy, zz, xy, yz, zx]` in Pa.
+pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
+
+/// Per-region nodal stress: for each region of `mesh.regions`, `(node, σ)` for every node of that region's
+/// tets, ascending by node, σ the volume-weighted mean of `sigma` (one Voigt stress per tet, indexed like
+/// `mesh.tets`, as [`crate::element_stress`] returns) over the node's tets in that region only. Tet4 stress
+/// jumps across a bonded interface, so a node shared by two regions gets one value in each, never a blend.
+///
+/// `mesh.regions` or `sigma` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
+/// count).
+pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
+    let tets = mesh.tets.len();
+    for len in [mesh.regions.len(), sigma.len()] {
+        if len != tets {
+            return Err(Error::SourceLength { len, nodes: tets });
+        }
+    }
+    // region -> node -> (Σ V σ, Σ V)
+    let mut sums: BTreeMap<&str, BTreeMap<usize, ([f64; 6], f64)>> = BTreeMap::new();
+    for ((t, region), s) in mesh.tets.iter().zip(&mesh.regions).zip(sigma) {
+        let (v, _) = crate::tet4::volume_and_gradients(t.map(|i| {
+            let p = &mesh.nodes[i];
+            [p.x.m(), p.y.m(), p.z.m()]
+        }));
+        let nodes = sums.entry(region.as_str()).or_default();
+        for &n in t {
+            let (acc, w) = nodes.entry(n).or_insert(([0.0; 6], 0.0));
+            for (a, c) in acc.iter_mut().zip(s) {
+                *a += v * c.value();
+            }
+            *w += v;
+        }
+    }
+    Ok(sums
+        .into_iter()
+        .map(|(region, nodes)| {
+            let mean = nodes
+                .into_iter()
+                .map(|(n, (acc, w))| (n, acc.map(|a| Stress::new(a / w))))
+                .collect();
+            (region.to_string(), mean)
+        })
+        .collect())
+}
 
 /// Von Mises equivalent stress of the Voigt stress `s` `[xx, yy, zz, xy, yz, zx]`:
 /// `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
@@ -89,6 +140,115 @@ mod tests {
         let hydro = voigt([p, p, p, 0.0, 0.0, 0.0]);
         principal_close(principal_stresses(hydro), [p, p, p], p.abs(), "hydrostatic");
         close(von_mises(hydro), 0.0, p.abs(), "hydrostatic von Mises");
+    }
+
+    /// Points in mm.
+    fn mesh(points: &[[f64; 3]], tets: &[[usize; 4]], regions: &[&str]) -> VolumeMesh {
+        use rumi_core::{Length, Point3};
+        VolumeMesh {
+            nodes: points
+                .iter()
+                .map(|&[x, y, z]| Point3 {
+                    x: Length::new(x),
+                    y: Length::new(y),
+                    z: Length::new(z),
+                })
+                .collect(),
+            tets: tets.to_vec(),
+            regions: regions.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn voigt_close(got: [Stress; 6], want: [Stress; 6], what: &str) {
+        let scale = want.iter().map(|s| s.value().abs()).fold(0.0, f64::max);
+        for (k, (g, w)) in got.into_iter().zip(want).enumerate() {
+            close(g, w.value(), scale, &format!("{what} σ[{k}]"));
+        }
+    }
+
+    #[test]
+    fn nodal_stress_never_mixes_regions() {
+        // oracle: spec, issue #195. Two tets share the face (1, 2, 3); "metal" holds one, "glass" the
+        // other. With one tet per region a node's per-region mean is that tet's σ, so each shared node
+        // appears once per region with that region's σ, never a blend.
+        let m = mesh(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ],
+            &[[0, 1, 2, 3], [1, 2, 3, 4]],
+            &["metal", "glass"],
+        );
+        let metal = voigt([-1.61e6, -1.61e6, 0.0, 0.0, 0.0, 0.0]);
+        let glass = voigt([-0.56e6, -0.56e6, 0.0, 2.0e5, 0.0, 0.0]);
+        let got = nodal_stress(&m, &[metal, glass]).expect("valid input");
+        let nodes = |r: &str| {
+            got.get(r)
+                .map(|v| v.iter().map(|&(n, _)| n).collect::<Vec<_>>())
+        };
+        assert_eq!(nodes("metal"), Some(vec![0, 1, 2, 3]), "{got:?}");
+        assert_eq!(nodes("glass"), Some(vec![1, 2, 3, 4]), "{got:?}");
+        assert_eq!(got.len(), 2, "{got:?}");
+        for (region, want) in [("metal", metal), ("glass", glass)] {
+            for &(n, s) in &got[region] {
+                voigt_close(s, want, &format!("{region} node {n}"));
+            }
+        }
+    }
+
+    #[test]
+    fn nodal_stress_weights_by_volume() {
+        // oracle: closed-form. Two tets of one region share only node 0, with volumes 1/6 and 8/6 mm³, so
+        // node 0's mean is (σ₁ + 8 σ₂) / 9; every other node is in one tet and keeps its σ.
+        let m = mesh(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [-2.0, 0.0, 0.0],
+                [0.0, -2.0, 0.0],
+                [0.0, 0.0, -2.0],
+            ],
+            &[[0, 1, 2, 3], [0, 5, 4, 6]],
+            &["r", "r"],
+        );
+        let s1 = voigt([9.0e6, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let s2 = voigt([0.0, 0.0, 0.0, 0.0, 0.0, 9.0e6]);
+        let got = nodal_stress(&m, &[s1, s2]).expect("valid input");
+        let r = &got["r"];
+        assert_eq!(
+            r.iter().map(|&(n, _)| n).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4, 5, 6]
+        );
+        voigt_close(r[0].1, voigt([1.0e6, 0.0, 0.0, 0.0, 0.0, 8.0e6]), "node 0");
+        for &(n, s) in &r[1..] {
+            voigt_close(s, if n <= 3 { s1 } else { s2 }, &format!("node {n}"));
+        }
+    }
+
+    #[test]
+    fn nodal_stress_wrong_lengths_are_errors() {
+        let m = crate::one_tet();
+        let s = voigt([0.0; 6]);
+        assert_eq!(
+            nodal_stress(&m, &[s]),
+            Err(Error::SourceLength { len: 0, nodes: 1 }),
+            "no region per tet"
+        );
+        let m = VolumeMesh {
+            regions: vec!["r".into()],
+            ..m
+        };
+        assert_eq!(
+            nodal_stress(&m, &[s, s]),
+            Err(Error::SourceLength { len: 2, nodes: 1 }),
+            "two stresses for one tet"
+        );
     }
 
     #[test]
