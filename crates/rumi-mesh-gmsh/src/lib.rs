@@ -769,6 +769,8 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        // M1's Demo reads this line: the names as `names.json` holds them.
+        println!("{}", names_line(&tags));
         assert!(tags.contains(&"gléss:top"), "tags: {tags:?}");
         // gléss:top is the z = 50 mm face (fixtures/README.md).
         let tol = COINCIDENT.length().value();
@@ -778,6 +780,19 @@ mod tests {
                 assert!((got - 50.0).abs() <= tol, "gléss:top node at z = {got}");
             }
         }
+    }
+
+    /// The line M1's Demo reads: the boundary tag names as `names.json` holds them.
+    fn names_line(tags: &[&str]) -> String {
+        format!("names.json names: {tags:?}")
+    }
+
+    #[test]
+    fn names_line_shows_the_name_as_names_json_holds_it() {
+        // #208: M1's Demo command must show `gléss:top` on screen.
+        let line = names_line(&["gléss:top"]);
+        assert!(line.starts_with("names.json names:"), "{line}");
+        assert!(line.contains("gléss:top"), "{line}");
     }
 
     #[test]
