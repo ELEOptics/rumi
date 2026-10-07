@@ -13,6 +13,10 @@ mod elastic;
 mod stress;
 mod tet4;
 
+#[cfg(test)]
+#[path = "../tests/tolerances.rs"]
+mod tolerances;
+
 pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
 pub use stress::{principal_stresses, von_mises};

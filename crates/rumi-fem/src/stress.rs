@@ -31,11 +31,6 @@ pub fn principal_stresses(s: [Stress; 6]) -> [Stress; 3] {
 }
 
 #[cfg(test)]
-#[allow(clippy::duplicate_mod)]
-#[path = "../tests/tolerances.rs"]
-mod tolerances;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -45,7 +40,7 @@ mod tests {
 
     fn close(got: Stress, want: f64, scale: f64, what: &str) {
         assert!(
-            (got.value() - want).abs() <= tolerances::STRESS_REL * scale,
+            (got.value() - want).abs() <= crate::tolerances::STRESS_REL * scale,
             "{what} = {} Pa, want {want} Pa",
             got.value()
         );

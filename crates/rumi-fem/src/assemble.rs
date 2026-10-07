@@ -235,12 +235,6 @@ fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
     0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
 }
 
-// `src/elastic.rs` loads the same file privately; one shared crate-level `mod` would mean editing it.
-#[cfg(test)]
-#[allow(clippy::duplicate_mod)]
-#[path = "../tests/tolerances.rs"]
-mod tolerances;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,7 +351,7 @@ mod tests {
         for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
             let want = t0 + (t_l - t0) * p.x.value() / l_mm;
             assert!(
-                (t.value() - want).abs() <= super::tolerances::TEMPERATURE_K,
+                (t.value() - want).abs() <= crate::tolerances::TEMPERATURE_K,
                 "node {n}: T = {} K, want {want} K",
                 t.value()
             );
@@ -372,7 +366,7 @@ mod tests {
                 .map(|(_, r)| r.value())
                 .sum()
         };
-        let rel = super::tolerances::HEAT_FLOW_REL;
+        let rel = crate::tolerances::HEAT_FLOW_REL;
         assert!(
             (q(0.0) - want_q).abs() <= rel * want_q,
             "Q in = {} W, want {want_q} W",
@@ -411,7 +405,7 @@ mod tests {
         assert_eq!(sol.convective.len(), 1);
         let t = tri.map(|n| sol.temperature[n].value());
         let ha = h * Length::new(1.0).m().powi(2) / 2.0;
-        let rel = super::tolerances::HEAT_FLOW_REL;
+        let rel = crate::tolerances::HEAT_FLOW_REL;
         for (a, n) in tri.into_iter().enumerate() {
             let want = ha * (t_inf / 3.0 - (t[0] + t[1] + t[2] + t[a]) / 12.0);
             let got = sol.convective[0].get(&n).map(|q| q.value());
@@ -447,7 +441,7 @@ mod tests {
         .expect("solve");
         for (n, t) in sol.temperature.iter().enumerate() {
             assert!(
-                (t.value() - t_inf).abs() <= super::tolerances::TEMPERATURE_K,
+                (t.value() - t_inf).abs() <= crate::tolerances::TEMPERATURE_K,
                 "node {n}: T = {} K, want {t_inf} K",
                 t.value()
             );

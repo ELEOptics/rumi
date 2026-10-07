@@ -1,6 +1,6 @@
 //! Test tolerances for rumi-fem (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/patch.rs`, `tests/mms_thermal.rs`, `tests/mms_elastic.rs`,
-//! the unit tests in `src/elastic.rs`, `src/assemble.rs` and `src/stress.rs`); each uses a subset.
+//! and the crate's unit tests through one `mod tolerances` in `src/lib.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. Tet4 reproduces a linear field exactly, so only the direct solve's
@@ -16,8 +16,9 @@ pub const HEAT_FLOW_REL: f64 = 1e-9;
 /// cond(K) below 1e3 (ν = 0.33 is far from incompressible), i.e. under 1e-12. A mm/m slip is off by 1e3.
 pub const DISPLACEMENT_REL: f64 = 1e-9;
 
-/// Element stress error, relative to the applied uniaxial stress E·ε. Roundoff only, as for
-/// `DISPLACEMENT_REL`: σ is D·B·u with B of order 1/h, and u exact to roundoff.
+/// Element stress error, relative to the test's reference stress (the applied uniaxial E·ε, the largest
+/// |σ| of a prescribed strain, E·α·ΔT̄, or the applied s, τ or p of the closed forms). Roundoff only, as
+/// for `DISPLACEMENT_REL`: σ is D·B·u with B of order 1/h, and u exact to roundoff.
 pub const STRESS_REL: f64 = 1e-9;
 
 /// Relative error of the helper's quadrature (`tests/common`) on a polynomial it integrates exactly. The

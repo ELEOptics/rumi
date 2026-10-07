@@ -273,10 +273,6 @@ fn mean_dt(t: &[usize; 4], temperature: &[Temperature], t_ref: Temperature) -> f
 }
 
 #[cfg(test)]
-#[path = "../tests/tolerances.rs"]
-mod tolerances;
-
-#[cfg(test)]
 mod tests {
     //! Patch tests (plan #4, #15) on a 2×2×2-cell Kuhn cube: Tet4 reproduces any linear displacement
     //! field exactly, so every check bounds roundoff only.
@@ -417,7 +413,7 @@ mod tests {
             let w = want(mm(p));
             for c in 0..3 {
                 assert!(
-                    (un[c].value() - w[c]).abs() <= tolerances::DISPLACEMENT_REL * scale,
+                    (un[c].value() - w[c]).abs() <= crate::tolerances::DISPLACEMENT_REL * scale,
                     "node {n} component {c}: u = {} mm, want {} mm",
                     un[c].value(),
                     w[c]
@@ -485,7 +481,7 @@ mod tests {
             for k in 0..6 {
                 let sigma: f64 = (0..6).map(|m| dm[k][m] * strain[m]).sum();
                 assert!(
-                    (sigma - want[k]).abs() <= tolerances::STRESS_REL * E_PA * eps,
+                    (sigma - want[k]).abs() <= crate::tolerances::STRESS_REL * E_PA * eps,
                     "tet {t} σ[{k}] = {sigma} Pa, want {} Pa",
                     want[k]
                 );
@@ -601,7 +597,7 @@ mod tests {
         for c in 0..3 {
             // A reaction is Σ V Bᵀ σ: roundoff only, as for the element stress.
             assert!(
-                (reaction[c] + b[c] * volume).abs() <= tolerances::STRESS_REL * scale,
+                (reaction[c] + b[c] * volume).abs() <= crate::tolerances::STRESS_REL * scale,
                 "component {c}: total reaction {} N, want {} N",
                 reaction[c],
                 -b[c] * volume
@@ -629,7 +625,7 @@ mod tests {
                 let want = v / 20.0 * weight * b[c];
                 // f is a sum of four products: roundoff only, as for the element stress.
                 assert!(
-                    (f[3 * n + c] - want).abs() <= tolerances::STRESS_REL * scale,
+                    (f[3 * n + c] - want).abs() <= crate::tolerances::STRESS_REL * scale,
                     "node {n} component {c}: f = {} N, want {want} N",
                     f[3 * n + c]
                 );
@@ -683,7 +679,7 @@ mod tests {
         let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         for (k, (s, w)) in sigma[0].iter().zip(want).enumerate() {
             assert!(
-                (s.value() - w).abs() <= tolerances::STRESS_REL * scale,
+                (s.value() - w).abs() <= crate::tolerances::STRESS_REL * scale,
                 "σ[{k}] = {} Pa, want {w} Pa",
                 s.value()
             );
@@ -714,7 +710,7 @@ mod tests {
         let scale = E_PA * ALPHA * dt_mean;
         for (k, s) in sigma[0].iter().enumerate() {
             assert!(
-                s.value().abs() <= tolerances::STRESS_REL * scale,
+                s.value().abs() <= crate::tolerances::STRESS_REL * scale,
                 "σ[{k}] = {} Pa, want 0 Pa",
                 s.value()
             );
