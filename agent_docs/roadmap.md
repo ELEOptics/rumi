@@ -5,8 +5,9 @@ Goal: the geometry, meshing and thermal-structural half of STOP (structural-ther
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
 phos wraps phos-core and rumi in a GUI (ADR-0017). Architecture and data flow: `README.md`.
-ADRs: 0001–0018 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0006, 0007, 0009–0018
-accepted (0016: in-house solvers on faer, CalculiX as the external oracle; 0017: aurora renamed phos-core; 0018: field export);
+ADRs: 0001–0019 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0006, 0007, 0009–0019
+accepted (0016: in-house solvers on faer, CalculiX as the external oracle; 0017: aurora renamed phos-core; 0018: field export;
+0019: mount idealizations);
 0003, 0004 and 0005 `proposed` until the rows that exercise them give a verdict.
 
 The one living roadmap of this repo: the only agent_docs artifact edited and appended as work lands. The
