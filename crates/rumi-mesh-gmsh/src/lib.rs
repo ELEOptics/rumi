@@ -48,9 +48,13 @@ pub enum Error {
         detail: String,
     },
     /// The mesh [`open_mesh`] read fails a `rumi-validate` check. The report holds every violation, each
-    /// naming its check and the element or face; [`mesh_step`] passes it through.
+    /// naming its check and the element or face; [`mesh_step`] passes it through. `Display` shows the first
+    /// 10 and then `; and <k> more`.
     InvalidMesh(Report),
 }
+
+/// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
+const SHOWN_VIOLATIONS: usize = 10;
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -69,10 +73,20 @@ impl std::fmt::Display for Error {
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
+            // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
+            // this line into `Failed { detail }`. The report keeps the full list.
             Error::InvalidMesh(report) => {
-                let found: Vec<String> =
-                    report.violations().iter().map(|v| v.to_string()).collect();
-                write!(f, "invalid mesh: {}", found.join("; "))
+                let all = report.violations();
+                let found: Vec<String> = all
+                    .iter()
+                    .take(SHOWN_VIOLATIONS)
+                    .map(|v| v.to_string())
+                    .collect();
+                write!(f, "invalid mesh: {}", found.join("; "))?;
+                if all.len() > SHOWN_VIOLATIONS {
+                    write!(f, "; and {} more", all.len() - SHOWN_VIOLATIONS)?;
+                }
+                Ok(())
             }
         }
     }
@@ -930,6 +944,35 @@ $EndElements
         assert!(
             !shown.contains("gmsh:3") && !shown.contains("gmsh:4"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn invalid_mesh_display_caps_at_ten() {
+        // oracle: spec #269: Display shows the first 10 violations, then `; and <k> more`.
+        let p = |x: f64, y: f64, z: f64| rumi_core::Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        // Twelve copies of the unit corner tet wound `0 2 1 3`, each inverted.
+        let mesh = VolumeMesh {
+            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
+            tets: vec![[0, 2, 1, 3]; 12],
+            regions: vec!["r".to_string(); 12],
+            boundary: BTreeMap::new(),
+        };
+        let report = mesh.validate();
+        assert_eq!(report.violations().len(), 12, "{report}");
+
+        let shown = Error::InvalidMesh(report.clone()).to_string();
+        let first: Vec<String> = report.violations()[..10]
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        assert_eq!(
+            shown,
+            format!("invalid mesh: {}; and 2 more", first.join("; "))
         );
     }
 }
