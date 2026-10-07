@@ -242,6 +242,7 @@ errors; `cargo test -p rumi-structural material_missing -- --nocapture` names bo
 | #238 | `rumi-materials` README's Test section no longer says O7 is ignored (CR #237, a stale doc the #202 worker noticed) | forced (CR #237; `CLAUDE.md`, each crate's README tracks it) | `crates/rumi-materials/README.md` | none (a doc) | #202 |
 | #239 | A unit test asserts `RECORDS` names are unique and each `ValidRange` has `min <= max` (review M4 round 1, finding 1) | forced (the finding's fix); green on arrival, guarding a future record | `crates/rumi-materials/src/lib.rs` | `crates/rumi-materials/src/lib.rs::tests::records_are_well_formed` | #201 |
 | #240 | `07-references.md` gains MIL-HDBK-5J: 6061 in 3.6.2, its Btu unnamed (IT assumed), α, K and C read off figures at 68 °F (review M4 round 1, finding 4) | forced (`CLAUDE.md`, Workflow: capture a source's unstated assumption in `agent_docs/knowledge/`) | `agent_docs/knowledge/07-references.md` | none (a doc) | #201 |
+| #244 | `rumi-materials` README's Test section names the `RECORDS` well-formedness test (CR #243, a stale doc the #239 worker noticed) | forced (CR #243; `CLAUDE.md`, each crate's README tracks it) | `crates/rumi-materials/README.md` | none (a doc) | #239 |
 
 ## Risks and spikes
 
@@ -291,3 +292,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: M3 accepted. O6 (`closed-form`) has a machine oracle and runs unskipped and green; the full `scripts/check.sh` is green on 12cc280 (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-10-06 headless: CR #237 (stale `rumi-materials/README.md:23`, noticed by the #202 worker) accepted as #238 in M4: a non-Core doc (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 1: 0 blocking, 4 backlog. #239 (a `RECORDS` well-formedness test) and #240 (the MIL-HDBK-5J reference line) are pulled into M4 (small, named, on `rumi-materials/src/lib.rs`, which M4 created, and a knowledge doc). #241 (case-insensitive lookup; two fixes, one reversing #201's approved exact name) and #242 (inline `material_per_tet`; no single fix) stay plain issues. M4 gets round 2 after they land (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: CR #243 (stale `rumi-materials` README after #239) accepted as #244 in M4; a crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
