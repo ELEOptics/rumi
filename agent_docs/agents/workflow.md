@@ -82,7 +82,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
 `/<skill> headless (running copy: <path>)`, and the skill calls `director/` scripts from that `<path>`.
 
 - **Turn it on**: add `Director: on <LocalHostName>` to `CLAUDE.md`, naming one Mac
-  (`scutil --get LocalHostName`). Every 5 minutes that Mac's director looks at GitHub and starts at most
+  (`scutil --get LocalHostName`), then commit it and push it to the default branch: the director reads the
+  line there, so a plan branch that lacks it still runs. Every 5 minutes that Mac's director looks at GitHub and starts at most
   one run per repo: `/plan` for a draft plan or a `next` roadmap row, `/orchestrate` for an approved plan. It
   skips a repo while a plan is blocked on you, while a `claude` session is in the tree, or while the tree
   has uncommitted changes. With no open plan it routes from the default branch (a tree left on a merged plan
@@ -92,9 +93,9 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   run that picks nothing is not repeated at the same HEAD (one low push): edit or push the roadmap to wake it.
   Roadmap `Status: done` makes no run: it logs `idle: roadmap done` and pushes once (low); set `Status: active` or run `/roadmap` to wake it.
 - **Background runs**: each run goes in the background, so one tick serves every repo. A repo whose run is
-  still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac, set with
-  `export DIRECTOR_MAX_RUNS=<n>` in `~/.config/agent-env.sh` (without `export` it is ignored); the rest log
-  `skipped: max runs` and wait for a slot. While the director's own checkout waits to fast-forward to an update, no
+  still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac
+  ([Cap the director's runs](https://github.com/itrumper/cure/blob/main/dev_docs/operations.md#cap-the-directors-runs)
+  says how to set it); the rest log `skipped: max runs` and wait for a slot. While the director's own checkout waits to fast-forward to an update, no
   new run starts: those repos log `skipped: updating director` until the runs still going finish. A background run that exits 0 and commits starts the next tick at once; a failed
   or no-op run waits the 5 minutes. To tick now by hand: `launchctl kickstart gui/$(id -u)/com.cure.director`.
 - **Pushes** (Pushover). Normal: a decision is needed (with its code), an escalation was closed without an
@@ -104,7 +105,9 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
   `repos.txt` isn't `owner/name [tree=own] [path]` (`bad repos.txt line`, one push per line, logged as
-  `skipped: bad line`; nothing runs for it), `~/.config/cure`
+  `skipped: bad line`; nothing runs for it), a repo that ran here lost its pin on the default branch
+  (`<repo>: not pinned any more`, logged as `skipped: unpinned`), a `Director` line for this Mac isn't exactly the
+  pin (`<repo>: Director line not recognised`, quoting it), `~/.config/cure`
   couldn't fast-forward for a day (`<host>: config stuck (dirty | diverged | pull failed)`; this Mac runs with old
   settings until it's clean).
 - **Escalations**: a question you own becomes a `decision-needed` issue with Context, Options and its
@@ -118,7 +121,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
 - **Answer** with a comment `decision: <choice> <code>`, `<choice>` a word from the Choice column, e.g.
   `decision: drop <code>`. The prefix matches in any case; the code is case-sensitive and must be the last word. It comes
   only in the push, and no file keeps it (an agent could read it); lost it? Pushover's message history.
-  A `decision:` comment without the right code gets one "Not applied" reply. The next run applies the answer
+  A `decision:` comment without the right code gets one "Not applied" reply, and so does one that ends in the
+  code but doesn't start with `decision:` (it is never applied). The next run applies the answer
   (quoted in the plan's Change log), closes the issue, and unblocks the plan.
 - **Never close an escalation to drop it**: a close without an answer reopens it. Answer a duplicate or moot
   one with its code instead, e.g. `decision: duplicate of #5 <code>`.
