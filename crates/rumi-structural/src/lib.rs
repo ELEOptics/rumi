@@ -5,12 +5,50 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Length, Stress, Temperature};
+use rumi_core::{BodyForce, Error, Length, Point3, Stress, Temperature};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
+
+/// A mount (ADR-0019): global displacement components, in mm, given at mesh nodes. `u` is `[x, y, z]`;
+/// `None` leaves that component free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three
+/// `Point`s.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mount {
+    /// Every node of the boundary face tag `name` (`names.json`'s name, or `gmsh:<id>`).
+    Face {
+        name: String,
+        u: [Option<Length>; 3],
+    },
+    /// The mesh node at `at`, within `rumi_core::tolerance::COINCIDENT`.
+    Point { at: Point3, u: [Option<Length>; 3] },
+}
+
+/// The inputs of [`run_static_with`]: `t_ref`, `materials`, `body_force` and `rollers` as
+/// [`run_static`] takes them, the `mounts` (ADR-0019), and whether to write nodal stresses.
+#[derive(Debug, Clone, Copy)]
+pub struct StaticInput<'a> {
+    pub t_ref: Temperature,
+    pub materials: &'a BTreeMap<String, ElasticMaterial>,
+    pub body_force: [BodyForce; 3],
+    pub rollers: &'a [(FacePlane, Axis)],
+    pub mounts: &'a [Mount],
+    pub nodal_stress: bool,
+}
+
+/// [`run_static`] with mounts (ADR-0019). Not built yet: always `Error::NotImplemented` (plan #186, M2).
+pub fn run_static_with(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let _ = (thermal_run, input, runs_root);
+    Err(Error::NotImplemented {
+        what: "rumi_structural::run_static_with",
+    })
+}
 
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
 /// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
