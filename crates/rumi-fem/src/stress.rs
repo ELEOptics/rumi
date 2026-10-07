@@ -15,9 +15,13 @@ pub fn von_mises(s: [Stress; 6]) -> Stress {
 
 /// Principal stresses of the Voigt stress `s` `[xx, yy, zz, xy, yz, zx]`, ascending: the eigenvalues of the
 /// symmetric 3×3 stress tensor, from faer's self-adjoint eigensolver, which handles repeated roots.
-/// If that solver does not converge (possible only for non-finite components), all three are NaN.
+/// A non-finite component, or a solver that does not converge, gives three NaN. Non-finite input is
+/// checked before the solver, which can otherwise return a partial result with some entries finite.
 pub fn principal_stresses(s: [Stress; 6]) -> [Stress; 3] {
     let [xx, yy, zz, xy, yz, zx] = s.map(Stress::value);
+    if ![xx, yy, zz, xy, yz, zx].iter().all(|v| v.is_finite()) {
+        return [Stress::new(f64::NAN); 3];
+    }
     let tensor = [[xx, xy, zx], [xy, yy, yz], [zx, yz, zz]];
     let m = Mat::from_fn(3, 3, |i, j| tensor[i][j]);
     match m.self_adjoint_eigenvalues(Side::Lower) {
@@ -90,5 +94,20 @@ mod tests {
         let hydro = voigt([p, p, p, 0.0, 0.0, 0.0]);
         principal_close(principal_stresses(hydro), [p, p, p], p.abs(), "hydrostatic");
         close(von_mises(hydro), 0.0, p.abs(), "hydrostatic von Mises");
+    }
+
+    #[test]
+    fn non_finite_component_gives_three_nan() {
+        // oracle: spec, `principal_stresses`' rustdoc: a non-finite component gives three NaN (Pa).
+        for v in [
+            [1e6, 1e6, 1e6, f64::NAN, 1e6, 1e6],
+            [f64::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ] {
+            let got = principal_stresses(voigt(v)).map(Stress::value);
+            assert!(
+                got.iter().all(|x| x.is_nan()),
+                "{v:?} gives {got:?}, want three NaN"
+            );
+        }
     }
 }
