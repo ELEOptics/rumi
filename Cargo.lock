@@ -624,6 +624,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-materials"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+]
+
+[[package]]
 name = "rumi-mesh"
 version = "0.1.0"
 dependencies = [
