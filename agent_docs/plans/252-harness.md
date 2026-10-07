@@ -1,0 +1,175 @@
+# Plan #252: Harness: mesh checkers in the gate, predicate lint, test immutability diff
+
+Status: approved 2026-10-06
+Branch: `plan/252-harness`   PR: #<pr>   Depends on: plan #186   Roadmap: `agent_docs/roadmap.md`, row F
+
+## Problem
+
+rumi's gate checks style, licenses, bare `#[ignore]`s and tests, but none of the invariants the harness
+promises (R4). A Gmsh mesh is checked only for positive tets (`read_msh`); nothing checks that its boundary
+triangles point outward (`CONVENTIONS.md`), that it is conforming and manifold, or that its tagged boundary
+is the whole skin, so a broken mesh reaches the solvers. ADR-0007's "CI lints for raw comparisons" and
+ADR-0011's "CI diffs test files and the tolerance registry" were never built (E0-02), so a loosened
+tolerance or a hand-rolled orientation sign passes the gate. F builds them on the Gmsh path now, because
+"Lens assembly" waits on the Onshape STEP (#132) and this row needs nothing from the human.
+
+## Outcomes
+
+Oracle: where the expected values come from (`agent_docs/agents/workflow.md`, Oracles). R4's roadmap oracle
+for this row is `property` mesh checker invariants (Euler, conformity, orientation); the predicate half of R4
+(the `rug`/OQ-11 reference) is on "Volume mesher".
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | Every mesh `open_mesh` returns has positively oriented tets and outward boundary triangles; a wrongly wound one is refused, named | Given `fixtures/step/bar.step`, `sphere.step` and `two_slab.step` (with its `two_slab.faces.json`) meshed by `mesh_step` at 5 mm; when `rumi_validate::Validate::validate` runs on each mesh; then the report says orientation ran with no violation. Given a run directory the test writes (one Tet4, its four faces as tagged boundary triangles, one wound inward, plus `names.json` = `[]`); when `open_mesh` reads it; then it returns `Error::InvalidMesh` whose message names the orientation check, the face tag and the triangle's index | `property` `CONVENTIONS.md` Meshes: signed volume > 0 for every tet, surface triangles wound with the outward normal, decided by `rumi_predicates::orient3d` (ADR-0007) | `crates/rumi-mesh-gmsh/tests/validated_meshes.rs::fixtures_pass_orientation`, `::open_mesh_refuses_an_inward_triangle` |
+| O2 | The Gmsh meshes pass the conformity, manifoldness, watertightness and Euler checks, and a mesh built in a test that breaks one fails it, named | Given the three fixture meshes of O1; when `validate` runs; then every check in `Check::ALL` ran with no violation. Given meshes built in the test, each with every one of its skin faces tagged in `boundary` unless stated: (a) two tets that touch along a face through three duplicated, coincident nodes (all eight faces tagged); (b) two tets that share only a vertex; (c) two that share only an edge; (d) two tets sharing a face, with one skin triangle left out of `boundary`; when `validate` runs; then the violations include: (a) conformity, naming the three coincident node pairs, and the topology checks did not run (a conformity failure stops them, as an index failure stops every check); (b) manifoldness at the shared vertex, and Euler (2χ(M) = 2 ≠ χ(∂M) = 3); (c) manifoldness at the shared edge, and Euler (2 ≠ 3); (d) watertightness, naming the untagged face's nodes, and no Euler violation | `property` conformity: no two nodes within `rumi_core::tolerance::COINCIDENT`, no repeated tet, no face in more than two tets (Frey and George, *Mesh Generation*, 2nd ed., ch. 1, conforming mesh); skin ∂M: the faces in exactly one tet, tag-independent; manifoldness: the tets around each edge and each vertex are connected through shared faces; watertightness: the tagged boundary triangles, as node sets, are exactly the skin; Euler: 2χ(M) = χ(∂M) in integers for a compact 3-manifold with boundary (V − E + F − T of the tets against V − E + F of the skin; Hatcher, *Algebraic Topology*, §3.3, Poincaré duality corollary) | `crates/rumi-mesh-gmsh/tests/validated_meshes.rs::fixtures_pass_every_check`, `crates/rumi-validate/tests/broken_meshes.rs::coincident_nodes_fail_conformity`, `::shared_vertex_fails_manifoldness_and_euler`, `::shared_edge_fails_manifoldness_and_euler`, `::untagged_face_fails_watertightness` |
+| O3 | The report gives the dihedral-angle histogram and the minimum and maximum dihedral of a mesh | Given a regular tet and the corner tet (0,0,0), (1,0,0), (0,1,0), (0,0,1); when `validate` runs; then the regular tet's six dihedrals are arccos(1/3) = 70.5288° (all in the 70–80° bin) and the corner tet's are three 90° and three arccos(1/√3) = 54.7356°, min and max (a `rumi_validate::Dihedral` newtype in radians) within `ANGLE_RAD` (`crates/rumi-validate/tests/tolerances.rs`, round-off); and on each fixture mesh the histogram's counts sum to 6 × the tet count | `closed-form` dihedral angles of the regular and the trirectangular tetrahedron; `property` six dihedrals per tet | `crates/rumi-validate/tests/quality.rs::dihedrals_of_regular_and_corner_tets` |
+| O4 | The gate fails a raw float sign test of an orientation, in-circle or in-sphere quantity outside `rumi-predicates`, naming file and line | Given a scratch copy of `crates/` with one planted line each: `if signed_volume(t) < 0.0 {`, `0.0 > orient_raw(a, b, c, d)`, `if insphere_det.abs() < EPS {`, `orient_raw(a, b, c, d).signum()`, `robust::orient3d(` and `use robust::orient3d;` in `rumi-mesh`, and `robust = "1"` in `rumi-mesh`'s `Cargo.toml`; when `scripts/lint-predicates.sh <root>` runs; then it exits 1 with one line per plant, `<file>:<line>: raw float sign test of an orientation quantity; call rumi_predicates (ADR-0007)`. On the current tree, with `orient3d(..) != Orientation::Positive` comparisons and doc comments saying "robust", it exits 0 | `spec` ADR-0007 (all topological decisions call `rumi-predicates`; CI lints for raw comparisons), CLAUDE.md Exact predicates invariant | `scripts/tests/lint-predicates.test.sh` |
+| O5 | The gate fails a change to an existing assertion, a tolerance value or an existing fixture, unless the PR carries `tests-changed-approved` | Given a scratch git repo with a bare `origin` whose `main` holds a test file with `assert_eq!(x, 1.0);`, `crates/rumi-core/src/tolerance.rs` with one constant, a `crates/a/tests/tolerances.rs` with one constant, `fixtures/a.json` and `fixtures/README.md`; when a branch edits the assertion, or a constant's value, or `fixtures/a.json`, and `scripts/check-immutable.sh` runs; then it exits 1 with `check-immutable: <file>:<line> removed <assertion\|tolerance\|fixture>; needs an ADR and the tests-changed-approved label (ADR-0011)`. A branch that adds a test and an assertion, moves an assertion unchanged to another file, adds a fixture or edits `fixtures/README.md` exits 0 without calling `gh`; the editing branch exits 0 when a stub `gh` first on `PATH` reports the label, and 1 when the stub has no PR for the branch (exit 1, as `gh pr view` does on `main`); a repo with no `origin/main` exits 1 naming the missing base | `spec` ADR-0011 and `agent_docs/testing/README.md`, Immutability (the label, the three protected kinds) | `scripts/tests/check-immutable.test.sh` |
+| O6 | `check-tests-touched.sh a..` checks a test file as committed at HEAD, as `git diff a..` lists it (#125, #128) | Given a scratch repo where commit `a`'s child adds a test file with an `oracle:` line and a staged edit removes that line; when `check-tests-touched.sh a..` runs; then it exits 0 (HEAD's copy has the line); with `a..HEAD` it agrees | `spec` gitrevisions(7): `a..` is `a..HEAD` | `scripts/tests/check-tests-touched.test.sh` |
+
+## Non-goals
+
+- The debug-build auto-run hook (E2-05's third part): nothing in v1 mutates a mesh; it lands with "B-rep core",
+  its first mutating consumer (roadmap row F).
+- The Delaunay check of E4-02 and E2-06 (incircle, insphere and their exact reference, OQ-11): "Volume mesher",
+  whose mesher is the only one that must keep the Delaunay property (roadmap).
+- T-junction (hanging node) detection: it needs a coplanar overlap test, i.e. `orient2d` in `rumi-predicates`
+  (a Core API change) and a reference for it; Gmsh's fragment-then-mesh output has none, and the in-house
+  "Volume mesher" is the mesher that could make them. Conformity here is coincident nodes, repeated tets and
+  faces in more than two tets. Next: "Volume mesher".
+- Quality fields as VTK cell data and the `inspect_mesh` report (E4-03): "Agents" (roadmap).
+- Quality thresholds (min dihedral > 15°): the E4 exit criterion of the in-house mesher; the Gmsh meshes get
+  the histogram only.
+- `cargo-mutants` weekly (ADR-0011): not in the row; needs a scheduled runner, which CI-off rules out.
+- The immutability diff and lint in CI (`ci.yml`): CI is off (CLAUDE.md); turning it on needs full history and
+  a token for the label (#81, #87).
+- Relaxing `check-tests-touched.sh` for a source diff with no added `#[test]` (PR #203's note): the hook enforces
+  `workflow.md`'s TDD rule as written; a doc-comment-only exemption is a workflow-level change for cure's
+  `workflow/repo/` copy, not one repo's fork.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #125 | absorb | `#125 reuse` in M3 (one fix in `blob()`), with #128 |
+| #128 | supersede | the same bug and fix as #125; closes as fixed by it |
+| #44 | related | the human's ADR-0011 verdict on a past change; O5 guards future ones |
+| #79, #81, #87 | related | CI off and workflow-level (roadmap deferral stands) |
+| #132 | related | E1-07; the orchestrator checks `fixtures/step/` at each milestone acceptance and notes it there (roadmap row F) |
+| #118, #119, #145, #153 | related | "Lens assembly" rewrites `open_mesh`'s tests and errors; F adds one call and one variant |
+| #235 | related | the next `rumi-fem` plan (roadmap) |
+
+## Constraints and assumptions
+
+- `VolumeMesh` (`crates/rumi-mesh/src/lib.rs:21`): `boundary` holds exterior triangles only; interior surfaces
+  between regions are not in it. So the single-tet faces of a conformal Gmsh mesh are exactly its tagged
+  boundary.
+- Measured 2026-10-06 (Gmsh 4.15.2, `mesh.py`, 5 mm): every boundary triangle of bar, sphere and two_slab is
+  wound outward against its tet (bar 372, sphere 310, two_slab 236; two_slab's surface 6 is interior). If a
+  later Gmsh version winds one inward, O1 fails loudly; the fix is in `read_msh`, by CR.
+- `rumi-validate` may depend on any data crate; no data crate depends on it except in `dev-dependencies`
+  (`README.md`, Rules). `rumi-mesh-gmsh` is a mesher, not a data crate, so it may call it.
+- `open_mesh` validates in every build, not only debug: a mesh from a subprocess is an input boundary, and the
+  checks are near-linear against a sparse solve.
+- `rumi-mesh-gmsh::Error` is `#[non_exhaustive]`: a new variant breaks no caller (phos-core does not use it yet).
+- `rumi-predicates` exposes only `orient3d`; every topological decision here uses it or the `COINCIDENT`
+  tolerance. No new predicate.
+- Shell test convention: `scripts/tests/<name>.test.sh`, run by `scripts/test-scripts.sh` (outside
+  `scripts/tests/`: `TEST_RE` matches every path under a `tests/` directory and the pre-commit hook demands an
+  `oracle:` line in each added file there, which a runner is not). Each `.test.sh` carries
+  `# oracle: spec <source>`. Exit 0 pass, 77 skip (automake's convention), anything else fail. A skipped test
+  prints `skip: #<issue>: why` (ADR-0011's form) and the runner fails a skip without it. A skipped acceptance
+  test runs anyway under `--include-ignored`, as `cargo test` does. Runner output: one line per test,
+  `<name>: pass`, `<name>: skip (#252: why)` or `<name>: FAIL`.
+- `scripts/` is outside `SRC_RE` (`scripts/workflow.env`), so the hook does not demand a test with a script
+  edit; the M3 items' red-then-green is the plan's rule, recorded on each issue.
+- The O1 and O2 fixture tests mesh with Gmsh: like every meshing test they fail, never skip, without the venv
+  on `PATH` (CLAUDE.md Commands).
+- `rumi-mesh-gmsh::Error` derives only `Debug`, so `InvalidMesh(Report)` needs `Report: Debug` and nothing more.
+- Any removed `assert!`-family line under `crates/`, test or not, needs the label: the diff cannot tell a
+  `#[cfg(test)]` module's lines from production code by grep, and failing closed is ADR-0011's side.
+  `agent_docs/testing/README.md` says so.
+- The orchestrator checks `fixtures/step/` for the E1-07 STEP at each milestone acceptance and notes it on #132.
+- `CLAUDE.md`, `Cargo.toml` and `.github/workflows/` are `merge.sh` security triggers: the user merges F's PR.
+
+## Decisions
+
+Relies on ADR-0007 (exact predicates; the lint), ADR-0009 (no bare `f64` in public signatures: dihedrals are a
+`rumi-validate` newtype, `Dihedral`, in radians; no `rumi-core` `Angle` exists and adding one is a Core change no
+outcome needs), ADR-0010 (no new tool output: `validate` writes no run), ADR-0011 (the immutability diff
+and the skip form), ADR-0014 (no ELEO dependency). No new ADR: the checkers, the lint and the diff carry out
+accepted ADRs.
+
+Core changes, approved with the plan:
+
+- `scripts/check.sh`: run `scripts/test-scripts.sh`, `scripts/lint-predicates.sh` and `scripts/check-immutable.sh`
+  (items in M3). New `scripts/test-scripts.sh`, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh` and
+  `scripts/tests/*.test.sh`.
+- `scripts/check-tests-touched.sh` `blob()` (#125).
+- `CLAUDE.md` Commands: the full gate's list gains the predicate lint, the immutability diff and the script tests.
+- `.github/workflows/ci.yml:1` comment ("roadmap E0-02 adds predicate lint, test immutability"): now in check.sh.
+- `Cargo.toml` `members`: `crates/rumi-validate` (not `[workspace.dependencies]`).
+- `rumi-mesh-gmsh`'s public API: `open_mesh` and `mesh_step` refuse a mesh that fails a check
+  (`Error::InvalidMesh`).
+
+## Milestones
+
+### M1: open_mesh refuses a wrongly wound mesh   GitHub: `P252 M1: open_mesh refuses a wrongly wound mesh`
+
+Demo: `cargo test -p rumi-mesh-gmsh --test validated_meshes`: the three fixtures pass orientation, and the
+hand-written run directory fails with `invalid mesh: orientation: face "gmsh:1" triangle 0 is wound inward`.
+Proves: O1
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #253 | `rumi-validate` scaffold and O1 acceptance tests, skipped: `Check` enum, `Report` (the checks that ran, their violations, each naming the check, the element or face and why), `trait Validate { fn validate(&self) -> Report; }` implemented for `VolumeMesh` running no check yet; crate `README.md`; `rumi-mesh-gmsh` dev-depends on it | `Report` records the checks that ran because a report from no check must not read as a pass (No fake numbers); considered `Result<(), Vec<Violation>>`, which cannot say what was checked | `crates/rumi-validate/src/lib.rs`, `crates/rumi-mesh-gmsh/tests/validated_meshes.rs` (+ `Cargo.toml` members, `crates/rumi-validate/Cargo.toml`, `README.md`, `crates/rumi-mesh-gmsh/Cargo.toml`) | `lib.rs::tests::empty_report_ran_no_check`; `validated_meshes.rs::fixtures_pass_orientation`, `::open_mesh_refuses_an_inward_triangle`, `#[ignore = "#256: M1 acceptance"]` | none |
+| #254 | Index and orientation checks: every tet and triangle index within `nodes`, `regions` parallel to `tets` (a failure stops the other checks, which would index out of range); every tet `orient3d` `Positive`; every boundary triangle wound outward, i.e. its owning tet's fourth node `Negative` against it. Builds the face map (sorted node triple → its tets) that finds the owning tet; M2's face-incidence checks reuse it. A tagged triangle with no owning tet is left to watertightness (M2) | `orient3d` on the triangle and the opposite node because the outward test is a topological decision (ADR-0007, forced); considered comparing the triangle normal with the tet centroid direction in `f64`, a raw sign test the lint forbids. Refusing because a wrongly wound triangle breaks `CONVENTIONS.md` and should be seen; considered normalising the winding in `read_msh` (critic finding 13), which hides a Gmsh change in a data crate's reader and alters `export.json` triangle order, for a case measured absent on all three fixtures | `crates/rumi-validate/src/mesh.rs` (+ `lib.rs`) | `mesh.rs::tests::inward_triangle_and_inverted_tet_fail_orientation`, `::out_of_range_index_stops_checks` | first |
+| #255 | `open_mesh` runs `validate` and returns `Error::InvalidMesh(Report)` on any violation, `Display` naming each; `mesh_step` passes it through; `rumi-mesh-gmsh` `README.md` gains the error | `open_mesh` because `mesh_step` and every later reader go through it (roadmap row F: "run once after `open_mesh`"); considered checking in each solver, three call sites and a mesh read twice | `crates/rumi-mesh-gmsh/src/lib.rs` (+ `Cargo.toml`, `README.md`) | `lib.rs::tests::invalid_mesh_display_names_check_and_face` | second |
+| #256 | Unskip the O1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-gmsh/tests/validated_meshes.rs` | O1 tests green | all above |
+
+### M2: conformity, manifoldness, watertightness, Euler and dihedrals   GitHub: `P252 M2: every mesh check on the Gmsh meshes`
+
+Demo: `cargo test -p rumi-validate -p rumi-mesh-gmsh`: the fixtures pass every check, each broken mesh fails
+its named check, and the regular and corner tets give their closed-form dihedrals. Proves: O2, O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #257 | O2 and O3 acceptance tests, skipped (`Check::ALL` lists the M2 checks; `Report` gains the dihedral histogram and the `Dihedral` newtype, empty until computed) | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-validate/tests/broken_meshes.rs`, `crates/rumi-validate/tests/quality.rs` (+ `tests/tolerances.rs`, `validated_meshes.rs`, `lib.rs`) | the O2 and O3 tests, `#[ignore = "#261: M2 acceptance"]` | M1 |
+| #258 | Face incidence: conformity (no two nodes within `COINCIDENT`, found by sorting on x and comparing each node with the following ones while their x differ by at most `COINCIDENT`, so the window is exact; no repeated tet; no face in more than two tets; a failure stops the topology checks) and watertightness (the tagged triangles, as node sets, equal the skin, the faces in exactly one tet; a triangle tagged twice fails). Runs the three fixtures first and returns a CR naming the element if one fails | M1's face map feeds both checks because both read face incidence; considered a spatial hash for coincident nodes, more code for meshes of thousands of nodes | `crates/rumi-validate/src/mesh.rs` | `mesh.rs::tests::face_in_three_tets_fails_conformity`, `::repeated_tet_fails_conformity`, `::tagged_interior_face_fails_watertightness` | first |
+| #259 | Manifoldness and Euler: the tets around each edge and around each vertex are connected through shared faces; 2·(V − E + F − T) of the tets equals V − E + F of the skin, in integers; the crate `README.md` states both criteria and their sources | a union-find over each vertex's and edge's tets because it is linear and needs no geometry; considered link-surface construction, which also gives the link's topology no check here reads | `crates/rumi-validate/src/topology.rs` (+ `lib.rs`, `README.md`) | `topology.rs::tests::two_tets_sharing_a_face_are_manifold_with_euler_1` | first |
+| #260 | Dihedral histogram: the six dihedrals of each tet, 10° bins over 0–180°, min and max, as `Dihedral` (radians) | interior angle between face normals from `f64` cross products because a quality measure is not a topological decision (ADR-0007 covers orientation, in-circle, in-sphere, intersection side); considered aspect ratio too, which no outcome reads (E4-03, "Agents") | `crates/rumi-validate/src/quality.rs` (+ `lib.rs`) | `quality.rs::tests::right_angle_dihedral_bin` | first |
+| #261 | Unskip the O2 and O3 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-validate/tests/broken_meshes.rs`, `crates/rumi-validate/tests/quality.rs` (+ `validated_meshes.rs`) | O2, O3 tests green | all above |
+
+### M3: the gate lints predicates and diffs tests   GitHub: `P252 M3: predicate lint and test immutability in the gate`
+
+Demo: `sh scripts/test-scripts.sh`: `lint-predicates: pass`, `check-immutable: pass`, `check-tests-touched: pass`; then plant
+`if signed_volume(t) < 0.0 {` in a scratch copy and run `scripts/lint-predicates.sh <copy>`:
+`crates/rumi-mesh/src/lib.rs:12: raw float sign test of an orientation quantity; call rumi_predicates (ADR-0007)`.
+Proves: O4, O5, O6
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #262 | Script test runner and O4–O6 acceptance tests, skipped: `scripts/test-scripts.sh` runs each `scripts/tests/*.test.sh`, 77 = skip (must print `skip: #252: why`), one output line per test (Constraints); `scripts/check.sh` runs it in the full gate, and under `--fast` when the change touches `scripts/`; `agent_docs/testing/README.md` gains the shell convention | plain `sh` tests because the gate scripts are `sh` and need nothing new; considered `bats`, a new dependency (the user's) for a handful of cases | `scripts/test-scripts.sh`, `scripts/check.sh` (+ the three `.test.sh` files, `agent_docs/testing/README.md`) | O4–O6 tests skipped; `test-scripts.sh` red on a planted bare `exit 77` (`<name>: FAIL (skip without #<issue>: why)`), then green (output on the issue) | M2 |
+| #263 | Predicate lint: `scripts/lint-predicates.sh [root]` greps `crates/*/src` outside `rumi-predicates` for an identifier containing `orient`, `incircle`, `insphere`, `in_circle`, `in_sphere`, `signed_volume` or `signed_area` that is compared with `<`, `>`, `<=`, `>=`, `==` or `!=` against a numeric literal or an upper-case constant (either side), or that takes `.signum()`, `.is_sign_positive()`, `.is_sign_negative()` or `.abs() <`; and for `robust::`, `use robust` or a `robust =` dependency outside `rumi-predicates` (never the bare word); `scripts/check.sh` runs it; `CLAUDE.md` Commands gains it | a grep like the bare-`#[ignore]` check because the roadmap names one and the failure is textual; considered clippy `disallowed-methods` for `robust::*`, which catches aliased calls but not a hand-rolled determinant sign, so the grep is needed anyway, and `robust` in another crate's `Cargo.toml` is already a textual signal | `scripts/lint-predicates.sh`, `scripts/check.sh` (+ `CLAUDE.md`) | `scripts/tests/lint-predicates.test.sh` red, then green with `--include-ignored` (output on the issue) | first |
+| #264 | Immutability diff: `scripts/check-immutable.sh` diffs the working tree against `git merge-base HEAD origin/<default>` (no such ref: exit 1 naming it); fails on a removed line that matches `\b(prop_)?assert(_eq\|_ne)?!\|assert_(relative\|abs_diff)_eq!` under `crates/`, a removed `const` line in `crates/rumi-core/src/tolerance.rs` or `crates/*/tests/tolerances.rs`, or a modified or deleted non-`.md` file under `fixtures/`, unless the same trimmed line is added elsewhere in the diff (a move); only then does it run `gh pr view --json labels`, passing when `tests-changed-approved` is listed and failing when it is not or there is no PR (on `main` an empty or unprotected diff never calls `gh`); output as O5; `scripts/check.sh` runs it; `agent_docs/testing/README.md` Immutability says the local gate runs it and that any removed assertion under `crates/` counts, `CLAUDE.md` Commands gains it, `ci.yml:1`'s comment loses "adds" | the label read through `gh` because the label is the approval CLAUDE.md names; considered an env var override, which an agent could set; `\b` excludes `debug_assert!` | `scripts/check-immutable.sh`, `scripts/check.sh` (+ `agent_docs/testing/README.md`, `CLAUDE.md`, `.github/workflows/ci.yml`) | `scripts/tests/check-immutable.test.sh` red, then green with `--include-ignored` (output on the issue) | first |
+| #125 reuse | `blob()` reads an open-ended range's end as `HEAD`: `*..*) end=${range##*..}; git show "${end:-HEAD}:$1" ;;` | forced (#125 and #128 name this fix) | `scripts/check-tests-touched.sh` | `scripts/tests/check-tests-touched.test.sh` red, then green with `--include-ignored` | first |
+| #265 | Unskip the O4–O6 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | the three `scripts/tests/*.test.sh` | `sh scripts/test-scripts.sh` green | all above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| A Gmsh mesh trips a check (duplicate coincident nodes, a non-manifold seam on the sphere) | O1/O2 red on a fixture; every test that meshes fails through `open_mesh` | Orientation measured clean on all three; the face-incidence item runs the fixtures first and returns a CR with the offending element if one fails |
+| The immutability diff flags a legitimate edit (a renamed helper inside an assertion, a reflow) | a wave stops for the label | intended by ADR-0011; moves pass; the orchestrator asks the human for the label at the end of the wave |
+| `open_mesh` validation slows the MMS refinement tests | gate time | near-linear checks; the face-incidence item records the full `cargo test --workspace` time before and after on its issue |
+
+## Change log
+
+- 2026-10-06 headless: F planned from roadmap row F; scope as the row states it, the Delaunay check and E2-06 on "Volume mesher", E4-03 on "Agents" (row: Choose, add or reorder rows)
+- 2026-10-06 headless: PR #203's note weighed; `check-tests-touched.sh`'s refusal of a source diff with no added test stays (Non-goals) (row: Choose, add or reorder rows)
+- 2026-10-06 headless: conformity is coincident nodes, repeated tets and faces in more than two tets; T-junctions wait for `orient2d` on "Volume mesher" (row: Choose, add or reorder rows)
+- 2026-10-06 headless: #125 absorbed (reuse), #128 superseded by it (row: Choose, add or reorder rows)
+- 2026-10-06 critic (Fable): applied findings 1 (`Dihedral` newtype in `rumi-validate`, no `rumi-core` `Angle`), 2 (runner moved out of `scripts/tests/`, oracle lines), 3 (fixtures `.md` excluded, `gh` only after a hit, no PR fails, no base fails), 4 (skin = single-tet faces, integer Euler, conformity stops topology, per-mesh boundaries), 5 (face map built in M1), 6, 7 (`repeated_tet_fails_conformity`), 8 (lint covers `.abs() <`, `signum`, constants; `robust` by path), 9 (any removed assertion under `crates/` counts, documented), 11, 14 (exact window), 15 (exact outputs). Rejected 10's knowledge entry (the crate README carries the criteria) and `dev_docs/index.md` (it describes the site build only); 12 and 16 need no change
+- 2026-10-06 headless: contested Approach cell, M1 orientation item: refuse an inward triangle (kept) over normalising it in `read_msh` (critic finding 13): normalising hides a Gmsh change in a data crate's reader and alters `export.json` triangle order, for a case measured absent (row: Choose, add or reorder rows)
+- 2026-10-06 headless: plan approved (row: Choose, add or reorder rows)
