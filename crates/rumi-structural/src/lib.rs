@@ -78,10 +78,13 @@ pub fn run_static(
 
 /// [`run_static`] with mounts (ADR-0019): `input.rollers` and `input.mounts` become displacement
 /// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
-/// [`run_static`] does. A mount naming no face tag, a point mount on no mesh node, or a component two
-/// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
-/// motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and `nodal_stress` are
-/// run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` is
+/// [`run_static`] does. A mount naming no face tag (the error lists the known ones), a point mount on no
+/// mesh node within `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one
+/// node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component given"), a
+/// mount whose `u` gives a non-finite value (the error names the mount, the axis and the value), or a
+/// component two constraints give different values is `Error::Failed` (`mount`). Constraints that leave a
+/// rigid-body motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and
+/// `nodal_stress` are run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` is
 /// `Error::NotImplemented` (plan #186, M3).
 pub fn run_static_with(
     thermal_run: &RunId,

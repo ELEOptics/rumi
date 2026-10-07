@@ -15,7 +15,8 @@ use crate::Mount;
 /// detail lists the known tags); a `Point` on no node within `rumi_core::tolerance::COINCIDENT` (the
 /// detail names the point); a `Point` within `COINCIDENT` of more than one node (the detail names the
 /// point and the node ids); a mount whose `u` gives none of x, y, z (the detail names the mount and
-/// says "no component given"); a component two constraints give different values (the detail names both).
+/// says "no component given"); a mount whose `u` gives a non-finite value (the detail names the mount,
+/// the axis and the value); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint.
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
@@ -98,6 +99,14 @@ pub(crate) fn resolve(
         };
         if u.iter().all(Option::is_none) {
             return Err(failed(format!("{label}: no component given")));
+        }
+        for (axis, c) in axes.iter().zip(u) {
+            if let Some(c) = c.filter(|c| !c.value().is_finite()) {
+                return Err(failed(format!(
+                    "{label} {axis:?}: value {} mm is not finite",
+                    c.value()
+                )));
+            }
         }
         for node in nodes {
             for (axis, c) in axes.iter().zip(u) {
@@ -274,6 +283,23 @@ mod tests {
         let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
         assert!(
             detail.contains("mount 0 (face \"bottom\")") && detail.contains("no component given"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn non_finite_value_is_a_mount_error() {
+        // oracle: spec, ADR-0019: a mount gives a value to a component; a NaN is no value, and fails
+        // naming the mount, the axis and the value instead of reaching the solver.
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [None, mm(f64::NAN), None],
+        }];
+        let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
+        assert!(
+            detail.contains("mount 0 (face \"bottom\")")
+                && detail.contains("Y")
+                && detail.contains("NaN"),
             "{detail}"
         );
     }
