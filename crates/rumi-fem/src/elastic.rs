@@ -257,7 +257,7 @@ pub fn element_stress(
 }
 
 /// Node coordinates in m, indexed like `mesh.nodes`.
-fn nodes_m(mesh: &VolumeMesh) -> Vec<Xyz> {
+pub(crate) fn nodes_m(mesh: &VolumeMesh) -> Vec<Xyz> {
     mesh.nodes
         .iter()
         .map(|p| [p.x.m(), p.y.m(), p.z.m()])
@@ -785,5 +785,19 @@ mod tests {
             solve_elastic(&mesh, &material, &loads, &rollers(&mesh)),
             Err(Error::SourceLength { len: 2, nodes: 1 })
         );
+    }
+
+    #[test]
+    fn nodes_m_is_in_metres() {
+        // Oracle: closed-form, 1 mm = 1e-3 m. x / 1000 and x * 1e-3 both round the same real, so exact.
+        let mesh = VolumeMesh {
+            nodes: vec![Point3 {
+                x: Length::new(1.0),
+                y: Length::new(2.0),
+                z: Length::new(3.0),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(nodes_m(&mesh), vec![[1e-3, 2e-3, 3e-3]]);
     }
 }

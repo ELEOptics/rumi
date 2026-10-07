@@ -33,11 +33,9 @@ pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStr
     }
     // region -> node -> (Σ V σ, Σ V)
     let mut sums: BTreeMap<&str, BTreeMap<usize, ([f64; 6], f64)>> = BTreeMap::new();
+    let xyz = crate::elastic::nodes_m(mesh);
     for ((t, region), s) in mesh.tets.iter().zip(&mesh.regions).zip(sigma) {
-        let (v, _) = crate::tet4::volume_and_gradients(t.map(|i| {
-            let p = &mesh.nodes[i];
-            [p.x.m(), p.y.m(), p.z.m()]
-        }));
+        let (v, _) = crate::tet4::volume_and_gradients(t.map(|i| xyz[i]));
         let nodes = sums.entry(region.as_str()).or_default();
         for &n in t {
             let (acc, w) = nodes.entry(n).or_insert(([0.0; 6], 0.0));
