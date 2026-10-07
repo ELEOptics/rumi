@@ -192,3 +192,4 @@ Proves: O4, O5, O6
 - 2026-10-07 headless: CR #276 (review M1 round 3, blocking) escalated: still blocking after round 2 (row: Security triggers, ..., disputes after two rounds)
 - 2026-10-07 #279 (user): accept
 - 2026-10-07 headless: CR #276 accepted (#279): work item #280 in M1, then review M1 round 4 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-07 headless: #278 and #280 verified green but refused by the tests-touched pre-commit hook (rustdoc-only; test edited in `mod tests`); patch kept on #281, escalated (row: Security triggers, ..., Core `scripts/`)
