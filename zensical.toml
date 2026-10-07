@@ -9,5 +9,6 @@ nav = [
   { "Decisions" = [
     { "ADR-0018 Field export" = "adr/0018-field-export.md" },
     { "ADR-0019 Mount idealizations" = "adr/0019-mount-idealizations.md" },
+    { "ADR-0020 Materials by value" = "adr/0020-materials-by-value.md" },
   ] },
 ]
