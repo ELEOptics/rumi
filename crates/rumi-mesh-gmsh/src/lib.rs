@@ -695,6 +695,19 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_nested_duplicate_is_not_a_face() {
+        // #152's reproduction: a repeated key inside a point's value was reported as a face given twice.
+        // oracle: spec agent_docs/oracles/gmsh.md (a name given twice is a top-level key)
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-nesteddup",
+            r#"{"glass:top": {"x": 1, "x": 2}}"#,
+        )
+        .to_string();
+        assert!(!text.contains("given twice"), "{text}");
+        assert!(text.contains("'glass:top' wants [x, y, z] mm"), "{text}");
+    }
+
+    #[test]
     fn faces_map_utf8_name_under_latin1_locale() {
         // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
         // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)

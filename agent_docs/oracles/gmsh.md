@@ -43,7 +43,9 @@ object.
 - `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file or a
   Latin-1 name (`not JSON: <decoder message>`, which gives the line and column, or the byte position).
 - `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
-- `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last.
+- `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last. Only top-level
+  keys are names: a key repeated inside a point's value is not reported as a face, and the value fails
+  the point check below.
 - `mesh.py`: a point that is not a list of three finite numbers a double can hold (`wants [x, y, z] mm`).
 - `mesh.py`: a point on no surface (`lies on 0 surfaces`).
 - `mesh.py`: a point on several surfaces, e.g. on an edge (`lies on 2 surfaces`).

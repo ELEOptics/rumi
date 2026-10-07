@@ -18,17 +18,14 @@ import sys
 import gmsh
 
 
-def unique_names(pairs):
-    """`object_pairs_hook` for `faces.json`: a repeated name fails the run (JSON keeps only the last)."""
-    out = {}
-    for name, value in pairs:
-        if name in out:
-            print(f"faces.json: face {name!r} given twice", file=sys.stderr)
-            sys.exit(1)
-        out[name] = value
-    return out
+def record_pairs(pairs):
+    """`object_pairs_hook` for `faces.json`: records each object's pairs. The decoder calls it innermost
+    first, so for a top-level object its last call holds the top-level pairs, the face names (#152)."""
+    last_pairs[:] = pairs
+    return dict(pairs)
 
 
+last_pairs = []
 with open("params.json", encoding="utf-8") as f:
     params = json.load(f)
 faces = {}
@@ -36,7 +33,7 @@ if os.path.exists("faces.json"):
     # UTF-8 whatever the locale (#159): a locale decode would silently mangle a face name.
     with open("faces.json", encoding="utf-8") as f:
         try:
-            faces = json.load(f, object_pairs_hook=unique_names)
+            faces = json.load(f, object_pairs_hook=record_pairs)
         # RecursionError: nesting past Python's recursion limit (#160).
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             print(f"faces.json: not JSON: {e}", file=sys.stderr)
@@ -44,6 +41,14 @@ if os.path.exists("faces.json"):
 if not isinstance(faces, dict):
     print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
     sys.exit(1)
+# A repeated name fails the run (JSON keeps only the last). Only top-level keys are names: a repeated key
+# inside a value is not a face, and the point check below rejects that value.
+seen = set()
+for name, _ in last_pairs:
+    if name in seen:
+        print(f"faces.json: face {name!r} given twice", file=sys.stderr)
+        sys.exit(1)
+    seen.add(name)
 
 
 def finite_number(c):
