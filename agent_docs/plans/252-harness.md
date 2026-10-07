@@ -129,6 +129,7 @@ Proves: O1
 | #256 | Unskip the O1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-gmsh/tests/validated_meshes.rs` | O1 tests green | all above |
 | #268 | Review M1 finding 1: when `regions` outnumber `tets`, the index check's parallel-arrays violation is sited at the last tet (`tets - 1`), not at one past the end; `why` keeps both counts | site at an existing tet because a caller indexes `tets` by the site; considered a new `Site::Region`, a variant for one message | `crates/rumi-validate/src/mesh.rs` | `mesh.rs::tests::extra_region_is_sited_at_last_tet` | none |
 | #269 | Review M1 finding 2: `Display` for `Error::InvalidMesh` shows the first 10 violations and appends `; and <k> more` | a cap because one Gmsh winding change flips every triangle into one ~20 KB line that the solvers copy into `Failed { detail }`; considered one violation per line, still unbounded | `crates/rumi-mesh-gmsh/src/lib.rs` | `lib.rs::tests::invalid_mesh_display_caps_at_ten` | none |
+| #272 | CR #271 (stale doc from #269): the `Error::InvalidMesh` bullet in `rumi-mesh-gmsh` `README.md` says the message shows the first 10 violations, then `; and <k> more`, and the `Report` keeps them all | the README because it is where a caller reads the error (forced, `/plan` Work items: user-visible behaviour lists its doc); considered the rustdoc only, which #269 already updated | `crates/rumi-mesh-gmsh/README.md` | none (doc); `lib.rs::tests::invalid_mesh_display_caps_at_ten` pins it | #269 |
 
 ### M2: conformity, manifoldness, watertightness, Euler and dihedrals   GitHub: `P252 M2: every mesh check on the Gmsh meshes`
 
@@ -178,3 +179,4 @@ Proves: O4, O5, O6
 - 2026-10-06 headless: CR #267 accepted: `rumi-validate` depends on `rumi-predicates` (path, downward, no new external crate) so #254 calls `orient3d`; #254's Files gain its `Cargo.toml` and `README.md`, no new item (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-07 headless: backlog #268 into M1 (review M1 round 1, finding 1) (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-07 headless: backlog #269 into M1 (review M1 round 1, finding 2) (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-07 headless: CR #271 accepted (stale `rumi-mesh-gmsh` README after #269, not Core): work item #272 in M1 (row: Split, CR triage, commit order, wave dispatch)
