@@ -19,6 +19,9 @@ elasticity with thermal strain; Tet10 later.
   entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
   on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
   node it is its convective heat flow; at a node both fixed and convective, the sum of the two.
+  `convective` holds, per `ConvectiveFace` in input order, that face's own flow per node: Σ over its
+  triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
+  in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
   without one value per node, or `k` or `material` without one value per tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
@@ -60,7 +63,8 @@ tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, an
 u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
 `src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
-every face and no fixed node, T = T∞ everywhere. The unit test in `src/stress.rs`
+every face and no fixed node, T = T∞ everywhere; on one tet with a fixed node on the convective triangle and
+a source, `convective` gives h·A·(T∞ − T̄) for the face and the consistent Robin flow at each node. The unit test in `src/stress.rs`
 (`von_mises_and_principal_closed_forms`) checks `von_mises` and `principal_stresses` against closed forms:
 uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0, τ) and √3 τ, hydrostatic p gives
 (p, p, p) and 0.

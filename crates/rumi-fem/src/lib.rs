@@ -25,10 +25,14 @@ pub struct Conduction {
     /// Heat flow into the body at each fixed node and each convective node (meaning and sign convention:
     /// [`solve_conduction`], [`solve_conduction_with`]).
     pub reaction: BTreeMap<usize, HeatFlow>,
+    /// Each [`ConvectiveFace`]'s heat flow into the body per node, in the order of `convection`
+    /// ([`solve_conduction_with`]): at node `n`, the sum over the face's triangles of `(f_h − H T)_n`.
+    pub convective: Vec<BTreeMap<usize, HeatFlow>>,
 }
 
 /// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
-/// [`solve_conduction_with`]).
+/// [`solve_conduction_with`]). A triangle listed in two faces, or twice in one, receives both Robin terms,
+/// summed; nothing checks for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConvectiveFace {
     /// The face's boundary triangles, as mesh node indices (`VolumeMesh::boundary`'s Tri3). Orientation is
