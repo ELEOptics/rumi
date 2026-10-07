@@ -20,7 +20,8 @@ use serde_json::{Map, Value, json};
 /// `nodal.json`, `fields.json`, `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt
 /// `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`),
 /// `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a
-/// run under `runs_root` whose upstream is `thermal_run`. A non-finite stress value is `Error::Failed`
+/// run under `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
+/// (`elastic solve`, naming its node and component); a non-finite stress value is `Error::Failed`
 /// (`element stress`).
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
@@ -122,6 +123,7 @@ pub fn run_static(
     };
     let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
+    finite_displacement(&u)?;
     // Tet4 stress is constant per tet: one entry per tet, in tet id order.
     let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
@@ -197,6 +199,22 @@ pub fn run_static(
     Ok(run.id)
 }
 
+/// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming
+/// its node and component, so a NaN load is not reported as a later stage's failure.
+fn finite_displacement(u: &[[Length; 3]]) -> Result<(), Error> {
+    for (n, un) in u.iter().enumerate() {
+        for (c, name) in un.iter().zip(["x", "y", "z"]) {
+            if !c.value().is_finite() {
+                return Err(Error::Failed {
+                    what: "elastic solve",
+                    detail: format!("non-finite u at node {n} component {name}"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
 /// `principal_Pa`. A non-finite value, or a stress count other than the region count, is
 /// `Error::Failed` (`element stress`), not a `null` in the file or a truncated file.
@@ -248,6 +266,20 @@ mod tests {
         assert!(
             matches!(e, Error::Failed { what: "element stress", ref detail } if detail.contains("NaN")),
             "{e:?}"
+        );
+    }
+
+    #[test]
+    fn non_finite_u_is_an_elastic_solve_failure() {
+        // oracle: spec, #184: a NaN in node 1's y fails as `elastic solve` naming node 1 and `y`,
+        // not as a later `element stress` failure.
+        let mut u = vec![[Length::new(0.0); 3]; 3];
+        u[1][1] = Length::new(f64::NAN);
+        let r = finite_displacement(&u);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "elastic solve", ref detail })
+                if detail == "non-finite u at node 1 component y"),
+            "{r:?}"
         );
     }
 
