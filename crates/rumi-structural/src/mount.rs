@@ -12,12 +12,12 @@ use crate::Mount;
 /// into one `(node, axis, u)` per constrained component, rollers first, then mounts in order.
 ///
 /// Errors are `Error::Failed` with `what` = `"mount"`: a `Face` naming no boundary tag of `mesh` (the
-/// detail lists the known tags); a `Point` on no node within `rumi_core::tolerance::COINCIDENT` (the
-/// detail names the point); a `Point` within `COINCIDENT` of more than one node (the detail names the
-/// point and the node ids); a mount whose `u` gives none of x, y, z (the detail names the mount and
-/// says "no component given"); a mount whose `u` gives a non-finite value (the detail names the mount,
-/// the axis and the value); a component two constraints give different values (the detail names both).
-/// Two equal values are one constraint.
+/// detail lists the known tags); a `Face` whose tag has no node (the detail names the mount); a `Point`
+/// on no node within `rumi_core::tolerance::COINCIDENT` (the detail names the point); a `Point` within
+/// `COINCIDENT` of more than one node (the detail names the point and the node ids); a mount whose `u`
+/// gives none of x, y, z (the detail names the mount and says "no component given"); a mount whose `u`
+/// gives a non-finite value (the detail names the mount, the axis and the value); a component two
+/// constraints give different values (the detail names both). Two equal values are one constraint.
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
     rollers: &[(usize, Axis, Length)],
@@ -97,6 +97,9 @@ pub(crate) fn resolve(
                 )
             }
         };
+        if nodes.is_empty() {
+            return Err(failed(format!("{label}: the face tag has no node")));
+        }
         if u.iter().all(Option::is_none) {
             return Err(failed(format!("{label}: no component given")));
         }
@@ -230,6 +233,20 @@ mod tests {
             detail.contains("(1, 1, 1)") && detail.contains("4, 5"),
             "{detail}"
         );
+    }
+
+    #[test]
+    fn face_with_no_node_is_an_error() {
+        // oracle: spec, ADR-0019: a `Face` gives every node of its tag the set components; a tag with no
+        // triangle has no node, and fails naming the mount instead of adding no constraint silently.
+        let mut mesh = two_tets();
+        mesh.boundary.insert("empty".to_string(), vec![]);
+        let mounts = [Mount::Face {
+            name: "empty".into(),
+            u: [mm(0.0); 3],
+        }];
+        let detail = failed_detail(resolve(&mesh, &[], &mounts));
+        assert!(detail.contains("mount 0 (face \"empty\")"), "{detail}");
     }
 
     #[test]

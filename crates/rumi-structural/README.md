@@ -22,12 +22,13 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
 - `run_static_with(thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static` with mounts
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
   solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
-  point mount on no mesh node within `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more
-  than one node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component given"), a
-  mount whose `u` gives a non-finite value (the error names the mount, the axis and the value), or a component two
-  constraints give different values is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none
-  at all included) are `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts`
-  and `nodal_stress`. `nodal_stress: true` is `Error::NotImplemented` until plan #186 M3.
+  face mount whose tag has no node (the error names the mount), a point mount on no mesh node within
+  `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one node (the error names the
+  node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u` gives a non-finite
+  value (the error names the mount, the axis and the value), or a component two constraints give different values
+  is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none at all included) are
+  `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
+  `nodal_stress: true` is `Error::NotImplemented` until plan #186 M3.
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
   `nodal_stress: bool`.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, `names.json`'s name or `gmsh:<id>`) or
