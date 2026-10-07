@@ -239,6 +239,7 @@ errors; `cargo test -p rumi-structural material_missing -- --nocapture` names bo
 | #107 reuse | `rumi_mesh::per_region(mesh, map, what)`: a value per tet by its region; every missing region named in one error, and keys for no region; rumi-thermal uses it | forced (#107's fix and #116's sketch: one helper in `rumi-mesh`, which both callers already use) | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` | `crates/rumi-mesh/src/lib.rs::tests::per_region_names_every_missing_region` | |
 | #116 reuse | rumi-structural resolves materials with `per_region` | forced (#116's fix) | `crates/rumi-structural/src/lib.rs` | `crates/rumi-structural/src/lib.rs::tests::material_missing_names_every_region` | #107, #197 |
 | #202 | Unskip O7 | forced (`workflow.md`, TDD) | `crates/rumi-materials/tests/lookup.rs` | O7 | #198, #199, #200, #201, #107, #116 |
+| #238 | `rumi-materials` README's Test section no longer says O7 is ignored (CR #237, a stale doc the #202 worker noticed) | forced (CR #237; `CLAUDE.md`, each crate's README tracks it) | `crates/rumi-materials/README.md` | none (a doc) | #202 |
 
 ## Risks and spikes
 
@@ -286,3 +287,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: review M3 round 3: 0 blocking, 1 backlog. It is pulled into M3 (small, named, in `rumi-fem/README.md`, which M3 changed): #234 (the README's `nodal_stress` bullet and Test section catch up with #230). M3 gets round 4 after it lands; findings after round 3 stay plain issues (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M3 round 4: 0 blocking, 1 backlog. Found after round 3, so it stays a plain issue: #235 (`nodal_stress` weights by signed volume, so an inverted tet could skew a node's mean) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: M3 accepted. O6 (`closed-form`) has a machine oracle and runs unskipped and green; the full `scripts/check.sh` is green on 12cc280 (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-06 headless: CR #237 (stale `rumi-materials/README.md:23`, noticed by the #202 worker) accepted as #238 in M4: a non-Core doc (row: Split, CR triage, commit order, wave dispatch).
