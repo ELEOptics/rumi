@@ -55,9 +55,10 @@ pub struct Convection {
 /// `convection` is a run input only when given, so with no convection this is `run_steady_from_step`, the
 /// same run id.
 /// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
-/// body loses heat). A node on several fixed or convective tags (an edge, including one between a fixed and
-/// a convective tag, where the solver's reaction sums both) splits its reaction equally among them, so the
-/// tags' flows still sum to the total, `-∫ q dV` in steady state.
+/// body loses heat): its own convective flow (`rumi_fem::Conduction::convective`), also at the nodes it
+/// shares with a fixed tag. A fixed tag gets only the fixed part of its nodes' reactions (the solver's
+/// reaction less the convective flows there), a node on several fixed tags split equally among them, so
+/// the tags' flows still sum to the total, `-∫ q dV` in steady state.
 pub fn run_steady_with_convection(
     step: &Path,
     mesh_size: Length,
@@ -200,28 +201,38 @@ fn steady_run_with(
             (tag.to_string(), field)
         })
         .collect();
-    // A node on several fixed or convective tags (an edge) splits its reaction equally among them.
-    let flow_tags: Vec<&str> = fixed_tags
-        .iter()
-        .copied()
-        .chain(convection.iter().map(|c| c.face.as_str()))
+    // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
+    // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
+    // among the fixed tags it lies on (an edge).
+    let mut fixed_flow: BTreeMap<usize, f64> = fixed_t
+        .keys()
+        .map(|n| (*n, sol.reaction[n].value()))
         .collect();
+    for per_node in &sol.convective {
+        for (n, q) in per_node {
+            if let Some(f) = fixed_flow.get_mut(n) {
+                *f -= q.value();
+            }
+        }
+    }
     let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
-    for tag in &flow_tags {
+    for tag in &fixed_tags {
         for &n in &tag_nodes[tag] {
             *shares.entry(n).or_default() += 1.0;
         }
     }
-    let reactions: Map<String, Value> = flow_tags
-        .iter()
-        .map(|tag| {
-            let q: f64 = tag_nodes[tag]
-                .iter()
-                .map(|n| sol.reaction[n].value() / shares[n])
-                .sum();
-            (tag.to_string(), json!(q))
-        })
-        .collect();
+    let fixed_reactions = fixed_tags.iter().map(|tag| {
+        let q: f64 = tag_nodes[tag]
+            .iter()
+            .map(|n| fixed_flow[n] / shares[n])
+            .sum();
+        (tag.to_string(), json!(q))
+    });
+    let convective_reactions = convection.iter().zip(&sol.convective).map(|(c, per_node)| {
+        let q: f64 = per_node.values().map(|q| q.value()).sum();
+        (c.face.clone(), json!(q))
+    });
+    let reactions: Map<String, Value> = fixed_reactions.chain(convective_reactions).collect();
 
     let fixed_json: Vec<Value> = fixed
         .iter()
