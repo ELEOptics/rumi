@@ -198,8 +198,15 @@ pub fn run_static(
 }
 
 /// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
-/// `principal_Pa`. A non-finite value is `Error::Failed` (`element stress`), not a `null` in the file.
+/// `principal_Pa`. A non-finite value, or a stress count other than the region count, is
+/// `Error::Failed` (`element stress`), not a `null` in the file or a truncated file.
 fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value>, Error> {
+    if sigma.len() != regions.len() {
+        return Err(Error::Failed {
+            what: "element stress",
+            detail: format!("{} stresses for {} regions", sigma.len(), regions.len()),
+        });
+    }
     sigma
         .iter()
         .zip(regions)
@@ -241,6 +248,19 @@ mod tests {
         assert!(
             matches!(e, Error::Failed { what: "element stress", ref detail } if detail.contains("NaN")),
             "{e:?}"
+        );
+    }
+
+    #[test]
+    fn stress_region_count_mismatch_is_an_error() {
+        // oracle: spec, `stress_entries`' rustdoc: one entry per tet, so two stresses and one region
+        // fail instead of `zip` truncating stress.json to one entry.
+        let s = [Stress::new(1.0e6); 6];
+        let r = stress_entries(&[s, s], &["glass".to_string()]);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "element stress", ref detail })
+                if detail.contains("2 stresses") && detail.contains("1 regions")),
+            "{r:?}"
         );
     }
 }
