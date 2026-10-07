@@ -684,6 +684,17 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_deeply_nested_is_not_json() {
+        // #160's reproduction: nesting past Python's recursion limit died in a RecursionError traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let depth = 100_000;
+        let faces = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let text = faces_map_error("rumi-mesh-gmsh-deepnest", faces).to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn faces_map_utf8_name_under_latin1_locale() {
         // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
         // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)

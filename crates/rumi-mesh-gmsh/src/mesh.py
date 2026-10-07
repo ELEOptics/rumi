@@ -37,7 +37,8 @@ if os.path.exists("faces.json"):
     with open("faces.json", encoding="utf-8") as f:
         try:
             faces = json.load(f, object_pairs_hook=unique_names)
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        # RecursionError: nesting past Python's recursion limit (#160).
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             print(f"faces.json: not JSON: {e}", file=sys.stderr)
             sys.exit(1)
 if not isinstance(faces, dict):
