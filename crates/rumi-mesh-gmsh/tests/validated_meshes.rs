@@ -99,3 +99,53 @@ fn open_mesh_refuses_an_inward_triangle() {
         "message: {shown}"
     );
 }
+
+/// Three nodes and one triangle on surface 1, with no volume and so no tet: a mesh on which no
+/// `rumi-validate` check runs.
+const NO_TETS_MSH: &str = "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Entities
+0 0 1 0
+1 0 0 0 1 1 0 0 0
+$EndEntities
+$Nodes
+1 3 1 3
+2 1 0 3
+1
+2
+3
+0 0 0
+1 0 0
+0 1 0
+$EndNodes
+$Elements
+1 1 1 1
+2 1 2 1
+1 1 2 3
+$EndElements
+";
+
+#[test]
+fn open_mesh_refuses_a_mesh_with_no_tets() {
+    // oracle: spec CLAUDE.md No fake numbers; `rumi_validate::Report::is_pass`: a report from no check is
+    // not a pass.
+    let dir = std::env::temp_dir().join(format!("rumi-validated-no-tets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mesh.msh"), NO_TETS_MSH).unwrap();
+    std::fs::write(dir.join("names.json"), "[]").unwrap();
+
+    let e = match open_mesh(&dir) {
+        Ok(mesh) => panic!(
+            "open_mesh accepted a mesh with no tets (tets={}, report: {})",
+            mesh.tets.len(),
+            mesh.validate()
+        ),
+        Err(e) => e,
+    };
+    assert!(
+        format!("{e:?}").starts_with("InvalidMesh"),
+        "not InvalidMesh: {e:?}"
+    );
+    assert_eq!(e.to_string(), "invalid mesh: no check ran");
+}

@@ -47,9 +47,9 @@ pub enum Error {
         /// Which face name, and why.
         detail: String,
     },
-    /// The mesh [`open_mesh`] read fails a `rumi-validate` check. The report holds every violation, each
-    /// naming its check and the element or face; [`mesh_step`] passes it through. `Display` shows the first
-    /// 10 and then `; and <k> more`.
+    /// The mesh [`open_mesh`] read is not a `rumi-validate` pass: a check failed, or no check ran (no tets).
+    /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
+    /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
 }
 
@@ -75,6 +75,9 @@ impl std::fmt::Display for Error {
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
             // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
             // this line into `Failed { detail }`. The report keeps the full list.
+            Error::InvalidMesh(report) if report.ran().is_empty() => {
+                write!(f, "invalid mesh: {report}")
+            }
             Error::InvalidMesh(report) => {
                 let all = report.violations();
                 let found: Vec<String> = all
@@ -183,7 +186,7 @@ fn mesh_step_with(
 /// get its STEP name as region; the faces the face map named take their map names. A map name on an
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
-/// violation is [`Error::InvalidMesh`].
+/// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`].
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
@@ -241,7 +244,7 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
         mesh.boundary.insert(face.name.clone(), tris);
     }
     let report = mesh.validate();
-    if !report.violations().is_empty() {
+    if !report.is_pass() {
         return Err(Error::InvalidMesh(report));
     }
     Ok(mesh)

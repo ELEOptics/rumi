@@ -66,7 +66,7 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     let (regions, tets) = (mesh.regions.len(), mesh.tets.len());
     if regions != tets {
         // The first tet without a region, or, when regions outnumber tets, the last tet that exists: a caller
-        // indexes `tets` by the site. With no tets at all the site is tet 0 and `why` carries the counts.
+        // indexes `tets` by the site. The guard in `validate` makes `tets` at least 1.
         report.violations.push(Violation {
             check: Check::Index,
             site: Site::Tet(regions.min(tets.saturating_sub(1))),
