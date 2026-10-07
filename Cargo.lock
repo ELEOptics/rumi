@@ -648,6 +648,7 @@ dependencies = [
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-validate",
  "serde",
  "serde_json",
 ]
@@ -684,6 +685,13 @@ dependencies = [
  "rumi-mesh-gmsh",
  "rumi-predicates",
  "serde_json",
+]
+
+[[package]]
+name = "rumi-validate"
+version = "0.1.0"
+dependencies = [
+ "rumi-mesh",
 ]
 
 [[package]]

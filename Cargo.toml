@@ -2,7 +2,7 @@
 resolver = "2"
 # Each plan adds the crates it creates (crates/<name>, package name = dir name; scripts/check.sh relies on it).
 # Target set: README.md layer diagram. A "crates/*" glob errors while crates/ is empty.
-members = ["crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-predicates", "crates/rumi-structural", "crates/rumi-thermal"]
+members = ["crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-predicates", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
 
 [workspace.package]
 edition = "2024"

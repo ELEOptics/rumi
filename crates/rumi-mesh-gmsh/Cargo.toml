@@ -14,3 +14,6 @@ rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+rumi-validate = { path = "../rumi-validate" }
