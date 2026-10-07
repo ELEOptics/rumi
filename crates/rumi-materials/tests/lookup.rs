@@ -44,7 +44,6 @@ fn assert_rel(what: &str, got: f64, want: f64, rel: f64) {
 }
 
 #[test]
-#[ignore = "#202: lookup returns Error::NotImplemented until #201 adds the 6061-T6 record"]
 fn aluminium_6061_t6_record() {
     let room = Temperature::new(293.15);
     let m = lookup("6061-T6", room).expect("6061-T6 at 293.15 K is in its record");
