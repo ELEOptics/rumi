@@ -13,7 +13,8 @@ use crate::Mount;
 ///
 /// Errors are `Error::Failed` with `what` = `"mount"`: a `Face` naming no boundary tag of `mesh` (the
 /// detail lists the known tags); a `Point` on no node within `rumi_core::tolerance::COINCIDENT` (the
-/// detail names the point); a component two constraints give different values (the detail names both).
+/// detail names the point); a mount whose `u` gives none of x, y, z (the detail names the mount and
+/// says "no component given"); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint.
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
@@ -82,6 +83,9 @@ pub(crate) fn resolve(
                 )
             }
         };
+        if u.iter().all(Option::is_none) {
+            return Err(failed(format!("{label}: no component given")));
+        }
         for node in nodes {
             for (axis, c) in axes.iter().zip(u) {
                 if let Some(c) = c {
@@ -226,6 +230,21 @@ mod tests {
         let got = resolve(&two_tets(), &[], &mounts).unwrap();
         let nodes: Vec<usize> = got.iter().map(|&(n, _, _)| n).collect();
         assert_eq!(nodes, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn mount_with_no_component_is_an_error() {
+        // oracle: spec, ADR-0019: a mount gives a value to any of x, y, z; one that gives none fails
+        // naming its label instead of being dropped silently.
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [None, None, None],
+        }];
+        let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
+        assert!(
+            detail.contains("mount 0 (face \"bottom\")") && detail.contains("no component given"),
+            "{detail}"
+        );
     }
 
     #[test]
