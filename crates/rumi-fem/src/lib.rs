@@ -13,9 +13,13 @@ mod elastic;
 mod stress;
 mod tet4;
 
+#[cfg(test)]
+#[path = "../tests/tolerances.rs"]
+mod tolerances;
+
 pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
-pub use stress::{principal_stresses, von_mises};
+pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,10 +29,14 @@ pub struct Conduction {
     /// Heat flow into the body at each fixed node and each convective node (meaning and sign convention:
     /// [`solve_conduction`], [`solve_conduction_with`]).
     pub reaction: BTreeMap<usize, HeatFlow>,
+    /// Each [`ConvectiveFace`]'s heat flow into the body per node, in the order of `convection`
+    /// ([`solve_conduction_with`]): at node `n`, the sum over the face's triangles of `(f_h − H T)_n`.
+    pub convective: Vec<BTreeMap<usize, HeatFlow>>,
 }
 
 /// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
-/// [`solve_conduction_with`]).
+/// [`solve_conduction_with`]). A triangle listed in two faces, or twice in one, receives both Robin terms,
+/// summed; nothing checks for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConvectiveFace {
     /// The face's boundary triangles, as mesh node indices (`VolumeMesh::boundary`'s Tri3). Orientation is
@@ -52,7 +60,7 @@ pub enum Error {
         nodes: usize,
     },
     /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
-    /// a per-tet input (conductivity, elastic material) does not have one value per tet (then `nodes` is
+    /// a per-tet input (conductivity, elastic material, region, stress) does not have one value per tet (then `nodes` is
     /// the tet count).
     SourceLength {
         /// How many values were given.

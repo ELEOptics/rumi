@@ -11,7 +11,7 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    (`{"mesh_size_mm": <mesh size>, "coincident_mm": <rumi_core::tolerance::COINCIDENT>}`; the tolerance is
    passed from Rust, never inlined in `mesh.py`) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
-   file as `faces.json`: a JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
+   file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
    `{"glass:top": [5, 5, 50]}`.
 3. It runs `python3 mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
    API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`; merges `input.step`;
@@ -24,7 +24,7 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
    ones included ([face-map errors](#face-map-errors));
    meshes in 3D; writes `mesh.msh` and `names.json`.
-4. `names.json` is a list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
+4. `names.json` is a UTF-8 list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
 5. The client reads `mesh.msh` (MSH 4.1 ASCII) with `rumi_mesh::read_msh`, then applies the names: a
@@ -40,10 +40,13 @@ object.
 `mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
 `Error::FaceMap`.
 
-- `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file or a
-  Latin-1 name (`not JSON: <decoder message>`, which gives the line and column, or the byte position).
+- `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file, a
+  Latin-1 name or JSON nested past Python's recursion limit (`not JSON: <decoder message>`, which gives
+  the line and column, or the byte position; for nesting, Python's recursion message).
 - `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
-- `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last.
+- `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last. Only top-level
+  keys are names: a key repeated inside a point's value is not reported as a face, and the value fails
+  the point check below.
 - `mesh.py`: a point that is not a list of three finite numbers a double can hold (`wants [x, y, z] mm`).
 - `mesh.py`: a point on no surface (`lies on 0 surfaces`).
 - `mesh.py`: a point on several surfaces, e.g. on an edge (`lies on 2 surfaces`).

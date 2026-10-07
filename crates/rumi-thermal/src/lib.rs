@@ -17,8 +17,8 @@ use serde_json::{Map, Value, json};
 /// upstream is the mesh run.
 ///
 /// `k` is keyed by region name (`VolumeMesh::regions`: a part's STEP name, else `gmsh:<volume tag>`). A
-/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` naming it; there is no
-/// default material.
+/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` (`rumi_mesh::per_region`:
+/// one error naming every one); there is no default material.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
@@ -51,13 +51,15 @@ pub struct Convection {
 /// `run_steady_from_step` with convection on the boundary tags `convection` names (`rumi_fem::solve_conduction_with`).
 ///
 /// A name no boundary tag has, a tag also fixed (or whose every node other tags fix), or a name listed twice
-/// is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is allowed.
+/// is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is allowed. A negative or
+/// non-finite `h` is `Error::Failed` (`what: "convection"`) naming the tag.
 /// `convection` is a run input only when given, so with no convection this is `run_steady_from_step`, the
 /// same run id.
 /// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
-/// body loses heat). A node on several fixed or convective tags (an edge, including one between a fixed and
-/// a convective tag, where the solver's reaction sums both) splits its reaction equally among them, so the
-/// tags' flows still sum to the total, `-∫ q dV` in steady state.
+/// body loses heat): its own convective flow (`rumi_fem::Conduction::convective`), also at the nodes it
+/// shares with a fixed tag. A fixed tag gets only the fixed part of its nodes' reactions (the solver's
+/// reaction less the convective flows there), a node on several fixed tags split equally among them, so
+/// the tags' flows still sum to the total, `-∫ q dV` in steady state.
 pub fn run_steady_with_convection(
     step: &Path,
     mesh_size: Length,
@@ -99,28 +101,7 @@ fn steady_run_with(
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    let k_tet: Vec<Conductivity> = mesh
-        .regions
-        .iter()
-        .map(|r| {
-            k.get(r)
-                .copied()
-                .ok_or_else(|| failed("material", format!("region {r} has no conductivity")))
-        })
-        .collect::<Result<_, _>>()?;
-    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
-    let unused: Vec<&str> = k
-        .keys()
-        .map(String::as_str)
-        .filter(|name| !region_names.contains(name))
-        .collect();
-    if !unused.is_empty() {
-        let detail = format!(
-            "conductivity for no region of the mesh: {}",
-            unused.join(", ")
-        );
-        return Err(failed("material", detail));
-    }
+    let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
     // Each boundary tag's distinct nodes.
     let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
         .boundary
@@ -165,6 +146,19 @@ fn steady_run_with(
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
         };
+        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
+        let h = c.h.value();
+        let bad_h = if !h.is_finite() {
+            Some("is not finite")
+        } else if h < 0.0 {
+            Some("is negative")
+        } else {
+            None
+        };
+        if let Some(why) = bad_h {
+            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
+            return Err(failed("convection", detail));
+        }
         // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
         // solve.
         if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
@@ -200,28 +194,38 @@ fn steady_run_with(
             (tag.to_string(), field)
         })
         .collect();
-    // A node on several fixed or convective tags (an edge) splits its reaction equally among them.
-    let flow_tags: Vec<&str> = fixed_tags
-        .iter()
-        .copied()
-        .chain(convection.iter().map(|c| c.face.as_str()))
+    // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
+    // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
+    // among the fixed tags it lies on (an edge).
+    let mut fixed_flow: BTreeMap<usize, f64> = fixed_t
+        .keys()
+        .map(|n| (*n, sol.reaction[n].value()))
         .collect();
+    for per_node in &sol.convective {
+        for (n, q) in per_node {
+            if let Some(f) = fixed_flow.get_mut(n) {
+                *f -= q.value();
+            }
+        }
+    }
     let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
-    for tag in &flow_tags {
+    for tag in &fixed_tags {
         for &n in &tag_nodes[tag] {
             *shares.entry(n).or_default() += 1.0;
         }
     }
-    let reactions: Map<String, Value> = flow_tags
-        .iter()
-        .map(|tag| {
-            let q: f64 = tag_nodes[tag]
-                .iter()
-                .map(|n| sol.reaction[n].value() / shares[n])
-                .sum();
-            (tag.to_string(), json!(q))
-        })
-        .collect();
+    let fixed_reactions = fixed_tags.iter().map(|tag| {
+        let q: f64 = tag_nodes[tag]
+            .iter()
+            .map(|n| fixed_flow[n] / shares[n])
+            .sum();
+        (tag.to_string(), json!(q))
+    });
+    let convective_reactions = convection.iter().zip(&sol.convective).map(|(c, per_node)| {
+        let q: f64 = per_node.values().map(|q| q.value()).sum();
+        (c.face.clone(), json!(q))
+    });
+    let reactions: Map<String, Value> = fixed_reactions.chain(convective_reactions).collect();
 
     let fixed_json: Vec<Value> = fixed
         .iter()
@@ -754,6 +758,44 @@ mod tests {
                 assert!(detail.contains("glas, metl"), "{detail}");
             }
             other => panic!("want one Error::Failed naming glas and metl, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn negative_h_is_an_error_naming_the_face() {
+        // A negative h moves heat from cold to hot (a small |h| still factors; a large one fails as
+        // Singular, naming the wrong cause). A non-finite h is rejected the same way.
+        let root = std::env::temp_dir().join(format!("rumi-thermal-negh-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        for (h, why) in [(-1.0, "is negative"), (f64::NAN, "is not finite")] {
+            let c = Convection {
+                h: HeatTransferCoeff::new(h),
+                ..convect("t:x0")
+            };
+            let e = steady_run_with(
+                &cube(),
+                &mesh_run.id,
+                &fixed,
+                &[c],
+                &k_t(1.0),
+                HeatGeneration::default(),
+                &root,
+            );
+            match e {
+                Err(Error::Failed { what, detail }) => {
+                    assert_eq!(what, "convection");
+                    let want = format!("face t:x0: h = {h} W/(m²·K) {why}");
+                    assert_eq!(detail, want);
+                }
+                other => panic!("want Error::Failed on convection naming t:x0, got {other:?}"),
+            }
         }
     }
 }

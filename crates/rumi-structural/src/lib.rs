@@ -1,26 +1,57 @@
 //! Linear static thermo-elasticity: a thermal run's temperatures in, nodal displacements on tagged faces
-//! and per-tet stresses out, as a provenance run whose upstream is the thermal run. Never depends on
+//! and per-tet stresses out (and, on request, `nodal_stress: true`, the per-region nodal stress in
+//! `stress_nodal.json`), as a provenance run whose upstream is the thermal run. Never depends on
 //! `rumi-thermal`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Length, Stress, Temperature};
+use rumi_core::{BodyForce, Error, Length, Point3, Stress, Temperature};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
+mod mount;
+
+/// A mount (ADR-0019): global displacement components, in mm, given at mesh nodes. `u` is `[x, y, z]`;
+/// `None` leaves that component free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three
+/// `Point`s.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mount {
+    /// Every node of the boundary face tag `name` (`names.json`'s name, or `gmsh:<id>`).
+    Face {
+        name: String,
+        u: [Option<Length>; 3],
+    },
+    /// The mesh node at `at`, within `rumi_core::tolerance::COINCIDENT`.
+    Point { at: Point3, u: [Option<Length>; 3] },
+}
+
+/// The inputs of [`run_static_with`]: `t_ref`, `materials`, `body_force` and `rollers` as
+/// [`run_static`] takes them, the `mounts` (ADR-0019), and whether to write nodal stresses.
+#[derive(Debug, Clone, Copy)]
+pub struct StaticInput<'a> {
+    pub t_ref: Temperature,
+    pub materials: &'a BTreeMap<String, ElasticMaterial>,
+    pub body_force: [BodyForce; 3],
+    pub rollers: &'a [(FacePlane, Axis)],
+    pub mounts: &'a [Mount],
+    pub nodal_stress: bool,
+}
+
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
 /// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
 /// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
-/// to its material; a region with no material, or a material for no region, is `Error::Failed`. Each
-/// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
-/// `nodal.json`, `fields.json`, `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt
-/// `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`),
-/// `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a
-/// run under `runs_root` whose upstream is `thermal_run`. A non-finite stress value is `Error::Failed`
+/// to its material; a region with no material, or a material for no region, is `Error::Failed`
+/// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `rollers` fixes the
+/// `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json`,
+/// `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`,
+/// `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`), `export.json` (ADR-0018,
+/// `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
+/// `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
+/// (`elastic solve`, naming its node and component); a non-finite stress value is `Error::Failed`
 /// (`element stress`).
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
@@ -36,6 +67,44 @@ pub fn run_static(
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let input = StaticInput {
+        t_ref,
+        materials,
+        body_force,
+        rollers,
+        mounts: &[],
+        nodal_stress: false,
+    };
+    run_static_with(thermal_run, &input, runs_root)
+}
+
+/// [`run_static`] with mounts (ADR-0019): `input.rollers` and `input.mounts` become displacement
+/// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
+/// [`run_static`] does. A mount naming no face tag (the error lists the known ones), a face mount whose tag
+/// has no node (the error names the mount), a point mount on no mesh node within
+/// `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one node (the error
+/// names the node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u`
+/// gives a non-finite value (the error names the mount, the axis and the value), or a component two
+/// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
+/// motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and `nodal_stress` are run
+/// inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` also writes
+/// `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
+/// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of
+/// that region's tets at the node (`rumi_fem::nodal_stress`), so an interface node has one value per region;
+/// a non-finite value is `Error::Failed` (`nodal stress`). `export.json` is unchanged (ADR-0018).
+pub fn run_static_with(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let &StaticInput {
+        t_ref,
+        materials,
+        body_force,
+        rollers,
+        mounts,
+        nodal_stress,
+    } = input;
     let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
@@ -51,29 +120,7 @@ pub fn run_static(
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
 
-    // A material per tet, by its region's name.
-    let material_tet: Vec<ElasticMaterial> =
-        mesh.regions
-            .iter()
-            .map(|r| {
-                materials.get(r).copied().ok_or_else(|| {
-                    failed("material", format!("region {r} has no elastic material"))
-                })
-            })
-            .collect::<Result<_, _>>()?;
-    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
-    let unused: Vec<&str> = materials
-        .keys()
-        .map(String::as_str)
-        .filter(|name| !region_names.contains(name))
-        .collect();
-    if !unused.is_empty() {
-        let detail = format!(
-            "elastic material for no region of the mesh: {}",
-            unused.join(", ")
-        );
-        return Err(failed("material", detail));
-    }
+    let material_tet = material_per_tet(&mesh, materials)?;
 
     // Nodal temperatures, by node id.
     let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
@@ -115,6 +162,8 @@ pub fn run_static(
         }
     }
 
+    let fixed = mount::resolve(&mesh, &fixed, mounts)?;
+
     let loads = rumi_fem::Loads {
         temperature: &temperature,
         t_ref,
@@ -122,10 +171,18 @@ pub fn run_static(
     };
     let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
+    finite_displacement(&u)?;
     // Tet4 stress is constant per tet: one entry per tet, in tet id order.
     let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
     let stress = stress_entries(&sigma, &mesh.regions)?;
+    let stress_nodal = if nodal_stress {
+        let nodal = rumi_fem::nodal_stress(&mesh, &sigma)
+            .map_err(|e| failed("nodal stress", e.to_string()))?;
+        Some(nodal_stress_entries(&nodal)?)
+    } else {
+        None
+    };
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -152,6 +209,18 @@ pub fn run_static(
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
     let rollers_bytes = serde_json::to_vec(&rollers_json).map_err(json_err)?;
+    let mm = |u: &[Option<Length>; 3]| u.map(|c| c.map(|c| c.value()));
+    let mounts_json: Vec<Value> = mounts
+        .iter()
+        .map(|m| match m {
+            Mount::Face { name, u } => json!({"face": name, "u_mm": mm(u)}),
+            Mount::Point { at, u } => {
+                json!({"point_mm": [at.x.value(), at.y.value(), at.z.value()], "u_mm": mm(u)})
+            }
+        })
+        .collect();
+    let mounts_bytes = serde_json::to_vec(&mounts_json).map_err(json_err)?;
+    let nodal_stress_bytes = serde_json::to_vec(&nodal_stress).map_err(json_err)?;
     let mut material: String = materials
         .iter()
         .map(|(region, m)| {
@@ -173,14 +242,18 @@ pub fn run_static(
             ("rollers", &rollers_bytes),
             ("material", material.as_bytes()),
             ("body_force", &body_force_bytes),
+            ("mounts", &mounts_bytes),
+            ("nodal_stress", &nodal_stress_bytes),
         ],
         std::slice::from_ref(thermal_run),
     )?;
-    for (name, value) in [
-        ("nodal.json", Value::from(nodal)),
-        ("fields.json", Value::from(fields)),
-        ("stress.json", Value::from(stress)),
-    ] {
+    let files = [
+        ("nodal.json", Some(Value::from(nodal))),
+        ("fields.json", Some(Value::from(fields))),
+        ("stress.json", Some(Value::from(stress))),
+        ("stress_nodal.json", stress_nodal.map(Value::from)),
+    ];
+    for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
         let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
         std::fs::write(run.dir.join(name), text)?;
     }
@@ -195,6 +268,45 @@ pub fn run_static(
     let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
+}
+
+/// The elastic material of each tet, by its region's name (`rumi_mesh::per_region`: every region with no
+/// material and every material for no region in one `Error::Failed`).
+fn material_per_tet(
+    mesh: &rumi_mesh::VolumeMesh,
+    materials: &BTreeMap<String, ElasticMaterial>,
+) -> Result<Vec<ElasticMaterial>, Error> {
+    rumi_mesh::per_region(mesh, materials, "elastic material")
+}
+
+/// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming
+/// its node and component, so a NaN load is not reported as a later stage's failure.
+fn finite_displacement(u: &[[Length; 3]]) -> Result<(), Error> {
+    for (n, un) in u.iter().enumerate() {
+        for (c, name) in un.iter().zip(["x", "y", "z"]) {
+            if !c.value().is_finite() {
+                return Err(Error::Failed {
+                    what: "elastic solve",
+                    detail: format!("non-finite u at node {n} component {name}"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One stress's written values, in Pa: the Voigt components `[xx, yy, zz, xy, yz, zx]`, the von Mises
+/// stress and the principal stresses ascending. The `Err` is the first non-finite value, in that order,
+/// so each caller names its own stage and id.
+fn stress_values(s: [Stress; 6]) -> Result<([f64; 6], f64, [f64; 3]), f64> {
+    let sigma_pa = s.map(|c| c.value());
+    let von_mises_pa = rumi_fem::von_mises(s).value();
+    let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
+    let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
+    match values.copied().find(|v| !v.is_finite()) {
+        Some(v) => Err(v),
+        None => Ok((sigma_pa, von_mises_pa, principal_pa)),
+    }
 }
 
 /// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
@@ -212,17 +324,11 @@ fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value
         .zip(regions)
         .enumerate()
         .map(|(t, (&s, region))| {
-            let sigma_pa = s.map(|c| c.value());
-            let von_mises_pa = rumi_fem::von_mises(s).value();
-            let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
-            let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
-            if let Some(v) = values.copied().find(|v| !v.is_finite()) {
-                let detail = format!("tet {t} ({region}) has a non-finite stress value {v}");
-                return Err(Error::Failed {
+            let (sigma_pa, von_mises_pa, principal_pa) =
+                stress_values(s).map_err(|v| Error::Failed {
                     what: "element stress",
-                    detail,
-                });
-            }
+                    detail: format!("tet {t} ({region}) has a non-finite stress value {v}"),
+                })?;
             Ok(json!({
                 "id": t,
                 "region": region,
@@ -234,9 +340,74 @@ fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value
         .collect()
 }
 
+/// `stress_nodal.json`'s entries: per region, `nodes` ascending and, in the same order, `sigma_Pa` (Voigt
+/// `[xx, yy, zz, xy, yz, zx]`), `von_mises_Pa` and `principal_Pa` ascending (`rumi_fem::nodal_stress`). A
+/// non-finite value is `Error::Failed` (`nodal stress`), not a `null` in the file.
+fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Value>, Error> {
+    nodal
+        .iter()
+        .map(|(region, entries)| {
+            let (mut nodes, mut sigma, mut vm, mut principal) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for &(n, s) in entries {
+                let (sigma_pa, von_mises_pa, principal_pa) =
+                    stress_values(s).map_err(|v| Error::Failed {
+                        what: "nodal stress",
+                        detail: format!("node {n} ({region}) has a non-finite stress value {v}"),
+                    })?;
+                nodes.push(n);
+                sigma.push(sigma_pa);
+                vm.push(von_mises_pa);
+                principal.push(principal_pa);
+            }
+            let entry = json!({
+                "nodes": nodes,
+                "sigma_Pa": sigma,
+                "von_mises_Pa": vm,
+                "principal_Pa": principal,
+            });
+            Ok((region.clone(), entry))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nodal_stress_entries_reject_non_finite() {
+        // oracle: spec, roadmap row D's run-output invariant (#131) and #196: a non-finite nodal stress
+        // fails the run as `nodal stress`, naming its region and node, instead of a `null` in the file.
+        let ok = [Stress::new(1.0e6); 6];
+        let mut bad = ok;
+        bad[2] = Stress::new(f64::INFINITY);
+        let nodal: rumi_fem::NodalStress = [
+            ("glass".to_string(), vec![(0, ok), (1, ok)]),
+            ("metal".to_string(), vec![(1, ok), (4, bad)]),
+        ]
+        .into_iter()
+        .collect();
+        let r = nodal_stress_entries(&nodal);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "nodal stress", ref detail })
+                if detail.contains("node 4") && detail.contains("metal") && detail.contains("inf")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn stress_values_returns_the_first_non_finite() {
+        // oracle: spec, `stress_values`' rustdoc (#228): the Voigt components come back as given, and the
+        // first non-finite value in Voigt, von Mises, principal order is the `Err`.
+        let ok = [Stress::new(1.0e6); 6];
+        let (sigma_pa, _, _) = stress_values(ok).unwrap();
+        assert_eq!(sigma_pa, [1.0e6; 6]);
+        let mut bad = ok;
+        bad[4] = Stress::new(f64::NAN);
+        bad[2] = Stress::new(f64::INFINITY);
+        assert_eq!(stress_values(bad), Err(f64::INFINITY));
+    }
 
     #[test]
     fn non_finite_stress_is_an_error() {
@@ -252,6 +423,20 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_u_is_an_elastic_solve_failure() {
+        // oracle: spec, #184: a NaN in node 1's y fails as `elastic solve` naming node 1 and `y`,
+        // not as a later `element stress` failure.
+        let mut u = vec![[Length::new(0.0); 3]; 3];
+        u[1][1] = Length::new(f64::NAN);
+        let r = finite_displacement(&u);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "elastic solve", ref detail })
+                if detail == "non-finite u at node 1 component y"),
+            "{r:?}"
+        );
+    }
+
+    #[test]
     fn stress_region_count_mismatch_is_an_error() {
         // oracle: spec, `stress_entries`' rustdoc: one entry per tet, so two stresses and one region
         // fail instead of `zip` truncating stress.json to one entry.
@@ -260,6 +445,31 @@ mod tests {
         assert!(
             matches!(r, Err(Error::Failed { what: "element stress", ref detail })
                 if detail.contains("2 stresses") && detail.contains("1 regions")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn material_missing_names_every_region() {
+        // oracle: spec, #116 and #107: every region with no material and every material for no region
+        // are named in one `material` error, not just the first.
+        let mesh = rumi_mesh::VolumeMesh {
+            regions: ["metal", "glass", "metal", "foam"]
+                .map(String::from)
+                .to_vec(),
+            ..rumi_mesh::VolumeMesh::default()
+        };
+        let m = ElasticMaterial {
+            e: Stress::new(70.0e9),
+            nu: rumi_core::Ratio::new(0.3),
+            alpha: rumi_core::Cte::new(23.0e-6),
+        };
+        let materials = BTreeMap::from([("metal".to_string(), m), ("glas".to_string(), m)]);
+        let r = material_per_tet(&mesh, &materials);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "material", ref detail })
+                if detail.contains("regions with no elastic material: foam, glass")
+                    && detail.contains("for no region of the mesh: glas")),
             "{r:?}"
         );
     }

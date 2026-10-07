@@ -12,6 +12,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 ## Commands
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
+- Hooks: `git config core.hooksPath .githooks` once per clone (pre-commit runs the tests-touched check).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
@@ -59,13 +60,12 @@ On top of `agent_docs/agents/workflow.md`:
   goes through `rumi-predicates`. No raw `f64` comparisons for these (ADR-0007).
 - **Tolerances live in one place:** `rumi-core::tolerance`. Each constant has a unit, a kind (distance /
   angle / parametric) and a justification comment. No inline epsilons, in code or tests.
-- **Units and types at boundaries.** No bare `f64` in a public signature; use the `rumi-core` newtypes
-  (ADR-0009).
+- **Units and types at boundaries.** No bare `f64` in a public signature; use `rumi-core` newtypes (ADR-0009).
 - **No fake numbers.** Unimplemented paths return `Error::NotImplemented`. Never stub a solver to return
   plausible output. Never report a benchmark you did not run.
 - **Provenance.** Every tool that produces a result writes it through `rumi-jobs` (ADR-0010).
 - **rumi knows no optics and depends on no ELEO crate.** phos-core and phos depend on rumi, never the reverse.
-  Output ends at fields (temperature, displacement) on tagged faces and elements (ADR-0014).
+  Output ends at fields (temperature, displacement, element and nodal stress) on tagged faces and elements (ADR-0014).
 - **Dependencies point downward** (layer diagram in `README.md`). No data crate depends on `rumi-validate`
   except in `dev-dependencies`. Debug builds run the `rumi-validate` checkers after every mutating operation.
 - **Conventions** (full text `CONVENTIONS.md`): right-handed frames, outward face normals; mm, K, rad, Pa

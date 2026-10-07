@@ -1,6 +1,7 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
-//! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`); each uses a subset.
+//! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
+//! `tests/face_mounts.rs`, `tests/nodal_stress.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly

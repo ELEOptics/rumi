@@ -1,7 +1,7 @@
 # CI runs scripts/check.sh, nothing else: new checks go there (roadmap E0-02 adds predicate lint,
 # test immutability). Nightly corpus.yml arrives with E1-08.
 name: ci
-# Off: flaky and not a gate; .githooks pre-commit/pre-push run scripts/check.sh locally (human, 2026-10-05).
+# Off: flaky and not a gate; the orchestrator runs scripts/check.sh before each push (human, 2026-10-05).
 on: workflow_dispatch
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -1,0 +1,208 @@
+//! Cited thermo-mechanical records of non-optical materials (mount metals), looked up by name within a
+//! validity range (ADR-0020). A convenience for a caller building the per-region values a solver takes;
+//! no solver API takes a material name, and no name is a key shared with another repo.
+
+use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
+
+/// The temperatures, inclusive, over which a record's constant values hold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ValidRange {
+    /// Lowest temperature the record holds at.
+    pub min: Temperature,
+    /// Highest temperature the record holds at.
+    pub max: Temperature,
+}
+
+/// One material's thermo-mechanical properties, constant over `valid`, with the source of every value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Material {
+    /// The name `lookup` matches exactly, e.g. `"6061-T6"`.
+    pub name: &'static str,
+    /// Young's modulus.
+    pub e: Stress,
+    /// Poisson's ratio.
+    pub nu: Ratio,
+    /// Mass density.
+    pub rho: Density,
+    /// Coefficient of thermal expansion.
+    pub alpha: Cte,
+    /// Thermal conductivity.
+    pub k: Conductivity,
+    /// Specific heat capacity.
+    pub cp: SpecificHeat,
+    /// Where the values hold.
+    pub valid: ValidRange,
+    /// The source of every value: document, table or figure, and page.
+    pub citation: &'static str,
+}
+
+// Exact unit conversions (NIST SP 811, appendix B): 1 lbf = 4.448 221 615 260 5 N, 1 in = 0.0254 m,
+// 1 lb = 0.453 592 37 kg, 1 ft = 0.3048 m, 1 Btu (IT) = 1055.055 852 62 J, 1 °F interval = 1/1.8 K,
+// 1 hr = 3600 s. MIL-HDBK-5J does not name its Btu; the IT Btu is assumed.
+
+/// Pa per ksi: 1000 lbf / in².
+const PA_PER_KSI: f64 = 1000.0 * 4.448_221_615_260_5 / (0.0254 * 0.0254);
+/// kg/m³ per lb/in³.
+const KG_M3_PER_LB_IN3: f64 = 0.453_592_37 / (0.0254 * 0.0254 * 0.0254);
+/// J per Btu (IT).
+const J_PER_BTU: f64 = 1_055.055_852_62;
+/// K per °F interval.
+const K_PER_F: f64 = 1.0 / 1.8;
+/// W/(m·K) per Btu/(hr·ft·°F).
+const W_MK_PER_BTU_HR_FT_F: f64 = J_PER_BTU / (3600.0 * 0.3048 * K_PER_F);
+/// J/(kg·K) per Btu/(lb·°F).
+const J_KGK_PER_BTU_LB_F: f64 = J_PER_BTU / (0.453_592_37 * K_PER_F);
+
+/// Every record `lookup` knows, by name.
+const RECORDS: &[Material] = &[ALUMINIUM_6061_T6];
+
+/// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
+///
+/// E, μ and ω are tabulated in Table 3.6.2.0(b1), p. 3-264 (sheet; E and μ are given once for all its
+/// tempers, T6 among them, and ω once for the alloy). α, K and C are "See Figure 3.6.2.0" there; they
+/// are read off Figure 3.6.2.0, p. 3-273, at 68 °F (293.15 K) from the figure's vector paths against
+/// its major grid lines: α (mean between 70 °F and the indicated temperature) 12.6e-6 /°F, K (T6)
+/// 87.5 Btu/(hr·ft²·°F/ft), C 0.2085 Btu/(lb·°F).
+///
+/// Valid 273.15 K to 333.15 K (32 °F to 140 °F, 0 °C to 60 °C): read off the same figure at those ends,
+/// every figure value stays within 4.3% of its 68 °F value (C 0.2029 to 0.2174, K 85.7 to 90.6, α
+/// 12.50e-6 to 12.82e-6 /°F); C's +4.3% at 140 °F is the largest. Beyond, the constants drift further
+/// from the curves.
+const ALUMINIUM_6061_T6: Material = Material {
+    name: "6061-T6",
+    e: Stress::new(9.9e3 * PA_PER_KSI),
+    nu: Ratio::new(0.33),
+    rho: Density::new(0.098 * KG_M3_PER_LB_IN3),
+    alpha: Cte::new(12.6e-6 / K_PER_F),
+    k: Conductivity::new(87.5 * W_MK_PER_BTU_HR_FT_F),
+    cp: SpecificHeat::new(0.2085 * J_KGK_PER_BTU_LB_F),
+    valid: ValidRange {
+        min: Temperature::new(273.15),
+        max: Temperature::new(333.15),
+    },
+    citation: "MIL-HDBK-5J (31 January 2003), section 3.6.2, 6061 alloy. \
+        Table 3.6.2.0(b1), p. 3-264 (sheet, T6): E = 9.9e3 ksi (x 6.894757e6 Pa/ksi), \
+        mu = 0.33, omega = 0.098 lb/in^3 (x 27679.9 kg/m^3 per lb/in^3). \
+        Figure 3.6.2.0, p. 3-273, read off at 68 F: alpha = 12.6e-6 /F (x 1.8), \
+        K (T6) = 87.5 Btu/(hr ft F) (x 1.730735 W/(m K)), C = 0.2085 Btu/(lb F) (x 4186.8 J/(kg K)); \
+        IT Btu assumed. Valid 273.15 K to 333.15 K, where the figure stays within 4.3% of the 68 F values.",
+};
+
+/// The record named `name` (exact match) if `t` lies in its validity range, inclusive.
+///
+/// Errors (`Error::Failed`, `material`): an unknown name, naming it and every known name; `t` outside
+/// the record's range, naming the material, `t` and the range in K.
+pub fn lookup(name: &str, t: Temperature) -> Result<Material, Error> {
+    let Some(m) = RECORDS.iter().find(|m| m.name == name) else {
+        let known: Vec<&str> = RECORDS.iter().map(|m| m.name).collect();
+        return Err(Error::Failed {
+            what: "material",
+            detail: format!("no record named {name:?}; known: {}", known.join(", ")),
+        });
+    };
+    if !(m.valid.min <= t && t <= m.valid.max) {
+        return Err(Error::Failed {
+            what: "material",
+            detail: format!(
+                "{} at {} K is outside its record's range, {} K to {} K",
+                m.name,
+                t.value(),
+                m.valid.min.value(),
+                m.valid.max.value()
+            ),
+        });
+    }
+    Ok(*m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // oracle: spec ADR-0020 (a temperature outside the record's range is an error naming the material)
+    // and the 6061-T6 record's range, 273.15 K to 333.15 K.
+    #[test]
+    fn out_of_range_names_the_range() {
+        let e =
+            lookup("6061-T6", Temperature::new(400.0)).expect_err("400 K is outside the record");
+        println!("{e}");
+        let text = e.to_string();
+        for part in ["6061-T6", "400", "273.15", "333.15"] {
+            assert!(text.contains(part), "lacks {part}: {text}");
+        }
+    }
+
+    // oracle: spec ADR-0020 (an unknown name is an error naming the material); the plan's O7 row
+    // (the known names are listed).
+    #[test]
+    fn unknown_name_lists_known() {
+        let e = lookup("6061-T7", Temperature::new(293.15)).expect_err("no 6061-T7 record");
+        println!("{e}");
+        let text = e.to_string();
+        assert!(
+            text.contains("6061-T7") && text.contains("6061-T6"),
+            "{text}"
+        );
+    }
+
+    // oracle: spec `lookup`'s rustdoc (one record per exact name, an inclusive range): a duplicate
+    // name would be shadowed by the first, and a range with min > max would reject every temperature.
+    #[test]
+    fn records_are_well_formed() {
+        let names: std::collections::BTreeSet<&str> = RECORDS.iter().map(|m| m.name).collect();
+        assert_eq!(
+            names.len(),
+            RECORDS.len(),
+            "duplicate record name: {names:?}"
+        );
+        for m in RECORDS {
+            assert!(
+                m.valid.min <= m.valid.max,
+                "{}: range {} K to {} K is reversed",
+                m.name,
+                m.valid.min.value(),
+                m.valid.max.value()
+            );
+        }
+    }
+
+    // oracle: spec Material's rustdoc (a cited physical value per field, and the source of every
+    // value): each value lies within its physical bound and the citation is non-empty.
+    #[test]
+    fn records_hold_physical_values() {
+        for m in RECORDS {
+            // Physical bounds, not tolerances: these quantities are positive by definition, an
+            // isotropic solid's Poisson's ratio lies in [0, 0.5) (0.5 is incompressible), and a CTE
+            // may be negative but must be finite. A dropped sign or a 0.0 placeholder fails here.
+            for (what, v) in [
+                ("E", m.e.value()),
+                ("rho", m.rho.value()),
+                ("k", m.k.value()),
+                ("cp", m.cp.value()),
+            ] {
+                assert!(
+                    v.is_finite() && v > 0.0,
+                    "{}: {what} = {v} is not > 0",
+                    m.name
+                );
+            }
+            let nu = m.nu.value();
+            assert!(
+                (0.0..0.5).contains(&nu),
+                "{}: nu = {nu} is outside [0, 0.5)",
+                m.name
+            );
+            let alpha = m.alpha.value();
+            assert!(
+                alpha.is_finite(),
+                "{}: alpha = {alpha} is not finite",
+                m.name
+            );
+            assert!(
+                !m.citation.trim().is_empty(),
+                "{}: citation is empty",
+                m.name
+            );
+        }
+    }
+}

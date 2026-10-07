@@ -15,6 +15,10 @@ IO and the mesh checkers are E4-02.
   Gmsh/VTK node-order mismatch fails loudly at read time instead of in a solver.
 - `FacePlane { axis, at }` and `Axis` (X, Y, Z): an axis-aligned plane; `contains(&Point3)` is true
   within `rumi_core::tolerance::COINCIDENT`. Solvers use it to select boundary faces.
+- `per_region(mesh, map, what) -> Result<Vec<T>, rumi_core::Error>`: the value `map` (keyed by region) gives
+  each tet, parallel to `tets`. Every region with no entry and every key naming no region (a typo) are named
+  in one `Error::Failed { what: "material" }`, each once, sorted by name (not mesh order); `what` names the
+  values in the message (e.g. `"conductivity"`).
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
   `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
@@ -27,6 +31,7 @@ IO and the mesh checkers are E4-02.
 
 ## Test
 `cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
-the VTK test compares a one-tet mesh against hand-written legacy VTK text. The export tests parse a two-tet
+the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once. `per_region_names_sorted_by_name` pins the whole message for regions not in name order: names come sorted, not in mesh order.
+The export tests parse a two-tet
 mesh's export back into `FieldExport`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
 changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.

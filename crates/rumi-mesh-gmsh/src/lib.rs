@@ -684,6 +684,145 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_deeply_nested_is_not_json() {
+        // #160's reproduction: nesting past Python's recursion limit died in a RecursionError traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let depth = 100_000;
+        let faces = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let text = faces_map_error("rumi-mesh-gmsh-deepnest", faces).to_string();
+        assert!(text.contains("not JSON"), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_nested_duplicate_is_not_a_face() {
+        // #152's reproduction: a repeated key inside a point's value was reported as a face given twice.
+        // oracle: spec agent_docs/oracles/gmsh.md (a name given twice is a top-level key)
+        let text = faces_map_error(
+            "rumi-mesh-gmsh-nesteddup",
+            r#"{"glass:top": {"x": 1, "x": 2}}"#,
+        )
+        .to_string();
+        assert!(!text.contains("given twice"), "{text}");
+        assert!(text.contains("'glass:top' wants [x, y, z] mm"), "{text}");
+    }
+
+    /// Writes `dir/python-latin1`, a `python3` wrapper that runs under `locale`. A host without the
+    /// locale falls back to C (and PEP 538 to UTF-8), so the wrapper exits non-zero naming the
+    /// encoding it got, rather than letting a test pass without a Latin-1 decode.
+    fn python_in_locale(dir: &Path, locale: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let python = dir.join("python-latin1");
+        std::fs::write(
+            &python,
+            format!(
+                "#!/bin/sh\n\
+                 export LC_ALL={locale} PYTHONUTF8=0\n\
+                 python3 -c 'import codecs, locale, sys\n\
+                 got = locale.getpreferredencoding(False)\n\
+                 if codecs.lookup(got).name != \"iso8859-1\":\n    \
+                 sys.exit(\"python-latin1: locale encoding is %s, not ISO8859-1\" % got)' || exit 1\n\
+                 exec python3 \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        python
+    }
+
+    #[test]
+    fn latin1_wrapper_fails_without_the_locale() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-nolocale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let python = python_in_locale(&dir, "xx_XX.ISO8859-1");
+        let out = Command::new(&python).args(["-c", "pass"]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "exit {}: {stderr}", out.status);
+        assert!(stderr.contains("not ISO8859-1"), "{stderr}");
+    }
+
+    #[test]
+    fn faces_map_utf8_name_under_latin1_locale() {
+        // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
+        // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-latin1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            "{\"gléss:top\": [5, 5, 50]}".as_bytes(),
+        )
+        .unwrap();
+        // The locale goes on the subprocess only, through a wrapper: never `set_var` in this process.
+        let python = python_in_locale(&dir, "en_US.ISO8859-1");
+
+        let (_, mesh) = mesh_step_with(
+            python.as_os_str(),
+            &step,
+            Length::new(5.0),
+            &dir.join("runs"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        // M1's Demo reads this line: the names as `names.json` holds them.
+        println!("{}", names_line(&tags));
+        assert!(tags.contains(&"gléss:top"), "tags: {tags:?}");
+        // gléss:top is the z = 50 mm face (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for tri in &mesh.boundary["gléss:top"] {
+            for &n in tri {
+                let got = mesh.nodes[n].z.value();
+                assert!((got - 50.0).abs() <= tol, "gléss:top node at z = {got}");
+            }
+        }
+    }
+
+    /// The line M1's Demo reads: the boundary tag names as `names.json` holds them.
+    fn names_line(tags: &[&str]) -> String {
+        format!("names.json names: {tags:?}")
+    }
+
+    #[test]
+    fn names_line_shows_the_name_as_names_json_holds_it() {
+        // #208: M1's Demo command must show `gléss:top` on screen.
+        let line = names_line(&["gléss:top"]);
+        assert!(line.starts_with("names.json names:"), "{line}");
+        assert!(line.contains("gléss:top"), "{line}");
+    }
+
+    #[test]
+    fn mesh_py_opens_every_file_as_utf8() {
+        // #207: a text-mode `open` without `encoding=` follows the locale.
+        // oracle: spec agent_docs/oracles/gmsh.md (the files are UTF-8)
+        for line in open_lines(MESH_PY) {
+            assert!(line.contains("encoding=\"utf-8\""), "{line}");
+        }
+    }
+
+    /// The lines of `src` that call `open(`; panics when there are none, so a refactor away from
+    /// `open(` cannot leave `mesh_py_opens_every_file_as_utf8` passing vacuously (#210).
+    fn open_lines(src: &str) -> Vec<&str> {
+        let lines: Vec<&str> = src.lines().filter(|l| l.contains("open(")).collect();
+        assert!(
+            !lines.is_empty(),
+            "no `open(` line: the UTF-8 check would pass vacuously"
+        );
+        lines
+    }
+
+    #[test]
+    #[should_panic(expected = "no `open(` line")]
+    fn open_lines_rejects_a_source_with_no_open() {
+        // #210: `Path.read_text()` instead of `open(` must fail the UTF-8 check, not pass it.
+        open_lines("text = Path(p).read_text()\n");
+    }
+
+    #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
         assert_eq!(

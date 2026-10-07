@@ -10,17 +10,19 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   `upstream` and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`). A tag is fixed when all its boundary nodes lie in a plane; `reactions.json`
   holds each fixed tag's heat flow into the body (W), a node on several fixed tags split equally among them.
   `k` is a `&BTreeMap<String, Conductivity>` keyed by region (`VolumeMesh::regions`: the STEP part name, e.g.
-  `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry is
-  `Error::Failed` naming it, never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
+  `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry, or
+  an entry naming no region, is `Error::Failed` (`rumi_mesh::per_region`: one error naming every one), never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
   applied at every node as a consistent load (`rumi_fem::solve_conduction`), so the reactions include the heat
   generated.
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
   convection `h (T − T∞)` on each boundary tag a `Convection { face, h, ambient }` names
   (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed (or whose every node other tags
-  fix), or a name listed twice is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is
+  fix), or a name listed twice is `Error::Failed` naming it, and a negative or non-finite `h` is
+  `Error::Failed { what: "convection" }` naming the tag; a tag partly fixed (an edge on a fixed tag) is
   allowed. `reactions.json` also holds each convective tag's heat flow into the body (W,
-  negative where it loses heat); a node on several fixed or convective tags splits its reaction equally
-  among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
+  negative where it loses heat), its own convective flow (`rumi_fem::Conduction::convective`), also at
+  nodes it shares with a fixed tag; a fixed tag gets only the fixed part of its nodes' reactions, a node on
+  several fixed tags split equally among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
@@ -29,6 +31,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 ## Test
 `cargo test -p rumi-thermal`. Unit tests use a hand-built cube (no Gmsh). The acceptance tests `tests/o1_bar_steady.rs` (plan #4)
 and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, the parabola q·z·(L − z)/(2k)),
-and `tests/two_slab.rs` (plan #60 O1: `metal` under `glass`, series conduction through a composite wall) and `tests/sphere_convection.rs` (plan #133 O3: a sphere with
-uniform `q` cooled by convection, against the radial closed form and the energy balance),
+`tests/two_slab.rs` (plan #60 O1: `metal` under `glass`, series conduction through a composite wall) and `tests/sphere_convection.rs` (plan #133 O3: a sphere with
+uniform `q` cooled by convection, against the radial closed form and the energy balance) and
+`tests/convective_flow.rs` (plan #186 O1: a convective tag sharing an edge with a fixed tag reports its Robin
+flux h·A·(T∞ − T̄), the fixed tag its negative),
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.

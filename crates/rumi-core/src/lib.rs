@@ -107,6 +107,16 @@ pub mod units {
         "1/K"
     );
     quantity!(
+        /// Mass density, stored in kg/m³.
+        Density,
+        "kg/m³"
+    );
+    quantity!(
+        /// Specific heat capacity, stored in J/(kg·K).
+        SpecificHeat,
+        "J/(kg·K)"
+    );
+    quantity!(
         /// Dimensionless ratio, e.g. Poisson's ratio.
         Ratio,
         "1 (dimensionless)"
@@ -188,13 +198,24 @@ pub mod units {
 }
 
 pub use units::{
-    BodyForce, Conductivity, Cte, HeatFlow, HeatGeneration, HeatTransferCoeff, Length, Point3,
-    Ratio, Stress, Temperature,
+    BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff, Length,
+    Point3, Ratio, SpecificHeat, Stress, Temperature,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn density_and_specific_heat_round_trip() {
+        // CONVENTIONS.md, Units: density in kg/m³, specific heat in J/(kg·K), stored as given.
+        let rho = Density::new(2330.0);
+        assert_eq!(rho.value(), 2330.0);
+        assert_eq!(Density::new(rho.value()), rho);
+        let cp = SpecificHeat::new(712.0);
+        assert_eq!(cp.value(), 712.0);
+        assert_eq!(SpecificHeat::new(cp.value()), cp);
+    }
 
     #[test]
     fn not_implemented_converts_into_error() {

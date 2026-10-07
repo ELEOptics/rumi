@@ -51,6 +51,10 @@ pub fn solve_conduction(
 /// where the ambient heats the body; at a node both fixed and convective, the sum of the two. A node both
 /// fixed and convective keeps its fixed temperature. The reactions sum to `-∫ q dV`.
 ///
+/// `convective[i]` holds the `i`-th face's own part: at each node of its triangles, the sum over them of
+/// `(f_h − H T)_n`, the heat its convection brings into the body there (positive where the ambient heats
+/// the body). At a node both fixed and convective, `reaction` minus the convective parts is the fixed flow.
+///
 /// Convection with `h > 0` holds a part on its own, so a part with a convective face needs no fixed node.
 /// A triangle node that is not a mesh node returns [`Error::NodeOutOfRange`]; the other errors are
 /// [`solve_conduction`]'s.
@@ -116,20 +120,20 @@ pub fn solve_conduction_with(
         .collect();
     // The convective load f_h, apart from the source load so the reactions can leave it out.
     let mut load_h = vec![0.0; n];
-    let robin: Vec<([usize; 3], [[f64; 3]; 3])> = convection
+    // Per triangle: its face's index, its nodes and h·A. Its Robin matrix is `h·A/12·(1 + δ_ab)`.
+    let robin: Vec<(usize, [usize; 3], f64)> = convection
         .iter()
-        .flat_map(|c| c.triangles.iter().map(move |t| (c, t)))
-        .map(|(c, &t)| {
+        .enumerate()
+        .flat_map(|(i, c)| c.triangles.iter().map(move |&t| (i, c, t)))
+        .map(|(i, c, t)| {
             let ha = c.h.value() * triangle_area(t.map(|i| xyz[i]));
             for &node in &t {
                 load_h[node] += ha * c.t_inf.value() / 3.0;
             }
-            let he = std::array::from_fn(|a| {
-                std::array::from_fn(|b| ha / 12.0 * if a == b { 2.0 } else { 1.0 })
-            });
-            (t, he)
+            (i, t, ha)
         })
         .collect();
+    let robin_ab = |ha: f64, a: usize, b: usize| ha / 12.0 * if a == b { 2.0 } else { 1.0 };
 
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
@@ -155,8 +159,8 @@ pub fn solve_conduction_with(
     for (t, ke) in mesh.tets.iter().zip(&elements) {
         scatter(t, &|a, b| ke[a][b]);
     }
-    for (t, he) in &robin {
-        scatter(t, &|a, b| he[a][b]);
+    for &(_, t, ha) in &robin {
+        scatter(&t, &|a, b| robin_ab(ha, a, b));
     }
 
     let mut temperature: Vec<Temperature> = (0..n)
@@ -181,7 +185,7 @@ pub fn solve_conduction_with(
     let mut reaction: BTreeMap<usize, f64> = fixed
         .keys()
         .copied()
-        .chain(robin.iter().flat_map(|(t, _)| *t))
+        .chain(robin.iter().flat_map(|&(_, t, _)| t))
         .map(|node| (node, -load[node]))
         .collect();
     for (t, ke) in mesh.tets.iter().zip(&elements) {
@@ -193,11 +197,29 @@ pub fn solve_conduction_with(
             }
         }
     }
+    let mut convective = vec![BTreeMap::<usize, f64>::new(); convection.len()];
+    for &(i, t, ha) in &robin {
+        let t_inf = convection[i].t_inf.value();
+        for (a, &na) in t.iter().enumerate() {
+            let h_t: f64 = (0..3)
+                .map(|b| robin_ab(ha, a, b) * temperature[t[b]].value())
+                .sum();
+            *convective[i].entry(na).or_default() += ha * t_inf / 3.0 - h_t;
+        }
+    }
     Ok(Conduction {
         temperature,
         reaction: reaction
             .into_iter()
             .map(|(node, r)| (node, HeatFlow::new(r)))
+            .collect(),
+        convective: convective
+            .into_iter()
+            .map(|face| {
+                face.into_iter()
+                    .map(|(node, q)| (node, HeatFlow::new(q)))
+                    .collect()
+            })
             .collect(),
     })
 }
@@ -212,12 +234,6 @@ fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
     ];
     0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
 }
-
-// `src/elastic.rs` loads the same file privately; one shared crate-level `mod` would mean editing it.
-#[cfg(test)]
-#[allow(clippy::duplicate_mod)]
-#[path = "../tests/tolerances.rs"]
-mod tolerances;
 
 #[cfg(test)]
 mod tests {
@@ -335,7 +351,7 @@ mod tests {
         for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
             let want = t0 + (t_l - t0) * p.x.value() / l_mm;
             assert!(
-                (t.value() - want).abs() <= super::tolerances::TEMPERATURE_K,
+                (t.value() - want).abs() <= crate::tolerances::TEMPERATURE_K,
                 "node {n}: T = {} K, want {want} K",
                 t.value()
             );
@@ -350,7 +366,7 @@ mod tests {
                 .map(|(_, r)| r.value())
                 .sum()
         };
-        let rel = super::tolerances::HEAT_FLOW_REL;
+        let rel = crate::tolerances::HEAT_FLOW_REL;
         assert!(
             (q(0.0) - want_q).abs() <= rel * want_q,
             "Q in = {} W, want {want_q} W",
@@ -361,6 +377,48 @@ mod tests {
             "Q conv = {} W, want {} W",
             q(l_mm),
             -want_q
+        );
+    }
+
+    #[test]
+    fn convective_flow_is_the_robin_flux() {
+        // #175's set-up: node 0 fixed at 400 K and on the convective triangle [0, 1, 2], with a source.
+        // T is linear on the triangle, so the consistent Robin terms integrate h (T∞ − T) exactly: the
+        // face's flow is h·A·(T∞ − T̄), T̄ the mean of its three nodal temperatures, and its flow at node a
+        // is h·A·(T∞/3 − (2 T_a + Σ_{b≠a} T_b)/12). Neither holds the fixed node's flow.
+        let mesh = crate::one_tet();
+        let (h, t_inf) = (1000.0, 300.0);
+        let tri = [0, 1, 2];
+        let face = ConvectiveFace {
+            triangles: vec![tri],
+            h: HeatTransferCoeff::new(h),
+            t_inf: Temperature::new(t_inf),
+        };
+        let sol = solve_conduction_with(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::new(1e8); 4],
+            &BTreeMap::from([(0, Temperature::new(400.0))]),
+            std::slice::from_ref(&face),
+        )
+        .expect("solve");
+        assert_eq!(sol.convective.len(), 1);
+        let t = tri.map(|n| sol.temperature[n].value());
+        let ha = h * Length::new(1.0).m().powi(2) / 2.0;
+        let rel = crate::tolerances::HEAT_FLOW_REL;
+        for (a, n) in tri.into_iter().enumerate() {
+            let want = ha * (t_inf / 3.0 - (t[0] + t[1] + t[2] + t[a]) / 12.0);
+            let got = sol.convective[0].get(&n).map(|q| q.value());
+            assert!(
+                got.is_some_and(|got| (got - want).abs() <= rel * want.abs()),
+                "node {n}: flow {got:?} W, want {want} W"
+            );
+        }
+        let want = ha * (t_inf - (t[0] + t[1] + t[2]) / 3.0);
+        let got: f64 = sol.convective[0].values().map(|q| q.value()).sum();
+        assert!(
+            (got - want).abs() <= rel * want.abs(),
+            "face flow {got} W, want {want} W"
         );
     }
 
@@ -383,7 +441,7 @@ mod tests {
         .expect("solve");
         for (n, t) in sol.temperature.iter().enumerate() {
             assert!(
-                (t.value() - t_inf).abs() <= super::tolerances::TEMPERATURE_K,
+                (t.value() - t_inf).abs() <= crate::tolerances::TEMPERATURE_K,
                 "node {n}: T = {} K, want {t_inf} K",
                 t.value()
             );
