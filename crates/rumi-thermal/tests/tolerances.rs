@@ -1,6 +1,7 @@
 //! Test tolerances for rumi-thermal (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (the unit tests in `src/lib.rs`, `tests/o1_bar_steady.rs`,
-//! `tests/o2_rod_generation.rs`, `tests/two_slab.rs`, `tests/sphere_convection.rs`); each uses a subset.
+//! `tests/o2_rod_generation.rs`, `tests/two_slab.rs`, `tests/sphere_convection.rs`,
+//! `tests/convective_flow.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. A Tet4 Galerkin solve reproduces a linear field exactly (plan #4),
