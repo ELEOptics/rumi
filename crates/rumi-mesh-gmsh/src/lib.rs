@@ -707,11 +707,45 @@ mod tests {
         assert!(text.contains("'glass:top' wants [x, y, z] mm"), "{text}");
     }
 
+    /// Writes `dir/python-latin1`, a `python3` wrapper that runs under `locale`. A host without the
+    /// locale falls back to C (and PEP 538 to UTF-8), so the wrapper exits non-zero naming the
+    /// encoding it got, rather than letting a test pass without a Latin-1 decode.
+    fn python_in_locale(dir: &Path, locale: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let python = dir.join("python-latin1");
+        std::fs::write(
+            &python,
+            format!(
+                "#!/bin/sh\n\
+                 export LC_ALL={locale} PYTHONUTF8=0\n\
+                 python3 -c 'import codecs, locale, sys\n\
+                 got = locale.getpreferredencoding(False)\n\
+                 if codecs.lookup(got).name != \"iso8859-1\":\n    \
+                 sys.exit(\"python-latin1: locale encoding is %s, not ISO8859-1\" % got)' || exit 1\n\
+                 exec python3 \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        python
+    }
+
+    #[test]
+    fn latin1_wrapper_fails_without_the_locale() {
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-nolocale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let python = python_in_locale(&dir, "xx_XX.ISO8859-1");
+        let out = Command::new(&python).args(["-c", "pass"]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "exit {}: {stderr}", out.status);
+        assert!(stderr.contains("not ISO8859-1"), "{stderr}");
+    }
+
     #[test]
     fn faces_map_utf8_name_under_latin1_locale() {
         // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
         // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)
-        use std::os::unix::fs::PermissionsExt;
         let dir =
             std::env::temp_dir().join(format!("rumi-mesh-gmsh-latin1-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -725,13 +759,7 @@ mod tests {
         )
         .unwrap();
         // The locale goes on the subprocess only, through a wrapper: never `set_var` in this process.
-        let python = dir.join("python-latin1");
-        std::fs::write(
-            &python,
-            "#!/bin/sh\nexec env LC_ALL=en_US.ISO8859-1 PYTHONUTF8=0 python3 \"$@\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let python = python_in_locale(&dir, "en_US.ISO8859-1");
 
         let (_, mesh) = mesh_step_with(
             python.as_os_str(),
