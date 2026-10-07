@@ -29,26 +29,25 @@ pub(crate) fn resolve(
     // Each constrained (node, axis) once, with the constraint that set it, in insertion order.
     let mut out: Vec<(usize, Axis, Length)> = Vec::new();
     let mut by_component: BTreeMap<(usize, usize), (usize, String)> = BTreeMap::new();
-    let mut add =
-        |node: usize, axis: Axis, u: Length, source: &dyn Fn() -> String| match by_component
-            .get(&(node, axis as usize))
-        {
-            Some(&(i, ref first)) if out[i].2 != u => Err(failed(format!(
-                "node {node} {axis:?}: {first} gives {} mm, {} gives {} mm",
-                out[i].2.value(),
-                source(),
-                u.value()
-            ))),
-            Some(_) => Ok(()),
-            None => {
-                by_component.insert((node, axis as usize), (out.len(), source()));
-                out.push((node, axis, u));
-                Ok(())
-            }
-        };
+    let mut add = |node: usize, axis: Axis, u: Length, source: &str| match by_component
+        .get(&(node, axis as usize))
+    {
+        Some(&(i, ref first)) if out[i].2 != u => Err(failed(format!(
+            "node {node} {axis:?}: {first} gives {} mm, {} gives {} mm",
+            out[i].2.value(),
+            source,
+            u.value()
+        ))),
+        Some(_) => Ok(()),
+        None => {
+            by_component.insert((node, axis as usize), (out.len(), source.to_string()));
+            out.push((node, axis, u));
+            Ok(())
+        }
+    };
 
     for &(node, axis, u) in rollers {
-        add(node, axis, u, &|| "a roller".to_string())?;
+        add(node, axis, u, "a roller")?;
     }
     let axes = [Axis::X, Axis::Y, Axis::Z];
     for (i, mount) in mounts.iter().enumerate() {
@@ -103,7 +102,7 @@ pub(crate) fn resolve(
         for node in nodes {
             for (axis, c) in axes.iter().zip(u) {
                 if let Some(c) = c {
-                    add(node, *axis, *c, &|| label.clone())?;
+                    add(node, *axis, *c, &label)?;
                 }
             }
         }
@@ -294,5 +293,24 @@ mod tests {
             detail.contains("roller") && detail.contains("\"bottom\""),
             "{detail}"
         );
+    }
+
+    #[test]
+    fn roller_and_mount_equal_are_one_constraint() {
+        // oracle: spec, #191 and ADR-0019: rollers merge first; a roller fixing node 0's z to zero and
+        // a `bottom` mount (nodes 0, 1, 2) setting z to zero agree, so node 0's z is one constraint,
+        // the roller's, and the mount adds nodes 1 and 2 after it.
+        let rollers = [(0, Axis::Z, Length::new(0.0))];
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [None, None, mm(0.0)],
+        }];
+        let got = resolve(&two_tets(), &rollers, &mounts).unwrap();
+        let want = vec![
+            (0, Axis::Z, Length::new(0.0)),
+            (1, Axis::Z, Length::new(0.0)),
+            (2, Axis::Z, Length::new(0.0)),
+        ];
+        assert_eq!(got, want);
     }
 }
