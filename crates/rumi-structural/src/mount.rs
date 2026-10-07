@@ -13,7 +13,8 @@ use crate::Mount;
 ///
 /// Errors are `Error::Failed` with `what` = `"mount"`: a `Face` naming no boundary tag of `mesh` (the
 /// detail lists the known tags); a `Point` on no node within `rumi_core::tolerance::COINCIDENT` (the
-/// detail names the point); a mount whose `u` gives none of x, y, z (the detail names the mount and
+/// detail names the point); a `Point` within `COINCIDENT` of more than one node (the detail names the
+/// point and the node ids); a mount whose `u` gives none of x, y, z (the detail names the mount and
 /// says "no component given"); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint.
 pub(crate) fn resolve(
@@ -71,10 +72,23 @@ pub(crate) fn resolve(
                         [(q.x, at.x), (q.y, at.y), (q.z, at.z)].map(|(a, b)| a.value() - b.value());
                     d.iter().map(|c| c * c).sum::<f64>().sqrt() <= tol
                 };
-                let Some(node) = mesh.nodes.iter().position(on) else {
-                    return Err(failed(format!(
-                        "mount {i}: point {xyz} is on no mesh node within {tol} mm"
-                    )));
+                let hits: Vec<usize> = (0..mesh.nodes.len())
+                    .filter(|&n| on(&mesh.nodes[n]))
+                    .collect();
+                let node = match hits[..] {
+                    [node] => node,
+                    [] => {
+                        return Err(failed(format!(
+                            "mount {i}: point {xyz} is on no mesh node within {tol} mm"
+                        )));
+                    }
+                    _ => {
+                        let ids: Vec<String> = hits.iter().map(usize::to_string).collect();
+                        return Err(failed(format!(
+                            "mount {i}: point {xyz} is within {tol} mm of more than one node: {}",
+                            ids.join(", ")
+                        )));
+                    }
                 };
                 (
                     BTreeSet::from([node]),
@@ -190,6 +204,24 @@ mod tests {
         }];
         let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
         assert!(detail.contains("(0.5, 0, 0)"), "{detail}");
+    }
+
+    #[test]
+    fn point_on_two_nodes_is_an_error() {
+        // oracle: #216: a point within COINCIDENT of two nodes (node 5 duplicates node 4, as an
+        // unmerged interface would) fails naming the point and both node ids, instead of
+        // constraining node 4 and leaving node 5 free.
+        let mut mesh = two_tets();
+        mesh.nodes.push(p(1.0, 1.0, 1.0));
+        let mounts = [Mount::Point {
+            at: p(1.0, 1.0, 1.0),
+            u: [mm(0.0); 3],
+        }];
+        let detail = failed_detail(resolve(&mesh, &[], &mounts));
+        assert!(
+            detail.contains("(1, 1, 1)") && detail.contains("4, 5"),
+            "{detail}"
+        );
     }
 
     #[test]
