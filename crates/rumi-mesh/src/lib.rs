@@ -2,7 +2,7 @@
 //!
 //! Node order is VTK (`CONVENTIONS.md`, Meshes): every Tet4 is positively oriented.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::{Length, Point3};
@@ -72,18 +72,16 @@ pub fn per_region<T: Clone>(
     map: &BTreeMap<String, T>,
     what: &str,
 ) -> Result<Vec<T>, rumi_core::Error> {
-    let mut missing: Vec<&str> = mesh
-        .regions
+    let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+    let missing: Vec<&str> = regions
         .iter()
-        .map(String::as_str)
+        .copied()
         .filter(|r| !map.contains_key(*r))
         .collect();
-    missing.sort_unstable();
-    missing.dedup();
     let unused: Vec<&str> = map
         .keys()
         .map(String::as_str)
-        .filter(|k| !mesh.regions.iter().any(|r| r == k))
+        .filter(|k| !regions.contains(k))
         .collect();
     let mut problems = Vec::new();
     if !missing.is_empty() {
@@ -209,5 +207,28 @@ mod tests {
             per_region(&mesh, &map, "conductivity"),
             Ok(vec![1, 4, 1, 5, 4])
         );
+    }
+
+    #[test]
+    fn per_region_names_each_missing_region_once() {
+        // oracle: spec per_region's rustdoc (every missing region and unused key, each once, in order)
+        let mesh = VolumeMesh {
+            regions: ["glass", "metal", "foam", "glass", "foam"]
+                .map(String::from)
+                .to_vec(),
+            ..VolumeMesh::default()
+        };
+        let map = BTreeMap::from([("metal".to_string(), 1)]);
+        match per_region(&mesh, &map, "conductivity") {
+            Err(rumi_core::Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert_eq!(detail.matches("glass").count(), 1, "{detail}");
+                assert_eq!(detail.matches("foam").count(), 1, "{detail}");
+                assert!(detail.contains("foam, glass"), "{detail}");
+            }
+            other => {
+                panic!("want one Error::Failed naming foam and glass once each, got {other:?}")
+            }
+        }
     }
 }
