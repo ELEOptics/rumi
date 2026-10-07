@@ -225,7 +225,7 @@ range against −EαΔT, and an interface node's two values.   Proves: O6
 | #233 | The crate README's `run_static` bullet names a non-finite element stress `element stress` and a non-finite nodal stress `nodal stress`, each by its own file (review M3 round 2, finding 2) | forced (the finding's fix); README only, so no test (`check-tests-touched.sh` checks source files only) | `crates/rumi-structural/README.md` | none (docs) | #197 |
 | #234 | The `rumi-fem` README's `nodal_stress` bullet says a zero- or negative-volume tet gives non-finite values, which callers check, and its Test section names all four `nodal_stress` tests (review M3 round 3, finding 1) | forced (the finding's fix); README only, so no test (`check-tests-touched.sh` checks source files only) | `crates/rumi-fem/README.md` | none (docs) | #197 |
 
-### M4: Mount metal by name   GitHub: `P186 M4: Mount metal by name`
+### M4: Mount metal by name ✅ done 2026-10-06   GitHub: `P186 M4: Mount metal by name`
 
 Demo: `cargo test -p rumi-materials -- --nocapture` prints 6061-T6's record with its citation and the two
 errors; `cargo test -p rumi-structural material_missing -- --nocapture` names both missing regions.   Proves: O7
@@ -246,7 +246,7 @@ errors; `cargo test -p rumi-structural material_missing -- --nocapture` names bo
 | #245 | `rumi_mesh::per_region` collects region names into a `BTreeSet` once instead of scanning every tet per map key (review M4 round 2, finding 1) | forced (the finding's fix); the pre-commit hook needs a test, so a new one pins "each once" | `crates/rumi-mesh/src/lib.rs` | `crates/rumi-mesh/src/lib.rs::tests::per_region_names_each_missing_region_once` | #107 |
 | #246 | `rumi-mesh` README's Test section names `per_region_names_each_missing_region_once` (review M4 round 3, finding 1) | forced (the finding's fix; `CLAUDE.md`, each crate's README tracks it) | `crates/rumi-mesh/README.md` | none (a doc) | #245 |
 | #247 | `per_region`'s rustdoc and README bullet say names are sorted by name, not "in order" (review M4 round 3, finding 2) | forced (the finding's fix); the pre-commit hook needs a test, so a new one pins the order | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-mesh/README.md` | `crates/rumi-mesh/src/lib.rs::tests::per_region_names_sorted_by_name` | #246 |
-| #248 | `records_are_well_formed` also asserts E, ρ, k, cp > 0, 0 <= ν < 0.5, α finite and a non-empty citation (review M4 round 3, finding 3) | forced (the finding's fix); green on arrival, guarding a future record | `crates/rumi-materials/src/lib.rs` | `crates/rumi-materials/src/lib.rs::tests::records_hold_physical_values` | #239 |
+| #248 | A new `records_hold_physical_values` asserts E, ρ, k, cp > 0, 0 <= ν < 0.5, α finite and a non-empty citation (review M4 round 3, finding 3) | forced (the finding's fix); green on arrival, guarding a future record | `crates/rumi-materials/src/lib.rs` | `crates/rumi-materials/src/lib.rs::tests::records_hold_physical_values` | #239 |
 | #250 | `rumi-materials` README's Test section names the physical-values check (CR #249, a stale doc the #248 worker noticed) | forced (CR #249; `CLAUDE.md`, each crate's README tracks it) | `crates/rumi-materials/README.md` | none (a doc) | #248 |
 
 ## Risks and spikes
@@ -302,3 +302,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: #245's Test is now `per_region_names_each_missing_region_once` (new): `check-tests-touched.sh` refuses a source change with no test, and the existing test's `contains` did not pin "each once" (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: review M4 round 3: 0 blocking, 3 backlog, all pulled into M4 (small, named, in files M4 changed): #246 (rumi-mesh README test line), #247 (`per_region` doc says sorted), #248 (`records_are_well_formed` checks physical values). M4 gets round 4 after they land; its findings stay plain issues (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: #248's Test is a new `records_hold_physical_values`, not an extended `records_are_well_formed`: `check-tests-touched.sh` needs an added `#[test]`. CR #249 (stale `rumi-materials` README after #248) accepted as #250 in M4; a crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: review M4 round 4: 0 blocking, 1 backlog (the #248 row's Behaviour cell named the wrong test), fixed in this plan file, which the orchestrator owns; nothing pulled in (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: M4 accepted. O7 (`url` MIL-HDBK-5J, `spec` #107) has machine oracles and runs unskipped and green; the full `scripts/check.sh` is green on 8033349 (row: Choose, add or reorder rows, milestone acceptance within the plan).
