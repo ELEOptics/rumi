@@ -198,6 +198,7 @@ the error for `metal:botom`; `tools/render/render.py` draws `result.vtk`'s u for
 | #216 | A `Point` within `COINCIDENT` of more than one node fails naming the point and the node ids (review M2 round 1, finding 2) | collect every node within `COINCIDENT` and fail on more than one, because picking one leaves the others free with no message; considered constraining every coincident node, which hides a mesh defect | `crates/rumi-structural/src/mount.rs` | `crates/rumi-structural/src/mount.rs::tests::point_on_two_nodes_is_an_error` (new) | #215 |
 | #217 | `add` takes its constraint's source as `&str`, not `&dyn Fn() -> String`; messages unchanged (review M2 round 1, finding 3) | forced (the finding's fix: every label is already built eagerly) | `crates/rumi-structural/src/mount.rs` | the existing `mount.rs` unit tests, unchanged | #216 |
 | #218 | The README's `run_static` bullet lists all five run inputs, `mounts` (empty) and `nodal_stress` (false) among them (review M2 round 1, finding 4) | forced (the finding's fix) | `crates/rumi-structural/README.md` | none (docs) | |
+| #219 | The README's `run_static_with` bullet lists every `Error::Failed`, `mount` case, "no component given" and a point within `COINCIDENT` of more than one node among them | forced (stale doc noticed by #216's worker; the bullet lists every mount error) | `crates/rumi-structural/README.md` | none (docs) | #216 |
 
 ### M3: Nodal stress per region   GitHub: `P186 M3: Nodal stress per region`
 
@@ -261,3 +262,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: backlog #216 into M2 (review M2 round 1, finding 2: a `Point` on two coincident nodes leaves one free) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #217 into M2 (review M2 round 1, finding 3: `add`'s label closure buys nothing) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #218 into M2 (review M2 round 1, finding 4: the README's `run_static` run inputs omit `mounts` and `nodal_stress`) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: CR #219 (stale doc `crates/rumi-structural/README.md:24-26`, from #216) accepted into M2, not Core (row: Split, CR triage, commit order, wave dispatch).
