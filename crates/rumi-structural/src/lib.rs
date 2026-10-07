@@ -40,18 +40,6 @@ pub struct StaticInput<'a> {
     pub nodal_stress: bool,
 }
 
-/// [`run_static`] with mounts (ADR-0019). Not built yet: always `Error::NotImplemented` (plan #186, M2).
-pub fn run_static_with(
-    thermal_run: &RunId,
-    input: &StaticInput,
-    runs_root: &Path,
-) -> Result<RunId, Error> {
-    let _ = (thermal_run, input, runs_root);
-    Err(Error::NotImplemented {
-        what: "rumi_structural::run_static_with",
-    })
-}
-
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
 /// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
 /// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
@@ -77,6 +65,42 @@ pub fn run_static(
     rollers: &[(FacePlane, Axis)],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let input = StaticInput {
+        t_ref,
+        materials,
+        body_force,
+        rollers,
+        mounts: &[],
+        nodal_stress: false,
+    };
+    run_static_with(thermal_run, &input, runs_root)
+}
+
+/// [`run_static`] with mounts (ADR-0019): `input.rollers` and `input.mounts` become displacement
+/// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
+/// [`run_static`] does. A mount naming no face tag, a point mount on no mesh node, or a component two
+/// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
+/// motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and `nodal_stress` are
+/// run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` is
+/// `Error::NotImplemented` (plan #186, M3).
+pub fn run_static_with(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let &StaticInput {
+        t_ref,
+        materials,
+        body_force,
+        rollers,
+        mounts,
+        nodal_stress,
+    } = input;
+    if nodal_stress {
+        return Err(Error::NotImplemented {
+            what: "rumi_structural::run_static_with nodal_stress",
+        });
+    }
     let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
@@ -156,6 +180,8 @@ pub fn run_static(
         }
     }
 
+    let fixed = mount::resolve(&mesh, &fixed, mounts)?;
+
     let loads = rumi_fem::Loads {
         temperature: &temperature,
         t_ref,
@@ -194,6 +220,18 @@ pub fn run_static(
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
     let rollers_bytes = serde_json::to_vec(&rollers_json).map_err(json_err)?;
+    let mm = |u: &[Option<Length>; 3]| u.map(|c| c.map(|c| c.value()));
+    let mounts_json: Vec<Value> = mounts
+        .iter()
+        .map(|m| match m {
+            Mount::Face { name, u } => json!({"face": name, "u_mm": mm(u)}),
+            Mount::Point { at, u } => {
+                json!({"point_mm": [at.x.value(), at.y.value(), at.z.value()], "u_mm": mm(u)})
+            }
+        })
+        .collect();
+    let mounts_bytes = serde_json::to_vec(&mounts_json).map_err(json_err)?;
+    let nodal_stress_bytes = serde_json::to_vec(&nodal_stress).map_err(json_err)?;
     let mut material: String = materials
         .iter()
         .map(|(region, m)| {
@@ -215,6 +253,8 @@ pub fn run_static(
             ("rollers", &rollers_bytes),
             ("material", material.as_bytes()),
             ("body_force", &body_force_bytes),
+            ("mounts", &mounts_bytes),
+            ("nodal_stress", &nodal_stress_bytes),
         ],
         std::slice::from_ref(thermal_run),
     )?;

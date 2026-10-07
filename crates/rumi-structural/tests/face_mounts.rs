@@ -161,3 +161,64 @@ fn fixed_and_prescribed_series_column() {
     }
     println!("sigma_zz = {sigma_zz:e} Pa closed form; max element error {max_err:e} Pa");
 }
+
+#[test]
+fn no_constraint_is_an_elastic_solve_error() {
+    // oracle: spec, #192 and `rumi_fem::solve_elastic`'s rustdoc: with no roller and no mount nothing
+    // removes the rigid-body motions, so K is singular and the run fails as `elastic solve` instead of
+    // writing a displacement. Meshes `two_slab.step`, so it needs Gmsh.
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("face_mounts_unconstrained");
+    let t = Temperature::new(300.0);
+    let plane = |at: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(at),
+    };
+    let k: BTreeMap<String, Conductivity> = [
+        ("metal".to_string(), Conductivity::new(1.0)),
+        ("glass".to_string(), Conductivity::new(1.0)),
+    ]
+    .into();
+    let thermal = rumi_thermal::run_steady_from_step(
+        &step,
+        Length::new(5.0),
+        &[(plane(0.0), t), (plane(50.0), t)],
+        &k,
+        HeatGeneration::default(),
+        &runs_root,
+    )
+    .expect("thermal run");
+    let material = ElasticMaterial {
+        e: Stress::new(70e9),
+        nu: Ratio::new(0.3),
+        alpha: Cte::new(23e-6),
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = [
+        ("metal".to_string(), material),
+        ("glass".to_string(), material),
+    ]
+    .into();
+    let r = run_static_with(
+        &thermal,
+        &StaticInput {
+            t_ref: t,
+            materials: &materials,
+            body_force: [BodyForce::default(); 3],
+            rollers: &[],
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &runs_root,
+    );
+    println!("no constraint: {r:?}");
+    assert!(
+        matches!(
+            r,
+            Err(Error::Failed {
+                what: "elastic solve",
+                ..
+            })
+        ),
+        "want Error::Failed {{ what: \"elastic solve\" }}, got {r:?}"
+    );
+}

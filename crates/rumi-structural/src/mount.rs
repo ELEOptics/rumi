@@ -15,10 +15,6 @@ use crate::Mount;
 /// detail lists the known tags); a `Point` on no node within `rumi_core::tolerance::COINCIDENT` (the
 /// detail names the point); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "run_static_with calls it from #192")
-)]
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
     rollers: &[(usize, Axis, Length)],

@@ -18,7 +18,34 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
   stress is constant per element, so it is not averaged to nodes; a non-finite value is `Error::Failed`, `element stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
   and mesh runs) and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`
-  and `body_force`; upstream the thermal run.
+  and `body_force`; upstream the thermal run. Delegates to `run_static_with` with no mounts.
+- `run_static_with(thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static` with mounts
+  (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
+  solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
+  point mount on no mesh node within `rumi_core::tolerance::COINCIDENT`, or a component two constraints give different
+  values is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none at all included) are
+  `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
+  `nodal_stress: true` is `Error::NotImplemented` until plan #186 M3.
+- `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
+  `nodal_stress: bool`.
+- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, `names.json`'s name or `gmsh:<id>`) or
+  `Point { at, u }` (the mesh node at `at`); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
+  leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
+
+```rust,ignore
+let run = run_static_with(
+    &thermal,
+    &StaticInput {
+        t_ref,
+        materials: &m,
+        body_force: [BodyForce::new(0.0); 3],
+        rollers: &[],
+        mounts: &[Mount::Face { name: "metal:bottom".into(), u: [Some(Length::new(0.0)); 3] }],
+        nodal_stress: false,
+    },
+    root,
+)?; // the run dir holds nodal.json, fields.json, stress.json, export.json, result.vtk
+```
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
 
@@ -29,4 +56,6 @@ the column sag −ρ|g|·(L·z − z²/2)/E) run `rumi-thermal` (a dev-dependenc
 (`tools/oracle-gmsh/requirements.txt`). `tests/bimaterial_column.rs` (plan #60 O2: the `two_slab.step` `metal` under
 `glass` column at uniform ΔT on rollers at the base and all four sides, ν = 0, against the piecewise-linear
 u_z with each part at its own α) needs it too, as does `tests/bimaterial_stress.rs` (plan #133 O4: the same set-up,
-reading `stress.json` against σ_xx = σ_yy = −EαΔT per part, σ_zz = 0, no shear). Tolerances: `tests/tolerances.rs`.
+reading `stress.json` against σ_xx = σ_yy = −EαΔT per part, σ_zz = 0, no shear), and so do `tests/kinematic_mount.rs`
+and `tests/face_mounts.rs` (plan #186 O4 and O5: a 3-2-1 point mount and face mounts by name; `face_mounts.rs` also
+checks that no constraint at all fails as `elastic solve`). Tolerances: `tests/tolerances.rs`.
