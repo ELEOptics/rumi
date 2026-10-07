@@ -23,7 +23,6 @@ use rumi_structural::{Axis, ElasticMaterial, FacePlane, StaticInput, run_static_
 use common::{read_json, upstream_of};
 
 #[test]
-#[ignore = "#197: run_static_with returns Error::NotImplemented for nodal_stress until #195 and #196"]
 fn nodal_stress_per_region() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
