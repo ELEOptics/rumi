@@ -85,8 +85,11 @@ pub fn run_static(
 /// gives a non-finite value (the error names the mount, the axis and the value), or a component two
 /// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
 /// motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and `nodal_stress` are run
-/// inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` is `Error::NotImplemented`
-/// (plan #186, M3).
+/// inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` also writes
+/// `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
+/// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of
+/// that region's tets at the node (`rumi_fem::nodal_stress`), so an interface node has one value per region;
+/// a non-finite value is `Error::Failed` (`nodal stress`). `export.json` is unchanged (ADR-0018).
 pub fn run_static_with(
     thermal_run: &RunId,
     input: &StaticInput,
@@ -100,11 +103,6 @@ pub fn run_static_with(
         mounts,
         nodal_stress,
     } = input;
-    if nodal_stress {
-        return Err(Error::NotImplemented {
-            what: "rumi_structural::run_static_with nodal_stress",
-        });
-    }
     let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
@@ -198,6 +196,13 @@ pub fn run_static_with(
     let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
     let stress = stress_entries(&sigma, &mesh.regions)?;
+    let stress_nodal = if nodal_stress {
+        let nodal = rumi_fem::nodal_stress(&mesh, &sigma)
+            .map_err(|e| failed("nodal stress", e.to_string()))?;
+        Some(nodal_stress_entries(&nodal)?)
+    } else {
+        None
+    };
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -262,11 +267,13 @@ pub fn run_static_with(
         ],
         std::slice::from_ref(thermal_run),
     )?;
-    for (name, value) in [
-        ("nodal.json", Value::from(nodal)),
-        ("fields.json", Value::from(fields)),
-        ("stress.json", Value::from(stress)),
-    ] {
+    let files = [
+        ("nodal.json", Some(Value::from(nodal))),
+        ("fields.json", Some(Value::from(fields))),
+        ("stress.json", Some(Value::from(stress))),
+        ("stress_nodal.json", stress_nodal.map(Value::from)),
+    ];
+    for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
         let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
         std::fs::write(run.dir.join(name), text)?;
     }
@@ -336,9 +343,66 @@ fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value
         .collect()
 }
 
+/// `stress_nodal.json`'s entries: per region, `nodes` ascending and, in the same order, `sigma_Pa` (Voigt
+/// `[xx, yy, zz, xy, yz, zx]`), `von_mises_Pa` and `principal_Pa` ascending (`rumi_fem::nodal_stress`). A
+/// non-finite value is `Error::Failed` (`nodal stress`), not a `null` in the file.
+fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Value>, Error> {
+    nodal
+        .iter()
+        .map(|(region, entries)| {
+            let (mut nodes, mut sigma, mut vm, mut principal) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for &(n, s) in entries {
+                let sigma_pa = s.map(|c| c.value());
+                let von_mises_pa = rumi_fem::von_mises(s).value();
+                let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
+                let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
+                if let Some(v) = values.copied().find(|v| !v.is_finite()) {
+                    return Err(Error::Failed {
+                        what: "nodal stress",
+                        detail: format!("node {n} ({region}) has a non-finite stress value {v}"),
+                    });
+                }
+                nodes.push(n);
+                sigma.push(sigma_pa);
+                vm.push(von_mises_pa);
+                principal.push(principal_pa);
+            }
+            let entry = json!({
+                "nodes": nodes,
+                "sigma_Pa": sigma,
+                "von_mises_Pa": vm,
+                "principal_Pa": principal,
+            });
+            Ok((region.clone(), entry))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nodal_stress_entries_reject_non_finite() {
+        // oracle: spec, roadmap row D's run-output invariant (#131) and #196: a non-finite nodal stress
+        // fails the run as `nodal stress`, naming its region and node, instead of a `null` in the file.
+        let ok = [Stress::new(1.0e6); 6];
+        let mut bad = ok;
+        bad[2] = Stress::new(f64::INFINITY);
+        let nodal: rumi_fem::NodalStress = [
+            ("glass".to_string(), vec![(0, ok), (1, ok)]),
+            ("metal".to_string(), vec![(1, ok), (4, bad)]),
+        ]
+        .into_iter()
+        .collect();
+        let r = nodal_stress_entries(&nodal);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "nodal stress", ref detail })
+                if detail.contains("node 4") && detail.contains("metal") && detail.contains("inf")),
+            "{r:?}"
+        );
+    }
 
     #[test]
     fn non_finite_stress_is_an_error() {

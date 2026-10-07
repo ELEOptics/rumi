@@ -28,7 +28,10 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   value (the error names the mount, the axis and the value), or a component two constraints give different values
   is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none at all included) are
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
-  `nodal_stress: true` is `Error::NotImplemented` until plan #186 M3.
+  `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
+  in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
+  tets at the node, `rumi_fem::nodal_stress`; an interface node has one value per region); a non-finite value is
+  `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018).
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
   `nodal_stress: bool`.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, `names.json`'s name or `gmsh:<id>`) or
