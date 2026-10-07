@@ -51,7 +51,8 @@ pub struct Convection {
 /// `run_steady_from_step` with convection on the boundary tags `convection` names (`rumi_fem::solve_conduction_with`).
 ///
 /// A name no boundary tag has, a tag also fixed (or whose every node other tags fix), or a name listed twice
-/// is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is allowed.
+/// is `Error::Failed` naming it; a tag partly fixed (an edge on a fixed tag) is allowed. A negative or
+/// non-finite `h` is `Error::Failed` (`what: "convection"`) naming the tag.
 /// `convection` is a run input only when given, so with no convection this is `run_steady_from_step`, the
 /// same run id.
 /// `reactions.json` also maps each convective tag to its heat flow into the body, in W (negative where the
@@ -166,6 +167,19 @@ fn steady_run_with(
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
         };
+        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
+        let h = c.h.value();
+        let bad_h = if !h.is_finite() {
+            Some("is not finite")
+        } else if h < 0.0 {
+            Some("is negative")
+        } else {
+            None
+        };
+        if let Some(why) = bad_h {
+            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
+            return Err(failed("convection", detail));
+        }
         // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
         // solve.
         if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
@@ -765,6 +779,44 @@ mod tests {
                 assert!(detail.contains("glas, metl"), "{detail}");
             }
             other => panic!("want one Error::Failed naming glas and metl, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn negative_h_is_an_error_naming_the_face() {
+        // A negative h moves heat from cold to hot (a small |h| still factors; a large one fails as
+        // Singular, naming the wrong cause). A non-finite h is rejected the same way.
+        let root = std::env::temp_dir().join(format!("rumi-thermal-negh-{}", std::process::id()));
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        for (h, why) in [(-1.0, "is negative"), (f64::NAN, "is not finite")] {
+            let c = Convection {
+                h: HeatTransferCoeff::new(h),
+                ..convect("t:x0")
+            };
+            let e = steady_run_with(
+                &cube(),
+                &mesh_run.id,
+                &fixed,
+                &[c],
+                &k_t(1.0),
+                HeatGeneration::default(),
+                &root,
+            );
+            match e {
+                Err(Error::Failed { what, detail }) => {
+                    assert_eq!(what, "convection");
+                    let want = format!("face t:x0: h = {h} W/(m²·K) {why}");
+                    assert_eq!(detail, want);
+                }
+                other => panic!("want Error::Failed on convection naming t:x0, got {other:?}"),
+            }
         }
     }
 }
