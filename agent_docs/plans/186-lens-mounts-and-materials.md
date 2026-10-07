@@ -151,7 +151,7 @@ Core changes, approved with this plan:
 
 ## Milestones
 
-### M1: Verified bugs closed   GitHub: `P186 M1: Verified bugs closed`
+### M1: Verified bugs closed ✅ done 2026-10-06   GitHub: `P186 M1: Verified bugs closed`
 
 Demo: `cargo test -p rumi-thermal --test convective_flow -- --nocapture` prints the convective and fixed
 flows and their Robin-flux check; `cargo test -p rumi-mesh-gmsh faces_map_utf8 -- --nocapture` prints the
@@ -247,3 +247,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-06 headless: backlog #208 into M1 (review M1 round 2, finding 1: O3's test prints nothing, though the Demo line says it prints the name) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #209 into M1 (review M1 round 3, finding 1: `gmsh.md` does not state the UTF-8 the tests cite it for): Core, but the change Decisions approve for #159 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-06 headless: backlog #210 into M1 (review M1 round 3, finding 2: `mesh_py_opens_every_file_as_utf8` passes vacuously with no `open(` line) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: review M1 round 4: 0 blocking. Its one backlog finding (unit tests leave `temp_dir` roots behind; repo-wide, and found after round 3) stays a plain issue, #212 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-06 headless: M1 accepted. O1–O3 have machine oracles (`closed-form` and `property` for O1, `spec` for O2 and O3), and all three run unskipped and green; the full `scripts/check.sh` is green on 428704a. M1 runs only ADR-0005's Gmsh-fallback clause, so ADR-0005 stays `proposed`, as plans #4 and #133 recorded (row: Choose, add or reorder rows, milestone acceptance within the plan).
