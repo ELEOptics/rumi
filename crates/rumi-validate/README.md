@@ -12,7 +12,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   owning tet, or two, is left to watertightness (M2 of plan #252).
 - `Report`: the checks that ran (`ran()`, in order) and their violations (`violations()`). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
-  (No fake numbers). Displays as `no check ran`, `ran orientation; no violation`, or each violation.
+  (No fake numbers). Displays as `no check ran`, `ran index, orientation; no violation`, or each violation.
 - `Check`: one invariant check (`Index`, `Orientation`), displayed lower-case (`orientation`).
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Face { tag, triangle }`): displayed as
   `orientation: face "gmsh:1" triangle 0 is wound inward`.
