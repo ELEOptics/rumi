@@ -30,7 +30,7 @@ IO and the mesh checkers are E4-02.
 
 ## Test
 `cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
-the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four.
+the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once.
 The export tests parse a two-tet
 mesh's export back into `FieldExport`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
 changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.
