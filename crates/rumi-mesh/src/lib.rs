@@ -62,6 +62,48 @@ impl FacePlane {
     }
 }
 
+/// The value `map` gives each tet's region, parallel to `mesh.tets`. `what` names the values in errors
+/// (e.g. `"conductivity"`).
+///
+/// A region with no entry, or an entry naming no region (a typo), is `Error::Failed { what: "material" }`;
+/// one error names every missing region and every unused key, each once, in order.
+pub fn per_region<T: Clone>(
+    mesh: &VolumeMesh,
+    map: &BTreeMap<String, T>,
+    what: &str,
+) -> Result<Vec<T>, rumi_core::Error> {
+    let mut missing: Vec<&str> = mesh
+        .regions
+        .iter()
+        .map(String::as_str)
+        .filter(|r| !map.contains_key(*r))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    let unused: Vec<&str> = map
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !mesh.regions.iter().any(|r| r == k))
+        .collect();
+    let mut problems = Vec::new();
+    if !missing.is_empty() {
+        problems.push(format!("regions with no {what}: {}", missing.join(", ")));
+    }
+    if !unused.is_empty() {
+        problems.push(format!(
+            "{what} for no region of the mesh: {}",
+            unused.join(", ")
+        ));
+    }
+    if !problems.is_empty() {
+        return Err(rumi_core::Error::Failed {
+            what: "material",
+            detail: problems.join("; "),
+        });
+    }
+    Ok(mesh.regions.iter().map(|r| map[r].clone()).collect())
+}
+
 /// Why a mesh could not be read.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -127,5 +169,45 @@ mod tests {
         assert!(plane.contains(&p(10.0 + 0.5 * tol)));
         assert!(!plane.contains(&p(10.0 + 2.0 * tol)));
         assert!(!plane.contains(&p(9.0)));
+    }
+
+    #[test]
+    fn per_region_names_every_missing_region() {
+        // Only `regions` matters to `per_region`.
+        let mesh = VolumeMesh {
+            regions: ["metal", "glass", "metal", "foam", "glass"]
+                .map(String::from)
+                .to_vec(),
+            ..VolumeMesh::default()
+        };
+        let mut map = BTreeMap::from([("metal".to_string(), 1)]);
+        match per_region(&mesh, &map, "conductivity") {
+            Err(rumi_core::Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert!(detail.contains("foam, glass"), "{detail}");
+            }
+            other => panic!("want one Error::Failed naming foam and glass, got {other:?}"),
+        }
+        // Keys for no region are named in the same error.
+        map.insert("glas".to_string(), 2);
+        map.insert("metl".to_string(), 3);
+        match per_region(&mesh, &map, "conductivity") {
+            Err(rumi_core::Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert!(detail.contains("foam, glass"), "{detail}");
+                assert!(detail.contains("glas, metl"), "{detail}");
+            }
+            other => {
+                panic!("want one Error::Failed naming foam, glass, glas and metl, got {other:?}")
+            }
+        }
+        map.insert("glass".to_string(), 4);
+        map.insert("foam".to_string(), 5);
+        map.remove("glas");
+        map.remove("metl");
+        assert_eq!(
+            per_region(&mesh, &map, "conductivity"),
+            Ok(vec![1, 4, 1, 5, 4])
+        );
     }
 }

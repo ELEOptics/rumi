@@ -17,8 +17,8 @@ use serde_json::{Map, Value, json};
 /// upstream is the mesh run.
 ///
 /// `k` is keyed by region name (`VolumeMesh::regions`: a part's STEP name, else `gmsh:<volume tag>`). A
-/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` naming it; there is no
-/// default material.
+/// region with no entry, or an entry naming no region (a typo), is `Error::Failed` (`rumi_mesh::per_region`:
+/// one error naming every one); there is no default material.
 ///
 /// A face tag is fixed when all its boundary triangle nodes lie in a plane of `fixed`. `reactions.json`
 /// maps each fixed tag to the heat flow into the body through it, in W; a node shared by several fixed
@@ -101,28 +101,7 @@ fn steady_run_with(
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    let k_tet: Vec<Conductivity> = mesh
-        .regions
-        .iter()
-        .map(|r| {
-            k.get(r)
-                .copied()
-                .ok_or_else(|| failed("material", format!("region {r} has no conductivity")))
-        })
-        .collect::<Result<_, _>>()?;
-    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
-    let unused: Vec<&str> = k
-        .keys()
-        .map(String::as_str)
-        .filter(|name| !region_names.contains(name))
-        .collect();
-    if !unused.is_empty() {
-        let detail = format!(
-            "conductivity for no region of the mesh: {}",
-            unused.join(", ")
-        );
-        return Err(failed("material", detail));
-    }
+    let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
     // Each boundary tag's distinct nodes.
     let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
         .boundary

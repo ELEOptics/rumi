@@ -10,8 +10,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   `upstream` and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`). A tag is fixed when all its boundary nodes lie in a plane; `reactions.json`
   holds each fixed tag's heat flow into the body (W), a node on several fixed tags split equally among them.
   `k` is a `&BTreeMap<String, Conductivity>` keyed by region (`VolumeMesh::regions`: the STEP part name, e.g.
-  `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry is
-  `Error::Failed` naming it, never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
+  `metal`, else `gmsh:<volume tag>`, so a one-part STEP is `{"gmsh:1": k}`); a region with no entry, or
+  an entry naming no region, is `Error::Failed` (`rumi_mesh::per_region`: one error naming every one), never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
   applied at every node as a consistent load (`rumi_fem::solve_conduction`), so the reactions include the heat
   generated.
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
