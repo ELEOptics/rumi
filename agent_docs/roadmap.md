@@ -1,6 +1,7 @@
 # Roadmap: rumi v1
 
 Status: active
+Waiting on: [#251]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -272,7 +273,10 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-10-06 (`/roadmap next`, headless): waiting on [#251]. The "Lens assembly / R3" kill criterion fired: row E ended and E1-07 has not landed (`fixtures/step/` holds `bar`, `sphere` and `two_slab`; [#132] has no reply), so the pick is the user's. Asked: Harness next (recommended, the runner-up on record), Bending accuracy, Lens assembly's fixture-free first milestone then block on [#132], or wait. Weighed for the pick run: no verified bug fails open ([#225] fails closed with a wrong message; [#235] needs an inverted tet Gmsh does not produce, and Harness's mesh checkers would guard it); the rest of E's leftovers ([#212], [#223], [#226], [#241], [#242], [#236]) are hardening and nits for the rows that next touch their files; [#237], [#243], [#249] are accepted CRs whose work items merged in PR [#203] without a `Closes` line, to close as fixed elsewhere at the pick.
+
 - 2026-10-06 (plan [#186] done, headless): row E done on PR [#203]: O1–O7 green (a convective tag's flow excludes the fixed flow at a shared edge, a non-finite u fails as `elastic solve`, a UTF-8 face name survives a Latin-1 locale, kinematic 3-2-1 and face-name mounts match closed form, nodal stress averages per region, 6061-T6 looks up its cited record). `CLAUDE.md` and `.github/workflows/` changed, so `merge.sh` leaves the merge to the user. Left for later rows, filed from reviews: [#223], [#225], [#226] (`mount.rs` nits), [#235] (`nodal_stress` weights by signed volume), [#241] (exact, case-sensitive material lookup), [#242] (`material_per_tet` wrapper).
+
 - 2026-10-06 (plan [#186], [#198]): OQ-10 answered by value (user on [#187], ADR-0020). Row E's exit criterion "E2-03 resolve test green" becomes "6061-T6 looks up its cited record (O7)"; the "E / R3" kill criterion (E2-03's resolve test fails) is removed as answered; E2-03 loses its glass records, TOML loader and catalog-resolve test.
 
 - 2026-10-06 (`/roadmap next`, headless): E = Lens mounts and materials next, the order as written (the row the user split from D on [#134]). No kill criterion fired: E1-07 has still not landed ([#132] has no reply; `fixtures/step/` holds `bar`, `sphere` and `two_slab`), and the "Lens assembly" criterion asks only when E ends, so E's planner orders fixture-free items only (all of E). Weighed: three verified bugs come first, as E's first milestone: [#175] (a convective tag's reported flow mixes in fixed flow at shared nodes, which a mount on a convective face hits; PR [#144]'s note), [#184] (a non-finite `u` reported as an element stress failure), [#159] (a UTF-8 face name silently mis-named under a non-UTF-8 locale, the mis-name plan [#133]'s O1 forbids; [#158] is the same fix), with [#160] and [#152] on the same lines of `mesh.py`. Churn: E rewrites `rumi-fem`'s assembly, `rumi-structural` and `rumi-thermal`, so it absorbs [#166], [#172], [#167], [#179], [#185]; the Core doc lines [#183] (`CLAUDE.md`), [#165] (`CONVENTIONS.md`) and [#98] (`CLAUDE.md`, `ci.yml` comment) ride it, listed in the plan as C and D did for Core files (`CLAUDE.md` and `.github/workflows/` are `merge.sh` security triggers, so the user merges E's PR). The `rumi-mesh-gmsh` `lib.rs` and `rumi-mesh` export-test nits [#145], [#153], [#154] go to "Lens assembly", which rewrites those files. Runner-up: Harness, independent of E and needing nothing from the human; it moves up if E1-07 has not landed when E ends (kill criterion). 6 issues deferred: [#44] (the human's ADR-0011 verdict), [#79] (a workflow-level line), [#81], [#87] (wait for CI turned back on), [#125], [#128] (one `scripts/check-tests-touched.sh` bug, no caller hits it; the next plan listing the file).
@@ -391,13 +395,19 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#187]: https://github.com/ELEOptics/rumi/issues/187
 [#198]: https://github.com/ELEOptics/rumi/issues/198
 [#203]: https://github.com/ELEOptics/rumi/issues/203
+[#212]: https://github.com/ELEOptics/rumi/issues/212
 [#223]: https://github.com/ELEOptics/rumi/issues/223
 [#225]: https://github.com/ELEOptics/rumi/issues/225
 [#226]: https://github.com/ELEOptics/rumi/issues/226
 [#235]: https://github.com/ELEOptics/rumi/issues/235
+[#236]: https://github.com/ELEOptics/rumi/issues/236
+[#237]: https://github.com/ELEOptics/rumi/issues/237
 [#241]: https://github.com/ELEOptics/rumi/issues/241
 [#242]: https://github.com/ELEOptics/rumi/issues/242
+[#243]: https://github.com/ELEOptics/rumi/issues/243
+[#249]: https://github.com/ELEOptics/rumi/issues/249
 [#25]: https://github.com/ELEOptics/rumi/issues/25
+[#251]: https://github.com/ELEOptics/rumi/issues/251
 [#34]: https://github.com/ELEOptics/rumi/issues/34
 [#35]: https://github.com/ELEOptics/rumi/issues/35
 [#36]: https://github.com/ELEOptics/rumi/issues/36
