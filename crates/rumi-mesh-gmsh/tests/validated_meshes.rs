@@ -18,7 +18,6 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-#[ignore = "#256: M1 acceptance"]
 fn fixtures_pass_orientation() {
     let root = std::env::temp_dir().join(format!("rumi-validated-{}", std::process::id()));
     // two_slab.step meshes with its two_slab.faces.json beside it.
@@ -79,7 +78,6 @@ $EndElements
 ";
 
 #[test]
-#[ignore = "#256: M1 acceptance"]
 fn open_mesh_refuses_an_inward_triangle() {
     let dir = std::env::temp_dir().join(format!("rumi-validated-inward-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
