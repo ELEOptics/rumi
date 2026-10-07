@@ -684,6 +684,51 @@ mod tests {
     }
 
     #[test]
+    fn faces_map_utf8_name_under_latin1_locale() {
+        // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
+        // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-latin1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let step = dir.join("two_slab.step");
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(
+            dir.join("two_slab.faces.json"),
+            "{\"gléss:top\": [5, 5, 50]}".as_bytes(),
+        )
+        .unwrap();
+        // The locale goes on the subprocess only, through a wrapper: never `set_var` in this process.
+        let python = dir.join("python-latin1");
+        std::fs::write(
+            &python,
+            "#!/bin/sh\nexec env LC_ALL=en_US.ISO8859-1 PYTHONUTF8=0 python3 \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (_, mesh) = mesh_step_with(
+            python.as_os_str(),
+            &step,
+            Length::new(5.0),
+            &dir.join("runs"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert!(tags.contains(&"gléss:top"), "tags: {tags:?}");
+        // gléss:top is the z = 50 mm face (fixtures/README.md).
+        let tol = COINCIDENT.length().value();
+        for tri in &mesh.boundary["gléss:top"] {
+            for &n in tri {
+                let got = mesh.nodes[n].z.value();
+                assert!((got - 50.0).abs() <= tol, "gléss:top node at z = {got}");
+            }
+        }
+    }
+
+    #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
         assert_eq!(

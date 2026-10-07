@@ -29,11 +29,12 @@ def unique_names(pairs):
     return out
 
 
-with open("params.json") as f:
+with open("params.json", encoding="utf-8") as f:
     params = json.load(f)
 faces = {}
 if os.path.exists("faces.json"):
-    with open("faces.json") as f:
+    # UTF-8 whatever the locale (#159): a locale decode would silently mangle a face name.
+    with open("faces.json", encoding="utf-8") as f:
         try:
             faces = json.load(f, object_pairs_hook=unique_names)
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
