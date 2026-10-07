@@ -144,4 +144,25 @@ mod tests {
             "{text}"
         );
     }
+
+    // oracle: spec `lookup`'s rustdoc (one record per exact name, an inclusive range): a duplicate
+    // name would be shadowed by the first, and a range with min > max would reject every temperature.
+    #[test]
+    fn records_are_well_formed() {
+        let names: std::collections::BTreeSet<&str> = RECORDS.iter().map(|m| m.name).collect();
+        assert_eq!(
+            names.len(),
+            RECORDS.len(),
+            "duplicate record name: {names:?}"
+        );
+        for m in RECORDS {
+            assert!(
+                m.valid.min <= m.valid.max,
+                "{}: range {} K to {} K is reversed",
+                m.name,
+                m.valid.min.value(),
+                m.valid.max.value()
+            );
+        }
+    }
 }
