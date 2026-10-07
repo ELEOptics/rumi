@@ -691,7 +691,9 @@ dependencies = [
 name = "rumi-validate"
 version = "0.1.0"
 dependencies = [
+ "rumi-core",
  "rumi-mesh",
+ "rumi-predicates",
 ]
 
 [[package]]

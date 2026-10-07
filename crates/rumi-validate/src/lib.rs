@@ -8,6 +8,8 @@ use std::fmt;
 
 use rumi_mesh::VolumeMesh;
 
+mod mesh;
+
 /// One invariant check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
@@ -119,9 +121,11 @@ pub trait Validate {
 }
 
 impl Validate for VolumeMesh {
-    /// Runs no check yet: the index and orientation checks come with #254.
+    /// Runs the index check, then, if it found nothing (the others would index out of range), orientation.
+    /// A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must not read as a
+    /// pass.
     fn validate(&self) -> Report {
-        Report::default()
+        mesh::validate(self)
     }
 }
 

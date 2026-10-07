@@ -5,7 +5,11 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 
 ## Key types
 - `trait Validate { fn validate(&self) -> Report; }`: runs every check a structure has. Implemented for
-  `rumi_mesh::VolumeMesh`, which runs no check yet (the index and orientation checks are #254).
+  `rumi_mesh::VolumeMesh` (`src/mesh.rs`): the index check (every tet and triangle index within `nodes`,
+  `regions` parallel to `tets`; a failure stops the other checks), then orientation (every tet
+  `rumi_predicates::orient3d` `Positive`; every boundary triangle owned by exactly one tet wound outward, i.e.
+  that tet's fourth node `Negative` against it). A mesh with no tets runs no check. A tagged triangle with no
+  owning tet, or two, is left to watertightness (M2 of plan #252).
 - `Report`: the checks that ran (`ran()`, in order) and their violations (`violations()`). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
   (No fake numbers). Displays as `no check ran`, `ran orientation; no violation`, or each violation.
