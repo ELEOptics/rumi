@@ -120,7 +120,7 @@ try:
         for _, tag in gmsh.model.getEntities(3)
         if (name := gmsh.model.getEntityName(3, tag))
     ] + face_names
-    with open("names.json", "w") as f:
+    with open("names.json", "w", encoding="utf-8") as f:
         json.dump(names, f, indent=1)
         f.write("\n")
 finally:

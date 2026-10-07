@@ -781,6 +781,15 @@ mod tests {
     }
 
     #[test]
+    fn mesh_py_opens_every_file_as_utf8() {
+        // #207: a text-mode `open` without `encoding=` follows the locale.
+        // oracle: spec agent_docs/oracles/gmsh.md (the files are UTF-8)
+        for line in MESH_PY.lines().filter(|l| l.contains("open(")) {
+            assert!(line.contains("encoding=\"utf-8\""), "{line}");
+        }
+    }
+
+    #[test]
     fn region_is_the_last_path_component_unless_occt_named_it() {
         assert_eq!(region_name("Shapes/two_slab/2/glass"), Some("glass"));
         assert_eq!(
