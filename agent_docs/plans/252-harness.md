@@ -189,3 +189,4 @@ Proves: O4, O5, O6
 - 2026-10-07 headless: backlog #277 into M1 (review M1 round 3, finding 2) (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-07 headless: backlog #278 into M1 (review M1 round 3, finding 3) (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-07 headless: CR #276 (review M1 round 3, blocking) escalated: still blocking after round 2 (row: Security triggers, ..., disputes after two rounds)
+- 2026-10-07 #279 (user): accept
