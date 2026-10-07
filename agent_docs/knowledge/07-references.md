@@ -41,3 +41,6 @@
 - Yoder & Vukobratovich, *Opto-Mechanical Systems Design* — mounts, kinematic idealizations (E6-03).
 - Noll (1976), "Zernike polynomials and atmospheric turbulence" — Noll indexing.
 - Jamieson, "Thermal effects in optical systems" (Opt. Eng. 1981) — thermal defocus formula (E7-08).
+
+## Materials
+- MIL-HDBK-5J, *Metallic Materials and Elements for Aerospace Vehicle Structures* (31 January 2003, public domain) — mount-metal records (`crates/rumi-materials/src/lib.rs`); 6061 is section 3.6.2. E, μ and ω are tabulated (Table 3.6.2.0(b1), p. 3-264); α, K and C are only in Figure 3.6.2.0 (p. 3-273), read off at 68 °F against its major grid lines. The handbook does not name its Btu: the IT Btu is assumed (the thermochemical one differs by 0.07%).
