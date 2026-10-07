@@ -13,11 +13,12 @@ use crate::Mount;
 ///
 /// Errors are `Error::Failed` with `what` = `"mount"`: a `Face` naming no boundary tag of `mesh` (the
 /// detail lists the known tags); a `Face` whose tag has no node (the detail names the mount); a `Point`
-/// on no node within `rumi_core::tolerance::COINCIDENT` (the detail names the point); a `Point` within
-/// `COINCIDENT` of more than one node (the detail names the point and the node ids); a mount whose `u`
-/// gives none of x, y, z (the detail names the mount and says "no component given"); a mount whose `u`
-/// gives a non-finite value (the detail names the mount, the axis and the value); a component two
-/// constraints give different values (the detail names both). Two equal values are one constraint.
+/// on no node within `rumi_core::tolerance::COINCIDENT` (the detail names the point, the nearest node
+/// and its distance in mm); a `Point` within `COINCIDENT` of more than one node (the detail names the
+/// point and the node ids); a mount whose `u` gives none of x, y, z (the detail names the mount and
+/// says "no component given"); a mount whose `u` gives a non-finite value (the detail names the mount,
+/// the axis and the value); a component two constraints give different values (the detail names both).
+/// Two equal values are one constraint.
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
     rollers: &[(usize, Axis, Length)],
@@ -67,19 +68,31 @@ pub(crate) fn resolve(
             Mount::Point { at, u } => {
                 let xyz = format!("({}, {}, {}) mm", at.x.value(), at.y.value(), at.z.value());
                 let tol = COINCIDENT.length().value();
-                let on = |q: &Point3| {
+                let dist = |q: &Point3| {
                     let d =
                         [(q.x, at.x), (q.y, at.y), (q.z, at.z)].map(|(a, b)| a.value() - b.value());
-                    d.iter().map(|c| c * c).sum::<f64>().sqrt() <= tol
+                    d.iter().map(|c| c * c).sum::<f64>().sqrt()
                 };
-                let hits: Vec<usize> = (0..mesh.nodes.len())
-                    .filter(|&n| on(&mesh.nodes[n]))
-                    .collect();
+                // One scan: the nodes within `tol`, and the nearest node with its distance.
+                let mut hits: Vec<usize> = Vec::new();
+                let mut nearest: Option<(usize, f64)> = None;
+                for (n, q) in mesh.nodes.iter().enumerate() {
+                    let d = dist(q);
+                    if d <= tol {
+                        hits.push(n);
+                    }
+                    if nearest.is_none_or(|(_, best)| d < best) {
+                        nearest = Some((n, d));
+                    }
+                }
                 let node = match hits[..] {
                     [node] => node,
                     [] => {
+                        let near = nearest
+                            .map(|(n, d)| format!("; nearest node {n} at {d} mm"))
+                            .unwrap_or_default();
                         return Err(failed(format!(
-                            "mount {i}: point {xyz} is on no mesh node within {tol} mm"
+                            "mount {i}: point {xyz} is on no mesh node within {tol} mm{near}"
                         )));
                     }
                     _ => {
@@ -215,6 +228,22 @@ mod tests {
         }];
         let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
         assert!(detail.contains("(0.5, 0, 0)"), "{detail}");
+    }
+
+    #[test]
+    fn point_off_node_names_the_nearest() {
+        // oracle: spec, the fixture's node coordinates: (1, 1, 1.25) is 0.25 mm from node 4 at
+        // (1, 1, 1), and farther from every other node; the failure names node 4 and that distance, so
+        // a round-off is told from a wrong corner.
+        let mounts = [Mount::Point {
+            at: p(1.0, 1.0, 1.25),
+            u: [mm(0.0); 3],
+        }];
+        let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
+        assert!(
+            detail.contains("(1, 1, 1.25)") && detail.contains("nearest node 4 at 0.25 mm"),
+            "{detail}"
+        );
     }
 
     #[test]
