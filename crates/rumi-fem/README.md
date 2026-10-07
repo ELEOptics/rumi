@@ -50,7 +50,10 @@ elasticity with thermal strain; Tet10 later.
   `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
   mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
-  region's mean, never a blend. `regions` or `sigma` without one entry per tet is `SourceLength`.
+  region's mean, never a blend. `regions` or `sigma` without one entry per tet is `SourceLength`. A tet of
+  zero or negative volume is not an error: a node whose tet volumes sum to zero gets non-finite values, and a
+  negative-volume tet skews its nodes' means; callers check for non-finite values, as
+  `rumi_structural::run_static_with` does.
 - Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -75,4 +78,6 @@ a source, `convective` gives h·A·(T∞ − T̄) for the face and the consisten
 uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0, τ) and √3 τ, hydrostatic p gives
 (p, p, p) and 0. Its `nodal_stress` tests: two tets in two regions sharing a face give each shared node
 each region's σ (`nodal_stress_never_mixes_regions`); two tets of one region with volumes 1:8 sharing a
-node give it (σ₁ + 8 σ₂)/9.
+node give it (σ₁ + 8 σ₂)/9 (`nodal_stress_weights_by_volume`); a missing region or an extra σ per tet is
+`SourceLength` with the tet count (`nodal_stress_wrong_lengths_are_errors`); one tet of zero volume gives
+every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`).
