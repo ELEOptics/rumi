@@ -134,6 +134,7 @@ Proves: O1
 | #274 | Review M1 round 2 finding 2: the `index` comment drops its unreachable no-tets case (the guard in `validate` makes `tets` at least 1) | forced (the comment misleads; no code change) | `crates/rumi-validate/src/mesh.rs` | none (comment); `mesh.rs::tests::extra_region_is_sited_at_last_tet` pins it | none |
 | #277 | Review M1 round 3 finding 2: the `rumi-validate` README shows a passing report as `ran index, orientation; no violation` | forced (the literal is one check short; no code change) | `crates/rumi-validate/README.md` | none (doc); `outward_corner_tet_passes` pins it | none |
 | #278 | Review M1 round 3 finding 3: `mesh_step`'s rustdoc says `Error::InvalidMesh` also when no check ran | forced (matches the `InvalidMesh` and `open_mesh` rustdocs since #273; no code change) | `crates/rumi-mesh-gmsh/src/lib.rs` | none (rustdoc); `validated_meshes.rs::open_mesh_refuses_a_mesh_with_no_tets` pins it | none |
+| #280 | CR #276 (review M1 round 3 finding 1): `invalid_mesh_display_names_check_and_face` reaches `InvalidMesh`'s `Display` through a `VolumeMesh` literal, not a hand-written MSH run directory; `TWO_INWARD_MSH` and the `println!` go, the assertions stay verbatim | a `VolumeMesh` literal because `invalid_mesh_display_caps_at_ten` already does it in the same module and `open_mesh_refuses_an_inward_triangle` covers `open_mesh`; considered keeping the MSH, a duplicated fixture and a temp-dir write | `crates/rumi-mesh-gmsh/src/lib.rs` | `lib.rs::tests::invalid_mesh_display_names_check_and_face` green, assertions unchanged | #278 |
 
 ### M2: conformity, manifoldness, watertightness, Euler and dihedrals   GitHub: `P252 M2: every mesh check on the Gmsh meshes`
 
@@ -190,3 +191,4 @@ Proves: O4, O5, O6
 - 2026-10-07 headless: backlog #278 into M1 (review M1 round 3, finding 3) (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-07 headless: CR #276 (review M1 round 3, blocking) escalated: still blocking after round 2 (row: Security triggers, ..., disputes after two rounds)
 - 2026-10-07 #279 (user): accept
+- 2026-10-07 headless: CR #276 accepted (#279): work item #280 in M1, then review M1 round 4 (row: Split, CR triage, commit order, wave dispatch)
