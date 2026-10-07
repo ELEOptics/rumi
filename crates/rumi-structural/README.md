@@ -17,8 +17,8 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` (Voigt
   `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
   stress is constant per element, so it is not averaged to nodes; a non-finite value is `Error::Failed`, `element stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
-  and mesh runs) and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`
-  and `body_force`; upstream the thermal run. Delegates to `run_static_with` with no mounts.
+  and mesh runs) and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`,
+  `body_force`, `mounts` (empty) and `nodal_stress` (false); upstream the thermal run. Delegates to `run_static_with` with no mounts.
 - `run_static_with(thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static` with mounts
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
   solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
