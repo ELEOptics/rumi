@@ -20,5 +20,5 @@ glass properties by value), and a name is never a key shared with another repo. 
 
 ## Test
 `cargo test -p rumi-materials`. `tests/lookup.rs::aluminium_6061_t6_record` (O7) checks 6061-T6 against
-MIL-HDBK-5J (Table 3.6.2.0(b1), p. 3-264; Figure 3.6.2.0, p. 3-273); it is ignored until #202. `src/lib.rs::tests`
+MIL-HDBK-5J (Table 3.6.2.0(b1), p. 3-264; Figure 3.6.2.0, p. 3-273). `src/lib.rs::tests`
 checks the two errors. Tolerances: `tests/tolerances.rs`.
