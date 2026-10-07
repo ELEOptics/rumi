@@ -12,6 +12,8 @@ pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
+mod mount;
+
 /// A mount (ADR-0019): global displacement components, in mm, given at mesh nodes. `u` is `[x, y, z]`;
 /// `None` leaves that component free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three
 /// `Point`s.
