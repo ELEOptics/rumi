@@ -1,7 +1,6 @@
 # Roadmap: rumi v1
 
 Status: active
-Waiting on: [#251]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -272,6 +271,8 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-10-06 [#251] (user): harness. Harness is next (R4), the runner-up on record; "Lens assembly" follows it.
 
 - 2026-10-06 (`/roadmap next`, headless): waiting on [#251]. The "Lens assembly / R3" kill criterion fired: row E ended and E1-07 has not landed (`fixtures/step/` holds `bar`, `sphere` and `two_slab`; [#132] has no reply), so the pick is the user's. Asked: Harness next (recommended, the runner-up on record), Bending accuracy, Lens assembly's fixture-free first milestone then block on [#132], or wait. Weighed for the pick run: no verified bug fails open ([#225] fails closed with a wrong message; [#235] needs an inverted tet Gmsh does not produce, and Harness's mesh checkers would guard it); the rest of E's leftovers ([#212], [#223], [#226], [#241], [#242], [#236]) are hardening and nits for the rows that next touch their files; [#237], [#243], [#249] are accepted CRs whose work items merged in PR [#203] without a `Closes` line, to close as fixed elsewhere at the pick.
 
