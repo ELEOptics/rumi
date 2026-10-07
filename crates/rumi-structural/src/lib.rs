@@ -1,10 +1,11 @@
 //! Linear static thermo-elasticity: a thermal run's temperatures in, nodal displacements on tagged faces
-//! out, as a provenance run whose upstream is the thermal run. Never depends on `rumi-thermal`.
+//! and per-tet stresses out, as a provenance run whose upstream is the thermal run. Never depends on
+//! `rumi-thermal`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Length, Temperature};
+use rumi_core::{BodyForce, Error, Length, Stress, Temperature};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
@@ -19,7 +20,8 @@ use serde_json::{Map, Value, json};
 /// `nodal.json`, `fields.json`, `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt
 /// `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`),
 /// `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a
-/// run under `runs_root` whose upstream is `thermal_run`.
+/// run under `runs_root` whose upstream is `thermal_run`. A non-finite stress value is `Error::Failed`
+/// (`element stress`).
 ///
 /// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
 /// Gmsh mesh run, read with `rumi_mesh_gmsh::open_mesh`.
@@ -123,20 +125,7 @@ pub fn run_static(
     // Tet4 stress is constant per tet: one entry per tet, in tet id order.
     let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
-    let stress: Vec<Value> = sigma
-        .iter()
-        .zip(&mesh.regions)
-        .enumerate()
-        .map(|(t, (&s, region))| {
-            json!({
-                "id": t,
-                "region": region,
-                "sigma_Pa": s.map(|c| c.value()),
-                "von_mises_Pa": rumi_fem::von_mises(s).value(),
-                "principal_Pa": rumi_fem::principal_stresses(s).map(|c| c.value()),
-            })
-        })
-        .collect();
+    let stress = stress_entries(&sigma, &mesh.regions)?;
 
     let xyz = |n: usize| {
         let p = mesh.nodes[n];
@@ -206,4 +195,52 @@ pub fn run_static(
     let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
+}
+
+/// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
+/// `principal_Pa`. A non-finite value is `Error::Failed` (`element stress`), not a `null` in the file.
+fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value>, Error> {
+    sigma
+        .iter()
+        .zip(regions)
+        .enumerate()
+        .map(|(t, (&s, region))| {
+            let sigma_pa = s.map(|c| c.value());
+            let von_mises_pa = rumi_fem::von_mises(s).value();
+            let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
+            let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
+            if let Some(v) = values.copied().find(|v| !v.is_finite()) {
+                let detail = format!("tet {t} ({region}) has a non-finite stress value {v}");
+                return Err(Error::Failed {
+                    what: "element stress",
+                    detail,
+                });
+            }
+            Ok(json!({
+                "id": t,
+                "region": region,
+                "sigma_Pa": sigma_pa,
+                "von_mises_Pa": von_mises_pa,
+                "principal_Pa": principal_pa,
+            }))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_stress_is_an_error() {
+        // oracle: spec, roadmap row D's run-output invariant (#131): a non-finite field value fails the
+        // run instead of reaching a written file (serde_json writes NaN as null).
+        let mut s = [Stress::new(1.0e6); 6];
+        s[3] = Stress::new(f64::NAN);
+        let e = stress_entries(&[s], &["glass".to_string()]).unwrap_err();
+        assert!(
+            matches!(e, Error::Failed { what: "element stress", ref detail } if detail.contains("NaN")),
+            "{e:?}"
+        );
+    }
 }
