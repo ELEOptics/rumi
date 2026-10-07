@@ -19,7 +19,11 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// jumps across a bonded interface, so a node shared by two regions gets one value in each, never a blend.
 ///
 /// `mesh.regions` or `sigma` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
-/// count).
+/// count). A tet of zero or negative volume is not an error: a node whose tet volumes sum to zero gets
+/// `0 / 0` or `x / 0`, so its values are non-finite (a zero-volume tet, or two opposite-orientation tets of
+/// equal volume at one node), and a negative-volume tet skews its nodes' means. Callers check for non-finite
+/// values, as `rumi_structural::run_static_with` does; there a zero-volume tet's own element stress is
+/// already non-finite, and `stress.json`'s check fails first.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
     let tets = mesh.tets.len();
     for len in [mesh.regions.len(), sigma.len()] {
@@ -233,6 +237,8 @@ mod tests {
 
     #[test]
     fn nodal_stress_wrong_lengths_are_errors() {
+        // oracle: spec, `nodal_stress`' rustdoc: regions or sigma without one entry per tet is SourceLength
+        // with nodes the tet count.
         let m = crate::one_tet();
         let s = voigt([0.0; 6]);
         assert_eq!(
@@ -249,6 +255,23 @@ mod tests {
             Err(Error::SourceLength { len: 2, nodes: 1 }),
             "two stresses for one tet"
         );
+    }
+
+    #[test]
+    fn nodal_stress_zero_volume_tet_is_non_finite() {
+        // oracle: closed-form. Node 3 moved onto node 0 gives a tet of zero volume, so every node's mean is
+        // Σ V σ / Σ V = 0 / 0: non-finite, as `nodal_stress`' rustdoc says, for the caller to check.
+        let mut m = crate::one_tet();
+        m.nodes[3] = m.nodes[0];
+        m.regions = vec!["r".into()];
+        let got = nodal_stress(&m, &[voigt([1.0e6; 6])]).expect("valid lengths");
+        assert_eq!(got["r"].len(), 4, "{got:?}");
+        for &(n, s) in &got["r"] {
+            assert!(
+                s.iter().all(|c| !c.value().is_finite()),
+                "node {n} gives {s:?}, want non-finite"
+            );
+        }
     }
 
     #[test]
