@@ -44,12 +44,13 @@ pub struct StaticInput<'a> {
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
 /// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
 /// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
-/// to its material; a region with no material, or a material for no region, is `Error::Failed`. Each
-/// `(plane, axis)` of `rollers` fixes the `axis` component of u to zero on the faces in `plane`. Writes
-/// `nodal.json`, `fields.json`, `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt
-/// `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`),
-/// `export.json` (ADR-0018, `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a
-/// run under `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
+/// to its material; a region with no material, or a material for no region, is `Error::Failed`
+/// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `rollers` fixes the
+/// `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json`,
+/// `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`,
+/// `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`), `export.json` (ADR-0018,
+/// `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
+/// `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
 /// (`elastic solve`, naming its node and component); a non-finite stress value is `Error::Failed`
 /// (`element stress`).
 ///
@@ -119,29 +120,7 @@ pub fn run_static_with(
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
 
-    // A material per tet, by its region's name.
-    let material_tet: Vec<ElasticMaterial> =
-        mesh.regions
-            .iter()
-            .map(|r| {
-                materials.get(r).copied().ok_or_else(|| {
-                    failed("material", format!("region {r} has no elastic material"))
-                })
-            })
-            .collect::<Result<_, _>>()?;
-    let region_names: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
-    let unused: Vec<&str> = materials
-        .keys()
-        .map(String::as_str)
-        .filter(|name| !region_names.contains(name))
-        .collect();
-    if !unused.is_empty() {
-        let detail = format!(
-            "elastic material for no region of the mesh: {}",
-            unused.join(", ")
-        );
-        return Err(failed("material", detail));
-    }
+    let material_tet = material_per_tet(&mesh, materials)?;
 
     // Nodal temperatures, by node id.
     let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
@@ -289,6 +268,15 @@ pub fn run_static_with(
     let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
+}
+
+/// The elastic material of each tet, by its region's name (`rumi_mesh::per_region`: every region with no
+/// material and every material for no region in one `Error::Failed`).
+fn material_per_tet(
+    mesh: &rumi_mesh::VolumeMesh,
+    materials: &BTreeMap<String, ElasticMaterial>,
+) -> Result<Vec<ElasticMaterial>, Error> {
+    rumi_mesh::per_region(mesh, materials, "elastic material")
 }
 
 /// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming
@@ -457,6 +445,31 @@ mod tests {
         assert!(
             matches!(r, Err(Error::Failed { what: "element stress", ref detail })
                 if detail.contains("2 stresses") && detail.contains("1 regions")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn material_missing_names_every_region() {
+        // oracle: spec, #116 and #107: every region with no material and every material for no region
+        // are named in one `material` error, not just the first.
+        let mesh = rumi_mesh::VolumeMesh {
+            regions: ["metal", "glass", "metal", "foam"]
+                .map(String::from)
+                .to_vec(),
+            ..rumi_mesh::VolumeMesh::default()
+        };
+        let m = ElasticMaterial {
+            e: Stress::new(70.0e9),
+            nu: rumi_core::Ratio::new(0.3),
+            alpha: rumi_core::Cte::new(23.0e-6),
+        };
+        let materials = BTreeMap::from([("metal".to_string(), m), ("glas".to_string(), m)]);
+        let r = material_per_tet(&mesh, &materials);
+        assert!(
+            matches!(r, Err(Error::Failed { what: "material", ref detail })
+                if detail.contains("regions with no elastic material: foam, glass")
+                    && detail.contains("for no region of the mesh: glas")),
             "{r:?}"
         );
     }
