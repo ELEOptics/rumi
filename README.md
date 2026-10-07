@@ -58,7 +58,8 @@ STEP + materials + loads + BCs
   → rumi-mesh-surf → watertight surface mesh, face tags preserved
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
   → rumi-thermal   → nodal temperatures
-  → rumi-structural (thermal strain + gravity + mounts) → nodal displacements and per-tet stresses (stress.json)
+  → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
+                     and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json)
   → fields on tagged faces and elements, with frames and provenance (rumi-jobs):
     each thermal and structural run dir holds export.json (ADR-0018), the file phos-core reads
 ═══ phos-core ═══

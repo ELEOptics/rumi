@@ -1,5 +1,6 @@
 //! Linear static thermo-elasticity: a thermal run's temperatures in, nodal displacements on tagged faces
-//! and per-tet stresses out, as a provenance run whose upstream is the thermal run. Never depends on
+//! and per-tet stresses out (and, on request, `nodal_stress: true`, the per-region nodal stress in
+//! `stress_nodal.json`), as a provenance run whose upstream is the thermal run. Never depends on
 //! `rumi-thermal`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -306,6 +307,20 @@ fn finite_displacement(u: &[[Length; 3]]) -> Result<(), Error> {
     Ok(())
 }
 
+/// One stress's written values, in Pa: the Voigt components `[xx, yy, zz, xy, yz, zx]`, the von Mises
+/// stress and the principal stresses ascending. The `Err` is the first non-finite value, in that order,
+/// so each caller names its own stage and id.
+fn stress_values(s: [Stress; 6]) -> Result<([f64; 6], f64, [f64; 3]), f64> {
+    let sigma_pa = s.map(|c| c.value());
+    let von_mises_pa = rumi_fem::von_mises(s).value();
+    let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
+    let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
+    match values.copied().find(|v| !v.is_finite()) {
+        Some(v) => Err(v),
+        None => Ok((sigma_pa, von_mises_pa, principal_pa)),
+    }
+}
+
 /// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
 /// `principal_Pa`. A non-finite value, or a stress count other than the region count, is
 /// `Error::Failed` (`element stress`), not a `null` in the file or a truncated file.
@@ -321,17 +336,11 @@ fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value
         .zip(regions)
         .enumerate()
         .map(|(t, (&s, region))| {
-            let sigma_pa = s.map(|c| c.value());
-            let von_mises_pa = rumi_fem::von_mises(s).value();
-            let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
-            let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
-            if let Some(v) = values.copied().find(|v| !v.is_finite()) {
-                let detail = format!("tet {t} ({region}) has a non-finite stress value {v}");
-                return Err(Error::Failed {
+            let (sigma_pa, von_mises_pa, principal_pa) =
+                stress_values(s).map_err(|v| Error::Failed {
                     what: "element stress",
-                    detail,
-                });
-            }
+                    detail: format!("tet {t} ({region}) has a non-finite stress value {v}"),
+                })?;
             Ok(json!({
                 "id": t,
                 "region": region,
@@ -353,16 +362,11 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
             let (mut nodes, mut sigma, mut vm, mut principal) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for &(n, s) in entries {
-                let sigma_pa = s.map(|c| c.value());
-                let von_mises_pa = rumi_fem::von_mises(s).value();
-                let principal_pa = rumi_fem::principal_stresses(s).map(|c| c.value());
-                let values = sigma_pa.iter().chain([&von_mises_pa]).chain(&principal_pa);
-                if let Some(v) = values.copied().find(|v| !v.is_finite()) {
-                    return Err(Error::Failed {
+                let (sigma_pa, von_mises_pa, principal_pa) =
+                    stress_values(s).map_err(|v| Error::Failed {
                         what: "nodal stress",
                         detail: format!("node {n} ({region}) has a non-finite stress value {v}"),
-                    });
-                }
+                    })?;
                 nodes.push(n);
                 sigma.push(sigma_pa);
                 vm.push(von_mises_pa);
@@ -402,6 +406,19 @@ mod tests {
                 if detail.contains("node 4") && detail.contains("metal") && detail.contains("inf")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn stress_values_returns_the_first_non_finite() {
+        // oracle: spec, `stress_values`' rustdoc (#228): the Voigt components come back as given, and the
+        // first non-finite value in Voigt, von Mises, principal order is the `Err`.
+        let ok = [Stress::new(1.0e6); 6];
+        let (sigma_pa, _, _) = stress_values(ok).unwrap();
+        assert_eq!(sigma_pa, [1.0e6; 6]);
+        let mut bad = ok;
+        bad[4] = Stress::new(f64::NAN);
+        bad[2] = Stress::new(f64::INFINITY);
+        assert_eq!(stress_values(bad), Err(f64::INFINITY));
     }
 
     #[test]
