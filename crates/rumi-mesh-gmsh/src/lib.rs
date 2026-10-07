@@ -799,9 +799,27 @@ mod tests {
     fn mesh_py_opens_every_file_as_utf8() {
         // #207: a text-mode `open` without `encoding=` follows the locale.
         // oracle: spec agent_docs/oracles/gmsh.md (the files are UTF-8)
-        for line in MESH_PY.lines().filter(|l| l.contains("open(")) {
+        for line in open_lines(MESH_PY) {
             assert!(line.contains("encoding=\"utf-8\""), "{line}");
         }
+    }
+
+    /// The lines of `src` that call `open(`; panics when there are none, so a refactor away from
+    /// `open(` cannot leave `mesh_py_opens_every_file_as_utf8` passing vacuously (#210).
+    fn open_lines(src: &str) -> Vec<&str> {
+        let lines: Vec<&str> = src.lines().filter(|l| l.contains("open(")).collect();
+        assert!(
+            !lines.is_empty(),
+            "no `open(` line: the UTF-8 check would pass vacuously"
+        );
+        lines
+    }
+
+    #[test]
+    #[should_panic(expected = "no `open(` line")]
+    fn open_lines_rejects_a_source_with_no_open() {
+        // #210: `Path.read_text()` instead of `open(` must fail the UTF-8 check, not pass it.
+        open_lines("text = Path(p).read_text()\n");
     }
 
     #[test]
