@@ -27,7 +27,7 @@ workflow.md TDD > Oracles). Agents propose the oracles; the user approves the co
 | R1 | Walking skeleton: STEP → Gmsh → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run | `closed-form` linear T profile on the bar; free expansion u = αΔT·x | A ([#4]) |
 | R2 | Trustworthy solvers: thermal and structural converge at Tet4's rate; source and body force match closed forms; solver sourcing decided | `property` MMS observed order (L2 ≥ 1.8, H1 ≥ 0.9; Brenner and Scott ch. 4–5); `closed-form` rod with generation, gravity column; `user` ADR-0016 at the M1 demo | B ([#25]) |
 | R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the Onshape lens assembly STEP (E1-07, pending its export) with its face-tag expectations; `user` phos-core reads the exported fields | C, D, E, Lens assembly |
-| R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation in `rug`; `property` mesh checker invariants (Euler, conformity, orientation) | Harness |
+| R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation, named `rug` at approval; `rug` is LGPL-3.0+, so OQ-11 asks the user for the reference (default `num-rational`) | `property` mesh checker invariants (Euler, conformity, orientation) | F (checkers, gate); Volume mesher (predicates, E2-06) |
 | R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through `tools/oracle-occt` (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11) | B-rep core; STEP reader and OCCT oracle |
 | R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | Surface mesher; Volume mesher |
 | R7 | A fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (E8 exit) | `user` the human watches a fresh-agent run | Agents |
@@ -42,7 +42,10 @@ kernel and mesher in-house (review finding 1, user). After B, C and "Harness" ar
 crates). C was split into C, "Lens loads" and "Lens assembly" when plan [#60] was scoped ([#61], user 2026-10-05). D is
 "Lens loads" (`/roadmap next`, 2026-10-06); its first milestone takes the verified face-map bug plan [#60] left ([#104]) and
 its neighbours, and "Lens assembly" opens with the rest of that hardening, which only the Onshape STEP exercises. Plan [#133] split D: mounts, nodal stress averaging and E2-03 moved to "Lens mounts and materials", before "Lens assembly" ([#134], user 2026-10-06). E is
-"Lens mounts and materials" (`/roadmap next`, 2026-10-06); its first milestone takes the verified bugs plan [#133] left.
+"Lens mounts and materials" (`/roadmap next`, 2026-10-06); its first milestone takes the verified bugs plan [#133] left. F is
+"Harness", moved ahead of "Lens assembly" by the user on [#251] (2026-10-06): E1-07 had not landed when E ended (the
+"Lens assembly / R3" kill criterion), and Harness needs nothing from the human. "Lens assembly" follows F; if the STEP
+lands during F, the user runs `/roadmap` to move it ahead.
 
 ### rumi v1
 
@@ -53,10 +56,10 @@ its neighbours, and "Lens assembly" opens with the rest of that hardening, which
 | C | [#60] | Multi-material fields on named faces (toward R3): E3-09 v1 (solid names from the STEP through Gmsh's Python API, face names from a tag map `<stem>.faces.json` beside the STEP, since STEP face labels never reach Gmsh; both in `names.json`), bonded parts on one conformal mesh, a conductivity and an elastic material per region, E7-03 (field export, ADR-0018), on a stand-in two-slab fixture. Absorbs [#45], [#46] (`scripts/`, core: listed in the plan), [#47], [#54], [#57] (comment-only, ride with a test), [#51], [#55], [#56], [#58] (fem and structural helpers), [#52] (`render.py` vector colour limits) | Two-slab series wall and bimaterial column match closed form; each run writes `export.json` per ADR-0018 on named faces | done |
 | D | [#133] | Lens loads (toward R3). First milestone, the face-map bugs plan [#60] left: [#104] (verified: a repeated `faces.json` name exits 0 and names the wrong face), [#105], [#106], [#103] (`mesh.py` and `gmsh.md`, Core: listed in the plan as C did for [#45]), [#102] (`Display` only, when `status.success()`: no test edit), [#131] (`write_export` asserts finite values). Then convection BC and sphere (rest of E5-05), E6-04 element stress recovery (without nodal averaging). Absorbs [#99], [#92] (thermal, fem and structural tests and READMEs), [#113] (`solve_elastic`'s `Loads`) | A repeated, interior-surface or malformed `faces.json` entry fails naming the face; a non-finite field value fails before `export.json` is written; convection sphere matches closed form; element stresses on the two-slab fixture match closed form | done 2026-10-06 |
 | E | [#186] | After D (split from D by plan [#133], user on [#134]). First milestone, the verified bugs plan [#133] left: [#175] (a convective tag's reported flow mixes in fixed flow at shared edge nodes; a mount on a convective face hits it), [#184] (a non-finite `u` from `solve_elastic` is named as an element stress failure), [#159] (`mesh.py` reads `faces.json` in the locale's encoding: a UTF-8 name is silently mis-named under a non-UTF-8 locale; [#158] is the same fix), with [#160] and [#152] on the same lines of `mesh.py`. Then E6-03 (mount idealizations, ADR: fixed, pinned, prescribed displacement, kinematic 3-2-1, selection by face name), the rest of E6-04 (nodal stress averaging with a flag), E2-03 (OQ-10 review with the human first; its resolution item absorbs [#107], [#116]). Absorbs, in the files it rewrites: [#166] (negative h; the plan picks (a) or (b)), [#172] (the rustdoc sentence, the smaller fix), [#167], [#179], [#185] (`rumi-fem`); the Core doc lines [#183] (`CLAUDE.md:68` gains element stress; ADR-0014 is accepted and stays the dated record, superseding it is the user's), [#165] (`CONVENTIONS.md` units row) and [#98] (`CLAUDE.md` hooks line, `ci.yml` comment), listed in the plan as C did for [#45]; `CLAUDE.md` and `.github/workflows/` are `merge.sh` security triggers, so the user merges E's PR | Mounts on the two-slab fixture; 6061-T6 looks up its cited record (O7); a convective tag's reported flow excludes the fixed-node flow where the two tags share an edge; a UTF-8 face name names its face under `LC_ALL=en_US.ISO8859-1` | done 2026-10-06 |
-| Lens assembly |  | After E. R3. First milestone, the face-map hardening only the real STEP exercises: [#93] (the volume-to-region map is one-to-one: a collision errors or falls back to the full path, the rule picked on the real STEP), [#91] (a probe-point tolerance in `rumi-core::tolerance`, Core), [#108], [#114], [#118] (adds assertions, keeps the existing one), [#119], with the `rumi-mesh-gmsh` `lib.rs` and `rumi-mesh` export-test nits [#145], [#153], [#154]. Then E1-07 [HUMAN] (the Onshape lens assembly STEP, asked on [#132]), E0-05, the run on the Onshape STEP, phos-core reads the export (its reader validates `version` against `export.schema.json`, ADR-0018: [#130] waits here); re-weigh [#94] (`VolumeMesh` regions as indices, a public API) before phos-core reads it | `{"glass:top": [5, 5, 50.0001]}` on `two_slab.step` names the top face; fields on the lens assembly's `opt:` faces, read by phos-core | later |
+| F |  | After E (user on [#251]: E1-07 had not landed when E ended). R4 on the Gmsh path: rest of E0-02 (predicate lint; tolerance and assertion diff, ADR-0011), E2-05 (`Validate` trait and report type; the checkers run once after `open_mesh`, since nothing in v1 mutates a mesh: the debug-build auto-run hook lands with "B-rep core", its first mutating consumer), E4-02 (conformity, orientation, manifoldness, watertightness, Euler and quality histograms on the Gmsh meshes; the Delaunay check goes to "Volume mesher", whose mesher is the only one that must keep it). E2-06 moves to "Volume mesher" (its consumers E4-06 and the Delaunay check; OQ-11), E4-03 to "Agents" (E8-02 `inspect`). Absorbs [#125], [#128] (one fix in `scripts/check-tests-touched.sh`, Core: listed in the plan as C did for [#45]; the planner also weighs PR [#203]'s note that the script refuses a source diff with no added `#[test]`). At each milestone acceptance the orchestrator checks `fixtures/step/` for the E1-07 STEP and notes it on [#132] | Predicate lint and the tolerance and assertion diff run in `scripts/check.sh`; the mesh checkers run in the local gate on `bar`, `sphere` and `two_slab` and fail a non-conforming, non-manifold or open mesh built in a test | next |
+| Lens assembly |  | After F (moved behind Harness by the user on [#251]). R3. First milestone, the face-map hardening only the real STEP exercises: [#93] (the volume-to-region map is one-to-one: a collision errors or falls back to the full path, the rule picked on the real STEP), [#91] (a probe-point tolerance in `rumi-core::tolerance`, Core), [#108], [#114] with [#212] (the same temp-dir pattern in `rumi-mesh-gmsh` and `rumi-thermal` tests), [#118] (adds assertions, keeps the existing one), [#119], with the `rumi-mesh-gmsh` `lib.rs` and `rumi-mesh` export-test nits [#145], [#153], [#154]. Then E1-07 [HUMAN] (the Onshape lens assembly STEP, asked on [#132]), E0-05, the run on the Onshape STEP, phos-core reads the export (its reader validates `version` against `export.schema.json`, ADR-0018: [#130] waits here); re-weigh [#94] (`VolumeMesh` regions as indices, a public API) before phos-core reads it | `{"glass:top": [5, 5, 50.0001]}` on `two_slab.step` names the top face; fields on the lens assembly's `opt:` faces, read by phos-core | later |
 | Bending accuracy | [#35], [#36], [#37] | Tet10 (E5-01, E4-10 promotion on the Gmsh path), cantilever and constrained bar ΔT (rest of E6-05), cross-check against the external solver ADR-0016 picks (E6-06) | Tet10 cantilever and constrained bar match closed form; the external solver agrees on the bar and the lens assembly within a relative L2 displacement and a max \|ΔT\| tolerance the plan sets in `rumi-core::tolerance`, each justified | later |
-| Harness |  | R4: rest of E0-02 (predicate lint, tolerance and assertion diff), E2-05, E2-06, E4-02, E4-03 | Predicates pass adversarial suites vs `rug`; mesh checkers run in the local gate | later |
-| Agents |  | R7: E8-01–E8-03, E8-05, E8-06 | E8 exit criterion | later |
+| Agents |  | R7: E8-01–E8-03, E8-05, E8-06, with E4-03 (`inspect_mesh`, the tool behind E8-02's `inspect`; from F, review 2026-10-06) | E8 exit criterion | later |
 
 ### rumi v2: in-house kernel and mesher
 
@@ -67,7 +70,7 @@ After v1. Replaces the Gmsh and OCCT subprocess path with rumi's own; ADR-0003, 
 | B-rep core |  | R5: E1-05 [SPEC] [HUMAN], E1-06 [SPEC], E3-01–E3-04 | NURBS moved into `rumi-nurbs`; `rumi-brep` topology, trims and tolerances pass `rumi-validate` | later |
 | STEP reader and OCCT oracle |  | R5: E1-02, E1-03, E3-05–E3-08, E3-10, E3-11 | E3 exit criterion; ADR-0003 and ADR-0004 verdicts | later |
 | Surface mesher |  | R6: E4-05 | Watertight surface meshes of the fixtures, matched to OCCT tessellation | later |
-| Volume mesher |  | R6: E4-06–E4-12, E1-08 (corpus); Gmsh stays as fallback | E4 exit criterion; ADR-0005 verdict | later |
+| Volume mesher |  | R6: E4-06–E4-12, E1-08 (corpus); E2-06 and the Delaunay checker of E4-02 (from F, review 2026-10-06: v1 calls neither; OQ-11 picks their exact reference); Gmsh stays as fallback | E4 exit criterion; predicates pass adversarial suites against OQ-11's reference; ADR-0005 verdict | later |
 
 Not on a row: E4-13 (axisymmetric mesher, waits for Hex elements), E5-06 (transient, v1.1).
 
@@ -102,7 +105,7 @@ Per row, the signal that makes the agent stop and ask the user whether to pivot.
 | STEP reader and OCCT oracle | E1-03 taxonomy shows >20% entity gaps in `ruststep` on AP242 | fork, write an own Part 21 reader, or continue? |
 | Volume mesher | E4-07 boundary recovery fails to recover every face of the bar and lens-assembly fixtures without Steiner points on optical faces | pivot, cut, or continue? |
 | all rows / R3 | paired rumi + phos-core (or phos) PRs needed on more than one row (OQ-9) | reopen OQ-9 (merge the repos), or continue? |
-| Lens assembly / R3 | E1-07 (the Onshape STEP) has not landed when the row before "Lens assembly" ends | Harness next, or wait for the export? |
+| Lens assembly / R3 | E1-07 (the Onshape STEP) has not landed when the row before "Lens assembly" ends (fired at E's end, 2026-10-06: Harness next, [#251]) | wait for the export, or pick a row (Bending accuracy without its lens-assembly cross-check, Agents)? |
 
 ## Shared tables
 
@@ -131,6 +134,7 @@ Each blocks specific backlog items, not the roadmap.
 | OQ-8 | Sample assembly | 3-element refractive lens, aluminum barrel, two spacers, one retaining ring. Human builds in Onshape, exports STEP to `fixtures/step/` | E1-07 | Built by human in Onshape; AP242 STEP with named faces if possible (face names become tags). |
 | OQ-9 | Fold rumi into phos-core, or keep separate repos? | **Answered 2026-09-26:** separate repos; phos-core and phos depend on rumi only (ADR-0014, ADR-0017). Revisit if paired PRs become routine (kill criterion) | E3-01 |  |
 | OQ-10 | Materials: rumi needs thermo-mechanical properties (E, ν, ρ, α, k, cp) for metals and glasses; phos-core has a glass database with optical properties (n, dn/dT) | **Answered 2026-10-06 (user on [#187], ADR-0020):** by value. Every solver API takes properties by value per region; phos-core owns glass records and passes them by value; `rumi-materials` holds cited non-optical records looked up by name within a validity range, never a cross-repo key. (Adopted 2026-09-26 until then: one material name keyed both repos) | E2-03 | The name key is a brittle cross-repo interface: catalog spellings differ (N-BK7 / NBK7), vendor equivalents (Schott vs Ohara), renames and catalog versions, and temperature-range mismatches, all failing silently. Alternatives to weigh at the review: solver APIs take material properties by value so the name is only a convenience lookup; a stable material id (catalog + name + catalog version) with an explicit mapping table; phos-core supplying the full record. The E2-03 planner raises this with the human before scoping |
+| OQ-11 | Exact reference for `rumi-predicates` (E2-06, R4's oracle): `rug` was named at approval, but it is LGPL-3.0+ (crates.io, 2026-10-06), which `deny.toml` denies by omission and the clean room forbids linking (ADR-0002) | `num-rational` (MIT/Apache-2.0): `BigRational::from_float` is exact for every finite `f64`, and a cofactor determinant in `BigRational` needs no scaling code; a new dev-dependency, so the user approves it with the answer | E2-06 | Alternatives: `rug` behind the subprocess boundary (a Python `gmpy2` or `fractions` oracle under `tools/`); or trust `robust`'s own tests and drop the reference. Changing R4's oracle is the user's (Decision rights); the "Volume mesher" planner raises it before scoping E2-06 |
 
 ### Backlog
 
@@ -175,7 +179,7 @@ Adjust estimates as we learn.
 | E2-03 | `rumi-materials`: schema (E, ν, ρ, α, k, cp, validity range, citation; dn/dT is phos-core's, OQ-10); seed set of non-optical materials; lookup by name+temperature. No glass records, no TOML loader and no "every phos-core catalog glass resolves" test (ADR-0020) |  | E2-01 | 1 |
 | E2-04 | `rumi-jobs`: run dir layout, manifest schema (`schemars`), content-hash cache, provenance DAG, `submit/status/result/cancel` | [SPEC] | E2-01 | 2 |
 | E2-05 | `rumi-validate` skeleton: `Validate` trait, report type, debug-build auto-run hook |  | E2-01 | 0.5 |
-| E2-06 | `rumi-predicates`: wrap the remaining `robust` predicates (incircle, insphere); property tests vs arbitrary precision (`rug`) | [ORACLE] | E2-01 | 0.5 |
+| E2-06 | `rumi-predicates`: wrap the remaining `robust` predicates (incircle, insphere); property tests vs an exact reference (OQ-11; `rug` until the user answers it, LGPL-3.0+). On "Volume mesher" since 2026-10-06 | [ORACLE] | E2-01, OQ-11 | 0.5 |
 
 #### E3 — Kernel (G3: STEP → rumi-brep round trip matches OCCT on fixtures + 90% of corpus)
 
@@ -199,7 +203,7 @@ Adjust estimates as we learn.
 | -- | -- | -- | -- | -- |
 | E4-01 | `rumi-mesh` types: `SurfaceMesh`, `VolumeMesh`, tags, sizing field trait, IO (legacy VTK, MSH 4.1; XML or OBJ only when a consumer needs one, via `vtkio`) | [SPEC] | E2 | 1.5 |
 | E4-02 | `rumi-validate` mesh checkers: conformity, orientation, manifoldness, watertightness, Euler, Delaunay property, quality histograms |  | E4-01 | 1.5 |
-| E4-03 | `inspect_mesh` tool: text report (worst 10 elements, histograms, components) ; quality fields (dihedral, aspect) as VTK cell data that `tools/render/render.py` draws |  | E4-02 | 1.5 |
+| E4-03 | `inspect_mesh` tool: text report (worst 10 elements, histograms, components) ; quality fields (dihedral, aspect) as VTK cell data that `tools/render/render.py` draws. On "Agents" since 2026-10-06 (E8-02's `inspect`) |  | E4-02 | 1.5 |
 | E4-04 | `rumi-mesh-gmsh` subprocess fallback behind `Mesher`; temporary; documented GPL isolation |  | E4-01 | 1 |
 | E4-05 | `rumi-mesh-surf` v1: per-face parametric-space CDT (Ruppert via `spade` (`ConstrainedDelaunayTriangulation::refine`)), curvature sizing, trim boundaries sampled to chord tolerance, edge matching across faces → watertight | [SPEC] [ORACLE] | E3-05, E4-02 | 3 |
 | E4-06 | 3D Delaunay core: Bowyer-Watson with `rumi-predicates`, point location, symbolic perturbation for degeneracies; property tests on adversarial generators | [SPEC] | E2-06, E4-02 | 3 |
@@ -271,6 +275,24 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-10-06 (`/roadmap next`, headless): F = Harness next, moved ahead of "Lens assembly" by the user's answer on [#251] (E1-07 has not landed; "Lens assembly" follows F). F is cut to the Gmsh-path harness on the review below: E2-06 goes to "Volume mesher" and E4-03 to "Agents", so F needs nothing from the human. Weighed: no verified bug fails open; [#235]'s premise is wrong on the Gmsh path (`read_msh` rejects a non-positive tet through `orient3d`, `crates/rumi-mesh/src/msh.rs:128`), so it is hardening for meshes built in code and waits for the next `rumi-fem` plan. F absorbs [#125] and [#128] (F owns `scripts/`; PR [#203] notes `check-tests-touched.sh` refuses a source diff with no added `#[test]`). Found while weighing: R4's reference `rug` is LGPL-3.0+, which `deny.toml` denies and the clean room forbids linking; OQ-11 (default `num-rational`) asks the user before E2-06 is scoped. [#212] joins [#114] in "Lens assembly". Closed as fixed elsewhere: [#237], [#243], [#249] (work items [#238], [#244], [#250] merged in PR [#203]). The "Lens assembly / R3" kill criterion stays and now asks "wait, or pick a row" when F ends with no STEP. Runner-up: Bending accuracy (Tet10 for the bending-dominated barrel and ring; [#37] needs CalculiX installed and the lens assembly for its cross-check). 12 issues deferred: [#223], [#225], [#226], [#241], [#242], [#236] (the next plan listing `mount.rs`, `rumi-materials` or `rumi-structural`), [#235] (the next `rumi-fem` plan), [#212] (cited by "Lens assembly"), [#44] (the human's ADR-0011 verdict), [#79] (a workflow-level line), [#81], [#87] (CI turned back on).
+
+- 2026-10-06: review (roadmap-reviewer, claude-opus-5-5)
+
+  - 1: accepted: E2-06 moves to "Volume mesher", its only consumer; R4's Plan column names both rows
+  - 2: accepted for the Delaunay check ("Volume mesher"); rejected for the quality histograms: a sliver Gmsh accepts is the one v1 mesh defect a solver swallows, and Gmsh's own number stays in the subprocess, not the gate
+  - 3: accepted: E4-03 goes to "Agents" with E8-02's `inspect`
+  - 4: accepted: F ships the trait, report and checkers, run once after `open_mesh`; the auto-run hook lands with "B-rep core"
+  - 5: accepted: [#236] deferred with the materials issues
+  - 6: rejected: Closing issues has no duplicate case while the issue carrying the scope is open; F's one item closes both through the PR
+  - 7: accepted: the [#235] sentence and exit clause dropped; [#235] deferred, not closed: a mesh built in code (tests, the v2 mesher) still bypasses `read_msh`
+  - 8: accepted through 1: F needs nothing from the human
+  - 9: accepted: the ask no longer calls either row fixture-free
+  - 10: accepted: "`rug` is LGPL-3.0+"; R4's oracle marked pending OQ-11, not changed (the user's)
+  - 11: accepted: OQ-11's default is `num-rational`'s `BigRational::from_float` plus a cofactor determinant, a dev-dependency the user approves with the answer
+  - 12: accepted: F's orchestrator checks `fixtures/step/` at each milestone and notes the STEP on [#132]
+  - 13: accepted: OQ-11 added; F's cell cut to its items
 
 - 2026-10-06 [#251] (user): harness. Harness is next (R4), the runner-up on record; "Lens assembly" follows it.
 
@@ -403,11 +425,14 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#235]: https://github.com/ELEOptics/rumi/issues/235
 [#236]: https://github.com/ELEOptics/rumi/issues/236
 [#237]: https://github.com/ELEOptics/rumi/issues/237
+[#238]: https://github.com/ELEOptics/rumi/issues/238
 [#241]: https://github.com/ELEOptics/rumi/issues/241
 [#242]: https://github.com/ELEOptics/rumi/issues/242
 [#243]: https://github.com/ELEOptics/rumi/issues/243
+[#244]: https://github.com/ELEOptics/rumi/issues/244
 [#249]: https://github.com/ELEOptics/rumi/issues/249
 [#25]: https://github.com/ELEOptics/rumi/issues/25
+[#250]: https://github.com/ELEOptics/rumi/issues/250
 [#251]: https://github.com/ELEOptics/rumi/issues/251
 [#34]: https://github.com/ELEOptics/rumi/issues/34
 [#35]: https://github.com/ELEOptics/rumi/issues/35
