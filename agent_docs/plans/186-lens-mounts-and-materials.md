@@ -1,0 +1,231 @@
+# Plan #186: Lens mounts and materials: verified bugs, mounts by face name, nodal stress, rumi-materials
+
+Status: draft
+Branch: `plan/186-lens-mounts-and-materials`   PR: #<pr>   Depends on: plan #133   Roadmap: `agent_docs/roadmap.md`, row E
+
+## Problem
+
+Plan #133 left three verified bugs: a convective face's reported heat flow mixes in the fixed face's flow
+where the two share an edge (#175), which a mount on a convective face hits; a non-finite displacement is
+reported as an element-stress failure (#184); and a UTF-8 face name is silently mis-named under a non-UTF-8
+locale (#159), the silent mis-name plan #133's O1 forbids. Beyond them, a lens assembly cannot be held the
+way it is built: `run_static` supports only zero-displacement rollers on axis-aligned planes, with no fixed
+face, no prescribed displacement, no kinematic (3-2-1) point support, and no selection by face name. Stresses
+exist only per tet, and the thermo-mechanical properties of the barrel, spacers and ring have no cited home
+(E2-03), with the OQ-10 question (how rumi and phos-core key materials) still open. None of this needs the
+Onshape STEP (E1-07, #132), so it all runs on the stand-in fixtures.
+
+## Outcomes
+
+Oracle: where the expected values come from (`agent_docs/agents/workflow.md`, Oracles). R3's roadmap oracle is
+the Onshape STEP and phos-core reading it (the "Lens assembly" row's exit), so O1–O7 are new and the user's to
+approve.
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | A convective tag's reported flow is its convective flow, also where it shares an edge with a fixed tag (#175) | Given a temp copy of `fixtures/step/two_slab.step` with a `two_slab.faces.json` that adds `"metal:x0": [0, 5, 15]` (the metal's x = 0 face, which shares an edge with the base), k = 167 W/(m·K) in `metal` and 1.1 W/(m·K) in `glass`, 300 K fixed on z = 0, convection h = 100 W/(m²·K) to T∞ = 350 K on `metal:x0`, q = 0, mesh size 5 mm; when `rumi_thermal::run_steady_with_convection` runs; then `reactions.json`'s flow for `metal:x0` equals Σ over its boundary triangles of h·A·(T∞ − T̄), T̄ the mean of the triangle's three nodal temperatures from `nodal.json`, within `HEAT_FLOW_REL` (`crates/rumi-thermal/tests/tolerances.rs`, round-off), and the fixed tag's flow is its negative within the same tolerance | `closed-form` the Robin flux of a temperature linear on each triangle, ∫ h (T∞ − T) dA = h·A·(T∞ − T̄) (exact: the consistent Robin terms integrate a linear T exactly; Zienkiewicz, Taylor and Zhu, 7th ed., ch. 3); `property` energy balance with q = 0 | `crates/rumi-thermal/tests/convective_flow.rs::convective_flow_excludes_fixed_flow` |
+| O2 | A non-finite displacement fails the structural run as an elastic-solve failure naming the node and component, not as an element-stress failure (#184) | Given a `u` with `f64::NAN` in node 1's y component; when `run_static`'s finiteness check runs on it; then it returns `Error::Failed { what: "elastic solve", .. }` whose detail names node 1 and `y` | `spec` #184's fix and roadmap row D's run-output invariant (#131: a non-finite value fails the run, naming its stage) | `crates/rumi-structural/src/lib.rs::tests::non_finite_u_is_an_elastic_solve_failure` |
+| O3 | A UTF-8 face name names its face under a Latin-1 locale (#159) | Given a temp copy of `two_slab.step` with `two_slab.faces.json` = `{"gléss:top": [5, 5, 50]}` written as UTF-8; when `mesh_step_with` runs `mesh.py` through an executable `sh` wrapper the test writes in its temp dir and passes as `python` (`exec env LC_ALL=en_US.ISO8859-1 PYTHONUTF8=0 python3 "$@"`), so `LC_ALL=en_US.ISO8859-1` and `PYTHONUTF8=0` (#159's reproduction); then `names.json` names the z = 50 face `gléss:top` (not `glÃ©ss:top`) | `spec` `agent_docs/oracles/gmsh.md`: `faces.json` is UTF-8; input is #159's recorded reproduction | `crates/rumi-mesh-gmsh/src/lib.rs::tests::faces_map_utf8_name_under_latin1_locale` |
+| O4 | A kinematic 3-2-1 point mount holds a part without stressing it | Given `two_slab.step` at a uniform 320 K, t_ref = 300 K, both regions E = 70 GPa, ν = 0.33, α = 23e-6 /K, mounts `Point` (0, 0, 0) fixing x, y, z, `Point` (10, 0, 0) fixing y, z, `Point` (0, 10, 0) fixing z (box corners, so mesh nodes); when `rumi_structural::run_static_with` runs; then every node's u = α·ΔT·(x, y, z) within `DISPLACEMENT_MM` and every tet's stress components are under `STRESS_REL`·E·α·ΔT | `closed-form` free thermal expansion u = αΔT·x (exact for Tet4, plan #4 O2); `property` a statically determinate (3-2-1) support removes the six rigid-body motions and adds no stress (Yoder, *Opto-Mechanical Systems Design*, kinematic mounting) | `crates/rumi-structural/tests/kinematic_mount.rs::kinematic_321_free_expansion` |
+| O5 | A fixed face and a prescribed displacement, selected by face name, give the series-spring column | Given `two_slab.step` at a uniform 300 K = t_ref, ν = 0, `metal` E = 70 GPa, `glass` E = 80 GPa, mounts `Face` `metal:bottom` fixing x, y, z to 0 and `Face` `glass:top` fixing z to −0.01 mm; when `run_static_with` runs; then u_x = u_y = 0 and u_z = −δ·(z/E_m)/(30/E_m + 20/E_g) for z ≤ 30 mm, −δ·(30/E_m + (z − 30)/E_g)/(30/E_m + 20/E_g) above, δ = 0.01 mm, within `DISPLACEMENT_MM`; every tet has σ_zz = −δ/(30 mm/E_m + 20 mm/E_g) = −14.74 MPa and the other components zero, within `STRESS_REL`; and a mount naming `metal:botom` fails naming it | `closed-form` two bars in series under an end displacement, ν = 0 (piecewise-linear u, exact for Tet4 with the interface a mesh face, as plan #60 O2) | `crates/rumi-structural/tests/face_mounts.rs::fixed_and_prescribed_series_column` |
+| O6 | A structural run can write nodal stresses averaged per region, never across a bonded interface | Given plan #133 O4's set-up (`two_slab.step` at 320 K, t_ref = 300 K, ν = 0, `metal` E = 70 GPa, α = 23e-6, `glass` E = 80 GPa, α = 7e-6, rollers on z = 0 and the four sides) with `nodal_stress: true`; when `run_static_with` runs; then `stress_nodal.json` gives, per region, every node of that region σ_xx = σ_yy = −E·α·ΔT of that region and the other components zero, within `STRESS_REL`, an interface node once in each region with that region's value; with `nodal_stress: false` no `stress_nodal.json` is written | `closed-form` plan #133 O4's laterally constrained bimaterial column: element stress is uniform per region, so its per-region average is the same | `crates/rumi-structural/tests/nodal_stress.rs::nodal_stress_per_region` |
+| O7 | The mount metal's thermo-mechanical properties come from one cited record, looked up by name within its validity range; properties stay by value at every solver API (OQ-10, ADR-0020) | Given `rumi_materials::lookup("6061-T6", 293.15 K)`; then it returns E, ν, ρ, α, k and cp equal to MIL-HDBK-5J's 6061-T6 values (tabulated values exactly after the unit conversion the citation states; values read off a figure within `READ_OFF_REL`, a tolerance in `crates/rumi-materials/tests/tolerances.rs` justified by the figure's grid) with a citation naming each table or figure and page; at a temperature outside the record's validity range, and for `"6061-T7"`, it returns an error naming the material (and the range, or the known names); and `rumi_mesh::per_region` with two regions missing from the map fails naming both (#107) | `url` MIL-HDBK-5J (2003), 6061 section, the public-domain handbook (the item records the table and page); `spec` #107 | `crates/rumi-materials/tests/lookup.rs::aluminium_6061_t6_record`, `crates/rumi-mesh/src/lib.rs::tests::per_region_names_every_missing_region` |
+
+## Non-goals
+
+- Mount directions off the global axes (local frames, skewed rollers, a radial constraint in a cylindrical
+  barrel): next plan that needs one. ADR-0019 records the rotated-nodal-frame extension; O4 and O5 need only
+  global components, and the lens assembly is modelled in its optical frame (+Z axis).
+- Penalty and Lagrange-multiplier mounts, MPCs tying nodes together (a bonded ring to a barrel without a shared
+  mesh): no outcome needs them; conformal meshes bond parts (plan #60).
+- Mount reaction forces in an output file: no outcome reads them; O4's "adds no stress" is checked on σ.
+- Nodal stress in `export.json`: ADR-0018's format stays; `stress_nodal.json` sits beside `stress.json` until
+  phos-core's birefringence asks for it.
+- Glass thermo-mechanical records in rumi, and a test that every phos-core catalog glass resolves (E2-03 as
+  written): replaced by O7 under the recommended OQ-10 answer (Decisions). phos-core already holds them
+  (`phos-core/materials/src/models.rs`, `Mechanical`, from AGF `ED`/`MD`), and only 144 of its 2349 catalog
+  glasses carry E, ν, k and cp (Schott's `MD` lines), so "every glass resolves" cannot hold from the catalogs.
+- A TOML (or any file) loader for materials: no outcome reads a file; it would add the `toml` dependency (the
+  user's). The seed set is a cited const table.
+- Temperature-dependent properties: one constant record per material over its validity range; the lens
+  assembly's 290–330 K range sits inside it.
+- A seed set beyond 6061-T6: OQ-8's barrel, spacers and ring are aluminium; more when an assembly needs them.
+- The `rumi-mesh-gmsh` `lib.rs` and `rumi-mesh` export-test nits (#145, #153, #154): "Lens assembly", which
+  rewrites those files (roadmap).
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #175 | absorb | `#175 reuse` in M1 (rumi-fem part) and its follow-up item (rumi-thermal part) |
+| #184 | absorb | `#184 reuse` in M1 |
+| #159 | absorb | `#159 reuse` in M1 (`faces.json` and `params.json` read as UTF-8) |
+| #158 | supersede | the same fix as #159; closes as fixed by it |
+| #160 | absorb | `#160 reuse` in M1 |
+| #152 | absorb | `#152 reuse` in M1 |
+| #166 | absorb | `#166 reuse` in M1, option (b): rumi-thermal rejects a negative h, rumi-fem's `Error` unchanged |
+| #172 | absorb | rides #175 (rumi-fem `lib.rs`): the rustdoc sentence, the smaller fix (roadmap) |
+| #167 | absorb | rides #175 (`robin` in `assemble.rs`, the lines #175 rewrites) |
+| #179 | absorb | `#179 reuse` in M1 |
+| #185 | absorb | rides #179 (`rumi-fem/tests/tolerances.rs`, a comment, no value changes) |
+| #183 | absorb | `#183 reuse` in M3: `CLAUDE.md`'s invariant gains element and nodal stress; ADR-0014 stays the dated record (superseding it is the user's) |
+| #98 | absorb | `CLAUDE.md` hooks line rides #183; the `ci.yml` comment rides #165's item |
+| #165 | absorb | `#165 reuse` in M1 (`CONVENTIONS.md`), with #98's `ci.yml:4` comment |
+| #107 | absorb | `#107 reuse` in M4: `rumi_mesh::per_region` names every missing region; rumi-thermal uses it |
+| #116 | absorb | `#116 reuse` in M4: rumi-structural uses `per_region` |
+| #145, #153, #154 | related | "Lens assembly" row (roadmap) |
+| #91, #93, #94, #108, #114, #118, #119, #130, #132 | related | "Lens assembly" row |
+| #35, #36, #37 | related | "Bending accuracy" row |
+| #44 | related | the human's ADR-0011 verdict; no test here asserts a temporary `NotImplemented` guard |
+| #79, #81, #87, #125, #128 | related | deferred by the roadmap (CI off, `scripts/` Core, workflow level) |
+
+## Constraints and assumptions
+
+- No existing assertion, tolerance or expected value changes (ADR-0011). `run_static` keeps its signature
+  and delegates to the new `run_static_with`; `rumi_fem::Conduction` gains a field and keeps `reaction`'s
+  meaning (its README sentence on a node both fixed and convective stays true).
+- `run_static_with` takes one `StaticInput` struct (t_ref, materials, body force, rollers, mounts,
+  `nodal_stress`): eight arguments would trip clippy's `too_many_arguments` under `-D warnings`. The struct
+  has every field from M2 on, so no later field breaks M2's tests; `nodal_stress: true` returns
+  `Error::NotImplemented` until M3 (`CLAUDE.md`, No fake numbers; no test asserts the guard, #44).
+- Mounts constrain global displacement components by elimination, the path rollers use
+  (`rumi_fem::solve_elastic`'s `fixed`), so `rumi-fem` needs no mount code (ADR-0019). Solid Tet4 nodes have
+  no rotations, so "pinned" and "fixed" coincide on a face; ADR-0019 says so and offers no separate kind.
+- A `Point` mount must lie on a mesh node within `rumi_core::tolerance::COINCIDENT`, or the run fails naming
+  the point: no silent snap to the nearest node. A component given two different values at one node (an edge
+  shared by two mounts) fails naming both mounts; equal values are fine.
+- A mount names a face by its boundary tag (`names.json`'s name, or `gmsh:<id>`); an unknown name fails listing
+  the known ones.
+- Nodal averaging is the volume-weighted mean of the constant Tet4 stresses of the tets around a node within
+  one region (`mesh.regions`); a node on a bonded interface has one value per region.
+- `en_US.ISO8859-1` exists on macOS (checked: `locale -a`); O3 sets it on the `python3` subprocess only, through a
+  wrapper passed as `mesh_step_with`'s `python`, never the test process (edition 2024's `set_var` is `unsafe`).
+  The venv's Python 3.13 honours the locale encoding (UTF-8 mode is default only from 3.15).
+- MIL-HDBK-5J is public domain and gives 6061-T6's E, ν, ρ, α, k and cp. The item that types them reads the
+  handbook (table and page in the citation) and returns a CR if it cannot: values are never typed from
+  memory (`CLAUDE.md`, No fake numbers; `agent_docs/knowledge/05-ai-failure-modes.md`).
+- phos-core and phos depend on no rumi crate today (checked: no `rumi` in their manifests), so the public API
+  changes below need no follow-up there.
+- Gmsh stays a subprocess; tests that mesh fail without it, never skip.
+
+## Decisions
+
+Relies on ADR-0006, 0007, 0009, 0010, 0011, 0014, 0016, 0018. Writes two:
+
+- ADR-0019 Mount idealizations (M2): mounts are `Face` (a named boundary tag, any of x, y, z given a value) and
+  `Point` (a mesh node, the same), resolved to global displacement components and eliminated, as rollers are.
+  Fixed is `Face` with all three zero; kinematic 3-2-1 is three `Point`s; pinned equals fixed for solid Tet4.
+  Considered penalty (a stiffness factor that is a tolerance with no physical value, and ill-conditioning)
+  and Lagrange multipliers (an indefinite system: faer's Cholesky no longer applies). Directions off the
+  axes, when needed, extend it by rotating the node's three components into a local frame before
+  elimination, which keeps K symmetric positive definite. The premise (global elimination) is the code the
+  rollers already run, so it is written `accepted` with this plan's approval.
+- ADR-0020 Materials by value (M4), resolving OQ-10 if the user picks `byvalue`: every solver API takes
+  properties by value per region (as `run_static` and `run_steady_*` already do); phos-core owns glass records
+  (its `Mechanical`, read from AGF `ED`/`MD`) and passes them by value; `rumi-materials` holds cited records of
+  non-optical materials, looked up by name within a validity range, never a cross-repo key. Considered the
+  adopted default (a shared name key; the roadmap's own discussion lists its silent failures) and a stable id
+  with a mapping table (needs a table for 2349 glasses that phos-core already keys). Written `accepted` with
+  the user's answer.
+
+Roadmap edits, approved with this plan (the user's: they change row E's exit criterion and close a kill
+criterion): E's exit criterion "E2-03 resolve test green" becomes "6061-T6 looks up its cited record (O7)";
+OQ-10's row is answered (ADR-0020); the kill criterion "E / R3" (E2-03's resolve test fails) is removed as
+answered; R3's Plan column unchanged.
+
+Core changes, approved with this plan:
+
+- `crates/rumi-mesh-gmsh/src/mesh.py` and `agent_docs/oracles/gmsh.md` (#159, #160, #152): UTF-8 reads,
+  `RecursionError` as `not JSON`, duplicates checked at the top level only. Failures on bad input only, so the
+  protocol stays v3; `mesh.py` is a hashed run input, so mesh run ids change, which no test asserts.
+- `rumi-core` units: `Density` (kg/m³) and `SpecificHeat` (J/(kg·K)), already in `CONVENTIONS.md`'s table.
+- `CLAUDE.md` (#183: the output invariant names element and nodal stress; #98: the hooks line),
+  `CONVENTIONS.md` (#165), `.github/workflows/ci.yml` (#98, the line 4 comment). `CLAUDE.md` and
+  `.github/workflows/` are `merge.sh` security triggers, so the user merges this plan's PR.
+- `Cargo.toml` `members` gains `crates/rumi-materials` (no `[workspace.dependencies]` change, no new
+  dependency).
+- `agent_docs/adr/` gains ADR-0019 and ADR-0020.
+- Public API (no phos crate calls it): `rumi_fem::Conduction` gains the per-face convective flow, and
+  `rumi_fem::nodal_stress` (new); `rumi_structural::run_static_with`, `StaticInput`, `Mount` (new);
+  `rumi_mesh::per_region` (new); `rumi_materials` (new crate).
+
+## Milestones
+
+### M1: Verified bugs closed   GitHub: `P186 M1: Verified bugs closed`
+
+Demo: `cargo test -p rumi-thermal --test convective_flow -- --nocapture` prints the convective and fixed
+flows and their Robin-flux check; `cargo test -p rumi-mesh-gmsh faces_map_utf8 -- --nocapture` prints the
+name `names.json` holds under Latin-1; `cargo test -p rumi-structural non_finite_u`.   Proves: O1, O2, O3
+
+M1 also closes the doc and cleanup issues the roadmap row absorbs (#166, #179, #185, #165, #98's `ci.yml` line): they serve no outcome of their own, and ride here because the row absorbs them in the files it touches. M1's acceptance tests are the fixes' own tests, one per bug, written red by the item that fixes it (plan #133
+M1's precedent): a skipped copy first would only be unskipped by the same item.
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #175 reuse | `solve_conduction_with` returns each `ConvectiveFace`'s flow per node, Σ (f_h − H T) over its triangles, in `Conduction::convective` (one node → `HeatFlow` map per face, in input order); `reaction` unchanged. `robin` keeps one h·A scalar per triangle (#167). `ConvectiveFace`'s rustdoc says a triangle in two faces gets both terms (#172) | per face per node because rumi-thermal needs both: a face's total for its tag, and the convective part at a fixed node to subtract from that node's reaction; considered a per-face total only, which leaves the fixed tags' split wrong at the shared edge nodes | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-fem/src/lib.rs` (+ `README.md`) | `crates/rumi-fem/src/assemble.rs::tests::convective_flow_is_the_robin_flux` (one tet, #175's set-up: the face's flow equals h·A·(T∞ − T̄)) | |
+| # | rumi-thermal writes each convective tag's flow from `Conduction::convective`, and splits only the remaining (fixed) part of a node's reaction among its fixed tags; O1's test, red first | forced (#175's fix; O1) | `crates/rumi-thermal/src/lib.rs` (+ `README.md`), `crates/rumi-thermal/tests/convective_flow.rs` | O1 | #175 |
+| #166 reuse | `run_steady_with_convection` rejects a negative or non-finite h: `Failed { what: "convection", detail: "face <tag>: h = <h> W/(m²·K) is negative" }` | forced (roadmap row E absorbs #166 and has the plan pick): option (b) because the check sits with rumi-thermal's other input checks (materials, tag names) and leaves rumi-fem's public `Error` enum unchanged; considered (a), a rumi-fem variant, which breaks exhaustive matches for no caller that bypasses rumi-thermal | `crates/rumi-thermal/src/lib.rs` (+ `README.md`) | `crates/rumi-thermal/src/lib.rs::tests::negative_h_is_an_error_naming_the_face` | the item above |
+| #184 reuse | `run_static` checks u after the solve: a non-finite component is `Failed { what: "elastic solve", detail: "non-finite u at node <n> component <c>" }`, in a small fn tested without a mesh; O2's test | after the solve because it catches every input that reaches a non-finite u, not only a NaN body force; considered rejecting `body_force` up front (#184's other option), which misses any other source | `crates/rumi-structural/src/lib.rs` (+ `README.md`) | O2 | |
+| #159 reuse | `mesh.py` reads `faces.json` and `params.json` with `encoding="utf-8"`; O3's test runs `mesh.py` with `LC_ALL=en_US.ISO8859-1`, `PYTHONUTF8=0` on the subprocess | forced (`gmsh.md`: `faces.json` is UTF-8; #159's fix) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` | O3 | |
+| #160 reuse | A `faces.json` nested past Python's recursion limit fails as `faces.json: not JSON: ...`, no traceback | forced (#160's fix: `RecursionError` in the `except` tuple; plan #133 O1's "no Python traceback") | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` | `crates/rumi-mesh-gmsh/src/lib.rs::tests::faces_map_deeply_nested_is_not_json` | #159 |
+| #152 reuse | A duplicate key inside a nested object no longer reports as a face given twice: the duplicate check runs on the top-level object only; `gmsh.md`'s error list says so | top-level check after load (`json.load` with a pairs hook that only records, then the duplicate check on the outermost object's pairs, the hook's last call) because a nested key is not a face, so naming it misleads; considered keeping the message (#152's other option), which names a non-face | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (+ `agent_docs/oracles/gmsh.md`) | `crates/rumi-mesh-gmsh/src/lib.rs::tests::faces_map_nested_duplicate_is_not_a_face` | #160 |
+| #179 reuse | One `#[cfg(test)] #[path = "../tests/tolerances.rs"] mod tolerances;` in `rumi-fem`'s `lib.rs`; the three per-file copies and the `duplicate_mod` allow go; `STRESS_REL`'s comment names every reference scale (#185, comment only) | forced (roadmap row E absorbs #179 and #185; #179's fix; #185's wording, no value changes, ADR-0011 not engaged). Five files, each a one- or two-line edit of the same module path: one behaviour | `crates/rumi-fem/src/lib.rs`, `crates/rumi-fem/src/{assemble,elastic,stress}.rs`, `crates/rumi-fem/tests/tolerances.rs` | the existing `rumi-fem` unit tests, unchanged, compile and pass against `crate::tolerances` | #175 |
+| #165 reuse | `CONVENTIONS.md`'s units table gains `HeatTransferCoeff`; `ci.yml:4` reads "Off: flaky and not a gate; the orchestrator runs scripts/check.sh before each push (human, 2026-10-05)" (#98) | forced (roadmap row E absorbs #165 and #98, Core, listed in Decisions) | `CONVENTIONS.md`, `.github/workflows/ci.yml` | none (docs) | |
+
+### M2: Mounts by face name and point   GitHub: `P186 M2: Mounts by face name and point`
+
+Demo: `cargo test -p rumi-structural --test kinematic_mount --test face_mounts -- --nocapture` prints the
+largest |u − αΔT·x| and |σ| under the 3-2-1 mount, the series column's u_z and σ_zz against closed form, and
+the error for `metal:botom`; `tools/render/render.py` draws `result.vtk`'s u for the 3-2-1 run.   Proves: O4, O5
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | ADR-0019 Mount idealizations, `accepted` with this plan (Decisions), with its site symlink and nav line | forced (`CLAUDE.md`: an `[ADR]` item is decided before the code that rests on it; `workflow.md`, Docs: each ADR is a symlink under `dev_docs/adr/` with a `zensical.toml` nav line) | `agent_docs/adr/0019-mount-idealizations.md`, `dev_docs/adr/0019-mount-idealizations.md` (symlink), `zensical.toml` | none (a decision; the full gate's `zensical build --strict` checks the nav) | |
+| # | O4 and O5 acceptance tests, skipped citing the M2 unskip item; `StaticInput`, `Mount` and `run_static_with` exist returning `Error::NotImplemented` | forced (`workflow.md`, TDD: the first item writes them skipped; an API a skipped test calls exists first) | `crates/rumi-structural/tests/kinematic_mount.rs`, `crates/rumi-structural/tests/face_mounts.rs`, `crates/rumi-structural/src/lib.rs` | O4, O5 (skipped) | ADR-0019 |
+| # | `mount.rs`: resolve `&[Mount]` on a mesh to `(node, Axis, Length)` constraints; errors name an unknown face (listing the known), a point on no node, and a component two constraints give different values, over rollers and mounts merged (rollers first, as constraints): `solve_elastic` keeps the last of a duplicate `(node, axis)` silently (`crates/rumi-fem/src/elastic.rs:149-153`) | a separate module because resolution is pure and unit-testable on a two-tet mesh with no Gmsh; considered inline in `run_static_with`, which tests only through a meshed run | `crates/rumi-structural/src/mount.rs` (new), `crates/rumi-structural/src/lib.rs` (`mod` line) | `crates/rumi-structural/src/mount.rs::tests::{face_by_name, unknown_face_lists_known, point_off_node_is_an_error, conflicting_values_name_both_mounts, roller_and_mount_conflict}` | the item above |
+| # | `run_static_with(thermal_run, &StaticInput, runs_root)`: rollers and mounts to constraints, solve, write as `run_static`; `run_static` delegates; run inputs `mounts` and `nodal_stress` hashed (a run with `stress_nodal.json` is a different run, ADR-0010); README gains `Mount`, `StaticInput`, an example | one struct because eight arguments fail clippy's `too_many_arguments` under `-D warnings`; considered a builder, which adds a type and methods for one call site. Invocation: `run_static_with(&thermal, &StaticInput { t_ref, materials: &m, body_force: [BodyForce::new(0.0); 3], rollers: &[], mounts: &[Mount::Face { name: "metal:bottom".into(), u: [Some(Length::new(0.0)); 3] }], nodal_stress: false }, root)?` returns the run id; the run dir holds `nodal.json`, `fields.json`, `stress.json`, `export.json`, `result.vtk` | `crates/rumi-structural/src/lib.rs` (+ `README.md`) | `crates/rumi-structural/tests/face_mounts.rs::no_constraint_is_an_elastic_solve_error` (a mount-free input fails as `elastic solve`, not silently; it meshes, so it needs Gmsh) | `mount.rs` item |
+| # | Unskip O4 and O5 | forced (`workflow.md`, TDD: the last item unskips them) | the two test files | O4, O5 | all above |
+
+### M3: Nodal stress per region   GitHub: `P186 M3: Nodal stress per region`
+
+Demo: `cargo test -p rumi-structural --test nodal_stress -- --nocapture` prints, per region, the nodal σ_xx
+range against −EαΔT, and an interface node's two values.   Proves: O6
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O6 acceptance test, skipped citing the M3 unskip item | forced (`workflow.md`, TDD) | `crates/rumi-structural/tests/nodal_stress.rs` | O6 (skipped) | M2 |
+| # | `rumi_fem::nodal_stress(mesh, sigma) -> BTreeMap<region, Vec<(node, [Stress; 6])>>`: the volume-weighted mean of a node's tets within one region | per region because Tet4 stress jumps across a bonded interface, and a mean across it is neither part's stress (plan #133 Non-goals); considered one value per node, which blends metal and glass at the interface | `crates/rumi-fem/src/stress.rs`, `crates/rumi-fem/src/lib.rs` (+ `README.md`) | `crates/rumi-fem/src/stress.rs::tests::nodal_stress_never_mixes_regions` (two tets, two regions, one shared face: each shared node gets each region's value) | the item above |
+| # | `nodal_stress: true` writes `stress_nodal.json` (per region: `nodes`, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`; a non-finite value fails as `nodal stress`); the guard goes | a file beside `stress.json` because ADR-0018's `export.json` stays unchanged until a reader needs it; considered adding it to `export.json`, a format change with no reader | `crates/rumi-structural/src/lib.rs` (+ `README.md`) | `crates/rumi-structural/src/lib.rs::tests::nodal_stress_entries_reject_non_finite` | the item above |
+| #183 reuse | `CLAUDE.md`'s invariant reads "fields (temperature, displacement, element and nodal stress)"; Commands regains "Hooks: `git config core.hooksPath .githooks` once per clone (pre-commit runs the tests-touched check)" (#98) | forced (roadmap row E absorbs #183 and #98, Core, listed in Decisions). ADR-0014 stays the dated record: superseding it is the user's | `CLAUDE.md` | none (docs) | the item above |
+| # | Unskip O6 | forced (`workflow.md`, TDD) | `crates/rumi-structural/tests/nodal_stress.rs` | O6 | all above |
+
+### M4: Mount metal by name   GitHub: `P186 M4: Mount metal by name`
+
+Demo: `cargo test -p rumi-materials -- --nocapture` prints 6061-T6's record with its citation and the two
+errors; `cargo test -p rumi-structural material_missing -- --nocapture` names both missing regions.   Proves: O7
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | ADR-0020 Materials by value (OQ-10), `accepted` with the user's answer; roadmap OQ-10 row answered and the "E / R3" kill criterion removed; site symlink and nav line | forced (OQ-10's review with the human, roadmap row E; `workflow.md`, Docs) | `agent_docs/adr/0020-materials-by-value.md`, `dev_docs/adr/0020-materials-by-value.md` (symlink), `zensical.toml`, `agent_docs/roadmap.md` | none (a decision) | |
+| # | `rumi-core` units `Density` (kg/m³) and `SpecificHeat` (J/(kg·K)) | forced (`CLAUDE.md`, Units and types at boundaries; both already in `CONVENTIONS.md`'s table) | `crates/rumi-core/src/lib.rs` (+ `README.md`) | `crates/rumi-core/src/lib.rs::tests::density_and_specific_heat_round_trip` | |
+| # | `rumi-materials` crate: `Material` (name, e, nu, rho, alpha, k, cp, valid range, citation), `lookup(name, t)` returning `Error::NotImplemented`; O7's test skipped; workspace member | forced (`workflow.md`, TDD; `CLAUDE.md`, Setup: each plan adds the crates it creates to `members`) | `crates/rumi-materials/{Cargo.toml, src/lib.rs, README.md}`, `crates/rumi-materials/tests/{lookup,tolerances}.rs`, `Cargo.toml` (`members`), `README.md` (layer diagram gains `rumi-materials`) | O7's `lookup.rs` (skipped) | ADR-0020, units item |
+| # | The 6061-T6 record from MIL-HDBK-5J (table and page cited per value) in a const table; `lookup` by exact name, erroring outside the valid range or for an unknown name | a const table because no outcome reads a file and a TOML loader adds a dependency (the user's); considered TOML (the backlog's wording) | `crates/rumi-materials/src/lib.rs` (+ `README.md`) | `crates/rumi-materials/src/lib.rs::tests::{out_of_range_names_the_range, unknown_name_lists_known}` | the item above |
+| #107 reuse | `rumi_mesh::per_region(mesh, map, what)`: a value per tet by its region; every missing region named in one error, and keys for no region; rumi-thermal uses it | forced (#107's fix and #116's sketch: one helper in `rumi-mesh`, which both callers already use) | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` | `crates/rumi-mesh/src/lib.rs::tests::per_region_names_every_missing_region` | |
+| #116 reuse | rumi-structural resolves materials with `per_region` | forced (#116's fix) | `crates/rumi-structural/src/lib.rs` | `crates/rumi-structural/src/lib.rs::tests::material_missing_names_every_region` | #107, M3 |
+| # | Unskip O7 | forced (`workflow.md`, TDD) | `crates/rumi-materials/tests/lookup.rs` | O7 | all above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| The 6061-T6 values cannot be read from MIL-HDBK-5J in the session | an uncited number | the item stops with a CR; values are never typed from memory |
+| MIL-HDBK-5J gives k, cp and α as figures in imperial units | a read-off or conversion slip | the citation carries the figure, the imperial value and the conversion; `READ_OFF_REL` is justified by the figure grid, not fitted |
+| A mesh corner is not a node within `COINCIDENT` | O4's point mounts fail | box corners are geometry vertices, which Gmsh always meshes as nodes; the error names the point if not |
+| Two mounts share an edge with equal values (fixed base and a side roller) | a false conflict | only different values conflict (Constraints) |
+| A face both fixed (thermal) and convective | double BC | rejected naming the tag since plan #133 |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-06 headless: critic (claude-fable-5-1) findings applied: 1 the conflict check runs over rollers and mounts merged (`solve_elastic` keeps the last duplicate silently); 2 O3 sets the locale through an `sh` wrapper passed as `mesh_step_with`'s `python`; 3 O1 cites `HEAT_FLOW_REL`; 4 O7 asserts tabulated values exactly after conversion and figure read-offs within a justified `READ_OFF_REL`; 5 the root `README.md` layer diagram joins the crate item; 6 roadmap-absorbed items say so, and #165 with #98's `ci.yml` line move to M1; 7 the no-constraint test moves to `face_mounts.rs` and says it meshes; 8 `nodal_stress` is a hashed run input; the #152 hook approach is spelled out. Nothing rejected; no Approach cell contested (row: Choose, add or reorder rows).
