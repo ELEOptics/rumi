@@ -65,10 +65,11 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     }
     let (regions, tets) = (mesh.regions.len(), mesh.tets.len());
     if regions != tets {
-        // The first tet without a region, or the first region without a tet.
+        // The first tet without a region, or, when regions outnumber tets, the last tet that exists: a caller
+        // indexes `tets` by the site. With no tets at all the site is tet 0 and `why` carries the counts.
         report.violations.push(Violation {
             check: Check::Index,
-            site: Site::Tet(regions.min(tets)),
+            site: Site::Tet(regions.min(tets.saturating_sub(1))),
             why: format!("breaks regions parallel to tets (regions: {regions}, tets: {tets})"),
         });
     }
@@ -237,5 +238,26 @@ mod tests {
             "{report}"
         );
         assert!(!report.is_pass());
+    }
+
+    #[test]
+    fn extra_region_is_sited_at_last_tet() {
+        let mut mesh = corner_tet(false);
+        mesh.tets.push([0, 1, 2, 3]);
+        mesh.regions.extend(["r".to_string(), "r".to_string()]);
+
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index], "{report}");
+        let sites: Vec<(Check, &Site)> = report
+            .violations()
+            .iter()
+            .map(|v| (v.check, &v.site))
+            .collect();
+        // Two tets and three regions: the site is tet 1, the last tet that exists, not tet 2.
+        assert_eq!(sites, [(Check::Index, &Site::Tet(1))], "{report}");
+        assert_eq!(
+            report.violations()[0].to_string(),
+            "index: tet 1 breaks regions parallel to tets (regions: 3, tets: 2)"
+        );
     }
 }
