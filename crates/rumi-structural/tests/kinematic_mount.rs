@@ -23,7 +23,6 @@ use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_
 use common::{read_json, upstream_of};
 
 #[test]
-#[ignore = "#193: run_static_with returns Error::NotImplemented until #191 and #192"]
 fn kinematic_321_free_expansion() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
