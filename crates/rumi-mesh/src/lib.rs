@@ -66,7 +66,7 @@ impl FacePlane {
 /// (e.g. `"conductivity"`).
 ///
 /// A region with no entry, or an entry naming no region (a typo), is `Error::Failed { what: "material" }`;
-/// one error names every missing region and every unused key, each once, in order.
+/// one error names every missing region and every unused key, each once, sorted by name.
 pub fn per_region<T: Clone>(
     mesh: &VolumeMesh,
     map: &BTreeMap<String, T>,
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn per_region_names_each_missing_region_once() {
-        // oracle: spec per_region's rustdoc (every missing region and unused key, each once, in order)
+        // oracle: spec per_region's rustdoc (every missing region and unused key, each once, sorted by name)
         let mesh = VolumeMesh {
             regions: ["glass", "metal", "foam", "glass", "foam"]
                 .map(String::from)
@@ -229,6 +229,31 @@ mod tests {
             other => {
                 panic!("want one Error::Failed naming foam and glass once each, got {other:?}")
             }
+        }
+    }
+
+    #[test]
+    fn per_region_names_sorted_by_name() {
+        // oracle: spec per_region's rustdoc (each once, sorted by name, not mesh order)
+        let mesh = VolumeMesh {
+            regions: ["glass", "metal", "foam"].map(String::from).to_vec(),
+            ..VolumeMesh::default()
+        };
+        let map = BTreeMap::from([
+            ("metal".to_string(), 1),
+            ("metl".to_string(), 2),
+            ("glas".to_string(), 3),
+        ]);
+        match per_region(&mesh, &map, "conductivity") {
+            Err(rumi_core::Error::Failed { what, detail }) => {
+                assert_eq!(what, "material");
+                assert_eq!(
+                    detail,
+                    "regions with no conductivity: foam, glass; \
+                     conductivity for no region of the mesh: glas, metl"
+                );
+            }
+            other => panic!("want one Error::Failed with names sorted, got {other:?}"),
         }
     }
 }
