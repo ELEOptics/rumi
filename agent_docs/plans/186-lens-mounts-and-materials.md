@@ -1,7 +1,7 @@
 # Plan #186: Lens mounts and materials: verified bugs, mounts by face name, nodal stress, rumi-materials
 
 Status: approved 2026-10-06
-Branch: `plan/186-lens-mounts-and-materials`   PR: #<pr>   Depends on: plan #133   Roadmap: `agent_docs/roadmap.md`, row E
+Branch: `plan/186-lens-mounts-and-materials`   PR: #203   Depends on: plan #133   Roadmap: `agent_docs/roadmap.md`, row E
 
 ## Problem
 
