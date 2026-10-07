@@ -10,6 +10,7 @@ use rumi_core::Length;
 use rumi_core::tolerance::COINCIDENT;
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use rumi_validate::{Report, Validate};
 use serde::Deserialize;
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
@@ -46,6 +47,9 @@ pub enum Error {
         /// Which face name, and why.
         detail: String,
     },
+    /// The mesh [`open_mesh`] read fails a `rumi-validate` check. The report holds every violation, each
+    /// naming its check and the element or face; [`mesh_step`] passes it through.
+    InvalidMesh(Report),
 }
 
 impl std::fmt::Display for Error {
@@ -65,6 +69,11 @@ impl std::fmt::Display for Error {
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
+            Error::InvalidMesh(report) => {
+                let found: Vec<String> =
+                    report.violations().iter().map(|v| v.to_string()).collect();
+                write!(f, "invalid mesh: {}", found.join("; "))
+            }
         }
     }
 }
@@ -87,7 +96,8 @@ impl From<std::io::Error> for Error {
 /// twice, a point that is not three finite numbers, a point on no surface, on more than one, or on an
 /// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
-/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
+/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
+/// `rumi-validate` check is [`Error::InvalidMesh`], from [`open_mesh`]. `python3` on
 /// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -158,7 +168,8 @@ fn mesh_step_with(
 /// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
 /// get its STEP name as region; the faces the face map named take their map names. A map name on an
 /// interior surface, on a surface another name already took, or equal to another surface's
-/// `gmsh:<id>` tag is [`Error::FaceMap`].
+/// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
+/// violation is [`Error::InvalidMesh`].
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
@@ -214,6 +225,10 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
             });
         }
         mesh.boundary.insert(face.name.clone(), tris);
+    }
+    let report = mesh.validate();
+    if !report.violations().is_empty() {
+        return Err(Error::InvalidMesh(report));
     }
     Ok(mesh)
 }
@@ -847,5 +862,74 @@ mod tests {
         assert!(matches!(e, Error::GmshUnavailable { .. }), "{e:?}");
         assert!(e.to_string().contains(REQUIREMENTS), "{e}");
         assert!(!root.exists(), "no run is made without gmsh");
+    }
+
+    /// One unit tet (nodes 1-4 at the origin and the unit points on x, y, z; `1 2 3 4` is positive) and
+    /// its four faces, each its own surface entity. Surfaces 3 and 4 are wound outward; surface 1 (z = 0,
+    /// `1 2 3`, normal +z) and surface 2 (y = 0, `1 4 2`, normal +y) are wound into the tet.
+    const TWO_INWARD_MSH: &str = "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Entities
+0 0 4 1
+1 0 0 0 1 1 0 0 0
+2 0 0 0 1 0 1 0 0
+3 0 0 0 0 1 1 0 0
+4 0 0 0 1 1 1 0 0
+1 0 0 0 1 1 1 0 4 1 2 3 4
+$EndEntities
+$Nodes
+1 4 1 4
+3 1 0 4
+1
+2
+3
+4
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+$EndNodes
+$Elements
+5 5 1 5
+2 1 2 1
+1 1 2 3
+2 2 2 1
+2 1 4 2
+2 3 2 1
+3 1 4 3
+2 4 2 1
+4 2 3 4
+3 1 4 1
+5 1 2 3 4
+$EndElements
+";
+
+    #[test]
+    fn invalid_mesh_display_names_check_and_face() {
+        // oracle: property CONVENTIONS.md Meshes: boundary triangles are wound with the outward normal;
+        // the MSH is hand-written to the Gmsh reference manual, "MSH file format version 4.1" (ASCII).
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-invalid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mesh.msh"), TWO_INWARD_MSH).unwrap();
+        std::fs::write(dir.join("names.json"), "[]").unwrap();
+
+        let e = match open_mesh(&dir) {
+            Ok(_) => panic!("open_mesh accepted a mesh with two inward triangles"),
+            Err(e) => e,
+        };
+        println!("{e}");
+        assert!(format!("{e:?}").starts_with("InvalidMesh"), "{e:?}");
+        let shown = e.to_string();
+        assert!(shown.starts_with("invalid mesh: "), "{shown}");
+        for face in ["gmsh:1", "gmsh:2"] {
+            let want = format!("orientation: face {face:?} triangle 0 is wound inward");
+            assert!(shown.contains(&want), "{want} not in: {shown}");
+        }
+        assert!(
+            !shown.contains("gmsh:3") && !shown.contains("gmsh:4"),
+            "{shown}"
+        );
     }
 }
