@@ -165,4 +165,44 @@ mod tests {
             );
         }
     }
+
+    // oracle: spec Material's rustdoc (a cited physical value per field, and the source of every
+    // value): each value lies within its physical bound and the citation is non-empty.
+    #[test]
+    fn records_hold_physical_values() {
+        for m in RECORDS {
+            // Physical bounds, not tolerances: these quantities are positive by definition, an
+            // isotropic solid's Poisson's ratio lies in [0, 0.5) (0.5 is incompressible), and a CTE
+            // may be negative but must be finite. A dropped sign or a 0.0 placeholder fails here.
+            for (what, v) in [
+                ("E", m.e.value()),
+                ("rho", m.rho.value()),
+                ("k", m.k.value()),
+                ("cp", m.cp.value()),
+            ] {
+                assert!(
+                    v.is_finite() && v > 0.0,
+                    "{}: {what} = {v} is not > 0",
+                    m.name
+                );
+            }
+            let nu = m.nu.value();
+            assert!(
+                (0.0..0.5).contains(&nu),
+                "{}: nu = {nu} is outside [0, 0.5)",
+                m.name
+            );
+            let alpha = m.alpha.value();
+            assert!(
+                alpha.is_finite(),
+                "{}: alpha = {alpha} is not finite",
+                m.name
+            );
+            assert!(
+                !m.citation.trim().is_empty(),
+                "{}: citation is empty",
+                m.name
+            );
+        }
+    }
 }
