@@ -279,7 +279,8 @@ struct EntityName {
 }
 
 /// Region by `gmsh:<volume tag>` for the named solids. Two different raw names with the same region
-/// would merge two parts into one material: [`Error::RegionName`], naming both.
+/// would merge two parts into one material: [`Error::RegionName`], naming both. A region starting with
+/// `gmsh:` is the same error, naming the solid.
 fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
     let mut regions = BTreeMap::new();
     let mut raw_of: BTreeMap<&str, &str> = BTreeMap::new();
@@ -287,6 +288,16 @@ fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
         let Some(region) = region_name(&n.name) else {
             continue;
         };
+        if region.starts_with("gmsh:") {
+            // Unnamed volumes keep `gmsh:<tag>`; a named solid with that region would merge with one.
+            return Err(Error::RegionName {
+                detail: format!(
+                    "solid {:?} gives region {region:?}, which Gmsh reserves for unnamed volumes; \
+                     rename the part",
+                    n.name
+                ),
+            });
+        }
         if let Some(first) = raw_of.insert(region, &n.name) {
             if first != n.name {
                 return Err(Error::RegionName {
@@ -1002,6 +1013,17 @@ mod tests {
             solid(3, "Shapes/a/2/stop"),
         ];
         assert_eq!(region_map(&ok).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn region_map_rejects_a_solid_named_like_an_unnamed_volume() {
+        let named = [EntityName {
+            dim: 3,
+            tag: 1,
+            name: "Shapes/x/gmsh:2".into(),
+        }];
+        let e = region_map(&named).unwrap_err().to_string();
+        assert!(e.contains("Shapes/x/gmsh:2"), "{e}");
     }
 
     #[test]
