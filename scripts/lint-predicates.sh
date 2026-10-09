@@ -10,7 +10,7 @@ id='[A-Za-z0-9_]*(orient|incircle|insphere|in_circle|in_sphere|signed_volume|sig
 op='[[:space:]]*(<=|>=|==|!=|<|>)[[:space:]]*'
 num='-?[0-9][0-9_.]*'
 cst='([A-Za-z0-9_]+::)*[A-Z][A-Z0-9_]*'
-src="(^|[^A-Za-z0-9_])$id$op($num|$cst([^A-Za-z0-9_:]|\$))"
+src="(^|[^A-Za-z0-9_])$id$op($num|-?$cst([^A-Za-z0-9_:]|\$))"
 src="$src|($num|(^|[^A-Za-z0-9_])$cst)$op$id"
 src="$src|$id\.(signum\(\)|is_sign_positive\(\)|is_sign_negative\(\)|abs\(\)[[:space:]]*<)"
 src="$src|robust::|use[[:space:]]+robust"

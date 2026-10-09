@@ -48,6 +48,8 @@ cat > "$tmp/bad2/crates/rumi-mesh/src/lib.rs" <<'RS'
 fn a() {
     if signed_volume(&mesh.tet(i)) < 0.0 {}
     if orient_det > f64::EPSILON {}
+    if signed_volume(t) < -EPS {}
+    if orient_det <= -tolerance::COINCIDENT {}
 }
 RS
 cat > "$tmp/bad2/crates/rumi-mesh/Cargo.toml" <<'TOML'
@@ -55,9 +57,9 @@ cat > "$tmp/bad2/crates/rumi-mesh/Cargo.toml" <<'TOML'
 robust.workspace = true
 TOML
 out=$(sh "$here/lint-predicates.sh" "$tmp/bad2" 2>&1) && { echo "FAIL: nested tree exited 0"; exit 1; }
-for loc in crates/rumi-mesh/src/lib.rs:2 crates/rumi-mesh/src/lib.rs:3 crates/rumi-mesh/Cargo.toml:2; do
+for loc in crates/rumi-mesh/src/lib.rs:2 crates/rumi-mesh/src/lib.rs:3 crates/rumi-mesh/src/lib.rs:4 crates/rumi-mesh/src/lib.rs:5 crates/rumi-mesh/Cargo.toml:2; do
   printf '%s\n' "$out" | grep -qF "$loc: $msg" || { echo "FAIL: no line '$loc: $msg'"; fail=1; }
 done
 n=$(printf '%s\n' "$out" | grep -cF "$msg" || true)
-[ "$n" = 3 ] || { echo "FAIL: want 3 lines in nested tree, got $n"; fail=1; }
+[ "$n" = 5 ] || { echo "FAIL: want 5 lines in nested tree, got $n"; fail=1; }
 exit $fail
