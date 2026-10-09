@@ -336,7 +336,8 @@ mod tests {
     /// #119: a read that fails names the file and the run directory.
     #[test]
     fn open_mesh_io_error_names_the_file() {
-        let dir = std::env::temp_dir().join(format!("rumi-mesh-gmsh-empty-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let e = match open_mesh(&dir) {
             Ok(_) => panic!("open_mesh read an empty directory"),
@@ -351,7 +352,8 @@ mod tests {
     #[test]
     fn bar_step_gives_six_tags_and_its_bbox() {
         let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
-        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-{}", std::process::id()));
         let (run, mesh) =
             mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
 
@@ -382,7 +384,8 @@ mod tests {
 
     #[test]
     fn two_slab_step_gives_metal_and_glass_bonded() {
-        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-slab-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-slab-{}", std::process::id()));
         // A copy with no `two_slab.faces.json` beside it (#76), so every face keeps `gmsh:<id>`.
         std::fs::create_dir_all(&root).unwrap();
         let step = root.join("two_slab.step");
@@ -424,8 +427,8 @@ mod tests {
     fn two_slab_faces_map_names_top_and_bottom() {
         let step =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
-        let root =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-faces-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-faces-{}", std::process::id()));
         let (run, mesh) =
             mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
 
@@ -457,8 +460,8 @@ mod tests {
         // oracle: fixture fixtures/step/sphere.py (an OCC sphere of R = 10 mm at the origin)
         let step =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");
-        let root =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-sphere-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-sphere-{}", std::process::id()));
         let (_, mesh) = mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
 
         let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
@@ -483,7 +486,8 @@ mod tests {
     fn open_mesh_reads_a_run_with_its_names() {
         let step =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
-        let root = std::env::temp_dir().join(format!("rumi-mesh-gmsh-open-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-open-{}", std::process::id()));
         let (run, mesh) =
             mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
 
@@ -495,8 +499,8 @@ mod tests {
 
     #[test]
     fn faces_map_point_on_no_face_is_an_error_naming_it() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-badmap-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-badmap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -514,8 +518,8 @@ mod tests {
 
     #[test]
     fn faces_map_point_on_the_interface_is_an_error_naming_it() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-ifacemap-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-ifacemap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -534,8 +538,8 @@ mod tests {
 
     #[test]
     fn faces_map_name_equal_to_a_boundary_tag_is_an_error_naming_it() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-tagname-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-tagname-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -550,8 +554,8 @@ mod tests {
 
     #[test]
     fn faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-renamedtag-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-renamedtag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -571,8 +575,8 @@ mod tests {
 
     #[test]
     fn two_faces_map_names_on_one_surface_is_an_error_naming_both() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-twonames-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-twonames-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -610,7 +614,8 @@ mod tests {
     // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three
     // numbers, on one boundary surface whose tag no other surface holds.
     fn faces_map_error(dir_name: &str, faces: impl AsRef<[u8]>) -> Error {
-        let dir = std::env::temp_dir().join(format!("{dir_name}-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("{dir_name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -659,8 +664,8 @@ mod tests {
     fn faces_map_name_of_its_own_surface_tag_is_accepted() {
         // The collision, not the `gmsh:` prefix, is the fault: surface 11 is the z = 50 mm face
         // (Gmsh 4.15.2), so naming it `gmsh:11` shadows nothing.
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-owntag-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-owntag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -822,8 +827,8 @@ mod tests {
 
     #[test]
     fn latin1_wrapper_fails_without_the_locale() {
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-nolocale-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-nolocale-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let python = python_in_locale(&dir, "xx_XX.ISO8859-1");
         let out = Command::new(&python).args(["-c", "pass"]).output().unwrap();
@@ -836,8 +841,8 @@ mod tests {
     fn faces_map_utf8_name_under_latin1_locale() {
         // #159's reproduction: under a Latin-1 locale, Python decoded the UTF-8 `é` as `Ã©`.
         // oracle: spec agent_docs/oracles/gmsh.md (`faces.json` is UTF-8)
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-latin1-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-latin1-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
@@ -878,8 +883,8 @@ mod tests {
         // `gmsh.py` in either would shadow the pinned Gmsh. `-I` drops both and keeps the venv.
         // oracle: spec agent_docs/oracles/gmsh.md (steps 1 and 3)
         use std::os::unix::fs::PermissionsExt;
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-shadow-{}", std::process::id()));
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-shadow-{}", std::process::id()));
         let shadow = dir.join("shadow");
         std::fs::create_dir_all(&shadow).unwrap();
         std::fs::write(shadow.join("gmsh.py"), "__version__ = '0.0.0'\n").unwrap();
@@ -985,8 +990,8 @@ mod tests {
     #[test]
     fn missing_gmsh_names_the_requirements_file() {
         let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
-        let root =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-missing-{}", std::process::id()));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(format!("rumi-mesh-gmsh-missing-{}", std::process::id()));
         let e = mesh_step_with(
             OsStr::new("gmsh-not-installed"),
             &step,
