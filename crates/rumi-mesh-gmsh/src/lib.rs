@@ -47,6 +47,12 @@ pub enum Error {
         /// Which face name, and why.
         detail: String,
     },
+    /// [`open_mesh`] found two solids with different Gmsh names whose last `/` components are equal, which
+    /// would merge them into one region (one material).
+    RegionName {
+        /// Both raw names and the region they share.
+        detail: String,
+    },
     /// The mesh [`open_mesh`] read is not a `rumi-validate` pass: a check failed, or no check ran (no tets).
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
@@ -73,6 +79,7 @@ impl std::fmt::Display for Error {
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
+            Error::RegionName { detail } => write!(f, "gmsh names.json: {detail}"),
             // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
             // this line into `Failed { detail }`. The report keeps the full list.
             Error::InvalidMesh(report) if report.ran().is_empty() => {
@@ -193,11 +200,7 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let names: Vec<EntityName> =
         serde_json::from_slice(&std::fs::read(run_dir.join("names.json"))?)
             .map_err(Error::Names)?;
-    let regions: BTreeMap<String, &str> = names
-        .iter()
-        .filter(|n| n.dim == 3)
-        .filter_map(|n| region_name(&n.name).map(|r| (format!("gmsh:{}", n.tag), r)))
-        .collect();
+    let regions = region_map(&names)?;
     for region in &mut mesh.regions {
         if let Some(name) = regions.get(region.as_str()) {
             *region = (*name).to_string();
@@ -256,6 +259,31 @@ struct EntityName {
     dim: u8,
     tag: u64,
     name: String,
+}
+
+/// Region by `gmsh:<volume tag>` for the named solids. Two different raw names with the same region
+/// would merge two parts into one material: [`Error::RegionName`], naming both.
+fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
+    let mut regions = BTreeMap::new();
+    let mut raw_of: BTreeMap<&str, &str> = BTreeMap::new();
+    for n in names.iter().filter(|n| n.dim == 3) {
+        let Some(region) = region_name(&n.name) else {
+            continue;
+        };
+        if let Some(first) = raw_of.insert(region, &n.name) {
+            if first != n.name {
+                return Err(Error::RegionName {
+                    detail: format!(
+                        "solids {first:?} and {:?} both give region {region:?}; \
+                         rename one part so its last `/` component differs",
+                        n.name
+                    ),
+                });
+            }
+        }
+        regions.insert(format!("gmsh:{}", n.tag), region);
+    }
+    Ok(regions)
 }
 
 /// The region a solid's Gmsh name gives, or `None` when the STEP left it unnamed. Gmsh names a solid by
@@ -863,6 +891,28 @@ mod tests {
             None
         );
         assert_eq!(region_name(""), None);
+    }
+
+    #[test]
+    fn region_map_rejects_two_raw_names_with_one_region() {
+        let solid = |tag, name: &str| EntityName {
+            dim: 3,
+            tag,
+            name: name.into(),
+        };
+        let alike = [solid(1, "Shapes/asm/1/lens"), solid(2, "Shapes/asm/2/lens")];
+        let e = region_map(&alike).unwrap_err().to_string();
+        assert!(
+            e.contains("Shapes/asm/1/lens") && e.contains("Shapes/asm/2/lens"),
+            "{e}"
+        );
+        // The same raw name twice is one part; distinct regions are fine.
+        let ok = [
+            solid(1, "Shapes/a/1/lens"),
+            solid(2, "Shapes/a/1/lens"),
+            solid(3, "Shapes/a/2/stop"),
+        ];
+        assert_eq!(region_map(&ok).unwrap().len(), 3);
     }
 
     #[test]
