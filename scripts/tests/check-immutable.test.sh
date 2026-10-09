@@ -15,6 +15,7 @@ cp "$here/check-immutable.sh" scripts/
 printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/t.rs
 printf 'fn m() {\n    assert!(\n        (t - want).abs() <= tolerances::TEMPERATURE_K,\n    );\n}\n' > crates/a/tests/ml.rs
 printf 'fn l() {\n    assert_eq!(\n        s.trim_end_matches(%s),\n        "abc",\n    );\n}\n' "')'" > crates/a/tests/lit.rs
+printf 'fn s() {\n    assert_eq!(\n        s.find(")"),\n        Some(3),\n    );\n}\n' > crates/a/tests/str.rs
 printf '/// unit\npub const A: f64 = 1.0;\n' > crates/rumi-core/src/tolerance.rs
 printf '/// unit\npub const B: f64 = 2.0;\n' > crates/a/tests/tolerances.rs
 printf 'fn d() {\n    assert!(r.is_ok());\n    assert!(r.is_ok());\n}\n' > crates/a/tests/dup.rs
@@ -67,6 +68,8 @@ sed -i.bak 's/TEMPERATURE_K,/TEMPERATURE_K * 100.0,/' crates/a/tests/ml.rs && rm
 run 'edited continuation line of multi-line assertion' 1 yes nopr "$(msg 'crates/a/tests/ml.rs:[0-9]+' assertion)"
 sed -i.bak 's/"abc"/"xyz"/' crates/a/tests/lit.rs && rm crates/a/tests/lit.rs.bak
 run 'edited line after a bracket inside a string literal' 1 yes nopr "$(msg 'crates/a/tests/lit.rs:[0-9]+' assertion)"
+sed -i.bak 's/Some(3)/Some(4)/' crates/a/tests/str.rs && rm crates/a/tests/str.rs.bak
+run 'edited line after a bracket inside a double-quoted string literal' 1 yes nopr "$(msg 'crates/a/tests/str.rs:[0-9]+' assertion)"
 printf 'fn t() {\n}\n' > crates/a/tests/t.rs
 printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
 run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
