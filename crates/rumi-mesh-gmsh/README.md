@@ -23,7 +23,7 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   `invalid mesh: orientation: face "gmsh:1" triangle 0 is wound inward`. The `Report` holds every violation.
 - Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
   on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
-  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
+  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::PROBE` (1e-3 mm, for a hand-entered point)
   (passed in `params.json`) of each point and that face's boundary tag becomes the name. A map that
   cannot be applied fails with `Error::GmshFailed`: the cases are the
   [face-map errors](../../agent_docs/oracles/gmsh.md#face-map-errors).

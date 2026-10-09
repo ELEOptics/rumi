@@ -4,11 +4,11 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 (`tools/oracle-gmsh/requirements.txt`, 4.15.2) as a separate process exchanging files. Client:
 `rumi-mesh-gmsh`.
 
-Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
+Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
 1. `python3 -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
    `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
-   (`{"mesh_size_mm": <mesh size>, "coincident_mm": <rumi_core::tolerance::COINCIDENT>}`; the tolerance is
+   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>}`; the tolerance is
    passed from Rust, never inlined in `mesh.py`) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
@@ -18,7 +18,7 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one
-   surface whose closest point (`getClosestPoint`) is within `coincident_mm` of its point and inside the
+   surface whose closest point (`getClosestPoint`) is within `probe_mm` of its point and inside the
    trimmed face (`isInside`, parametric), so a coplanar neighbour does not count; exits non-zero with a
    stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rumi_core::Length;
-use rumi_core::tolerance::COINCIDENT;
+use rumi_core::tolerance::PROBE;
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use rumi_validate::{Report, Validate};
@@ -142,10 +142,10 @@ fn mesh_step_with(
         .then(|| std::fs::read(&faces_path))
         .transpose()?;
     // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
-    // within `COINCIDENT`, passed here so no tolerance is inlined in the script.
+    // within `PROBE` (a hand-entered point), passed here so no tolerance is inlined in the script.
     let params = serde_json::json!({
         "mesh_size_mm": mesh_size.value(),
-        "coincident_mm": COINCIDENT.length().value(),
+        "probe_mm": PROBE.length().value(),
     })
     .to_string();
     let mut inputs: Vec<(&str, &[u8])> = vec![
@@ -288,6 +288,7 @@ fn check_version(python: &OsStr) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::tolerance::COINCIDENT;
     use std::path::PathBuf;
 
     #[test]
