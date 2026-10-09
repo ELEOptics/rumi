@@ -1,7 +1,6 @@
 # Roadmap: rumi v1
 
 Status: active
-Waiting on: [#335]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -276,6 +275,8 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-10-09 [#335] (user): assembly. "Lens assembly" is next as written; Bending accuracy and Agents follow it.
 
 - 2026-10-09 (`/roadmap next`, headless): waiting on [#335]. The "Lens assembly / R3" kill criterion fired again: row F ended and E1-07 has not landed (`fixtures/step/` holds `bar`, `sphere` and `two_slab`; [#132] has only the orchestrator's M1 and M3 checks), so the pick is the user's. Asked: Bending accuracy next without its lens-assembly cross-check (recommended, the runner-up on record; `ccx` is not installed and Homebrew has no formula, so the bar cross-check is its last milestone), Agents, Lens assembly's fixture-free first milestone then block on [#132], or wait. Weighed for the pick run: F left two verified bugs that fail open in the gate `merge.sh` relies on, [#327] (an edited `let want = ...` above an unchanged assertion passes `check-immutable.sh`) and [#333] (both gate scripts exit 0 when awk or grep breaks); they open the chosen row's first milestone, as D and E did with the previous plan's bugs, with the same-file hardening [#328], [#331], [#332], [#334], [#324] and the `check-tests-touched.sh` items [#284], [#285], [#287] absorbed by churn. [#270], [#275], [#302], [#303], [#311] (`rumi-validate`) are hardening and nits for the next row touching that crate; the older deferrals keep their conditions.
 
