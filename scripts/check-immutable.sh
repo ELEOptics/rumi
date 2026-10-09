@@ -29,9 +29,11 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }
       # Old-side bracket depth from an assertion macro line, through context and removed lines,
       # until it closes: a removed line inside that span counts as an assertion.
-      function track(line,   o, c, x) {
-        x = line; o = gsub(/[(\[{]/, "", x)
-        x = line; c = gsub(/[)\]}]/, "", x)
+      function track(line,   o, c, x, lit) {
+        # String and char literals are stripped first: a bracket inside one is not code.
+        lit = line; gsub(/"([^"\\]|\\.)*"/, "", lit); gsub(/\047([^\047\\]|\\.)\047/, "", lit)
+        x = lit; o = gsub(/[(\[{]/, "", x)
+        x = lit; c = gsub(/[)\]}]/, "", x)
         depth += o - c
         if (depth < 0) depth = 0
       }
