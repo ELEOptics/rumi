@@ -20,7 +20,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # Lines added in new untracked .rs files under crates/ count for the move check.
-git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -0 cat 2>/dev/null > "$tmp/untracked" || true
+git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2>/dev/null > "$tmp/untracked" || true
 
 {
   git diff -W --no-color --no-ext-diff --no-renames "$base" -- crates |

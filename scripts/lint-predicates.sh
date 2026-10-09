@@ -17,8 +17,8 @@ src="$src|robust::|use[[:space:]]+robust"
 
 out=$({
   find crates -path 'crates/rumi-predicates' -prune -o -path '*/src/*' -name '*.rs' -print |
-    xargs grep -nHE "$src" 2>/dev/null || true
+    xargs -r grep -nHE "$src" 2>/dev/null || true
   find crates -path 'crates/rumi-predicates' -prune -o -name Cargo.toml -print |
-    xargs grep -nHE '^[[:space:]]*robust([.][a-z]+)?[[:space:]]*=' 2>/dev/null || true
+    xargs -r grep -nHE '^[[:space:]]*robust([.][a-z]+)?[[:space:]]*=' 2>/dev/null || true
 } | sed -E "s/^([^:]*:[0-9]+):.*/\1: $msg/" | sort -u)
 [ -z "$out" ] || { printf '%s\n' "$out"; exit 1; }
