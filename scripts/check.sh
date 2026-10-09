@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Everything CI runs, in one place. Green here = green in CI (modulo OS).
-# --fast: per work item, only the crates the uncommitted change touches (seconds, not minutes).
+# --fast: per work item, only the crates the uncommitted change touches (seconds, not minutes),
+#         and the script tests when scripts/ changed.
 #         The orchestrator runs the full gate after each wave (agent_docs/agents/workflow.md).
 # The full gate builds the docs site (zensical.toml): needs network on a cold uvx cache.
 set -eu
