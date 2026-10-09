@@ -283,7 +283,8 @@ struct EntityName {
 
 /// Region by `gmsh:<volume tag>` for the named solids. Two different raw names with the same region
 /// would merge two parts into one material: [`Error::RegionName`], naming both. A region starting with
-/// `gmsh:` is the same error, naming the solid.
+/// `gmsh:` is the same error, naming the solid. A volume tag named twice with different regions is the
+/// same error, naming the volume and both regions.
 fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
     let mut regions = BTreeMap::new();
     let mut raw_of: BTreeMap<&str, &str> = BTreeMap::new();
@@ -312,7 +313,16 @@ fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
                 });
             }
         }
-        regions.insert(format!("gmsh:{}", n.tag), region);
+        if let Some(first) = regions.insert(format!("gmsh:{}", n.tag), region) {
+            if first != region {
+                return Err(Error::RegionName {
+                    detail: format!(
+                        "volume {} is named twice, as region {first:?} and region {region:?}",
+                        n.tag
+                    ),
+                });
+            }
+        }
     }
     Ok(regions)
 }
@@ -1016,6 +1026,24 @@ mod tests {
             solid(3, "Shapes/a/2/stop"),
         ];
         assert_eq!(region_map(&ok).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn region_map_rejects_a_volume_tag_named_twice_with_different_regions() {
+        let solid = |tag, name: &str| EntityName {
+            dim: 3,
+            tag,
+            name: name.into(),
+        };
+        let twice = [solid(1, "Shapes/a/glass"), solid(1, "Shapes/a/metal")];
+        let e = region_map(&twice).unwrap_err().to_string();
+        assert!(
+            e.contains("volume 1") && e.contains("glass") && e.contains("metal"),
+            "{e}"
+        );
+        // The same region twice for one tag is a repeat, not a conflict.
+        let same = [solid(1, "Shapes/a/glass"), solid(1, "Shapes/a/glass")];
+        assert_eq!(region_map(&same).unwrap().len(), 1);
     }
 
     #[test]
