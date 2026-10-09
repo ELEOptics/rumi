@@ -23,7 +23,9 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
     Topology*, Corollary 3.37), and χ(DM) = 2χ(M) − χ(∂M), so 2χ(M) = χ(∂M); components add.
 
   Not a stopping check: the dihedral histogram and range in the `Report` (`src/quality.rs`) are filled
-  whenever index passed, whatever orientation or conformity found.
+  once index passed, whatever orientation or conformity found, from every tet whose faces all have area. A
+  degenerate tet (a zero-area face; orientation flags it) is left out, so a mesh of only such tets leaves the
+  histogram empty and the range `None`.
 
   A mesh with no tets runs no check.
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral

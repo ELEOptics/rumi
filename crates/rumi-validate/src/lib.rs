@@ -200,7 +200,8 @@ pub trait Validate {
 impl Validate for VolumeMesh {
     /// Runs the index check first; orientation and conformity follow if it passed; watertightness,
     /// manifoldness and Euler follow if conformity passed; the dihedral histogram and range are filled once
-    /// index passed. A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must
+    /// index passed, from every tet whose faces all have area (a degenerate tet, which orientation flags, is
+    /// left out). A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must
     /// not read as a pass.
     fn validate(&self) -> Report {
         mesh::validate(self)
