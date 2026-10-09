@@ -16,6 +16,7 @@ printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/t.rs
 printf 'fn m() {\n    assert!(\n        (t - want).abs() <= tolerances::TEMPERATURE_K,\n    );\n}\n' > crates/a/tests/ml.rs
 printf '/// unit\npub const A: f64 = 1.0;\n' > crates/rumi-core/src/tolerance.rs
 printf '/// unit\npub const B: f64 = 2.0;\n' > crates/a/tests/tolerances.rs
+printf 'fn d() {\n    assert!(r.is_ok());\n    assert!(r.is_ok());\n}\n' > crates/a/tests/dup.rs
 echo '{"a":1}' > fixtures/a.json
 echo readme > fixtures/README.md
 git add -A && git commit -qm base && git push -q origin main 2>/dev/null
@@ -64,6 +65,10 @@ printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
 run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
 echo '{"a":2}' > fixtures/a.json
 run 'edited fixture' 1 yes nopr "$(msg 'fixtures/a.json:[0-9]+' fixture)"
+
+printf 'fn d() {\n}\n' > crates/a/tests/dup.rs
+printf 'fn e() {\n    assert!(r.is_ok());\n}\n' > crates/a/tests/e.rs
+run 'two copies removed, one added elsewhere' 1 yes nopr "$(msg 'crates/a/tests/dup.rs:[0-9]+' assertion)"
 
 # non-editors never call gh
 printf 'fn u() {\n    assert_eq!(y, 3.0);\n}\n' > crates/a/tests/new.rs

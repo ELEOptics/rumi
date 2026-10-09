@@ -2,9 +2,10 @@
 # ADR-0011: tests are immutable. Fails on a removed assertion line, or a removed line inside a
 # multi-line assertion macro, under crates/*.rs, a removed `const` line in crates/rumi-core/src/tolerance.rs
 # or crates/*/tests/tolerances.rs, or a modified or deleted non-.md file under fixtures/, against the
-# merge base with origin/<default branch>. A removed line that
-# is added elsewhere in the diff is a move and passes. Only after a hit does it ask GitHub (`gh pr view`)
-# for the `tests-changed-approved` label, which is the human's approval; no PR counts as no label.
+# merge base with origin/<default branch>. A removed line that is added elsewhere in the diff is a move
+# and passes; each added line excuses one removed copy. Only after a hit does it ask GitHub
+# (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; no PR counts as
+# no label.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -25,7 +26,7 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -0 cat 2>/d
   git diff -W --no-color --no-ext-diff --no-renames "$base" -- crates |
     awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-      BEGIN { while ((getline l < untracked) > 0) added[trim(l)] = 1 }
+      BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }
       # Old-side bracket depth from an assertion macro line, through context and removed lines,
       # until it closes: a removed line inside that span counts as an assertion.
       function track(line,   o, c, x) {
@@ -37,7 +38,7 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -0 cat 2>/d
       /^--- / { file = substr($0, 7); depth = 0; next }
       /^\+\+\+ / { next }
       /^@@ / { split($2, a, /[-,]/); old = a[2]; depth = 0; next }
-      /^\+/ { added[trim(substr($0, 2))] = 1; next }
+      /^\+/ { added[trim(substr($0, 2))]++; next }
       /^[- ]/ {
         body = substr($0, 2); inml = (depth > 0)
         if (depth > 0 || body ~ ASSERT) track(body)
@@ -46,7 +47,7 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -0 cat 2>/d
       }
       END {
         for (i = 1; i <= n; i++) {
-          if (t[i] in added) continue
+          if (added[t[i]]-- > 0) continue
           tol = (f[i] == "crates/rumi-core/src/tolerance.rs" || f[i] ~ /^crates\/[^\/]+\/tests\/tolerances\.rs$/)
           if (tol && t[i] ~ /(^|[ \t])const[ \t]/) print f[i] ":" ln[i] " tolerance"
           else if (f[i] ~ /\.rs$/ && (ml[i] || t[i] ~ ASSERT))
