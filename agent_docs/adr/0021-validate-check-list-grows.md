@@ -29,3 +29,17 @@ carries the user's `tests-changed-approved` label.
 - Rejected: `separate` (a second entry point, so `validate` no longer reports every check) and `contains`
   (a weaker assertion that is still an assertion change).
 - Revisit if the check list grows often enough that pinning it in tests becomes noise.
+
+## Amendment 2026-10-08 (CR #292, decided `setup` on #293, work item #294)
+
+The same rule covers `rumi-mesh-gmsh`'s `tests::invalid_mesh_display_caps_at_ten`
+(`crates/rumi-mesh-gmsh/src/lib.rs`, from #269). Its setup is twelve copies of one inverted tet with no
+boundary, so conformity (repeated tets) and watertightness (untagged skin) would also fail and change the
+violation count. Its setup becomes twelve disjoint inverted tets, each on its own four nodes, each with its
+four faces tagged and wound outward, so orientation is the only check that fails. Every assertion keeps its
+value (`12` violations, `; and 2 more`); only the setup changes. The edit lands with #258, under the
+`tests-changed-approved` label on PR #266.
+
+- Rejected: `count` (expect 27 violations and `; and 17 more`: two expected values change, and the test would
+  pin conformity's output as well as the cap) and `separate` (run conformity only when orientation passed,
+  against this ADR's full check list).
