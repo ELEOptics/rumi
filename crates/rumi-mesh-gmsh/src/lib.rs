@@ -495,6 +495,9 @@ mod tests {
         let regions: BTreeSet<&str> = opened.regions.iter().map(String::as_str).collect();
         assert_eq!(regions, ["glass", "metal"].into(), "regions");
         assert!(opened == mesh, "open_mesh differs from mesh_step's mesh");
+        for tag in ["glass:top", "metal:bottom"] {
+            assert!(opened.boundary.contains_key(tag), "boundary lacks {tag}");
+        }
     }
 
     #[test]
