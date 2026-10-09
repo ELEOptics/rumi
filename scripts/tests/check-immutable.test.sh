@@ -59,6 +59,9 @@ sed -i.bak 's/= 2.0/= 9.0/' crates/a/tests/tolerances.rs && rm crates/a/tests/to
 run 'edited tests/tolerances.rs constant' 1 yes nopr "$(msg 'crates/a/tests/tolerances.rs:[0-9]+' tolerance)"
 sed -i.bak 's/TEMPERATURE_K,/TEMPERATURE_K * 100.0,/' crates/a/tests/ml.rs && rm crates/a/tests/ml.rs.bak
 run 'edited continuation line of multi-line assertion' 1 yes nopr "$(msg 'crates/a/tests/ml.rs:[0-9]+' assertion)"
+printf 'fn t() {\n}\n' > crates/a/tests/t.rs
+printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
+run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
 echo '{"a":2}' > fixtures/a.json
 run 'edited fixture' 1 yes nopr "$(msg 'fixtures/a.json:[0-9]+' fixture)"
 
