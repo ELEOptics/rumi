@@ -33,14 +33,14 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
 | ADR | `agent_docs/adr/NNNN-slug.md`, from `0000-template.md` |
-| Gate | `scripts/check.sh`: the full gate, run locally by the orchestrator before each push. `scripts/check.sh --fast`: only what the uncommitted change affects. Both repo-specific. CI workflows are off (`workflow_dispatch`) until you turn them on |
+| Gate | `scripts/check.sh`: the full gate. `scripts/push.sh`: the one way to push, it runs the full gate and pushes only when it is green. `scripts/check.sh --fast`: only what the uncommitted change affects. Both repo-specific. CI workflows are off (`workflow_dispatch`) until you turn them on. CI is read where it ran (`gh pr view`, `gh run view`), never started: a headless run does not rerun or dispatch a workflow |
 | Agent entry | `CLAUDE.md`: commands, invariants, core paths |
 
 ## Flow
 
 1. `/plan <goal>`: the interview leads to an approved plan. It is committed on branch `plan/<n>-<slug>`,
    the issues and milestones are created, and a draft PR is opened.
-2. `/orchestrate`: work items in waves (below), one commit per issue, the full gate and a push after each wave.
+2. `/orchestrate`: work items in waves (below), one commit per issue, a push through `scripts/push.sh` (the full gate) after each wave.
 3. End of each milestone: acceptance tests green, then the `code-reviewer` reviews the milestone's diff. Blocking
    findings become CRs. A small backlog finding with a named fix (one or two files plus its test) becomes a work
    item in this milestone through round 3, first of all in files the milestone already changed; the milestone
@@ -55,10 +55,11 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    merges instead, only through `director/merge.sh`.
    It merges with `--merge` only when the PR is open and ready, the local head is the pushed PR head, the base is an
    ancestor of it, the tree is clean, every milestone has a `Review M<k>: 0 blocking` comment, `check.sh` is green,
+   no check on the PR head is failing or pending (`not merged: CI <name> is <word>`; a rollup it can't read is `can't read the PR head's checks`),
    the net diff touches no security trigger (dependency manifests, `*.env*`, `settings.json`, `*.plist`, paths under
    `auth/`, `crypto/`, `secret(s)/`, `migration(s)/`, `hook(s)/`, `.githooks/`, `.github/workflows/`, lock files, and
    the files that drive the gate: `CLAUDE.md`, `claude/CLAUDE.md`, `director/*.sh`, `skills/*/SKILL.md`, `claude/agents/*.md`, `scripts/check.sh`,
-   `claude/*-hook.sh`; a path renamed away counts) and adds no skip marker outside `.md` files. Otherwise it comments the reason on the PR,
+   `scripts/push.sh`, `claude/*-hook.sh`; a path renamed away counts) and adds no skip marker outside `.md` files. Otherwise it comments the reason on the PR,
    which stays ready for you.
 
 Resume at any time with `/orchestrate`. State lives in the plan file and the issues, not in a session.
@@ -68,7 +69,7 @@ Resume at any time with `/orchestrate`. State lives in the plan file and the iss
 - **Parallel plans first.** Independent plans run at the same time, each in its own session, clone or
   Mac, with nothing to merge inside a plan. The planner says which plans are independent.
 - **Fast gate per item, full gate per wave.** Workers and the orchestrator's per-item check run
-  `check.sh --fast`. The orchestrator runs the full `check.sh` after each wave, before pushing.
+  `check.sh --fast`. The orchestrator pushes after each wave with `scripts/push.sh`, which runs the full `check.sh` first.
 - **Waves.** A wave is the items of a milestone not yet `done` whose `After` items are all `done`. By default a wave
   runs one item at a time in the main tree. Items run in parallel, each in an isolated worktree, only
   when `CLAUDE.md` says `Parallel waves: max <N>` (N ≤ 3) and the items' files and tests are pairwise
@@ -93,13 +94,14 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   run that picks nothing is not repeated at the same HEAD (one low push): edit or push the roadmap to wake it.
   Roadmap `Status: done` makes no run: it logs `idle: roadmap done` and pushes once (low); set `Status: active` or run `/roadmap` to wake it.
 - **Background runs**: each run goes in the background, so one tick serves every repo. A repo whose run is
-  still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac
-  ([Cap the director's runs](https://github.com/itrumper/cure/blob/main/dev_docs/operations.md#cap-the-directors-runs)
+  still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac, set in
+  `~/.config/cure/settings.env` ([Cap the director's runs](https://github.com/itrumper/cure/blob/main/dev_docs/operations.md#cap-the-directors-runs)
   says how to set it); the rest log `skipped: max runs` and wait for a slot. While the director's own checkout waits to fast-forward to an update, no
   new run starts: those repos log `skipped: updating director` until the runs still going finish. A background run that exits 0 and commits starts the next tick at once; a failed
   or no-op run waits the 5 minutes. To tick now by hand: `launchctl kickstart gui/$(id -u)/com.cure.director`.
-- **Pushes** (Pushover). Normal: a decision is needed (with its code), an escalation was closed without an
-  answer and reopened, a plan PR is ready for review, `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
+- **Pushes** (Pushover). Normal: a decision is needed (with its code), a plan PR's head failed CI (`<name>: CI failed on PR #<p>`, once per head, naming the failed checks; `/orchestrate` sorts a failed head at the next milestone or plan end (a ready PR's at once, by Plan end's Failed branch)), an escalation was closed without an
+  answer and reopened, a plan PR is ready for review, a run stopped partway and left its tree dirty
+  (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
   `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is). Low: an answer was applied, a run failed, a plan issue
   has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
@@ -138,6 +140,7 @@ flowchart LR
   R -- busy, dirty<br>or blocked --> W[wait for<br>next tick]
   R -- roadmap done, or<br>no pick at this HEAD --> W
   R -- ready PR --> P[push: ready<br>for review]
+  R -- ready PR,<br>head CI failed,<br>first time --> H
   R -- no plan,<br>no next row --> Q[headless /roadmap:<br>pick a row,<br>push naming it]
   Q --> W
   R -- otherwise --> H[headless /plan<br>or /orchestrate]
@@ -198,6 +201,9 @@ An oracle is where a test's expected values come from. It must not be the code u
 - Every new test file has a comment line `oracle: <kind> <source>`, e.g. `# oracle: paper Smith 2019, eq. 4`.
   Kinds: `spec`, `paper`, `url`, `fixture` (recorded, with its source), `closed-form`, `property`,
   `metamorphic`, `reference` (another implementation), `measurement`, `user`.
+- A data fixture's oracle is on the test that reads it (`oracle: fixture <source>`), not in the data file.
+  `scripts/check-tests-touched.sh` skips binary files and those matching `ORACLE_SKIP_RE` (default: `json`,
+  `csv`, `tsv`, `txt`, `md`, `yaml`, `yml`, `toml`, `xml` and `snap`; set it in `scripts/workflow.env`).
 - Agents propose oracles. You approve the acceptance tests' oracles in one batch, in the Oracle column of the
   plan's or roadmap's Outcomes table. An approved oracle changes only by your decision, through a CR.
 - No known answer? Test what must hold instead:
@@ -263,7 +269,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 - In `agent_docs/`, a bare `#<n>` is this repo's issue (the format hook links it here). Write another
   repo's issue as `owner/repo#<n>` or its URL, which stay text.
 - Write review and critic finding numbers without `#` (`finding 9`): a bare `#<n>` is an issue.
-- Only the orchestrator commits. Push after each wave, once the full gate is green.
+- Only the orchestrator commits. Push after each wave with `scripts/push.sh`, which runs the full gate and pushes only when it is green.
 - Issues close when the PR merges, and only through the PR body: GitHub links and closes issues listed
   there (`Closes #<n>`), not ones named in commit messages. The PR body has one `Closes #<n>` line for
   the plan issue, every work item, and every absorbed or superseded issue. The orchestrator keeps that list current. A
