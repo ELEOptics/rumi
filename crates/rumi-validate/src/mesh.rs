@@ -1,4 +1,4 @@
-//! The `VolumeMesh` checks: index, orientation, conformity, then watertightness.
+//! The `VolumeMesh` checks: index, orientation, conformity, then watertightness, manifoldness and Euler.
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +32,7 @@ pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
 }
 
 /// The checks of [`Validate for VolumeMesh`](crate::Validate): index, then orientation and conformity if index
-/// passed, then watertightness if conformity passed.
+/// passed, then watertightness, manifoldness and Euler if conformity passed.
 pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
     if mesh.tets.is_empty() {
@@ -45,6 +45,8 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     orientation(mesh, &faces, &mut report);
     if conformity(mesh, &faces, &mut report) {
         watertightness(mesh, &faces, &mut report);
+        crate::topology::manifoldness(mesh, &faces, &mut report);
+        crate::topology::euler(mesh, &faces, &mut report);
     }
     report
 }
@@ -255,11 +257,13 @@ mod tests {
     use crate::{Check, Site, Validate};
 
     /// The checks a mesh that passes conformity runs, in order (ADR-0021).
-    const FULL: [Check; 4] = [
+    const FULL: [Check; 6] = [
         Check::Index,
         Check::Orientation,
         Check::Conformity,
         Check::Watertightness,
+        Check::Manifoldness,
+        Check::Euler,
     ];
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {

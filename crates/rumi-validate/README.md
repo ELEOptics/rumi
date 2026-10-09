@@ -5,17 +5,34 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 
 ## Key types
 - `trait Validate { fn validate(&self) -> Report; }`: runs every check a structure has. Implemented for
-  `rumi_mesh::VolumeMesh` (`src/mesh.rs`): the index check (every tet and triangle index within `nodes`,
-  `regions` parallel to `tets`; a failure stops the other checks), then orientation (every tet
-  `rumi_predicates::orient3d` `Positive`; every boundary triangle owned by exactly one tet wound outward, i.e.
-  that tet's fourth node `Negative` against it). A mesh with no tets runs no check. A tagged triangle with no
-  owning tet, or two, is left to watertightness (M2 of plan #252).
-- `Report`: the checks that ran (`ran()`, in order) and their violations (`violations()`). `is_pass()` is
+  `rumi_mesh::VolumeMesh` (`src/mesh.rs`, `src/topology.rs`, `src/quality.rs`), in this order:
+  - index: every tet and triangle index within `nodes`, `regions` parallel to `tets`; a failure stops the rest.
+  - orientation: every tet `rumi_predicates::orient3d` `Positive`; every boundary triangle owned by exactly one
+    tet wound outward, i.e. that tet's fourth node `Negative` against it.
+  - conformity: no two nodes within `COINCIDENT`, no tet repeated, no face in more than two tets. A failure
+    stops the checks below it (they assume a conforming mesh).
+  - watertightness: the tagged boundary triangles, as node sets, are exactly the skin (the faces in exactly
+    one tet).
+  - manifoldness: the tets around each vertex, and around each edge, are connected through shared faces
+    that contain it (union-find over each tet's corners and edges; two tets sharing a face join the slots of
+    its three nodes and three edges). A vertex or edge with more than one group is a pinch. Criterion: the
+    link condition of a combinatorial 3-manifold with boundary (each vertex link a disk or sphere, each edge
+    link an arc or circle), of which connectedness through shared faces is the part checked here.
+  - Euler: 2·(V − E + F − T) of the tets equals V − E + F of the skin, counted in integers. Derivation:
+    doubling M along ∂M gives a closed odd-dimensional manifold DM with χ(DM) = 0 (Hatcher, *Algebraic
+    Topology*, Corollary 3.37), and χ(DM) = 2χ(M) − χ(∂M), so 2χ(M) = χ(∂M); components add.
+  - dihedral angles: the histogram and range in the `Report` (`src/quality.rs`), after orientation.
+
+  A mesh with no tets runs no check.
+- `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
+  statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
-  (No fake numbers). Displays as `no check ran`, `ran index, orientation; no violation`, or each violation.
-- `Check`: one invariant check (`Index`, `Orientation`), displayed lower-case (`orientation`).
-- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Face { tag, triangle }`): displayed as
-  `orientation: face "gmsh:1" triangle 0 is wound inward`.
+  (No fake numbers). Displays as `no check ran`, `ran index, orientation, ...; no violation`, or each violation.
+- `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
+  `Euler`), displayed lower-case (`orientation`); `Check::ALL` lists them in check order.
+- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`):
+  displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
+- `Dihedral`: an angle in radians (`radians()`, `degrees()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.
 
 ## Test
 `cargo test -p rumi-validate`. The fixture-mesh acceptance tests are in

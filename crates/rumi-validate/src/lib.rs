@@ -10,6 +10,7 @@ use rumi_mesh::VolumeMesh;
 
 mod mesh;
 mod quality;
+mod topology;
 
 /// One invariant check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
