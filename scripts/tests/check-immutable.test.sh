@@ -13,6 +13,7 @@ git checkout -q -b main
 mkdir -p scripts crates/a/tests crates/rumi-core/src fixtures bin
 cp "$here/check-immutable.sh" scripts/
 printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/t.rs
+printf 'fn m() {\n    assert!(\n        (t - want).abs() <= tolerances::TEMPERATURE_K,\n    );\n}\n' > crates/a/tests/ml.rs
 printf '/// unit\npub const A: f64 = 1.0;\n' > crates/rumi-core/src/tolerance.rs
 printf '/// unit\npub const B: f64 = 2.0;\n' > crates/a/tests/tolerances.rs
 echo '{"a":1}' > fixtures/a.json
@@ -56,6 +57,8 @@ sed -i.bak 's/= 1.0/= 9.0/' crates/rumi-core/src/tolerance.rs && rm crates/rumi-
 run 'edited tolerance' 1 yes nopr "$(msg 'crates/rumi-core/src/tolerance.rs:[0-9]+' tolerance)"
 sed -i.bak 's/= 2.0/= 9.0/' crates/a/tests/tolerances.rs && rm crates/a/tests/tolerances.rs.bak
 run 'edited tests/tolerances.rs constant' 1 yes nopr "$(msg 'crates/a/tests/tolerances.rs:[0-9]+' tolerance)"
+sed -i.bak 's/TEMPERATURE_K,/TEMPERATURE_K * 100.0,/' crates/a/tests/ml.rs && rm crates/a/tests/ml.rs.bak
+run 'edited continuation line of multi-line assertion' 1 yes nopr "$(msg 'crates/a/tests/ml.rs:[0-9]+' assertion)"
 echo '{"a":2}' > fixtures/a.json
 run 'edited fixture' 1 yes nopr "$(msg 'fixtures/a.json:[0-9]+' fixture)"
 
