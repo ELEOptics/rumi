@@ -28,7 +28,7 @@ pub enum Error {
         /// What went wrong when asking `python3` for `gmsh.__version__`.
         detail: String,
     },
-    /// `python3 mesh.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
+    /// `python3 -I mesh.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
     GmshFailed {
         /// Its exit status.
         status: std::process::ExitStatus,
@@ -112,7 +112,7 @@ impl From<std::io::Error> for Error {
 
 /// Meshes the STEP file `step` with Tet4 of at most `mesh_size`, in a new `rumi-jobs` run under
 /// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
-/// `mesh.msh` and `names.json`. `python3 mesh.py` (Gmsh's Python API, still a subprocess) fragments the
+/// `mesh.msh` and `names.json`. `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
@@ -332,6 +332,17 @@ mod tests {
     use super::*;
     use rumi_core::tolerance::COINCIDENT;
     use std::path::PathBuf;
+
+    /// #372: the `mesh.py` docstring names the command `mesh_step_with` runs (`.args(["-I", "mesh.py"])`).
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v4 step 3.
+    #[test]
+    fn mesh_py_docstring_names_the_command_lib_runs() {
+        let doc = MESH_PY.lines().take(3).collect::<Vec<_>>().join(" ");
+        assert!(
+            doc.contains("`python3 -I mesh.py`"),
+            "mesh.py docstring does not name `python3 -I mesh.py`: {doc}"
+        );
+    }
 
     /// #119: a read that fails names the file and the run directory.
     #[test]

@@ -1,4 +1,4 @@
-"""rumi-mesh-gmsh's Gmsh driver (protocol v4, agent_docs/oracles/gmsh.md). Run as `python3 mesh.py` in a
+"""rumi-mesh-gmsh's Gmsh driver (protocol v4, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
 rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json`; writes
 `mesh.msh` and `names.json`.
 
