@@ -1,6 +1,6 @@
 # Plan #252: Harness: mesh checkers in the gate, predicate lint, test immutability diff
 
-Status: approved 2026-10-06
+Status: done 2026-10-09
 Branch: `plan/252-harness`   PR: #266   Depends on: plan #186   Roadmap: `agent_docs/roadmap.md`, row F
 
 ## Problem
@@ -247,3 +247,6 @@ Proves: O4, O5, O6
 - 2026-10-09 headless: #325, #326 done (8f2c244, 44fec86); review M3 round 3: 0 blocking, 5 backlog. Backlog #329, #330 into M3 (findings 1, 5: small and named); #331, #332, #333 (parser and fail-open hardening, multi-part) stay plain issues. #286 closes with the PR: the runner picks up `check-tests-touched-exempt.test.sh` (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: #329, #330 done (19c45cb, 8d18509); review M3 round 4: 0 blocking, 1 backlog, nothing pulled in (after round 3): #334 stays a plain issue (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: M3 accepted. O4, O5 and O6's oracles are `spec`; `sh scripts/test-scripts.sh` runs their tests unskipped and green; the full `scripts/check.sh` is green. No CI checks. `fixtures/step/` has no E1-07 STEP yet, noted on #132 (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-09 headless: `CLAUDE.md` commands re-verified on 6b1088c: `core.hooksPath` is `.githooks`, `cargo-deny` 0.20.2, `uv` and the Gmsh venv present, `scripts/check.sh --fast` and the full `scripts/check.sh` (which runs `cargo test --workspace` and `scripts/test-scripts.sh`) green
+- 2026-10-09 headless: plan done; roadmap row F marked done (row: Choose, add or reorder rows)
+- 2026-10-09 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
