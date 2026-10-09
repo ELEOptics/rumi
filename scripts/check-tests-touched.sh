@@ -16,7 +16,7 @@ changed() { if [ -n "$range" ]; then git diff "$range" "$@"; else git diff --cac
 blob() {
   case $range in
     '') git show ":$1" ;;
-    *..*) git show "${range##*..}:$1" ;;
+    *..*) end=${range##*..}; git show "${end:-HEAD}:$1" ;;
     *) cat "$1" ;;
   esac
 }
