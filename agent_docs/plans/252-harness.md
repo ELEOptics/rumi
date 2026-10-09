@@ -116,7 +116,7 @@ Core changes, approved with the plan:
 
 ## Milestones
 
-### M1: open_mesh refuses a wrongly wound mesh   GitHub: `P252 M1: open_mesh refuses a wrongly wound mesh`
+### M1: open_mesh refuses a wrongly wound mesh ✅ done 2026-10-08   GitHub: `P252 M1: open_mesh refuses a wrongly wound mesh`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test validated_meshes`: the three fixtures pass orientation, and the
 hand-written run directory fails with `invalid mesh: orientation: face "gmsh:1" triangle 0 is wound inward`.
@@ -197,3 +197,5 @@ Proves: O4, O5, O6
 - 2026-10-07 headless: #278 and #280 verified green but refused by the tests-touched pre-commit hook (rustdoc-only; test edited in `mod tests`); patch kept on #281, escalated (row: Security triggers, ..., Core `scripts/`)
 - 2026-10-08 #281 (user): hook
 - 2026-10-08 headless: #281 `hook` applied: work item #283 in M1 (Core `scripts/check-tests-touched.sh`, accepted by the user); #278 and #280 unblocked, After #283; their verified patch on #281 is re-applied after #283 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-08 headless: review M1 round 4: 0 blocking. Its four backlog findings came after round 3, so they stay plain issues: #284 (test-module region has no end), #285 (`//` inside multi-line strings), #286 (no gate runs `scripts/tests/` until M3 #262), #287 (`workflow.md` TDD text; cure follow-up, the user's) (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-08 headless: M1 accepted. O1's oracle is `property`; its tests run unskipped and green; the full `scripts/check.sh` is green on 510a70d. No CI checks. M1 exercises only accepted ADRs (0007, 0009, 0010, 0011, 0014). `fixtures/step/` still has no E1-07 STEP (#132) (row: Choose, add or reorder rows, milestone acceptance within the plan)
