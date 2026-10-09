@@ -19,6 +19,26 @@ pub enum Check {
     /// Every tet is positively oriented and every boundary triangle is wound with the outward normal
     /// (`CONVENTIONS.md`, Meshes).
     Orientation,
+    /// No two nodes coincide, no tet repeats, and no face is in more than two tets.
+    Conformity,
+    /// The tagged boundary triangles, as node sets, are exactly the skin: the faces in exactly one tet.
+    Watertightness,
+    /// The tets around each edge and each vertex are connected through shared faces.
+    Manifoldness,
+    /// 2·χ(M) = χ(∂M), counted in integers (V − E + F − T of the tets against V − E + F of the skin).
+    Euler,
+}
+
+impl Check {
+    /// Every check, in the order a full validation runs them.
+    pub const ALL: [Check; 6] = [
+        Check::Index,
+        Check::Orientation,
+        Check::Conformity,
+        Check::Watertightness,
+        Check::Manifoldness,
+        Check::Euler,
+    ];
 }
 
 impl fmt::Display for Check {
@@ -26,6 +46,10 @@ impl fmt::Display for Check {
         f.write_str(match self {
             Check::Index => "index",
             Check::Orientation => "orientation",
+            Check::Conformity => "conformity",
+            Check::Watertightness => "watertightness",
+            Check::Manifoldness => "manifoldness",
+            Check::Euler => "euler",
         })
     }
 }
@@ -37,6 +61,12 @@ pub enum Site {
     Node(usize),
     /// The tet at this index in `tets`.
     Tet(usize),
+    /// The edge between these two nodes (indices into `nodes`).
+    Edge(usize, usize),
+    /// A triangle of the mesh, by its three node indices (a skin face, tagged or not).
+    Triangle([usize; 3]),
+    /// The mesh as a whole.
+    Mesh,
     /// Triangle `triangle` of boundary face `tag`.
     Face {
         /// The face tag (a key of `boundary`).
@@ -51,6 +81,9 @@ impl fmt::Display for Site {
         match self {
             Site::Node(n) => write!(f, "node {n}"),
             Site::Tet(t) => write!(f, "tet {t}"),
+            Site::Edge(a, b) => write!(f, "edge {a}-{b}"),
+            Site::Triangle([a, b, c]) => write!(f, "triangle {a}-{b}-{c}"),
+            Site::Mesh => f.write_str("mesh"),
             Site::Face { tag, triangle } => write!(f, "face {tag:?} triangle {triangle}"),
         }
     }
@@ -73,11 +106,38 @@ impl fmt::Display for Violation {
     }
 }
 
-/// The checks that ran, in order, and the violations they found.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// A dihedral angle, in radians (`CONVENTIONS.md`: rad internally).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Dihedral(f64);
+
+impl Dihedral {
+    /// From a value in radians.
+    pub fn new(radians: f64) -> Self {
+        Self(radians)
+    }
+
+    /// The value in radians.
+    pub fn radians(self) -> f64 {
+        self.0
+    }
+
+    /// The value in degrees.
+    pub fn degrees(self) -> f64 {
+        self.0.to_degrees()
+    }
+}
+
+/// Bins in [`Report::dihedral_histogram`]: 18 bins of 10° over [0°, 180°]; bin `k` holds [10k°, 10(k+1)°).
+pub const DIHEDRAL_BINS: usize = 18;
+
+/// The checks that ran, in order, and the violations they found, plus the dihedral statistics of the mesh
+/// (empty until computed).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Report {
     ran: Vec<Check>,
     violations: Vec<Violation>,
+    dihedral_histogram: Vec<usize>,
+    dihedral_range: Option<(Dihedral, Dihedral)>,
 }
 
 impl Report {
@@ -89,6 +149,21 @@ impl Report {
     /// Every violation found, in the order found.
     pub fn violations(&self) -> &[Violation] {
         &self.violations
+    }
+
+    /// The dihedral-angle histogram of all tets, [`DIHEDRAL_BINS`] counts of 10° each; empty until computed.
+    pub fn dihedral_histogram(&self) -> &[usize] {
+        &self.dihedral_histogram
+    }
+
+    /// The smallest dihedral angle of the mesh; `None` until computed.
+    pub fn min_dihedral(&self) -> Option<Dihedral> {
+        self.dihedral_range.map(|(min, _)| min)
+    }
+
+    /// The largest dihedral angle of the mesh; `None` until computed.
+    pub fn max_dihedral(&self) -> Option<Dihedral> {
+        self.dihedral_range.map(|(_, max)| max)
     }
 
     /// True when at least one check ran and none found a violation. A report from no check is not a pass.

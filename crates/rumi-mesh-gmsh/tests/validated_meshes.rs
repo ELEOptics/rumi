@@ -36,6 +36,36 @@ fn fixtures_pass_orientation() {
     }
 }
 
+#[test]
+#[ignore = "#261: M2 acceptance"]
+fn fixtures_pass_every_check() {
+    // oracle: property plan #252 O2 (every check in `Check::ALL` ran, no violation) and O3 (the dihedral
+    // histogram counts 6 dihedrals per tet).
+    let root = std::env::temp_dir().join(format!("rumi-validated-all-{}", std::process::id()));
+    for step in ["bar.step", "sphere.step", "two_slab.step"] {
+        let (_, mesh) = mesh_step(&fixture(step), Length::new(5.0), &root)
+            .unwrap_or_else(|e| panic!("{step}: {e}"));
+        let report = mesh.validate();
+        for check in Check::ALL {
+            assert!(
+                report.ran().contains(&check),
+                "{step}: {check} did not run: {report}"
+            );
+        }
+        assert!(
+            report.violations().is_empty(),
+            "{step}: violations: {report}"
+        );
+        let counted: usize = report.dihedral_histogram().iter().sum();
+        assert_eq!(
+            counted,
+            6 * mesh.tets.len(),
+            "{step}: histogram {:?}",
+            report.dihedral_histogram()
+        );
+    }
+}
+
 /// One unit tet (nodes 1-4 at the origin and the unit points on x, y, z; `1 2 3 4` is positive) and its
 /// four faces, each its own surface entity. Surfaces 2-4 are wound outward; surface 1, the z = 0 face, is
 /// wound `1 2 3`, whose normal is +z: into the tet.
