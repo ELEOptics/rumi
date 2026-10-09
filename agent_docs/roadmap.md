@@ -1,7 +1,6 @@
 # Roadmap: rumi v1
 
 Status: active
-Waiting on: [#380]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -280,6 +279,8 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-10-09 [#380] (user): wait. No pick until a re-export of E1-07 that meshes and bonds each lens to the barrel lands ([#132]); the director idles on the repo meanwhile.
 
 - 2026-10-09 (`/roadmap next`, headless): waiting on [#380]. The "Lens assembly run / R3" kill criterion fired: row G ended and no re-export of E1-07 has landed (`fixtures/step/` holds the one Onshape export, commit 0409431; nothing on [#132] since the Gmsh probe), so the pick is the user's. Asked: Bending accuracy next without its lens-assembly cross-check (recommended, the runner-up on record; `ccx` is still not installed, so the bar cross-check is its last milestone, [HUMAN]), Agents, the run on the file as exported (drop Lens 2, mount each floating lens), or wait. Weighed for the pick run: plan [#336] left four fail-open gate gaps with reviewer scratch runs, [#349], [#358], [#363], [#365] (no form in `crates/` trips them today; [#364] needs local tampering, [#350] fails closed, [#362] is the lint's rustfmt form); they open the chosen row's first milestone, as D, E and G did with the previous plan's bugs, with [#324], [#368]–[#370], [#379] riding by churn. [#366], [#373], [#345] are settled by PR [#343] (work items [#371], [#372], [#376], [#339] merged without a `Closes` line), to close as fixed elsewhere at the pick. The `rumi-structural`, `rumi-fem`, `rumi-materials` deferrals ([#223], [#225], [#226], [#242], [#235], [#236], [#241]) are absorbed if Bending accuracy is picked; the `rumi-validate` ones ([#270], [#275], [#302], [#311]) and the conditioned ones ([#44], [#79], [#81], [#87], [#287]) keep their conditions.
 
