@@ -188,18 +188,32 @@ fn mesh_step_with(
     Ok((run, mesh))
 }
 
+/// Runs a read of `path`, putting the path in the error text.
+fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<T, Error> {
+    read(path).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", path.display()),
+        ))
+    })
+}
+
 /// Reads the mesh of a [`mesh_step`] run directory: `mesh.msh` with the region and face names from
 /// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
 /// get its STEP name as region; the faces the face map named take their map names. A map name on an
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
-/// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`].
+/// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
+/// [`Error::Io`] whose text names the file. The client-side `gmsh:<id>` checks are defence in depth for a
+/// run directory this `mesh.py` did not write (#145).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
-    let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
+    let msh = read_named(&run_dir.join("mesh.msh"), |p| std::fs::read_to_string(p))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
     let names: Vec<EntityName> =
-        serde_json::from_slice(&std::fs::read(run_dir.join("names.json"))?)
-            .map_err(Error::Names)?;
+        serde_json::from_slice(&read_named(&run_dir.join("names.json"), |p| {
+            std::fs::read(p)
+        })?)
+        .map_err(Error::Names)?;
     let regions = region_map(&names)?;
     for region in &mut mesh.regions {
         if let Some(name) = regions.get(region.as_str()) {
@@ -318,6 +332,21 @@ mod tests {
     use super::*;
     use rumi_core::tolerance::COINCIDENT;
     use std::path::PathBuf;
+
+    /// #119: a read that fails names the file and the run directory.
+    #[test]
+    fn open_mesh_io_error_names_the_file() {
+        let dir = std::env::temp_dir().join(format!("rumi-mesh-gmsh-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = match open_mesh(&dir) {
+            Ok(_) => panic!("open_mesh read an empty directory"),
+            Err(e) => e,
+        };
+        assert!(matches!(e, Error::Io(_)), "{e}");
+        let text = e.to_string();
+        assert!(text.contains("mesh.msh"), "{text}");
+        assert!(text.contains(&dir.display().to_string()), "{text}");
+    }
 
     #[test]
     fn bar_step_gives_six_tags_and_its_bbox() {
