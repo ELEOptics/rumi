@@ -39,6 +39,13 @@ fn quoted() {
     assert!((t - cold).abs() <= TOL);
 }
 
+fn inched() {
+    let n = 5; // 5" disc
+    let tall = 600.0;
+    let t = measure();
+    assert!((t - tall).abs() <= TOL);
+}
+
 fn rooted() {
     let root = temp_root();
     let e = f().unwrap_err();
@@ -94,6 +101,9 @@ run 'edited literal let with a trailing comment' 1 'crates/a/tests/w\.rs:[0-9]+ 
 
 sed -i.bak 's/500.0/501.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
 run 'edited literal let after a quote char literal' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
+
+sed -i.bak 's/600.0/601.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
+run 'edited literal let after a trailing comment with a lone quote' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
 
 # the binding moves below another line; the assertion is unchanged
 sed -i.bak -e '/let want = 300.0;/d' -e 's/let t = measure();/let t = measure();\n    let want = 300.0;/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak

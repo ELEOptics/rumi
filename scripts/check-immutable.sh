@@ -73,6 +73,8 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
         } else acc = acc "\n" body
         cur = nspan; sname[cur] = lname; shunk[cur] = hunk
         x = acc; gsub(/\047([^\047\\]|\\.)\047/, "", x); gsub(/r#*"[^"]*"#*/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
+        # Strings are gone, so any `//` left starts a comment; a lone `"` in one must not hold the `let` open.
+        gsub(/\/\/[^\n]*/, "", x)
         if (x ~ /"/) return cur
         if (x ~ /;/) { inlet = 0; slit[cur] = islit(acc) }
         return cur
