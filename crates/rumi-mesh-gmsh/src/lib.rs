@@ -35,7 +35,8 @@ pub enum Error {
         /// Its stderr, which carries Gmsh's error lines, or the face-map error when `status` is 0.
         stderr: String,
     },
-    /// Reading the STEP file or writing the run directory.
+    /// Reading the STEP file, writing the run directory, or reading a run's `mesh.msh` or `names.json`
+    /// ([`open_mesh`]; the text names the file).
     Io(std::io::Error),
     /// The MSH Gmsh wrote could not be read.
     Mesh(rumi_mesh::Error),
