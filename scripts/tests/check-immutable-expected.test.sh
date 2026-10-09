@@ -26,6 +26,12 @@ fn spare() {
     assert!(r.is_ok());
 }
 
+fn commented() {
+    let warmth = 400.0; // K
+    let t = measure();
+    assert!((t - warmth).abs() <= TOL);
+}
+
 fn rooted() {
     let root = temp_root();
     let e = f().unwrap_err();
@@ -75,6 +81,9 @@ sed -i.bak 's/300.0/301.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
 run 'edited numeric literal an assertion reads' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
 sed -i.bak 's/line two/line 2/' crates/a/src/v.rs && rm crates/a/src/v.rs.bak
 run 'edited multi-line string literal in a src test module' 1 'crates/a/src/v\.rs:[0-9]+ expected value'
+
+sed -i.bak 's/400.0/401.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
+run 'edited literal let with a trailing comment' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
 
 # the binding moves below another line; the assertion is unchanged
 sed -i.bak -e '/let want = 300.0;/d' -e 's/let t = measure();/let t = measure();\n    let want = 300.0;/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak

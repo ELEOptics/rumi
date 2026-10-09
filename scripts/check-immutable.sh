@@ -46,9 +46,11 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
       # True when a `let` right-hand side is only literals: numbers, strings, chars, bool, and
       # arrays or tuples of them.
       function islit(r,   lead, trail) {
-        sub(/;[ \t\n]*$/, "", r)
         gsub(/r#*"[^"]*"#*/, "~", r); gsub(/"([^"\\]|\\.)*"/, "~", r)
         gsub(/\047([^\047\\]|\\.)\047/, "~", r)
+        # A trailing `// comment` after the `;` (strings are already gone, so a `//` inside one cannot match).
+        sub(/;[ \t]*\/\/[^\n]*$/, ";", r)
+        sub(/;[ \t\n]*$/, "", r)
         while (match(r, /(^|[^A-Za-z0-9_.])(0[xob][0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][-+]?[0-9]+)?([iuf](8|16|32|64|128|size))?)/)) {
           lead = substr(r, RSTART, 1); if (lead ~ /[0-9]/) lead = ""
           r = substr(r, 1, RSTART - 1) lead "~" substr(r, RSTART + RLENGTH)
