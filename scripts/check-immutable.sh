@@ -26,7 +26,7 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2
 
 # POSIX sh has no pipefail: each stage writes its own file and its status is checked, so a
 # broken git or awk fails the gate instead of reading as "no hits".
-git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --text -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
+git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --text --no-textconv -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
 awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }

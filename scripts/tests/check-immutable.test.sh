@@ -90,6 +90,11 @@ git config --unset diff.suppressBlankEmpty
 printf '*.rs -diff\n' > .gitattributes
 sed -i.bak 's/1.0/2.0/' crates/a/tests/t.rs && rm crates/a/tests/t.rs.bak
 run 'edited assertion under *.rs -diff' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
+printf '*.rs diff=rust\n' > .gitattributes
+git config diff.rust.textconv 'sh -c "cat /dev/null"'
+sed -i.bak 's/1.0/2.0/' crates/a/tests/t.rs && rm crates/a/tests/t.rs.bak
+run 'edited assertion under a diff.rust.textconv' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
+git config --unset diff.rust.textconv
 printf 'fn t() {\n}\n' > crates/a/tests/t.rs
 printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
 run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
