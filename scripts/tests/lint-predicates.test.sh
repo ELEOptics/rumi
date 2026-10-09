@@ -90,4 +90,30 @@ for loc in crates/rumi-mesh/src/lib.rs:7 crates/rumi-mesh/src/lib.rs:10; do
 done
 n=$(printf '%s\n' "$out" | grep -cF "$msg" || true)
 [ "$n" = 2 ] || { echo "FAIL: want 2 lines in wrapped tree, got $n"; fail=1; }
+
+# wrapped call whose closing line is a method: `).signum() < 0.0`, `).is_sign_positive()`, `).abs() <`
+mkdir -p "$tmp/wrapm/crates/rumi-mesh/src"
+cat > "$tmp/wrapm/crates/rumi-mesh/src/lib.rs" <<'RS'
+fn a() {
+    if orient_raw(
+        a,
+        b,
+    ).signum() < 0.0 {}
+    if orient_raw(
+        a,
+    ).is_sign_positive() {}
+    if orient_raw(
+        a,
+    ).is_sign_negative() {}
+    if orient_raw(
+        a,
+    ).abs() < 1.0 {}
+    if other(
+        a,
+    ).signum() < 0.0 {}
+}
+RS
+out=$(sh "$here/lint-predicates.sh" "$tmp/wrapm" 2>&1) && { echo "FAIL: wrapped-method tree exited 0"; exit 1; }
+n=$(printf '%s\n' "$out" | grep -cF "$msg" || true)
+[ "$n" = 4 ] || { echo "FAIL: want 4 lines in wrapped-method tree, got $n"; fail=1; }
 exit $fail

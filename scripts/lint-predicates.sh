@@ -19,9 +19,10 @@ src="$src|robust::|use[[:space:]]+robust"
 # one-line patterns above never see. One awk program per batch of files: a line that names an
 # orientation quantity and opens a call it does not close starts tracking paren depth; the line that
 # brings the depth to zero is a hit when it starts with `)` and then a comparison against a number or
-# CONST. Parens inside strings and comments are counted (a rare false hit is better than a miss).
+# CONST, or a sign method (`.signum()`, `.is_sign_*()`, `.abs() <`). Parens inside strings and
+# comments are counted (a rare false hit is better than a miss).
 nm='(orient|incircle|insphere|in_circle|in_sphere|signed_volume|signed_area)[A-Za-z0-9_]*[(]'
-cl="^[[:space:]]*[)]$op($num|-?$cst([^A-Za-z0-9_:]|\$))"
+cl="^[[:space:]]*[)]($op($num|-?$cst([^A-Za-z0-9_:]|\$))|[.](signum[(][)]|is_sign_positive[(][)]|is_sign_negative[(][)]|abs[(][)][[:space:]]*<))"
 wrapped='
 FNR == 1 { depth = 0 }
 function net(t,   i, c, d) {
