@@ -44,4 +44,12 @@ if [ $got = 1 ]; then
 else
   echo "FAIL lint-predicates.sh with a broken grep: exit $got (want non-zero); $out"; fail=1
 fi
+
+# lint-predicates.sh: a clean tree, the wrapped-call awk pass exits 2 (#328)
+if out=$(PATH="$tmp/stub-awk:$PATH" sh "$here/lint-predicates.sh" "$tmp/clean" 2>&1); then got=0; else got=1; fi
+if [ $got = 1 ] && printf '%s\n' "$out" | grep -q 'stub awk: broken'; then
+  echo "ok   lint-predicates.sh fails closed on a broken awk"
+else
+  echo "FAIL lint-predicates.sh with a broken awk: exit $got (want 1, stub's error printed); $out"; fail=1
+fi
 exit $fail
