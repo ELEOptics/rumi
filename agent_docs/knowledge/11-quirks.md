@@ -35,3 +35,17 @@
   (0, R, 0) at (u, v) = (π/2, 0). Gmsh writes the lone solid's `PRODUCT` as
   `'Open CASCADE STEP translator 7.8 1'` (no `.1` suffix, unlike an assembly's parts) in both its id and name
   fields; after renaming, `getEntityName(3, 1)` on merge is `Shapes/sphere`.
+- 2026-10-09 (#340) — The Onshape lens assembly (`fixtures/step/Cooke Triplet Barrel Demo.step`) probed with
+  the pinned Gmsh 4.15.2 Python API (`python3 -I`, plan #336 Ground truth). (1) Five volumes, named
+  `Shapes/Lens 1`, `Shapes/Lens 3`, `Shapes/Image Plane`, `Shapes/Lens 2`, `Shapes/Barrel`; `region_name`
+  gives `Lens 1` ... `Barrel` (spaces kept, no collision). (2) The 40 `Curve N` products name no entity of
+  dim 0 to 2 and come through as about 290 free curves (313 curves in all), which `Mesh.SaveAll = 1` would
+  write as line elements. (3) Lens 2 does not mesh, alone or with the others: `PLC Error: A segment and a
+  facet intersect at point (4.99933, -0.00012, 8.69646)` (rim edge, curve 11, against surface 12). It fails
+  at `Mesh.MeshSizeMax` 2, 1, 0.3 and 0.2, with 2D algorithms 1, 2, 5, 6 and 8, with HXT, with curvature
+  sizing, with `Geometry.OCCFix*`, with the free curves removed, and after `occ.healShapes()`; `OCCSewFaces`
+  gives 0 tets. Barrel, Lens 1, Lens 3 and Image Plane each mesh alone (h = 1 mm: 29,690 / 3,581 / 2,200 /
+  7,651 tets). (4) No lens shares a face with the barrel: after `fragment` no surface has two volumes.
+  `occ.getDistance` to the barrel: Lens 1 0.160 mm, Lens 3 0.0022 mm, Lens 2 0 (a line contact). (5) `Image
+  Plane` is a 0.1 mm thick, r 18.2 mm disc at z = 60.2 mm, 41 mm beyond the barrel: an optical reference,
+  not a part.
