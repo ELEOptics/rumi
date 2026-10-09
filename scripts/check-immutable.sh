@@ -23,7 +23,7 @@ trap 'rm -rf "$tmp"' EXIT
 git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2>/dev/null > "$tmp/untracked" || true
 
 {
-  git diff -W --no-color --no-ext-diff --no-renames "$base" -- crates |
+  git diff -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates |
     awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }

@@ -56,6 +56,10 @@ sed -i.bak 's/1.0/2.0/' crates/a/tests/t.rs && rm crates/a/tests/t.rs.bak
 run 'edited assertion, label present' 0 yes label -
 sed -i.bak 's/= 1.0/= 9.0/' crates/rumi-core/src/tolerance.rs && rm crates/rumi-core/src/tolerance.rs.bak
 run 'edited tolerance' 1 yes nopr "$(msg 'crates/rumi-core/src/tolerance.rs:[0-9]+' tolerance)"
+git config diff.noprefix true
+sed -i.bak 's/= 1.0/= 9.0/' crates/rumi-core/src/tolerance.rs && rm crates/rumi-core/src/tolerance.rs.bak
+run 'edited tolerance under diff.noprefix' 1 yes nopr "$(msg 'crates/rumi-core/src/tolerance.rs:[0-9]+' tolerance)"
+git config --unset diff.noprefix
 sed -i.bak 's/= 2.0/= 9.0/' crates/a/tests/tolerances.rs && rm crates/a/tests/tolerances.rs.bak
 run 'edited tests/tolerances.rs constant' 1 yes nopr "$(msg 'crates/a/tests/tolerances.rs:[0-9]+' tolerance)"
 sed -i.bak 's/TEMPERATURE_K,/TEMPERATURE_K * 100.0,/' crates/a/tests/ml.rs && rm crates/a/tests/ml.rs.bak
