@@ -72,7 +72,7 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
           acc = x; nspan++; inlet = 1
         } else acc = acc "\n" body
         cur = nspan; sname[cur] = lname; shunk[cur] = hunk
-        x = acc; gsub(/r#*"[^"]*"#*/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
+        x = acc; gsub(/\047([^\047\\]|\\.)\047/, "", x); gsub(/r#*"[^"]*"#*/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
         if (x ~ /"/) return cur
         if (x ~ /;/) { inlet = 0; slit[cur] = islit(acc) }
         return cur

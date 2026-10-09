@@ -32,6 +32,13 @@ fn commented() {
     assert!((t - warmth).abs() <= TOL);
 }
 
+fn quoted() {
+    let q = '"';
+    let cold = 500.0;
+    let t = measure();
+    assert!((t - cold).abs() <= TOL);
+}
+
 fn rooted() {
     let root = temp_root();
     let e = f().unwrap_err();
@@ -84,6 +91,9 @@ run 'edited multi-line string literal in a src test module' 1 'crates/a/src/v\.r
 
 sed -i.bak 's/400.0/401.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
 run 'edited literal let with a trailing comment' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
+
+sed -i.bak 's/500.0/501.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
+run 'edited literal let after a quote char literal' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
 
 # the binding moves below another line; the assertion is unchanged
 sed -i.bak -e '/let want = 300.0;/d' -e 's/let t = measure();/let t = measure();\n    let want = 300.0;/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
