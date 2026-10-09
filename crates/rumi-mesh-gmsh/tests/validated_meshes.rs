@@ -19,7 +19,8 @@ fn fixture(name: &str) -> PathBuf {
 
 #[test]
 fn fixtures_pass_orientation() {
-    let root = std::env::temp_dir().join(format!("rumi-validated-{}", std::process::id()));
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("rumi-validated-{}", std::process::id()));
     // two_slab.step meshes with its two_slab.faces.json beside it.
     for step in ["bar.step", "sphere.step", "two_slab.step"] {
         let (_, mesh) = mesh_step(&fixture(step), Length::new(5.0), &root)
@@ -40,7 +41,8 @@ fn fixtures_pass_orientation() {
 fn fixtures_pass_every_check() {
     // oracle: property plan #252 O2 (every check in `Check::ALL` ran, no violation) and O3 (the dihedral
     // histogram counts 6 dihedrals per tet).
-    let root = std::env::temp_dir().join(format!("rumi-validated-all-{}", std::process::id()));
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("rumi-validated-all-{}", std::process::id()));
     for step in ["bar.step", "sphere.step", "two_slab.step"] {
         let (_, mesh) = mesh_step(&fixture(step), Length::new(5.0), &root)
             .unwrap_or_else(|e| panic!("{step}: {e}"));
@@ -108,7 +110,8 @@ $EndElements
 
 #[test]
 fn open_mesh_refuses_an_inward_triangle() {
-    let dir = std::env::temp_dir().join(format!("rumi-validated-inward-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("rumi-validated-inward-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("mesh.msh"), INWARD_MSH).unwrap();
     std::fs::write(dir.join("names.json"), "[]").unwrap();
@@ -159,7 +162,8 @@ $EndElements
 fn open_mesh_refuses_a_mesh_with_no_tets() {
     // oracle: spec CLAUDE.md No fake numbers; `rumi_validate::Report::is_pass`: a report from no check is
     // not a pass.
-    let dir = std::env::temp_dir().join(format!("rumi-validated-no-tets-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("rumi-validated-no-tets-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("mesh.msh"), NO_TETS_MSH).unwrap();
     std::fs::write(dir.join("names.json"), "[]").unwrap();

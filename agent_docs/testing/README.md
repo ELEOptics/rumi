@@ -18,7 +18,9 @@ Layers, bottom to top. Every work item says which layers it adds to.
 ## Immutability (ADR-0011)
 The local gate (`scripts/check.sh` runs `scripts/check-immutable.sh`) fails a change that removes an
 assertion line under `crates/` (any removed assertion counts, not only a modified one), a `const` line in
-`rumi-core::tolerance` or a `tests/tolerances.rs`, or modifies or deletes an expected file under `fixtures/`
+`rumi-core::tolerance` or a `tests/tolerances.rs`, a literal expected value an unchanged assertion reads
+(a removed `let <name> = <literal>` an assertion in the same function reads; `.gitattributes` sets
+`*.rs diff=rust` so a hunk is one function; helper-call reads are not seen), or modifies or deletes an expected file under `fixtures/`
 (`.md` files excepted), unless the same line is added elsewhere (a move) or the PR links an accepted ADR and
 carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests

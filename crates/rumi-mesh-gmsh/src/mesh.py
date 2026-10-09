@@ -1,10 +1,10 @@
-"""rumi-mesh-gmsh's Gmsh driver (protocol v3, agent_docs/oracles/gmsh.md). Run as `python3 mesh.py` in a
+"""rumi-mesh-gmsh's Gmsh driver (protocol v4, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
 rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json`; writes
 `mesh.msh` and `names.json`.
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
-name must appear once, its point be three finite numbers a double can hold and lie, within `params["coincident_mm"]`, on exactly one surface after
+name must appear once, its point be three finite numbers a double can hold and lie, within `params["probe_mm"]`, on exactly one surface after
 fragmenting, and not equal `gmsh:<tag>` of any other surface, interior ones included, or the run fails
 naming the face. `names.json` lists every named volume (Gmsh's raw
 `getEntityName`, which the Rust reader turns into a region) and every mapped surface (the map name).
@@ -74,12 +74,12 @@ for name, point in faces.items():
 
 
 def on_surface(tag, point):
-    """True when `point` is within `coincident_mm` of surface `tag`, inside its trimmed face."""
+    """True when `point` is within `probe_mm` of surface `tag`, inside its trimmed face."""
     closest, uv = gmsh.model.getClosestPoint(2, tag, point)
     # Not `(c - p) ** 2`: float `**` raises `OverflowError` for a large finite point; `math.dist` does not.
     distance = math.dist(closest, point)
     # The projection is onto the untrimmed surface: check it lies on this face, not a coplanar neighbour.
-    return distance <= params["coincident_mm"] and gmsh.model.isInside(2, tag, uv, parametric=True) > 0
+    return distance <= params["probe_mm"] and gmsh.model.isInside(2, tag, uv, parametric=True) > 0
 
 
 gmsh.initialize()

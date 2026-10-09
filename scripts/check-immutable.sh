@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 # ADR-0011: tests are immutable. Fails on a removed assertion line, or a removed line inside a
 # multi-line assertion macro, under crates/*.rs, a removed `const` line in crates/rumi-core/src/tolerance.rs
-# or crates/*/tests/tolerances.rs, or a modified or deleted non-.md file under fixtures/, against the
+# or crates/*/tests/tolerances.rs, a removed `let <name> = <literal>` statement (continuation lines
+# included) that an assertion in the same diff hunk reads (`expected value`; .gitattributes makes a hunk
+# one function), or a modified or deleted non-.md file under fixtures/, against the
 # merge base with origin/<default branch>. A removed line that is added elsewhere in the diff is a move
 # and passes; each added line excuses one removed copy. Only after a hit does it ask GitHub
 # (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; no PR counts as
@@ -22,48 +24,108 @@ trap 'rm -rf "$tmp"' EXIT
 # Lines added in new untracked .rs files under crates/ count for the move check.
 git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2>/dev/null > "$tmp/untracked" || true
 
-{
-  git diff -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates |
-    awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
+# POSIX sh has no pipefail: each stage writes its own file and its status is checked, so a
+# broken git or awk fails the gate instead of reading as "no hits".
+# diff.rust.xfuncname is pinned (-c is read after the local config, and xfuncname wins over funcname), so a
+# local pattern cannot shrink -W's function context. It matches a line that starts with optional
+# `pub(...)`, `async`, `const`, `unsafe`, `extern "..."` and then `fn`, from Rust's grammar.
+fnpat='^[[:space:]]*(pub([[:space:]]*\([^)]*\))?[[:space:]]+)?((async|const|unsafe)[[:space:]]+)*(extern([[:space:]]+"[^"]*")?[[:space:]]+)?fn[[:space:]]'
+git -c core.quotePath=false -c diff.suppressBlankEmpty=false -c "diff.rust.xfuncname=$fnpat" diff --text --no-textconv -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
+awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }
       # Old-side bracket depth from an assertion macro line, through context and removed lines,
       # until it closes: a removed line inside that span counts as an assertion.
       function track(line,   o, c, x, lit) {
-        # String and char literals are stripped first: a bracket inside one is not code.
-        lit = line; gsub(/"([^"\\]|\\.)*"/, "", lit); gsub(/\047([^\047\\]|\\.)\047/, "", lit)
+        # Char literals, then string literals, are stripped first (a quote char literal must not pair with a real quote): a bracket inside one is not code.
+        lit = line; gsub(/\047([^\047\\]|\\.)\047/, "", lit); gsub(/"([^"\\]|\\.)*"/, "", lit)
         x = lit; o = gsub(/[(\[{]/, "", x)
         x = lit; c = gsub(/[)\]}]/, "", x)
         depth += o - c
         if (depth < 0) depth = 0
       }
-      /^--- / { file = substr($0, 7); depth = 0; next }
-      /^\+\+\+ / { next }
-      /^@@ / { split($2, a, /[-,]/); old = a[2]; depth = 0; next }
+      function readsname(h, name) {
+        return match(reads[h], "(^|[^A-Za-z0-9_])" name "([^A-Za-z0-9_]|$)")
+      }
+      # True when a `let` right-hand side is only literals: numbers, strings, chars, bool, and
+      # arrays or tuples of them.
+      function islit(r,   lead, trail) {
+        gsub(/r#"([^"]|"[^#])*"#/, "~", r); gsub(/r"[^"]*"/, "~", r); gsub(/"([^"\\]|\\.)*"/, "~", r)
+        gsub(/\047([^\047\\]|\\.)\047/, "~", r)
+        # A trailing `// comment` after the `;` (strings are already gone, so a `//` inside one cannot match).
+        sub(/;[ \t]*\/\/[^\n]*$/, ";", r)
+        sub(/;[ \t\n]*$/, "", r)
+        while (match(r, /(^|[^A-Za-z0-9_.])(0[xob][0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][-+]?[0-9]+)?([iuf](8|16|32|64|128|size))?)/)) {
+          lead = substr(r, RSTART, 1); if (lead ~ /[0-9]/) lead = ""
+          r = substr(r, 1, RSTART - 1) lead "~" substr(r, RSTART + RLENGTH)
+        }
+        while (match(r, /(^|[^A-Za-z0-9_])(true|false)([^A-Za-z0-9_]|$)/)) {
+          lead = substr(r, RSTART, 1); if (lead ~ /[tf]/) lead = ""
+          trail = substr(r, RSTART + RLENGTH - 1, 1); if (trail ~ /[el]/) trail = ""
+          r = substr(r, 1, RSTART - 1) lead "~" trail substr(r, RSTART + RLENGTH)
+        }
+        return r ~ /^[] \t\n,()+[-]*~[]~ \t\n,()+[-]*$/
+      }
+      # Old-side `let <name> = <literal>` statements, with continuation lines up to the closing `;`.
+      function letscan(body,   x) {
+        if (!inlet) {
+          if (body !~ /^[ \t]*let[ \t]+(mut[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*(:[^=]*)?=[^=>]/) return 0
+          x = body; sub(/^[ \t]*let[ \t]+(mut[ \t]+)?/, "", x)
+          lname = x; sub(/[^A-Za-z0-9_].*$/, "", lname)
+          sub(/^[A-Za-z0-9_]+[ \t]*(:[^=]*)?=/, "", x)
+          acc = x; nspan++; inlet = 1
+        } else acc = acc "\n" body
+        cur = nspan; sname[cur] = lname; shunk[cur] = hunk
+        x = acc; gsub(/\047([^\047\\]|\\.)\047/, "", x); gsub(/r#"([^"]|"[^#])*"#/, "", x); gsub(/r"[^"]*"/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
+        # Strings are gone, so any `//` left starts a comment; a lone `"` in one must not hold the `let` open.
+        gsub(/\/\/[^\n]*/, "", x)
+        if (x ~ /"/) return cur
+        if (x ~ /;/) { inlet = 0; slit[cur] = islit(acc) }
+        return cur
+      }
+      # `---` and `+++` are file headers only between `diff --git` and the first `@@`; after that a
+      # removed line that starts with `-- ` also shows as `--- `.
+      /^diff --git / { inhdr = 1; next }
+      inhdr && /^--- / {
+        file = substr($0, 5); sub(/\t$/, "", file); sub(/^a\//, "", file)
+        depth = 0; hunk++; inlet = 0
+        # A name git still quotes is not parsed: report it rather than let its edits pass.
+        if (file ~ /^"/) print file ":1\tunparsable path"
+        next
+      }
+      inhdr && /^\+\+\+ / { next }
+      /^@@ / { inhdr = 0; split($2, a, /[-,]/); old = a[2]; depth = 0; hunk++; inlet = 0; next }
       /^\+/ { added[trim(substr($0, 2))]++; next }
       /^[- ]/ {
         body = substr($0, 2); inml = (depth > 0)
-        if (depth > 0 || body ~ ASSERT) track(body)
-        if ($0 ~ /^-/) { n++; f[n] = file; ln[n] = old; t[n] = trim(body); ml[n] = inml }
+        if (depth > 0 || body ~ ASSERT) { track(body); reads[hunk] = reads[hunk] "\n" body }
+        sp = letscan(body)
+        if ($0 ~ /^-/) { n++; f[n] = file; ln[n] = old; t[n] = trim(body); ml[n] = inml; span[n] = sp }
         old++
       }
       END {
         for (i = 1; i <= n; i++) {
           if (added[t[i]]-- > 0) continue
           tol = (f[i] == "crates/rumi-core/src/tolerance.rs" || f[i] ~ /^crates\/[^\/]+\/tests\/tolerances\.rs$/)
-          if (tol && t[i] ~ /(^|[ \t])const[ \t]/) print f[i] ":" ln[i] " tolerance"
+          if (tol && t[i] ~ /(^|[ \t])const[ \t]/) print f[i] ":" ln[i] "\ttolerance"
           else if (f[i] ~ /\.rs$/ && (ml[i] || t[i] ~ ASSERT))
-            print f[i] ":" ln[i] " assertion"
+            print f[i] ":" ln[i] "\tassertion"
+          else if (f[i] ~ /\.rs$/ && span[i] && slit[span[i]] && readsname(shunk[span[i]], sname[span[i]]))
+            print f[i] ":" ln[i] "\texpected value"
         }
-      }'
-  git diff --name-status --no-renames "$base" -- fixtures |
-    awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1 fixture" }'
-} | sort -u > "$tmp/hits"
+      }' "$tmp/diff" > "$tmp/hits-assert" || exit 1
+git -c core.quotePath=false diff --name-status --no-renames "$base" -- fixtures > "$tmp/names" || exit 1
+awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1\tfixture" }' "$tmp/names" > "$tmp/hits-fixture" || exit 1
+sort -u "$tmp/hits-assert" "$tmp/hits-fixture" > "$tmp/hits" || exit 1
 
 [ -s "$tmp/hits" ] || exit 0
 
-while read -r where kind; do
-  echo "check-immutable: $where removed $kind; needs an ADR and the tests-changed-approved label (ADR-0011)"
+while IFS="$(printf '\t')" read -r where kind; do
+  case $kind in
+    "expected value") what="$kind (a literal an assertion reads) removed" ;;
+    *) what="removed $kind" ;;
+  esac
+  echo "check-immutable: $where $what; needs an ADR and the tests-changed-approved label (ADR-0011)"
 done < "$tmp/hits"
 
 if labels=$(gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -q '"tests-changed-approved"'; then

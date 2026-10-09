@@ -18,3 +18,21 @@ impl DistTol {
 /// part of 1 m or less is off by at most about 1e-12 mm; element sizes are 0.1 mm or more.
 /// 1e-6 mm sits six decades clear of both.
 pub const COINCIDENT: DistTol = DistTol(Length::new(1e-6));
+
+/// A hand-entered probe point, e.g. a face-map point typed from a CAD readout, is on its face when
+/// within this distance of it. 1e-3 mm. Typed decimals are good to about 1e-4 mm (the fourth place),
+/// and 1e-3 mm is below half the 0.0022 mm gap between Lens 3 and its barrel on the Onshape STEP, so the
+/// radius cannot reach two faces at once. `COINCIDENT` is too tight for a typed point.
+pub const PROBE: DistTol = DistTol(Length::new(1e-3));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_is_under_half_the_lens_barrel_gap() {
+        let gap_mm = 0.0022;
+        assert!(PROBE.length().value() < gap_mm / 2.0);
+        assert!(PROBE.length().value() > COINCIDENT.length().value());
+    }
+}

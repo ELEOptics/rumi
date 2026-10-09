@@ -4,21 +4,21 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 (`tools/oracle-gmsh/requirements.txt`, 4.15.2) as a separate process exchanging files. Client:
 `rumi-mesh-gmsh`.
 
-Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
-1. `python3 -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
+Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
+1. `python3 -I -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
    `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
-   (`{"mesh_size_mm": <mesh size>, "coincident_mm": <rumi_core::tolerance::COINCIDENT>}`; the tolerance is
+   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>}`; the tolerance is
    passed from Rust, never inlined in `mesh.py`) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
    `{"glass:top": [5, 5, 50]}`.
-3. It runs `python3 mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
+3. It runs `python3 -I mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
    API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`; merges `input.step`;
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one
-   surface whose closest point (`getClosestPoint`) is within `coincident_mm` of its point and inside the
+   surface whose closest point (`getClosestPoint`) is within `probe_mm` of its point and inside the
    trimmed face (`isInside`, parametric), so a coplanar neighbour does not count; exits non-zero with a
    stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
@@ -28,7 +28,11 @@ Protocol (v3), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
 5. The client reads `mesh.msh` (MSH 4.1 ASCII) with `rumi_mesh::read_msh`, then applies the names: a
-   volume's region is the last `/` component of its name (`glass`). A volume with no name, or one OCCT
+   volume's region is the last `/` component of its name (`glass`); two different raw names with the
+   same region (`Shapes/a/1/lens`, `Shapes/b/2/lens`), a named solid whose region starts with `gmsh:`
+   (kept for unnamed volumes), or a volume tag named twice with different regions, are
+   `Error::RegionName` naming it or them, never merged. Solids with the same raw name (instances of one
+   part, or distinct parts a flat export names alike) share one region. Regions are never keyed by the full path (Onshape's instance ids change per export). A volume with no name, or one OCCT
    named itself (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps
    region `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
    unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.

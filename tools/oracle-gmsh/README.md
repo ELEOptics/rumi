@@ -11,10 +11,10 @@ From the repo root:
 python3 -m venv tools/oracle-gmsh/.venv
 tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"   # every shell that runs the tests
-python3 -c "import gmsh; print(gmsh.__version__)"     # 4.15.2
+python3 -I -c "import gmsh; print(gmsh.__version__)"     # 4.15.2
 ```
 
-`rumi-mesh-gmsh` runs `python3 mesh.py` (Gmsh's Python API) in each run directory, not the `gmsh` CLI.
+`rumi-mesh-gmsh` runs `python3 -I mesh.py` (Gmsh's Python API) in each run directory, not the `gmsh` CLI.
 
 The venv's `bin` must be first on `PATH`: then `python3` is the venv's and imports `gmsh`; any other
 `python3` fails with `ModuleNotFoundError: gmsh` (`agent_docs/knowledge/11-quirks.md`). `.venv/` is git-ignored.

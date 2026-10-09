@@ -7,7 +7,7 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
 
 - `mesh_step(step, mesh_size, runs_root) -> Result<(Run, VolumeMesh), Error>`: makes a `rumi-jobs` run
   (tool `gmsh`, version `GMSH_VERSION`) holding `input.step`, `params.json` and `mesh.py`, runs
-  `python3 mesh.py` there (Gmsh's Python API, a subprocess), and returns the mesh read from `mesh.msh`
+  `python3 -I mesh.py` there (Gmsh's Python API, a subprocess), and returns the mesh read from `mesh.msh`
   with the names from `names.json` applied. `mesh.py` fragments the solids, so bonded parts share one
   conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
   `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
@@ -15,6 +15,10 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
+  Two solids with different names whose last `/` component is equal, a named solid whose region starts
+  with `gmsh:` (kept for unnamed volumes), or a volume tag named twice with different regions, are
+  `Error::RegionName`, naming it or them; `mesh_step` passes it through. Solids with the same raw name
+  (instances of one part, or distinct parts a flat export names alike) share one region.
 - `Error::InvalidMesh(Report)`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message
@@ -23,7 +27,7 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   `invalid mesh: orientation: face "gmsh:1" triangle 0 is wound inward`. The `Report` holds every violation.
 - Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
   on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
-  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
+  input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::PROBE` (1e-3 mm, for a hand-entered point)
   (passed in `params.json`) of each point and that face's boundary tag becomes the name. A map that
   cannot be applied fails with `Error::GmshFailed`: the cases are the
   [face-map errors](../../agent_docs/oracles/gmsh.md#face-map-errors).

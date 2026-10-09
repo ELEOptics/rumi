@@ -45,6 +45,8 @@ expect pass '2 changed line in mod tests passes' -e 's|assert_eq!(1, 1)|assert_e
 expect fail '3 changed code line fails' -e 's|{ 1 }|{ 9 }|'
 expect fail '4 /// change plus code change fails' -e 's|/// doc one|/// doc two|' -e 's|{ 1 }|{ 9 }|'
 expect fail '5 code change after a lone #[cfg(test)] fn fails' -e 's|{ 4 }|{ 9 }|'
+expect fail '7 fn appended after mod tests fails' -e '$a\
+pub fn evil() -> u32 { 9 }'
 
 # 6: the same comment-only change, committed, in range mode `a..` (a..HEAD)
 sed -e 's|/// doc one|/// doc two|' $f > $f.new && mv $f.new $f
