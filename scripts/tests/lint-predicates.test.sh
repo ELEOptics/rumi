@@ -62,4 +62,32 @@ for loc in crates/rumi-mesh/src/lib.rs:2 crates/rumi-mesh/src/lib.rs:3 crates/ru
 done
 n=$(printf '%s\n' "$out" | grep -cF "$msg" || true)
 [ "$n" = 5 ] || { echo "FAIL: want 5 lines in nested tree, got $n"; fail=1; }
+
+# wrapped call: rustfmt moved the comparison onto the closing `) <op> <num or CONST>` line
+mkdir -p "$tmp/wrap/crates/rumi-mesh/src"
+cat > "$tmp/wrap/crates/rumi-mesh/src/lib.rs" <<'RS'
+fn a() {
+    if orient_raw(
+        &nodes[tet[0]],
+        &nodes[tet[1]],
+        &nodes[tet[2]],
+        &nodes[tet[3]],
+    ) < 0.0 {}
+    if signed_volume(
+        t,
+    ) >= f64::EPSILON {}
+    if other(
+        x,
+    ) < 0.0 {}
+    if orient3d(
+        a,
+    ) != Orientation::Positive {}
+}
+RS
+out=$(sh "$here/lint-predicates.sh" "$tmp/wrap" 2>&1) && { echo "FAIL: wrapped tree exited 0"; exit 1; }
+for loc in crates/rumi-mesh/src/lib.rs:7 crates/rumi-mesh/src/lib.rs:10; do
+  printf '%s\n' "$out" | grep -qF "$loc: $msg" || { echo "FAIL: no line '$loc: $msg'"; fail=1; }
+done
+n=$(printf '%s\n' "$out" | grep -cF "$msg" || true)
+[ "$n" = 2 ] || { echo "FAIL: want 2 lines in wrapped tree, got $n"; fail=1; }
 exit $fail
