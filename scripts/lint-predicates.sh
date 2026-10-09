@@ -15,12 +15,10 @@ src="$src|($num|(^|[^A-Za-z0-9_])$cst)$op$id"
 src="$src|$id\.(signum\(\)|is_sign_positive\(\)|is_sign_negative\(\)|abs\(\)[[:space:]]*<)"
 src="$src|robust::|use[[:space:]]+robust"
 
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-{
+out=$({
   find crates -path 'crates/rumi-predicates' -prune -o -path '*/src/*' -name '*.rs' -print |
     xargs grep -nHE "$src" 2>/dev/null || true
   find crates -path 'crates/rumi-predicates' -prune -o -name Cargo.toml -print |
     xargs grep -nHE '^[[:space:]]*robust[[:space:]]*=' 2>/dev/null || true
-} | sed -E "s/^([^:]*:[0-9]+):.*/\1: $msg/" | sort -u > "$out"
-[ ! -s "$out" ] || { cat "$out"; exit 1; }
+} | sed -E "s/^([^:]*:[0-9]+):.*/\1: $msg/" | sort -u)
+[ -z "$out" ] || { printf '%s\n' "$out"; exit 1; }
