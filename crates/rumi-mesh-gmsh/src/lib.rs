@@ -926,12 +926,27 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         };
-        // Twelve copies of the unit corner tet wound `0 2 1 3`, each inverted.
+        // Twelve disjoint unit corner tets, each on its own four nodes and wound `0 2 1 3`, so each is
+        // inverted. Each tet's four faces are tagged and wound outward (ADR-0021): orientation alone fails.
+        let mut nodes = Vec::new();
+        let mut tets = Vec::new();
+        let mut skin = Vec::new();
+        for k in 0..12 {
+            let (x, n) = (10. * k as f64, 4 * k);
+            nodes.extend([p(x, 0., 0.), p(x + 1., 0., 0.), p(x, 1., 0.), p(x, 0., 1.)]);
+            tets.push([n, n + 2, n + 1, n + 3]);
+            skin.extend([
+                [n, n + 2, n + 1],
+                [n, n + 1, n + 3],
+                [n, n + 3, n + 2],
+                [n + 1, n + 2, n + 3],
+            ]);
+        }
         let mesh = VolumeMesh {
-            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
-            tets: vec![[0, 2, 1, 3]; 12],
+            nodes,
+            tets,
             regions: vec!["r".to_string(); 12],
-            boundary: BTreeMap::new(),
+            boundary: BTreeMap::from([("gmsh:3".to_string(), skin)]),
         };
         let report = mesh.validate();
         assert_eq!(report.violations().len(), 12, "{report}");

@@ -9,8 +9,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rumi-core = { path = "../rumi-core" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-predicates = { path = "../rumi-predicates" }
-
-[dev-dependencies]
-rumi-core = { path = "../rumi-core" }

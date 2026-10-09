@@ -1,7 +1,8 @@
-//! The `VolumeMesh` checks: index, then orientation.
+//! The `VolumeMesh` checks: index, orientation, conformity, then watertightness.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use rumi_core::tolerance::COINCIDENT;
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
 
@@ -30,7 +31,8 @@ pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
     faces
 }
 
-/// The checks of [`Validate for VolumeMesh`](crate::Validate): index, then orientation if index passed.
+/// The checks of [`Validate for VolumeMesh`](crate::Validate): index, then orientation and conformity if index
+/// passed, then watertightness if conformity passed.
 pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
     if mesh.tets.is_empty() {
@@ -39,7 +41,11 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     if !index(mesh, &mut report) {
         return report;
     }
-    orientation(mesh, &face_map(mesh), &mut report);
+    let faces = face_map(mesh);
+    orientation(mesh, &faces, &mut report);
+    if conformity(mesh, &faces, &mut report) {
+        watertightness(mesh, &faces, &mut report);
+    }
     report
 }
 
@@ -131,6 +137,112 @@ fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     }
 }
 
+/// No two nodes within `COINCIDENT`, no tet repeated, no face in more than two tets. True when no violation
+/// was found; a failure stops the topology checks, which assume a conforming mesh.
+fn conformity(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) -> bool {
+    report.ran.push(Check::Conformity);
+    let before = report.violations.len();
+    let tol = COINCIDENT.length().value();
+    let coord = |i: usize| {
+        let n = mesh.nodes[i];
+        [n.x.value(), n.y.value(), n.z.value()]
+    };
+    // Nodes by x: a node can only coincide with those whose x lies within `tol` of its own.
+    let mut by_x: Vec<usize> = (0..mesh.nodes.len()).collect();
+    by_x.sort_by(|&a, &b| coord(a)[0].total_cmp(&coord(b)[0]));
+    let mut pairs = Vec::new();
+    for (k, &i) in by_x.iter().enumerate() {
+        let ci = coord(i);
+        for &j in &by_x[k + 1..] {
+            let cj = coord(j);
+            if cj[0] - ci[0] >= tol {
+                break;
+            }
+            let d2: f64 = (0..3).map(|a| (cj[a] - ci[a]).powi(2)).sum();
+            if d2 < tol * tol {
+                pairs.push((i.max(j), i.min(j)));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    for (high, low) in pairs {
+        report.violations.push(Violation {
+            check: Check::Conformity,
+            site: Site::Node(high),
+            why: format!("coincides with node {low}"),
+        });
+    }
+    let mut seen: HashMap<[usize; 4], usize> = HashMap::new();
+    for (t, &tet) in mesh.tets.iter().enumerate() {
+        let mut key = tet;
+        key.sort_unstable();
+        if let Some(&first) = seen.get(&key) {
+            report.violations.push(Violation {
+                check: Check::Conformity,
+                site: Site::Tet(t),
+                why: format!("repeats tet {first}"),
+            });
+        } else {
+            seen.insert(key, t);
+        }
+    }
+    let mut over: Vec<(&[usize; 3], usize)> = faces
+        .iter()
+        .filter(|(_, owners)| owners.len() > 2)
+        .map(|(key, owners)| (key, owners.len()))
+        .collect();
+    over.sort_unstable();
+    for (key, n) in over {
+        report.violations.push(Violation {
+            check: Check::Conformity,
+            site: Site::Triangle(*key),
+            why: format!("is in {n} tets"),
+        });
+    }
+    report.violations.len() == before
+}
+
+/// The tagged triangles, as node sets, equal the skin (the faces in exactly one tet): a tagged triangle
+/// off the skin or tagged twice is sited at its face, a skin triangle left untagged at the triangle.
+fn watertightness(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
+    report.ran.push(Check::Watertightness);
+    let mut tagged: HashSet<[usize; 3]> = HashSet::new();
+    for (tag, tris) in &mesh.boundary {
+        for (k, &tri) in tris.iter().enumerate() {
+            let key = face_key(tri);
+            let owners = faces.get(&key).map_or(0, Vec::len);
+            let why = if !tagged.insert(key) {
+                "is tagged twice".to_string()
+            } else if owners == 1 {
+                continue;
+            } else {
+                format!("is not on the skin (in {owners} tets)")
+            };
+            report.violations.push(Violation {
+                check: Check::Watertightness,
+                site: Site::Face {
+                    tag: tag.clone(),
+                    triangle: k,
+                },
+                why,
+            });
+        }
+    }
+    let mut untagged: Vec<[usize; 3]> = faces
+        .iter()
+        .filter(|(key, owners)| owners.len() == 1 && !tagged.contains(*key))
+        .map(|(key, _)| *key)
+        .collect();
+    untagged.sort_unstable();
+    for key in untagged {
+        report.violations.push(Violation {
+            check: Check::Watertightness,
+            site: Site::Triangle(key),
+            why: "is on the skin but in no boundary face".to_string(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // oracle: property CONVENTIONS.md Meshes: signed volume > 0 for every tet, boundary triangles wound with
@@ -141,6 +253,14 @@ mod tests {
     use rumi_mesh::VolumeMesh;
 
     use crate::{Check, Site, Validate};
+
+    /// The checks a mesh that passes conformity runs, in order (ADR-0021).
+    const FULL: [Check; 4] = [
+        Check::Index,
+        Check::Orientation,
+        Check::Conformity,
+        Check::Watertightness,
+    ];
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -176,7 +296,7 @@ mod tests {
     #[test]
     fn outward_corner_tet_passes() {
         let report = corner_tet(false).validate();
-        assert_eq!(report.ran(), [Check::Index, Check::Orientation]);
+        assert_eq!(report.ran(), FULL);
         assert!(report.is_pass(), "{report}");
     }
 
@@ -188,9 +308,14 @@ mod tests {
             .extend([p(5., 0., 0.), p(6., 0., 0.), p(5., 1., 0.), p(5., 0., 1.)]);
         mesh.tets.push([4, 6, 5, 7]);
         mesh.regions.push("r".to_string());
+        // Tet 1's four faces, tagged and wound outward (ADR-0021): watertightness finds nothing to add.
+        mesh.boundary.insert(
+            "gmsh:3".to_string(),
+            vec![[4, 6, 5], [4, 5, 7], [4, 7, 6], [5, 6, 7]],
+        );
 
         let report = mesh.validate();
-        assert_eq!(report.ran(), [Check::Index, Check::Orientation]);
+        assert_eq!(report.ran(), FULL);
         let sites: Vec<(Check, &Site)> = report
             .violations()
             .iter()
@@ -207,6 +332,86 @@ mod tests {
         assert_eq!(
             report.violations()[1].to_string(),
             "orientation: face \"gmsh:1\" triangle 0 is wound inward"
+        );
+        assert!(!report.is_pass());
+    }
+
+    fn sites(report: &crate::Report, check: Check) -> Vec<&Site> {
+        report
+            .violations()
+            .iter()
+            .filter(|v| v.check == check)
+            .map(|v| &v.site)
+            .collect()
+    }
+
+    #[test]
+    fn face_in_three_tets_fails_conformity() {
+        // Three tets on the face 0-1-2: the corner tet and two apexes below it.
+        let mut mesh = corner_tet(false);
+        mesh.nodes.extend([p(0., 0., -1.), p(0., 0., -2.)]);
+        mesh.tets.extend([[0, 2, 1, 4], [0, 2, 1, 5]]);
+        mesh.regions.extend(["r".to_string(), "r".to_string()]);
+
+        let report = mesh.validate();
+        assert_eq!(
+            sites(&report, Check::Conformity),
+            [&Site::Triangle([0, 1, 2])],
+            "{report}"
+        );
+        assert_eq!(
+            report
+                .violations()
+                .last()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("conformity: triangle 0-1-2 is in 3 tets")
+        );
+        assert!(!report.ran().contains(&Check::Watertightness), "{report}");
+    }
+
+    #[test]
+    fn repeated_tet_fails_conformity() {
+        let mut mesh = corner_tet(false);
+        mesh.tets.push([0, 1, 2, 3]);
+        mesh.regions.push("r".to_string());
+
+        let report = mesh.validate();
+        assert_eq!(
+            sites(&report, Check::Conformity),
+            [&Site::Tet(1)],
+            "{report}"
+        );
+        assert_eq!(
+            report
+                .violations()
+                .last()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("conformity: tet 1 repeats tet 0")
+        );
+        assert!(!report.ran().contains(&Check::Watertightness), "{report}");
+    }
+
+    #[test]
+    fn tagged_interior_face_fails_watertightness() {
+        // Two tets sharing 0-1-2; the shared (interior) face is tagged beside the six skin triangles.
+        let mut mesh = corner_tet(false);
+        mesh.nodes.push(p(0., 0., -1.));
+        mesh.tets.push([0, 2, 1, 4]);
+        mesh.regions.push("r".to_string());
+        mesh.boundary
+            .insert("gmsh:3".to_string(), vec![[0, 1, 4], [0, 4, 2], [1, 2, 4]]);
+        // corner_tet tags the shared z = 0 face as gmsh:1 triangle 0: the interior one.
+        let report = mesh.validate();
+        let watertight = sites(&report, Check::Watertightness);
+        assert!(
+            watertight.contains(&&face("gmsh:1", 0)),
+            "interior face not named: {report}"
+        );
+        assert!(
+            report.ran().contains(&Check::Watertightness),
+            "watertightness did not run: {report}"
         );
         assert!(!report.is_pass());
     }
