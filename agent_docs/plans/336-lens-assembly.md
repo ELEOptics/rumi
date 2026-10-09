@@ -127,7 +127,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the gate fails closed GitHub: `P336 M1: the gate fails closed`
+### M1: the gate fails closed ✅ done 2026-10-09 GitHub: `P336 M1: the gate fails closed`
 
 Demo: `scripts/test-scripts.sh`. It shows `check-immutable-expected: pass` and `gate-fails-closed: pass`, and every
 existing script test still passes. Proves: O1, O2, O7 (O7's cases print among `check-immutable`, `lint-predicates` and `check-tests-touched-exempt: pass`)
@@ -197,3 +197,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-09 headless: backlog #351, #352, #353, #354 into M1 (review findings 2, 3, 4, 7: small, named, in files M1 changed) (row: Choose, add or reorder rows; scope inside the row). Findings 5 and 6 stay plain issues #349 and #350.
 - 2026-10-09 headless: review M1 round 2 (0 blocking, 3 backlog). Backlog #355, #356, #357 into M1 (findings 1, 2, 3: small, named, in files M1 changed); the `islit` part of finding 2 stays plain issue #358 (row: Choose, add or reorder rows; scope inside the row).
 - 2026-10-09 headless: review M1 round 3 (0 blocking, 3 backlog). Backlog #359, #360, #361 into M1 (findings 1, 2, 3: small, named, in files M1 changed; finding 2 is a fail-open regression from #356) (row: Choose, add or reorder rows; scope inside the row). M1 is reviewed again once they land.
+- 2026-10-09 headless: review M1 round 4: 0 blocking. Its four backlog findings came after round 3, so they stay plain issues: #362 (rustfmt's split `.signum()` chain), #363 (raw string ending in `"`), #364 (another diff driver for `*.rs`), #365 (nested `fn` ends the `-W` hunk) (row: Choose, add or reorder rows; scope inside the row).
+- 2026-10-09 headless: M1 accepted. The oracles of O1, O2 and O7 are all `spec`; their tests run unskipped and green; the full `scripts/check.sh` is green on d996f6d. No CI checks. M1 exercises no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
