@@ -192,4 +192,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-09 headless: CR #345 accepted through #346: the CR grants #339's own edit (delete the 4-line skip guard in each acceptance test), so no new work item; #339 is unblocked and re-dispatched with CR #345 and its decision (row: Choose, add or reorder rows; scope inside the row).
 - 2026-10-09 headless: review M1 round 1 (1 blocking, 6 backlog). Finding 1 filed as CR #347 and accepted: it keeps every invariant and touches `scripts/lint-predicates.sh`, already approved with the plan; work item #348 (row: Choose, add or reorder rows; scope inside the row).
 - 2026-10-09 headless: backlog #351, #352, #353, #354 into M1 (review findings 2, 3, 4, 7: small, named, in files M1 changed) (row: Choose, add or reorder rows; scope inside the row). Findings 5 and 6 stay plain issues #349 and #350.
--inf
+- 2026-10-09 headless: review M1 round 2 (0 blocking, 3 backlog). Backlog #355, #356, #357 into M1 (findings 1, 2, 3: small, named, in files M1 changed); the `islit` part of finding 2 stays plain issue #358 (row: Choose, add or reorder rows; scope inside the row).
