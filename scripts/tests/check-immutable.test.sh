@@ -16,6 +16,7 @@ printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/t.rs
 printf 'fn m() {\n    assert!(\n        (t - want).abs() <= tolerances::TEMPERATURE_K,\n    );\n}\n' > crates/a/tests/ml.rs
 printf 'fn l() {\n    assert_eq!(\n        s.trim_end_matches(%s),\n        "abc",\n    );\n}\n' "')'" > crates/a/tests/lit.rs
 printf 'fn s() {\n    assert_eq!(\n        s.find(")"),\n        Some(3),\n    );\n}\n' > crates/a/tests/str.rs
+printf 'fn q() {\n    assert_eq!(\n        s.replace(%s, ")"),\n        "abc",\n    );\n}\n' "'\"'" > crates/a/tests/chq.rs
 printf '/// unit\npub const A: f64 = 1.0;\n' > crates/rumi-core/src/tolerance.rs
 printf '/// unit\npub const B: f64 = 2.0;\n' > crates/a/tests/tolerances.rs
 printf 'fn d() {\n    assert!(r.is_ok());\n    assert!(r.is_ok());\n}\n' > crates/a/tests/dup.rs
@@ -74,6 +75,8 @@ sed -i.bak 's/"abc"/"xyz"/' crates/a/tests/lit.rs && rm crates/a/tests/lit.rs.ba
 run 'edited line after a bracket inside a string literal' 1 yes nopr "$(msg 'crates/a/tests/lit.rs:[0-9]+' assertion)"
 sed -i.bak 's/Some(3)/Some(4)/' crates/a/tests/str.rs && rm crates/a/tests/str.rs.bak
 run 'edited line after a bracket inside a double-quoted string literal' 1 yes nopr "$(msg 'crates/a/tests/str.rs:[0-9]+' assertion)"
+sed -i.bak 's/"abc"/"xyz"/' crates/a/tests/chq.rs && rm crates/a/tests/chq.rs.bak
+run 'edited line after a double-quote char literal and a bracket in a string' 1 yes nopr "$(msg 'crates/a/tests/chq.rs:4' assertion)"
 sed -i.bak 's/1.0/2.0/' 'crates/a/tests/my test.rs' && rm 'crates/a/tests/my test.rs.bak'
 run 'edited assertion in a path with a space' 1 yes nopr "$(msg 'crates/a/tests/my test.rs:2' assertion)"
 sed -i.bak 's/1.0/2.0/' 'crates/a/tests/é.rs' && rm 'crates/a/tests/é.rs.bak'

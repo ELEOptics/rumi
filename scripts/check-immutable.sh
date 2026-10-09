@@ -33,8 +33,8 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
       # Old-side bracket depth from an assertion macro line, through context and removed lines,
       # until it closes: a removed line inside that span counts as an assertion.
       function track(line,   o, c, x, lit) {
-        # String and char literals are stripped first: a bracket inside one is not code.
-        lit = line; gsub(/"([^"\\]|\\.)*"/, "", lit); gsub(/\047([^\047\\]|\\.)\047/, "", lit)
+        # Char literals, then string literals, are stripped first (a quote char literal must not pair with a real quote): a bracket inside one is not code.
+        lit = line; gsub(/\047([^\047\\]|\\.)\047/, "", lit); gsub(/"([^"\\]|\\.)*"/, "", lit)
         x = lit; o = gsub(/[(\[{]/, "", x)
         x = lit; c = gsub(/[)\]}]/, "", x)
         depth += o - c
