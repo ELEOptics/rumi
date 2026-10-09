@@ -210,3 +210,4 @@ Proves: O4, O5, O6
 - 2026-10-08 #293 (user): setup
 - 2026-10-08 headless: #293 `setup` applied: CR #292 accepted, work item #294 (ADR-0021 amendment) in M2; #258 After #294, its Files gain the setup of `rumi-mesh-gmsh`'s `invalid_mesh_display_caps_at_ten`; #258 unblocked, its patch on #292 re-applied (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-08 headless: #294, #258 and #259 done (da6af16, dd05c40, 4f3e0f0); `cargo test --workspace` 12 s before and after #258. #261 unskipped O2 green, O3 red: `quality.rs` `mesh_of`'s lone tet has untagged skin faces, which #258's watertightness reports. CR #295 escalated, #261 parked (row: Security triggers, ..., changing an oracle or acceptance test)
+- 2026-10-08 #296 (user): setup
