@@ -1,6 +1,5 @@
 #!/usr/bin/env sh
 # oracle: spec gitrevisions(7): `a..` is `a..HEAD`; scripts/check-tests-touched.sh a.. checks a test file as committed at HEAD (#125, #128), so it agrees with a..HEAD.
-[ -n "${INCLUDE_IGNORED:-}" ] || { echo "skip: #265: M3 acceptance"; exit 77; }
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)

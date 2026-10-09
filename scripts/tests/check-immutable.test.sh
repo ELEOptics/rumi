@@ -1,6 +1,5 @@
 #!/usr/bin/env sh
 # oracle: spec ADR-0011 and agent_docs/testing/README.md, Immutability: scripts/check-immutable.sh fails a changed assertion, tolerance value or existing fixture unless the PR carries tests-changed-approved, and passes additions, moves and fixtures/*.md edits without calling gh.
-[ -n "${INCLUDE_IGNORED:-}" ] || { echo "skip: #265: M3 acceptance"; exit 77; }
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)

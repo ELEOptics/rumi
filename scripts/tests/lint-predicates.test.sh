@@ -1,6 +1,5 @@
 #!/usr/bin/env sh
 # oracle: spec ADR-0007 (all topological decisions call rumi-predicates; CI lints for raw comparisons) and CLAUDE.md, Exact predicates invariant: scripts/lint-predicates.sh <root> exits 1 with one `<file>:<line>: raw float sign test of an orientation quantity; call rumi_predicates (ADR-0007)` line per planted raw sign test, and exits 0 on clean code.
-[ -n "${INCLUDE_IGNORED:-}" ] || { echo "skip: #265: M3 acceptance"; exit 77; }
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
