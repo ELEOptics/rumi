@@ -226,3 +226,4 @@ Proves: O4, O5, O6
 - 2026-10-09 headless: backlog #308 into M2 (review M2 round 2, finding 2) (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: #309 and #308 done (b66db25, 14c8d05); review M2 round 3: 1 blocking (PR #266 still lacks `tests-changed-approved`, CR #300, not refiled), 2 backlog. Backlog #310 into M2; #311 (`Dihedral::degrees()` uncalled; drop or test, two fixes) stays a plain issue (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: the label finding is still blocking after round 2: escalated as a dispute; M2 not ticked (row: Security triggers, ..., disputes after two rounds)
+- 2026-10-09 #313 (user): labelled
