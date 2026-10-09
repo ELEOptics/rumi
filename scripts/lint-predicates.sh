@@ -37,9 +37,10 @@ depth > 0 {
 match($0, nm) { depth = net(substr($0, RSTART)); if (depth < 0) depth = 0 }
 '
 
-# POSIX sh has no pipefail and xargs maps grep's 1 and 2 both to 123, so each pass is
-# `find -exec` of a wrapper that passes grep's 0 and 1 (no match) and fails on anything above,
-# stderr kept. Each pass writes its own file so a failure is seen.
+# POSIX sh has no pipefail and xargs maps grep's 1 and 2 both to 123, so the two grep passes
+# are `find -exec` of a wrapper that passes grep's 0 and 1 (no match) and fails on anything
+# above, stderr kept. The awk pass runs directly: awk exits non-zero only on an error, and
+# `find -exec {} +` passes that on. Each pass writes its own file so a failure is seen.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run='grep -nHE "$0" "$@"; s=$?; [ "$s" -le 1 ] || exit "$s"'
