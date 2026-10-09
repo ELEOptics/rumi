@@ -14,7 +14,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Hooks: `git config core.hooksPath .githooks` once per clone (pre-commit runs the tests-touched check).
 - Tests: `cargo test --workspace`
-- Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
+- Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches; the full
   gate when `Cargo.toml` or `Cargo.lock` changed)
 - License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.

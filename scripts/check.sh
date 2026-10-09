@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 # Every #[ignore] states why and names its issue: #[ignore = "#<issue>: why"] (ADR-0011).
 bare=$(grep -rn --include='*.rs' '#\[ignore' crates | grep -vE '#\[ignore = "#[0-9]+: [^"]+"\]' || true)
 [ -z "$bare" ] || { printf 'check.sh: #[ignore] without "#<issue>: why" (ADR-0011):\n%s\n' "$bare"; exit 1; }
+# Exact predicates: no raw orientation sign tests, no `robust` outside rumi-predicates (ADR-0007).
+sh scripts/lint-predicates.sh
 # No GPL-family dependency (deny.toml allow-list; clean room, ADR-0002).
 cargo deny check licenses
 
