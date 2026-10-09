@@ -168,7 +168,7 @@ fn mesh_step_with(
         std::fs::write(run.dir.join(name), bytes)?;
     }
     let out = Command::new(python)
-        .arg("mesh.py")
+        .args(["-I", "mesh.py"])
         .current_dir(&run.dir)
         .output()?;
     if !out.status.success() {
@@ -298,7 +298,7 @@ fn region_name(gmsh_name: &str) -> Option<&str> {
 fn check_version(python: &OsStr) -> Result<(), Error> {
     let unavailable = |detail: String| Error::GmshUnavailable { detail };
     let out = Command::new(python)
-        .args(["-c", "import gmsh; print(gmsh.__version__)"])
+        .args(["-I", "-c", "import gmsh; print(gmsh.__version__)"])
         .output()
         .map_err(|e| unavailable(format!("{}: {e}", python.to_string_lossy())))?;
     if !out.status.success() {
@@ -840,6 +840,44 @@ mod tests {
                 let got = mesh.nodes[n].z.value();
                 assert!((got - 50.0).abs() <= tol, "gléss:top node at z = {got}");
             }
+        }
+    }
+
+    #[test]
+    fn gmsh_py_beside_the_caller_does_not_shadow_the_pin() {
+        // #108: `python3 -c` puts the cwd first on `sys.path`, and `PYTHONPATH` follows it, so a
+        // `gmsh.py` in either would shadow the pinned Gmsh. `-I` drops both and keeps the venv.
+        // oracle: spec agent_docs/oracles/gmsh.md (steps 1 and 3)
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("rumi-mesh-gmsh-shadow-{}", std::process::id()));
+        let shadow = dir.join("shadow");
+        std::fs::create_dir_all(&shadow).unwrap();
+        std::fs::write(shadow.join("gmsh.py"), "__version__ = '0.0.0'\n").unwrap();
+        // The wrapper runs the check from the shadow directory (the run keeps its own, where
+        // `mesh.py` sits) and puts it on `PYTHONPATH` for both. No cwd change in this process.
+        let python = dir.join("python-shadowed");
+        std::fs::write(
+            &python,
+            format!(
+                "#!/bin/sh\nexport PYTHONPATH='{0}'\n\
+                 case \"$*\" in *mesh.py*) ;; *) cd '{0}' || exit 1 ;; esac\n\
+                 exec python3 \"$@\"\n",
+                shadow.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+
+        let result = mesh_step_with(
+            python.as_os_str(),
+            &step,
+            Length::new(5.0),
+            &dir.join("runs"),
+        );
+        if let Err(e) = result {
+            panic!("{e}");
         }
     }
 

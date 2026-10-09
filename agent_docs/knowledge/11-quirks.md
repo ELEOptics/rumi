@@ -49,3 +49,7 @@
   `occ.getDistance` to the barrel: Lens 1 0.160 mm, Lens 3 0.0022 mm, Lens 2 0 (a line contact). (5) `Image
   Plane` is a 0.1 mm thick, r 18.2 mm disc at z = 60.2 mm, 41 mm beyond the barrel: an optical reference,
   not a part.
+- 2026-10-09 (#108) — `python3 -c` puts the cwd first on `sys.path` and `PYTHONPATH` follows, so a `gmsh.py`
+  in either shadows the pinned Gmsh. `rumi-mesh-gmsh` runs `python3 -I` for the version check and `mesh.py`.
+  `-I` (isolated) keeps a venv's site-packages: they come from `pyvenv.cfg`, not the environment, so the pin
+  check still passes. `-P` alone would drop only the cwd, not `PYTHONPATH`.

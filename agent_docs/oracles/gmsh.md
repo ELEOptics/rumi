@@ -5,7 +5,7 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 `rumi-mesh-gmsh`.
 
 Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
-1. `python3 -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
+1. `python3 -I -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
    `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
    (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>}`; the tolerance is
@@ -13,7 +13,7 @@ Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
    `{"glass:top": [5, 5, 50]}`.
-3. It runs `python3 mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
+3. It runs `python3 -I mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
    API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`; merges `input.step`;
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
