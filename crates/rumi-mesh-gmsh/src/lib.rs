@@ -114,8 +114,8 @@ impl From<std::io::Error> for Error {
 /// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
 /// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
-/// `rumi-validate` check is [`Error::InvalidMesh`], from [`open_mesh`]. `python3` on
-/// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
+/// `rumi-validate` check, or on which no check ran, is [`Error::InvalidMesh`], from [`open_mesh`].
+/// `python3` on `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
     mesh_size: Length,
