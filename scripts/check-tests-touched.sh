@@ -4,9 +4,11 @@
 # A source file whose changed lines (`git diff -U0`) are all exempt needs no test. Exempt:
 #   comment-only     every added and removed line of the hunk is blank or a `//` comment (`//`, `///`, `//!`);
 #   test-module-only the hunk lies after the file's first column-0 `#[cfg(test)]` line that is directly
-#                    followed by `mod <name> {` (new side; old side too when lines were removed). Rust
-#                    convention keeps `mod tests` last, so everything after it counts as test code.
+#                    followed by `mod <name> {`, and before the first column-0 `}` after that line (new side;
+#                    old side too when lines were removed). Code after the module's closing `}` is not exempt.
 # A file passes when each of its hunks is exempt; any other hunk (code, or code mixed with comments) fails as before.
+# The comment-only exemption is line-based: a `//` line inside a multi-line string literal passes
+# (#285, accepted: no such string exists, and tracking open strings is not worth the parser).
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 . scripts/workflow.env
@@ -32,15 +34,18 @@ oldblob() {
     *) git show "$range:$1" ;;
   esac
 }
-# line number of the first column-0 `#[cfg(test)]` directly followed by `mod <name> {`, else nothing (stdin)
+# "<start> <end>": the line of the first column-0 `#[cfg(test)]` directly followed by `mod <name> {`, and the
+# first column-0 `}` after it; nothing when there is no such module or no closing `}` (stdin)
 testmod_line() {
-  awk 'prev && /^(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/ { print prev; exit }
+  awk 'start && /^\}/ { print start, NR; exit }
+       !start && prev && /^(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/ { start = prev }
        { prev = ($0 ~ /^#\[cfg\(test\)\][[:space:]]*$/) ? NR : 0 }'
 }
 # exits 0 when every hunk of $1 is exempt (see the header)
 only_exempt_lines() {
-  tn=$(blob "$1" 2>/dev/null | testmod_line || true)
-  to=$(oldblob "$1" 2>/dev/null | testmod_line || true)
+  new=$(blob "$1" 2>/dev/null | testmod_line || true)
+  old=$(oldblob "$1" 2>/dev/null | testmod_line || true)
+  tn=${new% *}; te=${new#* }; to=${old% *}; oe=${old#* }
   # one line per hunk: old start, old count, new start, new count, 1 if it changes a line that is not blank or `//`
   changed -U0 -- "$1" | awk '
     function flush() { if (h) print oa, ob, na, nb, code }
@@ -54,8 +59,8 @@ only_exempt_lines() {
   | while read -r oa ob na nb code; do
       [ "$code" = 0 ] && continue
       [ "$nb" != 0 ] || [ "$ob" != 0 ] || exit 1
-      if [ "$nb" != 0 ]; then [ -n "$tn" ] && [ "$na" -gt "$tn" ] || exit 1; fi
-      if [ "$ob" != 0 ]; then [ -n "$to" ] && [ "$oa" -gt "$to" ] || exit 1; fi
+      if [ "$nb" != 0 ]; then [ -n "$tn" ] && [ "$na" -gt "$tn" ] && [ $((na + nb - 1)) -lt "$te" ] || exit 1; fi
+      if [ "$ob" != 0 ]; then [ -n "$to" ] && [ "$oa" -gt "$to" ] && [ $((oa + ob - 1)) -lt "$oe" ] || exit 1; fi
     done
 }
 
