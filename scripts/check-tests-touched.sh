@@ -5,7 +5,10 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 . scripts/workflow.env
 range=${1:-}
-changed() { if [ -n "$range" ]; then git diff "$range" "$@"; else git diff --cached "$@"; fi; }
+# a merge commit passes: it brings in the other parent's whole diff, and CI skips merges (git rev-list --no-merges)
+[ -n "$range" ] || [ ! -e "$(git rev-parse --git-dir)/MERGE_HEAD" ] || exit 0
+# quotePath=false: a non-ASCII path comes out as itself, not quoted past TEST_RE
+changed() { if [ -n "$range" ]; then git -c core.quotePath=false diff "$range" "$@"; else git -c core.quotePath=false diff --cached "$@"; fi; }
 # a file as staged, as committed at an `a..b` range's end, or in the working tree for a single ref
 blob() {
   case $range in
@@ -17,10 +20,13 @@ blob() {
 
 files=$(changed --name-only)
 
-# every added test file names its oracle: a comment line `oracle: <kind> <source>` of a known kind
+# every added test file names its oracle: a comment line `oracle: <kind> <source>` of a known kind.
+# Data under tests/ can't carry one (its oracle is on the test that reads it): binary files (numstat `-`)
+# and ORACLE_SKIP_RE matches (ignoring case) are skipped. Set ORACLE_SKIP_RE in workflow.env to override; empty skips none.
+skip=${ORACLE_SKIP_RE-'\.(json|csv|tsv|txt|md|yaml|yml|toml|xml|snap)$'}
 kinds='spec|paper|url|fixture|closed-form|property|metamorphic|reference|measurement|user'
 bad=0
-for t in $(changed --name-only --diff-filter=A | grep -E "$TEST_RE" || true); do
+for t in $(changed --numstat --diff-filter=A | awk -F '\t' '$1 != "-" { print $3 }' | grep -E "$TEST_RE" | grep -viE "${skip:-^$}" || true); do
   lines=$(blob "$t" | grep -E '^[^[:alnum:]]*oracle:' || true)
   printf '%s\n' "$lines" | grep -qE "oracle: ($kinds) [^ ]" \
     && ! printf '%s\n' "$lines" | grep -vqE "oracle: ($kinds) [^ ]" && continue
