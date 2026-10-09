@@ -206,3 +206,4 @@ Proves: O4, O5, O6
 - 2026-10-08 #290 (user): update
 - 2026-10-08 headless: #290 `update` applied: work item #291 (ADR-0021) in M2; #258 and #259 After #291, their Files gain the two M1 `mesh.rs` tests' edits and #258 `Cargo.toml` (CR #289 part 1); #258 unblocked. The user adds `tests-changed-approved` to PR #266 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-08 headless: #291 and #260 done (1b3010d, 877bd73). #258's re-dispatch broke `rumi-mesh-gmsh` `invalid_mesh_display_caps_at_ten` (#269; twelve repeated tets now also fail conformity: 27 violations, not 12), outside ADR-0021: CR #292 escalated, #258 parked with its patch on #292; #259 waits, as it edits the same lists after #258 (row: Security triggers, ..., changing an oracle or acceptance test)
+- 2026-10-08 #293 (user): setup
