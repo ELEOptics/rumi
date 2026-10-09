@@ -180,6 +180,8 @@ Proves: O4, O5, O6
 | #321 | Review M3 round 1, finding 5: each added line excuses one removed copy | count copies (`added[k]++`, decrement on match) because a set lets one added line excuse any number; considered matching per file, which breaks cross-file moves | `scripts/check-immutable.sh` (+ its test) | a new case red, then green | #320 |
 | #322 | Review M3 round 1, finding 7: the lint flags one level of nested call parentheses, path-qualified constants and `robust.workspace = true` | forced (the finding names the three regexes) | `scripts/lint-predicates.sh` (+ its test) | new cases red, then green | #318 |
 | #323 | Review M3 round 1, finding 8: the gate scripts' `xargs` calls read `</dev/null` | `-r` because GNU runs the command once on empty input and macOS xargs accepts it; considered `</dev/null`, which replaces the pipe, so xargs reads no file list | `scripts/check-immutable.sh`, `scripts/lint-predicates.sh` | none runnable on macOS; `sh scripts/test-scripts.sh` green | #321, #322 |
+| #325 | Review M3 round 2, finding 1: `check-immutable.sh` reads paths whatever the user's `diff.noprefix` | forced (the finding names `--src-prefix=a/ --dst-prefix=b/`) | `scripts/check-immutable.sh` (+ its test) | a new case red, then green | none |
+| #326 | Review M3 round 2, finding 4: the depth tracker ignores brackets inside string and char literals | strip literals in `track` before counting because the finding names the two `gsub`s; considered a full Rust tokenizer, which is more than the gate needs | `scripts/check-immutable.sh` (+ its test) | a new case red, then green | #325 |
 
 ## Risks and spikes
 
@@ -239,3 +241,4 @@ Proves: O4, O5, O6
 - 2026-10-09 headless: #265 done (4382f95); review M3 round 1: 3 blocking, 5 backlog. CRs #314, #315, #316 accepted (inside M3's approved Files, no invariant): work items #317, #319, #318 in M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: backlog #320, #321, #322, #323 into M3 (review M3 round 1, findings 4, 5, 7, 8); #324 (who set `tests-changed-approved`; the actor check needs a design) stays a plain issue (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-09 headless: #317-#323 done (7db6d08, 8254da6, 2041843, 54a7a9f, 7f717a3, 0b71e89, dbb7bfe); #323 uses `xargs -r`, not `</dev/null`, which would replace the pipe (its Fix names both); Approach cell updated (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-09 headless: review M3 round 2: 0 blocking, 4 backlog. Backlog #325, #326 into M3 (findings 1, 4: small and named, in `check-immutable.sh`); #327 (expected values outside assertions; needs a design) and #328 (wrapped calls in the lint; fix unclear) stay plain issues (row: Split, CR triage, commit order, wave dispatch)
