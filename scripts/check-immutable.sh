@@ -26,7 +26,11 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2
 
 # POSIX sh has no pipefail: each stage writes its own file and its status is checked, so a
 # broken git or awk fails the gate instead of reading as "no hits".
-git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --text --no-textconv -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
+# diff.rust.xfuncname is pinned (-c is read after the local config, and xfuncname wins over funcname), so a
+# local pattern cannot shrink -W's function context. It matches a line that starts with optional
+# `pub(...)`, `async`, `const`, `unsafe`, `extern "..."` and then `fn`, from Rust's grammar.
+fnpat='^[[:space:]]*(pub([[:space:]]*\([^)]*\))?[[:space:]]+)?((async|const|unsafe)[[:space:]]+)*(extern([[:space:]]+"[^"]*")?[[:space:]]+)?fn[[:space:]]'
+git -c core.quotePath=false -c diff.suppressBlankEmpty=false -c "diff.rust.xfuncname=$fnpat" diff --text --no-textconv -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
 awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }

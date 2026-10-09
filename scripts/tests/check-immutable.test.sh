@@ -23,6 +23,8 @@ printf 'fn d() {\n    assert!(r.is_ok());\n    assert!(r.is_ok());\n}\n' > crate
 printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > 'crates/a/tests/my test.rs'
 printf 'fn t() {\n    assert_eq!(x, 1.0);\n}\n' > 'crates/a/tests/é.rs'
 printf 'fn s() {\n    let t = "\n-- (\n";\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/dash.rs
+printf 'fn v() {\n    let want = 1.0;\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    let d = 4;\n    let e = 5;\n    assert_eq!(x, want);\n}\n' > crates/a/tests/val.rs
+printf 'fn w() {\n    assert_eq!(\n        a,\n        1.0,\n        "m",\n        "n",\n        "o",\n        "p",\n    );\n}\n' > crates/a/tests/wide.rs
 printf 'fn b() {\n\n    assert_eq!(x, 1.0);\n}\n' > crates/a/tests/blank.rs
 echo '{"a":1}' > fixtures/a.json
 echo readme > fixtures/README.md
@@ -95,6 +97,17 @@ git config diff.rust.textconv 'sh -c "cat /dev/null"'
 sed -i.bak 's/1.0/2.0/' crates/a/tests/t.rs && rm crates/a/tests/t.rs.bak
 run 'edited assertion under a diff.rust.textconv' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
 git config --unset diff.rust.textconv
+# a local funcname or xfuncname must not shrink -W's function context
+for key in diff.rust.xfuncname diff.rust.funcname; do
+  printf '*.rs diff=rust\n' > .gitattributes
+  git config "$key" .
+  sed -i.bak 's/1.0/2.0/' crates/a/tests/val.rs && rm crates/a/tests/val.rs.bak
+  run "edited expected value under $key=." 1 yes nopr 'crates/a/tests/val.rs:[0-9]+	?.*expected value'
+  printf '*.rs diff=rust\n' > .gitattributes
+  sed -i.bak 's/"p"/"q"/' crates/a/tests/wide.rs && rm crates/a/tests/wide.rs.bak
+  run "edited continuation line under $key=." 1 yes nopr "$(msg 'crates/a/tests/wide.rs:[0-9]+' assertion)"
+  git config --unset "$key"
+done
 printf 'fn t() {\n}\n' > crates/a/tests/t.rs
 printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
 run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
