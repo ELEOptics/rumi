@@ -292,7 +292,7 @@ fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
             // Unnamed volumes keep `gmsh:<tag>`; a named solid with that region would merge with one.
             return Err(Error::RegionName {
                 detail: format!(
-                    "solid {:?} gives region {region:?}, which Gmsh reserves for unnamed volumes; \
+                    "solid {:?} gives region {region:?}, which rumi keeps for unnamed volumes (`gmsh:<volume tag>`); \
                      rename the part",
                     n.name
                 ),
@@ -1024,6 +1024,20 @@ mod tests {
         }];
         let e = region_map(&named).unwrap_err().to_string();
         assert!(e.contains("Shapes/x/gmsh:2"), "{e}");
+    }
+
+    #[test]
+    fn region_map_gmsh_error_names_who_keeps_the_name() {
+        let named = [EntityName {
+            dim: 3,
+            tag: 1,
+            name: "Shapes/x/gmsh:2".into(),
+        }];
+        let e = region_map(&named).unwrap_err().to_string();
+        assert!(
+            e.contains("rumi keeps for unnamed volumes (`gmsh:<volume tag>`)"),
+            "{e}"
+        );
     }
 
     #[test]
