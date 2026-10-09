@@ -9,6 +9,7 @@ use std::fmt;
 use rumi_mesh::VolumeMesh;
 
 mod mesh;
+mod quality;
 
 /// One invariant check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -200,7 +201,12 @@ impl Validate for VolumeMesh {
     /// A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must not read as a
     /// pass.
     fn validate(&self) -> Report {
-        mesh::validate(self)
+        let mut report = mesh::validate(self);
+        // Dihedrals read node indices, so they follow the index check: orientation ran only if it passed.
+        if report.ran.contains(&Check::Orientation) {
+            quality::dihedrals(self, &mut report);
+        }
+        report
     }
 }
 
