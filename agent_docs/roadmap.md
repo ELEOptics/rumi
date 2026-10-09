@@ -1,6 +1,7 @@
 # Roadmap: rumi v1
 
 Status: active
+Waiting on: [#380]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -280,6 +281,8 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-10-09 (`/roadmap next`, headless): waiting on [#380]. The "Lens assembly run / R3" kill criterion fired: row G ended and no re-export of E1-07 has landed (`fixtures/step/` holds the one Onshape export, commit 0409431; nothing on [#132] since the Gmsh probe), so the pick is the user's. Asked: Bending accuracy next without its lens-assembly cross-check (recommended, the runner-up on record; `ccx` is still not installed, so the bar cross-check is its last milestone, [HUMAN]), Agents, the run on the file as exported (drop Lens 2, mount each floating lens), or wait. Weighed for the pick run: plan [#336] left four fail-open gate gaps with reviewer scratch runs, [#349], [#358], [#363], [#365] (no form in `crates/` trips them today; [#364] needs local tampering, [#350] fails closed, [#362] is the lint's rustfmt form); they open the chosen row's first milestone, as D, E and G did with the previous plan's bugs, with [#324], [#368]–[#370], [#379] riding by churn. [#366], [#373], [#345] are settled by PR [#343] (work items [#371], [#372], [#376], [#339] merged without a `Closes` line), to close as fixed elsewhere at the pick. The `rumi-structural`, `rumi-fem`, `rumi-materials` deferrals ([#223], [#225], [#226], [#242], [#235], [#236], [#241]) are absorbed if Bending accuracy is picked; the `rumi-validate` ones ([#270], [#275], [#302], [#311]) and the conditioned ones ([#44], [#79], [#81], [#87], [#287]) keep their conditions.
+
 - 2026-10-09 (plan [#336] done, headless): row G done on PR [#343]: O1–O7 green (`check-immutable.sh` fails an edited literal expected value above an unchanged assertion; `check-immutable.sh` and `lint-predicates.sh` fail when awk or grep breaks; the parsers hold on the [#252] review's forms; `{"glass:top": [5, 5, 50.0001]}` names the top face through `tolerance::PROBE`; two solids whose names end alike, or a solid named `gmsh:<n>`, are `Error::RegionName`; `open_mesh` names a missing file; tests root under `target/tmp`). `scripts/` changed, so `merge.sh` may leave the merge to the user. Left for later rows, filed from reviews: [#349], [#350], [#358], [#362]–[#365] (gate parser edges), [#368]–[#370], [#379] (`rumi-mesh-gmsh` tests, `target/tmp` run dirs, doc wrapping). "Lens assembly run" still waits on a re-export of E1-07 that meshes and bonds ([#132]).
 
 - 2026-10-09 (plan [#336] published, headless): G split on the user's answer "split" on [#337]. The Gmsh 4.15.2 probe of `Cooke Triplet Barrel Demo.step` (plan [#336], Ground truth; posted on [#132]): Lens 2 does not mesh with any tried setting, no lens shares a face with the barrel, and `Image Plane` is a reference disc. G keeps its gate and face-map milestones and is active; the run, E1-07's agent half, E0-05, phos-core reading the export, [#130] and [#94] move to the new row "Lens assembly run" after G, with a kill criterion. The plan cut [#324], [#153] and [#154] from G's scope; [#302] moves with the run.
@@ -471,19 +474,29 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#335]: https://github.com/ELEOptics/rumi/issues/335
 [#336]: https://github.com/ELEOptics/rumi/issues/336
 [#337]: https://github.com/ELEOptics/rumi/issues/337
+[#339]: https://github.com/ELEOptics/rumi/issues/339
 [#34]: https://github.com/ELEOptics/rumi/issues/34
 [#343]: https://github.com/ELEOptics/rumi/issues/343
+[#345]: https://github.com/ELEOptics/rumi/issues/345
 [#349]: https://github.com/ELEOptics/rumi/issues/349
 [#35]: https://github.com/ELEOptics/rumi/issues/35
 [#350]: https://github.com/ELEOptics/rumi/issues/350
 [#358]: https://github.com/ELEOptics/rumi/issues/358
 [#36]: https://github.com/ELEOptics/rumi/issues/36
 [#362]: https://github.com/ELEOptics/rumi/issues/362
+[#363]: https://github.com/ELEOptics/rumi/issues/363
+[#364]: https://github.com/ELEOptics/rumi/issues/364
 [#365]: https://github.com/ELEOptics/rumi/issues/365
+[#366]: https://github.com/ELEOptics/rumi/issues/366
 [#368]: https://github.com/ELEOptics/rumi/issues/368
 [#37]: https://github.com/ELEOptics/rumi/issues/37
 [#370]: https://github.com/ELEOptics/rumi/issues/370
+[#371]: https://github.com/ELEOptics/rumi/issues/371
+[#372]: https://github.com/ELEOptics/rumi/issues/372
+[#373]: https://github.com/ELEOptics/rumi/issues/373
+[#376]: https://github.com/ELEOptics/rumi/issues/376
 [#379]: https://github.com/ELEOptics/rumi/issues/379
+[#380]: https://github.com/ELEOptics/rumi/issues/380
 [#4]: https://github.com/ELEOptics/rumi/issues/4
 [#44]: https://github.com/ELEOptics/rumi/issues/44
 [#45]: https://github.com/ELEOptics/rumi/issues/45
