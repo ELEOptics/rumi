@@ -48,9 +48,10 @@ pub enum Error {
         detail: String,
     },
     /// [`open_mesh`] found two solids with different Gmsh names whose last `/` components are equal, which
-    /// would merge them into one region (one material).
+    /// would merge them into one region (one material), or a named solid whose region starts with `gmsh:`
+    /// (kept for unnamed volumes), which would merge with one.
     RegionName {
-        /// Both raw names and the region they share.
+        /// The raw name or names and the region.
         detail: String,
     },
     /// The mesh [`open_mesh`] read is not a `rumi-validate` pass: a check failed, or no check ran (no tets).
@@ -122,8 +123,9 @@ impl From<std::io::Error> for Error {
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
 /// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
 /// `rumi-validate` check, or on which no check ran, is [`Error::InvalidMesh`], from [`open_mesh`].
-/// Two solids with different names whose last `/` component is equal are [`Error::RegionName`] naming
-/// both, from [`open_mesh`].
+/// Two solids with different names whose last `/` component is equal, or a named solid whose region
+/// starts with `gmsh:` (kept for unnamed volumes), are [`Error::RegionName`] naming it or them, from
+/// [`open_mesh`].
 /// `python3` on `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -207,7 +209,8 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
 /// [`Error::Io`] whose text names the file. Two solids with different names whose last `/` component is
-/// equal are [`Error::RegionName`], naming both. The client-side `gmsh:<id>` checks are defence in depth for a
+/// equal, or a named solid whose region starts with `gmsh:` (kept for unnamed volumes), are
+/// [`Error::RegionName`], naming it or them. The client-side `gmsh:<id>` checks are defence in depth for a
 /// run directory this `mesh.py` did not write (#145).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = read_named(&run_dir.join("mesh.msh"), |p| std::fs::read_to_string(p))?;

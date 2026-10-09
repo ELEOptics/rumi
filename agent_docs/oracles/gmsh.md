@@ -29,7 +29,8 @@ Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
 5. The client reads `mesh.msh` (MSH 4.1 ASCII) with `rumi_mesh::read_msh`, then applies the names: a
    volume's region is the last `/` component of its name (`glass`); two different raw names with the
-   same region (`Shapes/a/1/lens`, `Shapes/b/2/lens`) are `Error::RegionName` naming both, never merged
+   same region (`Shapes/a/1/lens`, `Shapes/b/2/lens`), or a named solid whose region starts with `gmsh:`
+   (kept for unnamed volumes), are `Error::RegionName` naming it or them, never merged
    and never keyed by the full path (Onshape's instance ids change per export). A volume with no name, or one OCCT
    named itself (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps
    region `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
