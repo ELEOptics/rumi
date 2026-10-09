@@ -1,7 +1,7 @@
 # Plan #336: Lens assembly gate and face-map hardening
 
 Status: approved 2026-10-09
-Branch: `plan/336-lens-assembly` PR: #<pr> Depends on: plan #252 Roadmap: `agent_docs/roadmap.md`, row G
+Branch: `plan/336-lens-assembly` PR: #343 Depends on: plan #252 Roadmap: `agent_docs/roadmap.md`, row G
 
 ## Problem
 
