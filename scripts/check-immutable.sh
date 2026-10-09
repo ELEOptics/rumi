@@ -22,9 +22,10 @@ trap 'rm -rf "$tmp"' EXIT
 # Lines added in new untracked .rs files under crates/ count for the move check.
 git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2>/dev/null > "$tmp/untracked" || true
 
-{
-  git diff -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates |
-    awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
+# POSIX sh has no pipefail: each stage writes its own file and its status is checked, so a
+# broken git or awk fails the gate instead of reading as "no hits".
+git diff -W --src-prefix=a/ --dst-prefix=b/ --no-color --no-ext-diff --no-renames "$base" -- crates > "$tmp/diff" || exit 1
+awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!' '
       function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
       BEGIN { while ((getline l < untracked) > 0) added[trim(l)]++ }
       # Old-side bracket depth from an assertion macro line, through context and removed lines,
@@ -55,10 +56,10 @@ git ls-files --others --exclude-standard -z -- 'crates/*.rs' | xargs -r -0 cat 2
           else if (f[i] ~ /\.rs$/ && (ml[i] || t[i] ~ ASSERT))
             print f[i] ":" ln[i] " assertion"
         }
-      }'
-  git diff --name-status --no-renames "$base" -- fixtures |
-    awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1 fixture" }'
-} | sort -u > "$tmp/hits"
+      }' "$tmp/diff" > "$tmp/hits-assert" || exit 1
+git diff --name-status --no-renames "$base" -- fixtures > "$tmp/names" || exit 1
+awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1 fixture" }' "$tmp/names" > "$tmp/hits-fixture" || exit 1
+sort -u "$tmp/hits-assert" "$tmp/hits-fixture" > "$tmp/hits" || exit 1
 
 [ -s "$tmp/hits" ] || exit 0
 
