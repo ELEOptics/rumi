@@ -43,3 +43,16 @@ value (`12` violations, `; and 2 more`); only the setup changes. The edit lands 
 - Rejected: `count` (expect 27 violations and `; and 17 more`: two expected values change, and the test would
   pin conformity's output as well as the cap) and `separate` (run conformity only when orientation passed,
   against this ADR's full check list).
+
+## Amendment 2026-10-08 (CR #295, decided `setup` on #296, work item #297)
+
+The same rule covers `rumi-validate`'s O3 acceptance test `tests/quality.rs`
+`dihedrals_of_regular_and_corner_tets` (from #257). Its helper `mesh_of` builds a lone tet with an empty
+`boundary`, so watertightness (#258) reports its four untagged skin faces. The setup becomes the same tet
+with its four faces tagged under one tag, wound outward, so every check passes. Every assertion keeps its
+value; only the setup changes. The edit lands with #261, under the `tests-changed-approved` label on
+PR #266.
+
+- Rejected: `rule` (a superseding ADR-0022 letting the orchestrator decide such setup edits: broader than any
+  single case approved) and `weaken` (line 35 asserts no orientation violation only: an assertion change, and
+  O3 would no longer show the tets pass every check).
