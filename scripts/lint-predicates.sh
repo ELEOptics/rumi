@@ -44,8 +44,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run='grep -nHE "$0" "$@"; s=$?; [ "$s" -le 1 ] || exit "$s"'
 find crates -path 'crates/rumi-predicates' -prune -o -path '*/src/*' -name '*.rs' -exec sh -c "$run" "$src" {} + > "$tmp/src" || exit 2
-awkrun='nm=$0; cl=$1; prog=$2; shift 2; awk -v nm="$nm" -v cl="$cl" "$prog" "$@"'
-find crates -path 'crates/rumi-predicates' -prune -o -path '*/src/*' -name '*.rs' -exec sh -c "$awkrun" "$nm" "$cl" "$wrapped" {} + > "$tmp/wrap" || exit 2
+find crates -path 'crates/rumi-predicates' -prune -o -path '*/src/*' -name '*.rs' -exec awk -v nm="$nm" -v cl="$cl" "$wrapped" {} + > "$tmp/wrap" || exit 2
 find crates -path 'crates/rumi-predicates' -prune -o -name Cargo.toml -exec sh -c "$run" '^[[:space:]]*robust([.][a-z]+)?[[:space:]]*=' {} + > "$tmp/toml" || exit 2
 out=$(sed -E "s/^([^:]*:[0-9]+):.*/\1: $msg/" "$tmp/src" "$tmp/toml" "$tmp/wrap" | sort -u)
 [ -z "$out" ] || { printf '%s\n' "$out"; exit 1; }
