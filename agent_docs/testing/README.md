@@ -16,8 +16,10 @@ Layers, bottom to top. Every work item says which layers it adds to.
 9. **Contract tests**: every MCP tool schema round-trips; scripted end-to-end session in CI.
 
 ## Immutability (ADR-0011)
-CI job `test-immutability` fails a PR that modifies an existing assertion, a value in
-`rumi-core::tolerance`, or an expected file under `fixtures/`, unless the PR links an accepted ADR and
+The local gate (`scripts/check.sh` runs `scripts/check-immutable.sh`) fails a change that removes an
+assertion line under `crates/` (any removed assertion counts, not only a modified one), a `const` line in
+`rumi-core::tolerance` or a `tests/tolerances.rs`, or modifies or deletes an expected file under `fixtures/`
+(`.md` files excepted), unless the same line is added elsewhere (a move) or the PR links an accepted ADR and
 carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
 start that way and are unskipped by their milestone's last work item (`agent_docs/agents/workflow.md`).

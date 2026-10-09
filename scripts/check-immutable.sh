@@ -1,0 +1,56 @@
+#!/usr/bin/env sh
+# ADR-0011: tests are immutable. Fails on a removed assertion line under crates/*.rs, a removed `const`
+# line in crates/rumi-core/src/tolerance.rs or crates/*/tests/tolerances.rs, or a modified or deleted
+# non-.md file under fixtures/, against the merge base with origin/<default branch>. A removed line that
+# is added elsewhere in the diff is a move and passes. Only after a hit does it ask GitHub (`gh pr view`)
+# for the `tests-changed-approved` label, which is the human's approval; no PR counts as no label.
+set -eu
+cd "$(dirname "$0")/.."
+
+def=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+def=${def:-main}
+base=$(git merge-base HEAD "origin/$def" 2>/dev/null) || {
+  echo "check-immutable: no merge base with origin/$def; fetch it (git fetch origin $def)"
+  exit 1
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Lines added in new untracked files under crates/ count for the move check.
+git ls-files --others --exclude-standard -z -- crates | xargs -0 cat 2>/dev/null > "$tmp/untracked" || true
+
+{
+  git diff -U0 --no-color --no-ext-diff --no-renames "$base" -- crates |
+    awk -v untracked="$tmp/untracked" '
+      function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+      BEGIN { while ((getline l < untracked) > 0) added[trim(l)] = 1 }
+      /^--- / { file = substr($0, 7); next }
+      /^\+\+\+ / { next }
+      /^@@ / { split($2, a, /[-,]/); old = a[2]; next }
+      /^\+/ { added[trim(substr($0, 2))] = 1; next }
+      /^-/ { n++; f[n] = file; ln[n] = old++; t[n] = trim(substr($0, 2)) }
+      END {
+        for (i = 1; i <= n; i++) {
+          if (t[i] in added) continue
+          tol = (f[i] == "crates/rumi-core/src/tolerance.rs" || f[i] ~ /^crates\/[^\/]+\/tests\/tolerances\.rs$/)
+          if (tol && t[i] ~ /(^|[ \t])const[ \t]/) print f[i] ":" ln[i] " tolerance"
+          else if (f[i] ~ /\.rs$/ && t[i] ~ /(^|[^A-Za-z0-9_])(prop_)?assert(_eq|_ne)?!|(^|[^A-Za-z0-9_])assert_(relative|abs_diff)_eq!/)
+            print f[i] ":" ln[i] " assertion"
+        }
+      }'
+  git diff --name-status --no-renames "$base" -- fixtures |
+    awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1 fixture" }'
+} | sort -u > "$tmp/hits"
+
+[ -s "$tmp/hits" ] || exit 0
+
+while read -r where kind; do
+  echo "check-immutable: $where removed $kind; needs an ADR and the tests-changed-approved label (ADR-0011)"
+done < "$tmp/hits"
+
+if labels=$(gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -q '"tests-changed-approved"'; then
+  echo "check-immutable: tests-changed-approved label present"
+  exit 0
+fi
+exit 1
