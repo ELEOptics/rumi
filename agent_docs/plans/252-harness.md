@@ -202,3 +202,4 @@ Proves: O4, O5, O6
 - 2026-10-08 headless: CR #288 accepted (stale `rumi-validate` README Key types after #257, not Core): folded into #259, whose Files already list the README; no new item (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-08 headless: CR #289 (from #258), part 1 accepted: `rumi-validate` depends on `rumi-core` (path, downward, no new external crate, as CR #267) so #258 names `tolerance::COINCIDENT`; #258's Files gain `crates/rumi-validate/Cargo.toml` once part 2 is decided (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-08 headless: CR #289 part 2 escalated: wiring the M2 checks into `validate` changes the `ran()` and `sites` assertions of two M1 `mesh.rs` tests (ADR-0011) (row: Security triggers, ..., changing an oracle or acceptance test)
+- 2026-10-08 #290 (user): update
