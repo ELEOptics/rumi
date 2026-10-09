@@ -474,7 +474,8 @@ mod tests {
 
     #[test]
     fn out_of_range_index_skips_dihedrals() {
-        // oracle: property ADR-0021: dihedrals read node indices, so an index violation leaves them unfilled.
+        // oracle: property quality.rs `dihedrals` precondition (every tet index within `nodes`) and lib.rs
+        // `Validate` rustdoc: dihedrals read node indices, so an index violation leaves them unfilled.
         let mut mesh = corner_tet(false);
         mesh.tets = vec![[0, 1, 2, 9]];
         let report = mesh.validate();
