@@ -1,6 +1,12 @@
 #!/usr/bin/env sh
 # Fails when a change touches source without touching a test. TDD enforcement, not a suggestion.
 # Usage: check-tests-touched.sh [<git range>]   (default: staged changes). Paths: scripts/workflow.env.
+# A source file whose changed lines (`git diff -U0`) are all exempt needs no test. Exempt:
+#   comment-only     every added and removed line of the hunk is blank or a `//` comment (`//`, `///`, `//!`);
+#   test-module-only the hunk lies after the file's first column-0 `#[cfg(test)]` line that is directly
+#                    followed by `mod <name> {` (new side; old side too when lines were removed). Rust
+#                    convention keeps `mod tests` last, so everything after it counts as test code.
+# A file passes when each of its hunks is exempt; any other hunk (code, or code mixed with comments) fails as before.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 . scripts/workflow.env
@@ -13,6 +19,41 @@ blob() {
     *..*) git show "${range##*..}:$1" ;;
     *) cat "$1" ;;
   esac
+}
+
+# the old side of the diff: HEAD for staged changes, else the range's start
+oldblob() {
+  case $range in
+    '') git show "HEAD:$1" ;;
+    *..*) git show "${range%%..*}:$1" ;;
+    *) git show "$range:$1" ;;
+  esac
+}
+# line number of the first column-0 `#[cfg(test)]` directly followed by `mod <name> {`, else nothing (stdin)
+testmod_line() {
+  awk 'prev && /^(pub(\([a-z]+\))? )?mod [A-Za-z0-9_]+ *\{/ { print prev; exit }
+       { prev = ($0 ~ /^#\[cfg\(test\)\][[:space:]]*$/) ? NR : 0 }'
+}
+# exits 0 when every hunk of $1 is exempt (see the header)
+only_exempt_lines() {
+  tn=$(blob "$1" 2>/dev/null | testmod_line || true)
+  to=$(oldblob "$1" 2>/dev/null | testmod_line || true)
+  # one line per hunk: old start, old count, new start, new count, 1 if it changes a line that is not blank or `//`
+  changed -U0 -- "$1" | awk '
+    function flush() { if (h) print oa, ob, na, nb, code }
+    /^@@ / { flush(); h = 1; code = 0
+      o = $2; n = $3; sub(/^-/, "", o); sub(/^\+/, "", n)
+      oa = o; ob = 1; if (index(o, ",")) { split(o, x, ","); oa = x[1]; ob = x[2] }
+      na = n; nb = 1; if (index(n, ",")) { split(n, y, ","); na = y[1]; nb = y[2] }
+      next }
+    h && /^[+-]/ && $0 !~ /^[+-][[:space:]]*(\/\/.*)?$/ { code = 1 }
+    END { flush() }' \
+  | while read -r oa ob na nb code; do
+      [ "$code" = 0 ] && continue
+      [ "$nb" != 0 ] || [ "$ob" != 0 ] || exit 1
+      if [ "$nb" != 0 ]; then [ -n "$tn" ] && [ "$na" -gt "$tn" ] || exit 1; fi
+      if [ "$ob" != 0 ]; then [ -n "$to" ] && [ "$oa" -gt "$to" ] || exit 1; fi
+    done
 }
 
 files=$(changed --name-only)
@@ -36,6 +77,11 @@ src=$(printf '%s\n' "$files" | grep -E "$SRC_RE" | grep -vE "$TEST_RE" || true)
 printf '%s\n' "$files" | grep -qE "$TEST_RE" && exit 0
 # or a source diff adds an inline test (Rust #[cfg(test)], ...)
 [ -n "$INLINE_RE" ] && changed -- $src | grep -qE "^\+.*($INLINE_RE)" && exit 0
+
+# or every changed source file changes only comment lines or test-module lines
+all_exempt=1
+for f in $src; do only_exempt_lines "$f" || { all_exempt=0; break; }; done
+[ "$all_exempt" = 1 ] && exit 0
 
 echo "check-tests-touched: source changed without a test${range:+ in $range}:" >&2
 printf '  %s\n' $src >&2
