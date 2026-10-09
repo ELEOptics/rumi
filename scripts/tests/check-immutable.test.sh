@@ -87,6 +87,9 @@ git config diff.suppressBlankEmpty true
 sed -i.bak 's/1.0/2.0/' crates/a/tests/blank.rs && rm crates/a/tests/blank.rs.bak
 run 'edited assertion under diff.suppressBlankEmpty' 1 yes nopr "$(msg 'crates/a/tests/blank.rs:3' assertion)"
 git config --unset diff.suppressBlankEmpty
+printf '*.rs -diff\n' > .gitattributes
+sed -i.bak 's/1.0/2.0/' crates/a/tests/t.rs && rm crates/a/tests/t.rs.bak
+run 'edited assertion under *.rs -diff' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
 printf 'fn t() {\n}\n' > crates/a/tests/t.rs
 printf '    assert_eq!(x, 1.0);\n' > crates/a/scratch.txt
 run 'deleted assertion, lines kept in untracked scratch.txt' 1 yes nopr "$(msg 'crates/a/tests/t.rs:[0-9]+' assertion)"
