@@ -1,6 +1,6 @@
 # Plan #336: Lens assembly gate and face-map hardening
 
-Status: approved 2026-10-09
+Status: done 2026-10-09
 Branch: `plan/336-lens-assembly` PR: #343 Depends on: plan #252 Roadmap: `agent_docs/roadmap.md`, row G
 
 ## Problem
@@ -216,3 +216,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-09 headless: review M2 round 3 (0 blocking, 3 backlog). Backlog #376, #377, #378 into M2 (findings 2, 1, 3: small, named, in `lib.rs` and the region rule M2 changed; round 3, as in M1) (row: Choose, add or reorder rows; scope inside the row). M2 is reviewed again once they land; that round's backlog stays plain issues.
 - 2026-10-09 headless: review M2 round 4: 0 blocking. Its one backlog finding came after round 3, so it stays plain issue #379 (re-wrap two doc lines) (row: Choose, add or reorder rows; scope inside the row).
 - 2026-10-09 headless: M2 accepted. The oracles of O3–O6 are `closed-form` and `spec`; their tests run unskipped and green; the full `scripts/check.sh` is green on 7f51ea4. No CI checks. M2 exercises no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-09 headless: `CLAUDE.md` commands re-verified on 66a7cca: `core.hooksPath` is `.githooks`, `cargo-deny` 0.20.2, `uv` and the Gmsh venv (4.15.2) present, edition 2024; the full `scripts/check.sh` (which runs `cargo test --workspace` and `scripts/test-scripts.sh`) runs in `scripts/push.sh` on this commit
+- 2026-10-09 headless: plan done; roadmap row G marked done (row: Choose, add or reorder rows)
+- 2026-10-09 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
