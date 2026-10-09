@@ -32,7 +32,8 @@ pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
 }
 
 /// The checks of [`Validate for VolumeMesh`](crate::Validate): index, then orientation and conformity if index
-/// passed, then watertightness, manifoldness and Euler if conformity passed.
+/// passed, then watertightness, manifoldness and Euler if conformity passed. The dihedral histogram and range
+/// are filled once index passed.
 pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
     if mesh.tets.is_empty() {
@@ -42,6 +43,7 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
         return report;
     }
     let faces = face_map(mesh);
+    crate::quality::dihedrals(mesh, &mut report);
     orientation(mesh, &faces, &mut report);
     if conformity(mesh, &faces, &mut report) {
         watertightness(mesh, &faces, &mut report);
@@ -468,5 +470,16 @@ mod tests {
             report.violations()[0].to_string(),
             "index: tet 1 breaks regions parallel to tets (regions: 3, tets: 2)"
         );
+    }
+
+    #[test]
+    fn out_of_range_index_skips_dihedrals() {
+        // oracle: property ADR-0021: dihedrals read node indices, so an index violation leaves them unfilled.
+        let mut mesh = corner_tet(false);
+        mesh.tets = vec![[0, 1, 2, 9]];
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index]);
+        assert_eq!(report.dihedral_histogram().iter().sum::<usize>(), 0);
+        assert_eq!(report.min_dihedral(), None);
     }
 }

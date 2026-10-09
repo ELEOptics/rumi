@@ -198,16 +198,12 @@ pub trait Validate {
 }
 
 impl Validate for VolumeMesh {
-    /// Runs the index check, then, if it found nothing (the others would index out of range), orientation.
-    /// A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must not read as a
-    /// pass.
+    /// Runs the index check first; orientation and conformity follow if it passed; watertightness,
+    /// manifoldness and Euler follow if conformity passed; the dihedral histogram and range are filled once
+    /// index passed. A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must
+    /// not read as a pass.
     fn validate(&self) -> Report {
-        let mut report = mesh::validate(self);
-        // Dihedrals read node indices, so they follow the index check: orientation ran only if it passed.
-        if report.ran.contains(&Check::Orientation) {
-            quality::dihedrals(self, &mut report);
-        }
-        report
+        mesh::validate(self)
     }
 }
 
