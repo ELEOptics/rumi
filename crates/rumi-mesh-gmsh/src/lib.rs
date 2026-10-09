@@ -122,6 +122,8 @@ impl From<std::io::Error> for Error {
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
 /// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
 /// `rumi-validate` check, or on which no check ran, is [`Error::InvalidMesh`], from [`open_mesh`].
+/// Two solids with different names whose last `/` component is equal are [`Error::RegionName`] naming
+/// both, from [`open_mesh`].
 /// `python3` on `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
@@ -204,7 +206,8 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
-/// [`Error::Io`] whose text names the file. The client-side `gmsh:<id>` checks are defence in depth for a
+/// [`Error::Io`] whose text names the file. Two solids with different names whose last `/` component is
+/// equal are [`Error::RegionName`], naming both. The client-side `gmsh:<id>` checks are defence in depth for a
 /// run directory this `mesh.py` did not write (#145).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = read_named(&run_dir.join("mesh.msh"), |p| std::fs::read_to_string(p))?;

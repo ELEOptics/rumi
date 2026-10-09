@@ -15,6 +15,8 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
+  Two solids with different names whose last `/` component is equal are `Error::RegionName`, naming both;
+  `mesh_step` passes it through.
 - `Error::InvalidMesh(Report)`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message
