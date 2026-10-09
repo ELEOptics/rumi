@@ -1,5 +1,5 @@
 //! Plan #336 M2, O3 to O5: a hand-typed face-map point names its face, two volumes whose names end alike
-//! are an error, and a run directory with no `mesh.msh` names the file. Skipped until #342 unskips them.
+//! are an error, and a run directory with no `mesh.msh` names the file.
 //!
 //! oracle: closed-form the two-slab geometry (`fixtures/README.md`: the glass top face is z = 50 mm;
 //! 0.01 mm is beyond the typed-point tolerance) for O3; spec #93 (a silent merge gives both solids one
@@ -35,10 +35,12 @@ fn two_slab_with_map(dir: &Path, faces: &str) -> PathBuf {
 }
 
 #[test]
-#[ignore = "#342: the typed-point tolerance (#91) is not in yet"]
 fn typed_point_names_the_top_face() {
     let dir = scratch("typed");
-    let step = two_slab_with_map(&dir, r#"{"glass:top": [5, 5, 50.0001]}"#);
+    let step = two_slab_with_map(
+        &dir,
+        r#"{"glass:top": [5, 5, 50.0001], "metal:bottom": [5, 5, 0]}"#,
+    );
     let (run, mesh) = mesh_step(&step, Length::new(5.0), &dir.join("runs"))
         .unwrap_or_else(|e| panic!("50.0001 should name glass:top: {e}"));
     let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
@@ -69,7 +71,6 @@ fn typed_point_names_the_top_face() {
 }
 
 #[test]
-#[ignore = "#342: open_mesh merging same-ending names (#93) is not fixed yet"]
 fn regions_ending_alike_are_an_error_naming_both() {
     let dir = scratch("alike");
     let step = fixture("two_slab.step");
@@ -96,7 +97,6 @@ fn regions_ending_alike_are_an_error_naming_both() {
 }
 
 #[test]
-#[ignore = "#342: open_mesh's read errors do not name the path (#119) yet"]
 fn open_mesh_names_the_missing_file() {
     let dir = scratch("empty");
     let e = match open_mesh(&dir) {
