@@ -22,6 +22,15 @@ carries the `tests-changed-approved` label set by the human. It also fails on a 
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
 start that way and are unskipped by their milestone's last work item (`agent_docs/agents/workflow.md`).
 
+## Shell script tests
+Each gate script under `scripts/` is tested by `scripts/tests/<name>.test.sh` (plain `sh`), run by
+`scripts/test-scripts.sh`, which `scripts/check.sh` runs in the full gate and under `--fast` when the change
+touches `scripts/`. Each test carries `# oracle: <kind> <source>`. Exit 0 = pass, 77 = skip, anything else = fail.
+A skip prints `skip: #<issue>: why` (ADR-0011's form); the runner fails a skip without it. Output is one line per
+test: `<name>: pass`, `<name>: skip (#<n>: why)` or `<name>: FAIL`. An acceptance test starts skipped and runs
+anyway under `sh scripts/test-scripts.sh --include-ignored`, as `cargo test -- --include-ignored` does; the
+milestone's last work item removes the skip.
+
 ## Tolerances in tests
 Every numeric tolerance in a test is a named constant from `rumi-core::tolerance` or from the
 crate's `tests/tolerances.rs` with a justification comment. No inline numbers.

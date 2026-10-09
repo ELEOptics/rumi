@@ -16,6 +16,8 @@ if [ "${1:-}" = --fast ]; then
   # What the worker touched: tracked changes plus new files.
   changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
   [ -n "$changed" ] || { echo "check.sh --fast: nothing changed"; exit 0; }
+  # A change under scripts/ can break a gate script: run their tests.
+  ! printf '%s\n' "$changed" | grep -q '^scripts/' || sh scripts/test-scripts.sh
   # A workspace-level change can break any crate: fall through to the full gate.
   if ! printf '%s\n' "$changed" | grep -qE '^Cargo\.(toml|lock)$'; then
     pkgs=""
@@ -30,6 +32,7 @@ if [ "${1:-}" = --fast ]; then
   fi
 fi
 
+sh scripts/test-scripts.sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
