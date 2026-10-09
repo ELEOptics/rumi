@@ -37,7 +37,6 @@ fn fixtures_pass_orientation() {
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn fixtures_pass_every_check() {
     // oracle: property plan #252 O2 (every check in `Check::ALL` ran, no violation) and O3 (the dihedral
     // histogram counts 6 dihedrals per tet).

@@ -61,7 +61,6 @@ fn found_check(report: &Report, check: Check) -> bool {
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn coincident_nodes_fail_conformity() {
     // Tet 0 is the unit corner tet. Tet 1 reuses its z = 0 face through nodes 4, 5, 6, coincident with
     // 0, 1, 2, below it at node 7. Eight faces, all tagged.
@@ -102,7 +101,6 @@ fn coincident_nodes_fail_conformity() {
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn shared_vertex_fails_manifoldness_and_euler() {
     // Unit corner tet and its mirror through the origin, sharing node 0 only. V = 7, E = 12, F = 8, T = 2:
     // 2 (V - E + F - T) = 2; the skin has V = 7, E = 12, F = 8: chi = 3.
@@ -133,7 +131,6 @@ fn shared_vertex_fails_manifoldness_and_euler() {
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn shared_edge_fails_manifoldness_and_euler() {
     // Unit corner tet and a tet below it sharing the edge 0-1 only. V = 6, E = 11, F = 8, T = 2:
     // 2 (V - E + F - T) = 2; the skin has V = 6, E = 11, F = 8: chi = 3.
@@ -163,7 +160,6 @@ fn shared_edge_fails_manifoldness_and_euler() {
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn untagged_face_fails_watertightness() {
     // Two tets sharing the face 0-1-2; the skin has six triangles and the first is left out of `boundary`.
     // V = 5, E = 9, F = 6 on the skin: chi = 2 = 2 (5 - 9 + 7 - 2), so Euler holds.

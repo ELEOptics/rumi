@@ -6,6 +6,8 @@
 
 mod tolerances;
 
+use std::collections::BTreeMap;
+
 use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_validate::Validate;
@@ -23,12 +25,15 @@ fn mesh_of(points: [[f64; 3]; 4]) -> VolumeMesh {
             .collect(),
         tets: vec![[0, 1, 2, 3]],
         regions: vec!["gmsh:1".to_string()],
-        ..VolumeMesh::default()
+        // The tet's four faces under one tag, each wound outward for a positive tet (ADR-0021).
+        boundary: BTreeMap::from([(
+            "gmsh:1".to_string(),
+            vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+        )]),
     }
 }
 
 #[test]
-#[ignore = "#261: M2 acceptance"]
 fn dihedrals_of_regular_and_corner_tets() {
     // Regular: alternate corners of the cube [-1, 1]^3, ordered so that orient3d is Positive.
     let regular = mesh_of([[1., 1., 1.], [-1., -1., 1.], [-1., 1., -1.], [1., -1., -1.]]);
