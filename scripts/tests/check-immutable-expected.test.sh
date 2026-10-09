@@ -46,6 +46,18 @@ fn inched() {
     assert!((t - tall).abs() <= TOL);
 }
 
+fn rawq() {
+    let want = r#"{"k": 1}"#;
+    assert_eq!(got(), want);
+}
+
+fn rawlet() {
+    let u = r#"see "http://x" now"#;
+    let high = 900.0;
+    let t = measure();
+    assert!((t - high).abs() <= TOL);
+}
+
 fn rooted() {
     let root = temp_root();
     let e = f().unwrap_err();
@@ -104,6 +116,12 @@ run 'edited literal let after a quote char literal' 1 'crates/a/tests/w\.rs:[0-9
 
 sed -i.bak 's/600.0/601.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
 run 'edited literal let after a trailing comment with a lone quote' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
+
+sed -i.bak 's/{"k": 1}/{"k": 2}/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
+run 'edited raw string with inner quotes an assertion reads' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
+
+sed -i.bak 's/900.0/901.0/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak
+run 'edited literal let after a raw string with inner quotes' 1 'crates/a/tests/w\.rs:[0-9]+ expected value'
 
 # the binding moves below another line; the assertion is unchanged
 sed -i.bak -e '/let want = 300.0;/d' -e 's/let t = measure();/let t = measure();\n    let want = 300.0;/' crates/a/tests/w.rs && rm crates/a/tests/w.rs.bak

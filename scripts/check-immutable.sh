@@ -50,7 +50,7 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
       # True when a `let` right-hand side is only literals: numbers, strings, chars, bool, and
       # arrays or tuples of them.
       function islit(r,   lead, trail) {
-        gsub(/r#*"[^"]*"#*/, "~", r); gsub(/"([^"\\]|\\.)*"/, "~", r)
+        gsub(/r#"([^"]|"[^#])*"#/, "~", r); gsub(/r"[^"]*"/, "~", r); gsub(/"([^"\\]|\\.)*"/, "~", r)
         gsub(/\047([^\047\\]|\\.)\047/, "~", r)
         # A trailing `// comment` after the `;` (strings are already gone, so a `//` inside one cannot match).
         sub(/;[ \t]*\/\/[^\n]*$/, ";", r)
@@ -76,7 +76,7 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
           acc = x; nspan++; inlet = 1
         } else acc = acc "\n" body
         cur = nspan; sname[cur] = lname; shunk[cur] = hunk
-        x = acc; gsub(/\047([^\047\\]|\\.)\047/, "", x); gsub(/r#*"[^"]*"#*/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
+        x = acc; gsub(/\047([^\047\\]|\\.)\047/, "", x); gsub(/r#"([^"]|"[^#])*"#/, "", x); gsub(/r"[^"]*"/, "", x); gsub(/"([^"\\]|\\.)*"/, "", x)
         # Strings are gone, so any `//` left starts a comment; a lone `"` in one must not hold the `let` open.
         gsub(/\/\/[^\n]*/, "", x)
         if (x ~ /"/) return cur
