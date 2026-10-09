@@ -881,62 +881,30 @@ mod tests {
         assert!(!root.exists(), "no run is made without gmsh");
     }
 
-    /// One unit tet (nodes 1-4 at the origin and the unit points on x, y, z; `1 2 3 4` is positive) and
-    /// its four faces, each its own surface entity. Surfaces 3 and 4 are wound outward; surface 1 (z = 0,
-    /// `1 2 3`, normal +z) and surface 2 (y = 0, `1 4 2`, normal +y) are wound into the tet.
-    const TWO_INWARD_MSH: &str = "$MeshFormat
-4.1 0 8
-$EndMeshFormat
-$Entities
-0 0 4 1
-1 0 0 0 1 1 0 0 0
-2 0 0 0 1 0 1 0 0
-3 0 0 0 0 1 1 0 0
-4 0 0 0 1 1 1 0 0
-1 0 0 0 1 1 1 0 4 1 2 3 4
-$EndEntities
-$Nodes
-1 4 1 4
-3 1 0 4
-1
-2
-3
-4
-0 0 0
-1 0 0
-0 1 0
-0 0 1
-$EndNodes
-$Elements
-5 5 1 5
-2 1 2 1
-1 1 2 3
-2 2 2 1
-2 1 4 2
-2 3 2 1
-3 1 4 3
-2 4 2 1
-4 2 3 4
-3 1 4 1
-5 1 2 3 4
-$EndElements
-";
-
     #[test]
     fn invalid_mesh_display_names_check_and_face() {
-        // oracle: property CONVENTIONS.md Meshes: boundary triangles are wound with the outward normal;
-        // the MSH is hand-written to the Gmsh reference manual, "MSH file format version 4.1" (ASCII).
-        let dir =
-            std::env::temp_dir().join(format!("rumi-mesh-gmsh-invalid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("mesh.msh"), TWO_INWARD_MSH).unwrap();
-        std::fs::write(dir.join("names.json"), "[]").unwrap();
-
-        let e = match open_mesh(&dir) {
-            Ok(_) => panic!("open_mesh accepted a mesh with two inward triangles"),
-            Err(e) => e,
+        // oracle: property CONVENTIONS.md Meshes: boundary triangles are wound with the outward normal.
+        let p = |x: f64, y: f64, z: f64| rumi_core::Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
         };
-        println!("{e}");
+        // The unit corner tet (`0 1 2 3` is positive) and its four faces, each its own tag. `gmsh:1`
+        // (z = 0, `0 1 2`, normal +z) and `gmsh:2` (y = 0, `0 3 1`, normal +y) are wound into the tet;
+        // `gmsh:3` and `gmsh:4` are wound outward.
+        let mesh = VolumeMesh {
+            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["r".to_string()],
+            boundary: BTreeMap::from([
+                ("gmsh:1".to_string(), vec![[0, 1, 2]]),
+                ("gmsh:2".to_string(), vec![[0, 3, 1]]),
+                ("gmsh:3".to_string(), vec![[0, 3, 2]]),
+                ("gmsh:4".to_string(), vec![[1, 2, 3]]),
+            ]),
+        };
+
+        let e = Error::InvalidMesh(mesh.validate());
         assert!(format!("{e:?}").starts_with("InvalidMesh"), "{e:?}");
         let shown = e.to_string();
         assert!(shown.starts_with("invalid mesh: "), "{shown}");
