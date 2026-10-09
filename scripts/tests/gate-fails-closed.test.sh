@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
 # oracle: spec #333 (the failure it reproduced): a text tool that breaks (exit 2) must fail the gate, not pass it. check-immutable.sh exits non-zero and prints the stub awk's error on an edited assertion; lint-predicates.sh exits non-zero on a clean tree when grep exits 2.
 set -eu
-if [ -z "${INCLUDE_IGNORED:-}" ]; then
-  echo "skip: #339: the fix lands in #333; #339 unskips this test"
-  exit 77
-fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
 # oracle: spec ADR-0011 ("an existing ... expected value") and #327's scratch-repo evidence: scripts/check-immutable.sh exits 1, naming `<file>:<line> expected value`, when a literal `let` that an unchanged assertion reads is edited, and exits 0 when the binding only moves, when a literal no assertion reads is edited, or when a non-literal `let` an assertion reads is rewritten.
 set -eu
-if [ -z "${INCLUDE_IGNORED:-}" ]; then
-  echo "skip: #339: the fix lands in #327; #339 unskips this test"
-  exit 77
-fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
