@@ -1,0 +1,54 @@
+#!/usr/bin/env sh
+# oracle: spec issue #281 (user decision `hook`) and agent_docs/agents/workflow.md, TDD: scripts/check-tests-touched.sh
+# passes a source diff of comment lines only, or of lines after the first `#[cfg(test)]` + `mod x {`, and
+# fails any other changed source line. Exit 0 = pass, else fail.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+git init -q .
+git config user.email t@t
+git config user.name t
+mkdir -p scripts crates/a/src
+cp "$here/check-tests-touched.sh" "$here/workflow.env" scripts/
+f=crates/a/src/lib.rs
+cat > $f <<'RS'
+pub fn a() -> u32 { 1 }
+/// doc one
+pub fn b() -> u32 { 2 }
+#[cfg(test)]
+fn helper() -> u32 { 3 }
+pub fn c() -> u32 { 4 }
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t() { assert_eq!(1, 1); }
+}
+RS
+git add -A && git commit -qm base
+git branch a
+
+fail=0
+# expect <pass|fail> <name> <sed expression...>: edit $f, stage, run the hook, restore
+expect() {
+  want=$1; name=$2; shift 2
+  git checkout -q a -- $f
+  sed "$@" $f > $f.new && mv $f.new $f
+  git add -A
+  if sh scripts/check-tests-touched.sh >/dev/null 2>&1; then got=pass; else got=fail; fi
+  if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: want $want, got $got"; fail=1; fi
+  git reset -q --hard a
+}
+expect pass '1 changed /// line passes' -e 's|/// doc one|/// doc two|'
+expect pass '2 changed line in mod tests passes' -e 's|assert_eq!(1, 1)|assert_eq!(2, 2)|'
+expect fail '3 changed code line fails' -e 's|{ 1 }|{ 9 }|'
+expect fail '4 /// change plus code change fails' -e 's|/// doc one|/// doc two|' -e 's|{ 1 }|{ 9 }|'
+expect fail '5 code change after a lone #[cfg(test)] fn fails' -e 's|{ 4 }|{ 9 }|'
+
+# 6: the same comment-only change, committed, in range mode `a..` (a..HEAD)
+sed -e 's|/// doc one|/// doc two|' $f > $f.new && mv $f.new $f
+git add -A && git commit -qm doc
+if sh scripts/check-tests-touched.sh 'a..' >/dev/null 2>&1; then got=pass; else got=fail; fi
+if [ "$got" = pass ]; then echo "ok   6 comment-only passes in range mode"; else echo "FAIL 6 comment-only in range mode: want pass, got $got"; fail=1; fi
+exit $fail

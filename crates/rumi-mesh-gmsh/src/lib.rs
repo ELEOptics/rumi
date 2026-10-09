@@ -10,6 +10,7 @@ use rumi_core::Length;
 use rumi_core::tolerance::COINCIDENT;
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use rumi_validate::{Report, Validate};
 use serde::Deserialize;
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
@@ -46,7 +47,14 @@ pub enum Error {
         /// Which face name, and why.
         detail: String,
     },
+    /// The mesh [`open_mesh`] read is not a `rumi-validate` pass: a check failed, or no check ran (no tets).
+    /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
+    /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
+    InvalidMesh(Report),
 }
+
+/// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
+const SHOWN_VIOLATIONS: usize = 10;
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,6 +73,24 @@ impl std::fmt::Display for Error {
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
+            // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
+            // this line into `Failed { detail }`. The report keeps the full list.
+            Error::InvalidMesh(report) if report.ran().is_empty() => {
+                write!(f, "invalid mesh: {report}")
+            }
+            Error::InvalidMesh(report) => {
+                let all = report.violations();
+                let found: Vec<String> = all
+                    .iter()
+                    .take(SHOWN_VIOLATIONS)
+                    .map(|v| v.to_string())
+                    .collect();
+                write!(f, "invalid mesh: {}", found.join("; "))?;
+                if all.len() > SHOWN_VIOLATIONS {
+                    write!(f, "; and {} more", all.len() - SHOWN_VIOLATIONS)?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -87,8 +113,9 @@ impl From<std::io::Error> for Error {
 /// twice, a point that is not three finite numbers, a point on no surface, on more than one, or on an
 /// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
-/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). `python3` on
-/// `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
+/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
+/// `rumi-validate` check, or on which no check ran, is [`Error::InvalidMesh`], from [`open_mesh`].
+/// `python3` on `PATH` must import `gmsh` [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`).
 pub fn mesh_step(
     step: &Path,
     mesh_size: Length,
@@ -158,7 +185,8 @@ fn mesh_step_with(
 /// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
 /// get its STEP name as region; the faces the face map named take their map names. A map name on an
 /// interior surface, on a surface another name already took, or equal to another surface's
-/// `gmsh:<id>` tag is [`Error::FaceMap`].
+/// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
+/// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`].
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = std::fs::read_to_string(run_dir.join("mesh.msh"))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
@@ -214,6 +242,10 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
             });
         }
         mesh.boundary.insert(face.name.clone(), tris);
+    }
+    let report = mesh.validate();
+    if !report.is_pass() {
+        return Err(Error::InvalidMesh(report));
     }
     Ok(mesh)
 }
@@ -847,5 +879,86 @@ mod tests {
         assert!(matches!(e, Error::GmshUnavailable { .. }), "{e:?}");
         assert!(e.to_string().contains(REQUIREMENTS), "{e}");
         assert!(!root.exists(), "no run is made without gmsh");
+    }
+
+    #[test]
+    fn invalid_mesh_display_names_check_and_face() {
+        // oracle: property CONVENTIONS.md Meshes: boundary triangles are wound with the outward normal.
+        let p = |x: f64, y: f64, z: f64| rumi_core::Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        // The unit corner tet (`0 1 2 3` is positive) and its four faces, each its own tag. `gmsh:1`
+        // (z = 0, `0 1 2`, normal +z) and `gmsh:2` (y = 0, `0 3 1`, normal +y) are wound into the tet;
+        // `gmsh:3` and `gmsh:4` are wound outward.
+        let mesh = VolumeMesh {
+            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["r".to_string()],
+            boundary: BTreeMap::from([
+                ("gmsh:1".to_string(), vec![[0, 1, 2]]),
+                ("gmsh:2".to_string(), vec![[0, 3, 1]]),
+                ("gmsh:3".to_string(), vec![[0, 3, 2]]),
+                ("gmsh:4".to_string(), vec![[1, 2, 3]]),
+            ]),
+        };
+
+        let e = Error::InvalidMesh(mesh.validate());
+        assert!(format!("{e:?}").starts_with("InvalidMesh"), "{e:?}");
+        let shown = e.to_string();
+        assert!(shown.starts_with("invalid mesh: "), "{shown}");
+        for face in ["gmsh:1", "gmsh:2"] {
+            let want = format!("orientation: face {face:?} triangle 0 is wound inward");
+            assert!(shown.contains(&want), "{want} not in: {shown}");
+        }
+        assert!(
+            !shown.contains("gmsh:3") && !shown.contains("gmsh:4"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn invalid_mesh_display_caps_at_ten() {
+        // oracle: spec #269: Display shows the first 10 violations, then `; and <k> more`.
+        let p = |x: f64, y: f64, z: f64| rumi_core::Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        // Twelve disjoint unit corner tets, each on its own four nodes and wound `0 2 1 3`, so each is
+        // inverted. Each tet's four faces are tagged and wound outward (ADR-0021): orientation alone fails.
+        let mut nodes = Vec::new();
+        let mut tets = Vec::new();
+        let mut skin = Vec::new();
+        for k in 0..12 {
+            let (x, n) = (10. * k as f64, 4 * k);
+            nodes.extend([p(x, 0., 0.), p(x + 1., 0., 0.), p(x, 1., 0.), p(x, 0., 1.)]);
+            tets.push([n, n + 2, n + 1, n + 3]);
+            skin.extend([
+                [n, n + 2, n + 1],
+                [n, n + 1, n + 3],
+                [n, n + 3, n + 2],
+                [n + 1, n + 2, n + 3],
+            ]);
+        }
+        let mesh = VolumeMesh {
+            nodes,
+            tets,
+            regions: vec!["r".to_string(); 12],
+            boundary: BTreeMap::from([("gmsh:3".to_string(), skin)]),
+        };
+        let report = mesh.validate();
+        assert_eq!(report.violations().len(), 12, "{report}");
+
+        let shown = Error::InvalidMesh(report.clone()).to_string();
+        let first: Vec<String> = report.violations()[..10]
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        assert_eq!(
+            shown,
+            format!("invalid mesh: {}; and 2 more", first.join("; "))
+        );
     }
 }

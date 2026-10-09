@@ -15,6 +15,12 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
+- `Error::InvalidMesh(Report)`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
+  `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
+  check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message
+  names the first 10 violations (check, face tag or element), separated by `; `, then `; and <k> more` if
+  there are others, e.g.
+  `invalid mesh: orientation: face "gmsh:1" triangle 0 is wound inward`. The `Report` holds every violation.
 - Face map `<stem>.faces.json` beside the STEP: a JSON object from a face name to a point `[x, y, z]` (mm)
   on that face, e.g. `{"glass:top": [5, 5, 50]}`. It is copied into the run as `faces.json` (a hashed
   input). After fragmenting, `mesh.py` finds the one surface within `rumi_core::tolerance::COINCIDENT`
