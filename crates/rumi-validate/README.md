@@ -21,7 +21,9 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   - Euler: 2·(V − E + F − T) of the tets equals V − E + F of the skin, counted in integers. Derivation:
     doubling M along ∂M gives a closed odd-dimensional manifold DM with χ(DM) = 0 (Hatcher, *Algebraic
     Topology*, Corollary 3.37), and χ(DM) = 2χ(M) − χ(∂M), so 2χ(M) = χ(∂M); components add.
-  - dihedral angles: the histogram and range in the `Report` (`src/quality.rs`), after orientation.
+
+  Not a stopping check: the dihedral histogram and range in the `Report` (`src/quality.rs`) are filled
+  whenever index passed, whatever orientation or conformity found.
 
   A mesh with no tets runs no check.
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
