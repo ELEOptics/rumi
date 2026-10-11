@@ -2,7 +2,7 @@
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
 
-Plan #381 (spike #382). Clean room (ADR-0002): option names and defaults below were read back from the pinned
+Plan #381 (spikes #382, #383). Clean room (ADR-0002): option names and defaults below were read back from the pinned
 binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options: "Geometry options"; "Geometry module,
 OpenCASCADE kernel") is the only documentation used, never Gmsh or OCCT source. Earlier probe, cited not
 repeated: `11-quirks.md`, 2026-10-09 (#340) entry; #132 comment of 2026-10-09 (five volumes, Lens 2 `PLC Error`
@@ -43,6 +43,10 @@ fail columns on two runs.
 | same | `Geometry.ToleranceBoolean` = 1e-3, 3e-3, 0.01, 0.05, 0.1, 0.17, 0.2 | `grid_bool` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 2 shared surfaces each (Lens 3 has 3 from 0.1), `generate(3)` ok. Caveats below |
 | Lens 2 rim: `PLC Error` at curve 11 against surface 12, Lens 2 alone | `Geometry.Tolerance` 1e-8 to 0.2 x `OCCFixDegenerated` / `OCCFixSmallEdges` / `OCCFixSmallFaces` (none, each, all three) x `OCCAutoFix` 0 and 1, set before `merge` (70 settings) | `grid_lens2` | fail in all 70: `generate(3)` on Lens 2 alone gives the same `PLC Error` |
 | Lens 2 contact: distance 0, no shared face | same 70 settings, Lens 2 + Barrel `fragment` | `grid_lens2` | fail in all 70: shared surfaces 0 in 56; the others fail `generate(3)` (below) |
+| Lens 1 and Lens 3 overlap the barrel wall | `occ.cut` of the barrel by the lens (lens kept untouched), then `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
+| same | same, `OCCBooleanGlue` 1 | `probe2.py` | **pass, Lens 1 and Lens 3**: 2 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
+| same | `occ.cut` of the lens by the barrel, `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | Lens 1 fail (lens is 2 volumes after the cut: bore core plus the ring outside the barrel; `Invalid boundary mesh`); Lens 3 pass (23 shared) |
+| same | same, `OCCBooleanGlue` 1 | `probe2.py` | Lens 1 fail (`Invalid boundary mesh`, shared 0); Lens 3 fail (`generate(3)` ok but shared 0) |
 
 Reading the Lens 2 rows:
 
@@ -56,6 +60,28 @@ Reading the Lens 2 rows:
 - Combined with the 2026-10-09 probe (`OCCFix*` after import, `healShapes`, `OCCSewFaces`, 2D algorithms,
   sizes), no option-only method has fixed Lens 2's rim or its contact. O2 and O3 stay with `defeature`, a cut
   ring and a glue solid (#384).
+
+Reading the interference cuts (`probe2.py`, #383):
+
+- Solid bboxes, merged as-is (mm): Barrel r 12.033, z -1.914..17.390; Lens 1 r 12.43, z -0.091..4.279;
+  Lens 2 r 6.526, z 8.202..11.507; Lens 3 r 9.81, z 14.789..18.037; Image Plane r 18.17, z 60.18..60.28.
+- Cutting the barrel by the lens (`occ.cut([barrel],[lens], removeTool=False)`) does not sever the barrel:
+  it stays one volume for both lenses, and the lens is not touched, so its two optical BSpline surfaces keep
+  their area (summed BSpline face area, Lens 1 581.432 before and 581.432 to 581.433 after; Lens 3 361.663 before, 361.664 after). The
+  rim face (type `Unknown`) grows by 0.005 mm2 or less where `fragment` imprints the barrel.
+- Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1, which reaches
+  past the barrel's outside (r 12.43 against 12.033), that leaves 2 volumes (core plus an outer ring) and fails;
+  Lens 3 stays one volume. Mass of Lens 1 falls 607.14 to 606.71 (glue 0), so this direction removes lens glass.
+  Prefer barrel-by-lens: it never changes a lens.
+- `OCCBooleanGlue` 0 leaves 23 to 24 shared surfaces (the barrel wall and the lens rim split into many faces);
+  1 leaves 2 for barrel-by-lens. Both pass. For lens-by-barrel with glue 1, `shared` is 0 (no common face found),
+  so Lens 3 fails there although `generate(3)` is ok.
+- The optical check used: the summed area of the lens's BSpline faces before and after, to 1e-3 mm2. The
+  per-surface signature (type, area, centre of mass) is not a stable identity: `fragment` splits and
+  re-parametrises faces, so an exact per-face match reports "changed" for surfaces whose area is unchanged. The
+  prototype needs a better identity, such as the face's tag attribute carried through the boolean's returned map.
+- Contrast with the `ToleranceBoolean` pass: barrel-by-lens needs no fuzzing tolerance and changes no lens
+  geometry, so it is the first candidate for the heal on the Gmsh path. Not yet composed with Lens 2 (#385).
 
 Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
@@ -72,8 +98,9 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
 ## Not run
 
-- `Geometry.ToleranceBoolean` with `Geometry.OCCBooleanGlue` 1: belongs to #383 (interference).
-- `occ.defeature`, cut ring, glue solid, combined probe: #383 to #385.
+- `Geometry.ToleranceBoolean` together with the cut methods (not needed: barrel-by-lens passes at the default 0).
+- Lens 1 and Lens 3 fragmented together with one barrel after both cuts (the probes cut one lens at a time): #385.
+- `occ.defeature`, cut ring, glue solid: #384. Combined probe: #385.
 - Tied contact and the other dirty-CAD classes: paper only, #386.
 
 ## Probe script and output
@@ -281,6 +308,161 @@ tol  fix  auto | readback | alone: gen(3)  | +Barrel fragment: vol shared gen(3)
 0.2 all 1 | ok | alone=FAIL PLC Error:  A segment and a facet intersect at point | vol=1 barrel=1 shared=0 gen=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
 0.2 all 0 | ok | alone=FAIL PLC Error:  A segment and a facet intersect at point | vol=1 barrel=1 shared=0 gen=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
 elapsed 34s
+```
+
+</details>
+
+<details>
+<summary>probe2.py (#383)</summary>
+
+```python
+# probe2.py: #383 interference cuts. Usage: python3 -I probe2.py "<copy of the STEP>"
+import sys, time, gmsh
+
+STEP = sys.argv[1]
+
+def setup(opts):
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    for k, v in opts.items():
+        gmsh.option.setNumber(k, v)
+    back = {k: gmsh.option.getNumber(k) for k in opts}
+    assert back == {k: float(v) for k, v in opts.items()}, "MISMATCH"
+    gmsh.merge(STEP)
+    gmsh.model.occ.synchronize()
+    return {gmsh.model.getEntityName(d, t).split("/")[-1]: t for d, t in gmsh.model.getEntities(3)}
+
+def drop(vols, keep):
+    occ = gmsh.model.occ
+    for n, t in vols.items():
+        if n not in keep:
+            occ.remove([(3, t)], recursive=True)
+    occ.synchronize()
+    free = [(1, c) for _, c in gmsh.model.getEntities(1)
+            if len(gmsh.model.getAdjacencies(1, c)[0]) == 0]
+    occ.remove(free)
+    occ.synchronize()
+
+def surfaces(vtags):
+    s = set()
+    for v in vtags:
+        s |= {t for _, t in gmsh.model.getBoundary([(3, v)], oriented=False)}
+    return s
+
+def sig(t):
+    occ = gmsh.model.occ
+    a = occ.getMass(2, t)
+    c = occ.getCenterOfMass(2, t)
+    return (gmsh.model.getType(2, t), round(a, 3), tuple(round(x, 3) for x in c))
+
+def type_areas(vtags):
+    d = {}
+    for t in surfaces(vtags):
+        k = gmsh.model.getType(2, t)
+        d[k] = d.get(k, 0.0) + gmsh.model.occ.getMass(2, t)
+    return {k: round(v, 3) for k, v in sorted(d.items())}
+
+def lens_sigs(vtags):
+    return sorted(sig(t) for t in surfaces(vtags))
+
+def mesh_ok():
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 1.0)
+    try:
+        gmsh.model.mesh.generate(3)
+        return True, ""
+    except Exception as e:
+        return False, str(e).strip().splitlines()[-1][:80]
+
+def bboxes():
+    print("== bbox per solid (mm) ==")
+    vols = setup({})
+    for n, t in sorted(vols.items()):
+        b = gmsh.model.getBoundingBox(3, t)
+        print(f"{n}: x {b[0]:.3f}..{b[3]:.3f} y {b[1]:.3f}..{b[4]:.3f} z {b[2]:.3f}..{b[5]:.3f}  mass {gmsh.model.occ.getMass(3, t):.3f}")
+    gmsh.finalize()
+
+def probe(lens, direction, glue):
+    occ = gmsh.model.occ
+    vols = setup({"Geometry.OCCBooleanGlue": glue})
+    drop(vols, [lens, "Barrel"])
+    L, B = vols[lens], vols["Barrel"]
+    before = lens_sigs([L])
+    ta0 = type_areas([L])
+    bb0 = occ.getMass(3, B)
+    try:
+        if direction == "lens-by-barrel":
+            r, _ = occ.cut([(3, L)], [(3, B)], removeObject=True, removeTool=False)
+        else:
+            r, _ = occ.cut([(3, B)], [(3, L)], removeObject=True, removeTool=False)
+        occ.synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return f"CUT FAILED {str(e).strip().splitlines()[-1][:70]}"
+    cut_ids = [t for _, t in r]
+    ents = [t for _, t in gmsh.model.getEntities(3)]
+    if direction == "lens-by-barrel":
+        lensv, barv = cut_ids, [t for t in ents if t not in cut_ids]
+    else:
+        barv, lensv = cut_ids, [t for t in ents if t not in cut_ids]
+    pre = f"after cut: lens vols={len(lensv)} barrel vols={len(barv)}"
+    if not lensv or not barv:
+        gmsh.finalize()
+        return pre + " -> PASS=False (a solid vanished)"
+    mlens0 = sum(occ.getMass(3, t) for t in lensv)
+    try:
+        _, m = occ.fragment([(3, t) for t in lensv], [(3, t) for t in barv])
+        occ.synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return pre + f" FRAGMENT FAILED {str(e).strip().splitlines()[-1][:60]}"
+    nl = sorted({t for g in m[:len(lensv)] for _, t in g})
+    nb = sorted({t for g in m[len(lensv):] for _, t in g})
+    shared = len(surfaces(nl) & surfaces(nb))
+    after = lens_sigs(nl)
+    ta1 = type_areas(nl)
+    # original surfaces missing after (exact area+com match)
+    missing = [s for s in before if s not in after]
+    changed_optical = [s for s in missing if s[0] in ("Sphere", "Cone", "Torus", "BSpline surface", "Surface of Revolution") or s[0] not in ("Plane", "Cylinder")]
+    okm, why = mesh_ok()
+    ok = len(nl) == 1 and len(nb) == 1 and shared >= 1 and okm
+    gmsh.finalize()
+    return (f"{pre}; after fragment: lens={len(nl)} barrel={len(nb)} shared={shared} gen3={'ok' if okm else 'FAIL ' + why}; "
+            f"lens surfaces before={len(before)} after={len(after)} unchanged={len(before)-len(missing)} "
+            f"area by type before={ta0} after={ta1}; mass lens {mlens0:.2f} PASS={ok}")
+
+if __name__ == "__main__":
+    t0 = time.time()
+    bboxes()
+    print("== cut then fragment ==")
+    for lens in ["Lens 1", "Lens 3"]:
+        for d in ["lens-by-barrel", "barrel-by-lens"]:
+            for glue in [0, 1]:
+                print(f"{lens} | {d} | glue={glue} | {probe(lens, d, glue)}", flush=True)
+    print(f"elapsed {time.time()-t0:.0f}s")
+```
+
+</details>
+
+<details>
+<summary>output (tools/oracle-gmsh/.venv/bin/python3 -I probe2.py, 2026-10-11, identical on a second run apart from elapsed)</summary>
+
+```
+== bbox per solid (mm) ==
+Barrel: x -12.033..12.033 y -12.033..12.033 z -1.914..17.390  mass 5376.267
+Image Plane: x -18.173..18.173 y -18.173..18.173 z 60.177..60.277  mass 103.750
+Lens 1: x -12.429..12.430 y -12.429..12.427 z -0.091..4.279  mass 607.140
+Lens 2: x -6.526..6.526 y -6.526..6.525 z 8.202..11.507  mass 125.982
+Lens 3: x -9.813..9.814 y -9.813..9.812 z 14.789..18.037  mass 350.092
+== cut then fragment ==
+Lens 1 | lens-by-barrel | glue=0 | after cut: lens vols=2 barrel vols=1; after fragment: lens=2 barrel=1 shared=23 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 27 surface 29; lens surfaces before=3 after=27 unchanged=0 area by type before={'BSpline surface': 581.432, 'Unknown': 59.677} after={'BSpline surface': 581.432, 'Unknown': 62.475}; mass lens 606.71 PASS=False
+Lens 1 | lens-by-barrel | glue=1 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 28 surface 46; lens surfaces before=3 after=4 unchanged=0 area by type before={'BSpline surface': 581.432, 'Unknown': 59.677} after={'BSpline surface': 581.433, 'Unknown': 59.682}; mass lens 606.53 PASS=False
+Lens 1 | barrel-by-lens | glue=0 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=24 gen3=ok; lens surfaces before=3 after=26 unchanged=0 area by type before={'BSpline surface': 581.432, 'Unknown': 59.677} after={'BSpline surface': 581.432, 'Unknown': 59.683}; mass lens 607.14 PASS=True
+Lens 1 | barrel-by-lens | glue=1 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=2 gen3=ok; lens surfaces before=3 after=4 unchanged=0 area by type before={'BSpline surface': 581.432, 'Unknown': 59.677} after={'BSpline surface': 581.433, 'Unknown': 59.682}; mass lens 607.14 PASS=True
+Lens 3 | lens-by-barrel | glue=0 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=23 gen3=ok; lens surfaces before=3 after=25 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 349.82 PASS=True
+Lens 3 | lens-by-barrel | glue=1 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=0 gen3=ok; lens surfaces before=3 after=4 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 349.70 PASS=False
+Lens 3 | barrel-by-lens | glue=0 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=24 gen3=ok; lens surfaces before=3 after=26 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 350.09 PASS=True
+Lens 3 | barrel-by-lens | glue=1 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=2 gen3=ok; lens surfaces before=3 after=4 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 350.09 PASS=True
+elapsed 7s
 ```
 
 </details>
