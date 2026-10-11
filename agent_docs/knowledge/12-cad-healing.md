@@ -193,7 +193,6 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 import sys, time, itertools, gmsh
 
 STEP = sys.argv[1]
-NAMES = {"Lens 1": None, "Lens 3": None, "Lens 2": None, "Barrel": None}
 
 def setup(opts):
     gmsh.initialize()
@@ -502,7 +501,6 @@ def probe(lens, direction, glue):
     ta1 = type_areas(nl)
     # original surfaces missing after (exact area+com match)
     missing = [s for s in before if s not in after]
-    changed_optical = [s for s in missing if s[0] in ("Sphere", "Cone", "Torus", "BSpline surface", "Surface of Revolution") or s[0] not in ("Plane", "Cylinder")]
     okm, why = mesh_ok()
     ok = len(nl) == 1 and len(nb) == 1 and shared >= 1 and okm
     gmsh.finalize()
@@ -672,7 +670,7 @@ def contact_locate():
     gmsh.finalize()
     return d, hits
 
-def glue(d, rin, rout, z0, z1, label, trim=None):
+def glue(rin, rout, z0, z1, label, trim=None):
     """finite-thickness ring overlapping Lens 2 and the barrel at the contact, fragmented with both"""
     vols = setup(); drop(vols, ["Lens 2", "Barrel"])
     L, B = vols["Lens 2"], vols["Barrel"]
@@ -718,11 +716,11 @@ if __name__ == "__main__":
     print("== contact ==")
     d, hits = contact_locate()
     for rin, rout, z0, z1 in [(4.9, 5.1, 9.8, 10.9), (4.8, 5.2, 9.0, 10.5), (4.5, 5.5, 9.0, 10.5)]:
-        print(glue(d, rin, rout, z0, z1, f"glue ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
+        print(glue(rin, rout, z0, z1, f"glue ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
     print("== supplementary: glue on a Lens 2 whose rim band was cut first (ring r <trim>..7) ==")
     for trim, rin, rout, z0, z1 in [(4.9, 4.8, 5.2, 9.0, 10.5), (4.9, 4.5, 5.5, 9.0, 10.5),
                                     (4.995, 4.9, 5.1, 9.0, 10.5), (4.995, 4.99, 5.01, 9.0, 10.5)]:
-        print(glue(d, rin, rout, z0, z1, f"trim {trim} + glue ring r {rin}..{rout} z {z0}..{z1}", trim=trim), flush=True)
+        print(glue(rin, rout, z0, z1, f"trim {trim} + glue ring r {rin}..{rout} z {z0}..{z1}", trim=trim), flush=True)
     print(f"elapsed {time.time()-t0:.0f}s")
 ```
 
