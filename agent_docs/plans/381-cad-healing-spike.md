@@ -115,7 +115,7 @@ recorded pass or fail. Proves: O1, O2, O3, O4
 | #403 | Doc: `removeTool=True` and `Mesh.MeshOnlyVisible` recorded, ad hoc, among the orphan removal attempts | forced (review M1 r3 finding 2) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | #402 |
 | #404 | Probe: `probe4.py` finds the bore instead of hardcoding tag 43; `run()` uses `orphans()` | one item for findings 3 and 4 because both change `probe4.py` and share its re-run; considered two items, which re-run the same probe twice | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | #403 |
 
-### M2: Paper and decision GitHub: `P381 M2: Paper and decision`
+### M2: Paper and decision ✅ done 2026-10-11 GitHub: `P381 M2: Paper and decision`
 
 Demo: the doc's tied-contact and taxonomy sections, every method cited; ADR-0022 `proposed`, on the developer site
 under Decisions (`uvx zensical@0.0.67 serve`). Proves: O5, O6
@@ -167,3 +167,4 @@ One bullet per entry.
 - 2026-10-11 headless: backlog #410, #411, #412, #413, #414, #415 into M2 (review M2 round 1 findings 3-8: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #416, #417, #418, #419 into M2 (review M2 round 2 findings 1-4, 0 blocking: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #420 into M2 (review M2 round 3 findings 1-3, 0 blocking: one file, fixes named) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: review M2 round 4: 0 blocking, 0 backlog. No CI checks. O5's oracle (the cited sources) was checked by the review. O6's oracle is `user` (the director's pick, pre-authorized), so M2 goes to the user as a demo request rather than self-accepted (row: Choose, add or reorder rows, milestone acceptance within the plan).
