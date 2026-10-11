@@ -1,7 +1,7 @@
 # Plan #381: CAD healing spike
 
 Status: approved 2026-10-11
-Branch: `plan/381-cad-healing-spike` PR: #<pr> Depends on: plan #336 Roadmap: `agent_docs/roadmap.md`, row H
+Branch: `plan/381-cad-healing-spike` PR: #388 Depends on: plan #336 Roadmap: `agent_docs/roadmap.md`, row H
 
 ## Problem
 
