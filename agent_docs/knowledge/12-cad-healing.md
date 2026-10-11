@@ -2,9 +2,10 @@
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
 
-Plan [#381] (spikes [#382], [#383], [#384], [#385]). Clean room (ADR-0002): option names and defaults below were read back from the pinned
-binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options: "Geometry options"; "Geometry module,
-OpenCASCADE kernel") is the only documentation used, never Gmsh or OCCT source. Earlier probe, cited not
+Plan [#381] (spikes [#382], [#383], [#384], [#385], and the paper-only taxonomy [#386]). Clean room (ADR-0002): in the probes, option names and
+defaults were read back from the pinned binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options:
+"Geometry options"; "Geometry module, OpenCASCADE kernel") is the only documentation they used. The paper-only
+sections cite the OCCT user guide and the papers in `07-references.md`. Never Gmsh or OCCT source. Earlier probe, cited not
 repeated: `11-quirks.md`, 2026-10-09 ([#340]) entry; [#132] comment of 2026-10-09 (five volumes, Lens 2 `PLC Error`
 at curve 11 against surface 12, distances to the barrel, Lens 1 and Lens 3 overlapping the barrel wall).
 That probe set `OCCFix*` after import; this one sets every import option before `gmsh.merge`.
