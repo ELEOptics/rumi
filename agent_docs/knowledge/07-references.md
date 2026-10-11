@@ -46,7 +46,7 @@
 - MIL-HDBK-5J, *Metallic Materials and Elements for Aerospace Vehicle Structures* (31 January 2003, public domain) — mount-metal records (`crates/rumi-materials/src/lib.rs`); 6061 is section 3.6.2. E, μ and ω are tabulated (Table 3.6.2.0(b1), p. 3-264); α, K and C are only in Figure 3.6.2.0 (p. 3-273), read off at 68 °F against its major grid lines. The handbook does not name its Btu: the IT Btu is assumed (the thermochemical one differs by 0.07%).
 
 ## CAD healing and tied contact (agent_docs/knowledge/12-cad-healing.md, unprobed sections)
-- Gmsh reference manual (4.15), "Options: Geometry options" (`Geometry.Tolerance`, `Geometry.ToleranceBoolean`, `Geometry.OCCFixDegenerated`, `OCCFixSmallEdges`, `OCCFixSmallFaces`, `OCCSewFaces`, `OCCMakeSolids`) and "Gmsh application programming interface", `gmsh/model/occ` (`healShapes`, `fragment`, `removeAllDuplicates`, `defeature`). Manual only, never source (ADR-0002).
+- Gmsh reference manual (4.15), "Options: Geometry options" (`Geometry.Tolerance`, `Geometry.ToleranceBoolean`, `Geometry.OCCFixDegenerated`, `OCCFixSmallEdges`, `OCCFixSmallFaces`, `OCCSewFaces`, `OCCMakeSolids`) and "Gmsh application programming interface", `gmsh/model/occ` (`healShapes`, `fragment`, `defeature`). Manual only, never source (ADR-0002).
 - Open CASCADE Technology user guide, "Shape Healing" (ShapeAnalysis, ShapeFix, ShapeUpgrade; the OCCT documentation, not its source). Method names only.
 - Butlin & Stops (1996), "CAD data repair," Proc. 5th International Meshing Roundtable — gaps and sliver faces in CAD for meshing.
 - Barequet & Sharir (1995), "Filling gaps in the boundary of a polyhedron," Computer Aided Geometric Design 12(2) — gap closing.
