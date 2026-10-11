@@ -87,7 +87,7 @@ Every other open issue is unrelated (crates and scripts this plan does not touch
 
 ## Milestones
 
-### M1: Probe the three defects GitHub: `P381 M1: Probe the three defects`
+### M1: Probe the three defects ✅ done 2026-10-11 GitHub: `P381 M1: Probe the three defects`
 
 Demo: `agent_docs/knowledge/12-cad-healing.md` has a defect table (defect, method, probe, pass or fail per lens) and
 the combined probe, each probe's script and output folded; the orchestrator re-runs each probe and gets the
@@ -148,3 +148,5 @@ One bullet per entry.
 - 2026-10-11 #390 as built (#401): orphan surfaces are counted (`orphans=N`), not dropped, because no API tried removes them (`occ.remove` and `removeEntities` with and without `recursive`, `removeTool=True`, `occ.copy`; `healShapes` renumbers volumes and broke the fragment; `Mesh.MeshOnlyVisible` gives `PLC Error`); the "only Lens N, no Lens 2" rows isolate the artefact (Lens 1 and Lens 3 pass at glue 0, orphans 0).
 - 2026-10-11 headless: backlog #397, #398, #399, #400, #401 into M1 (review M1 round 2 findings 1-5, 0 blocking: each one or two files, fix named, all in files M1 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #402, #403, #404 into M1 (review M1 round 3 findings 1-4, 0 blocking: small, fix named, in files M1 changed; #402 and #403 before the merge freezes the append-only quirk entry; findings after round 3 stay plain issues) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: review M1 round 4: 0 blocking. Its one backlog finding came after round 3, so it stays a plain issue: #405 (the #390 quirk does not list `removeTool=True` and `Mesh.MeshOnlyVisible`) (row: Choose, add or reorder rows; scope inside the row).
+- 2026-10-11 headless: M1 accepted. The oracles of O1-O4 are all `fixture` (the R3 STEP through the pinned Gmsh 4.15.2). The orchestrator re-ran `probe4.py` after #404, and the reviewer re-ran all four probes: each output matches its recorded block. The full `scripts/check.sh` is green on 7b1c4e4. No CI checks. M1 exercises no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
