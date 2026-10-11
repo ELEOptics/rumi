@@ -241,7 +241,7 @@ def mesh_ok():
     except Exception as e:
         return False, str(e).strip().splitlines()[-1][:80]
 
-def fragment_check(vols, lenses, tol_bool=None):
+def fragment_check(vols, lenses):
     """fragment all kept solids; return per-lens verdicts"""
     occ = gmsh.model.occ
     objs = [(3, vols[n]) for n in lenses + ["Barrel"]]
@@ -475,7 +475,6 @@ def probe(lens, direction, glue):
     L, B = vols[lens], vols["Barrel"]
     before = lens_sigs([L])
     ta0 = type_areas([L])
-    bb0 = occ.getMass(3, B)
     try:
         if direction == "lens-by-barrel":
             r, _ = occ.cut([(3, L)], [(3, B)], removeObject=True, removeTool=False)
@@ -558,7 +557,7 @@ elapsed 7s
 
 ```python
 # probe3.py: #384 Lens 2 rim (defeature, cut ring) and contact (glue solid). Usage: python3 -I probe3.py "<copy of the STEP>"
-import sys, time, itertools, gmsh
+import sys, time, gmsh
 
 STEP = sys.argv[1]
 occ = lambda: gmsh.model.occ
@@ -621,7 +620,7 @@ def defeature(surf_tags, label):
     L = vols["Lens 2"]
     m0 = occ().getMass(3, L); o0 = optical([L])
     try:
-        r = occ().defeature([L], surf_tags, removeVolume=True)
+        occ().defeature([L], surf_tags, removeVolume=True)
         occ().synchronize()
     except Exception as e:
         gmsh.finalize()
@@ -676,7 +675,6 @@ def contact_locate():
         for bf in hits:
             print(f"  Lens 2 surface {lf} type {gmsh.model.getType(2, lf)} bbox {[round(x, 3) for x in gmsh.model.getBoundingBox(2, lf)]} to barrel surface {bf}: {occ().getDistance(2, lf, 2, bf)[0]:.2e}")
     gmsh.finalize()
-    return d, hits
 
 def glue(rin, rout, z0, z1, label, trim=None):
     """finite-thickness ring overlapping Lens 2 and the barrel at the contact, fragmented with both"""
@@ -722,7 +720,7 @@ if __name__ == "__main__":
                               (4.98, 7.0, 8.0, 11.7), (4.95, 7.0, 8.0, 11.7)]:
         print(ring_cut(rin, rout, z0, z1, f"ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
     print("== contact ==")
-    d, hits = contact_locate()
+    contact_locate()
     for rin, rout, z0, z1 in [(4.9, 5.1, 9.8, 10.9), (4.8, 5.2, 9.0, 10.5), (4.5, 5.5, 9.0, 10.5)]:
         print(glue(rin, rout, z0, z1, f"glue ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
     print("== supplementary: glue on a Lens 2 whose rim band was cut first (ring r <trim>..7) ==")
