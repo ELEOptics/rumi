@@ -84,7 +84,7 @@ Reading the interference cuts (`probe2.py`, [#383]):
 - Cutting the barrel by the lens (`occ.cut([barrel],[lens], removeTool=False)`) does not sever the barrel:
   it stays one volume for both lenses, and the lens is not touched, so its two optical BSpline surfaces keep
   their area (summed BSpline face area, Lens 1 581.432 before and 581.432 to 581.433 after; Lens 3 361.663 before, 361.664 after). The
-  rim face (type `Unknown`) grows by 0.005 mm2 or less where `fragment` imprints the barrel.
+  rim face (type `Unknown`) grows by 0.006 mm2 or less where `fragment` imprints the barrel.
 - Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1, which reaches
   past the barrel's outside (r 12.43 against 12.033), that leaves 2 volumes (core plus an outer ring) and fails;
   Lens 3 stays one volume. Mass of Lens 1 falls 607.14 to 606.71 (glue 0), so this direction removes lens glass.
