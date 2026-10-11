@@ -10,5 +10,7 @@ nav = [
     { "ADR-0018 Field export" = "adr/0018-field-export.md" },
     { "ADR-0019 Mount idealizations" = "adr/0019-mount-idealizations.md" },
     { "ADR-0020 Materials by value" = "adr/0020-materials-by-value.md" },
+    { "ADR-0021 Validate check list grows" = "adr/0021-validate-check-list-grows.md" },
+    { "ADR-0022 CAD healing v1" = "adr/0022-cad-healing-v1.md" },
   ] },
 ]

@@ -1,0 +1,1 @@
+../../agent_docs/adr/0022-cad-healing-v1.md
