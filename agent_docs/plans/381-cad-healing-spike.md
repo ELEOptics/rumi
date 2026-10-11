@@ -132,6 +132,10 @@ under Decisions (`uvx zensical@0.0.67 serve`). Proves: O5, O6
 | #413 | Doc: the knowledge index row for `12-cad-healing.md` names tied contact and the taxonomy | forced (review M2 r1 finding 6) | `agent_docs/knowledge/README.md` | none (doc) | |
 | #414 | ADR-0022: `ToleranceBoolean` passes from 1e-3 to 0.2 mm, the range swept | forced (review M2 r1 finding 7) | `agent_docs/adr/0022-cad-healing-v1.md` | full `scripts/check.sh` (site build) | |
 | #415 | Doc: `removeAllDuplicates` out of the Gmsh manual reference entry | forced (review M2 r1 finding 8) | `agent_docs/knowledge/07-references.md` | none (doc) | |
+| #416 | ADR-0022: `ToleranceBoolean` passes for every swept value from 1e-3 up, not "the range swept" | forced (review M2 r2 finding 1) | `agent_docs/adr/0022-cad-healing-v1.md` | none (doc) | |
+| #417 | ADR-0022: the orphan-face sentence leaves the "do not compose" bullet (combined rows have `orphans=0`) | forced (review M2 r2 finding 2) | `agent_docs/adr/0022-cad-healing-v1.md` | none (doc) | #416 |
+| #418 | Doc: the taxonomy intro says `OCCSewFaces` and `healShapes()` were run on Lens 2 by the #340 probe | forced (review M2 r2 finding 3) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
+| #419 | Doc: the dual-mortar row's sign, u_s = D⁻¹ M u_m, with M defined | forced (review M2 r2 finding 4) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | #418 |
 
 ## Risks and spikes
 
@@ -160,3 +164,4 @@ One bullet per entry.
 - 2026-10-11 headless: M1 accepted. The oracles of O1-O4 are all `fixture` (the R3 STEP through the pinned Gmsh 4.15.2). The orchestrator re-ran `probe4.py` after #404, and the reviewer re-ran all four probes: each output matches its recorded block. The full `scripts/check.sh` is green on 7b1c4e4. No CI checks. M1 exercises no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-10-11 #406, #407: review M2 round 1 blocking findings 1 and 2 filed as CRs #406 and #407 and accepted: doc fixes inside M2's Files, every invariant kept; work items #408, #409 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #410, #411, #412, #413, #414, #415 into M2 (review M2 round 1 findings 3-8: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: backlog #416, #417, #418, #419 into M2 (review M2 round 2 findings 1-4, 0 blocking: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
