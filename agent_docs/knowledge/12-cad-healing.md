@@ -142,9 +142,17 @@ Reading the combined probe (`probe4.py`, #385):
   third body) is a decision for the ADR, not a pass here.
 - `OCCBooleanGlue` 1 does not compose: the rim ring cut becomes a no-op (the cut returns Lens 2 unchanged), and
   barrel-by-lens on both lenses at once loses Lens 1's shared surface. Use glue 0.
-- The per-lens rows (`only Lens N`) fail with `overlapping facets`: they keep the pocket the trimmed Lens 2
-  leaves in the barrel unfilled, so they say nothing about Lens 1 or Lens 3 and the `L1+L3 cut` row is
-  the per-lens answer for them.
+- The per-lens rows (`only Lens N`) are not about a pocket. The trimmed Lens 2 cuts no barrel (line above:
+  mass and face count unchanged), so there is none. What the cut leaves is two faces of the trimmed Lens 2 (a
+  BSpline optical face and a r 4.995 cylinder) that bound no volume (`orphans=2` in the output; a re-run
+  after `occ.cut(..., removeTool=False)` and `occ.remove([(3, Lens 2)], recursive=True)` lists them with
+  `getAdjacencies` empty). `generate(3)` meshes them and they overlap the bore (`overlapping facets` on the
+  orphan against bore surface 43, the 0.005 mm gap). They are a probe artefact: the rows with Lens 2 left
+  out of the cut (`only Lens N, no Lens 2`, `orphans=0`) pass for Lens 1 and Lens 3 at glue 0, and the
+  `L1+L3 cut` row is the same pass. An attempt to drop the orphans before `generate(3)` did not work with
+  the API tried: `occ.remove` and `gmsh.model.removeEntities` of the surfaces, with and without `recursive`,
+  leave them in the model, and `occ.copy` of the barrel carries them over. They sit in the cut's result, so the
+  prototype's cut-then-fragment step has to deal with them (`11-quirks.md`, 2026-10-11 entry).
 - Result per lens at glue 0, all four bodies in one `fragment`: Lens 1 fail, Lens 2 fail, Lens 3 fail (the
   criterion's `generate(3)` is for the whole model); Lens 1 and Lens 3 with the barrel and no Lens 2: pass.
 
@@ -829,11 +837,12 @@ def run(label, in_frag, cut_by, trim2, glue):
     for k, n in enumerate(in_frag):
         nl = sorted({t for _, t in m[off + k]})
         per[n] = (len(nl), len(surfaces(nl) & surfaces(nb)), optical(nl))
+    orph = len([1 for _, t in gmsh.model.getEntities(2) if not gmsh.model.getAdjacencies(2, t)[0]])  # surfaces no volume bounds
     ok, why = mesh_ok()
     gmsh.finalize()
     s = " ".join(f"{n}: vols={v} shared={sh} opt {opt0[n]}->{o} lens_pass={v == 1 and len(nb) == 1 and sh >= 1 and ok}"
                  for n, (v, sh, o) in per.items())
-    return f"{label}: barrel_vols={len(nb)} gen3={'ok' if ok else 'FAIL ' + why} | {s}"
+    return f"{label}: barrel_vols={len(nb)} orphans={orph} gen3={'ok' if ok else 'FAIL ' + why} | {s}"
 
 if __name__ == "__main__":
     t0 = time.time()
@@ -853,6 +862,9 @@ if __name__ == "__main__":
         print(f"== {g}: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==")
         for n in ALL:
             print(run(f"{g} only {n}", [n], ALL, 4.995, glue), flush=True)
+        print(f"== {g}: per lens, Lens 2 left out (barrel cut by L1 and L3 only, only that lens kept for the fragment) ==")
+        for n in ["Lens 1", "Lens 3"]:
+            print(run(f"{g} only {n}, no Lens 2", [n], ["Lens 1", "Lens 3"], None, glue), flush=True)
         print(f"== {g}: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==")
         print(run(f"{g} L2 ring, no cut", ["Lens 2"], [], 4.995, glue), flush=True)
         print(run(f"{g} L2 ring, barrel cut by L1,L3", ["Lens 2"], ["Lens 1", "Lens 3"], 4.995, glue), flush=True)
@@ -868,44 +880,50 @@ if __name__ == "__main__":
 
 ```
 == glue=0: control, no method, fragment of Barrel and Lenses 1-3 ==
-glue=0 none: barrel_vols=2 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 63 and no appropriate poin | Lens 1: vols=2 shared=23 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=2 shared=25 opt 361.663->361.664 lens_pass=False
+glue=0 none: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 63 and no appropriate poin | Lens 1: vols=2 shared=23 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=2 shared=25 opt 361.663->361.664 lens_pass=False
 == glue=0: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==
-glue=0 cut L1,L3 + ring: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+glue=0 cut L1,L3 + ring: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
 == glue=0: same, barrel also cut by trimmed Lens 2 ==
-glue=0 cut L1,L2,L3 + ring: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+glue=0 cut L1,L2,L3 + ring: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
 == glue=0: same cuts, Lens 2 not trimmed (control for the rim) ==
-glue=0 cut L1,L3, no ring: barrel_vols=1 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 64 and no appropriate poin | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+glue=0 cut L1,L3, no ring: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 64 and no appropriate poin | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
 == glue=0: Lenses 1 and 3 only (the interference cuts composed) ==
-glue=0 L1+L3 cut: barrel_vols=1 gen3=ok | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=True Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=True
+glue=0 L1+L3 cut: barrel_vols=1 orphans=0 gen3=ok | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=True Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=True
 == glue=0: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==
-glue=0 only Lens 1: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 65 surface 64 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False
-glue=0 only Lens 2: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
-glue=0 only Lens 3: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+glue=0 only Lens 1: barrel_vols=1 orphans=2 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 65 surface 64 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False
+glue=0 only Lens 2: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 only Lens 3: barrel_vols=1 orphans=2 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=0: per lens, Lens 2 left out (barrel cut by L1 and L3 only, only that lens kept for the fragment) ==
+glue=0 only Lens 1, no Lens 2: barrel_vols=1 orphans=0 gen3=ok | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=True
+glue=0 only Lens 3, no Lens 2: barrel_vols=1 orphans=0 gen3=ok | Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=True
 == glue=0: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==
-glue=0 L2 ring, no cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 44 surface 43 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
-glue=0 L2 ring, barrel cut by L1,L3: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
-glue=0 L2 no ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
-glue=0 L1+L3+ring-L2, no L2 cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+glue=0 L2 ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 44 surface 43 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 L2 ring, barrel cut by L1,L3: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 L2 no ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=0 L1+L3+ring-L2, no L2 cut: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
 == glue=1: control, no method, fragment of Barrel and Lenses 1-3 ==
-glue=1 none: barrel_vols=1 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 19 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=0 opt 361.663->361.664 lens_pass=False
+glue=1 none: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 19 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=0 opt 361.663->361.664 lens_pass=False
 == glue=1: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==
-glue=1 cut L1,L3 + ring: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+glue=1 cut L1,L3 + ring: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
 == glue=1: same, barrel also cut by trimmed Lens 2 ==
-glue=1 cut L1,L2,L3 + ring: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+glue=1 cut L1,L2,L3 + ring: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
 == glue=1: same cuts, Lens 2 not trimmed (control for the rim) ==
-glue=1 cut L1,L3, no ring: barrel_vols=2 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+glue=1 cut L1,L3, no ring: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
 == glue=1: Lenses 1 and 3 only (the interference cuts composed) ==
-glue=1 L1+L3 cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 21 surface 12 | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+glue=1 L1+L3 cut: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 21 surface 12 | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
 == glue=1: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==
-glue=1 only Lens 1: barrel_vols=1 gen3=FAIL Embedded edge node 585 is on the seam edge of surface 48 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False
-glue=1 only Lens 2: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
-glue=1 only Lens 3: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+glue=1 only Lens 1: barrel_vols=1 orphans=3 gen3=FAIL Embedded edge node 585 is on the seam edge of surface 48 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False
+glue=1 only Lens 2: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 only Lens 3: barrel_vols=2 orphans=3 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: per lens, Lens 2 left out (barrel cut by L1 and L3 only, only that lens kept for the fragment) ==
+glue=1 only Lens 1, no Lens 2: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 26 surface 17 | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False
+glue=1 only Lens 3, no Lens 2: barrel_vols=1 orphans=0 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 21 surface 12 | Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
 == glue=1: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==
-glue=1 L2 ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 575 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
-glue=1 L2 ring, barrel cut by L1,L3: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
-glue=1 L2 no ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
-glue=1 L1+L3+ring-L2, no L2 cut: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
-elapsed 29s
+glue=1 L2 ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 575 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L2 ring, barrel cut by L1,L3: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L2 no ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L1+L3+ring-L2, no L2 cut: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+elapsed 35s
 ```
 
 </details>
