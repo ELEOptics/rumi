@@ -111,6 +111,9 @@ recorded pass or fail. Proves: O1, O2, O3, O4
 | #399 | Doc: the combined-probe bullet cites #385's Approach, not the risk table | forced (review M1 r2 finding 4) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
 | #400 | Doc: remaining dead code out of the probe scripts (`tol_bool`, `bb0`, `itertools`, `r`, `d, hits`) | forced (review M1 r2 finding 5) | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | |
 | #401 | Plan: Change log records #390 as built | forced (review M1 r2 finding 3) | `agent_docs/plans/381-cad-healing-spike.md` | none (plan) | |
+| #402 | Doc: the `only Lens 1/3` orphan counts name their glue setting (2 at glue 0, 3 at glue 1) | forced (review M1 r3 finding 1) | `agent_docs/knowledge/12-cad-healing.md`, `agent_docs/knowledge/11-quirks.md` | none (doc) | |
+| #403 | Doc: `removeTool=True` and `Mesh.MeshOnlyVisible` recorded, ad hoc, among the orphan removal attempts | forced (review M1 r3 finding 2) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | #402 |
+| #404 | Probe: `probe4.py` finds the bore instead of hardcoding tag 43; `run()` uses `orphans()` | one item for findings 3 and 4 because both change `probe4.py` and share its re-run; considered two items, which re-run the same probe twice | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | #403 |
 
 ### M2: Paper and decision GitHub: `P381 M2: Paper and decision`
 
@@ -144,3 +147,4 @@ One bullet per entry.
 - 2026-10-11 headless: backlog #391, #392, #393, #394, #395, #396 into M1 (review M1 round 1 findings 2-7: each one or two files, fix named, all in files M1 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 #390 as built (#401): orphan surfaces are counted (`orphans=N`), not dropped, because no API tried removes them (`occ.remove` and `removeEntities` with and without `recursive`, `removeTool=True`, `occ.copy`; `healShapes` renumbers volumes and broke the fragment; `Mesh.MeshOnlyVisible` gives `PLC Error`); the "only Lens N, no Lens 2" rows isolate the artefact (Lens 1 and Lens 3 pass at glue 0, orphans 0).
 - 2026-10-11 headless: backlog #397, #398, #399, #400, #401 into M1 (review M1 round 2 findings 1-5, 0 blocking: each one or two files, fix named, all in files M1 changed) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: backlog #402, #403, #404 into M1 (review M1 round 3 findings 1-4, 0 blocking: small, fix named, in files M1 changed; #402 and #403 before the merge freezes the append-only quirk entry; findings after round 3 stay plain issues) (row: Split, CR triage, commit order, wave dispatch).
