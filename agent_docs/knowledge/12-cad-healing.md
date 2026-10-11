@@ -154,7 +154,7 @@ Reading the combined probe (`probe4.py`, [#385]):
   facets` on 44 against 43, the 0.005 mm gap; 43 is the bore, bbox r 4.999, z 7.858 to 10.892). The orphan
   flow and the `only Lens N` rows are different cases, with different tags. In the rows the barrel is cut by
   all three lenses and only the kept lens enters the `fragment`: `only Lens 1` and `only Lens 3` print
-  `orphans=2` (a count; those rows print no tags, so that they are the same two faces is not shown), and `only Lens 2` prints
+  `orphans=2` at glue 0 and `orphans=3` at glue 1 (a count; those rows print no tags, so that they are the same two faces is not shown), and `only Lens 2` prints
   `orphans=0` because its `fragment` consumes the Lens 2 faces before the count. They are a probe artefact:
   the rows with Lens 2 left out of the cut (`only Lens N, no Lens 2`, `orphans=0`) pass for Lens 1 and Lens 3
   at glue 0, and the `L1+L3 cut` row is the same pass. The orphan flow also tries to drop the orphans before

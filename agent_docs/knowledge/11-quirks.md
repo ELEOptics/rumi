@@ -63,7 +63,7 @@
   in `getBoundary` (with or without `combined=False`: the orphans are not in it), and the failure names 44
   against 43, the bore. This is not the `only Lens 2` row of that probe (barrel cut by all three lenses, Lens 2
   the only lens kept): its `fragment` consumes the orphan, so it prints `orphans=0`; the rows `only Lens 1` and
-  `only Lens 3` print `orphans=2`, a count with no tags. `occ.remove` and `gmsh.model.removeEntities` of the
+  `only Lens 3` print `orphans=2` at glue 0 and `orphans=3` at glue 1, a count with no tags. `occ.remove` and `gmsh.model.removeEntities` of the
   orphans, with or without `recursive`, leave them (printed), and `occ.copy` of the cut volume still carries 14
   faces and adds two new orphans, 59 and 60 (printed). Ad hoc, not in `probe4.py`: that the new orphans are a
   BSpline surface and a cylinder, and that `occ.healShapes(..., makeSolids)` rebuilds the barrel without the
