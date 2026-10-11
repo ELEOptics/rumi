@@ -162,7 +162,9 @@ Reading the combined probe (`probe4.py`, [#385]):
   leave orphans 29 and 44 in the model, and `occ.copy` of the cut volume carries 14 faces and adds two new
   orphans (59, 60). `occ.healShapes(..., makeSolids)` is ad hoc, not in `probe4.py` (one call on the whole
   model emptied it; a rebuild of the barrel without the orphans that renumbered volumes and broke the
-  `fragment` after it is the earlier ad hoc run, not reproduced here). They sit in the cut's result, so the
+  `fragment` after it is the earlier ad hoc run, not reproduced here). Two more attempts are ad hoc, not in
+  `probe4.py`: `removeTool=True` on the cut also leaves the orphans, and hiding them with
+  `Mesh.MeshOnlyVisible` fails with `PLC Error` (review M1 round 2, finding 3; plan Change log). They sit in the cut's result, so the
   prototype's cut-then-fragment step has to deal with them (`11-quirks.md`, 2026-10-11 entry).
 - Result per lens at glue 0, all four bodies in one `fragment`: Lens 1 fail, Lens 2 fail, Lens 3 fail (the
   criterion's `generate(3)` is for the whole model); Lens 1 and Lens 3 with the barrel and no Lens 2: pass.
