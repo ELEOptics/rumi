@@ -1,6 +1,6 @@
 # Plan #381: CAD healing spike
 
-Status: approved 2026-10-11
+Status: done 2026-10-11
 Branch: `plan/381-cad-healing-spike` PR: #388 Depends on: plan #336 Roadmap: `agent_docs/roadmap.md`, row H
 
 ## Problem
@@ -169,3 +169,6 @@ One bullet per entry.
 - 2026-10-11 headless: backlog #420 into M2 (review M2 round 3 findings 1-3, 0 blocking: one file, fixes named) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: review M2 round 4: 0 blocking, 0 backlog. No CI checks. O5's oracle (the cited sources) was checked by the review. O6's oracle is `user` (the director's pick, pre-authorized), so M2 goes to the user as a demo request rather than self-accepted (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-10-11 #421 (user): go
+- 2026-10-11 headless: `CLAUDE.md` commands re-verified on f9ce34f: full `scripts/check.sh` green (bare-`#[ignore]` check, lints, licenses with `cargo-deny` 0.20.2, fmt, clippy, tests, rustdoc, `uvx zensical` site build) and `scripts/check.sh --fast` green, with `core.hooksPath` `.githooks`, Gmsh 4.15.2 from `tools/oracle-gmsh/.venv` on `PATH`, `uv` 0.12.23, rustc 1.94.1.
+- 2026-10-11 headless: plan done: every work item `done`, M1 accepted (headless) and M2 accepted on the user's go (#421); roadmap row H marked done. ADR-0022 stays `proposed`: the "CAD healing prototype" row accepts it at its start (row: Choose, add or reorder rows).
+- 2026-10-11 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
