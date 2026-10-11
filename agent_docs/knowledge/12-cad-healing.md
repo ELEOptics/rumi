@@ -145,16 +145,24 @@ Reading the combined probe (`probe4.py`, [#385]):
   third body) is a decision for the ADR, not a pass here.
 - `OCCBooleanGlue` 1 does not compose: the rim ring cut becomes a no-op (the cut returns Lens 2 unchanged), and
   barrel-by-lens on both lenses at once loses Lens 1's shared surface. Use glue 0.
-- The per-lens rows (`only Lens N`) are not about a pocket. The trimmed Lens 2 cuts no barrel (line above:
-  mass and face count unchanged), so there is none. What the cut leaves is two faces of the trimmed Lens 2 (a
-  BSpline optical face and a r 4.995 cylinder) that bound no volume (`orphans=2` in the output; a re-run
-  after `occ.cut(..., removeTool=False)` and `occ.remove([(3, Lens 2)], recursive=True)` lists them with
-  `getAdjacencies` empty). `generate(3)` meshes them and they overlap the bore (`overlapping facets` on the
-  orphan against bore surface 43, the 0.005 mm gap). They are a probe artefact: the rows with Lens 2 left
-  out of the cut (`only Lens N, no Lens 2`, `orphans=0`) pass for Lens 1 and Lens 3 at glue 0, and the
-  `L1+L3 cut` row is the same pass. An attempt to drop the orphans before `generate(3)` did not work with
-  the API tried: `occ.remove` and `gmsh.model.removeEntities` of the surfaces, with and without `recursive`,
-  leave them in the model, and `occ.copy` of the barrel carries them over. They sit in the cut's result, so the
+- The per-lens rows (`only Lens N`) are not about a pocket. The trimmed Lens 2 cuts no barrel, so there is
+  none: the `orphan flow` block at the top of the output (barrel cut by the trimmed Lens 2 alone, Lens 1 and
+  Lens 3 removed first) prints the barrel at mass 5376.267 and 14 faces before and after. What the cut leaves
+  is two faces of the trimmed Lens 2 (a BSpline optical face, 29, and a r 4.995 cylinder, 44) that bound no
+  volume: `getAdjacencies` is empty for both and neither is in the volume's `getBoundary` (faces 30 to 43), with
+  or without `combined=False`. `generate(3)` meshes them and the cylinder overlaps the bore (`overlapping
+  facets` on 44 against 43, the 0.005 mm gap; 43 is the bore, bbox r 4.999, z 7.858 to 10.892). The orphan
+  flow and the `only Lens N` rows are different cases, with different tags. In the rows the barrel is cut by
+  all three lenses and only the kept lens enters the `fragment`: `only Lens 1` and `only Lens 3` print
+  `orphans=2` (a count; those rows print no tags, so that they are the same two faces is not shown), and `only Lens 2` prints
+  `orphans=0` because its `fragment` consumes the Lens 2 faces before the count. They are a probe artefact:
+  the rows with Lens 2 left out of the cut (`only Lens N, no Lens 2`, `orphans=0`) pass for Lens 1 and Lens 3
+  at glue 0, and the `L1+L3 cut` row is the same pass. The orphan flow also tries to drop the orphans before
+  `generate(3)`: `occ.remove` and `gmsh.model.removeEntities` of the surfaces, with and without `recursive`,
+  leave orphans 29 and 44 in the model, and `occ.copy` of the cut volume carries 14 faces and adds two new
+  orphans (59, 60). `occ.healShapes(..., makeSolids)` is ad hoc, not in `probe4.py` (one call on the whole
+  model emptied it; a rebuild of the barrel without the orphans that renumbered volumes and broke the
+  `fragment` after it is the earlier ad hoc run, not reproduced here). They sit in the cut's result, so the
   prototype's cut-then-fragment step has to deal with them (`11-quirks.md`, 2026-10-11 entry).
 - Result per lens at glue 0, all four bodies in one `fragment`: Lens 1 fail, Lens 2 fail, Lens 3 fail (the
   criterion's `generate(3)` is for the whole model); Lens 1 and Lens 3 with the barrel and no Lens 2: pass.
@@ -875,9 +883,67 @@ def run(label, in_frag, cut_by, trim2, glue):
                  for n, (v, sh, o) in per.items())
     return f"{label}: barrel_vols={len(nb)} orphans={orph} gen3={'ok' if ok else 'FAIL ' + why} | {s}"
 
+def orphans():
+    return sorted(t for _, t in gmsh.model.getEntities(2) if not gmsh.model.getAdjacencies(2, t)[0])
+
+def describe(tags):
+    return [(t, gmsh.model.getType(2, t), tuple(round(x, 3) for x in gmsh.model.getBoundingBox(2, t))) for t in tags]
+
+def lens2_only_cut():
+    """Lens 1 and Lens 3 removed first; the barrel is cut by the trimmed Lens 2 alone (removeTool=False); Lens 2 then removed."""
+    vols = setup(0)
+    for n in ["Lens 1", "Lens 3"]:
+        occ().remove([(3, vols[n])], recursive=True)
+    occ().synchronize()
+    B, L2 = vols["Barrel"], trim_ring(vols["Lens 2"], 4.995)
+    occ().synchronize()
+    before = (round(occ().getMass(3, B), 3), len(surfaces([B])), sorted(surfaces([B])))
+    r, _ = occ().cut([(3, B)], [(3, L2)], removeObject=True, removeTool=False)
+    occ().remove([(3, L2)], recursive=True)
+    occ().synchronize()
+    return r, before
+
+def orphan_flow():
+    """The orphan facts of the #390 quirk, printed: mass, faces, orphan tags, getBoundary, the removal attempts."""
+    r, before = lens2_only_cut()
+    V = r[0][1]
+    after = (round(occ().getMass(3, V), 3), len(surfaces([V])), sorted(surfaces([V])))
+    print(f"lens2-only cut: result volumes {[t for _, t in r]}")
+    print(f"  barrel before: mass={before[0]} faces={before[1]} {before[2]}")
+    print(f"  barrel after:  mass={after[0]} faces={after[1]} {after[2]}")
+    orph = orphans()
+    print(f"  bore: surface 43 is {describe([43])}")
+    print(f"  orphans (no adjacent volume): {describe(orph)}")
+    print(f"  orphans in getBoundary of the volume: {sorted(set(orph) & surfaces([V]))}; combined=False: "
+          f"{sorted(set(orph) & {t for _, t in gmsh.model.getBoundary([(3, V)], combined=False, oriented=False)})}")
+    ok, why = mesh_ok()
+    print(f"  generate(3): {'ok' if ok else 'FAIL ' + why}")
+    gmsh.finalize()
+    for name in ["occ.remove", "occ.remove recursive", "removeEntities", "removeEntities recursive", "occ.copy"]:
+        r, _ = lens2_only_cut()
+        V = r[0][1]
+        orph = orphans()
+        vs = [t for _, t in gmsh.model.getEntities(3)]
+        try:
+            if name.startswith("occ.remove"):
+                occ().remove([(2, t) for t in orph], recursive=name.endswith("recursive"))
+                occ().synchronize()
+            elif name.startswith("removeEntities"):
+                gmsh.model.removeEntities([(2, t) for t in orph], recursive=name.endswith("recursive"))
+            else:  # occ.copy
+                c = occ().copy([(3, V)])
+                occ().synchronize()
+                print(f"  {name}: copy volume {c[0][1]} bounds {len(surfaces([c[0][1]]))} faces; new orphans {sorted(set(orphans()) - set(orph))}")
+            print(f"  {name}: orphans before {orph} after {orphans()}")
+        except Exception as e:
+            print(f"  {name}: FAILED {str(e).strip().splitlines()[-1][:80]}")
+        gmsh.finalize()
+
 if __name__ == "__main__":
     t0 = time.time()
     ALL = ["Lens 1", "Lens 2", "Lens 3"]
+    print("== orphan flow: Lens 1 and Lens 3 removed, barrel cut by the trimmed Lens 2 alone, glue=0 ==")
+    orphan_flow()
     for glue in [0, 1]:
         g = f"glue={glue}"
         print(f"== {g}: control, no method, fragment of Barrel and Lenses 1-3 ==")
@@ -910,6 +976,20 @@ if __name__ == "__main__":
 <summary>output (tools/oracle-gmsh/.venv/bin/python3 -I probe4.py, 2026-10-11)</summary>
 
 ```
+== orphan flow: Lens 1 and Lens 3 removed, barrel cut by the trimmed Lens 2 alone, glue=0 ==
+lens2-only cut: result volumes [5]
+  barrel before: mass=5376.267 faces=14 [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+  barrel after:  mass=5376.267 faces=14 [30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]
+  bore: surface 43 is [(43, 'Unknown', (-4.999, -4.999, 7.858, 4.999, 4.999, 10.892))]
+  orphans (no adjacent volume): [(29, 'BSpline surface', (-6.519, -6.52, 8.202, 6.52, 6.519, 9.288)), (44, 'Cylinder', (-4.995, -4.995, 8.697, 4.995, 4.995, 10.893))]
+  orphans in getBoundary of the volume: []; combined=False: []
+  generate(3): FAIL Invalid boundary mesh (overlapping facets) on surface 44 surface 43
+  occ.remove: orphans before [29, 44] after [29, 44]
+  occ.remove recursive: orphans before [29, 44] after [29, 44]
+  removeEntities: orphans before [29, 44] after [29, 44]
+  removeEntities recursive: orphans before [29, 44] after [29, 44]
+  occ.copy: copy volume 6 bounds 14 faces; new orphans [59, 60]
+  occ.copy: orphans before [29, 44] after [29, 44, 59, 60]
 == glue=0: control, no method, fragment of Barrel and Lenses 1-3 ==
 glue=0 none: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 63 and no appropriate poin | Lens 1: vols=2 shared=23 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=2 shared=25 opt 361.663->361.664 lens_pass=False
 == glue=0: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==
@@ -954,7 +1034,7 @@ glue=1 L2 ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 575
 glue=1 L2 ring, barrel cut by L1,L3: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
 glue=1 L2 no ring, no cut: barrel_vols=1 orphans=0 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
 glue=1 L1+L3+ring-L2, no L2 cut: barrel_vols=2 orphans=0 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
-elapsed 35s
+elapsed 36s
 ```
 
 </details>
