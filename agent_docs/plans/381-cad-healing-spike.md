@@ -136,6 +136,7 @@ under Decisions (`uvx zensical@0.0.67 serve`). Proves: O5, O6
 | #417 | ADR-0022: the orphan-face sentence leaves the "do not compose" bullet (combined rows have `orphans=0`) | forced (review M2 r2 finding 2) | `agent_docs/adr/0022-cad-healing-v1.md` | none (doc) | #416 |
 | #418 | Doc: the taxonomy intro says `OCCSewFaces` and `healShapes()` were run on Lens 2 by the #340 probe | forced (review M2 r2 finding 3) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
 | #419 | Doc: the dual-mortar row's sign, u_s = D⁻¹ M u_m, with M defined | forced (review M2 r2 finding 4) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | #418 |
+| #420 | ADR-0022: the paper-only sections pointed to by name, one `ToleranceBoolean` citation, the glue 1 claim cites `probe4.py` | one item for findings 1-3 because all are wording in one file with one check; considered three items, which re-check the same ADR three times | `agent_docs/adr/0022-cad-healing-v1.md` | none (doc) | |
 
 ## Risks and spikes
 
@@ -165,3 +166,4 @@ One bullet per entry.
 - 2026-10-11 #406, #407: review M2 round 1 blocking findings 1 and 2 filed as CRs #406 and #407 and accepted: doc fixes inside M2's Files, every invariant kept; work items #408, #409 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #410, #411, #412, #413, #414, #415 into M2 (review M2 round 1 findings 3-8: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #416, #417, #418, #419 into M2 (review M2 round 2 findings 1-4, 0 blocking: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: backlog #420 into M2 (review M2 round 3 findings 1-3, 0 blocking: one file, fixes named) (row: Split, CR triage, commit order, wave dispatch).
