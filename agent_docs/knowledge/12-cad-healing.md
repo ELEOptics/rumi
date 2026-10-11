@@ -166,9 +166,12 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
   (surface lists before and after): that is [#383]'s check. `dmass` in the output (relative change of the summed
   volume mass, from `occ.getMass`) is about -1e-3 for the lenses at every setting including 0, so it is
   probably integration noise and not interpreted here; the barrel's grows from +7e-5 to +1.3e-4 above 1e-3.
-- The pass starts at 1e-3 mm, below the measured Lens 3 gap (0.0022 mm) and Lens 1 gap (0.160 mm): these are
-  overlaps (the lenses reach past the barrel's outside, 11-quirks [#340]), so the tolerance merges slivers, not
-  gaps. Anything from 1e-3 to 0.2 mm gave the same counts apart from Lens 3's third shared surface from 0.1.
+- The pass starts at 1e-3 mm, below the `occ.getDistance` values to the barrel (Lens 3 0.0022 mm, Lens 1 0.160 mm,
+  11-quirks [#340]). Those positive distances do not detect the overlap, and the lenses overlap the barrel wall
+  and do not leave a gap: Lens 1 reaches past the barrel's outside (r 12.43 against 12.033), Lens 3 (r 9.81)
+  lies inside the wall's radial extent and its mass drops 350.09 to 349.82 when the barrel cuts it
+  (`probe2.py` output). The lens-by-barrel mass loss is what detects the overlap. So the tolerance merges
+  slivers, not gaps. Anything from 1e-3 to 0.2 mm gave the same counts apart from Lens 3's third shared surface from 0.1.
   Pick the smallest value that passes, and recheck it per file: 7e-4 already half-passes.
 - Lens 2 was not in this fragment (it fails `generate(3)` with every setting).
 
