@@ -17,5 +17,6 @@ six months about companies, licenses, or crate versions must be re-verified befo
 | 09-research-backlog.md | What E1-01 must investigate; the questions to answer per candidate |
 | 10-solver-options.md | Sparse solvers (faer benchmark), FEM frameworks, meshers and CAD/STEP readers: licences verified, fit for rumi; recommendation behind ADR-0016 |
 | 11-quirks.md | Crate quirks, degenerate cases, and gotchas discovered during work (append-only) |
+| 12-cad-healing.md | Gmsh/OCCT methods (import and boolean options, interference cuts, defeature, glue solids) probed on the Onshape lens assembly's three defects, with probe scripts and pass or fail per lens; also a paper-only, unprobed section on tied contact across non-matching faces and one on the other dirty-CAD classes (taxonomy), both from #386 (plan #381) |
 
 Open questions live in the roadmap (`agent_docs/roadmap.md`). `10-solver-options.md` was written by roadmap items E1-01 and E1-04 (plan #25 M1).

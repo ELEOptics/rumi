@@ -44,3 +44,24 @@
 
 ## Materials
 - MIL-HDBK-5J, *Metallic Materials and Elements for Aerospace Vehicle Structures* (31 January 2003, public domain) — mount-metal records (`crates/rumi-materials/src/lib.rs`); 6061 is section 3.6.2. E, μ and ω are tabulated (Table 3.6.2.0(b1), p. 3-264); α, K and C are only in Figure 3.6.2.0 (p. 3-273), read off at 68 °F against its major grid lines. The handbook does not name its Btu: the IT Btu is assumed (the thermochemical one differs by 0.07%).
+
+## CAD healing and tied contact (agent_docs/knowledge/12-cad-healing.md, unprobed sections)
+- Gmsh reference manual (4.15), "Options: Geometry options" (`Geometry.Tolerance`, `Geometry.ToleranceBoolean`, `Geometry.OCCFixDegenerated`, `OCCFixSmallEdges`, `OCCFixSmallFaces`, `OCCSewFaces`, `OCCMakeSolids`) and "Gmsh application programming interface", `gmsh/model/occ` (`healShapes`, `fragment`, `defeature`). Manual only, never source (ADR-0002).
+- Open CASCADE Technology user guide, "Shape Healing" (ShapeAnalysis, ShapeFix, ShapeUpgrade; the OCCT documentation, not its source). Method names only.
+- Butlin & Stops (1996), "CAD data repair," Proc. 5th International Meshing Roundtable — gaps and sliver faces in CAD for meshing.
+- Barequet & Sharir (1995), "Filling gaps in the boundary of a polyhedron," Computer Aided Geometric Design 12(2) — gap closing.
+- Barequet & Kumar (1997), "Repairing CAD models," Proc. IEEE Visualization '97 — gap stitching by tolerance.
+- Bischoff & Kobbelt (2005), "Structure preserving CAD model repair," Computer Graphics Forum 24(3) — repair that keeps the B-rep structure.
+- Foucault, Cuillière, François, Léon, Maranzana (2008), "Adaptation of CAD model topology for finite element analysis," Computer-Aided Design 40(2) — tiny edges, sliver faces, topology adaptation.
+- Sheffer, Bercovier, Blacker, Clements (2000), "Virtual topology operators for meshing," Int. J. Computational Geometry & Applications 10(3) — merging sliver faces and collapsing tiny edges without changing geometry.
+- Gueziec, Taubin, Lazarus, Horn (2001), "Cutting and stitching: converting sets of polygons to manifold surfaces," IEEE TVCG 7(2) — non-manifold edge and vertex splitting.
+- Weiler (1988), "The radial edge structure: a topological representation for non-manifold geometric boundary modeling," in *Geometric Modeling for CAD Applications* — non-manifold shells.
+- Attene, Campen, Kobbelt (2013), "Polygon mesh repairing: an application perspective," ACM Computing Surveys 45(2) — survey of gaps, non-manifold elements and degenerate faces.
+- Bernardi, Maday, Patera (1994), "A new nonconforming approach to domain decomposition: the mortar element method," in *Nonlinear PDEs and their Applications, Collège de France Seminar XI* — the mortar method.
+- Wohlmuth (2000), "A mortar finite element method using dual spaces for the Lagrange multiplier," SIAM J. Numer. Anal. 38(3) — dual multipliers that condense out.
+- Puso (2004), "A 3D mortar method for solid mechanics," Int. J. Numer. Meth. Engng 59(3) — tied and contact mortar in 3D.
+- Puso & Laursen (2004), "A mortar segment-to-segment contact method for large deformation solid mechanics," CMAME 193 — segment integration across non-matching faces.
+- Wriggers, *Computational Contact Mechanics* (2nd ed., Springer 2006) — node-to-surface, penalty and Lagrange forms; Laursen, *Computational Contact and Impact Mechanics* (Springer 2002).
+- Bathe, *Finite Element Procedures* (above), the section on constraint equations (penalty and Lagrange multiplier imposition).
+- Benzi, Golub, Liesen (2005), "Numerical solution of saddle point problems," Acta Numerica 14 — solvers for the indefinite system.
+- Babuska (1973), "The finite element method with Lagrangian multipliers," Numerische Mathematik 20; Brezzi (1974), RAIRO Anal. Numer. 8(R2) — inf-sup condition of the multiplier space.

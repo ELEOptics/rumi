@@ -53,3 +53,21 @@
   in either shadows the pinned Gmsh. `rumi-mesh-gmsh` runs `python3 -I` for the version check and `mesh.py`.
   `-I` (isolated) keeps a venv's site-packages: they come from `pyvenv.cfg`, not the environment, so the pin
   check still passes. `-P` alone would drop only the cwd, not `PYTHONPATH`.
+- 2026-10-11 (#390) — Gmsh 4.15.2: after `occ.cut([barrel], [lens], removeTool=False)` with Lens 2 trimmed to a
+  rim of r 4.995 (`12-cad-healing.md`, `probe4.py`) and `occ.remove([(3, lens)], recursive=True)`, two faces of
+  the lens (a BSpline optical face, a r 4.995 cylinder) stay in the model bounding no volume
+  (`gmsh.model.getAdjacencies(2, tag)[0]` empty), and `generate(3)` meshes them: `Invalid boundary mesh
+  (overlapping facets)` against the bore. The orphan-flow block of `probe4.py` prints the case: Lens 1 and Lens
+  3 removed first, the barrel cut by the trimmed Lens 2 alone. There the barrel is mass 5376.267 and 14 faces
+  before and after (it did not change), the orphans are 29 and 44, the cut's output volume lists faces 30 to 43
+  in `getBoundary` (with or without `combined=False`: the orphans are not in it), and the failure names 44
+  against 43, the bore. This is not the `only Lens 2` row of that probe (barrel cut by all three lenses, Lens 2
+  the only lens kept): its `fragment` consumes the orphan, so it prints `orphans=0`; the rows `only Lens 1` and
+  `only Lens 3` print `orphans=2` at glue 0 and `orphans=3` at glue 1, a count with no tags. `occ.remove` and `gmsh.model.removeEntities` of the
+  orphans, with or without `recursive`, leave them (printed), and `occ.copy` of the cut volume still carries 14
+  faces and adds two new orphans, 59 and 60 (printed). Ad hoc, not in `probe4.py`: that the new orphans are a
+  BSpline surface and a cylinder, and that `occ.healShapes(..., makeSolids)` rebuilds the barrel without the
+  orphans but renumbers volumes and broke the fragment that followed (one whole-model `healShapes` call in the
+  probe's flow emptied the model instead, so that run is not reproduced). A cut by Lens 1 or Lens 3 leaves none
+  (the `L1+L3 cut` row prints `orphans=0`). After a cut, list the surfaces with no adjacent volume before
+  trusting a `generate(3)` failure to the geometry.
