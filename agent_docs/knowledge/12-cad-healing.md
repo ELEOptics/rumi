@@ -227,6 +227,11 @@ the Gmsh switches named in the sliver, tiny-edge and degenerated rows (`OCCFixSm
 `OCCFixDegenerated`, with `Geometry.Tolerance`) were set in `grid_lens2` on Lens 2, which has a 1.2e-4 mm edge
 (curve 12), and changed nothing that fixes it (Defect table). The rows say what else to try, not what works.
 
+`Geometry.OCCSewFaces` and `healShapes()`, offered in the gap and non-manifold rows, were also run on Lens 2 by
+the 2026-10-09 probe (`11-quirks.md`, #340 entry; cited at the top of this file): Lens 2 still failed with the
+`PLC Error` after `healShapes()`, and `OCCSewFaces` gave 0 tets. They fixed nothing, and this file has no gap or
+non-manifold defect on Lens 2 for them to fix, so those two rows stay unprobed.
+
 | Class | What it breaks | Method | Source | Status |
 | -- | -- | -- | -- | -- |
 | Gap between faces or solids (an open seam, or two solids that miss by a small distance) | no shared face, so `fragment` cannot make the interface conformal; the mesh has a hole or two unrelated surfaces | sew faces within a tolerance (`Geometry.OCCSewFaces`, `healShapes` with `sewFaces`); stitch boundary edges within a tolerance; fill the gap with a patch; or leave it and tie across it (section above) | Gmsh manual (Geometry options; `occ.healShapes`); OCCT user guide (Shape Healing); Barequet & Sharir 1995; Barequet & Kumar 1997; Butlin & Stops 1996 | unprobed |
