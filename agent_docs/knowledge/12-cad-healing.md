@@ -191,7 +191,48 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 - The combined probe with a glue solid (the glue passes in no [#384] row, so there is nothing to compose); `ToleranceBoolean` with the ring cut.
 - A trim of Lens 2's rim to a radius above the bore (r > 5.0, to make the contact overlap rather than a gap): not run, the rim is r 5.0, a ring cut can only remove material.
 - A glue solid thinner than the 1e-3 mm scale, or `Geometry.OCCBooleanGlue` on the Lens 2 glue fragment: not run (the glue overlaps already fail the one-volume criterion by construction).
-- Tied contact and the other dirty-CAD classes: paper only, [#386].
+- Tied contact and the other dirty-CAD classes: paper only, in the two sections below ([#386]).
+
+## Tied contact across non-matching faces (paper only, unprobed)
+
+Why it matters: Lens 2 touches the barrel at distance 0 with no shared face, and every setting above fails to
+make one ("Lens 2 contact" rows). If lens and barrel mesh separately, the faces do not match and a bond needs
+a tie. Sources are in `07-references.md`; nothing here was run, and every cost is a reading of the sources.
+Plan scope: on paper only (the user, 2026-10-11).
+
+| Form | What it is | Cost to rumi | Source | Status |
+| -- | -- | -- | -- | -- |
+| Node-to-surface tie, eliminated | each slave node's displacement is the shape-function interpolation of the master face it projects on; slave dofs removed by u = T u_r | K_r = TᵀKT stays symmetric positive definite, so faer's Cholesky (ADR-0016) is unchanged; needs a projection per slave node and sparse T. Not variationally consistent: fails the patch test across non-matching meshes, stress oscillates near the interface; the choice of master side matters | Wriggers 2006; Bathe (constraint equations) | unprobed |
+| Mortar with Lagrange multipliers | weak equality of the two traces, ∫ λ·(u_s − u_m) over the slave face, with a multiplier space on the slave side | saddle-point system [K Bᵀ; B 0]: indefinite, so Cholesky does not apply (an LU, or a Krylov solver with a block preconditioner); the multiplier space has to satisfy the inf-sup condition; needs the geometric overlap of non-matching faces integrated segment by segment (clipping, exact predicates per `CLAUDE.md`). Supersedes the ADR-0019 consequence "No multi-point constraints" and its Lagrange alternative | Bernardi, Maday, Patera 1994; Puso 2004; Puso & Laursen 2004; Benzi, Golub, Liesen 2005; Babuska 1973; Brezzi 1974 | unprobed |
+| Mortar with dual multipliers | the same, with a biorthogonal multiplier basis (Wohlmuth) whose slave-slave coupling matrix D is diagonal | the multiplier condenses out locally (u_s = −D⁻¹ M u_m), which is again a sparse transformation T and keeps K SPD; the mortar integration is still needed; on curved faces the dual basis needs care at the boundary of the interface | Wohlmuth 2000; Puso 2004 | unprobed |
+| Penalty tie | the constraint added as a stiff spring on the gap, ε ∫ (u_s − u_m)² | no new unknowns and K stays SPD, but ε is a tolerance with no physical value (`CLAUDE.md` wants each justified) and ill-conditions K as it grows; the tie holds only approximately. ADR-0019 already rejected this for mounts | Wriggers 2006; Bathe (constraint equations) | unprobed |
+
+Gap tolerance: a tie of any form needs a rule for faces that miss each other by a small distance (the
+`ToleranceBoolean` scale of 1e-3 mm in the defect table is the only measured scale here). A search distance for
+the projection is a new tolerance; it would live in `rumi-core::tolerance` (`CLAUDE.md`). Thermal ties are the
+same forms on the scalar temperature dof, with the same costs; a thermal conductance across a gap is the
+penalty form with a physical value (Wriggers 2006), which the others lack.
+
+Open questions for whoever builds it: whether the tie needs conformity on curved (spherical) lens faces, where
+facets of the two meshes do not even touch; and whether the mount-and-bond uses of ADR-0019 can stay on
+elimination (the first and third rows) so that the solver does not change.
+
+## Other dirty-CAD classes (paper only, unprobed)
+
+Each row names the class as it appears in a STEP from a CAD system, the method the sources describe, and where
+the Gmsh path already has a switch. None was run on the fixture; the rows say what to try, not what works.
+
+| Class | What it breaks | Method | Source | Status |
+| -- | -- | -- | -- | -- |
+| Gap between faces or solids (an open seam, or two solids that miss by a small distance) | no shared face, so `fragment` cannot make the interface conformal; the mesh has a hole or two unrelated surfaces | sew faces within a tolerance (`Geometry.OCCSewFaces`, `healShapes` with `sewFaces`); stitch boundary edges within a tolerance; fill the gap with a patch; or leave it and tie across it (section above) | Gmsh manual (Geometry options; `occ.healShapes`); OCCT user guide (Shape Healing); Barequet & Sharir 1995; Barequet & Kumar 1997; Butlin & Stops 1996 | unprobed |
+| Sliver face (a face thin or small enough to force a tiny element, or to cross the mesh size) | tiny or badly shaped elements; failed surface mesh | `Geometry.OCCFixSmallFaces`; merge the sliver into a neighbour face (a virtual topology operator, geometry unchanged); `occ.defeature` to remove it and heal the hole | Gmsh manual (Geometry options; `occ.defeature`); Sheffer et al. 2000; Foucault et al. 2008 | unprobed |
+| Tiny edge (an edge shorter than the mesh size or the tolerance) | the surface mesher cannot resolve it; spurious tiny elements or a `PLC Error` | `Geometry.OCCFixSmallEdges`; collapse the edge (a virtual topology operator); raise `Geometry.Tolerance` so the endpoints merge | Gmsh manual (Geometry options); OCCT user guide (Shape Healing); Sheffer et al. 2000; Foucault et al. 2008 | unprobed |
+| Non-manifold shell (a face or edge shared by more than two faces, or a solid whose shell touches itself) | no consistent inside and outside; the volume mesher rejects the boundary | split non-manifold edges and vertices into manifold ones; sew faces and rebuild solids (`Geometry.OCCMakeSolids`, `healShapes` with `makeSolids`); or keep the non-manifold topology deliberately, as a radial edge structure | Gmsh manual (Geometry options); Gueziec et al. 2001; Weiler 1988; Attene et al. 2013 | unprobed |
+| Degenerated edge or face (a pole of a sphere, a zero-length edge) | seam and pole handling in the surface mesher | `Geometry.OCCFixDegenerated`; `healShapes` with `fixDegenerated` | Gmsh manual (Geometry options); OCCT user guide (Shape Healing) | unprobed |
+
+Ordering the repair: the surveys agree that sewing and gap closing come before small-feature removal, and that
+removal of small features comes before meshing (Bischoff & Kobbelt 2005; Attene et al. 2013). That ordering is
+a reading, not a measured result for this fixture.
 
 ## Probe script and output
 
