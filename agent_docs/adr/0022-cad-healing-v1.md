@@ -13,7 +13,7 @@ Gmsh path. Plan #381 probed which healing methods fix which defect, with options
 pinned Gmsh 4.15.2 (`agent_docs/knowledge/12-cad-healing.md`, "Defect table"; every claim below cites a probe
 there):
 
-- Lens 1 and Lens 3 overlap the barrel wall. `Geometry.ToleranceBoolean` of 1e-3 mm or more passes both
+- Lens 1 and Lens 3 overlap the barrel wall. `Geometry.ToleranceBoolean` of 1e-3 to 0.2 mm (the range swept, `12-cad-healing.md`) passes both
   (`grid_bool`), but it fuzzes the boolean. Cutting the barrel by each lens, then `fragment` with
   `OCCBooleanGlue` 0, passes both with the lens untouched (`probe2.py`), and composes for both lenses at once
   (`probe4.py`, "Lens 1 and Lens 3 only"). This defect is healable.
