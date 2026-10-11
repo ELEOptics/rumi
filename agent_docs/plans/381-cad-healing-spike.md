@@ -106,6 +106,11 @@ recorded pass or fail. Proves: O1, O2, O3, O4
 | #394 | Doc: rim face growth 0.006 mm2 or less | forced (review M1 r1 finding 5) | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | |
 | #395 | Doc: header cites #385; index row says what the doc covers | forced (review M1 r1 finding 6) | `agent_docs/knowledge/12-cad-healing.md`, `agent_docs/knowledge/README.md` | probe output in the doc (spike) | |
 | #396 | Doc: dead code out of the probe scripts (`NAMES`, `changed_optical`, `glue()`'s `d`) | forced (review M1 r1 finding 7) | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | |
+| #397 | Doc: the #390 quirk says the orphans are not in the cut volume's `getBoundary`, yet `occ.copy` carries them | forced (review M1 r2 finding 1) | `agent_docs/knowledge/11-quirks.md` | ad hoc reproduction (spike) | |
+| #398 | Doc: #390's orphan facts (barrel mass and faces, orphan tags, bore surface 43, the removal attempts) printed by `probe4.py` or marked ad hoc | print from the probe because a re-run can then check them, as #392; considered marking all ad hoc, which leaves them unchecked | `agent_docs/knowledge/12-cad-healing.md`, `agent_docs/knowledge/11-quirks.md` | probe output in the doc (spike) | #397 |
+| #399 | Doc: the combined-probe bullet cites #385's Approach, not the risk table | forced (review M1 r2 finding 4) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
+| #400 | Doc: remaining dead code out of the probe scripts (`tol_bool`, `bb0`, `itertools`, `r`, `d, hits`) | forced (review M1 r2 finding 5) | `agent_docs/knowledge/12-cad-healing.md` | probe output in the doc (spike) | |
+| #401 | Plan: Change log records #390 as built | forced (review M1 r2 finding 3) | `agent_docs/plans/381-cad-healing-spike.md` | none (plan) | |
 
 ### M2: Paper and decision GitHub: `P381 M2: Paper and decision`
 
@@ -137,3 +142,5 @@ One bullet per entry.
 - 2026-10-11 headless: approved: no contested Approach cells; outcomes, oracles (the R3 fixture through the pinned Gmsh; `user` the director's pick, pre-authorized) and Non-goals as above (row: Choose, add or reorder rows).
 - 2026-10-11 #389: review M1 round 1 blocking finding filed as CR #389 and accepted: a doc fix inside M1's Files, every invariant kept; work item #390 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #391, #392, #393, #394, #395, #396 into M1 (review M1 round 1 findings 2-7: each one or two files, fix named, all in files M1 changed) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 #390 as built (#401): orphan surfaces are counted (`orphans=N`), not dropped, because no API tried removes them (`occ.remove` and `removeEntities` with and without `recursive`, `removeTool=True`, `occ.copy`; `healShapes` renumbers volumes and broke the fragment; `Mesh.MeshOnlyVisible` gives `PLC Error`); the "only Lens N, no Lens 2" rows isolate the artefact (Lens 1 and Lens 3 pass at glue 0, orphans 0).
+- 2026-10-11 headless: backlog #397, #398, #399, #400, #401 into M1 (review M1 round 2 findings 1-5, 0 blocking: each one or two files, fix named, all in files M1 changed) (row: Split, CR triage, commit order, wave dispatch).
