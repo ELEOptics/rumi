@@ -203,10 +203,10 @@ Plan scope: on paper only (the user, 2026-10-11).
 
 | Form | What it is | Cost to rumi | Source | Status |
 | -- | -- | -- | -- | -- |
-| Node-to-surface tie, eliminated | each slave node's displacement is the shape-function interpolation of the master face it projects on; slave dofs removed by u = T u_r | K_r = TᵀKT stays symmetric positive definite, so faer's Cholesky (ADR-0016) is unchanged; needs a projection per slave node and sparse T. Not variationally consistent: fails the patch test across non-matching meshes, stress oscillates near the interface; the choice of master side matters | Wriggers 2006; Bathe (constraint equations) | unprobed |
+| Node-to-surface tie, eliminated | each slave node's displacement is the shape-function interpolation of the master face it projects on; slave dofs removed by u = T u_r | K_r = TᵀKT stays symmetric positive definite, so faer's Cholesky (ADR-0016) is unchanged; needs a projection per slave node and sparse T. Not variationally consistent: fails the patch test across non-matching meshes, stress oscillates near the interface; the choice of master side matters. An MPC (it ties nodes of two meshes together), so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wriggers 2006; Bathe (constraint equations) | unprobed |
 | Mortar with Lagrange multipliers | weak equality of the two traces, ∫ λ·(u_s − u_m) over the slave face, with a multiplier space on the slave side | saddle-point system [K Bᵀ; B 0]: indefinite, so Cholesky does not apply (an LU, or a Krylov solver with a block preconditioner); the multiplier space has to satisfy the inf-sup condition; needs the geometric overlap of non-matching faces integrated segment by segment (clipping, exact predicates per `CLAUDE.md`). Supersedes the ADR-0019 consequence "No multi-point constraints" and its Lagrange alternative | Bernardi, Maday, Patera 1994; Puso 2004; Puso & Laursen 2004; Benzi, Golub, Liesen 2005; Babuska 1973; Brezzi 1974 | unprobed |
-| Mortar with dual multipliers | the same, with a biorthogonal multiplier basis (Wohlmuth) whose slave-slave coupling matrix D is diagonal | the multiplier condenses out locally (u_s = −D⁻¹ M u_m), which is again a sparse transformation T and keeps K SPD; the mortar integration is still needed; on curved faces the dual basis needs care at the boundary of the interface | Wohlmuth 2000; Puso 2004 | unprobed |
-| Penalty tie | the constraint added as a stiff spring on the gap, ε ∫ (u_s − u_m)² | no new unknowns and K stays SPD, but ε is a tolerance with no physical value (`CLAUDE.md` wants each justified) and ill-conditions K as it grows; the tie holds only approximately. ADR-0019 already rejected this for mounts | Wriggers 2006; Bathe (constraint equations) | unprobed |
+| Mortar with dual multipliers | the same, with a biorthogonal multiplier basis (Wohlmuth) whose slave-slave coupling matrix D is diagonal | the multiplier condenses out locally (u_s = −D⁻¹ M u_m), which is again a sparse transformation T and keeps K SPD; the mortar integration is still needed; on curved faces the dual basis needs care at the boundary of the interface. An MPC like the Lagrange row, so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wohlmuth 2000; Puso 2004 | unprobed |
+| Penalty tie | the constraint added as a stiff spring on the gap, ε ∫ (u_s − u_m)² | no new unknowns and K stays SPD, but ε is a tolerance with no physical value (`CLAUDE.md` wants each justified) and ill-conditions K as it grows; the tie holds only approximately. ADR-0019 already rejected this for mounts. An MPC like the Lagrange row, so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wriggers 2006; Bathe (constraint equations) | unprobed |
 
 Gap tolerance: a tie of any form needs a rule for faces that miss each other by a small distance (the
 `ToleranceBoolean` scale of 1e-3 mm in the defect table is the only measured scale here). A search distance for
@@ -215,8 +215,9 @@ same forms on the scalar temperature dof, with the same costs; a thermal conduct
 penalty form with a physical value (Wriggers 2006), which the others lack.
 
 Open questions for whoever builds it: whether the tie needs conformity on curved (spherical) lens faces, where
-facets of the two meshes do not even touch; and whether the mount-and-bond uses of ADR-0019 can stay on
-elimination (the first and third rows) so that the solver does not change.
+facets of the two meshes do not even touch; and whether the mount-and-bond uses of ADR-0019 can use
+elimination (the first and third rows) so that the solver stays Cholesky. Every row is an MPC and supersedes
+ADR-0019's "No multi-point constraints"; elimination changes the assembly, not that consequence.
 
 ## Other dirty-CAD classes (paper only, unprobed)
 
