@@ -55,6 +55,14 @@ fail columns on two runs.
 | same | finite glue solid (ring r 4.8 to 5.2 or 4.5 to 5.5 or 4.9 to 5.1, z 9.0 to 10.9), fragmented with original Lens 2 and the barrel | `probe3.py` | fail: lens 1 volume, barrel 3 to 4 volumes (the glue overlap is cut out of it), shared(Lens, Barrel) 1 to 2, `generate(3)` fails (`Embedded edge node ... seam edge of surface 16`, the assembly's failure) |
 | same | same glue ring on a Lens 2 whose rim band was first cut to r 4.9 | `probe3.py` | fail by the criterion: lens 2 and barrel 2 volumes, shared(Lens, Barrel) 0, `generate(3)` ok. The pieces are bonded through the glue (lens-glue 4, barrel-glue 4 shared surfaces) |
 | same | same glue ring on a Lens 2 cut to r 4.995 | `probe3.py` | fail: lens 2, barrel 4 volumes, `PLC Error` again |
+| Combined: Barrel and Lenses 1-3 in one `fragment` | no method (control), `OCCBooleanGlue` 0 | `probe4.py` | fail: barrel 2 volumes, Lens 1 and Lens 3 2 volumes each, `generate(3)` fails (seam edge of surface 63) |
+| same | barrel cut by Lens 1 and Lens 3 (#383) + Lens 2 rim ring r 4.995 (#384), one `fragment`, `OCCBooleanGlue` 0 | `probe4.py` | **fail, all three lenses**: Lens 1 and Lens 3 are 1 volume with 24 shared surfaces, the barrel is 1 volume, but Lens 2 shares 0 surfaces and `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
+| same | same, barrel also cut by the trimmed Lens 2 | `probe4.py` | fail, same counts and error |
+| same | same cuts, Lens 2 not trimmed (rim control) | `probe4.py` | fail: `Embedded edge node ... seam edge of surface 64`, Lens 2 shares 0 |
+| Lens 1 and Lens 3 only, the two barrel cuts composed | barrel cut by both lenses, `fragment`, glue 0 | `probe4.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, optical area unchanged |
+| Lens 2 with the barrel | ring r 4.995, no barrel cut, `fragment` (glue 0) | `probe4.py` | fail: Lens 2 and barrel one volume each, shared 0, `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
+| Lens 1, Lens 3 and ring-trimmed Lens 2 | `OCCBooleanGlue` 1 | `probe4.py` | fail, all lenses: the ring cut is a no-op under glue 1 (Lens 2 optical area 159.209 to 159.21, rim unchanged), the barrel is 2 volumes, `generate(3)` fails (seam edge); Lens 1 and Lens 3 share 2 surfaces |
+| Lens 1 and Lens 3 only | cuts composed, `OCCBooleanGlue` 1 | `probe4.py` | fail: Lens 1 shared 0, `generate(3)` fails `Invalid boundary mesh`. The #383 glue-1 pass for Lens 1 does not survive cutting the barrel by both lenses |
 
 Reading the Lens 2 rows:
 
@@ -89,7 +97,7 @@ Reading the interference cuts (`probe2.py`, #383):
   re-parametrises faces, so an exact per-face match reports "changed" for surfaces whose area is unchanged. The
   prototype needs a better identity, such as the face's tag attribute carried through the boolean's returned map.
 - Contrast with the `ToleranceBoolean` pass: barrel-by-lens needs no fuzzing tolerance and changes no lens
-  geometry, so it is the first candidate for the heal on the Gmsh path. Not yet composed with Lens 2 (#385).
+  geometry, so it is the first candidate for the heal on the Gmsh path. Composed with Lens 2 in the combined probe (#385, below).
 
 Reading the Lens 2 rim and contact probes (`probe3.py`, #384):
 
@@ -116,7 +124,29 @@ Reading the Lens 2 rim and contact probes (`probe3.py`, #384):
   no mesh that the rim `PLC Error` has not already blocked. On a lens whose rim was cut to r 4.9 the mesh
   is fine (`generate(3)` ok) and the bodies are bonded through the glue (lens-glue 4, barrel-glue 4 shared
   surfaces, no direct lens-barrel surface), so the prototype could accept pieces and tag them as bodies.
-- Lens 2 and the ring cut are not composed with Lens 1 and Lens 3 here (#385).
+- Lens 2 and the ring cut are composed with Lens 1 and Lens 3 in the combined probe (#385).
+
+Reading the combined probe (`probe4.py`, #385):
+
+- The composition breaks at one pair: the Lens 2 rim ring (#384) against the contact. Lens 1 and Lens 3
+  compose cleanly (barrel cut by both, one `fragment`, glue 0: pass), so the interference method is not
+  the problem. The ring cut passes Lens 2 alone, but it trims the rim from r 5.0 to r 4.995, and the bore
+  of the barrel is r 5.0: the lens no longer touches the barrel, `shared(Lens 2, Barrel)` is 0 and the
+  remaining 0.005 mm gap gives `Invalid boundary mesh (overlapping facets)` at a 1 mm mesh size. So the method
+  that fixes O2 removes the contact O3 asks for, which the plan's risk table anticipated for the defeature.
+- Cutting the barrel by the trimmed Lens 2 as well changes nothing (the lens is smaller than the bore, so the
+  cut removes no barrel).
+- The glue solid (#384) was not composed: it fails by itself on the original lens and bonds through
+  the glue only on a trimmed lens (no direct lens-barrel surface), so the combination would still fail the
+  "share at least one surface" criterion. A prototype that accepts a glue layer as the contact (tied through a
+  third body) is a decision for the ADR, not a pass here.
+- `OCCBooleanGlue` 1 does not compose: the rim ring cut becomes a no-op (the cut returns Lens 2 unchanged), and
+  barrel-by-lens on both lenses at once loses Lens 1's shared surface. Use glue 0.
+- The per-lens rows (`only Lens N`) fail with `overlapping facets`: they keep the pocket the trimmed Lens 2
+  leaves in the barrel unfilled, so they say nothing about Lens 1 or Lens 3 and the `L1+L3 cut` row is
+  the per-lens answer for them.
+- Result per lens at glue 0, all four bodies in one `fragment`: Lens 1 fail, Lens 2 fail, Lens 3 fail (the
+  criterion's `generate(3)` is for the whole model); Lens 1 and Lens 3 with the barrel and no Lens 2: pass.
 
 Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
@@ -134,8 +164,8 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 ## Not run
 
 - `Geometry.ToleranceBoolean` together with the cut methods (not needed: barrel-by-lens passes at the default 0).
-- Lens 1 and Lens 3 fragmented together with one barrel after both cuts (the probes cut one lens at a time): #385.
-- Combined probe (rim cut, interference cut and glue in one `fragment`): #385.
+- The combined probe with a glue solid (the glue passes in no #384 row, so there is nothing to compose); `ToleranceBoolean` with the ring cut.
+- A trim of Lens 2's rim to a radius above the bore (r > 5.0, to make the contact overlap rather than a gap): not run, the rim is r 5.0, a ring cut can only remove material.
 - A glue solid thinner than the 1e-3 mm scale, or `Geometry.OCCBooleanGlue` on the Lens 2 glue fragment: not run (the glue overlaps already fail the one-volume criterion by construction).
 - Tied contact and the other dirty-CAD classes: paper only, #386.
 
@@ -712,6 +742,170 @@ trim 4.9 + glue ring r 4.5..5.5 z 9.0..10.5: lens=2 barrel=2 glue=3 shared(L,B)=
 trim 4.995 + glue ring r 4.9..5.1 z 9.0..10.5: lens=2 barrel=4 glue=3 shared(L,B)=4 shared(L,G)=4 shared(B,G)=8 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
 trim 4.995 + glue ring r 4.99..5.01 z 9.0..10.5: lens=2 barrel=4 glue=3 shared(L,B)=4 shared(L,G)=4 shared(B,G)=8 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
 elapsed 6s
+```
+
+</details>
+
+<details>
+<summary>probe4.py (#385)</summary>
+
+```python
+# probe4.py: #385 combined probe. Usage: python3 -I probe4.py "<copy of the STEP>"
+import sys, time, gmsh
+
+STEP = sys.argv[1]
+occ = lambda: gmsh.model.occ
+
+def setup(glue):
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setNumber("Geometry.OCCBooleanGlue", glue)
+    assert gmsh.option.getNumber("Geometry.OCCBooleanGlue") == float(glue), "MISMATCH"
+    gmsh.merge(STEP)
+    occ().synchronize()
+    vols = {gmsh.model.getEntityName(d, t).split("/")[-1]: t for d, t in gmsh.model.getEntities(3)}
+    for n in ["Image Plane"]:
+        occ().remove([(3, vols.pop(n))], recursive=True)
+    occ().synchronize()
+    free = [(1, c) for _, c in gmsh.model.getEntities(1) if len(gmsh.model.getAdjacencies(1, c)[0]) == 0]
+    occ().remove(free)
+    occ().synchronize()
+    return vols
+
+def surfaces(vtags):
+    s = set()
+    for v in vtags:
+        s |= {t for _, t in gmsh.model.getBoundary([(3, v)], oriented=False)}
+    return s
+
+def optical(vtags):
+    return round(sum(occ().getMass(2, t) for t in surfaces(vtags) if gmsh.model.getType(2, t) == "BSpline surface"), 3)
+
+def mesh_ok():
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 1.0)
+    try:
+        gmsh.model.mesh.generate(3)
+        return True, ""
+    except Exception as e:
+        return False, str(e).strip().splitlines()[-1][:80]
+
+def trim_ring(L, r):
+    o = occ().addCylinder(0, 0, 8.0, 0, 0, 3.7, 7.0)
+    i = occ().addCylinder(0, 0, 8.0, 0, 0, 3.7, r)
+    rg, _ = occ().cut([(3, o)], [(3, i)])
+    out, _ = occ().cut([(3, L)], rg)
+    return out[0][1]
+
+def run(label, in_frag, cut_by, trim2, glue):
+    """cut_by: lenses the barrel is cut by; in_frag: lenses fragmented with the barrel; trim2: Lens 2 rim ring radius or None"""
+    vols = setup(glue)
+    for n in ["Lens 1", "Lens 2", "Lens 3"]:
+        if n not in in_frag + cut_by:
+            occ().remove([(3, vols[n])], recursive=True)
+    occ().synchronize()
+    B = vols["Barrel"]
+    L = {n: vols[n] for n in ["Lens 1", "Lens 2", "Lens 3"] if n in in_frag + cut_by}
+    opt0 = {n: optical([t]) for n, t in L.items()}
+    try:
+        if trim2 and "Lens 2" in L:
+            L["Lens 2"] = trim_ring(L["Lens 2"], trim2)
+        if cut_by:
+            r, _ = occ().cut([(3, B)], [(3, L[n]) for n in cut_by], removeObject=True, removeTool=False)
+            bars = [t for _, t in r]
+        else:
+            bars = [B]
+        for n in cut_by:
+            if n not in in_frag:   # a lens that only cut the barrel leaves the model before the fragment
+                occ().remove([(3, L[n])], recursive=True)
+        occ().synchronize()
+        _, m = occ().fragment([(3, t) for t in bars], [(3, L[n]) for n in in_frag])
+        occ().synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return f"{label}: BOOLEAN FAILED {str(e).strip().splitlines()[-1][:80]}"
+    nb = sorted({t for _, t in m[0]} if len(bars) == 1 else {t for g in m[:len(bars)] for _, t in g})
+    off = len(bars)
+    per = {}
+    for k, n in enumerate(in_frag):
+        nl = sorted({t for _, t in m[off + k]})
+        per[n] = (len(nl), len(surfaces(nl) & surfaces(nb)), optical(nl))
+    ok, why = mesh_ok()
+    gmsh.finalize()
+    s = " ".join(f"{n}: vols={v} shared={sh} opt {opt0[n]}->{o} lens_pass={v == 1 and len(nb) == 1 and sh >= 1 and ok}"
+                 for n, (v, sh, o) in per.items())
+    return f"{label}: barrel_vols={len(nb)} gen3={'ok' if ok else 'FAIL ' + why} | {s}"
+
+if __name__ == "__main__":
+    t0 = time.time()
+    ALL = ["Lens 1", "Lens 2", "Lens 3"]
+    for glue in [0, 1]:
+        g = f"glue={glue}"
+        print(f"== {g}: control, no method, fragment of Barrel and Lenses 1-3 ==")
+        print(run(f"{g} none", ALL, [], None, glue), flush=True)
+        print(f"== {g}: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==")
+        print(run(f"{g} cut L1,L3 + ring", ALL, ["Lens 1", "Lens 3"], 4.995, glue), flush=True)
+        print(f"== {g}: same, barrel also cut by trimmed Lens 2 ==")
+        print(run(f"{g} cut L1,L2,L3 + ring", ALL, ALL, 4.995, glue), flush=True)
+        print(f"== {g}: same cuts, Lens 2 not trimmed (control for the rim) ==")
+        print(run(f"{g} cut L1,L3, no ring", ALL, ["Lens 1", "Lens 3"], None, glue), flush=True)
+        print(f"== {g}: Lenses 1 and 3 only (the interference cuts composed) ==")
+        print(run(f"{g} L1+L3 cut", ["Lens 1", "Lens 3"], ["Lens 1", "Lens 3"], None, glue), flush=True)
+        print(f"== {g}: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==")
+        for n in ALL:
+            print(run(f"{g} only {n}", [n], ALL, 4.995, glue), flush=True)
+        print(f"== {g}: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==")
+        print(run(f"{g} L2 ring, no cut", ["Lens 2"], [], 4.995, glue), flush=True)
+        print(run(f"{g} L2 ring, barrel cut by L1,L3", ["Lens 2"], ["Lens 1", "Lens 3"], 4.995, glue), flush=True)
+        print(run(f"{g} L2 no ring, no cut", ["Lens 2"], [], None, glue), flush=True)
+        print(run(f"{g} L1+L3+ring-L2, no L2 cut", ALL, ["Lens 1", "Lens 3"], 4.995, glue), flush=True)
+    print(f"elapsed {time.time()-t0:.0f}s")
+```
+
+</details>
+
+<details>
+<summary>output (tools/oracle-gmsh/.venv/bin/python3 -I probe4.py, 2026-10-11)</summary>
+
+```
+== glue=0: control, no method, fragment of Barrel and Lenses 1-3 ==
+glue=0 none: barrel_vols=2 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 63 and no appropriate poin | Lens 1: vols=2 shared=23 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=2 shared=25 opt 361.663->361.664 lens_pass=False
+== glue=0: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==
+glue=0 cut L1,L3 + ring: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=0: same, barrel also cut by trimmed Lens 2 ==
+glue=0 cut L1,L2,L3 + ring: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=0: same cuts, Lens 2 not trimmed (control for the rim) ==
+glue=0 cut L1,L3, no ring: barrel_vols=1 gen3=FAIL Embedded edge node 670 is on the seam edge of surface 64 and no appropriate poin | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=0: Lenses 1 and 3 only (the interference cuts composed) ==
+glue=0 L1+L3 cut: barrel_vols=1 gen3=ok | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=True Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=True
+== glue=0: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==
+glue=0 only Lens 1: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 65 surface 64 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False
+glue=0 only Lens 2: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 only Lens 3: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=0: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==
+glue=0 L2 ring, no cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 44 surface 43 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 L2 ring, barrel cut by L1,L3: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 93 surface 92 | Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False
+glue=0 L2 no ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=0 L1+L3+ring-L2, no L2 cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 94 surface 93 | Lens 1: vols=1 shared=24 opt 581.432->581.432 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.076 lens_pass=False Lens 3: vols=1 shared=24 opt 361.663->361.664 lens_pass=False
+== glue=1: control, no method, fragment of Barrel and Lenses 1-3 ==
+glue=1 none: barrel_vols=1 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 19 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=0 opt 361.663->361.664 lens_pass=False
+== glue=1: barrel-by-lens (L1, L3) + Lens 2 rim ring r 4.995, one fragment ==
+glue=1 cut L1,L3 + ring: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: same, barrel also cut by trimmed Lens 2 ==
+glue=1 cut L1,L2,L3 + ring: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: same cuts, Lens 2 not trimmed (control for the rim) ==
+glue=1 cut L1,L3, no ring: barrel_vols=2 gen3=FAIL Embedded edge node 582 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: Lenses 1 and 3 only (the interference cuts composed) ==
+glue=1 L1+L3 cut: barrel_vols=1 gen3=FAIL Invalid boundary mesh (overlapping facets) on surface 21 surface 12 | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: per lens, barrel cut by L1, L3 and trimmed L2, only that lens kept for the fragment ==
+glue=1 only Lens 1: barrel_vols=1 gen3=FAIL Embedded edge node 585 is on the seam edge of surface 48 and no appropriate poin | Lens 1: vols=1 shared=0 opt 581.432->581.433 lens_pass=False
+glue=1 only Lens 2: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 only Lens 3: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+== glue=1: pairs of methods: ring alone with the barrel (no barrel cut); ring + cut of Lens 1 and Lens 3 with Lens 2 and the barrel only ==
+glue=1 L2 ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 575 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L2 ring, barrel cut by L1,L3: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 19 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L2 no ring, no cut: barrel_vols=1 gen3=FAIL Embedded edge node 574 is on the seam edge of surface 14 and no appropriate poin | Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False
+glue=1 L1+L3+ring-L2, no L2 cut: barrel_vols=2 gen3=FAIL Embedded edge node 583 is on the seam edge of surface 20 and no appropriate poin | Lens 1: vols=1 shared=2 opt 581.432->581.433 lens_pass=False Lens 2: vols=1 shared=0 opt 159.209->159.21 lens_pass=False Lens 3: vols=1 shared=2 opt 361.663->361.664 lens_pass=False
+elapsed 29s
 ```
 
 </details>
