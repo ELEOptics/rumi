@@ -876,7 +876,7 @@ def run(label, in_frag, cut_by, trim2, glue):
     for k, n in enumerate(in_frag):
         nl = sorted({t for _, t in m[off + k]})
         per[n] = (len(nl), len(surfaces(nl) & surfaces(nb)), optical(nl))
-    orph = len([1 for _, t in gmsh.model.getEntities(2) if not gmsh.model.getAdjacencies(2, t)[0]])  # surfaces no volume bounds
+    orph = len(orphans())  # surfaces no volume bounds
     ok, why = mesh_ok()
     gmsh.finalize()
     s = " ".join(f"{n}: vols={v} shared={sh} opt {opt0[n]}->{o} lens_pass={v == 1 and len(nb) == 1 and sh >= 1 and ok}"
@@ -912,7 +912,8 @@ def orphan_flow():
     print(f"  barrel before: mass={before[0]} faces={before[1]} {before[2]}")
     print(f"  barrel after:  mass={after[0]} faces={after[1]} {after[2]}")
     orph = orphans()
-    print(f"  bore: surface 43 is {describe([43])}")
+    bore = min(surfaces([V]), key=lambda t: gmsh.model.getBoundingBox(2, t)[3])  # the narrowest face of the cut volume: the bore
+    print(f"  bore: surface {bore} is {describe([bore])}")
     print(f"  orphans (no adjacent volume): {describe(orph)}")
     print(f"  orphans in getBoundary of the volume: {sorted(set(orph) & surfaces([V]))}; combined=False: "
           f"{sorted(set(orph) & {t for _, t in gmsh.model.getBoundary([(3, V)], combined=False, oriented=False)})}")
