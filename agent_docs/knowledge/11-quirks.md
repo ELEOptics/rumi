@@ -56,10 +56,13 @@
 - 2026-10-11 (#390) — Gmsh 4.15.2: after `occ.cut([barrel], [lens], removeTool=False)` with Lens 2 trimmed
   to a rim of r 4.995 (`12-cad-healing.md`, `probe4.py`) and `occ.remove([(3, lens)], recursive=True)`, two
   faces of the lens (a BSpline optical face, a r 4.995 cylinder) stay in the model bounding no volume
-  (`gmsh.model.getAdjacencies(2, tag)[0]` empty; the cut's output volume reports them in `getBoundary`), and
+  (`gmsh.model.getAdjacencies(2, tag)[0]` empty; the cut's output volume does not list them in `getBoundary`,
+  with or without `combined=False`: for the Lens 2-only cut the orphans are 29 and 44 and the volume's 14 faces
+  are 30 to 43), and
   `generate(3)` meshes them: `Invalid boundary mesh (overlapping facets)` against the bore. The barrel
   itself did not change (mass and 14 faces before and after). `occ.remove` and `gmsh.model.removeEntities`
-  of those surfaces, with or without `recursive`, leave them, and `occ.copy` of the barrel carries them
-  over; `occ.healShapes(..., makeSolids)` rebuilds the barrel without them but renumbers volumes and
+  of those surfaces, with or without `recursive`, leave them, and `occ.copy` of the cut volume still carries
+  them over (two new orphans, a BSpline surface and a cylinder, appear with the copy, which bounds 14 faces);
+  `occ.healShapes(..., makeSolids)` rebuilds the barrel without them but renumbers volumes and
   broke the fragment that followed. A cut by Lens 1 or Lens 3 leaves none. After a cut, list the surfaces
   with no adjacent volume before trusting a `generate(3)` failure to the geometry.
