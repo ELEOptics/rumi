@@ -50,8 +50,9 @@ the interference cuts").
 
 - Heal on the Gmsh path now (the methods of the combined probe): the Lens 2 rim passes only with a trim of the
   optical faces, and the trim removes the contact, so the combined probe fails for every lens; the
-  `ToleranceBoolean` pass for Lens 1 and Lens 3 changes geometry within a tolerance. It also leaves orphan faces
-  that no API tried removes. Chosen against because v1 would rest on a method the probes show failing.
+  `ToleranceBoolean` pass for Lens 1 and Lens 3 changes geometry within a tolerance. The per-lens rows
+  (`only Lens 1/3`) also leave orphan faces, a probe artefact the combined rows lack (`orphans=0`); the
+  prototype's cut must still handle them (`11-quirks.md`). Chosen against because v1 would rest on a method the probes show failing.
 - Tied contact across non-matching faces (mortar or node-to-surface, so lens and barrel need not share a face):
   unprobed, paper only (`12-cad-healing.md`, "Tied contact across non-matching faces"). Eliminated ties (node to
   surface, or mortar with dual multipliers) keep K symmetric positive definite and faer's Cholesky, but need a
