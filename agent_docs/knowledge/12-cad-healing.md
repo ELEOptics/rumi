@@ -2,10 +2,10 @@
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
 
-Plan #381 (spikes #382, #383, #384). Clean room (ADR-0002): option names and defaults below were read back from the pinned
+Plan [#381] (spikes [#382], [#383], [#384]). Clean room (ADR-0002): option names and defaults below were read back from the pinned
 binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options: "Geometry options"; "Geometry module,
 OpenCASCADE kernel") is the only documentation used, never Gmsh or OCCT source. Earlier probe, cited not
-repeated: `11-quirks.md`, 2026-10-09 (#340) entry; #132 comment of 2026-10-09 (five volumes, Lens 2 `PLC Error`
+repeated: `11-quirks.md`, 2026-10-09 ([#340]) entry; [#132] comment of 2026-10-09 (five volumes, Lens 2 `PLC Error`
 at curve 11 against surface 12, distances to the barrel, Lens 1 and Lens 3 overlapping the barrel wall).
 That probe set `OCCFix*` after import; this one sets every import option before `gmsh.merge`.
 
@@ -42,7 +42,7 @@ fail columns on two runs.
 | same | `Geometry.ToleranceBoolean` = 7e-4 | `grid_bool` | fail (Lens 3 one volume, Lens 1 still two; barrel one) |
 | same | `Geometry.ToleranceBoolean` = 1e-3, 3e-3, 0.01, 0.05, 0.1, 0.17, 0.2 | `grid_bool` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 2 shared surfaces each (Lens 3 has 3 from 0.1), `generate(3)` ok. Caveats below |
 | Lens 2 rim: `PLC Error` at curve 11 against surface 12, Lens 2 alone | `Geometry.Tolerance` 1e-8 to 0.2 x `OCCFixDegenerated` / `OCCFixSmallEdges` / `OCCFixSmallFaces` (none, each, all three) x `OCCAutoFix` 0 and 1, set before `merge` (70 settings) | `grid_lens2` | fail in all 70: `generate(3)` on Lens 2 alone gives the same `PLC Error` |
-| Lens 2 contact: distance 0, no shared face | same 70 settings, Lens 2 + Barrel `fragment` | `grid_lens2` | fail in all 70: shared surfaces 0 in 56; the others fail `generate(3)` (below) |
+| Lens 2 contact: distance 0, no shared face | same 70 settings, Lens 2 + Barrel `fragment` | `grid_lens2` | fail in all 70: shared surfaces 0 in 58; the other 12 (`edges` and `all` at 1e-8 to 1e-4) share 16 or 17 and fail `generate(3)` too (below) |
 | Lens 1 and Lens 3 overlap the barrel wall | `occ.cut` of the barrel by the lens (lens kept untouched), then `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
 | same | same, `OCCBooleanGlue` 1 | `probe2.py` | **pass, Lens 1 and Lens 3**: 2 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
 | same | `occ.cut` of the lens by the barrel, `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | Lens 1 fail (lens is 2 volumes after the cut: bore core plus the ring outside the barrel; `Invalid boundary mesh`); Lens 3 pass (23 shared) |
@@ -56,13 +56,13 @@ fail columns on two runs.
 | same | same glue ring on a Lens 2 whose rim band was first cut to r 4.9 | `probe3.py` | fail by the criterion: lens 2 and barrel 2 volumes, shared(Lens, Barrel) 0, `generate(3)` ok. The pieces are bonded through the glue (lens-glue 4, barrel-glue 4 shared surfaces) |
 | same | same glue ring on a Lens 2 cut to r 4.995 | `probe3.py` | fail: lens 2, barrel 4 volumes, `PLC Error` again |
 | Combined: Barrel and Lenses 1-3 in one `fragment` | no method (control), `OCCBooleanGlue` 0 | `probe4.py` | fail: barrel 2 volumes, Lens 1 and Lens 3 2 volumes each, `generate(3)` fails (seam edge of surface 63) |
-| same | barrel cut by Lens 1 and Lens 3 (#383) + Lens 2 rim ring r 4.995 (#384), one `fragment`, `OCCBooleanGlue` 0 | `probe4.py` | **fail, all three lenses**: Lens 1 and Lens 3 are 1 volume with 24 shared surfaces, the barrel is 1 volume, but Lens 2 shares 0 surfaces and `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
+| same | barrel cut by Lens 1 and Lens 3 ([#383]) + Lens 2 rim ring r 4.995 ([#384]), one `fragment`, `OCCBooleanGlue` 0 | `probe4.py` | **fail, all three lenses**: Lens 1 and Lens 3 are 1 volume with 24 shared surfaces, the barrel is 1 volume, but Lens 2 shares 0 surfaces and `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
 | same | same, barrel also cut by the trimmed Lens 2 | `probe4.py` | fail, same counts and error |
 | same | same cuts, Lens 2 not trimmed (rim control) | `probe4.py` | fail: `Embedded edge node ... seam edge of surface 64`, Lens 2 shares 0 |
 | Lens 1 and Lens 3 only, the two barrel cuts composed | barrel cut by both lenses, `fragment`, glue 0 | `probe4.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, optical area unchanged |
 | Lens 2 with the barrel | ring r 4.995, no barrel cut, `fragment` (glue 0) | `probe4.py` | fail: Lens 2 and barrel one volume each, shared 0, `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
 | Lens 1, Lens 3 and ring-trimmed Lens 2 | `OCCBooleanGlue` 1 | `probe4.py` | fail, all lenses: the ring cut is a no-op under glue 1 (Lens 2 optical area 159.209 to 159.21, rim unchanged), the barrel is 2 volumes, `generate(3)` fails (seam edge); Lens 1 and Lens 3 share 2 surfaces |
-| Lens 1 and Lens 3 only | cuts composed, `OCCBooleanGlue` 1 | `probe4.py` | fail: Lens 1 shared 0, `generate(3)` fails `Invalid boundary mesh`. The #383 glue-1 pass for Lens 1 does not survive cutting the barrel by both lenses |
+| Lens 1 and Lens 3 only | cuts composed, `OCCBooleanGlue` 1 | `probe4.py` | fail: Lens 1 shared 0, `generate(3)` fails `Invalid boundary mesh`. The [#383] glue-1 pass for Lens 1 does not survive cutting the barrel by both lenses |
 
 Reading the Lens 2 rows:
 
@@ -75,9 +75,9 @@ Reading the Lens 2 rows:
   alone fails every time.
 - Combined with the 2026-10-09 probe (`OCCFix*` after import, `healShapes`, `OCCSewFaces`, 2D algorithms,
   sizes), no option-only method has fixed Lens 2's rim or its contact. O2 and O3 stay with `defeature`, a cut
-  ring and a glue solid (#384).
+  ring and a glue solid ([#384]).
 
-Reading the interference cuts (`probe2.py`, #383):
+Reading the interference cuts (`probe2.py`, [#383]):
 
 - Solid bboxes, merged as-is (mm): Barrel r 12.033, z -1.914..17.390; Lens 1 r 12.43, z -0.091..4.279;
   Lens 2 r 6.526, z 8.202..11.507; Lens 3 r 9.81, z 14.789..18.037; Image Plane r 18.17, z 60.18..60.28.
@@ -97,9 +97,9 @@ Reading the interference cuts (`probe2.py`, #383):
   re-parametrises faces, so an exact per-face match reports "changed" for surfaces whose area is unchanged. The
   prototype needs a better identity, such as the face's tag attribute carried through the boolean's returned map.
 - Contrast with the `ToleranceBoolean` pass: barrel-by-lens needs no fuzzing tolerance and changes no lens
-  geometry, so it is the first candidate for the heal on the Gmsh path. Composed with Lens 2 in the combined probe (#385, below).
+  geometry, so it is the first candidate for the heal on the Gmsh path. Composed with Lens 2 in the combined probe ([#385], below).
 
-Reading the Lens 2 rim and contact probes (`probe3.py`, #384):
+Reading the Lens 2 rim and contact probes (`probe3.py`, [#384]):
 
 - `occ.defeature(volumes, surfaces, removeVolume)` (Gmsh reference manual, "Geometry module, OpenCASCADE
   kernel": it removes the listed faces and heals the hole by extending the neighbours) does nothing here. For
@@ -124,11 +124,11 @@ Reading the Lens 2 rim and contact probes (`probe3.py`, #384):
   no mesh that the rim `PLC Error` has not already blocked. On a lens whose rim was cut to r 4.9 the mesh
   is fine (`generate(3)` ok) and the bodies are bonded through the glue (lens-glue 4, barrel-glue 4 shared
   surfaces, no direct lens-barrel surface), so the prototype could accept pieces and tag them as bodies.
-- Lens 2 and the ring cut are composed with Lens 1 and Lens 3 in the combined probe (#385).
+- Lens 2 and the ring cut are composed with Lens 1 and Lens 3 in the combined probe ([#385]).
 
-Reading the combined probe (`probe4.py`, #385):
+Reading the combined probe (`probe4.py`, [#385]):
 
-- The composition breaks at one pair: the Lens 2 rim ring (#384) against the contact. Lens 1 and Lens 3
+- The composition breaks at one pair: the Lens 2 rim ring ([#384]) against the contact. Lens 1 and Lens 3
   compose cleanly (barrel cut by both, one `fragment`, glue 0: pass), so the interference method is not
   the problem. The ring cut passes Lens 2 alone, but it trims the rim from r 5.0 to r 4.995, and the bore
   of the barrel is r 5.0: the lens no longer touches the barrel, `shared(Lens 2, Barrel)` is 0 and the
@@ -136,7 +136,7 @@ Reading the combined probe (`probe4.py`, #385):
   that fixes O2 removes the contact O3 asks for, which the plan's risk table anticipated for the defeature.
 - Cutting the barrel by the trimmed Lens 2 as well changes nothing (the lens is smaller than the bore, so the
   cut removes no barrel).
-- The glue solid (#384) was not composed: it fails by itself on the original lens and bonds through
+- The glue solid ([#384]) was not composed: it fails by itself on the original lens and bonds through
   the glue only on a trimmed lens (no direct lens-barrel surface), so the combination would still fail the
   "share at least one surface" criterion. A prototype that accepts a glue layer as the contact (tied through a
   third body) is a decision for the ADR, not a pass here.
@@ -160,11 +160,11 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
 - `ToleranceBoolean` fuzzes the boolean: the passing runs bond Lens 1 and Lens 3 to the barrel by moving or
   merging geometry within the tolerance. The probe does not check that each lens's optical surfaces survive
-  (surface lists before and after): that is #383's check. `dmass` in the output (relative change of the summed
+  (surface lists before and after): that is [#383]'s check. `dmass` in the output (relative change of the summed
   volume mass, from `occ.getMass`) is about -1e-3 for the lenses at every setting including 0, so it is
   probably integration noise and not interpreted here; the barrel's grows from +7e-5 to +1.3e-4 above 1e-3.
 - The pass starts at 1e-3 mm, below the measured Lens 3 gap (0.0022 mm) and Lens 1 gap (0.160 mm): these are
-  overlaps (the lenses reach past the barrel's outside, 11-quirks #340), so the tolerance merges slivers, not
+  overlaps (the lenses reach past the barrel's outside, 11-quirks [#340]), so the tolerance merges slivers, not
   gaps. Anything from 1e-3 to 0.2 mm gave the same counts apart from Lens 3's third shared surface from 0.1.
   Pick the smallest value that passes, and recheck it per file: 7e-4 already half-passes.
 - Lens 2 was not in this fragment (it fails `generate(3)` with every setting).
@@ -172,10 +172,10 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 ## Not run
 
 - `Geometry.ToleranceBoolean` together with the cut methods (not needed: barrel-by-lens passes at the default 0).
-- The combined probe with a glue solid (the glue passes in no #384 row, so there is nothing to compose); `ToleranceBoolean` with the ring cut.
+- The combined probe with a glue solid (the glue passes in no [#384] row, so there is nothing to compose); `ToleranceBoolean` with the ring cut.
 - A trim of Lens 2's rim to a radius above the bore (r > 5.0, to make the contact overlap rather than a gap): not run, the rim is r 5.0, a ring cut can only remove material.
 - A glue solid thinner than the 1e-3 mm scale, or `Geometry.OCCBooleanGlue` on the Lens 2 glue fragment: not run (the glue overlaps already fail the one-volume criterion by construction).
-- Tied contact and the other dirty-CAD classes: paper only, #386.
+- Tied contact and the other dirty-CAD classes: paper only, [#386].
 
 ## Probe script and output
 
@@ -927,3 +927,12 @@ elapsed 35s
 ```
 
 </details>
+
+[#132]: https://github.com/ELEOptics/rumi/issues/132
+[#340]: https://github.com/ELEOptics/rumi/issues/340
+[#381]: https://github.com/ELEOptics/rumi/issues/381
+[#382]: https://github.com/ELEOptics/rumi/issues/382
+[#383]: https://github.com/ELEOptics/rumi/issues/383
+[#384]: https://github.com/ELEOptics/rumi/issues/384
+[#385]: https://github.com/ELEOptics/rumi/issues/385
+[#386]: https://github.com/ELEOptics/rumi/issues/386
