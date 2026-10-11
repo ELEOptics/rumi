@@ -21,8 +21,9 @@ there):
   `OCCAutoFix` setting changes it, in all 70 settings (`grid_lens2`). `occ.defeature` on every subset of the rim
   faces is a no-op (`probe3.py`). Only a cut ring reaching the rim passes, and it trims the optical faces
   (r 4.995 removes 0.08% of the optical area; `probe3.py`).
-- Lens 2's contact (distance 0, no shared face) is not made into a shared face by any setting (`grid_lens2`,
-  `probe3.py`). A glue solid fails the one-volume criterion by construction, and bonds only through a third body
+- Lens 2's contact (distance 0, no shared face): no setting makes a contact face that meshes (`grid_lens2`,
+  `probe3.py`). 58 of the 70 settings share 0 surfaces; the other 12 share 16 or 17 through altered geometry
+  and fail `generate(3)`. A glue solid fails the one-volume criterion by construction, and bonds only through a third body
   on a trimmed lens (`probe3.py`).
 - The methods do not compose: the rim ring that fixes the rim removes the contact (the lens no longer reaches
   the r 5.0 bore, shared surfaces 0, `Invalid boundary mesh`), so the combined probe fails for all three lenses
