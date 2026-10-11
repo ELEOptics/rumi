@@ -2,7 +2,7 @@
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
 
-Plan #381 (spikes #382, #383). Clean room (ADR-0002): option names and defaults below were read back from the pinned
+Plan #381 (spikes #382, #383, #384). Clean room (ADR-0002): option names and defaults below were read back from the pinned
 binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options: "Geometry options"; "Geometry module,
 OpenCASCADE kernel") is the only documentation used, never Gmsh or OCCT source. Earlier probe, cited not
 repeated: `11-quirks.md`, 2026-10-09 (#340) entry; #132 comment of 2026-10-09 (five volumes, Lens 2 `PLC Error`
@@ -47,6 +47,14 @@ fail columns on two runs.
 | same | same, `OCCBooleanGlue` 1 | `probe2.py` | **pass, Lens 1 and Lens 3**: 2 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
 | same | `occ.cut` of the lens by the barrel, `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | Lens 1 fail (lens is 2 volumes after the cut: bore core plus the ring outside the barrel; `Invalid boundary mesh`); Lens 3 pass (23 shared) |
 | same | same, `OCCBooleanGlue` 1 | `probe2.py` | Lens 1 fail (`Invalid boundary mesh`, shared 0); Lens 3 fail (`generate(3)` ok but shared 0) |
+| Lens 2 rim: `PLC Error`, Lens 2 alone (faces: 10 rim "Unknown" r 5.0, z 8.70..10.89; 11 and 12 the two BSpline optical faces; curve 11 is the rim's seam, curve 12 a 1e-4 mm edge) | `occ.defeature` removing surface 10 (the rim face around curve 11), 12, 11 and each pair and all three | `probe3.py` | fail, all 7: a no-op (volume, 3 faces, mass and optical area identical), same `PLC Error` |
+| same | `occ.cut` of a ring (r 4.995 to 7.0, z 8.0 to 11.7) from Lens 2 | `probe3.py` | pass alone: one volume, `generate(3)` ok. Trims 0.005 mm off the rim: optical area 159.209 to 159.075 mm2 (-0.08%), so the optical faces change. Same for r 4.99, 4.98, 4.95, 4.9, 4.5, 4.0 (area -0.2% to -36%) |
+| same | same ring at r 4.999 | `probe3.py` | fail: `The 1D mesh seems not to be forming a closed loop` (geometry unchanged: mass and area identical) |
+| same | ring that does not reach the rim seam (r 4.9 to 5.1 or to 7.0, z 9.0 to 10.5) | `probe3.py` | fail: same `PLC Error`, optical area unchanged |
+| Lens 2 contact: distance 0, no shared face | `occ.getDistance` locates it at (5.0, 0, 10.892): Lens 2 surface 10 (rim) and 11 (optical) against barrel surface 19 (bore, `Unknown`, distance 1e-15) and 18 (seat plane, 6e-8) | `probe3.py` | located: the lens rim cylinder and the bore are the same r 5 surface, 2 faces not merged by `fragment` |
+| same | finite glue solid (ring r 4.8 to 5.2 or 4.5 to 5.5 or 4.9 to 5.1, z 9.0 to 10.9), fragmented with original Lens 2 and the barrel | `probe3.py` | fail: lens 1 volume, barrel 3 to 4 volumes (the glue overlap is cut out of it), shared(Lens, Barrel) 1 to 2, `generate(3)` fails (`Embedded edge node ... seam edge of surface 16`, the assembly's failure) |
+| same | same glue ring on a Lens 2 whose rim band was first cut to r 4.9 | `probe3.py` | fail by the criterion: lens 2 and barrel 2 volumes, shared(Lens, Barrel) 0, `generate(3)` ok. The pieces are bonded through the glue (lens-glue 4, barrel-glue 4 shared surfaces) |
+| same | same glue ring on a Lens 2 cut to r 4.995 | `probe3.py` | fail: lens 2, barrel 4 volumes, `PLC Error` again |
 
 Reading the Lens 2 rows:
 
@@ -83,6 +91,33 @@ Reading the interference cuts (`probe2.py`, #383):
 - Contrast with the `ToleranceBoolean` pass: barrel-by-lens needs no fuzzing tolerance and changes no lens
   geometry, so it is the first candidate for the heal on the Gmsh path. Not yet composed with Lens 2 (#385).
 
+Reading the Lens 2 rim and contact probes (`probe3.py`, #384):
+
+- `occ.defeature(volumes, surfaces, removeVolume)` (Gmsh reference manual, "Geometry module, OpenCASCADE
+  kernel": it removes the listed faces and heals the hole by extending the neighbours) does nothing here. For
+  every subset of {10, 11, 12} it returns one volume with the same 3 faces, mass 125.982 and optical area
+  159.209, and `generate(3)` gives the same `PLC Error`. Removing the rim face leaves nothing to extend to: both
+  neighbours are the optical faces, which do not meet. The rim is a closed surface of revolution; the defect is
+  its seam curve 11 against an optical face, not a small feature.
+- The cut ring passes only when it reaches the rim: r 4.995 (trimming 0.005 mm) is the loosest that works;
+  4.999 fails differently (`not forming a closed loop`); rings that stay inside the rim (r 4.9 to 5.1, z 9.0 to
+  10.5) leave the faces as they were and fail like the original. Every passing ring also trims the optical faces
+  (area -0.08% at r 4.995). Per the plan's risk table a changed optical surface fails the item as a heal of
+  the CAD faces; here it is a trim at the aperture edge (0.005 mm of an r 5 aperture), so it passes
+  `generate(3)` and costs nearly no aperture. That is the answer for O2: a pass with a trim, and the
+  trim must be judged by the optics, not by this item. The cut returns new faces, so the rim face tag is not the CAD one any more (face tags are not verified here).
+- Contact: `occ.getDistance(3, Lens 2, 3, Barrel)` returns 0 at (5.0, 0, 10.892); testing the lens
+  against each barrel surface gives barrel surface 19 (the bore, 1e-15) and 18 (the seat plane at z 10.892,
+  6e-8). Lens 2's rim (face 10, r 5.0) and the bore are the same cylinder to 1e-15 but `fragment` does not unify
+  them (two BSpline-like faces, no common face).
+- A glue solid that overlaps both bodies cannot satisfy "each one volume": `fragment` cuts the overlap out of
+  each into its own piece, so the lens, barrel and glue each become several volumes. On the original lens
+  the barrel is 3 to 4 volumes and `generate(3)` fails with the assembly's seam-edge error, so the glue adds
+  no mesh that the rim `PLC Error` has not already blocked. On a lens whose rim was cut to r 4.9 the mesh
+  is fine (`generate(3)` ok) and the bodies are bonded through the glue (lens-glue 4, barrel-glue 4 shared
+  surfaces, no direct lens-barrel surface), so the prototype could accept pieces and tag them as bodies.
+- Lens 2 and the ring cut are not composed with Lens 1 and Lens 3 here (#385).
+
 Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
 - `ToleranceBoolean` fuzzes the boolean: the passing runs bond Lens 1 and Lens 3 to the barrel by moving or
@@ -100,7 +135,8 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
 
 - `Geometry.ToleranceBoolean` together with the cut methods (not needed: barrel-by-lens passes at the default 0).
 - Lens 1 and Lens 3 fragmented together with one barrel after both cuts (the probes cut one lens at a time): #385.
-- `occ.defeature`, cut ring, glue solid: #384. Combined probe: #385.
+- Combined probe (rim cut, interference cut and glue in one `fragment`): #385.
+- A glue solid thinner than the 1e-3 mm scale, or `Geometry.OCCBooleanGlue` on the Lens 2 glue fragment: not run (the glue overlaps already fail the one-volume criterion by construction).
 - Tied contact and the other dirty-CAD classes: paper only, #386.
 
 ## Probe script and output
@@ -463,6 +499,219 @@ Lens 3 | lens-by-barrel | glue=1 | after cut: lens vols=1 barrel vols=1; after f
 Lens 3 | barrel-by-lens | glue=0 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=24 gen3=ok; lens surfaces before=3 after=26 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 350.09 PASS=True
 Lens 3 | barrel-by-lens | glue=1 | after cut: lens vols=1 barrel vols=1; after fragment: lens=1 barrel=1 shared=2 gen3=ok; lens surfaces before=3 after=4 unchanged=1 area by type before={'BSpline surface': 361.663, 'Unknown': 47.112} after={'BSpline surface': 361.664, 'Unknown': 47.116}; mass lens 350.09 PASS=True
 elapsed 7s
+```
+
+</details>
+
+<details>
+<summary>probe3.py (#384)</summary>
+
+```python
+# probe3.py: #384 Lens 2 rim (defeature, cut ring) and contact (glue solid). Usage: python3 -I probe3.py "<copy of the STEP>"
+import sys, time, itertools, gmsh
+
+STEP = sys.argv[1]
+occ = lambda: gmsh.model.occ
+
+def setup():
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.merge(STEP)
+    occ().synchronize()
+    return {gmsh.model.getEntityName(d, t).split("/")[-1]: t for d, t in gmsh.model.getEntities(3)}
+
+def drop(vols, keep):
+    for n, t in vols.items():
+        if n not in keep:
+            occ().remove([(3, t)], recursive=True)
+    occ().synchronize()
+    free = [(1, c) for _, c in gmsh.model.getEntities(1)
+            if len(gmsh.model.getAdjacencies(1, c)[0]) == 0]
+    occ().remove(free)
+    occ().synchronize()
+
+def surfaces(vtags):
+    s = set()
+    for v in vtags:
+        s |= {t for _, t in gmsh.model.getBoundary([(3, v)], oriented=False)}
+    return s
+
+def mesh_ok():
+    gmsh.option.setNumber("Mesh.MeshSizeMax", 1.0)
+    try:
+        gmsh.model.mesh.generate(3)
+        return True, ""
+    except Exception as e:
+        return False, str(e).strip().splitlines()[-1][:90]
+
+def optical(vtags):
+    """summed area of BSpline faces, the two optical surfaces"""
+    return round(sum(occ().getMass(2, t) for t in surfaces(vtags)
+                     if gmsh.model.getType(2, t) == "BSpline surface"), 3)
+
+def describe():
+    return [(t, gmsh.model.getType(2, t), round(occ().getMass(2, t), 3)) for _, t in gmsh.model.getEntities(2)]
+
+def lens2_surfaces():
+    vols = setup(); drop(vols, ["Lens 2"])
+    L = vols["Lens 2"]
+    out = describe(); m = occ().getMass(3, L); o = optical([L])
+    ok, why = mesh_ok()
+    gmsh.finalize()
+    return out, m, o, ok, why
+
+def defeature(surf_tags, label):
+    vols = setup(); drop(vols, ["Lens 2"])
+    L = vols["Lens 2"]
+    m0 = occ().getMass(3, L); o0 = optical([L])
+    try:
+        r = occ().defeature([L], surf_tags, removeVolume=True)
+        occ().synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return f"{label}: DEFEATURE FAILED {str(e).strip().splitlines()[-1][:90]}"
+    nv = [t for d, t in gmsh.model.getEntities(3)]
+    m1 = sum(occ().getMass(3, t) for t in nv)
+    o1 = optical(nv)
+    ok, why = mesh_ok()
+    ns = len(gmsh.model.getEntities(2))
+    gmsh.finalize()
+    return (f"{label}: volumes={len(nv)} faces={ns} mass {m0:.3f}->{m1:.3f} optical area {o0}->{o1} "
+            f"gen3={'ok' if ok else 'FAIL ' + why} PASS(alone)={len(nv) == 1 and ok}")
+
+def ring_cut(rin, rout, z0, z1, label):
+    """cut a ring (annulus rin..rout, z0..z1) from Lens 2: removes the rim band"""
+    vols = setup(); drop(vols, ["Lens 2"])
+    L = vols["Lens 2"]
+    m0 = occ().getMass(3, L); o0 = optical([L])
+    outer = occ().addCylinder(0, 0, z0, 0, 0, z1 - z0, rout)
+    inner = occ().addCylinder(0, 0, z0, 0, 0, z1 - z0, rin)
+    ring, _ = occ().cut([(3, outer)], [(3, inner)])
+    try:
+        r, _ = occ().cut([(3, L)], ring)
+        occ().synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return f"{label}: CUT FAILED {str(e).strip().splitlines()[-1][:90]}"
+    nv = [t for _, t in r]
+    m1 = sum(occ().getMass(3, t) for t in nv)
+    o1 = optical(nv)
+    ok, why = mesh_ok()
+    gmsh.finalize()
+    return (f"{label}: volumes={len(nv)} mass {m0:.3f}->{m1:.3f} optical area {o0}->{o1} "
+            f"gen3={'ok' if ok else 'FAIL ' + why} PASS(alone)={len(nv) == 1 and ok}")
+
+def contact_locate():
+    vols = setup(); drop(vols, ["Lens 2", "Barrel"])
+    L, B = vols["Lens 2"], vols["Barrel"]
+    d = occ().getDistance(3, L, 3, B)
+    print("getDistance(Lens 2, Barrel) =", d)
+    print("distance from Lens 2 to each barrel surface within 1e-6 (its entity at the contact):")
+    hits = []
+    for _, t in gmsh.model.getEntities(2):
+        if gmsh.model.getAdjacencies(2, t)[0][0] == B:
+            dd = occ().getDistance(3, L, 2, t)[0]
+            if dd < 1e-6:
+                hits.append(t)
+                print(f"  barrel surface {t} type {gmsh.model.getType(2, t)} bbox {[round(x, 3) for x in gmsh.model.getBoundingBox(2, t)]} dist {dd:.2e}")
+    gmsh.finalize()
+    return d, hits
+
+def glue(d, rin, rout, z0, z1, label, trim=None):
+    """finite-thickness ring overlapping Lens 2 and the barrel at the contact, fragmented with both"""
+    vols = setup(); drop(vols, ["Lens 2", "Barrel"])
+    L, B = vols["Lens 2"], vols["Barrel"]
+    if trim:   # supplementary: first cut the rim band off Lens 2 (ring r trim..7, z 8..11.7) so the rim is meshable
+        o = occ().addCylinder(0, 0, 8.0, 0, 0, 3.7, 7.0)
+        i = occ().addCylinder(0, 0, 8.0, 0, 0, 3.7, trim)
+        rg, _ = occ().cut([(3, o)], [(3, i)])
+        r, _ = occ().cut([(3, L)], rg)
+        L = r[0][1]
+        occ().synchronize()
+    outer = occ().addCylinder(0, 0, z0, 0, 0, z1 - z0, rout)
+    inner = occ().addCylinder(0, 0, z0, 0, 0, z1 - z0, rin)
+    ring, _ = occ().cut([(3, outer)], [(3, inner)])
+    g = ring[0][1]
+    try:
+        _, m = occ().fragment([(3, L)], [(3, B), (3, g)])
+        occ().synchronize()
+    except Exception as e:
+        gmsh.finalize()
+        return f"{label}: FRAGMENT FAILED {str(e).strip().splitlines()[-1][:90]}"
+    nl = sorted({t for _, t in m[0]}); nb = sorted({t for _, t in m[1]}); ng = sorted({t for _, t in m[2]})
+    shL = len(surfaces(nl) & surfaces(nb))
+    shLG = len(surfaces(nl) & surfaces(ng)); shBG = len(surfaces(nb) & surfaces(ng))
+    ok, why = mesh_ok()
+    gmsh.finalize()
+    return (f"{label}: lens={len(nl)} barrel={len(nb)} glue={len(ng)} shared(L,B)={shL} shared(L,G)={shLG} shared(B,G)={shBG} "
+            f"gen3={'ok' if ok else 'FAIL ' + why} PASS={len(nl) == 1 and len(nb) == 1 and shL >= 1 and ok}")
+
+if __name__ == "__main__":
+    t0 = time.time()
+    print("== Lens 2 alone: faces (tag, type, area), mass, optical area, gen(3) ==")
+    s, m, o, ok, why = lens2_surfaces()
+    print(s, f"mass {m:.3f} optical {o} gen3={'ok' if ok else 'FAIL ' + why}", flush=True)
+    print("== occ.defeature on Lens 2 (Lens-2-only tags: 10 rim, 11/12 optical) ==")
+    for sub in [[10], [12], [11], [10, 12], [10, 11], [11, 12], [10, 11, 12]]:
+        print(defeature(sub, f"surfaces {sub}"), flush=True)
+    print("== cut ring (rim band) ==")
+    for rin, rout, z0, z1 in [(4.9, 7.0, 8.0, 11.7), (4.5, 7.0, 8.0, 11.7), (4.0, 7.0, 8.0, 11.7),
+                              (4.9, 5.1, 9.0, 10.5), (4.9, 7.0, 9.0, 10.5),
+                              (4.999, 7.0, 8.0, 11.7), (4.995, 7.0, 8.0, 11.7), (4.99, 7.0, 8.0, 11.7),
+                              (4.98, 7.0, 8.0, 11.7), (4.95, 7.0, 8.0, 11.7)]:
+        print(ring_cut(rin, rout, z0, z1, f"ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
+    print("== contact ==")
+    d, hits = contact_locate()
+    for rin, rout, z0, z1 in [(4.9, 5.1, 9.8, 10.9), (4.8, 5.2, 9.0, 10.5), (4.5, 5.5, 9.0, 10.5)]:
+        print(glue(d, rin, rout, z0, z1, f"glue ring r {rin}..{rout} z {z0}..{z1}"), flush=True)
+    print("== supplementary: glue on a Lens 2 whose rim band was cut first (ring r <trim>..7) ==")
+    for trim, rin, rout, z0, z1 in [(4.9, 4.8, 5.2, 9.0, 10.5), (4.9, 4.5, 5.5, 9.0, 10.5),
+                                    (4.995, 4.9, 5.1, 9.0, 10.5), (4.995, 4.99, 5.01, 9.0, 10.5)]:
+        print(glue(d, rin, rout, z0, z1, f"trim {trim} + glue ring r {rin}..{rout} z {z0}..{z1}", trim=trim), flush=True)
+    print(f"elapsed {time.time()-t0:.0f}s")
+```
+
+</details>
+
+<details>
+<summary>output (tools/oracle-gmsh/.venv/bin/python3 -I probe3.py, 2026-10-11, identical on a second run apart from elapsed)</summary>
+
+```
+== Lens 2 alone: faces (tag, type, area), mass, optical area, gen(3) ==
+[(10, 'Unknown', 68.974), (11, 'BSpline surface', 79.714), (12, 'BSpline surface', 79.494)] mass 125.982 optical 159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point
+== occ.defeature on Lens 2 (Lens-2-only tags: 10 rim, 11/12 optical) ==
+surfaces [10]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [12]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [11]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [10, 12]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [10, 11]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [11, 12]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+surfaces [10, 11, 12]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+== cut ring (rim band) ==
+ring r 4.9..7.0 z 8.0..11.7: volumes=1 mass 125.982->119.267 optical area 159.209->152.882 gen3=ok PASS(alone)=True
+ring r 4.5..7.0 z 8.0..11.7: volumes=1 mass 125.982->94.902 optical area 159.209->128.693 gen3=ok PASS(alone)=True
+ring r 4.0..7.0 z 8.0..11.7: volumes=1 mass 125.982->69.868 optical area 159.209->101.456 gen3=ok PASS(alone)=True
+ring r 4.9..5.1 z 9.0..10.5: volumes=1 mass 125.982->121.352 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+ring r 4.9..7.0 z 9.0..10.5: volumes=1 mass 125.982->121.352 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
+ring r 4.999..7.0 z 8.0..11.7: volumes=1 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL The 1D mesh seems not to be forming a closed loop PASS(alone)=False
+ring r 4.995..7.0 z 8.0..11.7: volumes=1 mass 125.982->125.742 optical area 159.209->159.075 gen3=ok PASS(alone)=True
+ring r 4.99..7.0 z 8.0..11.7: volumes=1 mass 125.982->125.469 optical area 159.209->158.915 gen3=ok PASS(alone)=True
+ring r 4.98..7.0 z 8.0..11.7: volumes=1 mass 125.982->124.652 optical area 159.209->157.977 gen3=ok PASS(alone)=True
+ring r 4.95..7.0 z 8.0..11.7: volumes=1 mass 125.982->122.612 optical area 159.209->156.056 gen3=ok PASS(alone)=True
+== contact ==
+getDistance(Lens 2, Barrel) = (0.0, 4.99996389195273, 5.24617015284958e-06, 10.892280342646298, 4.99996389195273, 5.24617015284958e-06, 10.892280342646298)
+distance from Lens 2 to each barrel surface within 1e-6 (its entity at the contact):
+  barrel surface 18 type Plane bbox [-4.999, -4.999, 10.892, 4.999, 4.999, 10.892] dist 6.22e-08
+  barrel surface 19 type Unknown bbox [-4.999, -4.999, 7.858, 4.999, 4.999, 10.892] dist 1.05e-15
+glue ring r 4.9..5.1 z 9.8..10.9: lens=1 barrel=3 glue=4 shared(L,B)=1 shared(L,G)=2 shared(B,G)=8 gen3=FAIL Embedded edge node 576 is on the seam edge of surface 16 and no appropriate point could be PASS=False
+glue ring r 4.8..5.2 z 9.0..10.5: lens=1 barrel=4 glue=2 shared(L,B)=2 shared(L,G)=1 shared(B,G)=9 gen3=FAIL Embedded edge node 579 is on the seam edge of surface 16 and no appropriate point could be PASS=False
+glue ring r 4.5..5.5 z 9.0..10.5: lens=1 barrel=4 glue=2 shared(L,B)=2 shared(L,G)=1 shared(B,G)=9 gen3=FAIL Embedded edge node 579 is on the seam edge of surface 16 and no appropriate point could be PASS=False
+== supplementary: glue on a Lens 2 whose rim band was cut first (ring r <trim>..7) ==
+trim 4.9 + glue ring r 4.8..5.2 z 9.0..10.5: lens=2 barrel=2 glue=3 shared(L,B)=0 shared(L,G)=4 shared(B,G)=4 gen3=ok PASS=False
+trim 4.9 + glue ring r 4.5..5.5 z 9.0..10.5: lens=2 barrel=2 glue=3 shared(L,B)=0 shared(L,G)=4 shared(B,G)=4 gen3=ok PASS=False
+trim 4.995 + glue ring r 4.9..5.1 z 9.0..10.5: lens=2 barrel=4 glue=3 shared(L,B)=4 shared(L,G)=4 shared(B,G)=8 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
+trim 4.995 + glue ring r 4.99..5.01 z 9.0..10.5: lens=2 barrel=4 glue=3 shared(L,B)=4 shared(L,G)=4 shared(B,G)=8 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS=False
+elapsed 6s
 ```
 
 </details>
