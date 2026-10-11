@@ -13,10 +13,10 @@ Gmsh path. Plan #381 probed which healing methods fix which defect, with options
 pinned Gmsh 4.15.2 (`agent_docs/knowledge/12-cad-healing.md`, "Defect table"; every claim below cites a probe
 there):
 
-- Lens 1 and Lens 3 overlap the barrel wall. `Geometry.ToleranceBoolean` passes both at every value swept from 1e-3 to 0.2 mm (`12-cad-healing.md`; the sweep ran 0 to 0.2 mm and fails from 0 to 7e-4)
-  (`grid_bool`), but it fuzzes the boolean. Cutting the barrel by each lens, then `fragment` with
-  `OCCBooleanGlue` 0, passes both with the lens untouched (`probe2.py`), and composes for both lenses at once
-  (`probe4.py`, "Lens 1 and Lens 3 only"). This defect is healable.
+- Lens 1 and Lens 3 overlap the barrel wall. `Geometry.ToleranceBoolean` passes both at every swept value from
+  1e-3 to 0.2 mm and fails from 0 to 7e-4 (`grid_bool`), but it fuzzes the boolean. Cutting the barrel by each
+  lens, then `fragment` with `OCCBooleanGlue` 0, passes both with the lens untouched (`probe2.py`), and composes
+  for both lenses at once (`probe4.py`, "Lens 1 and Lens 3 only"). This defect is healable.
 - Lens 2's rim fails `PLC Error` at curve 11 against surface 12 alone. No `Geometry.Tolerance` x `OCCFix*` x
   `OCCAutoFix` setting changes it, in all 70 settings (`grid_lens2`). `occ.defeature` on every subset of the rim
   faces is a no-op (`probe3.py`). Only a cut ring reaching the rim passes, and it trims the optical faces
@@ -27,14 +27,16 @@ there):
   on a trimmed lens (`probe3.py`).
 - The methods do not compose: the rim ring that fixes the rim removes the contact (the lens no longer reaches
   the r 5.0 bore, shared surfaces 0, `Invalid boundary mesh`), so the combined probe fails for all three lenses
-  (`probe4.py`, "Combined" rows). `OCCBooleanGlue` 1 does not compose either. The orphan flow and the `only Lens 1/3`
+  (`probe4.py`, "Combined" rows). `OCCBooleanGlue` 1 does not compose either (`probe4.py`, the
+  glue 1 rows): the ring cut is a no-op there, and cutting the barrel by both lenses loses Lens 1's shared
+  surface (2 to 0). The orphan flow and the `only Lens 1/3`
   rows (`probe4.py`) leave orphan faces after a cut that no tried API removes (`11-quirks.md`, 2026-10-11 entry);
   the combined rows print `orphans=0`, so orphans do not explain this failure.
 
 So of the three defects, only the interference heals cleanly. The user expects real exports to look like this
 one, but a heal that trims a lens's optical face and loses its contact is not one to build the first
 lens-assembly run on. The probes covered one file; the other dirty-CAD classes and tied contact are on paper only
-and unprobed (`12-cad-healing.md`, last two sections).
+and unprobed (`12-cad-healing.md`, "Tied contact across non-matching faces" and "Other dirty-CAD classes").
 
 ## Decision
 
