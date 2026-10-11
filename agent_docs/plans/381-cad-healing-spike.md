@@ -168,3 +168,4 @@ One bullet per entry.
 - 2026-10-11 headless: backlog #416, #417, #418, #419 into M2 (review M2 round 2 findings 1-4, 0 blocking: each one file, fix named, all in files M2 changed) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #420 into M2 (review M2 round 3 findings 1-3, 0 blocking: one file, fixes named) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: review M2 round 4: 0 blocking, 0 backlog. No CI checks. O5's oracle (the cited sources) was checked by the review. O6's oracle is `user` (the director's pick, pre-authorized), so M2 goes to the user as a demo request rather than self-accepted (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-11 #421 (user): go
