@@ -220,7 +220,10 @@ elimination (the first and third rows) so that the solver does not change.
 ## Other dirty-CAD classes (paper only, unprobed)
 
 Each row names the class as it appears in a STEP from a CAD system, the method the sources describe, and where
-the Gmsh path already has a switch. None was run on the fixture; the rows say what to try, not what works.
+the Gmsh path already has a switch. No class was probed as such, and the class methods below stay unprobed. But
+the Gmsh switches named in the sliver, tiny-edge and degenerated rows (`OCCFixSmallFaces`, `OCCFixSmallEdges`,
+`OCCFixDegenerated`, with `Geometry.Tolerance`) were set in `grid_lens2` on Lens 2, which has a 1.2e-4 mm edge
+(curve 12), and changed nothing that fixes it (Defect table). The rows say what else to try, not what works.
 
 | Class | What it breaks | Method | Source | Status |
 | -- | -- | -- | -- | -- |
