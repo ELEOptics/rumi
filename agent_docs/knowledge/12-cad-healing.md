@@ -47,11 +47,11 @@ fail columns on two runs.
 | same | same, `OCCBooleanGlue` 1 | `probe2.py` | **pass, Lens 1 and Lens 3**: 2 shared surfaces each, `generate(3)` ok, lens optical area unchanged |
 | same | `occ.cut` of the lens by the barrel, `fragment`, `OCCBooleanGlue` 0 | `probe2.py` | Lens 1 fail (lens is 2 volumes after the cut: bore core plus the ring outside the barrel; `Invalid boundary mesh`); Lens 3 pass (23 shared) |
 | same | same, `OCCBooleanGlue` 1 | `probe2.py` | Lens 1 fail (`Invalid boundary mesh`, shared 0); Lens 3 fail (`generate(3)` ok but shared 0) |
-| Lens 2 rim: `PLC Error`, Lens 2 alone (faces: 10 rim "Unknown" r 5.0, z 8.70..10.89; 11 and 12 the two BSpline optical faces; curve 11 is the rim's seam, curve 12 a 1e-4 mm edge) | `occ.defeature` removing surface 10 (the rim face around curve 11), 12, 11 and each pair and all three | `probe3.py` | fail, all 7: a no-op (volume, 3 faces, mass and optical area identical), same `PLC Error` |
+| Lens 2 rim: `PLC Error`, Lens 2 alone (faces, bboxes and curve lengths printed by `probe3.py`: 10 rim "Unknown", bbox r 4.999, z 8.696..10.893; 11 and 12 the two BSpline optical faces; curve 11 is the rim's seam, the only curve with one adjacent face; curve 12 a 1.2e-4 mm edge between faces 10 and 12) | `occ.defeature` removing surface 10 (the rim face around curve 11), 12, 11 and each pair and all three | `probe3.py` | fail, all 7: a no-op (volume, 3 faces, mass and optical area identical), same `PLC Error` |
 | same | `occ.cut` of a ring (r 4.995 to 7.0, z 8.0 to 11.7) from Lens 2 | `probe3.py` | pass alone: one volume, `generate(3)` ok. Trims 0.005 mm off the rim: optical area 159.209 to 159.075 mm2 (-0.08%), so the optical faces change. Same for r 4.99, 4.98, 4.95, 4.9, 4.5, 4.0 (area -0.2% to -36%) |
 | same | same ring at r 4.999 | `probe3.py` | fail: `The 1D mesh seems not to be forming a closed loop` (geometry unchanged: mass and area identical) |
 | same | ring that does not reach the rim seam (r 4.9 to 5.1 or to 7.0, z 9.0 to 10.5) | `probe3.py` | fail: same `PLC Error`, optical area unchanged |
-| Lens 2 contact: distance 0, no shared face | `occ.getDistance` locates it at (5.0, 0, 10.892): Lens 2 surface 10 (rim) and 11 (optical) against barrel surface 19 (bore, `Unknown`, distance 1e-15) and 18 (seat plane, 6e-8) | `probe3.py` | located: the lens rim cylinder and the bore are the same r 5 surface, 2 faces not merged by `fragment` |
+| Lens 2 contact: distance 0, no shared face | `occ.getDistance` locates it at (5.0, 0, 10.892): Lens 2 surfaces 10 (rim) and 11 (optical) are within 6e-8 of barrel surface 18 (seat plane) and 1e-15 of 19 (bore, `Unknown`); Lens 2 surface 12 is 2.4e-15 from 19 and 2.08 from 18 (all printed per lens face by `probe3.py`) | `probe3.py` | located: the rim and the bore touch (distance 1e-15) and have the same bbox radius 4.999; that they are one cylinder is inferred, not measured. `fragment` does not merge them |
 | same | finite glue solid (ring r 4.8 to 5.2 or 4.5 to 5.5 or 4.9 to 5.1, z 9.0 to 10.9), fragmented with original Lens 2 and the barrel | `probe3.py` | fail: lens 1 volume, barrel 3 to 4 volumes (the glue overlap is cut out of it), shared(Lens, Barrel) 1 to 2, `generate(3)` fails (`Embedded edge node ... seam edge of surface 16`, the assembly's failure) |
 | same | same glue ring on a Lens 2 whose rim band was first cut to r 4.9 | `probe3.py` | fail by the criterion: lens 2 and barrel 2 volumes, shared(Lens, Barrel) 0, `generate(3)` ok. The pieces are bonded through the glue (lens-glue 4, barrel-glue 4 shared surfaces) |
 | same | same glue ring on a Lens 2 cut to r 4.995 | `probe3.py` | fail: lens 2, barrel 4 volumes, `PLC Error` again |
@@ -116,8 +116,11 @@ Reading the Lens 2 rim and contact probes (`probe3.py`, [#384]):
   trim must be judged by the optics, not by this item. The cut returns new faces, so the rim face tag is not the CAD one any more (face tags are not verified here).
 - Contact: `occ.getDistance(3, Lens 2, 3, Barrel)` returns 0 at (5.0, 0, 10.892); testing the lens
   against each barrel surface gives barrel surface 19 (the bore, 1e-15) and 18 (the seat plane at z 10.892,
-  6e-8). Lens 2's rim (face 10, r 5.0) and the bore are the same cylinder to 1e-15 but `fragment` does not unify
-  them (two BSpline-like faces, no common face).
+  6e-8). Per lens face (printed): faces 10 and 11 are 6.22e-08 from 18 and 1.05e-15 from 19; face 12 is
+  2.44e-15 from 19 and 2.08 from 18, so the optical face 12 also reaches the bore at its edge curve 12.
+  Lens 2's rim (face 10, bbox r 4.999, z 8.696..10.893) and the bore (surface 19, bbox r 4.999, z 7.858..10.892)
+  have equal bbox radius and touch to 1e-15, which suggests one cylinder; the probe does not test that (a distance
+  of 1e-15 is a touch, not a match of surfaces). `fragment` does not unify them (no common face).
 - A glue solid that overlaps both bodies cannot satisfy "each one volume": `fragment` cuts the overlap out of
   each into its own piece, so the lens, barrel and glue each become several volumes. On the original lens
   the barrel is 3 to 4 volumes and `generate(3)` fails with the assembly's seam-edge error, so the glue adds
@@ -594,6 +597,12 @@ def lens2_surfaces():
     vols = setup(); drop(vols, ["Lens 2"])
     L = vols["Lens 2"]
     out = describe(); m = occ().getMass(3, L); o = optical([L])
+    print("face bboxes (tag, type, xmin ymin zmin xmax ymax zmax):")
+    for _, t in gmsh.model.getEntities(2):
+        print(f"  face {t} {gmsh.model.getType(2, t)} {[round(x, 3) for x in gmsh.model.getBoundingBox(2, t)]}")
+    print("curve lengths (tag, length mm, adjacent faces):")
+    for _, c in gmsh.model.getEntities(1):
+        print(f"  curve {c} length {occ().getMass(1, c):.3e} faces {sorted(gmsh.model.getAdjacencies(1, c)[0])}")
     ok, why = mesh_ok()
     gmsh.finalize()
     return out, m, o, ok, why
@@ -652,6 +661,11 @@ def contact_locate():
             if dd < 1e-6:
                 hits.append(t)
                 print(f"  barrel surface {t} type {gmsh.model.getType(2, t)} bbox {[round(x, 3) for x in gmsh.model.getBoundingBox(2, t)]} dist {dd:.2e}")
+    lens_faces = sorted(t for _, t in gmsh.model.getEntities(2) if gmsh.model.getAdjacencies(2, t)[0][0] == L)
+    print("distance from each Lens 2 face to each contact barrel surface:")
+    for lf in lens_faces:
+        for bf in hits:
+            print(f"  Lens 2 surface {lf} type {gmsh.model.getType(2, lf)} bbox {[round(x, 3) for x in gmsh.model.getBoundingBox(2, lf)]} to barrel surface {bf}: {occ().getDistance(2, lf, 2, bf)[0]:.2e}")
     gmsh.finalize()
     return d, hits
 
@@ -716,6 +730,15 @@ if __name__ == "__main__":
 
 ```
 == Lens 2 alone: faces (tag, type, area), mass, optical area, gen(3) ==
+face bboxes (tag, type, xmin ymin zmin xmax ymax zmax):
+  face 10 Unknown [-4.999, -4.999, 8.696, 4.999, 4.999, 10.893]
+  face 11 BSpline surface [-6.526, -6.526, 10.243, 6.526, 6.525, 11.507]
+  face 12 BSpline surface [-6.519, -6.52, 8.202, 6.52, 6.519, 9.288]
+curve lengths (tag, length mm, adjacent faces):
+  curve 10 length 3.141e+01 faces [10, 11]
+  curve 11 length 2.196e+00 faces [10]
+  curve 12 length 1.202e-04 faces [10, 12]
+  curve 13 length 3.141e+01 faces [10, 12]
 [(10, 'Unknown', 68.974), (11, 'BSpline surface', 79.714), (12, 'BSpline surface', 79.494)] mass 125.982 optical 159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point
 == occ.defeature on Lens 2 (Lens-2-only tags: 10 rim, 11/12 optical) ==
 surfaces [10]: volumes=1 faces=3 mass 125.982->125.982 optical area 159.209->159.209 gen3=FAIL PLC Error:  A segment and a facet intersect at point PASS(alone)=False
@@ -741,6 +764,13 @@ getDistance(Lens 2, Barrel) = (0.0, 4.99996389195273, 5.24617015284958e-06, 10.8
 distance from Lens 2 to each barrel surface within 1e-6 (its entity at the contact):
   barrel surface 18 type Plane bbox [-4.999, -4.999, 10.892, 4.999, 4.999, 10.892] dist 6.22e-08
   barrel surface 19 type Unknown bbox [-4.999, -4.999, 7.858, 4.999, 4.999, 10.892] dist 1.05e-15
+distance from each Lens 2 face to each contact barrel surface:
+  Lens 2 surface 10 type Unknown bbox [-4.999, -4.999, 8.696, 4.999, 4.999, 10.893] to barrel surface 18: 6.22e-08
+  Lens 2 surface 10 type Unknown bbox [-4.999, -4.999, 8.696, 4.999, 4.999, 10.893] to barrel surface 19: 1.05e-15
+  Lens 2 surface 11 type BSpline surface bbox [-6.526, -6.526, 10.243, 6.526, 6.525, 11.507] to barrel surface 18: 6.22e-08
+  Lens 2 surface 11 type BSpline surface bbox [-6.526, -6.526, 10.243, 6.526, 6.525, 11.507] to barrel surface 19: 1.05e-15
+  Lens 2 surface 12 type BSpline surface bbox [-6.519, -6.52, 8.202, 6.52, 6.519, 9.288] to barrel surface 18: 2.08e+00
+  Lens 2 surface 12 type BSpline surface bbox [-6.519, -6.52, 8.202, 6.52, 6.519, 9.288] to barrel surface 19: 2.44e-15
 glue ring r 4.9..5.1 z 9.8..10.9: lens=1 barrel=3 glue=4 shared(L,B)=1 shared(L,G)=2 shared(B,G)=8 gen3=FAIL Embedded edge node 576 is on the seam edge of surface 16 and no appropriate point could be PASS=False
 glue ring r 4.8..5.2 z 9.0..10.5: lens=1 barrel=4 glue=2 shared(L,B)=2 shared(L,G)=1 shared(B,G)=9 gen3=FAIL Embedded edge node 579 is on the seam edge of surface 16 and no appropriate point could be PASS=False
 glue ring r 4.5..5.5 z 9.0..10.5: lens=1 barrel=4 glue=2 shared(L,B)=2 shared(L,G)=1 shared(B,G)=9 gen3=FAIL Embedded edge node 579 is on the seam edge of surface 16 and no appropriate point could be PASS=False
