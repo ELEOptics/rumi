@@ -136,7 +136,7 @@ Reading the combined probe (`probe4.py`, [#385]):
   the problem. The ring cut passes Lens 2 alone, but it trims the rim from r 5.0 to r 4.995, and the bore
   of the barrel is r 5.0: the lens no longer touches the barrel, `shared(Lens 2, Barrel)` is 0 and the
   remaining 0.005 mm gap gives `Invalid boundary mesh (overlapping facets)` at a 1 mm mesh size. So the method
-  that fixes O2 removes the contact O3 asks for, which the plan's risk table anticipated for the defeature.
+  that fixes O2 removes the contact O3 asks for, which [#385]'s Approach anticipated.
 - Cutting the barrel by the trimmed Lens 2 as well changes nothing (the lens is smaller than the bore, so the
   cut removes no barrel).
 - The glue solid ([#384]) was not composed: it fails by itself on the original lens and bonds through
