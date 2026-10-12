@@ -21,11 +21,13 @@ pub use vtk::write_vtk;
 pub struct VolumeMesh {
     /// Node coordinates, in mm. Elements index into this.
     pub nodes: Vec<Point3>,
-    /// Tet4 elements in VTK_TETRA order, each positively oriented.
+    /// Each tet's four corner nodes in VTK_TETRA order, positively oriented; a Tet10's mid-edge nodes are in
+    /// `tet_mids` (ADR-0024).
     pub tets: Vec<[usize; 4]>,
     /// The region of each tet, parallel to `tets` (`gmsh:<volume entity tag>` for a Gmsh mesh). Opaque.
     pub regions: Vec<String>,
-    /// Boundary Tri3 elements by face tag (`gmsh:<surface id>` for a Gmsh mesh). Tags are opaque.
+    /// Each boundary triangle's three corner nodes by face tag; a Tri6's mid-edge nodes are in `boundary_mids`
+    /// (ADR-0024). Face tags (`gmsh:<surface id>` for a Gmsh mesh) are opaque.
     /// Interior surfaces (shared by two regions) are not boundary and are not here.
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
     /// Tet10 mid-edge nodes, parallel to `tets`, in VTK_QUADRATIC_TETRA edge order (edges 0-1, 1-2, 2-0, 0-3,
