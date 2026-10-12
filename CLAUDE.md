@@ -22,6 +22,9 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Gmsh (tests that mesh need it; they fail, never skip, without it): `python3 -m venv tools/oracle-gmsh/.venv`
   and `tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt` once, then
   `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"` in every shell (`tools/oracle-gmsh/README.md`).
+- CalculiX (the cross-check tests need it; they fail, never skip, without it): `brew install micromamba` once per Mac,
+  then `micromamba create -p tools/oracle-calculix/.conda -c conda-forge calculix=2.23` once per clone; no `PATH`
+  export (`tools/oracle-calculix/README.md`).
 
 Keep this section to commands. No counts or dated measurements: they rot.
 

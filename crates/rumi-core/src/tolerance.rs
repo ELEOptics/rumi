@@ -1,6 +1,6 @@
 //! Every tolerance rumi uses, typed by kind, each with a unit and a justification (`CONVENTIONS.md`).
 
-use crate::units::Length;
+use crate::units::{Length, Ratio, Temperature};
 
 /// A distance tolerance, in mm.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -9,6 +9,28 @@ pub struct DistTol(Length);
 impl DistTol {
     /// The tolerance as a length.
     pub const fn length(self) -> Length {
+        self.0
+    }
+}
+
+/// A temperature-difference tolerance, in K.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct TempTol(Temperature);
+
+impl TempTol {
+    /// The tolerance as a temperature difference.
+    pub const fn kelvin(self) -> Temperature {
+        self.0
+    }
+}
+
+/// A relative (dimensionless) tolerance on a norm ratio.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct RelTol(Ratio);
+
+impl RelTol {
+    /// The tolerance as a ratio.
+    pub const fn ratio(self) -> Ratio {
         self.0
     }
 }
@@ -33,9 +55,30 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 /// optical sag (0.6 mm, so a mesh missing the face fails).
 pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 
+/// Two solvers on one mesh agree on nodal temperature when they differ by no more than this, in K:
+/// rumi's Tet4 conduction against CalculiX 2.23's `*NODE PRINT` in `job.dat` (`agent_docs/oracles/calculix.md`).
+/// 1e-3 K. `.dat` prints each value as `E` format with seven significant digits (`4.600000E-04`; the
+/// pinned `ccx` run on a one-tet model), so a value near 300 K is rounded to 1e-4 K (half a unit, 5e-5 K).
+/// 1e-3 K is a decade above that and far below a wrong element, load or support, which shifts T by
+/// 0.1 K or more on the 20 K range of the bar.
+pub const XCHECK_T: TempTol = TempTol(Temperature::new(1e-3));
+
+/// Two solvers on one mesh agree on displacement when ‖u_a − u_b‖₂ / ‖u_b‖₂ is at most this
+/// (dimensionless), rumi's Tet10 against CalculiX 2.23's `*NODE PRINT`. 1e-5. Each printed component has
+/// seven significant digits, a relative rounding of at most 5e-7, so the L2 ratio is rounded by at most
+/// 5e-7; 1e-5 is twenty times that and well below a wrong load, support or element order, which moves
+/// u by 1e-3 or more.
+pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xcheck_tolerances_are_positive() {
+        assert!(XCHECK_T.kelvin().value() > 0.0);
+        assert!(XCHECK_U_REL.ratio().value() > 0.0);
+    }
 
     #[test]
     fn probe_is_under_half_the_lens_barrel_gap() {
