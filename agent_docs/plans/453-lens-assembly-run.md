@@ -1,7 +1,7 @@
 # Plan [#453]: Lens assembly run
 
 Status: approved 2026-10-12
-Branch: `plan/453-lens-assembly-run` PR: #<pr> Depends on: plan [#422] Roadmap: `agent_docs/roadmap.md`, row J
+Branch: `plan/453-lens-assembly-run` PR: [#461] Depends on: plan [#422] Roadmap: `agent_docs/roadmap.md`, row J
 
 ## Problem
 
@@ -164,3 +164,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#458]: https://github.com/ELEOptics/rumi/issues/458
 [#459]: https://github.com/ELEOptics/rumi/issues/459
 [#460]: https://github.com/ELEOptics/rumi/issues/460
+[#461]: https://github.com/ELEOptics/rumi/pull/461
