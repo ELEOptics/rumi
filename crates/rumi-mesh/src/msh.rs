@@ -17,7 +17,8 @@ use crate::{Error, VolumeMesh};
 /// skipped, as are 3-node lines (type 8) and every section other than `$MeshFormat`, `$Entities`, `$Nodes` and
 /// `$Elements`.
 ///
-/// Errors on any other element type, and on a tet (a Tet10's four corners) that `orient3d` does not find
+/// Errors on any other element type, on a mix of orders (Tet4 and Tet10, Tri3 and Tri6 in one tag, a Tet10
+/// mesh with a Tri3 tag, a Tet4 mesh with a Tri6 tag; `Error::Parse`), and on a tet (a Tet10's four corners) that `orient3d` does not find
 /// `Positive`.
 pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
     let mut mesh = VolumeMesh::default();
@@ -176,6 +177,22 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                 "Elements: {tag} mixes 3-node triangles (type 2) and 6-node triangles (type 9)"
             )));
         }
+    }
+    let second_order = !mesh.tet_mids.is_empty();
+    if !second_order && !mesh.boundary_mids.is_empty() {
+        return Err(parse(
+            "Elements: first-order tets (type 4) with 6-node triangles (type 9)".into(),
+        ));
+    }
+    if second_order
+        && let Some(tag) = mesh
+            .boundary
+            .keys()
+            .find(|t| !mesh.boundary_mids.contains_key(*t))
+    {
+        return Err(parse(format!(
+            "Elements: second-order tets (type 11) with 3-node triangles (type 2) in {tag}"
+        )));
     }
     Ok(mesh)
 }
@@ -436,5 +453,24 @@ $EndElements
             panic!("a triangle and a Tri6 in one tag must not read");
         };
         assert!(what.contains("type 2") && what.contains("type 9"), "{what}");
+    }
+
+    #[test]
+    fn tet10_with_tri3_boundary_is_an_error() {
+        // oracle: spec ADR-0024, boundary_mids parallel to boundary per tag, tet_mids to tets
+        let tet10_tri3 =
+            one_tet10("1 2 3 4 5 6 7 8 9 10").replace("2 1 9 1\n2 1 3 2 7 6 5", "2 1 2 1\n2 1 3 2");
+        let Err(Error::Parse { what }) = read_msh(&tet10_tri3) else {
+            panic!("a Tet10 with a Tri3 tag must not read");
+        };
+        assert!(
+            what.contains("type 11") && what.contains("type 2"),
+            "{what}"
+        );
+        let tet4_tri6 = one_tet10("1 2 3 4").replace("3 1 11 1", "3 1 4 1");
+        let Err(Error::Parse { what }) = read_msh(&tet4_tri6) else {
+            panic!("a Tet4 with a Tri6 tag must not read");
+        };
+        assert!(what.contains("type 4") && what.contains("type 9"), "{what}");
     }
 }

@@ -18,7 +18,8 @@ IO and the mesh checkers are E4-02.
   (Tri3), 4 (Tet4), 9 (Tri6) and 11 (Tet10) are read, type 8 (3-node line) is skipped, and any other type is
   `Error::UnsupportedElement`. Type 11 and 9 mid-edge nodes go to `tet_mids` and `boundary_mids` in VTK order
   (Gmsh's tet nodes 8 and 9 swap, `agent_docs/knowledge/11-quirks.md`); an interior surface's type 9 is left
-  out like its type 2.
+  out like its type 2. A mix of orders (types 4 and 11, 2 and 9 in one tag, a type 11 mesh with a type 2 tag, a
+  type 4 mesh with a type 9 tag) is `Error::Parse`.
 - `Error::NonPositiveTet`: a tet (a Tet10's four corners) that `rumi_predicates::orient3d` does not find `Positive`. This is how a
   Gmsh/VTK node-order mismatch fails loudly at read time instead of in a solver.
 - `FacePlane { axis, at }` and `Axis` (X, Y, Z): an axis-aligned plane; `contains(&Point3)` is true
