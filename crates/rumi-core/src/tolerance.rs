@@ -27,7 +27,7 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
 /// sphere of radius R is L^2/(8R). 0.04 mm. The triplet's smallest optical radius is 25 mm; Gmsh at a
-/// 1 mm size target meshes edges up to about 1.6 mm (it overshoots the target; `11-quirks.md`), so
+/// 1 mm size target meshes edges up to about 1.7 mm (it overshoots the target; `11-quirks.md`), so
 /// with h = 1 mm, (2h)^2/(8 * 25 mm) = 0.02 mm, and 2x headroom for that overshoot gives 0.04 mm. It is
 /// above `PROBE` (1e-3 mm: facets are far coarser than a typed point) and below the triplet's smallest
 /// optical sag (0.6 mm, so a mesh missing the face fails).
