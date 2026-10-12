@@ -158,6 +158,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: M2 review round 2: 0 blocking, 1 backlog; backlog [#469] into M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: review M2 round 3: 0 blocking, 0 backlog; M2 ticked. The full `scripts/check.sh` is green on d93dddd, and there are no CI checks (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: M2 demo requested: O4's oracle is `user` (phos-core reads the exported fields), so M2 waits for the user's go (row: milestone acceptance with a `user` oracle: user)
+- 2026-10-12 [#470] (user): go
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -192,4 +193,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#467]: https://github.com/ELEOptics/rumi/issues/467
 [#468]: https://github.com/ELEOptics/rumi/issues/468
 [#469]: https://github.com/ELEOptics/rumi/issues/469
+[#470]: https://github.com/ELEOptics/rumi/issues/470
 [#94]: https://github.com/ELEOptics/rumi/issues/94
