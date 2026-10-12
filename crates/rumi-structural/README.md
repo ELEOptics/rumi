@@ -66,4 +66,6 @@ the column sag −ρ|g|·(L·z − z²/2)/E) run `rumi-thermal` (a dev-dependenc
 u_z with each part at its own α) needs it too, as does `tests/bimaterial_stress.rs` (plan #133 O4: the same set-up,
 reading `stress.json` against σ_xx = σ_yy = −EαΔT per part, σ_zz = 0, no shear), and so do `tests/kinematic_mount.rs`
 and `tests/face_mounts.rs` (plan #186 O4 and O5: a 3-2-1 point mount and face mounts by name; `face_mounts.rs` also
-checks that no constraint at all fails as `elastic solve`). Tolerances: `tests/tolerances.rs`.
+checks that no constraint at all fails as `elastic solve`), and `tests/triplet_run.rs` (plan #453 O1: the scripted
+triplet `triplet.step` at uniform ΔT on a roller and two point mounts, free expansion at every node and on `opt:0` ...
+`opt:5`). Tolerances: `tests/tolerances.rs`.

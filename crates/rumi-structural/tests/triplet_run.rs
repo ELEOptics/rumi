@@ -28,7 +28,6 @@ const X_OUTER: f64 = 14.5;
 const X_INNER: f64 = 11.715;
 
 #[test]
-#[ignore = "#455: unskipped by #458"]
 fn triplet_uniform_heating_expands_freely() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("triplet_run");
