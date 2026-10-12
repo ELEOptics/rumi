@@ -118,7 +118,6 @@ fn tet10_constrained_bar_under_uniform_heating() {
 }
 
 #[test]
-#[ignore = "#487: B6 (nodal_stress covers a Tet10's mid-edge nodes) lands in #235"]
 fn tet10_nodal_stress_covers_every_node() {
     // oracle: closed-form O2's uniform stress, σ = (0, 0, -EαΔT, 0, 0, 0) everywhere (Timoshenko and
     // Goodier, thermal stress); every node of the region, mid-edge nodes included, carries it.

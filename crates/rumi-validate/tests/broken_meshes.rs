@@ -192,7 +192,6 @@ fn untagged_face_fails_watertightness() {
 }
 
 #[test]
-#[ignore = "#487: B6 (the Index check covers tet_mids) lands in #484"]
 fn tet10_mid_out_of_range_fails_index() {
     // oracle: spec ADR-0024 (mid-edge indices are mesh indices) and ADR-0021 (the check list, pinned in
     // tests, does not grow): `Index` fails naming the tet and stops the later checks, as for a corner index.
