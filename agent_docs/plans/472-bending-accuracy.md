@@ -207,6 +207,8 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#517] | `Index` sites stay in `tets` when `tet_mids` outnumber them (review M2 round 1, backlog) | `take(tets)` because the parallel-length violation already reports the surplus; considered clamping the site (blames a tet with no fault) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_site_stays_in_tets_for_surplus_mids` | [#516] |
 | [#518] | `nodal_stress` returns `SourceLength` for `tet_mids` not parallel to `tets` (review M2 round 1, backlog) | `solve_elastic`'s guard because its public siblings reject it this way; considered relying on the solve rejecting it first (`nodal_stress` is public) | `crates/rumi-fem/src/stress.rs` | `stress::tests::short_tet_mids_is_source_length` | none |
 | [#519] | READMEs: `rumi-structural` names the non-finite point mount error; `rumi-fem`'s Test section names the new `nodal_stress` tests (review M2 round 1, backlog) | forced (stale docs) | `crates/rumi-structural/README.md`, `crates/rumi-fem/README.md` | none: docs | [#518] |
+| [#531] | The `rumi-fem` README's `nodal_stress` bullet lists a non-empty `mesh.tet_mids` not parallel to `tets` as `SourceLength` (CR [#528], review M2 round 5, blocking) | the reviewer's named fix (the rustdoc's wording) because the README then says what the rustdoc says; considered pointing the README at the rustdoc (the other Key types bullets state their errors inline) | `crates/rumi-fem/README.md` | none: docs (`stress::tests::short_tet_mids_is_source_length` covers the behaviour) | [#526] |
+| [#532] | The `rumi-validate` README's `index` bullet and the `Check::Index` rustdoc state [#523]'s rule, "(`boundary_mids` is empty when `tet_mids` is)" (CR [#529], review M2 round 5, blocking) | the reviewer's named fix (the private `fn index` doc's parenthetical, copied) because all three descriptions of the check then agree; considered a rustdoc link to `fn index` (private, so rustdoc `-D warnings` rejects it) | `crates/rumi-validate/README.md`, `crates/rumi-validate/src/lib.rs` (rustdoc only) | none: docs (`mesh::tests::index_fails_boundary_mids_without_tet_mids` covers the behaviour) | [#526] |
 
 ### M3: CalculiX agrees GitHub: `P472 M3: CalculiX agrees`
 
@@ -270,6 +272,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M2 round 5: 2 blocking, CR [#528] (`rumi-fem` README omits `nodal_stress`'s `tet_mids` `SourceLength` case) and CR [#529] (`rumi-validate` README and `Check::Index` rustdoc omit [#523]'s empty `boundary_mids` rule); blocking after round 2 is a dispute, so both are escalated to the user, with work items [#531] and [#532] ready for `accept`; backlog [#530] found after round 3 stays a plain issue (row: milestone acceptance within the plan)
 - 2026-10-12 [#533] (user): accept
 - 2026-10-12 [#534] (user): accept
+- 2026-10-12 headless: [#533] and [#534] `accept` applied: CRs [#528] and [#529] accepted, work items [#531] and [#532] join M2; review round 6 after they land (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
