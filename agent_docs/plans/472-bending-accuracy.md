@@ -113,12 +113,11 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
   change the comparison. They are the first
   temperature and relative tolerances in `rumi-core::tolerance`, whose kinds today are distance only, so C1 adds
   `TempTol` and `RelTol` (Core).
-- CalculiX node orders (C3D10, the face numbering `*FILM` uses), `*EXPANSION`'s reference and `*INITIAL
-  CONDITIONS`, the heat-transfer element names and `*NODE PRINT`'s set come from the CalculiX 2.23 manual, never
+- CalculiX node orders (C3D10, the face numbering `*FILM` uses), `*EXPANSION`'s reference and `*INITIAL CONDITIONS`, the heat-transfer element names and `*NODE PRINT`'s set come from the CalculiX 2.23 manual, never
   from memory; C4 and C5's tests check them against the manual.
 - `.inp` has no units; rumi holds mm, K, Pa, N/m³, W/(m·K) and W/(m²·K) (`CONVENTIONS.md`). The writer converts
   to SI (coordinates mm → m, displacements read back m → mm). CalculiX's gravity is `*DENSITY` times the `GRAV`
-  vector and rumi holds the product ρ\|g\| (`StaticInput`), so the writer gives `*DENSITY` 1 and the body force as
+  vector and rumi holds the product ρ|g| (`StaticInput`), so the writer gives `*DENSITY` 1 and the body force as
   the vector. CalculiX numbers nodes and elements from 1, rumi from 0.
 - The selections stay in rumi: fixed-temperature nodes are chosen by plane inside `rumi-thermal`'s private
   `steady_run_with` (`crates/rumi-thermal/src/lib.rs:103-128`) and mount constraints by the `pub(crate)`
@@ -203,6 +202,7 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#521] | `broken_meshes.rs`'s `tet10_mid_out_of_range_fails_index` fixture carries `boundary_mids` for every skin tag (CR [#520]) | in-range mids per tag because the planted fault must stay the only violation once [#516] holds; considered an empty `boundary` (changes what the test exercises) | `crates/rumi-validate/tests/broken_meshes.rs` (that fixture) | the same test, green before and after [#516] | none |
 | [#516] | The `Index` check fails a Tet10 `boundary` tag with no `boundary_mids` entry (review M2 round 1, backlog) | the reviewer's named fix because it reuses the parallel-length violation; considered a new `Check` (edits the check lists ADR-0021 pins) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_fails_boundary_tag_without_mids`; `index_covers_boundary_mids`'s fixture gains `"gmsh:1"` mids (CR [#520]) | [#521] |
 | [#522] | The `Index` check passes an empty Tet10 `boundary` tag with no `boundary_mids` entry (review M2 round 2, backlog) | the reviewer's named fix (`!tris.is_empty()`) because an empty tag has nothing for mids to be parallel to; considered rejecting empty tags (a rule no outcome needs) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_passes_empty_boundary_tag_without_mids` | [#516] |
+| [#523] | The `Index` check fails a non-empty `boundary_mids` on a mesh with empty `tet_mids` (review M2 round 3, backlog) | the reviewer's named fix (one violation on the first `boundary_mids` tag) because ADR-0024 says both mid arrays are empty for Tet4 and the other parallel-array rules live in `Index`; considered a violation per tag (one fault reported once per tag) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_fails_boundary_mids_without_tet_mids` | [#522] |
 | [#517] | `Index` sites stay in `tets` when `tet_mids` outnumber them (review M2 round 1, backlog) | `take(tets)` because the parallel-length violation already reports the surplus; considered clamping the site (blames a tet with no fault) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_site_stays_in_tets_for_surplus_mids` | [#516] |
 | [#518] | `nodal_stress` returns `SourceLength` for `tet_mids` not parallel to `tets` (review M2 round 1, backlog) | `solve_elastic`'s guard because its public siblings reject it this way; considered relying on the solve rejecting it first (`nodal_stress` is public) | `crates/rumi-fem/src/stress.rs` | `stress::tests::short_tet_mids_is_source_length` | none |
 | [#519] | READMEs: `rumi-structural` names the non-finite point mount error; `rumi-fem`'s Test section names the new `nodal_stress` tests (review M2 round 1, backlog) | forced (stale docs) | `crates/rumi-structural/README.md`, `crates/rumi-fem/README.md` | none: docs | [#518] |
@@ -250,35 +250,19 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: approved (row: Choose, add or reorder rows, milestone acceptance within the plan): 5 outcomes and their oracles, 23 work items in 3 milestones, over the 15-item guideline because the user kept row K whole ([#473]); no contested Approach cells.
 - 2026-10-12 headless: stale-doc CR [#497] accepted as M1 item [#498] (row: milestone acceptance within the plan)
 
-[#497]: https://github.com/ELEOptics/rumi/issues/497
-[#498]: https://github.com/ELEOptics/rumi/issues/498
-[#499]: https://github.com/ELEOptics/rumi/issues/499
-[#500]: https://github.com/ELEOptics/rumi/issues/500
-[#501]: https://github.com/ELEOptics/rumi/issues/501
-[#502]: https://github.com/ELEOptics/rumi/issues/502
-[#503]: https://github.com/ELEOptics/rumi/issues/503
-[#504]: https://github.com/ELEOptics/rumi/issues/504
-[#505]: https://github.com/ELEOptics/rumi/issues/505
-[#506]: https://github.com/ELEOptics/rumi/issues/506
-[#507]: https://github.com/ELEOptics/rumi/issues/507
-[#508]: https://github.com/ELEOptics/rumi/issues/508
-[#509]: https://github.com/ELEOptics/rumi/issues/509
-[#510]: https://github.com/ELEOptics/rumi/issues/510
-[#511]: https://github.com/ELEOptics/rumi/issues/511
-[#512]: https://github.com/ELEOptics/rumi/issues/512
-[#513]: https://github.com/ELEOptics/rumi/issues/513
-[#514]: https://github.com/ELEOptics/rumi/issues/514
-- 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
-- 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
-- 2026-10-12 headless: review M1 round 2: blocking CR [#506] (an inline tolerance in a round-1 fix's test, not a dispute) accepted as [#507]; backlog [#508], [#509], [#510] into M1; round 3 decides the milestone, and a blocking finding there is escalated as a dispute (row: milestone acceptance within the plan)
-- 2026-10-12 headless: review M1 round 3, 0 blocking: backlog [#512], [#513] into M1; [#511] (fold `read_msh`'s mixed-order checks into one loop) stays a plain issue, since a source refactor with no test change fails `check-tests-touched.sh` (row: milestone acceptance within the plan)
-- 2026-10-12 headless: review M1 round 4: 0 blocking, 1 backlog after round 3 kept a plain issue ([#514]); M1 ticked. The full `scripts/check.sh` is green on 775186c, and there are no CI checks (row: milestone acceptance within the plan)
-- 2026-10-12 headless: M1's oracles are machine oracles, but it exercised ADR-0024 (`proposed`): demo and ADR verdict escalated to the user (row: milestone acceptance within the plan)
-- 2026-10-12 [#515] (user): go
-- 2026-10-12 headless: [#515] `go` applied: M1 accepted, ADR-0024 accepted with its Verdict (Decision as built unchanged; the `Index` clause is M2's [#484]); M2 starts on the next run (row: milestone acceptance within the plan)
-- 2026-10-12 headless: review M2 round 1: 0 blocking; backlog [#516], [#517], [#518], [#519] into M2 (small, named, in files M2 changed); round 2 decides the milestone (row: milestone acceptance within the plan)
-- 2026-10-12 headless: CR [#520] accepted as [#521], before [#516]: [#516]'s rule rejects the Tet10 fixtures of `tet10_mid_out_of_range_fails_index` and `index_covers_boundary_mids`, both added on this branch and not on `main`, so not yet immutable ([#510]'s precedent); fixtures only, assertions unchanged (row: milestone acceptance within the plan)
-- 2026-10-12 headless: review M2 round 2: 0 blocking; backlog [#522] into M2 (small, named, in `mesh.rs`, which M2 changed); round 3 decides the milestone (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
+* 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M1 round 2: blocking CR [#506] (an inline tolerance in a round-1 fix's test, not a dispute) accepted as [#507]; backlog [#508], [#509], [#510] into M1; round 3 decides the milestone, and a blocking finding there is escalated as a dispute (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M1 round 3, 0 blocking: backlog [#512], [#513] into M1; [#511] (fold `read_msh`'s mixed-order checks into one loop) stays a plain issue, since a source refactor with no test change fails `check-tests-touched.sh` (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M1 round 4: 0 blocking, 1 backlog after round 3 kept a plain issue ([#514]); M1 ticked. The full `scripts/check.sh` is green on 775186c, and there are no CI checks (row: milestone acceptance within the plan)
+* 2026-10-12 headless: M1's oracles are machine oracles, but it exercised ADR-0024 (`proposed`): demo and ADR verdict escalated to the user (row: milestone acceptance within the plan)
+* 2026-10-12 [#515] (user): go
+* 2026-10-12 headless: [#515] `go` applied: M1 accepted, ADR-0024 accepted with its Verdict (Decision as built unchanged; the `Index` clause is M2's [#484]); M2 starts on the next run (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M2 round 1: 0 blocking; backlog [#516], [#517], [#518], [#519] into M2 (small, named, in files M2 changed); round 2 decides the milestone (row: milestone acceptance within the plan)
+* 2026-10-12 headless: CR [#520] accepted as [#521], before [#516]: [#516]'s rule rejects the Tet10 fixtures of `tet10_mid_out_of_range_fails_index` and `index_covers_boundary_mids`, both added on this branch and not on `main`, so not yet immutable ([#510]'s precedent); fixtures only, assertions unchanged (row: milestone acceptance within the plan)
+* 2026-10-12 headless: review M2 round 2: 0 blocking; backlog [#522] into M2 (small, named, in `mesh.rs`, which M2 changed); round 3 decides the milestone (row: milestone acceptance within the plan)
+
+- 2026-10-12 headless: review M2 round 3: 0 blocking; backlog [#523] into M2 (small, named, in `mesh.rs`, which M2 changed); M2 stays unticked until a round pulls nothing in (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -302,7 +286,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#472]: https://github.com/ELEOptics/rumi/issues/472
 [#473]: https://github.com/ELEOptics/rumi/issues/473
 [#474]: https://github.com/ELEOptics/rumi/issues/474
-[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#475]: https://github.com/ELEOptics/rumi/issues/475
 [#476]: https://github.com/ELEOptics/rumi/issues/476
 [#477]: https://github.com/ELEOptics/rumi/issues/477
@@ -324,6 +307,24 @@ One bullet per entry (bare lines render as one paragraph).
 [#493]: https://github.com/ELEOptics/rumi/issues/493
 [#494]: https://github.com/ELEOptics/rumi/issues/494
 [#495]: https://github.com/ELEOptics/rumi/issues/495
+[#497]: https://github.com/ELEOptics/rumi/issues/497
+[#498]: https://github.com/ELEOptics/rumi/issues/498
+[#499]: https://github.com/ELEOptics/rumi/issues/499
+[#500]: https://github.com/ELEOptics/rumi/issues/500
+[#501]: https://github.com/ELEOptics/rumi/issues/501
+[#502]: https://github.com/ELEOptics/rumi/issues/502
+[#503]: https://github.com/ELEOptics/rumi/issues/503
+[#504]: https://github.com/ELEOptics/rumi/issues/504
+[#505]: https://github.com/ELEOptics/rumi/issues/505
+[#506]: https://github.com/ELEOptics/rumi/issues/506
+[#507]: https://github.com/ELEOptics/rumi/issues/507
+[#508]: https://github.com/ELEOptics/rumi/issues/508
+[#509]: https://github.com/ELEOptics/rumi/issues/509
+[#510]: https://github.com/ELEOptics/rumi/issues/510
+[#511]: https://github.com/ELEOptics/rumi/issues/511
+[#512]: https://github.com/ELEOptics/rumi/issues/512
+[#513]: https://github.com/ELEOptics/rumi/issues/513
+[#514]: https://github.com/ELEOptics/rumi/issues/514
 [#515]: https://github.com/ELEOptics/rumi/issues/515
 [#516]: https://github.com/ELEOptics/rumi/issues/516
 [#517]: https://github.com/ELEOptics/rumi/issues/517
@@ -332,3 +333,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#520]: https://github.com/ELEOptics/rumi/issues/520
 [#521]: https://github.com/ELEOptics/rumi/issues/521
 [#522]: https://github.com/ELEOptics/rumi/issues/522
+[#523]: https://github.com/ELEOptics/rumi/issues/523
+[#94]: https://github.com/ELEOptics/rumi/issues/94
