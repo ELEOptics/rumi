@@ -4,6 +4,8 @@
 //!
 //! `run_thermal` and `run_static` are `Error::NotImplemented` until plan #472's C7 (#494).
 
+pub mod dat;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
