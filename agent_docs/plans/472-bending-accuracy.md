@@ -200,6 +200,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 plan critic (fable): applied findings 1 (A5 merged into A6: kernels with no caller fail `dead_code`), 2 (`mesh.py` is hashed, so A4 re-ids every mesh run), 3 (Keast rules from the paper's table), 4 (`rumi_mesh_gmsh::Error::NotImplemented`), 6 (O1's mean runs over every node on z = 100 mm), 8 (absorbs labelled), 9 (interior type 9 left out), 12 (READMEs, `UnsupportedElement` text, v5 comments), 14 (`VolumeMesh::face_nodes` in A3 instead of a `resolve` signature change; [#226] related), 15 (A6's Jacobian reason). Finding 7 applied as an escalation: the split of row K is the user's. Rejected 11 (a `rumi-validate::gen` Tet10 promotion): only `rumi-fem`'s unit tests promote a mesh, so a `#[cfg(test)]` helper beside `one_tet` serves them without a new module and dev-dependency.
 - 2026-10-12 [#473] (user): whole
 - 2026-10-12 headless: `whole` applied: [#37] absorbed as M3 (C1–C6, O4 and O5, `reference` CalculiX 2.23); the split row dropped; `[profile.test]` not changed, O5 at 2 mm and C6 times it (row: Choose, add or reorder rows, milestone acceptance within the plan). The CalculiX install route is the user's (adding a dependency), escalated; M3 goes to the plan critic with the answer applied.
+- 2026-10-12 [#474] (user): conda
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -222,4 +223,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#466]: https://github.com/ELEOptics/rumi/issues/466
 [#472]: https://github.com/ELEOptics/rumi/issues/472
 [#473]: https://github.com/ELEOptics/rumi/issues/473
+[#474]: https://github.com/ELEOptics/rumi/issues/474
 [#94]: https://github.com/ELEOptics/rumi/issues/94
