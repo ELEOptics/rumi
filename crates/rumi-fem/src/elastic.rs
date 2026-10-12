@@ -79,14 +79,15 @@ fn element(
 
 /// Tet10 stiffness `K = ∫ Bᵀ D B dV` (degree-2 Keast rule) and load `f = ∫ Bᵀ D ε_th dV + ∫ Nᵀ b dV`
 /// (degree-3 rule) in the order of `tet10`'s nodes, local dof `3 a + c`, for the nodal temperature rise
-/// `dt` (K), the CTE `alpha` and the nodal body force `body` (N/m³), both interpolated by the shape
-/// functions. `None` when the Jacobian is not positive at a quadrature point.
+/// `dt` (K) interpolated by the shape functions, the CTE `alpha` and the corner body force `body` (N/m³),
+/// interpolated linearly from the four corners (`Σ L_k b_k`) as Tet4 does, so `N b` is cubic and the
+/// degree-3 rule integrates it exactly. `None` when the Jacobian is not positive at a quadrature point.
 fn element10(
     x: &[Xyz; 10],
     dm: &[[f64; 6]; 6],
     alpha: f64,
     dt: &[f64; 10],
-    body: &[[f64; 3]; 10],
+    body: &[[f64; 3]; 4],
 ) -> Option<(Vec<f64>, Vec<f64>)> {
     let mut k = vec![0.0; 900];
     let mut f = vec![0.0; 30];
@@ -111,7 +112,7 @@ fn element10(
         let n = tet10::shape(l);
         let eps_th = alpha * n.iter().zip(dt).map(|(n, t)| n * t).sum::<f64>();
         let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
-        let b_at = [0, 1, 2].map(|c| n.iter().zip(body).map(|(n, bn)| n * bn[c]).sum::<f64>());
+        let b_at = [0, 1, 2].map(|c| l.iter().zip(body).map(|(lk, bk)| lk * bk[c]).sum::<f64>());
         for (a, ga) in g.into_iter().enumerate() {
             for (c, fc) in bt(&b(ga), sigma_th).into_iter().enumerate() {
                 f[3 * a + c] += w * det * (fc + n[a] * b_at[c]);
@@ -151,7 +152,8 @@ pub struct Loads<'a> {
     pub temperature: &'a [Temperature],
     /// The stress-free temperature.
     pub t_ref: Temperature,
-    /// Body force `[x, y, z]` at every node, in N/m³, interpolated linearly in each tet.
+    /// Body force `[x, y, z]` at every node, in N/m³, interpolated linearly from the four corners of each tet
+    /// (a Tet10's mid-edge values are not read).
     pub body_force: &'a [[BodyForce; 3]],
 }
 
@@ -169,7 +171,8 @@ pub struct Loads<'a> {
 /// count), returns [`Error::SourceLength`].
 ///
 /// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
-/// thermal and body loads by a degree-3 rule, ΔT and the body force interpolated from all ten nodes. A
+/// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
+/// from the four corners. A
 /// non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the tet.
 pub fn solve_elastic(
     mesh: &VolumeMesh,
@@ -236,7 +239,7 @@ pub fn solve_elastic(
                 &dm,
                 m.alpha.value(),
                 &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
-                &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())),
+                &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
             )
             .ok_or_else(|| Error::Singular {
                 detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
@@ -937,6 +940,72 @@ mod tests {
             let z = x[2] * m;
             [0.0, 0.0, -RHO_G * (LZ * m * z - z * z / 2.0) / E_PA / m]
         });
+    }
+
+    /// Oracle: closed form. On one straight-sided Tet10 whose corner body force is linear in x, the element
+    /// load is `det Σ_k b_k ∫ N_a L_k dξ`, with `∫ L₀ᵃ L₁ᵇ L₂ᶜ L₃ᵈ dξ = a! b! c! d! / (a+b+c+d+3)!`. The
+    /// mid-edge body-force values are off the corner field and must not enter.
+    #[test]
+    fn tet10_linear_body_force_load_is_exact() {
+        const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+        fn fact(n: usize) -> f64 {
+            (1..=n).map(|i| i as f64).product()
+        }
+        /// `∫ Π L_i^e_i dξ` over the reference tet.
+        fn mono(e: [usize; 4]) -> f64 {
+            e.iter().map(|&n| fact(n)).product::<f64>() / fact(e.iter().sum::<usize>() + 3)
+        }
+        let corners: [Xyz; 4] = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.1, 0.0],
+            [0.3, 1.5, 0.2],
+            [0.2, 0.4, 1.8],
+        ];
+        let x: [Xyz; 10] = std::array::from_fn(|i| match i {
+            0..=3 => corners[i],
+            _ => {
+                let [p, q] = EDGES[i - 4];
+                std::array::from_fn(|c| 0.5 * (corners[p][c] + corners[q][c]))
+            }
+        });
+        // b linear in x at the corners; the mid-edge values are not an argument of `element10`.
+        let field = |p: Xyz| [1.0 + 2.0 * p[0], -3.0 + 0.5 * p[0], 4.0 - 1.5 * p[0]];
+        let body: [[f64; 3]; 4] = std::array::from_fn(|i| field(corners[i]));
+        let dm = d(E_PA, 0.3);
+        let (_, f) = element10(&x, &dm, 0.0, &[0.0; 10], &body).expect("positive Jacobian");
+        let det = {
+            let e: [Xyz; 3] =
+                std::array::from_fn(|i| std::array::from_fn(|c| corners[i + 1][c] - corners[0][c]));
+            e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1])
+                - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0])
+                + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])
+        };
+        for a in 0..10 {
+            // ∫ N_a L_k: a corner N_a = 2 L_a² - L_a, a mid-edge N_a = 4 L_i L_j.
+            let int_nl: [f64; 4] = std::array::from_fn(|k| {
+                let mut e = [0; 4];
+                e[k] += 1;
+                if a < 4 {
+                    let mut e2 = e;
+                    e2[a] += 2;
+                    let mut e1 = e;
+                    e1[a] += 1;
+                    2.0 * mono(e2) - mono(e1)
+                } else {
+                    e[EDGES[a - 4][0]] += 1;
+                    e[EDGES[a - 4][1]] += 1;
+                    4.0 * mono(e)
+                }
+            });
+            for c in 0..3 {
+                let want = det * (0..4).map(|k| int_nl[k] * body[k][c]).sum::<f64>();
+                let got = f[3 * a + c];
+                assert!(
+                    (got - want).abs() <= 1e-12 * want.abs().max(1.0),
+                    "node {a} component {c}: got {got}, want {want}"
+                );
+            }
+        }
     }
 
     /// The same column: σ_zz = −ρ|g| (LZ − z) is linear, so the centroid stress of each Tet10 is exact at

@@ -33,7 +33,7 @@ const B2: f64 = 0.585_410_196_624_968_5;
 /// Keast (1986), rule 3: 5 points, degree 3: the centroid with weight -4/5 V and the permutations of
 /// `(1/6, 1/6, 1/6, 1/2)` with weight 9/20 V. The negative weight is why the stiffness, which wants a
 /// positive rule, uses [`DEGREE_2`]; the loads, whose integrands are cubic (B times a quadratic ΔT, N times
-/// a quadratic body force), use this one.
+/// a body force linear from the four corners), use this one.
 pub(crate) const DEGREE_3: Rule = Rule {
     points: &[
         [0.25, 0.25, 0.25, 0.25],

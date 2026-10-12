@@ -62,8 +62,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
   the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
-  the consistent body force (N times a quadratic b). ΔT and the body force are interpolated by the shape
-  functions from all ten nodes. A non-positive Jacobian at a quadrature point is `Error::Singular` naming
+  the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
+  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
   the tet.
 - Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
 
