@@ -12,7 +12,16 @@
 /// interface a mesh face), its 50 mm column at 5 mm has a smaller cond(K) (E contrast 8:7), and its largest u
 /// is 0.017 mm, so round-off sits further below 1e-8 mm; the smallest nonzero u_z, a node 1 mm above the
 /// base, is 4.6e-4 mm.
+/// Plan #453's O1 holds the same on `triplet.step` at 2 mm (u_max about 1e-2 mm over the 14.5 mm barrel
+/// radius and 21.4 mm length, 4.6e-4 mm per mm): Tet4 is exact for the linear field whatever E of each
+/// region, and the measured largest error is 2.2e-13 mm.
 pub const DISPLACEMENT_MM: f64 = 1e-8;
+
+/// Nodal temperature error, in K, of a uniform-temperature run (plan #453, O1): the constant Dirichlet
+/// data is exact in Tet4, so only the direct solve's roundoff remains. The same argument and value as
+/// `rumi-thermal`'s `TEMPERATURE_K` (`crates/rumi-thermal/tests/tolerances.rs`, not reachable from this
+/// crate's tests); the measured largest error on the triplet is 1.4e-12 K.
+pub const TEMPERATURE_K: f64 = 1e-6;
 
 /// Relative L2 error, over the nodes, of the O4 column's displacement against (0, 0, −ρ|g|·(L·z − z²/2)/E)
 /// (plan #25), justified as the O2 rod's `ROD_PROFILE_REL` in rumi-thermal. Tet4 converges as O(h²) in L2
