@@ -184,6 +184,8 @@ open the printed `result.vtk` paths. Proves: O1, O2.
 | [#508] | `read_msh` rejects a Tet10 mesh with a Tri3 boundary tag, and Tet4 with Tri6; its doc and README list the error (review M1 round 2, backlog) | completes [#502] because ADR-0024's `boundary_mids` is parallel to `boundary` per tag; considered promoting Tri3 tags from the Tet10s | `crates/rumi-mesh/src/msh.rs`, `crates/rumi-mesh/README.md` | `msh::tests::tet10_with_tri3_boundary_is_an_error` | [#502] |
 | [#509] | `rumi-mesh-gmsh`'s package description says Tet4 or Tet10 (review M1 round 2, backlog) | forced (stale metadata) | `crates/rumi-mesh-gmsh/Cargo.toml` (description) | none: metadata | [#504] |
 | [#510] | `run_steady_meshed_maps_gmsh_errors_to_failed` removed before merge (review M1 round 2, backlog) | remove because it cannot fail with one unconditional `map_err` and becomes immutable once merged; considered keeping it | `crates/rumi-thermal/src/lib.rs` (that test) | none: a test removal | [#505] |
+| [#512] | `rumi-structural`'s README Test section names `cantilever.rs` (O1) and `constrained_bar.rs` (O2), their Gmsh need and O1's debug time (review M1 round 3, backlog) | forced (incomplete doc) | `crates/rumi-structural/README.md` | none: a doc | [#482] |
+| [#513] | `VolumeMesh::tets` and `boundary` docs say they hold a Tet10's or Tri6's corners (review M1 round 3, backlog) | forced (misleading doc) | `crates/rumi-mesh/src/lib.rs` (doc comments) | none: doc comments | [#476] |
 
 ### M2: Tet10 runs complete and checked GitHub: `P472 M2: Tet10 runs complete and checked`
 
@@ -256,9 +258,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#508]: https://github.com/ELEOptics/rumi/issues/508
 [#509]: https://github.com/ELEOptics/rumi/issues/509
 [#510]: https://github.com/ELEOptics/rumi/issues/510
+[#511]: https://github.com/ELEOptics/rumi/issues/511
+[#512]: https://github.com/ELEOptics/rumi/issues/512
+[#513]: https://github.com/ELEOptics/rumi/issues/513
 - 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
 - 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M1 round 2: blocking CR [#506] (an inline tolerance in a round-1 fix's test, not a dispute) accepted as [#507]; backlog [#508], [#509], [#510] into M1; round 3 decides the milestone, and a blocking finding there is escalated as a dispute (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M1 round 3, 0 blocking: backlog [#512], [#513] into M1; [#511] (fold `read_msh`'s mixed-order checks into one loop) stays a plain issue, since a source refactor with no test change fails `check-tests-touched.sh` (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
