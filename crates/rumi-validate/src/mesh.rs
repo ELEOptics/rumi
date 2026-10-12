@@ -130,10 +130,10 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             });
         }
     }
-    // A Tet10 mesh whose boundary tag has no mids entry: `face_nodes(tag, true)` would drop its mid-edge nodes.
+    // A Tet10 mesh whose non-empty boundary tag has no mids entry: `face_nodes(tag, true)` would drop its mid-edge nodes.
     if !mesh.tet_mids.is_empty() {
         for (tag, tris) in &mesh.boundary {
-            if !mesh.boundary_mids.contains_key(tag) {
+            if !tris.is_empty() && !mesh.boundary_mids.contains_key(tag) {
                 report.violations.push(Violation {
                     check: Check::Index,
                     site: Site::Face {
@@ -608,6 +608,23 @@ mod tests {
         assert_eq!(
             report.violations()[0].to_string(),
             "index: face \"a\" triangle 0 breaks boundary_mids parallel to boundary (boundary_mids: 0, boundary: 1)"
+        );
+    }
+
+    #[test]
+    fn index_passes_empty_boundary_tag_without_mids() {
+        // oracle: property ADR-0024 (`boundary_mids` is parallel to `boundary` on a Tet10 mesh); an empty tag
+        // has nothing for mids to be parallel to, so a missing mids entry is no violation.
+        let mut mesh = corner_tet(false);
+        mesh.boundary = BTreeMap::from([("a".to_string(), Vec::new())]);
+        mesh.tet_mids = vec![[0, 1, 2, 3, 3, 3]];
+
+        // Index passes, so later checks run too; only Index violations matter here.
+        let report = mesh.validate();
+        assert!(report.ran().contains(&Check::Index), "{report}");
+        assert!(
+            !report.violations().iter().any(|v| v.check == Check::Index),
+            "{report}"
         );
     }
 }
