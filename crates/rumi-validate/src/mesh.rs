@@ -130,6 +130,24 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             });
         }
     }
+    // A Tet10 mesh whose boundary tag has no mids entry: `face_nodes(tag, true)` would drop its mid-edge nodes.
+    if !mesh.tet_mids.is_empty() {
+        for (tag, tris) in &mesh.boundary {
+            if !mesh.boundary_mids.contains_key(tag) {
+                report.violations.push(Violation {
+                    check: Check::Index,
+                    site: Site::Face {
+                        tag: tag.clone(),
+                        triangle: 0,
+                    },
+                    why: format!(
+                        "breaks boundary_mids parallel to boundary (boundary_mids: 0, boundary: {})",
+                        tris.len()
+                    ),
+                });
+            }
+        }
+    }
     report.violations.len() == before
 }
 
@@ -529,7 +547,10 @@ mod tests {
         // corner array); a mid-edge node past `nodes` or a short mids array is an index violation.
         let mut mesh = corner_tet(false);
         mesh.tet_mids = vec![[0, 1, 2, 3, 3, 9]];
-        mesh.boundary_mids = BTreeMap::from([("gmsh:2".to_string(), vec![[0, 1, 12]])]);
+        mesh.boundary_mids = BTreeMap::from([
+            ("gmsh:1".to_string(), vec![[0, 1, 2]]),
+            ("gmsh:2".to_string(), vec![[0, 1, 12]]),
+        ]);
 
         let report = mesh.validate();
         assert_eq!(report.ran(), [Check::Index], "{report}");
@@ -547,6 +568,24 @@ mod tests {
                 (Check::Index, &face("gmsh:2", 1)),
             ],
             "{report}"
+        );
+    }
+
+    #[test]
+    fn index_fails_boundary_tag_without_mids() {
+        // oracle: property ADR-0024 (`boundary_mids` is parallel to `boundary` on a Tet10 mesh); a tag with no
+        // mids entry makes `face_nodes(tag, true)` drop its mid-edge nodes, so it is an index violation.
+        let mut mesh = corner_tet(false);
+        mesh.boundary = BTreeMap::from([("a".to_string(), vec![[0, 2, 1]])]);
+        mesh.tet_mids = vec![[0, 1, 2, 3, 3, 3]];
+
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index], "{report}");
+        assert_eq!(report.violations().len(), 1, "{report}");
+        assert_eq!(report.violations()[0].site, face("a", 0), "{report}");
+        assert_eq!(
+            report.violations()[0].to_string(),
+            "index: face \"a\" triangle 0 breaks boundary_mids parallel to boundary (boundary_mids: 0, boundary: 1)"
         );
     }
 }
