@@ -269,6 +269,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: [#527] `accept` applied: CR [#524] accepted, work item [#526] joins M2; review round 5 after it lands (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M2 round 5: 2 blocking, CR [#528] (`rumi-fem` README omits `nodal_stress`'s `tet_mids` `SourceLength` case) and CR [#529] (`rumi-validate` README and `Check::Index` rustdoc omit [#523]'s empty `boundary_mids` rule); blocking after round 2 is a dispute, so both are escalated to the user, with work items [#531] and [#532] ready for `accept`; backlog [#530] found after round 3 stays a plain issue (row: milestone acceptance within the plan)
 - 2026-10-12 [#533] (user): accept
+- 2026-10-12 [#534] (user): accept
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -350,4 +351,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#531]: https://github.com/ELEOptics/rumi/issues/531
 [#532]: https://github.com/ELEOptics/rumi/issues/532
 [#533]: https://github.com/ELEOptics/rumi/issues/533
+[#534]: https://github.com/ELEOptics/rumi/issues/534
 [#94]: https://github.com/ELEOptics/rumi/issues/94
