@@ -167,6 +167,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: review M2 round 2: 0 blocking, nothing pulled in. M2 accepted: O3's oracle is `spec` (machine), and M2 exercised no `proposed` ADR. The full `scripts/check.sh` is green on cb2b1f3, there are no CI checks, and the demo was run: 3320 entries in `target/tmp` after one `cargo test --workspace` and 3320 after a second (row: milestone acceptance within the plan).
 - 2026-10-11 headless: CR [#444] (the headless hook refused [#431]'s heredoc, whose scratch-repo lines name a push) rejected as a scope change, taken as its option 1: [#431] re-dispatched writing its files with the Write tool; no hook or Core change (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 [#446] (user): accept
+- 2026-10-11 headless: CR [#445] accepted through [#446]: [#433] re-dispatched to delete the two skip guards; no new work item, because the CR's change is [#433]'s own planned edit, whose Core path (`scripts/tests/`) the plan already approves (row: Split, CR triage, commit order, wave dispatch).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -212,6 +213,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#442]: https://github.com/ELEOptics/rumi/issues/442
 [#443]: https://github.com/ELEOptics/rumi/issues/443
 [#444]: https://github.com/ELEOptics/rumi/issues/444
+[#445]: https://github.com/ELEOptics/rumi/issues/445
 [#446]: https://github.com/ELEOptics/rumi/issues/446
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#94]: https://github.com/ELEOptics/rumi/issues/94
