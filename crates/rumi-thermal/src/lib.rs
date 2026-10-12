@@ -91,12 +91,9 @@ pub fn run_steady_meshed(
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let (mesh_run, mesh) =
-        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| match e {
-            rumi_mesh_gmsh::Error::NotImplemented { what } => Error::NotImplemented { what },
-            e => Error::Failed {
-                what: "gmsh",
-                detail: e.to_string(),
-            },
+        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
         })?;
     steady_run_with(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
 }
@@ -324,6 +321,29 @@ mod tests {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// A Gmsh failure, here a STEP file that does not exist, is `Failed { what: "gmsh", .. }` for the
+    /// quadratic order too: no Gmsh error maps to `NotImplemented`.
+    #[test]
+    fn run_steady_meshed_maps_gmsh_errors_to_failed() {
+        let spec = MeshSpec {
+            size: Length::new(1.0),
+            order: ElementOrder::Quadratic,
+        };
+        let r = run_steady_meshed(
+            Path::new("/nonexistent/none.step"),
+            &spec,
+            &[],
+            &[],
+            &BTreeMap::new(),
+            HeatGeneration::new(0.0),
+            &fresh_dir("run_steady_meshed_maps_gmsh_errors"),
+        );
+        assert!(
+            matches!(r, Err(Error::Failed { what: "gmsh", .. })),
+            "{r:?}"
+        );
     }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {

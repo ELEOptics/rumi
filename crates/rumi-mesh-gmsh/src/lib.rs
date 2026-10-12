@@ -60,11 +60,6 @@ pub enum Error {
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
-    /// A requested feature is not built yet. Nothing returns it now that [`ElementOrder::Quadratic`] is built.
-    NotImplemented {
-        /// What is missing.
-        what: &'static str,
-    },
 }
 
 /// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
@@ -83,7 +78,6 @@ impl std::fmt::Display for Error {
                 write!(f, "gmsh faces.json: {stderr}")
             }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
-            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
