@@ -136,7 +136,7 @@ while IFS="$(printf '\t')" read -r where kind; do
   echo "check-immutable: $where $what; needs an ADR and the tests-changed-approved label (ADR-0011)"
 done < "$tmp/hits"
 
-if labels=$(NO_COLOR=1 gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -Eq '"name": *"tests-changed-approved"'; then
+if labels=$(CLICOLOR_FORCE=0 NO_COLOR=1 gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -Eq '"name": *"tests-changed-approved"'; then
   echo "check-immutable: tests-changed-approved label present"
   exit 0
 fi
