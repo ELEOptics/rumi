@@ -79,3 +79,6 @@
   (opt:2) up to 1.724 mm (opt:6), the longest edge L of each face back-solved from the printed bound with
   `FACET_SAG` 0.04 mm (#424's issue comment has the table). Budget for up to about 1.7x the size
   when a bound depends on edge length; `FACET_SAG` takes 2x headroom over (2h)^2/(8 R_min) for this.
+- 2026-10-11 (#438) — correction to the #405 entry above: its "`12-cad-healing.md` lines 166-167" are lines
+  167-168 (`removeTool=True` on 167, `Mesh.MeshOnlyVisible` on 168). Read them in the `Defect table` section of
+  `12-cad-healing.md`, which holds the same two attempts; lines move, the section name does not.
