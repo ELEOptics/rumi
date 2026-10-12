@@ -202,6 +202,7 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#487] | Unskip O3 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-validate/tests/broken_meshes.rs`, `crates/rumi-structural/tests/constrained_bar.rs` | O3 | [#484], [#235], [#485], [#486] |
 | [#521] | `broken_meshes.rs`'s `tet10_mid_out_of_range_fails_index` fixture carries `boundary_mids` for every skin tag (CR [#520]) | in-range mids per tag because the planted fault must stay the only violation once [#516] holds; considered an empty `boundary` (changes what the test exercises) | `crates/rumi-validate/tests/broken_meshes.rs` (that fixture) | the same test, green before and after [#516] | none |
 | [#516] | The `Index` check fails a Tet10 `boundary` tag with no `boundary_mids` entry (review M2 round 1, backlog) | the reviewer's named fix because it reuses the parallel-length violation; considered a new `Check` (edits the check lists ADR-0021 pins) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_fails_boundary_tag_without_mids`; `index_covers_boundary_mids`'s fixture gains `"gmsh:1"` mids (CR [#520]) | [#521] |
+| [#522] | The `Index` check passes an empty Tet10 `boundary` tag with no `boundary_mids` entry (review M2 round 2, backlog) | the reviewer's named fix (`!tris.is_empty()`) because an empty tag has nothing for mids to be parallel to; considered rejecting empty tags (a rule no outcome needs) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_passes_empty_boundary_tag_without_mids` | [#516] |
 | [#517] | `Index` sites stay in `tets` when `tet_mids` outnumber them (review M2 round 1, backlog) | `take(tets)` because the parallel-length violation already reports the surplus; considered clamping the site (blames a tet with no fault) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_site_stays_in_tets_for_surplus_mids` | [#516] |
 | [#518] | `nodal_stress` returns `SourceLength` for `tet_mids` not parallel to `tets` (review M2 round 1, backlog) | `solve_elastic`'s guard because its public siblings reject it this way; considered relying on the solve rejecting it first (`nodal_stress` is public) | `crates/rumi-fem/src/stress.rs` | `stress::tests::short_tet_mids_is_source_length` | none |
 | [#519] | READMEs: `rumi-structural` names the non-finite point mount error; `rumi-fem`'s Test section names the new `nodal_stress` tests (review M2 round 1, backlog) | forced (stale docs) | `crates/rumi-structural/README.md`, `crates/rumi-fem/README.md` | none: docs | [#518] |
@@ -277,6 +278,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: [#515] `go` applied: M1 accepted, ADR-0024 accepted with its Verdict (Decision as built unchanged; the `Index` clause is M2's [#484]); M2 starts on the next run (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M2 round 1: 0 blocking; backlog [#516], [#517], [#518], [#519] into M2 (small, named, in files M2 changed); round 2 decides the milestone (row: milestone acceptance within the plan)
 - 2026-10-12 headless: CR [#520] accepted as [#521], before [#516]: [#516]'s rule rejects the Tet10 fixtures of `tet10_mid_out_of_range_fails_index` and `index_covers_boundary_mids`, both added on this branch and not on `main`, so not yet immutable ([#510]'s precedent); fixtures only, assertions unchanged (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 2: 0 blocking; backlog [#522] into M2 (small, named, in `mesh.rs`, which M2 changed); round 3 decides the milestone (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -329,3 +331,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#519]: https://github.com/ELEOptics/rumi/issues/519
 [#520]: https://github.com/ELEOptics/rumi/issues/520
 [#521]: https://github.com/ELEOptics/rumi/issues/521
+[#522]: https://github.com/ELEOptics/rumi/issues/522
