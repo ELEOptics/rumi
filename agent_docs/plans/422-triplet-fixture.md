@@ -1,7 +1,7 @@
 # Plan #422: Triplet fixture
 
 Status: approved 2026-10-11
-Branch: `plan/422-triplet-fixture` PR: #<pr> Depends on: plan #381 Roadmap: `agent_docs/roadmap.md`, row I
+Branch: `plan/422-triplet-fixture` PR: #434 Depends on: plan #381 Roadmap: `agent_docs/roadmap.md`, row I
 
 ## Problem
 
