@@ -48,7 +48,7 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
         return match(reads[h], "(^|[^A-Za-z0-9_])" name "([^A-Za-z0-9_]|$)")
       }
       # True when a `let` right-hand side is only literals: numbers, strings, chars, bool, and
-      # arrays or tuples of them.
+      # arrays or tuples of them, plain or wrapped as the block below says.
       function islit(r,   lead, trail) {
         gsub(/r#"([^"]|"[^#])*"#/, "~", r); gsub(/r"[^"]*"/, "~", r); gsub(/"([^"\\]|\\.)*"/, "~", r)
         gsub(/\047([^\047\\]|\\.)\047/, "~", r)
@@ -64,6 +64,13 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
           trail = substr(r, RSTART + RLENGTH - 1, 1); if (trail ~ /[el]/) trail = ""
           r = substr(r, 1, RSTART - 1) lead "~" trail substr(r, RSTART + RLENGTH)
         }
+        # Wrappers around literals: `vec![...]`, `&[...]`, `Path::new(...)`, `Path::from(...)` and a CamelCase
+        # tuple-struct `Name(...)` become a bare group; `Path::Variant` becomes a literal. A snake_case call
+        # keeps its letters, so the final test rejects it.
+        gsub(/vec!/, "", r); gsub(/&/, "", r)
+        gsub(/([A-Za-z0-9_]+::)*[A-Z][A-Za-z0-9_]*::(new|from)\(/, "(", r)
+        gsub(/([A-Za-z0-9_]+::)*[A-Z][A-Za-z0-9_]*\(/, "(", r)
+        gsub(/([A-Za-z0-9_]+::)+[A-Z][A-Za-z0-9_]*/, "~", r)
         return r ~ /^[] \t\n,()+[-]*~[]~ \t\n,()+[-]*$/
       }
       # Old-side `let <name> = <literal>` statements, with continuation lines up to the closing `;`.
