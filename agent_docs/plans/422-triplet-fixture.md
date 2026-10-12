@@ -87,7 +87,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 - Core changes, approved with the plan:
   - `crates/rumi-core/src/tolerance.rs`: a new distance constant `FACET_SAG` (M1).
   - `agent_docs/adr/0022-cad-healing-v1.md`: status `accepted` (M1).
-  - `scripts/check-immutable.sh` (M3) and the new `scripts/tests/test-dirs-fixed.test.sh`, `check-immutable-wrapped.test.sh` and `check-immutable-label.test.sh` (M2, M3).
+  - `scripts/check-immutable.sh` (M3) and the new `scripts/tests/test-dirs-fixed.test.sh`, `check-immutable-wrapped.test.sh`, `check-immutable-label.test.sh` and `check-immutable-color.test.sh` (M2, M3; the last added by [#450], review M3 round 2).
   - `agent_docs/oracles/gmsh.md`: [#379]'s re-wrap, no word changed (M2).
 
 ## Milestones
@@ -128,7 +128,7 @@ Demo: `scripts/test-scripts.sh` shows `test-dirs-fixed: pass`; `ls target/tmp | 
 ### M3: wrapped expected values are protected GitHub: `P422 M3: wrapped expected values are protected`
 
 Demo: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass` and `check-immutable-label: pass`, with
-`check-immutable` and `check-immutable-expected` still passing. Proves: O4
+`check-immutable`, `check-immutable-expected` and `check-immutable-color` passing. Proves: O4
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
@@ -139,6 +139,7 @@ Demo: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass` and `check
 | [#447] | The README sentence and `islit`'s comment also name a path constant (`tolerance::DISTANCE`) as a literal, as line 73 treats it (review M3 round 1, finding 2) | widen the docs, not narrow the code, because protecting a tolerance constant is ADR-0011's intent; considered restricting line 73 to enum variants, ruled out because it would let an edited constant expected value through | `agent_docs/testing/README.md`, `scripts/check-immutable.sh` (comment only) | none (docs and a comment); `scripts/test-scripts.sh` all pass | [#433] |
 | [#449] | The path-constant example reads `tolerance::COINCIDENT`, a constant that exists, in the README and `islit`'s comment (review M3 round 2, finding 2) | forced (the [#447] example names no constant; `COINCIDENT` because it is `tolerance.rs`'s first) | `agent_docs/testing/README.md`, `scripts/check-immutable.sh` (comment only) | none (docs and a comment); `scripts/test-scripts.sh` all pass | [#447] |
 | [#450] | The label check runs `NO_COLOR=1 gh pr view --json labels`, so `GH_FORCE_TTY`'s colour codes cannot split `"name"` from its value (review M3 round 2, finding 1) | `NO_COLOR` because it keeps [#432]'s name-keyed grep and the existing stubs unchanged; considered stripping escape codes with `sed`, ruled out as larger and tied to one colour format | `scripts/check-immutable.sh` (the label line), `scripts/tests/check-immutable-color.test.sh` | the new test (a stub `gh` colouring unless `NO_COLOR`) red before, green after; the other `check-immutable*` tests pass | [#449] |
+| [#451] | The label check also sets `CLICOLOR_FORCE=0`, which gh lets override `NO_COLOR` (review M3 round 3, finding 1) | the variable gh lets override `NO_COLOR`, because it keeps the [#450] shape; considered stripping escape codes, ruled out as in [#450] | `scripts/check-immutable.sh` (the label line), `scripts/tests/check-immutable-color.test.sh` (an added case) | the added case (`CLICOLOR_FORCE=1`) red before, green after; the existing case passes | [#450] |
 
 ## Risks and spikes
 
@@ -173,6 +174,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: CR [#445] accepted through [#446]: [#433] re-dispatched to delete the two skip guards; no new work item, because the CR's change is [#433]'s own planned edit, whose Core path (`scripts/tests/`) the plan already approves (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: review M3 round 1: 0 blocking. Backlog [#447] into M3 (docs and a comment in two files the milestone changed); [#448] (`islit` misses `vec![x; n]`, `Path::from_m(...)` and struct literals; nothing fails open today) stays a plain issue for OQ-12 (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: review M3 round 2: 0 blocking. Backlog [#449] (an example names no existing constant) and [#450] (`NO_COLOR` on the label check) into M3: each touches `scripts/check-immutable.sh`, which M3 changes under the plan's approved Core change, and [#450]'s new script test only adds a test (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: review M3 round 3: 0 blocking. Backlog [#451] (`CLICOLOR_FORCE` overrides `NO_COLOR`) into M3. Finding 2 (the Decisions and Demo lines missed `check-immutable-color.test.sh`) is fixed in this commit, since the plan is the orchestrator's. A finding of round 4 or later stays a plain issue (row: Choose, add or reorder rows; milestone acceptance within the plan).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -224,5 +226,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#448]: https://github.com/ELEOptics/rumi/issues/448
 [#449]: https://github.com/ELEOptics/rumi/issues/449
 [#450]: https://github.com/ELEOptics/rumi/issues/450
+[#451]: https://github.com/ELEOptics/rumi/issues/451
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#94]: https://github.com/ELEOptics/rumi/issues/94
