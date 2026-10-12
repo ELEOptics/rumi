@@ -44,3 +44,11 @@ pub const COLUMN_SAG_REL: f64 = 2.5e-3;
 /// round-off relative to |σ|. 1e-6 sits clear of that and six decades below a missing thermal strain
 /// or a region given the other part's material (both off by more than 10%).
 pub const STRESS_REL: f64 = 1e-6;
+
+/// Relative difference of the two `reactions.json` heat flows of a steady, source-free run (plan #453, O2):
+/// heat in equals heat out, so they sum to zero within round-off, relative to the larger. The same argument
+/// and value as `rumi-thermal`'s `HEAT_FLOW_REL` (`crates/rumi-thermal/tests/tolerances.rs`, not reachable
+/// from this crate's tests): the direct solve's roundoff only; a mm/m slip in the units is off by 1e3 or more.
+/// `triplet_run_exports_fields_on_optical_faces` prints reactions of -33.3351 W and 33.3351 W summing to 4.5e-13 W
+/// (1.4e-14 relative) (`cargo test -p rumi-structural --test triplet_run -- --ignored --nocapture`).
+pub const HEAT_FLOW_REL: f64 = 1e-6;

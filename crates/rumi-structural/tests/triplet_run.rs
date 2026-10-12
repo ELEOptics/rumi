@@ -197,3 +197,213 @@ fn triplet_uniform_heating_expands_freely() {
         "largest |u - alpha dT (x - 14.5, y, z + 1.914)|: all nodes {max_u_all:e} mm, opt faces {max_u_opt:e} mm"
     );
 }
+
+/// N-BK7 by value, Schott "Optical Glass Data Sheets" (N-BK7, 517642.251, datasheet of 2023): E = 82 GPa,
+/// nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda (20 C) = 1.114 W/(m K).
+fn n_bk7() -> (ElasticMaterial, Conductivity) {
+    (
+        ElasticMaterial {
+            e: Stress::new(82e9),
+            nu: Ratio::new(0.206),
+            alpha: Cte::new(7.1e-6),
+        },
+        Conductivity::new(1.114),
+    )
+}
+
+/// The keys of `schema`'s `properties` object at `path` (a JSON pointer).
+fn schema_keys(schema: &Value, pointer: &str) -> Vec<String> {
+    schema
+        .pointer(pointer)
+        .and_then(Value::as_object)
+        .unwrap_or_else(|| panic!("schema has no object at {pointer}"))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// The keys of the object `v` that `allowed` lacks.
+fn extra_keys(v: &Value, allowed: &[String]) -> Vec<String> {
+    v.as_object()
+        .expect("object")
+        .keys()
+        .filter(|k| !allowed.contains(k))
+        .cloned()
+        .collect()
+}
+
+// oracle: spec ADR-0018 and `crates/rumi-mesh/schema/export.schema.json`; property: steady-state energy
+// balance (no source: heat in equals heat out).
+#[test]
+#[ignore = "#459: unskipped by #460 (a minute-long 1 mm run)"]
+fn triplet_run_exports_fields_on_optical_faces() {
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
+    let schema_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rumi-mesh/schema/export.schema.json");
+    let schema = read_json(&schema_path);
+    let top_keys = schema_keys(&schema, "/properties");
+    let face_keys = schema_keys(&schema, "/definitions/FaceField/properties");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("triplet_run_o2");
+    let plane = |at: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(at),
+    };
+
+    // The barrel: 6061-T6 from the cited record at the reference temperature; the lenses: N-BK7.
+    let t_ref = Temperature::new(293.15);
+    let al = rumi_materials::lookup("6061-T6", t_ref).expect("6061-T6 at 293.15 K");
+    let (glass, glass_k) = n_bk7();
+    let k: BTreeMap<String, Conductivity> = [
+        ("barrel", al.k),
+        ("lens1", glass_k),
+        ("lens2", glass_k),
+        ("lens3", glass_k),
+    ]
+    .into_iter()
+    .map(|(r, k)| (r.to_string(), k))
+    .collect();
+    let materials: BTreeMap<String, ElasticMaterial> = [
+        (
+            "barrel",
+            ElasticMaterial {
+                e: al.e,
+                nu: al.nu,
+                alpha: al.alpha,
+            },
+        ),
+        ("lens1", glass),
+        ("lens2", glass),
+        ("lens3", glass),
+    ]
+    .into_iter()
+    .map(|(r, m)| (r.to_string(), m))
+    .collect();
+
+    let thermal = rumi_thermal::run_steady_from_step(
+        &step,
+        Length::new(1.0),
+        &[
+            (plane(Z_BOTTOM), Temperature::new(293.15)),
+            (plane(Z_TOP), Temperature::new(313.15)),
+        ],
+        &k,
+        HeatGeneration::default(),
+        &runs_root,
+    )
+    .expect("thermal run");
+
+    let point = |x: f64| Point3 {
+        x: Length::new(x),
+        y: Length::new(0.0),
+        z: Length::new(Z_BOTTOM),
+    };
+    let zero = Some(Length::new(0.0));
+    let mounts = [
+        Mount::Point {
+            at: point(X_OUTER),
+            u: [zero, zero, None],
+        },
+        Mount::Point {
+            at: point(X_INNER),
+            u: [None, zero, None],
+        },
+    ];
+    let rollers = [(plane(Z_BOTTOM), Axis::Z)];
+    let run = run_static_with(
+        &thermal,
+        &StaticInput {
+            t_ref,
+            materials: &materials,
+            body_force: [BodyForce::default(); 3],
+            rollers: &rollers,
+            mounts: &mounts,
+            nodal_stress: false,
+        },
+        &runs_root,
+    )
+    .expect("structural run");
+    let thermal_dir = runs_root.join(thermal.as_str());
+    let dir = runs_root.join(run.as_str());
+    println!(
+        "thermal export.json: {}",
+        thermal_dir.join("export.json").display()
+    );
+    println!(
+        "structural export.json: {}",
+        dir.join("export.json").display()
+    );
+
+    // The mesh run, the thermal run's one upstream.
+    let mesh_id = upstream_of(&read_json(&thermal_dir.join("manifest.json"))).to_string();
+
+    for (label, run_dir, id, want_upstream) in [
+        (
+            "thermal",
+            &thermal_dir,
+            thermal.as_str(),
+            vec![mesh_id.clone()],
+        ),
+        (
+            "structural",
+            &dir,
+            run.as_str(),
+            vec![thermal.as_str().to_string(), mesh_id.clone()],
+        ),
+    ] {
+        let json = read_json(&run_dir.join("export.json"));
+        let export: rumi_mesh::FieldExport = serde_json::from_value(json.clone())
+            .unwrap_or_else(|e| panic!("{label} export.json does not parse: {e}"));
+        assert_eq!(export.version, 1, "{label} version");
+        assert_eq!(export.frame, "step", "{label} frame");
+        assert_eq!(export.run, id, "{label} run id");
+        assert_eq!(export.upstream, want_upstream, "{label} upstream chain");
+
+        let extra = extra_keys(&json, &top_keys);
+        assert!(
+            extra.is_empty(),
+            "{label} export.json keys outside the schema: {extra:?}"
+        );
+        for (tag, face) in json["faces"].as_object().expect("faces") {
+            let extra = extra_keys(face, &face_keys);
+            assert!(
+                extra.is_empty(),
+                "{label} {tag}: keys outside the schema: {extra:?}"
+            );
+        }
+        for k in 0..6 {
+            let tag = format!("opt:{k}");
+            let face = export
+                .faces
+                .get(&tag)
+                .unwrap_or_else(|| panic!("{label} has no {tag}; has {:?}", export.faces.keys()));
+            let count = face.nodes.len();
+            assert!(count > 0, "{label} {tag}: no nodes");
+            assert_eq!(face.xyz_mm.len(), count, "{label} {tag}: xyz_mm length");
+            let field_len = if label == "thermal" {
+                face.t_k.as_ref().map(Vec::len)
+            } else {
+                face.u_mm.as_ref().map(Vec::len)
+            };
+            assert_eq!(field_len, Some(count), "{label} {tag}: field length");
+        }
+    }
+
+    // Steady and source-free: the heat in at the hot end equals the heat out at the cold end.
+    let reactions = read_json(&thermal_dir.join("reactions.json"));
+    let q: Vec<f64> = reactions
+        .as_object()
+        .expect("reactions.json is an object")
+        .values()
+        .map(|v| v.as_f64().expect("heat flow"))
+        .collect();
+    assert_eq!(q.len(), 2, "two reactions: {reactions}");
+    let larger = q[0].abs().max(q[1].abs());
+    println!("reactions: {q:?} W, sum {:e} W", q[0] + q[1]);
+    assert!(larger > 0.0, "no heat flows");
+    assert!(
+        (q[0] + q[1]).abs() <= tolerances::HEAT_FLOW_REL * larger,
+        "heat in {} W, out {} W",
+        q[0],
+        q[1]
+    );
+}
