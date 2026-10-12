@@ -65,8 +65,9 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
           r = substr(r, 1, RSTART - 1) lead "~" trail substr(r, RSTART + RLENGTH)
         }
         # Wrappers around literals: `vec![...]`, `&[...]`, `Path::new(...)`, `Path::from(...)` and a CamelCase
-        # tuple-struct `Name(...)` become a bare group; `Path::Variant` becomes a literal. A snake_case call
-        # keeps its letters, so the final test rejects it.
+        # tuple-struct `Name(...)` become a bare group; `Path::Variant` and a path constant
+        # (`tolerance::DISTANCE`) become a literal. A snake_case call keeps its letters, so the final test
+        # rejects it.
         gsub(/vec!/, "", r); gsub(/&/, "", r)
         gsub(/([A-Za-z0-9_]+::)*[A-Z][A-Za-z0-9_]*::(new|from)\(/, "(", r)
         gsub(/([A-Za-z0-9_]+::)*[A-Z][A-Za-z0-9_]*\(/, "(", r)

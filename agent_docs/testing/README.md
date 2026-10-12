@@ -20,9 +20,10 @@ The local gate (`scripts/check.sh` runs `scripts/check-immutable.sh`) fails a ch
 assertion line under `crates/` (any removed assertion counts, not only a modified one), a `const` line in
 `rumi-core::tolerance` or a `tests/tolerances.rs`, a literal expected value an unchanged assertion reads
 (a removed `let <name> = <literal>` an assertion in the same function reads; a literal may be wrapped in
-`vec![...]`, `&[...]`, `<Path>::new(...)`, `<Path>::from(...)`, a CamelCase tuple-struct `Name(...)` or
-`Path::Variant`, while a snake_case call such as `scratch("x")` is not a literal; `.gitattributes` sets
-`*.rs diff=rust` so a hunk is one function; helper-call reads are not seen), or modifies or deletes an expected file under `fixtures/`
+`vec![...]`, `&[...]`, `<Path>::new(...)`, `<Path>::from(...)`, a CamelCase tuple-struct `Name(...)`,
+`Path::Variant` or a path constant such as `tolerance::DISTANCE`, while a snake_case call such as
+`scratch("x")` is not a literal; `.gitattributes` sets `*.rs diff=rust` so a hunk is one function;
+helper-call reads are not seen), or modifies or deletes an expected file under `fixtures/`
 (`.md` files excepted), unless the same line is added elsewhere (a move) or the PR links an accepted ADR and
 carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
