@@ -1,4 +1,4 @@
-//! STEP to a Tet4 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
+//! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
 use std::collections::{BTreeMap, BTreeSet};

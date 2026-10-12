@@ -177,7 +177,8 @@ pub fn run_static_with(
     let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
     finite_displacement(&u)?;
-    // Tet4 stress is constant per tet: one entry per tet, in tet id order.
+    // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
+    // the stress at the tet's centroid (ADR-0024).
     let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
     let stress = stress_entries(&sigma, &mesh.regions)?;

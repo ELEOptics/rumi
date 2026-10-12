@@ -1,6 +1,6 @@
 # rumi-mesh-gmsh
 
-STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
+STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
 `agent_docs/oracles/gmsh.md`). Temporary: the in-house mesher replaces it.
 
 ## Key types
