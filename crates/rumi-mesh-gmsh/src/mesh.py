@@ -1,4 +1,4 @@
-"""rumi-mesh-gmsh's Gmsh driver (protocol v4, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
+"""rumi-mesh-gmsh's Gmsh driver (protocol v5, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
 rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json`; writes
 `mesh.msh` and `names.json`.
 
@@ -88,6 +88,9 @@ try:
     gmsh.option.setNumber("Mesh.MeshSizeMax", params["mesh_size_mm"])
     gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
     gmsh.option.setNumber("Mesh.SaveAll", 1)
+    # `"order": 2` (absent for linear) makes Tet10: Gmsh puts the mid-edge nodes on the CAD geometry.
+    if params.get("order") == 2:
+        gmsh.option.setNumber("Mesh.ElementOrder", 2)
     gmsh.merge("input.step")
     occ = gmsh.model.occ
     volumes = occ.getEntities(3)

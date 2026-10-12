@@ -4,7 +4,7 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 (`tools/oracle-gmsh/requirements.txt`, 4.15.2) as a separate process exchanging files. Client:
 `rumi-mesh-gmsh`.
 
-Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
+Protocol (v5), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
 1. `python3 -I -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
    `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
@@ -14,7 +14,8 @@ Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
    `{"glass:top": [5, 5, 50]}`.
 3. It runs `python3 -I mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
-   API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`; merges `input.step`;
+   API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
+   `params.json` has `"order": 2` (Tet10 and Tri6, mid-edge nodes on the CAD geometry); merges `input.step`;
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one

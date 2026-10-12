@@ -12,8 +12,8 @@ STEP to a Tet4 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-00
   conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
   `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
 - `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order }`
-  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` returns
-  `Error::NotImplemented` until plan #472's A4.
+  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v5), so
+  Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).

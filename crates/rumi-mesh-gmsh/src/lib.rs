@@ -60,7 +60,7 @@ pub enum Error {
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
-    /// The requested element order is not built yet: [`ElementOrder::Quadratic`] (plan #472, A4).
+    /// A requested feature is not built yet. Nothing returns it now that [`ElementOrder::Quadratic`] is built.
     NotImplemented {
         /// What is missing.
         what: &'static str,
@@ -149,8 +149,7 @@ pub fn mesh_step(
 pub enum ElementOrder {
     /// Tet4: four corner nodes.
     Linear,
-    /// Tet10: corners plus mid-edge nodes. [`mesh_step_spec`] returns [`Error::NotImplemented`] for it
-    /// until plan #472's A4.
+    /// Tet10: corners plus mid-edge nodes, which Gmsh places on the CAD geometry (`Mesh.ElementOrder` 2).
     Quadratic,
 }
 
@@ -163,19 +162,21 @@ pub struct MeshSpec {
     pub order: ElementOrder,
 }
 
-/// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` is
-/// [`Error::NotImplemented`] until plan #472's A4.
+/// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
+/// the same way with `"order": 2` in `params.json` (protocol v5), so the mesh has `tet_mids` and
+/// `boundary_mids` and a different run id.
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
-    match spec.order {
-        ElementOrder::Linear => mesh_step(step, spec.size, runs_root),
-        ElementOrder::Quadratic => Err(Error::NotImplemented {
-            what: "rumi_mesh_gmsh::ElementOrder::Quadratic",
-        }),
-    }
+    mesh_step_ordered(
+        OsStr::new("python3"),
+        step,
+        spec.size,
+        spec.order,
+        runs_root,
+    )
 }
 
 /// The Gmsh driver the run directory gets as `mesh.py`.
@@ -185,6 +186,16 @@ fn mesh_step_with(
     python: &OsStr,
     step: &Path,
     mesh_size: Length,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_ordered(python, step, mesh_size, ElementOrder::Linear, runs_root)
+}
+
+fn mesh_step_ordered(
+    python: &OsStr,
+    step: &Path,
+    mesh_size: Length,
+    order: ElementOrder,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
@@ -197,11 +208,15 @@ fn mesh_step_with(
         .transpose()?;
     // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
     // within `PROBE` (a hand-entered point), passed here so no tolerance is inlined in the script.
-    let params = serde_json::json!({
+    let mut params = serde_json::json!({
         "mesh_size_mm": mesh_size.value(),
         "probe_mm": PROBE.length().value(),
-    })
-    .to_string();
+    });
+    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v5.
+    if order == ElementOrder::Quadratic {
+        params["order"] = 2.into();
+    }
+    let params = params.to_string();
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("input.step", &step_bytes),
         ("params.json", params.as_bytes()),
@@ -310,6 +325,10 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
             });
         }
         mesh.boundary.insert(face.name.clone(), tris);
+        // The Tri6 mid-edge nodes follow their face's triangles to its new tag.
+        if let Some(mids) = mesh.boundary_mids.remove(&own) {
+            mesh.boundary_mids.insert(face.name.clone(), mids);
+        }
     }
     let report = mesh.validate();
     if !report.is_pass() {
@@ -406,7 +425,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// #372: the `mesh.py` docstring names the command `mesh_step_with` runs (`.args(["-I", "mesh.py"])`).
-    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v4 step 3.
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v5 step 3.
     #[test]
     fn mesh_py_docstring_names_the_command_lib_runs() {
         let doc = MESH_PY.lines().take(3).collect::<Vec<_>>().join(" ");
