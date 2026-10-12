@@ -8,8 +8,8 @@ Layers, bottom to top. Every work item says which layers it adds to.
    called explicitly in tests.
 4. **Reference implementations**: brute-force O(n^4) empty-sphere for small n;
    arbitrary-precision NURBS evaluator (`rug`); analytic benchmarks (docs in each solver crate).
-5. **Oracles** (subprocess): OCCT via `tools/oracle-occt`; external FEM solver chosen in
-   E1-01 for E6-06; Onshape manual references stored as hashed goldens (ADR-guarded).
+5. **Oracles** (subprocess): OCCT via `tools/oracle-occt`; CalculiX 2.23 via `tools/oracle-calculix`
+   and `rumi-ccx` (ADR-0016, E6-06); Onshape manual references stored as hashed goldens (ADR-guarded).
 6. **Corpus scoreboard**: ABC subset; per-model metrics JSON; CI artifact; regression gate.
 7. **Mutation testing**: `cargo-mutants` weekly; score recorded in `agent_docs/testing/mutation-log.md` (created by the first run).
 8. **Fuzzing**: `cargo-fuzz` on `rumi-step` parser and mesh IO.
