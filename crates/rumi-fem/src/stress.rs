@@ -14,16 +14,19 @@ use crate::Error;
 pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 
 /// Per-region nodal stress: for each region of `mesh.regions`, `(node, σ)` for every node of that region's
-/// tets, ascending by node, σ the volume-weighted mean of `sigma` (one Voigt stress per tet, indexed like
-/// `mesh.tets`, as [`crate::element_stress`] returns) over the node's tets in that region only. Tet4 stress
-/// jumps across a bonded interface, so a node shared by two regions gets one value in each, never a blend.
+/// tets (mid-edge nodes too on a Tet10 mesh), ascending by node, σ the volume-weighted mean of `sigma` (one
+/// Voigt stress per tet, indexed like `mesh.tets`, as [`crate::element_stress`] returns) over the node's tets
+/// in that region only. Tet4 stress jumps across a bonded interface, so a node shared by two regions gets one
+/// value in each, never a blend.
 ///
 /// `mesh.regions` or `sigma` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
-/// count). A tet of zero or negative volume is not an error: a node whose tet volumes sum to zero gets
-/// `0 / 0` or `x / 0`, so its values are non-finite (a zero-volume tet, or two opposite-orientation tets of
-/// equal volume at one node), and a negative-volume tet skews its nodes' means. Callers check for non-finite
-/// values, as `rumi_structural::run_static_with` does; there a zero-volume tet's own element stress is
-/// already non-finite, and `stress.json`'s check fails first.
+/// count). The weight is a tet's absolute corner volume, so orientation does not change a mean. A tet of
+/// zero volume is not an error: a node whose tet volumes sum to zero gets `0 / 0`, so its values are
+/// non-finite. Callers check for non-finite values, as `rumi_structural::run_static_with` does; there a
+/// zero-volume tet's own element stress is already non-finite, and `stress.json`'s check fails first.
+///
+/// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six
+/// mid-edge nodes included, so every node of a region appears in its result.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
     let tets = mesh.tets.len();
     for len in [mesh.regions.len(), sigma.len()] {
@@ -34,10 +37,13 @@ pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStr
     // region -> node -> (Σ V σ, Σ V)
     let mut sums: BTreeMap<&str, BTreeMap<usize, ([f64; 6], f64)>> = BTreeMap::new();
     let xyz = crate::elastic::nodes_m(mesh);
-    for ((t, region), s) in mesh.tets.iter().zip(&mesh.regions).zip(sigma) {
-        let (v, _) = crate::tet4::volume_and_gradients(t.map(|i| xyz[i]));
+    for (k, ((t, region), s)) in mesh.tets.iter().zip(&mesh.regions).zip(sigma).enumerate() {
+        // |V| of the corner tet: orientation must not change a mean.
+        let v = crate::tet4::volume_and_gradients(t.map(|i| xyz[i])).0.abs();
         let nodes = sums.entry(region.as_str()).or_default();
-        for &n in t {
+        // A Tet10's one (centroid) stress goes to its mid-edge nodes too.
+        let mids = mesh.tet_mids.get(k).into_iter().flatten();
+        for &n in t.iter().chain(mids) {
             let (acc, w) = nodes.entry(n).or_insert(([0.0; 6], 0.0));
             for (a, c) in acc.iter_mut().zip(s) {
                 *a += v * c.value();
@@ -230,6 +236,62 @@ mod tests {
         voigt_close(r[0].1, voigt([1.0e6, 0.0, 0.0, 0.0, 0.0, 8.0e6]), "node 0");
         for &(n, s) in &r[1..] {
             voigt_close(s, if n <= 3 { s1 } else { s2 }, &format!("node {n}"));
+        }
+    }
+
+    #[test]
+    fn inverted_tet_equals_its_twin() {
+        // oracle: property. Orientation does not change a mean: the second tet of
+        // `nodal_stress_weights_by_volume` with two corners swapped (inverted) gives the same nodal stress
+        // as its positively oriented twin.
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [-2.0, 0.0, 0.0],
+            [0.0, -2.0, 0.0],
+            [0.0, 0.0, -2.0],
+        ];
+        let sigma = [
+            voigt([9.0e6, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            voigt([0.0, 0.0, 0.0, 0.0, 0.0, 9.0e6]),
+        ];
+        let twin = nodal_stress(
+            &mesh(&points, &[[0, 1, 2, 3], [0, 5, 4, 6]], &["r", "r"]),
+            &sigma,
+        )
+        .expect("valid input");
+        let inverted = nodal_stress(
+            &mesh(&points, &[[0, 1, 2, 3], [0, 4, 5, 6]], &["r", "r"]),
+            &sigma,
+        )
+        .expect("valid input");
+        assert_eq!(twin["r"].len(), inverted["r"].len(), "{inverted:?}");
+        for (&(n, a), &(m, b)) in twin["r"].iter().zip(&inverted["r"]) {
+            assert_eq!(n, m);
+            voigt_close(b, a, &format!("node {n}"));
+        }
+    }
+
+    #[test]
+    fn tet10_mid_nodes_get_stress() {
+        // oracle: property. A single Tet10 has one stress at its centroid, so each of its ten nodes (four
+        // corners and six mid-edge nodes) gets exactly that stress.
+        let m = crate::promote_tet10(crate::one_tet());
+        let m = VolumeMesh {
+            regions: vec!["r".into()],
+            ..m
+        };
+        let s = voigt([1.0e6, -2.0e6, 3.0e6, 4.0e5, 5.0e5, 6.0e5]);
+        let got = nodal_stress(&m, &[s]).expect("valid input");
+        assert_eq!(
+            got["r"].iter().map(|&(n, _)| n).collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>(),
+            "{got:?}"
+        );
+        for &(n, v) in &got["r"] {
+            voigt_close(v, s, &format!("node {n}"));
         }
     }
 
