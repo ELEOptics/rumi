@@ -108,7 +108,7 @@ meshing. Proves: O1, O5
 | [#464] | M1 review, backlog: `tests/tolerances.rs`'s module doc lists `tests/triplet_run.rs` among the targets sharing it | the doc comment only, because the review found the list incomplete, not a value wrong; considered leaving it to the backlog, ruled out since M1 already edits the file | `crates/rumi-structural/tests/tolerances.rs` | `scripts/check.sh --fast` green (a doc comment) | [#458] |
 | [#465] | M1 review round 2, backlog: `tests/tolerances.rs`'s `DISPLACEMENT_MM` and `TEMPERATURE_K` comments quote the maxima `triplet_uniform_heating_expands_freely` prints, not the critic's scratch-crate figures | comment lines only, because the argument holds and only the quoted numbers are wrong; considered "of order 1e-13 mm", ruled out since a figure the committed test prints can be re-checked | `crates/rumi-structural/tests/tolerances.rs` | `scripts/check.sh --fast` green (comments) | [#464] |
 
-### M2: The lens assembly run, read safely GitHub: `P453 M2: The lens assembly run, read safely`
+### M2: The lens assembly run, read safely ✅ done 2026-10-12 GitHub: `P453 M2: The lens assembly run, read safely`
 
 Demo: `cargo test -p rumi-structural --test triplet_run -- --nocapture triplet_run_exports` prints the two
 `export.json` paths. Without a phos-core reader, one face read by name:
@@ -156,6 +156,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: M2 review round 1: 0 blocking, 3 backlog; [#466] (a shared `assert_keys` in `tests/common/mod.rs`) stays a plain issue, since it edits `bimaterial_column.rs` and `tests/common/mod.rs`, outside M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: [#467] dropped from M2 and closed not planned: `scripts/check-tests-touched.sh` refuses its one code line without a test, it keeps behaviour so no test can be red first, and the export tests already parse `write_export`'s output through the version check, so a writer–reader mismatch is caught (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: M2 review round 2: 0 blocking, 1 backlog; backlog [#469] into M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 3: 0 blocking, 0 backlog; M2 ticked. The full `scripts/check.sh` is green on d93dddd, and there are no CI checks (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: M2 demo requested: O4's oracle is `user` (phos-core reads the exported fields), so M2 waits for the user's go (row: milestone acceptance with a `user` oracle: user)
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
