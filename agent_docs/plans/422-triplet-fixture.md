@@ -137,6 +137,8 @@ Demo: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass` and `check
 | [#432] | The label check matches the name key, `"name": *"tests-changed-approved"`, not the whole JSON ([#324]'s first half) | a name-keyed grep of `--json labels` because the existing tests' `gh` stub prints that JSON whatever its arguments, and a description holding the string is JSON-escaped so cannot match `"name"`; considered `--jq '.labels[].name'` with `grep -qx`, ruled out because the stub ignores `--jq`, so `check-immutable.test.sh`'s label case would need its stub edited (ADR-0011) | `scripts/check-immutable.sh` | `check-immutable-label.test.sh` under `--include-ignored`; `check-immutable.test.sh` still passes | [#349] |
 | [#433] | Unskip O4 | forced (`workflow.md`, TDD) | the two acceptance test files | `scripts/test-scripts.sh` all pass | [#431], [#349], [#432] |
 | [#447] | The README sentence and `islit`'s comment also name a path constant (`tolerance::DISTANCE`) as a literal, as line 73 treats it (review M3 round 1, finding 2) | widen the docs, not narrow the code, because protecting a tolerance constant is ADR-0011's intent; considered restricting line 73 to enum variants, ruled out because it would let an edited constant expected value through | `agent_docs/testing/README.md`, `scripts/check-immutable.sh` (comment only) | none (docs and a comment); `scripts/test-scripts.sh` all pass | [#433] |
+| [#449] | The path-constant example reads `tolerance::COINCIDENT`, a constant that exists, in the README and `islit`'s comment (review M3 round 2, finding 2) | forced (the [#447] example names no constant; `COINCIDENT` because it is `tolerance.rs`'s first) | `agent_docs/testing/README.md`, `scripts/check-immutable.sh` (comment only) | none (docs and a comment); `scripts/test-scripts.sh` all pass | [#447] |
+| [#450] | The label check runs `NO_COLOR=1 gh pr view --json labels`, so `GH_FORCE_TTY`'s colour codes cannot split `"name"` from its value (review M3 round 2, finding 1) | `NO_COLOR` because it keeps [#432]'s name-keyed grep and the existing stubs unchanged; considered stripping escape codes with `sed`, ruled out as larger and tied to one colour format | `scripts/check-immutable.sh` (the label line), `scripts/tests/check-immutable-color.test.sh` | the new test (a stub `gh` colouring unless `NO_COLOR`) red before, green after; the other `check-immutable*` tests pass | [#449] |
 
 ## Risks and spikes
 
@@ -170,6 +172,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 [#446] (user): accept
 - 2026-10-11 headless: CR [#445] accepted through [#446]: [#433] re-dispatched to delete the two skip guards; no new work item, because the CR's change is [#433]'s own planned edit, whose Core path (`scripts/tests/`) the plan already approves (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: review M3 round 1: 0 blocking. Backlog [#447] into M3 (docs and a comment in two files the milestone changed); [#448] (`islit` misses `vec![x; n]`, `Path::from_m(...)` and struct literals; nothing fails open today) stays a plain issue for OQ-12 (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: review M3 round 2: 0 blocking. Backlog [#449] (an example names no existing constant) and [#450] (`NO_COLOR` on the label check) into M3: each touches `scripts/check-immutable.sh`, which M3 changes under the plan's approved Core change, and [#450]'s new script test only adds a test (row: Choose, add or reorder rows; milestone acceptance within the plan).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -219,5 +222,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#446]: https://github.com/ELEOptics/rumi/issues/446
 [#447]: https://github.com/ELEOptics/rumi/issues/447
 [#448]: https://github.com/ELEOptics/rumi/issues/448
+[#449]: https://github.com/ELEOptics/rumi/issues/449
+[#450]: https://github.com/ELEOptics/rumi/issues/450
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#94]: https://github.com/ELEOptics/rumi/issues/94
