@@ -122,6 +122,7 @@ shows a version-2 document refused. The user reads the files in phos-core (O4). 
 | [#130] reuse | O3: `version_2_is_rejected` in `export.rs`'s test module, red, then `FieldExport` rejects `version` ≠ 1 on deserialise, the error naming the version found and the one known (`export.json version 2; this reader knows 1`); [#154]: the test module's panic-payload downcast lifted to one `fn panic_message`; the README's `FieldExport` line says so | `#[serde(deserialize_with = ...)]` on `version` because the field stays a public `u32` and the committed schema stays byte-equal; considered a `Version` newtype, which changes the field's type for every reader and the schema. O3's test is written and passed in this one item because it is O3's only item, and the pre-commit hook (`scripts/check-tests-touched.sh`) needs the source change to carry its test; considered a skipped `tests/export_version.rs` written first, which leaves this item's commit with no test touch | `crates/rumi-mesh/src/export.rs`, `crates/rumi-mesh/README.md` | `export::tests::version_2_is_rejected` red, then green |  |
 | [#460] | Unskip O2; `crates/rumi-structural/README.md` names the `rumi-materials` dev-dependency and O2's test | forced (`workflow.md`, TDD: the last item unskips them; CLAUDE.md: the crate README). Stop: the 1 mm run over a minute alone is a CR (2 mm, if it still meshes and validates) | `crates/rumi-structural/tests/triplet_run.rs`, `crates/rumi-structural/README.md` | `triplet_run::triplet_run_exports_fields_on_optical_faces` green | all above |
 | [#468] | M2 review round 1, backlog: `triplet_run.rs`'s module doc names O2 and its oracle (ADR-0018, the schema, energy balance) beside O1's | the doc comment only, because the review found it incomplete, not wrong; considered leaving it to the backlog, ruled out since M2 already edits the file | `crates/rumi-structural/tests/triplet_run.rs` | `scripts/check.sh --fast` green (a doc comment) | [#460] |
+| [#469] | M2 review round 2, backlog: `tests/tolerances.rs`'s `HEAT_FLOW_REL` comment drops the mm/m-slip clause (a balance is scale-free, so a unit slip passes it) and names what the balance catches, a lost or doubled boundary contribution | comment lines only, because the value and its round-off argument hold and only the stated reason is wrong; considered a value check against a closed-form flux, which O2's gradient run does not have | `crates/rumi-structural/tests/tolerances.rs` | `scripts/check.sh --fast` green (comments) | [#459] |
 
 ## Risks and spikes
 
@@ -154,6 +155,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: backlog [#468] into M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: M2 review round 1: 0 blocking, 3 backlog; [#466] (a shared `assert_keys` in `tests/common/mod.rs`) stays a plain issue, since it edits `bimaterial_column.rs` and `tests/common/mod.rs`, outside M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: [#467] dropped from M2 and closed not planned: `scripts/check-tests-touched.sh` refuses its one code line without a test, it keeps behaviour so no test can be red first, and the export tests already parse `write_export`'s output through the version check, so a writer–reader mismatch is caught (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: M2 review round 2: 0 blocking, 1 backlog; backlog [#469] into M2 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -187,4 +189,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#466]: https://github.com/ELEOptics/rumi/issues/466
 [#467]: https://github.com/ELEOptics/rumi/issues/467
 [#468]: https://github.com/ELEOptics/rumi/issues/468
+[#469]: https://github.com/ELEOptics/rumi/issues/469
 [#94]: https://github.com/ELEOptics/rumi/issues/94
