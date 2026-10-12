@@ -82,3 +82,6 @@
 - 2026-10-11 (#438) — correction to the #405 entry above: its "`12-cad-healing.md` lines 166-167" are lines
   167-168 (`removeTool=True` on 167, `Mesh.MeshOnlyVisible` on 168). Read them in the `Defect table` section of
   `12-cad-healing.md`, which holds the same two attempts; lines move, the section name does not.
+- 2026-10-12 (#456) — correction to the #424 entry above: its face names `opt:1` to `opt:6` are phos-core
+  interface indices plus one. Under ADR-0023 the faces are `opt:0` to `opt:5`, so `opt:k` there is `opt:k-1` now
+  (opt:2 is `opt:1`, opt:6 is `opt:5`).

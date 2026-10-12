@@ -1,7 +1,7 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
-//! `tests/face_mounts.rs`, `tests/nodal_stress.rs`); each uses a subset.
+//! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -12,7 +12,18 @@
 /// interface a mesh face), its 50 mm column at 5 mm has a smaller cond(K) (E contrast 8:7), and its largest u
 /// is 0.017 mm, so round-off sits further below 1e-8 mm; the smallest nonzero u_z, a node 1 mm above the
 /// base, is 4.6e-4 mm.
+/// Plan #453's O1 holds the same on `triplet.step` at 2 mm (u_max about 1e-2 mm over the 14.5 mm barrel
+/// radius and 21.4 mm length, 4.6e-4 mm per mm): Tet4 is exact for the linear field whatever E of each
+/// region. `triplet_uniform_heating_expands_freely` prints a largest error of 5.6e-14 mm over all nodes (5.2e-14 mm on
+/// `opt:` faces) (`cargo test -p rumi-structural --test triplet_run -- --nocapture`).
 pub const DISPLACEMENT_MM: f64 = 1e-8;
+
+/// Nodal temperature error, in K, of a uniform-temperature run (plan #453, O1): the constant Dirichlet
+/// data is exact in Tet4, so only the direct solve's roundoff remains. The same argument and value as
+/// `rumi-thermal`'s `TEMPERATURE_K` (`crates/rumi-thermal/tests/tolerances.rs`, not reachable from this
+/// crate's tests); `triplet_uniform_heating_expands_freely` prints a largest error of 1.0e-12 K over all nodes
+/// (9.1e-13 K on `opt:` faces) (`cargo test -p rumi-structural --test triplet_run -- --nocapture`).
+pub const TEMPERATURE_K: f64 = 1e-6;
 
 /// Relative L2 error, over the nodes, of the O4 column's displacement against (0, 0, −ρ|g|·(L·z − z²/2)/E)
 /// (plan #25), justified as the O2 rod's `ROD_PROFILE_REL` in rumi-thermal. Tet4 converges as O(h²) in L2
@@ -33,3 +44,13 @@ pub const COLUMN_SAG_REL: f64 = 2.5e-3;
 /// round-off relative to |σ|. 1e-6 sits clear of that and six decades below a missing thermal strain
 /// or a region given the other part's material (both off by more than 10%).
 pub const STRESS_REL: f64 = 1e-6;
+
+/// Relative difference of the two `reactions.json` heat flows of a steady, source-free run (plan #453, O2):
+/// heat in equals heat out, so they sum to zero within round-off, relative to the larger. The same argument
+/// and value as `rumi-thermal`'s `HEAT_FLOW_REL` (`crates/rumi-thermal/tests/tolerances.rs`, not reachable
+/// from this crate's tests): the direct solve's roundoff only. A balance is scale-free, so it does not catch a
+/// units slip (both reactions scale together); it catches a lost or doubled boundary contribution, which
+/// unbalances the sum by O(1).
+/// `triplet_run_exports_fields_on_optical_faces` prints reactions of -33.3351 W and 33.3351 W summing to 4.5e-13 W
+/// (1.4e-14 relative) (`cargo test -p rumi-structural --test triplet_run -- --ignored --nocapture`).
+pub const HEAT_FLOW_REL: f64 = 1e-6;
