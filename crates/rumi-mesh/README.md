@@ -1,17 +1,25 @@
 # rumi-mesh
 
-Volume meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4 only; VTK XML/OBJ
+Volume meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
 IO and the mesh checkers are E4-02.
 
 ## Key types
 - `VolumeMesh`: `nodes` (`Point3`, mm), `tets` (`[usize; 4]`, VTK_TETRA order, each positively
   oriented), `regions` (one per tet, parallel to `tets`; `gmsh:<volume entity tag>` for a Gmsh mesh),
-  `boundary` (Tri3 by face tag, `gmsh:<surface entity tag>` for a Gmsh mesh; interior surfaces left out).
+  `boundary` (Tri3 by face tag, `gmsh:<surface entity tag>` for a Gmsh mesh; interior surfaces left out),
+  and for a Tet10 mesh `tet_mids` (`[usize; 6]` per tet, VTK_QUADRATIC_TETRA edge order 0-1, 1-2, 2-0, 0-3, 1-3,
+  2-3) and `boundary_mids` (`[usize; 3]` per triangle, edges 0-1, 1-2, 2-0), parallel to `tets` and `boundary`;
+  both empty for Tet4. `tets` and `boundary` keep the corners, so Tet4 consumers run unchanged.
+- `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag, ascending; the
+  mid-edge nodes too when `with_mids`. Empty for an unknown tag.
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as
-  bounding two volumes (a bonded interface) is interior: its triangles are not in `boundary`. Points and lines are skipped; any
-  element type other than 2 (Tri3) and 4 (Tet4) is `Error::UnsupportedElement`.
-- `Error::NonPositiveTet`: a tet that `rumi_predicates::orient3d` does not find `Positive`. This is how a
+  bounding two volumes (a bonded interface) is interior: its triangles are not in `boundary`. Points and lines are skipped; types 2
+  (Tri3), 4 (Tet4), 9 (Tri6) and 11 (Tet10) are read, type 8 (3-node line) is skipped, and any other type is
+  `Error::UnsupportedElement`. Type 11 and 9 mid-edge nodes go to `tet_mids` and `boundary_mids` in VTK order
+  (Gmsh's tet nodes 8 and 9 swap, `agent_docs/knowledge/11-quirks.md`); an interior surface's type 9 is left
+  out like its type 2.
+- `Error::NonPositiveTet`: a tet (a Tet10's four corners) that `rumi_predicates::orient3d` does not find `Positive`. This is how a
   Gmsh/VTK node-order mismatch fails loudly at read time instead of in a solver.
 - `FacePlane { axis, at }` and `Axis` (X, Y, Z): an axis-aligned plane; `contains(&Point3)` is true
   within `rumi_core::tolerance::COINCIDENT`. Solvers use it to select boundary faces.
@@ -31,7 +39,7 @@ IO and the mesh checkers are E4-02.
   not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
 
 ## Test
-`cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
+`cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
 the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once. `per_region_names_sorted_by_name` pins the whole message for regions not in name order: names come sorted, not in mesh order.
 The export tests parse a two-tet
 mesh's export back into `FieldExport`, check `version_2_is_rejected`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after

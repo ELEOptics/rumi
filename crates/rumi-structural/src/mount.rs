@@ -163,6 +163,7 @@ mod tests {
                 ("bottom".to_string(), vec![[0, 1, 2]]),
                 ("side".to_string(), vec![[0, 1, 3]]),
             ]),
+            ..Default::default()
         }
     }
 

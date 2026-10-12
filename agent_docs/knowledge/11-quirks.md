@@ -85,3 +85,11 @@
 - 2026-10-12 (#456) — correction to the #424 entry above: its face names `opt:1` to `opt:6` are phos-core
   interface indices plus one. Under ADR-0023 the faces are `opt:0` to `opt:5`, so `opt:k` there is `opt:k-1` now
   (opt:2 is `opt:1`, opt:6 is `opt:5`).
+- 2026-10-12 (#476) — Gmsh MSH 4.1 second-order node order (Gmsh reference manual, "Node ordering"), against
+  VTK. Type 11 (10-node tet): nodes 0 to 3 are the corners; nodes 4 to 9 are the mid-edge nodes of edges 0-1,
+  1-2, 2-0, 3-0, 3-2, 3-1. VTK_QUADRATIC_TETRA has 0-1, 1-2, 2-0, 0-3, 1-3, 2-3. So Gmsh's nodes 8 and 9 swap
+  into VTK's 9 and 8 (`tet_mids = [n4, n5, n6, n7, n9, n8]`); 7 is the same edge in both. Type 9 (6-node
+  triangle): nodes 3 to 5 are the mid-edge nodes of edges 0-1, 1-2, 2-0, the same as `boundary_mids`. Type 8
+  is the 3-node line (corners, then mid), skipped like type 1. From the manual and VTK's cell documentation,
+  and pinned by `msh::tests::reads_one_tet10_msh41`; not checked against a real second-order Gmsh file until
+  #477.

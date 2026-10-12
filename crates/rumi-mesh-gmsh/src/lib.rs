@@ -1140,6 +1140,7 @@ mod tests {
                 ("gmsh:3".to_string(), vec![[0, 3, 2]]),
                 ("gmsh:4".to_string(), vec![[1, 2, 3]]),
             ]),
+            ..Default::default()
         };
 
         let e = Error::InvalidMesh(mesh.validate());
@@ -1185,6 +1186,7 @@ mod tests {
             tets,
             regions: vec!["r".to_string(); 12],
             boundary: BTreeMap::from([("gmsh:3".to_string(), skin)]),
+            ..Default::default()
         };
         let report = mesh.validate();
         assert_eq!(report.violations().len(), 12, "{report}");

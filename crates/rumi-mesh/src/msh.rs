@@ -8,13 +8,17 @@ use rumi_predicates::{Orientation, orient3d};
 
 use crate::{Error, VolumeMesh};
 
-/// Reads a Gmsh MSH 4.1 ASCII mesh: nodes (coordinates taken as mm), 4-node tets (type 4), each in
-/// region `gmsh:<volume entity tag>`, and boundary 3-node triangles (type 2), each tagged
-/// `gmsh:<surface entity tag>`. A surface that `$Entities` lists as bounding two or more volumes is
+/// Reads a Gmsh MSH 4.1 ASCII mesh: nodes (coordinates taken as mm), 4-node tets (type 4) or 10-node tets
+/// (type 11), each in region `gmsh:<volume entity tag>`, and boundary 3-node triangles (type 2) or 6-node
+/// triangles (type 9), each tagged `gmsh:<surface entity tag>`. A type 11 tet's six mid-edge nodes go to
+/// `tet_mids` and a type 9 triangle's three to `boundary_mids`, both in VTK order (Gmsh's tet nodes 8 and 9
+/// swap; see `11-quirks.md`). A surface that `$Entities` lists as bounding two or more volumes is
 /// interior (a bonded interface) and its triangles are left out of `boundary`. Points and lines are
-/// skipped, as is every section other than `$MeshFormat`, `$Entities`, `$Nodes` and `$Elements`.
+/// skipped, as are 3-node lines (type 8) and every section other than `$MeshFormat`, `$Entities`, `$Nodes` and
+/// `$Elements`.
 ///
-/// Errors on any other element type, and on a tet that `orient3d` does not find `Positive`.
+/// Errors on any other element type, and on a tet (a Tet10's four corners) that `orient3d` does not find
+/// `Positive`.
 pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
     let mut mesh = VolumeMesh::default();
     let mut index = HashMap::new(); // node tag -> index in mesh.nodes
@@ -99,17 +103,20 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                 for _ in 0..blocks {
                     let (_dim, entity, kind, n) = (t.num()?, t.num()?, t.num()?, t.num()?);
                     let per = match kind {
-                        15 => 1, // point
-                        1 => 2,  // line
-                        2 => 3,  // triangle
-                        4 => 4,  // tet
+                        15 => 1,  // point
+                        1 => 2,   // line
+                        8 => 3,   // 3-node line
+                        2 => 3,   // triangle
+                        9 => 6,   // 6-node triangle
+                        4 => 4,   // tet
+                        11 => 10, // 10-node tet
                         _ => {
                             return Err(Error::UnsupportedElement { element_type: kind });
                         }
                     };
                     for _ in 0..n {
                         let tag = t.num()?;
-                        let mut v = [0; 4];
+                        let mut v = [0; 10];
                         for slot in &mut v[..per] {
                             let node = t.num()?;
                             *slot = *index.get(&node).ok_or_else(|| {
@@ -117,14 +124,22 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                             })?;
                         }
                         match kind {
-                            2 if interior.contains(&entity) => {}
-                            2 => mesh
-                                .boundary
-                                .entry(format!("gmsh:{entity}"))
-                                .or_default()
-                                .push([v[0], v[1], v[2]]),
-                            4 => {
-                                let [a, b, c, d] = v.map(|i| mesh.nodes[i]);
+                            2 | 9 if interior.contains(&entity) => {}
+                            2 | 9 => {
+                                let key = format!("gmsh:{entity}");
+                                if kind == 9 {
+                                    mesh.boundary_mids
+                                        .entry(key.clone())
+                                        .or_default()
+                                        .push([v[3], v[4], v[5]]);
+                                }
+                                mesh.boundary
+                                    .entry(key)
+                                    .or_default()
+                                    .push([v[0], v[1], v[2]]);
+                            }
+                            4 | 11 => {
+                                let [a, b, c, d] = [v[0], v[1], v[2], v[3]].map(|i| mesh.nodes[i]);
                                 let orientation = orient3d(a, b, c, d);
                                 if orientation != Orientation::Positive {
                                     return Err(Error::NonPositiveTet {
@@ -132,7 +147,11 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                                         orientation,
                                     });
                                 }
-                                mesh.tets.push(v);
+                                mesh.tets.push([v[0], v[1], v[2], v[3]]);
+                                if kind == 11 {
+                                    // Gmsh: edges 0-1, 1-2, 2-0, 3-0, 3-2, 3-1; VTK: 0-1, 1-2, 2-0, 0-3, 1-3, 2-3.
+                                    mesh.tet_mids.push([v[4], v[5], v[6], v[7], v[9], v[8]]);
+                                }
                                 mesh.regions.push(format!("gmsh:{entity}"));
                             }
                             _ => {}
@@ -232,6 +251,78 @@ $EndElements
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    /// One unit tet as a Tet10 (element type 11), a Tri6 (type 9) and a 3-node line (type 8, skipped), in the
+    /// Gmsh manual's "Node ordering": the tet's nodes 4 to 9 are the mid-edge nodes of edges 0-1, 1-2, 2-0,
+    /// 3-0, 3-2, 3-1 (VTK_QUADRATIC_TETRA has 0-3, 1-3, 2-3 there, so Gmsh's last two swap); the triangle's
+    /// nodes 3 to 5 are those of edges 0-1, 1-2, 2-0. Node tags 5 to 10 are the tet's nodes 4 to 9.
+    fn one_tet10(tet: &str) -> String {
+        format!(
+            "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Nodes
+1 10 1 10
+3 1 0 10
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+0.5 0 0
+0.5 0.5 0
+0 0.5 0
+0 0 0.5
+0 0.5 0.5
+0.5 0 0.5
+$EndNodes
+$Elements
+3 3 1 3
+1 1 8 1
+1 1 2 5
+2 1 9 1
+2 1 3 2 7 6 5
+3 1 11 1
+3 {tet}
+$EndElements
+"
+        )
+    }
+
+    #[test]
+    fn reads_one_tet10_msh41() {
+        // oracle: spec Gmsh manual "Node ordering" and VTK_QUADRATIC_TETRA edge order
+        let mesh = read_msh(&one_tet10("1 2 3 4 5 6 7 8 9 10")).unwrap();
+        assert_eq!(mesh.nodes.len(), 10);
+        assert_eq!(mesh.tets, [[0, 1, 2, 3]]);
+        // VTK order: edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3; Gmsh's 3-2 and 3-1 swap.
+        assert_eq!(mesh.tet_mids, [[4, 5, 6, 7, 9, 8]]);
+        assert_eq!(mesh.nodes[9], p(0.5, 0., 0.5), "edge 1-3");
+        assert_eq!(mesh.nodes[8], p(0., 0.5, 0.5), "edge 2-3");
+        assert_eq!(mesh.boundary["gmsh:1"], [[0, 2, 1]]);
+        assert_eq!(mesh.boundary_mids["gmsh:1"], [[6, 5, 4]]);
+        assert_eq!(mesh.regions, ["gmsh:1"]);
+    }
+
+    #[test]
+    fn rejects_inverted_tet10() {
+        assert_eq!(
+            read_msh(&one_tet10("1 3 2 4 7 6 5 8 10 9")),
+            Err(Error::NonPositiveTet {
+                element_tag: 3,
+                orientation: Orientation::Negative,
+            })
+        );
     }
 
     #[test]

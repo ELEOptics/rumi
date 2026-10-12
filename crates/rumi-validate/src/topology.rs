@@ -174,6 +174,7 @@ mod tests {
                     [1, 4, 2],
                 ],
             )]),
+            ..Default::default()
         }
     }
 

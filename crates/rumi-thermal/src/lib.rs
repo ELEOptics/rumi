@@ -371,6 +371,7 @@ mod tests {
             regions: vec!["t".to_string(); tets.len()],
             tets,
             boundary,
+            ..Default::default()
         }
     }
 

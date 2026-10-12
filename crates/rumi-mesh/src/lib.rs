@@ -1,4 +1,4 @@
-//! Volume meshes: `Point3` nodes in mm, Tet4 elements, boundary Tri3 grouped by face tag.
+//! Volume meshes: `Point3` nodes in mm, Tet4 or Tet10 elements, boundary Tri3 or Tri6 grouped by face tag.
 //!
 //! Node order is VTK (`CONVENTIONS.md`, Meshes): every Tet4 is positively oriented.
 
@@ -16,7 +16,7 @@ pub use export::{FaceField, FieldExport, write_export};
 pub use msh::read_msh;
 pub use vtk::write_vtk;
 
-/// A Tet4 volume mesh with its tagged boundary triangles.
+/// A Tet4 or Tet10 volume mesh with its tagged boundary triangles.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VolumeMesh {
     /// Node coordinates, in mm. Elements index into this.
@@ -28,6 +28,29 @@ pub struct VolumeMesh {
     /// Boundary Tri3 elements by face tag (`gmsh:<surface id>` for a Gmsh mesh). Tags are opaque.
     /// Interior surfaces (shared by two regions) are not boundary and are not here.
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
+    /// Tet10 mid-edge nodes, parallel to `tets`, in VTK_QUADRATIC_TETRA edge order (edges 0-1, 1-2, 2-0, 0-3,
+    /// 1-3, 2-3 of the corners). Empty for a Tet4 mesh (ADR-0024).
+    pub tet_mids: Vec<[usize; 6]>,
+    /// Mid-edge nodes of each boundary triangle (edges 0-1, 1-2, 2-0), parallel to `boundary` per tag. Empty
+    /// for a Tet4 mesh (ADR-0024).
+    pub boundary_mids: BTreeMap<String, Vec<[usize; 3]>>,
+}
+
+impl VolumeMesh {
+    /// The distinct nodes of boundary face `tag`, ascending: its triangles' corners, plus their mid-edge
+    /// nodes when `with_mids`. Empty for a tag the mesh does not have.
+    pub fn face_nodes(&self, tag: &str, with_mids: bool) -> Vec<usize> {
+        let mut nodes = BTreeSet::new();
+        for tri in self.boundary.get(tag).into_iter().flatten() {
+            nodes.extend(tri);
+        }
+        if with_mids {
+            for mids in self.boundary_mids.get(tag).into_iter().flatten() {
+                nodes.extend(mids);
+            }
+        }
+        nodes.into_iter().collect()
+    }
 }
 
 /// A coordinate axis of the part's right-handed frame.
@@ -131,7 +154,7 @@ impl std::fmt::Display for Error {
             Error::Parse { what } => write!(f, "malformed mesh: {what}"),
             Error::UnsupportedElement { element_type } => write!(
                 f,
-                "unsupported Gmsh element type {element_type}; mesh with first-order tets (type 4)"
+                "unsupported Gmsh element type {element_type}; mesh with first- or second-order tets (type 4 or 11)"
             ),
             Error::NonPositiveTet {
                 element_tag,
@@ -150,6 +173,20 @@ impl std::error::Error for Error {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn face_nodes_with_and_without_mids() {
+        // oracle: spec ADR-0024 (corners from `boundary`, mid-edge nodes from `boundary_mids`, distinct)
+        // Two triangles sharing the edge 1-2; their shared mid-edge node 6 appears once.
+        let mesh = VolumeMesh {
+            boundary: BTreeMap::from([("a".to_string(), vec![[0, 1, 2], [2, 1, 3]])]),
+            boundary_mids: BTreeMap::from([("a".to_string(), vec![[4, 6, 5], [6, 7, 8]])]),
+            ..VolumeMesh::default()
+        };
+        assert_eq!(mesh.face_nodes("a", false), [0, 1, 2, 3]);
+        assert_eq!(mesh.face_nodes("a", true), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(mesh.face_nodes("b", true), Vec::<usize>::new());
+    }
 
     #[test]
     fn face_plane_contains_on_and_off() {

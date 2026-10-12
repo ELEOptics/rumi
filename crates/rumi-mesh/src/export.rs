@@ -171,6 +171,7 @@ mod tests {
                 ),
             ]
             .into(),
+            ..Default::default()
         }
     }
 

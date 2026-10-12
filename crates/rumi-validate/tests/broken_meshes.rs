@@ -46,6 +46,7 @@ fn mesh(nodes: Vec<Point3>, tets: Vec<[usize; 4]>, boundary: Vec<[usize; 3]>) ->
         nodes,
         tets,
         boundary: BTreeMap::from([("gmsh:1".to_string(), boundary)]),
+        ..Default::default()
     }
 }
 

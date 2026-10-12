@@ -296,6 +296,7 @@ mod tests {
                 // y = 0, x = 0 and the slanted face, each wound so its normal points away from the tet.
                 ("gmsh:2".to_string(), vec![[0, 1, 3], [0, 3, 2], [1, 2, 3]]),
             ]),
+            ..Default::default()
         }
     }
 
