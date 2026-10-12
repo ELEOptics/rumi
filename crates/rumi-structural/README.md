@@ -25,10 +25,11 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
   solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
   face mount whose tag has no node (the error names the mount), a point mount on no mesh node within
-  `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one node (the error names the
-  node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u` gives a non-finite
-  value (the error names the mount, the axis and the value), or a component two constraints give different values
-  is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none at all included) are
+  `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate, a point mount within `COINCIDENT`
+  of more than one node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component
+  given"), a mount whose `u` gives a non-finite value (the error names the mount, the axis and the value), or a
+  component two constraints give different values is `Error::Failed`, `mount`; constraints that leave a rigid-body
+  motion (none at all included) are
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's

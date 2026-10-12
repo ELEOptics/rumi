@@ -98,4 +98,7 @@ uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0,
 each region's σ (`nodal_stress_never_mixes_regions`); two tets of one region with volumes 1:8 sharing a
 node give it (σ₁ + 8 σ₂)/9 (`nodal_stress_weights_by_volume`); a missing region or an extra σ per tet is
 `SourceLength` with the tet count (`nodal_stress_wrong_lengths_are_errors`); one tet of zero volume gives
-every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`).
+every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`); an inverted tet gives the same as
+its positively oriented twin (`inverted_tet_equals_its_twin`); a Tet10 mesh gives each of a tet's ten nodes its one
+stress (`tet10_mid_nodes_get_stress`); `tet_mids` not parallel to `tets` is `SourceLength`
+(`short_tet_mids_is_source_length`).
