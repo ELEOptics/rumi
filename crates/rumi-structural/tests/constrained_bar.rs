@@ -18,7 +18,6 @@ use rumi_thermal::{ElementOrder, MeshSpec};
 use common::{read_json, upstream_of};
 
 #[test]
-#[ignore = "#482: Tet10 meshing arrives with plan #472 A4; unskipped by the last item"]
 fn tet10_constrained_bar_under_uniform_heating() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("constrained_bar");

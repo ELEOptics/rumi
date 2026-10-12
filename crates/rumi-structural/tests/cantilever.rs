@@ -87,7 +87,6 @@ fn tip_ux_mm(spec: &MeshSpec, length_mm: f64, runs_root: &Path) -> f64 {
 }
 
 #[test]
-#[ignore = "#482: Tet10 meshing arrives with plan #472 A4; unskipped by the last item"]
 fn tet10_cantilever_under_self_weight() {
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cantilever");
     let size = Length::new(2.5);
