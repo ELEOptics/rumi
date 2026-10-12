@@ -125,7 +125,7 @@ Demo: `scripts/test-scripts.sh` shows `test-dirs-fixed: pass`; `ls target/tmp | 
 | [#430] | Unskip O3 | forced (`workflow.md`, TDD) | `scripts/tests/test-dirs-fixed.test.sh` | `scripts/test-scripts.sh` all pass | [#427], [#370], [#428], [#429], [#379] |
 | [#442] | `test-dirs-fixed.test.sh`'s oracle line claims only what its grep checks (no `.rs` under `crates/` names a path with `std::process::id()`); "removed at start" stays the M2 demo's (review M2 round 1, finding 1) | narrow the comment because the plan leaves "removed at start" to the demo (Constraints); considered widening the grep to `id()` spellings, ruled out because no such site exists and it would match unrelated `id()` calls | `scripts/tests/test-dirs-fixed.test.sh` | none (comment); `scripts/test-scripts.sh` shows `test-dirs-fixed: pass` | [#430] |
 
-### M3: wrapped expected values are protected GitHub: `P422 M3: wrapped expected values are protected`
+### M3: wrapped expected values are protected ✅ done 2026-10-11 GitHub: `P422 M3: wrapped expected values are protected`
 
 Demo: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass` and `check-immutable-label: pass`, with
 `check-immutable`, `check-immutable-expected` and `check-immutable-color` passing. Proves: O4
@@ -175,6 +175,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: review M3 round 1: 0 blocking. Backlog [#447] into M3 (docs and a comment in two files the milestone changed); [#448] (`islit` misses `vec![x; n]`, `Path::from_m(...)` and struct literals; nothing fails open today) stays a plain issue for OQ-12 (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: review M3 round 2: 0 blocking. Backlog [#449] (an example names no existing constant) and [#450] (`NO_COLOR` on the label check) into M3: each touches `scripts/check-immutable.sh`, which M3 changes under the plan's approved Core change, and [#450]'s new script test only adds a test (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: review M3 round 3: 0 blocking. Backlog [#451] (`CLICOLOR_FORCE` overrides `NO_COLOR`) into M3. Finding 2 (the Decisions and Demo lines missed `check-immutable-color.test.sh`) is fixed in this commit, since the plan is the orchestrator's. A finding of round 4 or later stays a plain issue (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: review M3 round 4: 0 blocking, nothing pulled in; its one backlog finding stays a plain issue, [#452] (no test pins the label's full-name match), because it came in round 4 (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: M3 accepted: O4's oracle is `spec` (machine), and M3 exercised no `proposed` ADR. The full `scripts/check.sh` is green on c2a2526 and there are no CI checks. The demo was run: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass`, `check-immutable-label: pass` and `check-immutable-color: pass`, with `check-immutable` and `check-immutable-expected` passing (row: milestone acceptance within the plan).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -227,5 +229,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#449]: https://github.com/ELEOptics/rumi/issues/449
 [#450]: https://github.com/ELEOptics/rumi/issues/450
 [#451]: https://github.com/ELEOptics/rumi/issues/451
+[#452]: https://github.com/ELEOptics/rumi/issues/452
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#94]: https://github.com/ELEOptics/rumi/issues/94
