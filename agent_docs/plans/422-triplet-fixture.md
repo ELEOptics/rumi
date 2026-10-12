@@ -161,3 +161,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: backlog #438 into M1 (row: Choose, add or reorder rows; milestone acceptance within the plan). #437 stays backlog (not smaller; the plan names two tests).
 - 2026-10-11 headless: review M1 round 2: 0 blocking. Its one backlog finding stays a plain issue, #440 (`SEATS` duplicates `OPTICAL`'s seat-side R and a; not strictly smaller), because the reviewer named no small fix (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: M1 ticked. The full `scripts/check.sh` is green on 0c5b61e and there are no CI checks. M1 exercised ADR-0022, `proposed` at the plan's start, so the demo and the ADR's acceptance go to the user as an escalation (row: not listed (one level up: user)).
+- 2026-10-11 #441 (user): go
