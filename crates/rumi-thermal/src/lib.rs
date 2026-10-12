@@ -111,24 +111,32 @@ fn steady_run(
     steady_run_with(mesh, mesh_run, fixed, &[], k, q, runs_root)
 }
 
-/// Everything after meshing: select, solve, write the run.
-fn steady_run_with(
+/// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every node of every boundary face tag
+/// whose nodes all lie in `plane` (mid-edge nodes of a Tet10 mesh included), by node id. A plane with no
+/// such face, or a node given two temperatures, is `Error::Failed` (`face selection`). This is the
+/// selection the steady runs solve with.
+pub fn fixed_nodes(
     mesh: &VolumeMesh,
-    mesh_run: &RunId,
     fixed: &[(FacePlane, Temperature)],
-    convection: &[Convection],
-    k: &BTreeMap<String, Conductivity>,
-    q: HeatGeneration,
-    runs_root: &Path,
-) -> Result<RunId, Error> {
-    let failed = |what, detail: String| Error::Failed { what, detail };
-    let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
-    // Each boundary tag's distinct nodes.
-    let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
-        .boundary
+) -> Result<BTreeMap<usize, Temperature>, Error> {
+    fixed_selection(mesh, fixed).map(|(nodes, _)| nodes)
+}
+
+/// Each boundary tag's distinct nodes.
+fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
+    mesh.boundary
         .iter()
         .map(|(tag, tris)| (tag.as_str(), tris.iter().flatten().copied().collect()))
-        .collect();
+        .collect()
+}
+
+/// [`fixed_nodes`] and the tags it selected, in plane order.
+fn fixed_selection<'a>(
+    mesh: &'a VolumeMesh,
+    fixed: &[(FacePlane, Temperature)],
+) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let tag_nodes = tag_nodes(mesh);
 
     let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
     let mut fixed_tags: Vec<&str> = Vec::new();
@@ -153,6 +161,23 @@ fn steady_run_with(
             ));
         }
     }
+    Ok((fixed_t, fixed_tags))
+}
+
+/// Everything after meshing: select, solve, write the run.
+fn steady_run_with(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
+    let tag_nodes = tag_nodes(mesh);
+    let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed)?;
 
     let mut faces = Vec::with_capacity(convection.len());
     let mut convective: BTreeSet<&str> = BTreeSet::new();
@@ -372,6 +397,43 @@ mod tests {
             boundary,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn fixed_nodes_on_bar_end_planes() {
+        // oracle: property: every returned node lies on its plane and no node on a plane is left out;
+        // the cube's z = 0 plane is the two tags z0a and z0b, nodes 0..4, and z = 1 is nodes 4..8.
+        let mesh = cube();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(1.0), Temperature::new(400.0)),
+        ];
+        let got = fixed_nodes(&mesh, &fixed).unwrap();
+        assert_eq!(got.len(), 8);
+        for (plane, t) in &fixed {
+            for (n, node) in mesh.nodes.iter().enumerate() {
+                assert_eq!(
+                    got.get(&n) == Some(t),
+                    plane.contains(node),
+                    "node {n} at {node:?}"
+                );
+            }
+        }
+        let r = fixed_nodes(&mesh, &[(plane(0.5), Temperature::new(300.0))]);
+        assert!(
+            matches!(
+                r,
+                Err(Error::Failed {
+                    what: "face selection",
+                    ..
+                })
+            ),
+            "{r:?}"
+        );
     }
 
     /// One conductivity for the cube's one region `t`.

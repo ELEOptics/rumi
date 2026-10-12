@@ -10,6 +10,7 @@ use rumi_core::{BodyForce, Error, Length, Point3, Stress, Temperature};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
+use rumi_mesh::VolumeMesh;
 pub use rumi_mesh::{Axis, FacePlane};
 use serde_json::{Map, Value, json};
 
@@ -39,6 +40,50 @@ pub struct StaticInput<'a> {
     pub rollers: &'a [(FacePlane, Axis)],
     pub mounts: &'a [Mount],
     pub nodal_stress: bool,
+}
+
+/// Each boundary tag's distinct nodes, mid-edge nodes of a Tet10 mesh included.
+fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
+    mesh.boundary
+        .keys()
+        .map(|tag| {
+            (
+                tag.as_str(),
+                mesh.face_nodes(tag, true).into_iter().collect(),
+            )
+        })
+        .collect()
+}
+
+/// The displacement constraints `rollers` and `mounts` eliminate on `mesh`, as `(node, axis, u)` in mm,
+/// rollers first (every node of every face tag in `plane`, mid-edge nodes of a Tet10 mesh included, with
+/// `u` zero), then mounts in order, each component once (`mount::resolve`). This is the list
+/// [`run_static_with`] solves with. A roller plane with no face is `Error::Failed` (`face selection`);
+/// a bad or conflicting mount is `Error::Failed` (`mount`), as [`run_static_with`] lists.
+pub fn constraints(
+    mesh: &VolumeMesh,
+    rollers: &[(FacePlane, Axis)],
+    mounts: &[Mount],
+) -> Result<Vec<(usize, Axis, Length)>, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    // Rollers fix one component on the tags in their plane.
+    let tag_nodes = tag_nodes(mesh);
+    let mut fixed = Vec::new();
+    for (plane, axis) in rollers {
+        let before = fixed.len();
+        for nodes in tag_nodes.values() {
+            if nodes.iter().all(|&n| plane.contains(&mesh.nodes[n])) {
+                fixed.extend(nodes.iter().map(|&n| (n, *axis, Length::new(0.0))));
+            }
+        }
+        if fixed.len() == before {
+            return Err(failed(
+                "face selection",
+                format!("no face lies in {plane:?}"),
+            ));
+        }
+    }
+    mount::resolve(mesh, &fixed, mounts)
 }
 
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
@@ -141,34 +186,8 @@ pub fn run_static_with(
         .map(|(n, t)| t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}"))))
         .collect::<Result<_, _>>()?;
 
-    // Each boundary tag's distinct nodes; rollers fix one component on the tags in their plane.
-    let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
-        .boundary
-        .keys()
-        .map(|tag| {
-            (
-                tag.as_str(),
-                mesh.face_nodes(tag, true).into_iter().collect(),
-            )
-        })
-        .collect();
-    let mut fixed = Vec::new();
-    for (plane, axis) in rollers {
-        let before = fixed.len();
-        for nodes in tag_nodes.values() {
-            if nodes.iter().all(|&n| plane.contains(&mesh.nodes[n])) {
-                fixed.extend(nodes.iter().map(|&n| (n, *axis, Length::new(0.0))));
-            }
-        }
-        if fixed.len() == before {
-            return Err(failed(
-                "face selection",
-                format!("no face lies in {plane:?}"),
-            ));
-        }
-    }
-
-    let fixed = mount::resolve(&mesh, &fixed, mounts)?;
+    let fixed = constraints(&mesh, rollers, mounts)?;
+    let tag_nodes = tag_nodes(&mesh);
 
     let loads = rumi_fem::Loads {
         temperature: &temperature,
@@ -372,6 +391,51 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constraints_list_roller_and_point_nodes() {
+        // oracle: spec ADR-0019: a z roller on z = 0 lists every node on that plane with axis z and
+        // value 0, and a point mount its one coincident node.
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
+            regions: vec!["metal".into(); 2],
+            boundary: BTreeMap::from([
+                ("bottom".to_string(), vec![[0, 1, 2]]),
+                ("side".to_string(), vec![[0, 1, 3]]),
+            ]),
+            ..Default::default()
+        };
+        let roller = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(0.0),
+        };
+        let mounts = [Mount::Point {
+            at: p(1.0, 1.0, 1.0),
+            u: [Some(Length::new(0.0)), None, None],
+        }];
+        let got = constraints(&mesh, &[(roller, Axis::Z)], &mounts).unwrap();
+        let zero = Length::new(0.0);
+        // `side` (nodes 0, 1, 3) is not in z = 0: only `bottom` is.
+        let want = vec![
+            (0, Axis::Z, zero),
+            (1, Axis::Z, zero),
+            (2, Axis::Z, zero),
+            (4, Axis::X, zero),
+        ];
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn nodal_stress_entries_reject_non_finite() {
