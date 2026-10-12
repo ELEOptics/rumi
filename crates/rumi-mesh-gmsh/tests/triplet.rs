@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use rumi_core::Length;
 use rumi_core::tolerance::{FACET_SAG, PROBE};
@@ -25,13 +26,10 @@ const OPTICAL: [(&str, f64, f64); 6] = [
     ("opt:5", 50.0, 9.81),
 ];
 
-/// `triplet.py` `LENSES`: (region, z_bottom_apex, R_bottom, a_bottom), mm. The lens's seat plane is at
-/// `seats.append(zb + sag(rb, ab))`, i.e. z = zb + R - sqrt(R^2 - a^2).
-const SEATS: [(&str, f64, f64, f64); 3] = [
-    ("lens1", -0.091, 60.0, 11.0),
-    ("lens2", 8.202, 25.0, 5.5),
-    ("lens3", 14.789, 50.0, 8.5),
-];
+/// `triplet.py` `LENSES`: (region, z_bottom_apex), mm. The lens's seat plane is at
+/// `seats.append(zb + sag(rb, ab))`, i.e. z = zb + R - sqrt(R^2 - a^2), with R and a those of the
+/// lens's seat-side face, `OPTICAL[2 * k]` for lens k.
+const SEATS: [(&str, f64); 3] = [("lens1", -0.091), ("lens2", 8.202), ("lens3", 14.789)];
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -39,13 +37,18 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Meshes `triplet.step` at 1 mm into a fixed run directory, removed first (one copy per test).
-fn mesh_triplet(dir_name: &str) -> VolumeMesh {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir_name);
-    let _ = std::fs::remove_dir_all(&root);
-    let (_, mesh) = mesh_step(&fixture("triplet.step"), Length::new(1.0), &root)
-        .unwrap_or_else(|e| panic!("triplet.step: {e}"));
-    mesh
+/// Meshes `triplet.step` at 1 mm once, into a fixed run directory removed first, shared by both tests.
+/// `get_or_init` (not `LazyLock`): a panicking init leaves the cell empty, so without Gmsh each test
+/// reports its own `triplet.step: ...` error.
+fn triplet_mesh() -> &'static VolumeMesh {
+    static MESH: OnceLock<VolumeMesh> = OnceLock::new();
+    MESH.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rumi-triplet");
+        let _ = std::fs::remove_dir_all(&root);
+        let (_, mesh) = mesh_step(&fixture("triplet.step"), Length::new(1.0), &root)
+            .unwrap_or_else(|e| panic!("triplet.step: {e}"));
+        mesh
+    })
 }
 
 fn xyz(mesh: &VolumeMesh, n: usize) -> [f64; 3] {
@@ -90,7 +93,7 @@ fn triplet_meshes_bonded_and_valid() {
     // oracle: fixture fixtures/step/triplet.py (ADR-0022): four solids named `barrel`, `lens1`, `lens2`,
     // `lens3`, each lens touching the barrel's seat. property `rumi-validate` checks (plan #422 R4):
     // every check in `Check::ALL` ran with no violation (conformity covers coincident nodes).
-    let mesh = mesh_triplet("rumi-triplet-bonded");
+    let mesh = triplet_mesh();
 
     let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
     assert_eq!(
@@ -108,9 +111,9 @@ fn triplet_meshes_bonded_and_valid() {
     }
     assert!(report.violations().is_empty(), "violations: {report}");
 
-    let barrel = tet_faces(&mesh, "barrel");
+    let barrel = tet_faces(mesh, "barrel");
     for lens in ["lens1", "lens2", "lens3"] {
-        let shared = tet_faces(&mesh, lens).intersection(&barrel).count();
+        let shared = tet_faces(mesh, lens).intersection(&barrel).count();
         println!("{lens}: {shared} triangles shared with the barrel");
         assert!(shared > 0, "{lens} shares no triangle with the barrel");
     }
@@ -118,11 +121,12 @@ fn triplet_meshes_bonded_and_valid() {
     // The bond is the seat annulus alone (ADR-0022: the rim never touches the bore): every node of a
     // triangle a lens shares with the barrel lies on that lens's seat plane, within `PROBE`.
     let probe = PROBE.length().value();
-    for (lens, zb, r, a) in SEATS {
+    for (k, (lens, zb)) in SEATS.into_iter().enumerate() {
+        let (_, r, a) = OPTICAL[2 * k];
         let seat = zb + r - (r * r - a * a).sqrt();
-        for face in tet_faces(&mesh, lens).intersection(&barrel) {
+        for face in tet_faces(mesh, lens).intersection(&barrel) {
             for &n in face {
-                let z = xyz(&mesh, n)[2];
+                let z = xyz(mesh, n)[2];
                 assert!(
                     (z - seat).abs() <= probe,
                     "{lens}: bonded node {n} at z = {z} is off the seat plane z = {seat}"
@@ -151,7 +155,7 @@ fn triplet_optical_faces_have_their_cap_areas() {
     //     missing area is at most (pi/6)*L^2 / sqrt(1 - (a/R)^2).
     // B is the sum of both: 2*pi*R*s*FACET_SAG/R + (pi/6)*L^2/sqrt(1 - (a/R)^2), and
     // 2*pi*R*s - B <= A <= 2*pi*R*s.
-    let mesh = mesh_triplet("rumi-triplet-caps");
+    let mesh = triplet_mesh();
     let pi = std::f64::consts::PI;
     let sag_tol = FACET_SAG.length().value();
 
@@ -169,11 +173,11 @@ fn triplet_optical_faces_have_their_cap_areas() {
             .boundary
             .get(tag)
             .unwrap_or_else(|| panic!("{tag}: no such face tag"));
-        let area: f64 = tris.iter().map(|&t| tri_area(&mesh, t)).sum();
+        let area: f64 = tris.iter().map(|&t| tri_area(mesh, t)).sum();
         let longest = tris
             .iter()
             .flat_map(|t| {
-                let p = [xyz(&mesh, t[0]), xyz(&mesh, t[1]), xyz(&mesh, t[2])];
+                let p = [xyz(mesh, t[0]), xyz(mesh, t[1]), xyz(mesh, t[2])];
                 [dist(p[0], p[1]), dist(p[1], p[2]), dist(p[2], p[0])]
             })
             .fold(0.0, f64::max);
