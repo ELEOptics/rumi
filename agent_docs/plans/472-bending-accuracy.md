@@ -209,6 +209,7 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#519] | READMEs: `rumi-structural` names the non-finite point mount error; `rumi-fem`'s Test section names the new `nodal_stress` tests (review M2 round 1, backlog) | forced (stale docs) | `crates/rumi-structural/README.md`, `crates/rumi-fem/README.md` | none: docs | [#518] |
 | [#531] | The `rumi-fem` README's `nodal_stress` bullet lists a non-empty `mesh.tet_mids` not parallel to `tets` as `SourceLength` (CR [#528], review M2 round 5, blocking) | the reviewer's named fix (the rustdoc's wording) because the README then says what the rustdoc says; considered pointing the README at the rustdoc (the other Key types bullets state their errors inline) | `crates/rumi-fem/README.md` | none: docs (`stress::tests::short_tet_mids_is_source_length` covers the behaviour) | [#526] |
 | [#532] | The `rumi-validate` README's `index` bullet and the `Check::Index` rustdoc state [#523]'s rule, "(`boundary_mids` is empty when `tet_mids` is)" (CR [#529], review M2 round 5, blocking) | the reviewer's named fix (the private `fn index` doc's parenthetical, copied) because all three descriptions of the check then agree; considered a rustdoc link to `fn index` (private, so rustdoc `-D warnings` rejects it) | `crates/rumi-validate/README.md`, `crates/rumi-validate/src/lib.rs` (rustdoc only) | none: docs (`mesh::tests::index_fails_boundary_mids_without_tet_mids` covers the behaviour) | [#526] |
+| [#536] | The `rumi-fem` README's crate-level `Error` bullet lists a non-empty `mesh.tet_mids` among the per-tet `SourceLength` causes (CR [#535], review M2 round 6, blocking) | the reviewer's named fix (the line 57 bullet's wording, from [#531]) because the two bullets then agree; considered also naming `tet_mids` in `NodeOutOfRange` (an M1 gap outside the finding) | `crates/rumi-fem/README.md` | none: docs (`stress::tests::short_tet_mids_is_source_length` covers the behaviour) | [#531] |
 
 ### M3: CalculiX agrees GitHub: `P472 M3: CalculiX agrees`
 
@@ -273,6 +274,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 [#533] (user): accept
 - 2026-10-12 [#534] (user): accept
 - 2026-10-12 headless: [#533] and [#534] `accept` applied: CRs [#528] and [#529] accepted, work items [#531] and [#532] join M2; review round 6 after they land (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 6: 1 blocking, CR [#535] (`rumi-fem` README's `Error` bullet omits the `tet_mids` `SourceLength` case); blocking after round 2 is a dispute, so it is escalated to the user, with work item [#536] ready for `accept` (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -355,4 +357,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#532]: https://github.com/ELEOptics/rumi/issues/532
 [#533]: https://github.com/ELEOptics/rumi/issues/533
 [#534]: https://github.com/ELEOptics/rumi/issues/534
+[#535]: https://github.com/ELEOptics/rumi/issues/535
+[#536]: https://github.com/ELEOptics/rumi/issues/536
 [#94]: https://github.com/ELEOptics/rumi/issues/94
