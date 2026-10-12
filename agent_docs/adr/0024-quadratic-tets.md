@@ -1,11 +1,11 @@
 # ADR-0024: Quadratic tets live in VolumeMesh as mid-edge arrays beside the corner arrays
 
-Status: proposed
+Status: accepted
 Date: 2026-10-12
 
 Plan: #472 (Bending accuracy), milestone M1, outcomes O1 to O3. Builds on ADR-0006 (in-house Tet4 and Tet10),
 ADR-0018 (`export.json` unchanged), ADR-0019 (mounts eliminate components at nodes) and ADR-0021 (the check list
-is pinned in tests). Verdict at the M1 demo.
+is pinned in tests). Accepted at the M1 demo of plan #472 (#515, 2026-10-12).
 
 ## Context
 
@@ -45,6 +45,21 @@ Tet10 when `tet_mids` is non-empty; one entry point serves both orders. Mid-edge
 Considered: an `Elements` enum (`Tet4(Vec<[usize; 4]>) | Tet10(Vec<[usize; 10]>)`), which makes the checkers,
 conduction, export and VTK match on it; and a separate `Tet10Mesh` wrapper type, which doubles every solver entry
 point.
+
+## Verdict
+
+M1 of plan #472 tested the layout: Tet10 bends. Go (#515).
+
+| Outcome | Measured | Oracle |
+| -- | -- | -- |
+| O1 cantilever, 2.5 mm | Tet10 tip −5.803852e-4 mm against −5.804108e-4 mm (rel 4.4e-5, `CANTILEVER_TIP_REL` 2e-2); Tet4 −4.894939e-4 mm, 15.7 % stiff | Timoshenko beam with Cowper's κ (`crates/rumi-structural/tests/cantilever.rs`) |
+| O2 constrained bar under ΔT | largest u error 3.4e-16 mm, largest σ error 6.2e-14 relative | closed form (`crates/rumi-structural/tests/constrained_bar.rs`) |
+
+Decision as built: unchanged. The corner arrays and every Tet4 consumer are untouched (#476); conduction solves the
+corners and means the mid-edge nodes (#480); stress is one centroid tensor per tet (#479); rollers and mounts take
+`face_nodes(tag, true)` (#481). Added while building: `read_msh` rejects a mesh that mixes Tet4 and Tet10 (#502,
+#508), and the elastic entries reject a `tet_mids` of the wrong length or with an out-of-range node. The `Index`
+check clause lands in M2 (#484, O3).
 
 ## Consequences
 

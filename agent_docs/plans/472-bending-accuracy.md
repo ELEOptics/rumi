@@ -268,6 +268,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M1 round 3, 0 blocking: backlog [#512], [#513] into M1; [#511] (fold `read_msh`'s mixed-order checks into one loop) stays a plain issue, since a source refactor with no test change fails `check-tests-touched.sh` (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M1 round 4: 0 blocking, 1 backlog after round 3 kept a plain issue ([#514]); M1 ticked. The full `scripts/check.sh` is green on 775186c, and there are no CI checks (row: milestone acceptance within the plan)
 - 2026-10-12 headless: M1's oracles are machine oracles, but it exercised ADR-0024 (`proposed`): demo and ADR verdict escalated to the user (row: milestone acceptance within the plan)
+- 2026-10-12 [#515] (user): go
+- 2026-10-12 headless: [#515] `go` applied: M1 accepted, ADR-0024 accepted with its Verdict (Decision as built unchanged; the `Index` clause is M2's [#484]); M2 starts on the next run (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -313,3 +315,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#493]: https://github.com/ELEOptics/rumi/issues/493
 [#494]: https://github.com/ELEOptics/rumi/issues/494
 [#495]: https://github.com/ELEOptics/rumi/issues/495
+[#515]: https://github.com/ELEOptics/rumi/issues/515
