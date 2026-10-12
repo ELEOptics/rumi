@@ -123,6 +123,7 @@ Demo: `scripts/test-scripts.sh` shows `test-dirs-fixed: pass`; `ls target/tmp | 
 | #429 | The same fix in `rumi-thermal`'s tests | the `#370` item's shape, as above; its 14 sites are one file | `crates/rumi-thermal/src/lib.rs` | `cargo test -p rumi-thermal` green; no `process::id()` left | #370 |
 | #379 reuse | Re-wrap `open_mesh`'s rustdoc (`lib.rs:216`, 161 columns) and `gmsh.md` step 5 (line 35, 191 columns) to the files' ~100–110 columns, no word changed | forced (#379's fix; after the `#370` item, which edits the same file) | `crates/rumi-mesh-gmsh/src/lib.rs`, `agent_docs/oracles/gmsh.md` | `git diff --word-diff` shows no word change; `cargo doc` green | #370 |
 | #430 | Unskip O3 | forced (`workflow.md`, TDD) | `scripts/tests/test-dirs-fixed.test.sh` | `scripts/test-scripts.sh` all pass | #427, #370, #428, #429, #379 |
+| #442 | `test-dirs-fixed.test.sh`'s oracle line claims only what its grep checks (no `.rs` under `crates/` names a path with `std::process::id()`); "removed at start" stays the M2 demo's (review M2 round 1, finding 1) | narrow the comment because the plan leaves "removed at start" to the demo (Constraints); considered widening the grep to `id()` spellings, ruled out because no such site exists and it would match unrelated `id()` calls | `scripts/tests/test-dirs-fixed.test.sh` | none (comment); `scripts/test-scripts.sh` shows `test-dirs-fixed: pass` | #430 |
 
 ### M3: wrapped expected values are protected GitHub: `P422 M3: wrapped expected values are protected`
 
@@ -162,3 +163,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: review M1 round 2: 0 blocking. Its one backlog finding stays a plain issue, #440 (`SEATS` duplicates `OPTICAL`'s seat-side R and a; not strictly smaller), because the reviewer named no small fix (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: M1 ticked. The full `scripts/check.sh` is green on 0c5b61e and there are no CI checks. M1 exercised ADR-0022, `proposed` at the plan's start, so the demo and the ADR's acceptance go to the user as an escalation (row: not listed (one level up: user)).
 - 2026-10-11 #441 (user): go
+- 2026-10-11 headless: review M2 round 1: 0 blocking. Backlog #442 into M2 (oracle comment, one file the milestone changed); #443 (old per-pid dirs, no code change) stays a plain issue (row: Choose, add or reorder rows; milestone acceptance within the plan).
