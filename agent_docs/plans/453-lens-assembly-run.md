@@ -106,6 +106,7 @@ meshing. Proves: O1, O5
 | [#437] reuse | O5's demo, "from one meshing" (roadmap row J takes [#437], [#440] when it edits `triplet.rs`): both triplet tests read one meshing through a `static OnceLock<VolumeMesh>` in one run dir; [#440]: `SEATS` keeps only (region, z_bottom_apex) and the seat loop reads R and a from `OPTICAL[2 * k]`. No assertion, tag or bound changes | `OnceLock::get_or_init` because a panicking init leaves the cell empty and the next test re-runs it, so without Gmsh each test reports its own `triplet.step: ...` error (CLAUDE.md: they fail, never skip); considered `static LazyLock<VolumeMesh>`, one call smaller, ruled out because it poisons and the second test dies with a generic poison message; [#440]'s sketch as written | `crates/rumi-mesh-gmsh/tests/triplet.rs` | `triplet::triplet_meshes_bonded_and_valid` and `triplet_optical_faces_have_their_cap_areas` green, one Gmsh run (the printed run dir once) | [#457] |
 | [#458] | Unskip O1; `crates/rumi-structural/README.md`'s Test section lists `triplet_run.rs` | forced (`workflow.md`, TDD: the last item unskips them; CLAUDE.md: the crate README in the item that changes its tests). Stop: a failure that needs a production change (face selection, mount resolution) is a CR, not a fix here | `crates/rumi-structural/tests/triplet_run.rs`, `crates/rumi-structural/README.md` | `triplet_run::triplet_uniform_heating_expands_freely` green | all above |
 | [#464] | M1 review, backlog: `tests/tolerances.rs`'s module doc lists `tests/triplet_run.rs` among the targets sharing it | the doc comment only, because the review found the list incomplete, not a value wrong; considered leaving it to the backlog, ruled out since M1 already edits the file | `crates/rumi-structural/tests/tolerances.rs` | `scripts/check.sh --fast` green (a doc comment) | [#458] |
+| [#465] | M1 review round 2, backlog: `tests/tolerances.rs`'s `DISPLACEMENT_MM` and `TEMPERATURE_K` comments quote the maxima `triplet_uniform_heating_expands_freely` prints, not the critic's scratch-crate figures | comment lines only, because the argument holds and only the quoted numbers are wrong; considered "of order 1e-13 mm", ruled out since a figure the committed test prints can be re-checked | `crates/rumi-structural/tests/tolerances.rs` | `scripts/check.sh --fast` green (comments) | [#464] |
 
 ### M2: The lens assembly run, read safely GitHub: `P453 M2: The lens assembly run, read safely`
 
@@ -145,6 +146,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 [#462] (user): labeled
 - 2026-10-12 [#463] (user): labelled
 - 2026-10-12 headless: backlog [#464] into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: backlog [#465] into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -174,4 +176,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#462]: https://github.com/ELEOptics/rumi/issues/462
 [#463]: https://github.com/ELEOptics/rumi/issues/463
 [#464]: https://github.com/ELEOptics/rumi/issues/464
+[#465]: https://github.com/ELEOptics/rumi/issues/465
 [#94]: https://github.com/ELEOptics/rumi/issues/94
