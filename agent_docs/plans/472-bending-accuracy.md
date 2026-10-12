@@ -263,6 +263,7 @@ One bullet per entry (bare lines render as one paragraph).
 * 2026-10-12 headless: review M2 round 2: 0 blocking; backlog [#522] into M2 (small, named, in `mesh.rs`, which M2 changed); round 3 decides the milestone (row: milestone acceptance within the plan)
 
 - 2026-10-12 headless: review M2 round 3: 0 blocking; backlog [#523] into M2 (small, named, in `mesh.rs`, which M2 changed); M2 stays unticked until a round pulls nothing in (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 4: 1 blocking, CR [#524] (the `run_static_with` rustdoc omits [#485]'s non-finite point mount error); blocking after round 2 is a dispute, so it is escalated to the user, with work item [#526] ready for `accept`; backlog [#525] found after round 3 stays a plain issue (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -334,4 +335,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#521]: https://github.com/ELEOptics/rumi/issues/521
 [#522]: https://github.com/ELEOptics/rumi/issues/522
 [#523]: https://github.com/ELEOptics/rumi/issues/523
+[#524]: https://github.com/ELEOptics/rumi/issues/524
+[#525]: https://github.com/ELEOptics/rumi/issues/525
+[#526]: https://github.com/ELEOptics/rumi/issues/526
 [#94]: https://github.com/ELEOptics/rumi/issues/94
