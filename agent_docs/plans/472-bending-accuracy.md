@@ -200,6 +200,10 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#485] | `mount.rs`: a `Point` with a non-finite coordinate fails naming the mount ([#225]); the conflict label is built from the mount index only in the conflict arm ([#223]); `material_per_tet` inlined ([#242]), which edits the call line of `material_missing_names_every_region`, not its assertions: absorbs of row K, riding the files A9 changed | the reviewers' named fixes, in the files A9 changed; considered leaving them (deferred five times, waiting for the plan that lists `mount.rs`) | `crates/rumi-structural/src/{mount.rs, lib.rs}` | `mount::tests::point_with_non_finite_coordinate_is_a_mount_error` (oracle: spec ADR-0019) | [#483] |
 | [#486] | `rumi-materials` README: `lookup` is "exact, case-sensitive" ([#241]); `11-quirks.md` gains the MIL-HDBK-5J vector-path entry ([#236]): absorbs of row K, no outcome | the smaller fix of each issue, keeping [#201]'s approved exact match; considered `eq_ignore_ascii_case` (reverses [#201]'s approval, the user's) | `crates/rumi-materials/README.md`, `agent_docs/knowledge/11-quirks.md` | none: docs only | [#483] |
 | [#487] | Unskip O3 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-validate/tests/broken_meshes.rs`, `crates/rumi-structural/tests/constrained_bar.rs` | O3 | [#484], [#235], [#485], [#486] |
+| [#516] | The `Index` check fails a Tet10 `boundary` tag with no `boundary_mids` entry (review M2 round 1, backlog) | the reviewer's named fix because it reuses the parallel-length violation; considered a new `Check` (edits the check lists ADR-0021 pins) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_fails_boundary_tag_without_mids` | none |
+| [#517] | `Index` sites stay in `tets` when `tet_mids` outnumber them (review M2 round 1, backlog) | `take(tets)` because the parallel-length violation already reports the surplus; considered clamping the site (blames a tet with no fault) | `crates/rumi-validate/src/mesh.rs` | `mesh::tests::index_site_stays_in_tets_for_surplus_mids` | [#516] |
+| [#518] | `nodal_stress` returns `SourceLength` for `tet_mids` not parallel to `tets` (review M2 round 1, backlog) | `solve_elastic`'s guard because its public siblings reject it this way; considered relying on the solve rejecting it first (`nodal_stress` is public) | `crates/rumi-fem/src/stress.rs` | `stress::tests::short_tet_mids_is_source_length` | none |
+| [#519] | READMEs: `rumi-structural` names the non-finite point mount error; `rumi-fem`'s Test section names the new `nodal_stress` tests (review M2 round 1, backlog) | forced (stale docs) | `crates/rumi-structural/README.md`, `crates/rumi-fem/README.md` | none: docs | [#518] |
 
 ### M3: CalculiX agrees GitHub: `P472 M3: CalculiX agrees`
 
@@ -270,6 +274,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: M1's oracles are machine oracles, but it exercised ADR-0024 (`proposed`): demo and ADR verdict escalated to the user (row: milestone acceptance within the plan)
 - 2026-10-12 [#515] (user): go
 - 2026-10-12 headless: [#515] `go` applied: M1 accepted, ADR-0024 accepted with its Verdict (Decision as built unchanged; the `Index` clause is M2's [#484]); M2 starts on the next run (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 1: 0 blocking; backlog [#516], [#517], [#518], [#519] into M2 (small, named, in files M2 changed); round 2 decides the milestone (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -316,3 +321,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#494]: https://github.com/ELEOptics/rumi/issues/494
 [#495]: https://github.com/ELEOptics/rumi/issues/495
 [#515]: https://github.com/ELEOptics/rumi/issues/515
+[#516]: https://github.com/ELEOptics/rumi/issues/516
+[#517]: https://github.com/ELEOptics/rumi/issues/517
+[#518]: https://github.com/ELEOptics/rumi/issues/518
+[#519]: https://github.com/ELEOptics/rumi/issues/519
