@@ -25,7 +25,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k`, `material`, `mesh.regions` or `sigma` without one value per tet), `Singular` (a mesh part
+  without one value per node, or `k`, `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
