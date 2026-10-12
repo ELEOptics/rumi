@@ -276,6 +276,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: [#533] and [#534] `accept` applied: CRs [#528] and [#529] accepted, work items [#531] and [#532] join M2; review round 6 after they land (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M2 round 6: 1 blocking, CR [#535] (`rumi-fem` README's `Error` bullet omits the `tet_mids` `SourceLength` case); blocking after round 2 is a dispute, so it is escalated to the user, with work item [#536] ready for `accept` (row: milestone acceptance within the plan)
 - 2026-10-12 [#537] (user): accept
+- 2026-10-12 headless: [#537] `accept` applied: CR [#535] accepted, work item [#536] joins M2; review round 7 after it lands (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
