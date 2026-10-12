@@ -136,6 +136,7 @@ Demo: `scripts/test-scripts.sh` shows `check-immutable-wrapped: pass` and `check
 | [#349] reuse | `islit` also accepts `vec![...]`, `&[...]`, `<Path>::new(...)`, `<Path>::from(...)`, a CamelCase tuple-struct `Name(...)` and `Path::Variant` around literals, so `mount.rs:198`'s `want` is a literal `let`; a snake_case call (`scratch("x")`, `fixture(...)`) stays free; `agent_docs/testing/README.md` (the owner of the expected-value rule) names the forms | widen `islit` because the hit rule (a literal `let` an assertion in the hunk reads) stays the one [#327] tested; considered protecting every `let` an assertion reads, ruled out because it fails legitimate rewrites of computed values and set-up (plan [#336], Risks; `face_map_hardening.rs:101`'s `let dir = scratch("empty")`) | `scripts/check-immutable.sh`, `agent_docs/testing/README.md` | `check-immutable-wrapped.test.sh` under `--include-ignored` (`vec!`, `&`, newtype cases exit 1; move and snake_case rename exit 0); `check-immutable.test.sh` and `check-immutable-expected.test.sh` still pass | [#431] |
 | [#432] | The label check matches the name key, `"name": *"tests-changed-approved"`, not the whole JSON ([#324]'s first half) | a name-keyed grep of `--json labels` because the existing tests' `gh` stub prints that JSON whatever its arguments, and a description holding the string is JSON-escaped so cannot match `"name"`; considered `--jq '.labels[].name'` with `grep -qx`, ruled out because the stub ignores `--jq`, so `check-immutable.test.sh`'s label case would need its stub edited (ADR-0011) | `scripts/check-immutable.sh` | `check-immutable-label.test.sh` under `--include-ignored`; `check-immutable.test.sh` still passes | [#349] |
 | [#433] | Unskip O4 | forced (`workflow.md`, TDD) | the two acceptance test files | `scripts/test-scripts.sh` all pass | [#431], [#349], [#432] |
+| [#447] | The README sentence and `islit`'s comment also name a path constant (`tolerance::DISTANCE`) as a literal, as line 73 treats it (review M3 round 1, finding 2) | widen the docs, not narrow the code, because protecting a tolerance constant is ADR-0011's intent; considered restricting line 73 to enum variants, ruled out because it would let an edited constant expected value through | `agent_docs/testing/README.md`, `scripts/check-immutable.sh` (comment only) | none (docs and a comment); `scripts/test-scripts.sh` all pass | [#433] |
 
 ## Risks and spikes
 
@@ -168,6 +169,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: CR [#444] (the headless hook refused [#431]'s heredoc, whose scratch-repo lines name a push) rejected as a scope change, taken as its option 1: [#431] re-dispatched writing its files with the Write tool; no hook or Core change (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 [#446] (user): accept
 - 2026-10-11 headless: CR [#445] accepted through [#446]: [#433] re-dispatched to delete the two skip guards; no new work item, because the CR's change is [#433]'s own planned edit, whose Core path (`scripts/tests/`) the plan already approves (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-11 headless: review M3 round 1: 0 blocking. Backlog [#447] into M3 (docs and a comment in two files the milestone changed); [#448] (`islit` misses `vec![x; n]`, `Path::from_m(...)` and struct literals; nothing fails open today) stays a plain issue for OQ-12 (row: Choose, add or reorder rows; milestone acceptance within the plan).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -215,5 +217,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#444]: https://github.com/ELEOptics/rumi/issues/444
 [#445]: https://github.com/ELEOptics/rumi/issues/445
 [#446]: https://github.com/ELEOptics/rumi/issues/446
+[#447]: https://github.com/ELEOptics/rumi/issues/447
+[#448]: https://github.com/ELEOptics/rumi/issues/448
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#94]: https://github.com/ELEOptics/rumi/issues/94
