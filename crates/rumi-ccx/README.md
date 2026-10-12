@@ -12,7 +12,13 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `run_static(&VolumeMesh, &StaticCase, &[Temperature], runs_root) -> Result<StaticResult, Error>`: each
   result holds the `rumi-jobs` run and the nodal values by rumi node id. Both are `Error::NotImplemented`
   until plan #472's C7 (#494).
-- `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Io`, `NotImplemented`.
+- `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
+  analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
+  run `materials` and `constraints` (and `t_ref`).
+- `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
+  (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
+- `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
+  written as a model), `Io`, `NotImplemented`.
 
 ## Test
 
