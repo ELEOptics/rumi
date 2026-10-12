@@ -8,6 +8,7 @@ use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
 pub use rumi_mesh::{Axis, FacePlane};
+pub use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use serde_json::{Map, Value, json};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
@@ -69,10 +70,31 @@ pub fn run_steady_with_convection(
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let spec = MeshSpec {
+        size: mesh_size,
+        order: ElementOrder::Linear,
+    };
+    run_steady_meshed(step, &spec, fixed, convection, k, q, runs_root)
+}
+
+/// `run_steady_with_convection` with the mesh given as a [`MeshSpec`] (size and element order); `Linear` is
+/// `run_steady_with_convection` (the same run). `Quadratic` is `Error::NotImplemented` until plan #472's A4.
+pub fn run_steady_meshed(
+    step: &Path,
+    spec: &MeshSpec,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let (mesh_run, mesh) =
-        rumi_mesh_gmsh::mesh_step(step, mesh_size, runs_root).map_err(|e| Error::Failed {
-            what: "gmsh",
-            detail: e.to_string(),
+        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| match e {
+            rumi_mesh_gmsh::Error::NotImplemented { what } => Error::NotImplemented { what },
+            e => Error::Failed {
+                what: "gmsh",
+                detail: e.to_string(),
+            },
         })?;
     steady_run_with(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
 }

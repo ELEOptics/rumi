@@ -60,6 +60,11 @@ pub enum Error {
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
+    /// The requested element order is not built yet: [`ElementOrder::Quadratic`] (plan #472, A4).
+    NotImplemented {
+        /// What is missing.
+        what: &'static str,
+    },
 }
 
 /// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
@@ -78,6 +83,7 @@ impl std::fmt::Display for Error {
                 write!(f, "gmsh faces.json: {stderr}")
             }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
+            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json: {e}"),
@@ -135,6 +141,41 @@ pub fn mesh_step(
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     mesh_step_with(OsStr::new("python3"), step, mesh_size, runs_root)
+}
+
+/// The element order of a mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ElementOrder {
+    /// Tet4: four corner nodes.
+    Linear,
+    /// Tet10: corners plus mid-edge nodes. [`mesh_step_spec`] returns [`Error::NotImplemented`] for it
+    /// until plan #472's A4.
+    Quadratic,
+}
+
+/// What to mesh: the element size and order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshSpec {
+    /// The element size, at most.
+    pub size: Length,
+    /// The element order.
+    pub order: ElementOrder,
+}
+
+/// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` is
+/// [`Error::NotImplemented`] until plan #472's A4.
+pub fn mesh_step_spec(
+    step: &Path,
+    spec: &MeshSpec,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    match spec.order {
+        ElementOrder::Linear => mesh_step(step, spec.size, runs_root),
+        ElementOrder::Quadratic => Err(Error::NotImplemented {
+            what: "rumi_mesh_gmsh::ElementOrder::Quadratic",
+        }),
+    }
 }
 
 /// The Gmsh driver the run directory gets as `mesh.py`.
@@ -380,6 +421,23 @@ mod tests {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// #36: `mesh_step_spec` with `Linear` is `mesh_step`: the same run id and the same mesh.
+    /// Oracle: property `mesh_step_spec(step, Linear)` equals `mesh_step(step, size)` (plan #472, A2).
+    #[test]
+    fn mesh_step_spec_linear_is_mesh_step() {
+        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+        let root = fresh_dir("rumi-mesh-gmsh-spec");
+        let size = Length::new(5.0);
+        let (run_a, mesh_a) = mesh_step(&step, size, &root).unwrap_or_else(|e| panic!("{e}"));
+        let spec = MeshSpec {
+            size,
+            order: ElementOrder::Linear,
+        };
+        let (run_b, mesh_b) = mesh_step_spec(&step, &spec, &root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(run_a.id, run_b.id);
+        assert_eq!(mesh_a, mesh_b);
     }
 
     #[test]
