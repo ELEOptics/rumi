@@ -5,6 +5,13 @@
 //! oracle: closed-form uniform temperature (constant Dirichlet data, no source) and free expansion about the
 //! mounts: one α in every region gives zero elastic strain whatever E, and Tet4 holds the linear field
 //! exactly (plan #4, O2).
+//!
+//! O2 (plan #453, `triplet_run_exports_fields_on_optical_faces`): the triplet at 1 mm with real materials
+//! (6061-T6 barrel, N-BK7 lenses), the barrel bottom held at 293.15 K and its top at 313.15 K. A thermal run
+//! chains into a structural run on O1's mounts, and both runs' `export.json` carry fields on `opt:0` ... `opt:5`.
+//!
+//! oracle: spec ADR-0018 and `crates/rumi-mesh/schema/export.schema.json` (the export's keys and shape);
+//! property: steady-state energy balance (no source: heat in equals heat out).
 
 mod common;
 mod tolerances;
