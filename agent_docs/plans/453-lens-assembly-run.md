@@ -1,6 +1,6 @@
 # Plan [#453]: Lens assembly run
 
-Status: approved 2026-10-12
+Status: done 2026-10-12
 Branch: `plan/453-lens-assembly-run` PR: [#461] Depends on: plan [#422] Roadmap: `agent_docs/roadmap.md`, row J
 
 ## Problem
@@ -159,6 +159,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M2 round 3: 0 blocking, 0 backlog; M2 ticked. The full `scripts/check.sh` is green on d93dddd, and there are no CI checks (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: M2 demo requested: O4's oracle is `user` (phos-core reads the exported fields), so M2 waits for the user's go (row: milestone acceptance with a `user` oracle: user)
 - 2026-10-12 [#470] (user): go
+- 2026-10-12 headless: `CLAUDE.md` commands re-verified on eeed16d: full `scripts/check.sh` green (bare-`#[ignore]` check, lints, `check-immutable.sh` with the `tests-changed-approved` label, licenses with `cargo-deny` 0.20.2, fmt, clippy, tests, rustdoc, `uvx zensical` site build) and `scripts/check.sh --fast` green, with `core.hooksPath` `.githooks`, Gmsh 4.15.2 from `tools/oracle-gmsh/.venv` on `PATH`, `uv` 0.12.23, rustc 1.94.1, edition 2024.
+- 2026-10-12 headless: plan done: every work item `done` ([#467] closed not planned), M1 accepted (headless) and M2 accepted on the user's go ([#470]); roadmap row J marked done (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-12 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
