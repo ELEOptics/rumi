@@ -1,7 +1,9 @@
 # rumi-fem
 
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
-and linear elasticity with thermal strain; conduction is Tet4 only.
+and linear elasticity with thermal strain; conduction is Tet4 only: on a Tet10 mesh (`tet_mids` non-empty) it
+solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
+`reaction` and `convective` stay on corners.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
@@ -84,7 +86,8 @@ monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_e
 (ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
 `Singular`. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
 midpoints. The unit tests in
-`src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
+`src/assemble.rs` check on a Tet10 mesh (`tet10_mesh_linear_t_at_every_node`) that a bar between two fixed faces gets
+the linear T at every corner and mid-edge node, with reactions on corners only, and check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
 every face and no fixed node, T = T∞ everywhere; on one tet with a fixed node on the convective triangle and
 a source, `convective` gives h·A·(T∞ − T̄) for the face and the consistent Robin flow at each node. The unit test in `src/stress.rs`
