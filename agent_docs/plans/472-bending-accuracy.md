@@ -176,6 +176,10 @@ open the printed `result.vtk` paths. Proves: O1, O2.
 | [#481] | `run_static_with` on a Tet10 mesh: rollers and face mounts take each tag's nodes from `face_nodes(tag, true)`, so they hold mid-edge nodes; the README says a `Point` mount may now name a mid-edge node | `face_nodes` (A3) because four places build a tag's node set from `boundary` (`rumi-thermal/src/lib.rs:105`, `rumi-structural/src/lib.rs:144`, `mount.rs:66`, `export.rs:92`) and `resolve`'s signature then stays, so its twelve unit tests are not edited; considered passing `run_static_with`'s sets into `resolve` ([#226]'s fix: a signature change editing every `mount::tests` call, critic finding 14) | `crates/rumi-structural/src/{lib.rs, mount.rs}`, `crates/rumi-structural/README.md` | `mount::tests::face_mount_on_tet10_fixes_mid_nodes` (oracle: spec ADR-0019, every node of the tag) | [#476] |
 | [#498] | `run_steady_meshed`'s doc and `rumi-thermal`'s README say what a `Quadratic` run does instead of "`Error::NotImplemented` until A4" (CR [#497]) | forced (stale doc, CR [#497]) | `crates/rumi-thermal/src/lib.rs` (doc comment), `crates/rumi-thermal/README.md` | none: a doc | [#480] |
 | [#482] | Unskip O1 and O2; time each in debug | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-structural/tests/{cantilever.rs, constrained_bar.rs}` | O1, O2 | [#477], [#479], [#480], [#481] |
+| [#503] | `element10` interpolates the body force linearly from the corners, so N·b is cubic and exact under the degree-3 rule; the rule doc, README and `Loads::body_force` say so (CR [#499]) | corner-linear b because it is exact under the degree-3 rule and matches `Loads::body_force`'s contract; considered a degree-4 rule for a quadratic b no caller supplies | `crates/rumi-fem/src/{elastic.rs, tet10.rs}`, `crates/rumi-fem/README.md` | `elastic::tests::tet10_linear_body_force_load_is_exact` (oracle: closed-form monomial integrals) | [#478] |
+| [#504] | `rumi-structural` and `rumi-mesh-gmsh` docs say Tet4 or Tet10; `stress.json` on Tet10 is one stress per tet at its centroid (CR [#500]) | forced (stale docs, CR [#500]) | `crates/rumi-structural/{README.md, src/lib.rs}`, `crates/rumi-mesh-gmsh/{README.md, src/lib.rs}` (docs) | none: docs | [#482] |
+| [#505] | `rumi_mesh_gmsh::Error::NotImplemented` dropped; `run_steady_meshed` maps every Gmsh error to `Failed` (CR [#501]) | delete because nothing produces it since [#477] and the enum is `#[non_exhaustive]` with no outside matcher; considered keeping it for a future order | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` | none: a removal; O1, O2 keep passing | [#504] |
+| [#502] | `solve_conduction_with` checks `tet_mids`' length; `read_msh` rejects mixed element orders (review M1 round 1, backlog) | the same check as `solve_elastic` because the three entries read one mesh; reject because ADR-0024's parallel arrays assume one order; considered padding | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-mesh/src/msh.rs` | `assemble::tests::tet10_mids_length_mismatch_is_an_error`, `msh::tests::mixed_order_msh_is_an_error` | [#480] |
 
 ### M2: Tet10 runs complete and checked GitHub: `P472 M2: Tet10 runs complete and checked`
 
@@ -236,6 +240,16 @@ One bullet per entry (bare lines render as one paragraph).
 
 [#497]: https://github.com/ELEOptics/rumi/issues/497
 [#498]: https://github.com/ELEOptics/rumi/issues/498
+[#499]: https://github.com/ELEOptics/rumi/issues/499
+[#500]: https://github.com/ELEOptics/rumi/issues/500
+[#501]: https://github.com/ELEOptics/rumi/issues/501
+[#502]: https://github.com/ELEOptics/rumi/issues/502
+[#503]: https://github.com/ELEOptics/rumi/issues/503
+[#504]: https://github.com/ELEOptics/rumi/issues/504
+[#505]: https://github.com/ELEOptics/rumi/issues/505
+- 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
+- 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
+
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
 [#223]: https://github.com/ELEOptics/rumi/issues/223
