@@ -1,0 +1,1 @@
+../../agent_docs/adr/0023-triplet-optical-face-tags.md
