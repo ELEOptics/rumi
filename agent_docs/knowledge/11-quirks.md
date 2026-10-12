@@ -93,3 +93,9 @@
   is the 3-node line (corners, then mid), skipped like type 1. From the manual and VTK's cell documentation,
   and pinned by `msh::tests::reads_one_tet10_msh41`; not checked against a real second-order Gmsh file until
   #477.
+- 2026-10-12 (#236) — MIL-HDBK-5J stores its figure-page text (axis labels) as encoded glyphs, so text
+  extraction cannot read it. Figure values can still be read from the PDF's vector paths with PyMuPDF
+  `page.get_drawings()`, calibrated against the major grid lines. Figure 3.6.2.0 (6061) is on PDF page index 574
+  (p. 3-273); there 0 °F sits at x = 291.14 pt with 30.0 pt per 200 °F, the y major grid lines are 40.645 pt
+  apart, and K = 0 / C = 0 is at y = 578.57. Table 3.6.2.0(b1) is on PDF page index 565 (p. 3-264) and its text
+  extracts normally. The copy used is on everyspec.com: MIL_HDBK_5J.139.pdf, 67 MB.
