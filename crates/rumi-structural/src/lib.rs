@@ -143,8 +143,13 @@ pub fn run_static_with(
     // Each boundary tag's distinct nodes; rollers fix one component on the tags in their plane.
     let tag_nodes: BTreeMap<&str, BTreeSet<usize>> = mesh
         .boundary
-        .iter()
-        .map(|(tag, tris)| (tag.as_str(), tris.iter().flatten().copied().collect()))
+        .keys()
+        .map(|tag| {
+            (
+                tag.as_str(),
+                mesh.face_nodes(tag, true).into_iter().collect(),
+            )
+        })
         .collect();
     let mut fixed = Vec::new();
     for (plane, axis) in rollers {

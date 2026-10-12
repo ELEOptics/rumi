@@ -36,8 +36,8 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018).
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
   `nodal_stress: bool`.
-- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, `names.json`'s name or `gmsh:<id>`) or
-  `Point { at, u }` (the mesh node at `at`); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
+- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, `names.json`'s name or `gmsh:<id>`) or
+  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
 
 ```rust,ignore

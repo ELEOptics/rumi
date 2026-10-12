@@ -55,15 +55,15 @@ pub(crate) fn resolve(
     for (i, mount) in mounts.iter().enumerate() {
         let (nodes, u, label): (BTreeSet<usize>, _, String) = match mount {
             Mount::Face { name, u } => {
-                let Some(tris) = mesh.boundary.get(name) else {
+                if !mesh.boundary.contains_key(name) {
                     let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
                     return Err(failed(format!(
                         "mount {i}: no face tag \"{name}\"; known: {}",
                         known.join(", ")
                     )));
-                };
+                }
                 let label = format!("mount {i} (face \"{name}\")");
-                (tris.iter().flatten().copied().collect(), u, label)
+                (mesh.face_nodes(name, true).into_iter().collect(), u, label)
             }
             Mount::Point { at, u } => {
                 let xyz = format!("({}, {}, {}) mm", at.x.value(), at.y.value(), at.z.value());
@@ -203,6 +203,24 @@ mod tests {
             (4, Axis::X, Length::new(0.0)),
         ];
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn face_mount_on_tet10_fixes_mid_nodes() {
+        // oracle: spec, ADR-0019: a `Face` gives every node of its tag the set components; on a Tet10
+        // mesh the tag's nodes include the mid-edge nodes 5, 6, 7 of triangle (0, 1, 2).
+        let mut mesh = two_tets();
+        mesh.nodes
+            .extend([p(0.5, 0.0, 0.0), p(0.5, 0.5, 0.0), p(0.0, 0.5, 0.0)]);
+        mesh.boundary_mids
+            .insert("bottom".to_string(), vec![[5, 6, 7]]);
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [None, None, mm(0.0)],
+        }];
+        let got = resolve(&mesh, &[], &mounts).unwrap();
+        let nodes: Vec<usize> = got.iter().map(|&(n, _, _)| n).collect();
+        assert_eq!(nodes, vec![0, 1, 2, 5, 6, 7]);
     }
 
     #[test]
