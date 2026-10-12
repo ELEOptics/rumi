@@ -110,7 +110,7 @@ triangle count with the barrel, and per `opt:k` its meshed area A, 2πRs and the
 | #436 | O1 also checks that each lens bonds on its seat annulus only: every node of its triangles shared with the barrel lies on its seat plane within `PROBE` (review M1 round 1, finding 2) | added assertions, none changed (ADR-0011 allows adding), because the 0.5 mm rim clearance is what ADR-0022's Decision rests on and nothing checked it; seat z from `triplet.py` as `OPTICAL` is; considered a separate fixture with a fused rim, ruled out as larger than the property needs | `crates/rumi-mesh-gmsh/tests/triplet.rs` | the new assertions green in `cargo test -p rumi-mesh-gmsh --test triplet` | #426 |
 | #438 | Append a dated `11-quirks.md` correction: the #405 entry's "lines 166-167" of `12-cad-healing.md` are 167-168, cited by section name (review M1 round 1, finding 4) | forced (`11-quirks.md` is append-only) | `agent_docs/knowledge/11-quirks.md` | none (docs) | #426 |
 
-### M2: test runs keep one dir per test GitHub: `P422 M2: test runs keep one dir per test`
+### M2: test runs keep one dir per test ✅ done 2026-10-11 GitHub: `P422 M2: test runs keep one dir per test`
 
 Demo: `scripts/test-scripts.sh` shows `test-dirs-fixed: pass`; `ls target/tmp | wc -l` is the same after a second
 `cargo test --workspace` as after the first. Proves: O3
@@ -164,3 +164,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: M1 ticked. The full `scripts/check.sh` is green on 0c5b61e and there are no CI checks. M1 exercised ADR-0022, `proposed` at the plan's start, so the demo and the ADR's acceptance go to the user as an escalation (row: not listed (one level up: user)).
 - 2026-10-11 #441 (user): go
 - 2026-10-11 headless: review M2 round 1: 0 blocking. Backlog #442 into M2 (oracle comment, one file the milestone changed); #443 (old per-pid dirs, no code change) stays a plain issue (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: review M2 round 2: 0 blocking, nothing pulled in. M2 accepted: O3's oracle is `spec` (machine), and M2 exercised no `proposed` ADR. The full `scripts/check.sh` is green on cb2b1f3, there are no CI checks, and the demo was run: 3320 entries in `target/tmp` after one `cargo test --workspace` and 3320 after a second (row: milestone acceptance within the plan).
