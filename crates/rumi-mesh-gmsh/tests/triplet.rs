@@ -78,7 +78,6 @@ fn tet_faces(mesh: &VolumeMesh, region: &str) -> BTreeSet<[usize; 3]> {
 }
 
 #[test]
-#[ignore = "#425: triplet.step lands with the fixture item"]
 fn triplet_meshes_bonded_and_valid() {
     // oracle: fixture fixtures/step/triplet.py (ADR-0022): four solids named `barrel`, `lens1`, `lens2`,
     // `lens3`, each lens touching the barrel's seat. property `rumi-validate` checks (plan #422 R4):
@@ -110,7 +109,6 @@ fn triplet_meshes_bonded_and_valid() {
 }
 
 #[test]
-#[ignore = "#425: triplet.step lands with the fixture item"]
 fn triplet_optical_faces_have_their_cap_areas() {
     // oracle: closed-form 2*pi*R*s, the area of a spherical cap of radius R and sag s = R - sqrt(R^2 - a^2)
     // for aperture a (`OPTICAL`, from triplet.py).
