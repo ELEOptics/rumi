@@ -180,6 +180,10 @@ open the printed `result.vtk` paths. Proves: O1, O2.
 | [#504] | `rumi-structural` and `rumi-mesh-gmsh` docs say Tet4 or Tet10; `stress.json` on Tet10 is one stress per tet at its centroid (CR [#500]) | forced (stale docs, CR [#500]) | `crates/rumi-structural/{README.md, src/lib.rs}`, `crates/rumi-mesh-gmsh/{README.md, src/lib.rs}` (docs) | none: docs | [#482] |
 | [#505] | `rumi_mesh_gmsh::Error::NotImplemented` dropped; `run_steady_meshed` maps every Gmsh error to `Failed` (CR [#501]) | delete because nothing produces it since [#477] and the enum is `#[non_exhaustive]` with no outside matcher; considered keeping it for a future order | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-thermal/src/lib.rs` | none: a removal; O1, O2 keep passing | [#504] |
 | [#502] | `solve_conduction_with` checks `tet_mids`' length; `read_msh` rejects mixed element orders (review M1 round 1, backlog) | the same check as `solve_elastic` because the three entries read one mesh; reject because ADR-0024's parallel arrays assume one order; considered padding | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-mesh/src/msh.rs` | `assemble::tests::tet10_mids_length_mismatch_is_an_error`, `msh::tests::mixed_order_msh_is_an_error` | [#480] |
+| [#507] | `tet10_linear_body_force_load_is_exact` compares against `QUADRATURE_REL`, not an inline `1e-12` (CR [#506]) | forced (CLAUDE.md, Tolerances) | `crates/rumi-fem/src/elastic.rs` (that test) | the same test, green | [#503] |
+| [#508] | `read_msh` rejects a Tet10 mesh with a Tri3 boundary tag, and Tet4 with Tri6; its doc and README list the error (review M1 round 2, backlog) | completes [#502] because ADR-0024's `boundary_mids` is parallel to `boundary` per tag; considered promoting Tri3 tags from the Tet10s | `crates/rumi-mesh/src/msh.rs`, `crates/rumi-mesh/README.md` | `msh::tests::tet10_with_tri3_boundary_is_an_error` | [#502] |
+| [#509] | `rumi-mesh-gmsh`'s package description says Tet4 or Tet10 (review M1 round 2, backlog) | forced (stale metadata) | `crates/rumi-mesh-gmsh/Cargo.toml` (description) | none: metadata | [#504] |
+| [#510] | `run_steady_meshed_maps_gmsh_errors_to_failed` removed before merge (review M1 round 2, backlog) | remove because it cannot fail with one unconditional `map_err` and becomes immutable once merged; considered keeping it | `crates/rumi-thermal/src/lib.rs` (that test) | none: a test removal | [#505] |
 
 ### M2: Tet10 runs complete and checked GitHub: `P472 M2: Tet10 runs complete and checked`
 
@@ -247,8 +251,14 @@ One bullet per entry (bare lines render as one paragraph).
 [#503]: https://github.com/ELEOptics/rumi/issues/503
 [#504]: https://github.com/ELEOptics/rumi/issues/504
 [#505]: https://github.com/ELEOptics/rumi/issues/505
+[#506]: https://github.com/ELEOptics/rumi/issues/506
+[#507]: https://github.com/ELEOptics/rumi/issues/507
+[#508]: https://github.com/ELEOptics/rumi/issues/508
+[#509]: https://github.com/ELEOptics/rumi/issues/509
+[#510]: https://github.com/ELEOptics/rumi/issues/510
 - 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
 - 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M1 round 2: blocking CR [#506] (an inline tolerance in a round-1 fix's test, not a dispute) accepted as [#507]; backlog [#508], [#509], [#510] into M1; round 3 decides the milestone, and a blocking finding there is escalated as a dispute (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
