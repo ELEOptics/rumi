@@ -186,7 +186,7 @@ open the printed `result.vtk` paths. Proves: O1, O2.
 | [#512] | `rumi-structural`'s README Test section names `cantilever.rs` (O1) and `constrained_bar.rs` (O2), their Gmsh need and O1's debug time (review M1 round 3, backlog) | forced (incomplete doc) | `crates/rumi-structural/README.md` | none: a doc | [#482] |
 | [#513] | `VolumeMesh::tets` and `boundary` docs say they hold a Tet10's or Tri6's corners (review M1 round 3, backlog) | forced (misleading doc) | `crates/rumi-mesh/src/lib.rs` (doc comments) | none: doc comments | [#476] |
 
-### M2: Tet10 runs complete and checked GitHub: `P472 M2: Tet10 runs complete and checked`
+### M2: Tet10 runs complete and checked ✅ done 2026-10-12 GitHub: `P472 M2: Tet10 runs complete and checked`
 
 Demo: `cargo test -p rumi-validate --test broken_meshes tet10 && cargo test -p rumi-structural --test constrained_bar -- --nocapture`:
 the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node count beside `nodal.json`'s. Proves: O3.
@@ -277,6 +277,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M2 round 6: 1 blocking, CR [#535] (`rumi-fem` README's `Error` bullet omits the `tet_mids` `SourceLength` case); blocking after round 2 is a dispute, so it is escalated to the user, with work item [#536] ready for `accept` (row: milestone acceptance within the plan)
 - 2026-10-12 [#537] (user): accept
 - 2026-10-12 headless: [#537] `accept` applied: CR [#535] accepted, work item [#536] joins M2; review round 7 after it lands (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M2 round 7: 0 blocking, 0 backlog; M2 ticked. The full `scripts/check.sh` is green on 35fbd4d, and there are no CI checks (row: milestone acceptance within the plan)
+- 2026-10-12 headless: M2 accepted: O3's oracles are machine oracles (spec ADR-0024 and ADR-0021, closed-form) and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
