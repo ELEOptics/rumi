@@ -158,7 +158,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Tet10 bends GitHub: `P472 M1: Tet10 bends`
+### M1: Tet10 bends ✅ done 2026-10-12 GitHub: `P472 M1: Tet10 bends`
 
 Demo: `cargo test -p rumi-structural --test cantilever --test constrained_bar -- --nocapture` prints the Tet10
 tip deflection beside Timoshenko's and Tet4's at the same size, and O2's largest displacement and stress errors;
@@ -261,10 +261,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#511]: https://github.com/ELEOptics/rumi/issues/511
 [#512]: https://github.com/ELEOptics/rumi/issues/512
 [#513]: https://github.com/ELEOptics/rumi/issues/513
+[#514]: https://github.com/ELEOptics/rumi/issues/514
 - 2026-10-12 headless: review M1 round 1: blocking CRs [#499], [#500], [#501] accepted as M1 items [#503], [#504], [#505] (row: milestone acceptance within the plan)
 - 2026-10-12 headless: backlog [#502] into M1 (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M1 round 2: blocking CR [#506] (an inline tolerance in a round-1 fix's test, not a dispute) accepted as [#507]; backlog [#508], [#509], [#510] into M1; round 3 decides the milestone, and a blocking finding there is escalated as a dispute (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M1 round 3, 0 blocking: backlog [#512], [#513] into M1; [#511] (fold `read_msh`'s mixed-order checks into one loop) stays a plain issue, since a source refactor with no test change fails `check-tests-touched.sh` (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M1 round 4: 0 blocking, 1 backlog after round 3 kept a plain issue ([#514]); M1 ticked. The full `scripts/check.sh` is green on 775186c, and there are no CI checks (row: milestone acceptance within the plan)
+- 2026-10-12 headless: M1's oracles are machine oracles, but it exercised ADR-0024 (`proposed`): demo and ADR verdict escalated to the user (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
