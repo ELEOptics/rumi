@@ -121,6 +121,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: `rumi-materials` as a dev-dependency of `rumi-structural`: an in-workspace path crate, not a new third-party dependency; the manifest and lock file make the PR the user's to merge (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-11 critic (claude-fable-5-1), all applied: O3's test moved into [#130]'s item (the hook refuses a source change without its test); O1 at 2 mm (measured 51.5 s per 1 mm structural solve; O1's oracle is mesh-independent); O2's balance names no tag (two entries, sum to zero); the schema key check stated; `HEAT_FLOW_REL` and `TEMPERATURE_K` added to `rumi-structural`'s test tolerances; `crates/rumi-structural/README.md` added to Files; the lock-file trigger and the full `--fast` gate stated; the triplet constant risk dropped (measured 2.2e-13 mm against 1e-8); the `opt:` mapping sentence fixed (phos-core has no object interface); O1 also checks every `nodal.json` node; the O3 error names both versions. Rejected: none
 - 2026-10-11 headless: escalated: row J says J renames the `opt:` tags if phos-core numbers the triplet otherwise, and phos-core numbers interfaces from 0 (`models/src/example/cooke_triplet.rs`: the first lens surface is interface 0, `set_aperture_stop(config, 0, 2)` the third). Keeping `opt:1`–`opt:6` deviates from the row, and renaming edits `triplet.rs`'s assertions (ADR-0011): both are the user's (row: deviating from this roadmap, changing an acceptance test: user)
+- 2026-10-12 #454 (user): rename
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -135,4 +136,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#437]: https://github.com/ELEOptics/rumi/issues/437
 [#440]: https://github.com/ELEOptics/rumi/issues/440
 [#453]: https://github.com/ELEOptics/rumi/issues/453
+[#454]: https://github.com/ELEOptics/rumi/issues/454
 [#94]: https://github.com/ELEOptics/rumi/issues/94
