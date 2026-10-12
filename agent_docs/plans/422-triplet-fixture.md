@@ -92,7 +92,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the triplet meshes and bonds GitHub: `P422 M1: the triplet meshes and bonds`
+### M1: the triplet meshes and bonds ✅ done 2026-10-11 GitHub: `P422 M1: the triplet meshes and bonds`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test triplet -- --nocapture` passes and prints, per lens, its shared
 triangle count with the barrel, and per `opt:k` its meshed area A, 2πRs and the bound B. `python3 triplet.py` in
@@ -159,3 +159,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-11 headless: review M1 round 1: CR #435 (stale `FACET_SAG` justification, comment only, keeps every invariant) accepted as #439 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-11 headless: backlog #436 into M1 (row: Choose, add or reorder rows; milestone acceptance within the plan).
 - 2026-10-11 headless: backlog #438 into M1 (row: Choose, add or reorder rows; milestone acceptance within the plan). #437 stays backlog (not smaller; the plan names two tests).
+- 2026-10-11 headless: review M1 round 2: 0 blocking. Its one backlog finding stays a plain issue, #440 (`SEATS` duplicates `OPTICAL`'s seat-side R and a; not strictly smaller), because the reviewer named no small fix (row: Choose, add or reorder rows; milestone acceptance within the plan).
+- 2026-10-11 headless: M1 ticked. The full `scripts/check.sh` is green on 0c5b61e and there are no CI checks. M1 exercised ADR-0022, `proposed` at the plan's start, so the demo and the ADR's acceptance go to the user as an escalation (row: not listed (one level up: user)).
