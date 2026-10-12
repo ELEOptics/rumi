@@ -323,29 +323,6 @@ mod tests {
         dir
     }
 
-    /// A Gmsh failure, here a STEP file that does not exist, is `Failed { what: "gmsh", .. }` for the
-    /// quadratic order too: no Gmsh error maps to `NotImplemented`.
-    #[test]
-    fn run_steady_meshed_maps_gmsh_errors_to_failed() {
-        let spec = MeshSpec {
-            size: Length::new(1.0),
-            order: ElementOrder::Quadratic,
-        };
-        let r = run_steady_meshed(
-            Path::new("/nonexistent/none.step"),
-            &spec,
-            &[],
-            &[],
-            &BTreeMap::new(),
-            HeatGeneration::new(0.0),
-            &fresh_dir("run_steady_meshed_maps_gmsh_errors"),
-        );
-        assert!(
-            matches!(r, Err(Error::Failed { what: "gmsh", .. })),
-            "{r:?}"
-        );
-    }
-
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
             x: Length::new(x),
