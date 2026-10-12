@@ -91,7 +91,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Triplet run, closed form GitHub: `P453 M1: Triplet run, closed form`
+### M1: Triplet run, closed form ✅ done 2026-10-12 GitHub: `P453 M1: Triplet run, closed form`
 
 Demo: `cargo test -p rumi-structural --test triplet_run -- --nocapture triplet_uniform_heating` prints the
 thermal and structural run directories and the largest T and u errors over all nodes and over the `opt:` nodes;
@@ -147,6 +147,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 [#463] (user): labelled
 - 2026-10-12 headless: backlog [#464] into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: backlog [#465] into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: review M1 round 3: 0 blocking, 0 backlog; M1 ticked. The full `scripts/check.sh` is green on f3c491b, and there are no CI checks (row: Choose, add or reorder rows, milestone acceptance within the plan)
+- 2026-10-12 headless: M1 accepted. Its oracles are machine oracles (O1 `closed-form`, O5 `spec`), and every ADR it exercised is accepted (ADR-0023 accepted by the user on [#454]) (row: Choose, add or reorder rows, milestone acceptance within the plan)
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
