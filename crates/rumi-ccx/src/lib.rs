@@ -5,6 +5,7 @@
 //! `run_thermal` and `run_static` are `Error::NotImplemented` until plan #472's C7 (#494).
 
 pub mod dat;
+pub mod inp;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -36,6 +37,11 @@ pub enum Error {
         /// What was wrong with it.
         detail: String,
     },
+    /// The mesh or case cannot be written as a model: a node outside the mesh, a region with no material.
+    Model {
+        /// What was wrong with it.
+        detail: String,
+    },
     /// Writing the run directory or reading `job.dat`.
     Io(std::io::Error),
     /// The path is not built yet.
@@ -54,6 +60,7 @@ impl std::fmt::Display for Error {
             ),
             Error::CcxFailed { status, tail } => write!(f, "ccx failed ({status}): {tail}"),
             Error::Dat { detail } => write!(f, "ccx job.dat: {detail}"),
+            Error::Model { detail } => write!(f, "ccx model: {detail}"),
             Error::Io(e) => write!(f, "ccx run directory: {e}"),
             Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
         }
