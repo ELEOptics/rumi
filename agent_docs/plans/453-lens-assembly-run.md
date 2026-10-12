@@ -142,6 +142,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: `rename` applied: O5 and three M1 items (ADR-0023, the rename with `triplet.py`, `triplet.faces.json`, `triplet.rs` and `fixtures/README.md` in one commit, and [#437] reused with [#440]); O1, O2, O4 and the M2 demo name `opt:0`–`opt:5`; the M2 unskip item drops the mapping row; [#437], [#440] move from related to absorb, as [#454]'s `rename` option said; ADR-0022's table and the append-only `11-quirks.md` entry keep the old names, ADR-0023 maps them (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 headless: approved: O1–O5, the Non-goals and buckets above, M1 5 items and M2 3; no contested Approach cell (row: Choose, add or reorder rows, milestone acceptance within the plan)
 - 2026-10-12 [#462] (user): labeled
+- 2026-10-12 [#463] (user): labelled
 
 [#130]: https://github.com/ELEOptics/rumi/issues/130
 [#132]: https://github.com/ELEOptics/rumi/issues/132
@@ -169,4 +170,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#460]: https://github.com/ELEOptics/rumi/issues/460
 [#461]: https://github.com/ELEOptics/rumi/pull/461
 [#462]: https://github.com/ELEOptics/rumi/issues/462
+[#463]: https://github.com/ELEOptics/rumi/issues/463
 [#94]: https://github.com/ELEOptics/rumi/issues/94
