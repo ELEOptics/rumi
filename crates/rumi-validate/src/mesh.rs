@@ -53,7 +53,8 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     report
 }
 
-/// Every tet and triangle index lies within `nodes`, and `regions` is parallel to `tets`. True when no
+/// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
+/// `boundary_mids` are parallel to their corner arrays. True when no
 /// violation was found.
 fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
@@ -90,6 +91,43 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
                 triangle: k,
             };
             report.violations.extend(out_of_range(&site, tri));
+        }
+    }
+    // Mid-edge nodes (ADR-0024): empty for a first-order mesh, else parallel to the corner array.
+    for (t, mids) in mesh.tet_mids.iter().enumerate() {
+        report.violations.extend(out_of_range(&Site::Tet(t), mids));
+    }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != tets {
+        report.violations.push(Violation {
+            check: Check::Index,
+            site: Site::Tet(mesh.tet_mids.len().min(tets.saturating_sub(1))),
+            why: format!(
+                "breaks tet_mids parallel to tets (tet_mids: {}, tets: {tets})",
+                mesh.tet_mids.len()
+            ),
+        });
+    }
+    for (tag, mids) in &mesh.boundary_mids {
+        for (k, tri) in mids.iter().enumerate() {
+            let site = Site::Face {
+                tag: tag.clone(),
+                triangle: k,
+            };
+            report.violations.extend(out_of_range(&site, tri));
+        }
+        let corners = mesh.boundary.get(tag).map_or(0, Vec::len);
+        if mids.len() != corners {
+            report.violations.push(Violation {
+                check: Check::Index,
+                site: Site::Face {
+                    tag: tag.clone(),
+                    triangle: mids.len().min(corners.saturating_sub(1)),
+                },
+                why: format!(
+                    "breaks boundary_mids parallel to boundary (boundary_mids: {}, boundary: {corners})",
+                    mids.len()
+                ),
+            });
         }
     }
     report.violations.len() == before
@@ -483,5 +521,32 @@ mod tests {
         assert_eq!(report.ran(), [Check::Index]);
         assert_eq!(report.dihedral_histogram().iter().sum::<usize>(), 0);
         assert_eq!(report.min_dihedral(), None);
+    }
+
+    #[test]
+    fn index_covers_boundary_mids() {
+        // oracle: property ADR-0024 (`tet_mids` and `boundary_mids` hold node indices, each parallel to its
+        // corner array); a mid-edge node past `nodes` or a short mids array is an index violation.
+        let mut mesh = corner_tet(false);
+        mesh.tet_mids = vec![[0, 1, 2, 3, 3, 9]];
+        mesh.boundary_mids = BTreeMap::from([("gmsh:2".to_string(), vec![[0, 1, 12]])]);
+
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index], "{report}");
+        let sites: Vec<(Check, &Site)> = report
+            .violations()
+            .iter()
+            .map(|v| (v.check, &v.site))
+            .collect();
+        // gmsh:2 has three triangles and one mids entry: the parallel break is sited at the first missing one.
+        assert_eq!(
+            sites,
+            [
+                (Check::Index, &Site::Tet(0)),
+                (Check::Index, &face("gmsh:2", 0)),
+                (Check::Index, &face("gmsh:2", 1)),
+            ],
+            "{report}"
+        );
     }
 }

@@ -6,7 +6,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 ## Key types
 - `trait Validate { fn validate(&self) -> Report; }`: runs every check a structure has. Implemented for
   `rumi_mesh::VolumeMesh` (`src/mesh.rs`, `src/topology.rs`, `src/quality.rs`), in this order:
-  - index: every tet and triangle index within `nodes`, `regions` parallel to `tets`; a failure stops the rest.
+  - index: every tet and triangle index (mid-edge nodes included) within `nodes`, `regions`, `tet_mids` and `boundary_mids` parallel to their corner arrays; a failure stops the rest.
   - orientation: every tet `rumi_predicates::orient3d` `Positive`; every boundary triangle owned by exactly one
     tet wound outward, i.e. that tet's fourth node `Negative` against it.
   - conformity: no two nodes within `COINCIDENT`, no tet repeated, no face in more than two tets. A failure
@@ -36,7 +36,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `Euler`), displayed lower-case (`orientation`); `Check::ALL` lists them in check order.
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
-- `Dihedral`: an angle in radians (`radians()`, `degrees()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.
+- `Dihedral`: an angle in radians (`radians()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.
 
 ## Test
 `cargo test -p rumi-validate`. The fixture-mesh acceptance tests are in
