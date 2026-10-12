@@ -54,7 +54,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
   mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
-  region's mean, never a blend. `regions` or `sigma` without one entry per tet is `SourceLength`. The weight
+  region's mean, never a blend. `regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet is `SourceLength`. The weight
   is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
