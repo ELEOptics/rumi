@@ -6,8 +6,8 @@
 # one function), or a modified or deleted non-.md file under fixtures/, against the
 # merge base with origin/<default branch>. A removed line that is added elsewhere in the diff is a move
 # and passes; each added line excuses one removed copy. Only after a hit does it ask GitHub
-# (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; no PR counts as
-# no label.
+# (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; the label counts
+# only as a `"name"` value, not as text in another label's description; no PR counts as no label.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -135,7 +135,7 @@ while IFS="$(printf '\t')" read -r where kind; do
   echo "check-immutable: $where $what; needs an ADR and the tests-changed-approved label (ADR-0011)"
 done < "$tmp/hits"
 
-if labels=$(gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -q '"tests-changed-approved"'; then
+if labels=$(gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -Eq '"name": *"tests-changed-approved"'; then
   echo "check-immutable: tests-changed-approved label present"
   exit 0
 fi
