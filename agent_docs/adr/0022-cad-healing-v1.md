@@ -1,9 +1,9 @@
 # ADR-0022: CAD healing v1: a scripted triplet fixture now, healing as a later row
 
-Status: proposed
+Status: accepted
 Date: 2026-10-11
 
-Plan: #381 (spike), milestone M2, outcome O6. Accepted by the "CAD healing prototype" row, at its start. Builds
+Plan: #381 (spike), milestone M2, outcome O6. Accepted at the M1 verdict of plan #422 (row I, "Triplet fixture", was named "CAD healing prototype"). Builds
 on ADR-0002 (clean room), ADR-0016 (in-house solvers on faer) and ADR-0019 (no MPCs, K stays SPD).
 
 ## Context
@@ -40,15 +40,49 @@ and unprobed (`12-cad-healing.md`, "Tied contact across non-matching faces" and 
 
 ## Decision
 
-v1 builds the lens assembly from a scripted triplet fixture (`fixtures/step/triplet.py`, written by the "CAD
-healing prototype" row): the barrel and three lenses generated with exact coincident seat faces, so `fragment`
-bonds them and the "Lens assembly run" goes ahead. The Onshape export stays a fixture that is known not to mesh,
-with the defect table as its documented reason.
+v1 builds the lens assembly from a scripted triplet fixture (`fixtures/step/triplet.py`, written by row I,
+"Triplet fixture", plan #422): a barrel and three lenses, so `fragment` bonds them and the "Lens assembly run"
+goes ahead. The geometry is not the exact coincident seat faces first imagined, which `fragment` did not unify
+for the Cooke export (`12-cad-healing.md`, Lens 2 rows). Each lens has the rim radius and z range of its Cooke
+bbox and two convex spherical optical faces. Its seat-side face has an aperture below the rim, ringed by a
+planar annular flat out to the rim. The barrel has a stepped bore: per lens a bore of the rim radius plus a
+0.5 mm radial clearance (well above `PROBE`, unlike the Cooke's coincident rim) and a shoulder whose plane is
+the lens flat's. `fragment` then bonds each lens to the barrel on the overlap annulus only, the coplanar case
+`two_slab` already uses, and the rim never touches the bore. The Onshape export stays a fixture that is known not
+to mesh, with the defect table as its documented reason.
 
-Healing on the Gmsh path is a later row, not v1. It starts from the one method the probes support, barrel cut by
-each lens then `fragment` with glue 0 (Lens 1 and Lens 3), and takes Lens 2 only after a decision on the
-optical trim and the contact. It needs a better face identity than area signatures (`12-cad-healing.md`, "Reading
-the interference cuts").
+Healing on the Gmsh path is a later row ("CAD healing"), not v1. It starts from the one method the probes
+support, barrel cut by each lens then `fragment` with glue 0 (Lens 1 and Lens 3), and takes Lens 2 only after a
+decision on the optical trim and the contact. It needs a better face identity than area signatures
+(`12-cad-healing.md`, "Reading the interference cuts").
+
+## Verdict
+
+M1 of plan #422 tested the premise: a scripted triplet bonds through `fragment` and meshes as one valid mesh.
+`mesh_step` at 1 mm gave the regions `barrel`, `lens1`, `lens2`, `lens3` with every `rumi-validate` check run and
+no violation (`crates/rumi-mesh-gmsh/tests/triplet.rs`, `triplet_meshes_bonded_and_valid`). Go.
+
+| Lens | Triangles shared with the barrel |
+| -- | -- |
+| lens1 | 189 |
+| lens2 | 87 |
+| lens3 | 140 |
+
+Each optical face's meshed area A against its spherical cap 2πRs and the bound B of the test
+(`triplet_optical_faces_have_their_cap_areas`), mm and mm²; 2πRs − B ≤ A ≤ 2πRs held for all six:
+
+| Face | A | 2πRs | B |
+| -- | -- | -- | -- |
+| opt:1 | 382.860 | 383.382 | 1.477 |
+| opt:2 | 497.165 | 497.712 | 1.388 |
+| opt:3 | 95.686 | 96.212 | 1.725 |
+| opt:4 | 135.611 | 136.157 | 1.614 |
+| opt:5 | 228.122 | 228.644 | 1.618 |
+| opt:6 | 304.770 | 305.302 | 1.831 |
+
+Both tests together ran in 2.27 s. The test prints no tet count, so none is recorded here. The kill criterion
+(I/R3: bonding fails) did not fire. The fixture's radii and clearance are the script's own, not a real Cooke
+prescription, so the Verdict says the premise holds for a scripted assembly, not that a real export heals.
 
 ## Alternatives
 
