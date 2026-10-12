@@ -82,7 +82,8 @@ pub fn run_static(
 /// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
 /// [`run_static`] does. A mount naming no face tag (the error lists the known ones), a face mount whose tag
 /// has no node (the error names the mount), a point mount on no mesh node within
-/// `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one node (the error
+/// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the
+/// mount), a point mount within `COINCIDENT` of more than one node (the error
 /// names the node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u`
 /// gives a non-finite value (the error names the mount, the axis and the value), or a component two
 /// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
