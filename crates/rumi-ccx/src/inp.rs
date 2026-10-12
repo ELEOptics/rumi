@@ -8,9 +8,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use rumi_core::{Conductivity, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Length, Temperature};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial};
+use rumi_thermal::Convection;
 
 use crate::Error;
 
@@ -177,9 +178,124 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     Ok(out)
 }
 
+/// One analysis step (`write_step`).
+#[derive(Debug, Clone, Copy)]
+pub enum Step<'a> {
+    /// `*HEAT TRANSFER, STEADY STATE` with `*FILM` on the faces of each convection tag, printing `NT`.
+    Thermal {
+        /// Convection by boundary tag.
+        convection: &'a [Convection],
+    },
+    /// `*STATIC` with the body force and the nodal temperatures, printing `U`.
+    Static {
+        /// Body force `[x, y, z]`, N/m^3.
+        body_force: [BodyForce; 3],
+        /// Nodal temperature by rumi node id.
+        temperature: &'a [Temperature],
+    },
+}
+
+/// Corner indices of a tet's faces F1..F4 (F1 = 1-2-3, F2 = 1-4-2, F3 = 2-4-3, F4 = 3-4-1), the same for
+/// `C3D4` and `C3D10`. Source: probes of the pinned `ccx` 2.23 (see `inp::tests::film_face_numbers`).
+const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
+
+/// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
+/// there stay in force through the step (a model-level boundary persists), so none is repeated here.
+/// A convection tag the mesh does not have or a face of no tet, a temperature list not one per node, or a
+/// non-finite value is `Error::Model`.
+pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
+    let finite = |x: f64, what: &str| {
+        if x.is_finite() {
+            Ok(x)
+        } else {
+            Err(bad(format!("{what} is not finite")))
+        }
+    };
+    let mut out = String::from("*STEP\n");
+    match step {
+        Step::Thermal { convection } => {
+            out.push_str("*HEAT TRANSFER, STEADY STATE, SOLVER=SPOOLES\n*FILM\n");
+            let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
+            for (t, tet) in mesh.tets.iter().enumerate() {
+                for (f, c) in TET_FACES.iter().enumerate() {
+                    let mut key = c.map(|i| tet[i]);
+                    key.sort_unstable();
+                    faces.entry(key).or_insert((t, f + 1));
+                }
+            }
+            for c in *convection {
+                let tris = mesh.boundary.get(&c.face).ok_or_else(|| {
+                    bad(format!("convection tag {} is not a boundary tag", c.face))
+                })?;
+                let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
+                let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
+                for tri in tris {
+                    let mut key = *tri;
+                    key.sort_unstable();
+                    let (t, f) = faces.get(&key).ok_or_else(|| {
+                        bad(format!("a face of tag {} belongs to no tet", c.face))
+                    })?;
+                    writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
+                }
+            }
+            out.push_str("*NODE PRINT, NSET=NALL\nNT\n");
+        }
+        Step::Static {
+            body_force,
+            temperature,
+        } => {
+            if temperature.len() != mesh.nodes.len() {
+                return Err(bad(format!(
+                    "{} temperatures for {} nodes",
+                    temperature.len(),
+                    mesh.nodes.len()
+                )));
+            }
+            out.push_str("*STATIC, SOLVER=SPOOLES\n");
+            let b = [
+                finite(body_force[0].value(), "body force x")?,
+                finite(body_force[1].value(), "body force y")?,
+                finite(body_force[2].value(), "body force z")?,
+            ];
+            let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if mag > 0.0 {
+                // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
+                let regions: std::collections::BTreeSet<&str> =
+                    mesh.regions.iter().map(String::as_str).collect();
+                out.push_str("*DLOAD\n");
+                for i in 1..=regions.len() {
+                    writeln!(
+                        out,
+                        "REGION{i}, GRAV, {}, {}, {}, {}",
+                        num(mag),
+                        num(b[0] / mag),
+                        num(b[1] / mag),
+                        num(b[2] / mag)
+                    )
+                    .unwrap();
+                }
+            }
+            out.push_str("*TEMPERATURE\n");
+            for (i, t) in temperature.iter().enumerate() {
+                writeln!(
+                    out,
+                    "{}, {}",
+                    i + 1,
+                    num(finite(t.value(), "a temperature")?)
+                )
+                .unwrap();
+            }
+            out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+        }
+    }
+    out.push_str("*END STEP\n");
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::HeatTransferCoeff;
     use rumi_core::units::{Cte, Point3, Ratio, Stress};
 
     fn pt(x: f64, y: f64, z: f64) -> Point3 {
@@ -253,5 +369,93 @@ mod tests {
         // 2 mm = 0.002 m on x; z fixed at 0.
         assert!(inp.contains("*BOUNDARY\nCON1, 1, 1, 2e-3\n"));
         assert!(inp.contains("*BOUNDARY\nCON2, 3, 3, 0e0\n"));
+    }
+
+    /// One Tet4 whose four faces carry tags f1..f4, each triangle's corners in a scrambled order.
+    fn tagged_tet4() -> VolumeMesh {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        mesh.nodes.truncate(4);
+        // Corners 0-based a, b, c, d = 0, 1, 2, 3.
+        mesh.boundary.insert("f1".into(), vec![[2, 0, 1]]);
+        mesh.boundary.insert("f2".into(), vec![[3, 1, 0]]);
+        mesh.boundary.insert("f3".into(), vec![[1, 2, 3]]);
+        mesh.boundary.insert("f4".into(), vec![[0, 3, 2]]);
+        mesh
+    }
+
+    fn film(tag: &str) -> Convection {
+        Convection {
+            face: tag.to_string(),
+            h: HeatTransferCoeff::new(5.0),
+            ambient: Temperature::new(300.0),
+        }
+    }
+
+    #[test]
+    fn film_face_numbers() {
+        // Oracle: probe of the pinned `ccx` 2.23, 2026-10-12 (the manual was not read). One tet, three nodes
+        // fixed at 400 K, `*FILM` to 300 K on face n: the free node cools exactly when it lies on face n. All
+        // 16 node/face runs gave F1 = nodes 1-2-3, F2 = 1-4-2, F3 = 2-4-3, F4 = 3-4-1 (same on a C3D10).
+        let conv: Vec<Convection> = ["f1", "f2", "f3", "f4"].map(film).to_vec();
+        let step = write_step(&tagged_tet4(), &Step::Thermal { convection: &conv }).unwrap();
+        assert_eq!(
+            step,
+            "*STEP\n*HEAT TRANSFER, STEADY STATE, SOLVER=SPOOLES\n*FILM\n1, F1, 3e2, 5e0\n1, F2, 3e2, 5e0\n\
+             1, F3, 3e2, 5e0\n1, F4, 3e2, 5e0\n*NODE PRINT, NSET=NALL\nNT\n*END STEP\n"
+        );
+        // A tag the mesh does not have is named.
+        let e = write_step(
+            &tagged_tet4(),
+            &Step::Thermal {
+                convection: &[film("nope")],
+            },
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("nope"), "{e}");
+    }
+
+    #[test]
+    fn static_step_block() {
+        // Oracle: probe of the pinned `ccx` 2.23, 2026-10-12 (the manual was not read). One tet with these
+        // cards (`*STATIC`, `*DLOAD` as `elset, GRAV, magnitude, nx, ny, nz`, `*TEMPERATURE` as `node, value`,
+        // `*NODE PRINT`) ran clean and gave u_z = -6.25e-7 m for 2.5 N/m^3 along -z, and 2.5e-4 m for node 4
+        // at +100 K.
+        let mut mesh = tagged_tet4();
+        mesh.boundary.clear();
+        let t = [300.0, 300.0, 300.0, 400.0].map(Temperature::new);
+        let g = [0.0, 0.0, -2.5].map(BodyForce::new);
+        let step = write_step(
+            &mesh,
+            &Step::Static {
+                body_force: g,
+                temperature: &t,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            step,
+            "*STEP\n*STATIC, SOLVER=SPOOLES\n*DLOAD\nREGION1, GRAV, 2.5e0, 0e0, 0e0, -1e0\n*TEMPERATURE\n\
+             1, 3e2\n2, 3e2\n3, 3e2\n4, 4e2\n*NODE PRINT, NSET=NALL\nU\n*END STEP\n"
+        );
+        // No body force: no *DLOAD. A temperature list of the wrong length is an error.
+        let none = write_step(
+            &mesh,
+            &Step::Static {
+                body_force: [0.0; 3].map(BodyForce::new),
+                temperature: &t,
+            },
+        )
+        .unwrap();
+        assert!(!none.contains("*DLOAD"));
+        let e = write_step(
+            &mesh,
+            &Step::Static {
+                body_force: g,
+                temperature: &t[..3],
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(e, Error::Model { .. }), "{e}");
     }
 }
