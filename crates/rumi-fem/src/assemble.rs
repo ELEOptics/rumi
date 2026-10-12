@@ -61,7 +61,8 @@ pub fn solve_conduction(
 ///
 /// Convection with `h > 0` holds a part on its own, so a part with a convective face needs no fixed node.
 /// A triangle node that is not a mesh node returns [`Error::NodeOutOfRange`]; the other errors are
-/// [`solve_conduction`]'s.
+/// [`solve_conduction`]'s, and a non-empty `tet_mids` that is not one entry per tet returns
+/// [`Error::SourceLength`] (as `solve_elastic` does).
 pub fn solve_conduction_with(
     mesh: &VolumeMesh,
     k: &[Conductivity],
@@ -79,6 +80,12 @@ pub fn solve_conduction_with(
     if k.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: k.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
             nodes: mesh.tets.len(),
         });
     }
@@ -535,6 +542,20 @@ mod tests {
         assert_eq!(
             solve_conduction(&mesh, &[Conductivity::new(1.0)], &source, &fixed),
             Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
+    }
+
+    #[test]
+    fn tet10_mids_length_mismatch_is_an_error() {
+        // oracle: spec ADR-0024, tet_mids parallel to tets (as solve_elastic checks)
+        let mut mesh = crate::promote_tet10(crate::one_tet());
+        mesh.tets.push(mesh.tets[0]);
+        assert_eq!(mesh.tet_mids.len(), 1);
+        let source = vec![HeatGeneration::new(0.0); mesh.nodes.len()];
+        let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+        assert_eq!(
+            solve_conduction_with(&mesh, &[Conductivity::new(1.0); 2], &source, &fixed, &[]),
+            Err(Error::SourceLength { len: 1, nodes: 2 })
         );
     }
 }

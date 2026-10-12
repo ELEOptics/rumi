@@ -165,6 +165,18 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
     if !seen_format {
         return Err(parse("no $MeshFormat section".into()));
     }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(parse(
+            "Elements: mixes first-order tets (type 4) and second-order tets (type 11)".into(),
+        ));
+    }
+    for (tag, mids) in &mesh.boundary_mids {
+        if mids.len() != mesh.boundary[tag].len() {
+            return Err(parse(format!(
+                "Elements: {tag} mixes 3-node triangles (type 2) and 6-node triangles (type 9)"
+            )));
+        }
+    }
     Ok(mesh)
 }
 
@@ -402,5 +414,27 @@ $EndElements
                 orientation: Orientation::Negative,
             })
         );
+    }
+
+    #[test]
+    fn mixed_order_msh_is_an_error() {
+        // oracle: spec ADR-0024, tet_mids and boundary_mids parallel to tets and boundary
+        let tet4 = one_tet10("1 2 3 4 5 6 7 8 9 10")
+            .replace("3 3 1 3\n", "4 4 1 4\n")
+            .replace("$EndElements", "3 1 4 1\n4 1 2 3 4\n$EndElements");
+        let Err(Error::Parse { what }) = read_msh(&tet4) else {
+            panic!("a tet and a Tet10 must not read");
+        };
+        assert!(
+            what.contains("type 4") && what.contains("type 11"),
+            "{what}"
+        );
+        let tri3 = one_tet10("1 2 3 4 5 6 7 8 9 10")
+            .replace("3 3 1 3\n", "4 4 1 4\n")
+            .replace("$EndElements", "2 1 2 1\n4 1 2 3\n$EndElements");
+        let Err(Error::Parse { what }) = read_msh(&tri3) else {
+            panic!("a triangle and a Tri6 in one tag must not read");
+        };
+        assert!(what.contains("type 2") && what.contains("type 9"), "{what}");
     }
 }
