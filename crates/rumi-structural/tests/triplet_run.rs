@@ -235,7 +235,6 @@ fn extra_keys(v: &Value, allowed: &[String]) -> Vec<String> {
 // oracle: spec ADR-0018 and `crates/rumi-mesh/schema/export.schema.json`; property: steady-state energy
 // balance (no source: heat in equals heat out).
 #[test]
-#[ignore = "#459: unskipped by #460 (a minute-long 1 mm run)"]
 fn triplet_run_exports_fields_on_optical_faces() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
     let schema_path =

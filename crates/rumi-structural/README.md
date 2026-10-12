@@ -68,4 +68,7 @@ reading `stress.json` against σ_xx = σ_yy = −EαΔT per part, σ_zz = 0, no 
 and `tests/face_mounts.rs` (plan #186 O4 and O5: a 3-2-1 point mount and face mounts by name; `face_mounts.rs` also
 checks that no constraint at all fails as `elastic solve`), and `tests/triplet_run.rs` (plan #453 O1: the scripted
 triplet `triplet.step` at uniform ΔT on a roller and two point mounts, free expansion at every node and on `opt:0` ...
-`opt:5`). Tolerances: `tests/tolerances.rs`.
+`opt:5`), and plan #453 O2 in the same file (`triplet_run_exports_fields_on_optical_faces`: the triplet at 1 mm with
+6061-T6 from `rumi-materials` (a dev-dependency, `lookup` at 293.15 K) for the barrel and N-BK7 by value for the lenses,
+bottom 293.15 K and top 313.15 K; each `export.json` against ADR-0018 and `export.schema.json`, and the heat in
+equals the heat out; about a minute). Tolerances: `tests/tolerances.rs`.
