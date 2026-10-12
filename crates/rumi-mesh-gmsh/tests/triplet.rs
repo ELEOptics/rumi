@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rumi_core::Length;
-use rumi_core::tolerance::FACET_SAG;
+use rumi_core::tolerance::{FACET_SAG, PROBE};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_gmsh::mesh_step;
 use rumi_validate::{Check, Validate};
@@ -23,6 +23,14 @@ const OPTICAL: [(&str, f64, f64); 6] = [
     ("opt:4", 25.0, 6.526),
     ("opt:5", 50.0, 8.5),
     ("opt:6", 50.0, 9.81),
+];
+
+/// `triplet.py` `LENSES`: (region, z_bottom_apex, R_bottom, a_bottom), mm. The lens's seat plane is at
+/// `seats.append(zb + sag(rb, ab))`, i.e. z = zb + R - sqrt(R^2 - a^2).
+const SEATS: [(&str, f64, f64, f64); 3] = [
+    ("lens1", -0.091, 60.0, 11.0),
+    ("lens2", 8.202, 25.0, 5.5),
+    ("lens3", 14.789, 50.0, 8.5),
 ];
 
 fn fixture(name: &str) -> PathBuf {
@@ -105,6 +113,22 @@ fn triplet_meshes_bonded_and_valid() {
         let shared = tet_faces(&mesh, lens).intersection(&barrel).count();
         println!("{lens}: {shared} triangles shared with the barrel");
         assert!(shared > 0, "{lens} shares no triangle with the barrel");
+    }
+
+    // The bond is the seat annulus alone (ADR-0022: the rim never touches the bore): every node of a
+    // triangle a lens shares with the barrel lies on that lens's seat plane, within `PROBE`.
+    let probe = PROBE.length().value();
+    for (lens, zb, r, a) in SEATS {
+        let seat = zb + r - (r * r - a * a).sqrt();
+        for face in tet_faces(&mesh, lens).intersection(&barrel) {
+            for &n in face {
+                let z = xyz(&mesh, n)[2];
+                assert!(
+                    (z - seat).abs() <= probe,
+                    "{lens}: bonded node {n} at z = {z} is off the seat plane z = {seat}"
+                );
+            }
+        }
     }
 }
 
