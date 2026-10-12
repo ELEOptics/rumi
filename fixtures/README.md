@@ -11,7 +11,7 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `sphere.step` | solid sphere of R = 10 mm centred at the origin, mm units, one face; the solid named `sphere` by its `PRODUCT` line (O3, plan #133) | `sphere.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-06 |
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range, a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
-| `triplet.faces.json` | face map for `triplet.step`: `opt:1` ... `opt:6`, the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-11 |
+| `triplet.faces.json` | face map for `triplet.step`: `opt:0` ... `opt:5`, phos-core's interface indices (ADR-0023), the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-12 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). Kept as is; healing is a later row (ADR-0022) | Onshape export, by hand | Onshape, before 2026-10 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
@@ -50,4 +50,4 @@ python3 triplet.py
 
 As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp; it also writes the
 face map. Committed `triplet.step`: SHA-256 `70564846dbefa789312d6420f29c1c90aaba23b32e4d96042e0d550555ccbb23`.
-Committed `triplet.faces.json`: SHA-256 `a5cf9c1b1e99d2f19d257621add099d68bb9c43994780da978ac38c116e3276f`.
+Committed `triplet.faces.json`: SHA-256 `8785ddabcc4964ddd9590bc6b0232b10d2e821febd0a72402556d94c983aa10e`.

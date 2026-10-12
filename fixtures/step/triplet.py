@@ -141,7 +141,7 @@ if n != 1:
 with open(OUT, "w", newline="") as f:
     f.write(text)
 
-faces = {f"opt:{i + 1}": [0, a / 2, round(z, 6)] for i, (_, a, z) in enumerate(optical)}
+faces = {f"opt:{i}": [0, a / 2, round(z, 6)] for i, (_, a, z) in enumerate(optical)}
 with open(FACES_OUT, "w", newline="") as f:
     json.dump(faces, f)
     f.write("\n")

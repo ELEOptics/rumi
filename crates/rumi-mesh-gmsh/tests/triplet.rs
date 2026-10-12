@@ -1,10 +1,10 @@
 //! Plan #422 M1: the scripted triplet (`fixtures/step/triplet.step`, `triplet.faces.json`) meshes as one
-//! conformal, valid mesh with each lens bonded to the barrel (O1), and each optical face `opt:1` ...
-//! `opt:6` is meshed at its spherical cap's area (O2).
+//! conformal, valid mesh with each lens bonded to the barrel (O1), and each optical face `opt:0` ...
+//! `opt:5` (phos-core's interface indices, ADR-0023) is meshed at its spherical cap's area (O2).
 //!
 //! The constants below are `fixtures/step/triplet.py`'s radii of curvature R and apertures a (mm), the
-//! faces in order along +Z: lens 1 holds `opt:1` and `opt:2`, lens 2 `opt:3` and `opt:4`, lens 3
-//! `opt:5` and `opt:6`. The seat-side (-z) face has a < the lens rim; the other face's a is the rim.
+//! faces in order along +Z: lens 1 holds `opt:0` and `opt:1`, lens 2 `opt:2` and `opt:3`, lens 3
+//! `opt:4` and `opt:5`. The seat-side (-z) face has a < the lens rim; the other face's a is the rim.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -17,12 +17,12 @@ use rumi_validate::{Check, Validate};
 
 /// `triplet.py`: (face tag, R, a), mm.
 const OPTICAL: [(&str, f64, f64); 6] = [
-    ("opt:1", 60.0, 11.0),
-    ("opt:2", 40.0, 12.43),
-    ("opt:3", 25.0, 5.5),
-    ("opt:4", 25.0, 6.526),
-    ("opt:5", 50.0, 8.5),
-    ("opt:6", 50.0, 9.81),
+    ("opt:0", 60.0, 11.0),
+    ("opt:1", 40.0, 12.43),
+    ("opt:2", 25.0, 5.5),
+    ("opt:3", 25.0, 6.526),
+    ("opt:4", 50.0, 8.5),
+    ("opt:5", 50.0, 9.81),
 ];
 
 /// `triplet.py` `LENSES`: (region, z_bottom_apex, R_bottom, a_bottom), mm. The lens's seat plane is at
@@ -154,6 +154,15 @@ fn triplet_optical_faces_have_their_cap_areas() {
     let mesh = mesh_triplet("rumi-triplet-caps");
     let pi = std::f64::consts::PI;
     let sag_tol = FACET_SAG.length().value();
+
+    let meshed: BTreeSet<&str> = mesh
+        .boundary
+        .keys()
+        .map(String::as_str)
+        .filter(|k| k.starts_with("opt:"))
+        .collect();
+    let expected: BTreeSet<&str> = OPTICAL.iter().map(|o| o.0).collect();
+    assert_eq!(meshed, expected, "the opt:-prefixed boundary tags");
 
     for (tag, r, a) in OPTICAL {
         let tris = mesh
