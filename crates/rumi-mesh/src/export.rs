@@ -18,6 +18,7 @@ pub struct FieldExport {
     /// The export format's version: 1 for ADR-0018. The schema pins it, so a reader validating against
     /// the schema alone rejects any other version.
     #[schemars(range(min = 1, max = 1))]
+    #[serde(deserialize_with = "known_version")]
     pub version: u32,
     /// The id of the run that wrote this file (its directory name).
     pub run: String,
@@ -27,6 +28,22 @@ pub struct FieldExport {
     pub frame: String,
     /// Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`) to its fields.
     pub faces: BTreeMap<String, FaceField>,
+}
+
+/// The one `version` this reader knows.
+const KNOWN_VERSION: u32 = 1;
+
+/// Deserialises `version`, rejecting any but [`KNOWN_VERSION`] (ADR-0018: a reader rejects a version it does
+/// not know), so a reader that parses into the type without the schema still does.
+fn known_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == KNOWN_VERSION {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "export.json version {v}; this reader knows {KNOWN_VERSION}"
+        )))
+    }
 }
 
 /// One boundary face's nodes and the run's field values at them, index for index.
@@ -121,6 +138,14 @@ mod tests {
     use super::*;
     use rumi_core::Point3;
 
+    /// The message of a caught panic payload (`String` or `&str`), empty for any other payload.
+    fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
+        e.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default()
+    }
+
     /// Two tets sharing face 1-2-3; the boundary split into two tags.
     fn two_tets() -> VolumeMesh {
         let p = |x, y, z| Point3 {
@@ -197,11 +222,7 @@ mod tests {
         // oracle: spec ADR-0018 and crates/rumi-mesh/schema/export.schema.json: `T_K` and `u_mm` items
         // are numbers, and JSON has no NaN or Inf.
         let message = |r: std::thread::Result<String>| -> String {
-            let e = r.expect_err("write_export returned text for a non-finite value");
-            e.downcast_ref::<String>()
-                .cloned()
-                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_default()
+            panic_message(r.expect_err("write_export returned text for a non-finite value"))
         };
         let mesh = two_tets();
 
@@ -237,13 +258,27 @@ mod tests {
         mesh.nodes[0].x = Length::new(f64::NAN);
         let e = std::panic::catch_unwind(|| write_export(&mesh, "run-m", &[], None, None))
             .expect_err("write_export returned text for a non-finite coordinate");
-        let text = e
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-            .unwrap_or_default();
+        let text = panic_message(e);
         assert!(text.contains("xyz_mm"), "{text}");
         assert!(text.contains("gmsh:7"), "{text}");
+    }
+
+    #[test]
+    fn version_2_is_rejected() {
+        // oracle: spec ADR-0018: "a reader rejects a version it does not know"; the format's version is 1.
+        let doc = |v: u32| {
+            format!(
+                r#"{{"version": {v}, "run": "r", "upstream": [], "frame": "step", "faces": {{}}}}"#
+            )
+        };
+        let err = serde_json::from_str::<FieldExport>(&doc(2)).expect_err("version 2 parsed");
+        let text = err.to_string();
+        assert!(
+            text.contains("export.json version 2; this reader knows 1"),
+            "{text}"
+        );
+        let ok = serde_json::from_str::<FieldExport>(&doc(1)).expect("version 1 parses");
+        assert_eq!(ok.version, 1);
     }
 
     #[test]

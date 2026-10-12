@@ -25,7 +25,8 @@ IO and the mesh checkers are E4-02.
 - `write_export(mesh, run, upstream, temperature, displacement) -> String`: `export.json` text per ADR-0018:
   per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
   and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types
-  (`serde`, `schemars::JsonSchema`); `schema/export.schema.json` is `schema_for!(FieldExport)`, committed.
+  (`serde`, `schemars::JsonSchema`); `schema/export.schema.json` is `schema_for!(FieldExport)`, committed. `FieldExport` rejects a `version` other
+  than 1 on deserialise: `export.json version 2; this reader knows 1`.
   Panics when a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
   not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
 
@@ -33,5 +34,5 @@ IO and the mesh checkers are E4-02.
 `cargo test -p rumi-mesh`. The tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
 the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once. `per_region_names_sorted_by_name` pins the whole message for regions not in name order: names come sorted, not in mesh order.
 The export tests parse a two-tet
-mesh's export back into `FieldExport`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
+mesh's export back into `FieldExport`, check `version_2_is_rejected`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
 changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.
