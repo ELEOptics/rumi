@@ -19,7 +19,7 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// in that region only. Tet4 stress jumps across a bonded interface, so a node shared by two regions gets one
 /// value in each, never a blend.
 ///
-/// `mesh.regions` or `sigma` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
+/// `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
 /// count). The weight is a tet's absolute corner volume, so orientation does not change a mean. A tet of
 /// zero volume is not an error: a node whose tet volumes sum to zero gets `0 / 0`, so its values are
 /// non-finite. Callers check for non-finite values, as `rumi_structural::run_static_with` does; there a
@@ -33,6 +33,12 @@ pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStr
         if len != tets {
             return Err(Error::SourceLength { len, nodes: tets });
         }
+    }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != tets {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: tets,
+        });
     }
     // region -> node -> (Σ V σ, Σ V)
     let mut sums: BTreeMap<&str, BTreeMap<usize, ([f64; 6], f64)>> = BTreeMap::new();
@@ -314,6 +320,24 @@ mod tests {
             nodal_stress(&m, &[s, s]),
             Err(Error::SourceLength { len: 2, nodes: 1 }),
             "two stresses for one tet"
+        );
+    }
+
+    #[test]
+    fn short_tet_mids_is_source_length() {
+        // oracle: spec, `nodal_stress`' rustdoc: a non-empty `tet_mids` not parallel to `tets` is
+        // SourceLength with nodes the tet count, as `solve_elastic` returns.
+        let one = crate::promote_tet10(crate::one_tet());
+        let m = VolumeMesh {
+            tets: vec![one.tets[0], one.tets[0]],
+            regions: vec!["r".into(), "r".into()],
+            tet_mids: one.tet_mids.clone(),
+            ..one
+        };
+        let s = voigt([0.0; 6]);
+        assert_eq!(
+            nodal_stress(&m, &[s, s]),
+            Err(Error::SourceLength { len: 1, nodes: 2 })
         );
     }
 
