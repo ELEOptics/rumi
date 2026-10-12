@@ -17,7 +17,7 @@ mod topology;
 #[non_exhaustive]
 pub enum Check {
     /// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
-    /// `boundary_mids` are parallel to their corner arrays.
+    /// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is).
     Index,
     /// Every tet is positively oriented and every boundary triangle is wound with the outward normal
     /// (`CONVENTIONS.md`, Meshes).
