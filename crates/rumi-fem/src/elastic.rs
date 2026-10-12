@@ -1001,7 +1001,7 @@ mod tests {
                 let want = det * (0..4).map(|k| int_nl[k] * body[k][c]).sum::<f64>();
                 let got = f[3 * a + c];
                 assert!(
-                    (got - want).abs() <= 1e-12 * want.abs().max(1.0),
+                    (got - want).abs() <= crate::tolerances::QUADRATURE_REL * want.abs().max(1.0),
                     "node {a} component {c}: got {got}, want {want}"
                 );
             }
