@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
 # oracle: spec #349 (scratch repo shaped like mount.rs:198): scripts/check-immutable.sh exits 1, naming `<file>:<line> expected value`, when a `let` bound to a wrapped literal (`vec![...]`, `&[...]`, `Length::new(<literal>)`) that an unchanged assertion reads is edited, and exits 0 when the binding only moves or when a `let dir = scratch("x");` an assertion reads is renamed (a snake_case call is not a literal).
 set -u
-if [ -z "${INCLUDE_IGNORED:-}" ]; then
-  echo "skip: #433: fails until check-immutable.sh treats wrapped literals as literals (#349)"
-  exit 77
-fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

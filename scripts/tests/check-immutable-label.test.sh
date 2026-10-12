@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
 # oracle: spec #324 (first half): scripts/check-immutable.sh exits 1 on a hit when the only label is named `other` and merely carries the string tests-changed-approved in its description; only a label whose name is tests-changed-approved excuses a hit.
 set -u
-if [ -z "${INCLUDE_IGNORED:-}" ]; then
-  echo "skip: #433: fails until the label check matches the name key (#432)"
-  exit 77
-fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
