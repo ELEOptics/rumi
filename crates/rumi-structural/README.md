@@ -71,4 +71,8 @@ triplet `triplet.step` at uniform ΔT on a roller and two point mounts, free exp
 `opt:5`), and plan #453 O2 in the same file (`triplet_run_exports_fields_on_optical_faces`: the triplet at 1 mm with
 6061-T6 from `rumi-materials` (a dev-dependency, `lookup` at 293.15 K) for the barrel and N-BK7 by value for the lenses,
 bottom 293.15 K and top 313.15 K; each `export.json` against ADR-0018 and `export.schema.json`, and the heat in
-equals the heat out; about a minute). Tolerances: `tests/tolerances.rs`.
+equals the heat out; about a minute), and so do plan #472's `tests/cantilever.rs` (O1: the Tet10 bar clamped at
+z = 0 under a lateral body force, its mean tip u_x against Timoshenko's wL⁴/(8EI) + wL²/(2κGA) within
+`CANTILEVER_TIP_REL`; about 12 s in debug, and it prints Tet4's tip at the same size) and `tests/constrained_bar.rs`
+(O2: the Tet10 bar held at both ends and heated, every node's u and every tet's σ against the uniaxially constrained
+closed form). Tolerances: `tests/tolerances.rs`.
