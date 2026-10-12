@@ -94,7 +94,7 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
         }
     }
     // Mid-edge nodes (ADR-0024): empty for a first-order mesh, else parallel to the corner array.
-    for (t, mids) in mesh.tet_mids.iter().enumerate() {
+    for (t, mids) in mesh.tet_mids.iter().take(tets).enumerate() {
         report.violations.extend(out_of_range(&Site::Tet(t), mids));
     }
     if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != tets {
@@ -567,6 +567,28 @@ mod tests {
                 (Check::Index, &face("gmsh:2", 0)),
                 (Check::Index, &face("gmsh:2", 1)),
             ],
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn index_site_stays_in_tets_for_surplus_mids() {
+        // oracle: property ADR-0024 (`tet_mids` is parallel to `tets`); a caller indexes `tets` by `Site::Tet`,
+        // so a surplus mids entry reports only the parallel-length break, never a site past `tets`.
+        let mut mesh = corner_tet(false);
+        mesh.tet_mids = vec![[0, 1, 2, 3, 0, 1], [0, 1, 2, 3, 0, 99]];
+
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index], "{report}");
+        for v in report.violations() {
+            let Site::Tet(t) = v.site else { continue };
+            assert!(t < 1, "site past tets: {report}");
+        }
+        assert!(
+            report
+                .violations()
+                .iter()
+                .any(|v| v.why.contains("parallel to tets")),
             "{report}"
         );
     }
