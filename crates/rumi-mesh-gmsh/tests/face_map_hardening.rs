@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use rumi_core::Length;
 use rumi_core::tolerance::COINCIDENT;
-use rumi_mesh_gmsh::{mesh_step, open_mesh};
+use rumi_mesh_gmsh::{Error, mesh_step, open_mesh};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -19,8 +19,7 @@ fn fixture(name: &str) -> PathBuf {
 
 /// A fresh directory for one test under `CARGO_TARGET_TMPDIR`, which `cargo clean` removes.
 fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("face-map-hardening-{name}-{}", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("face-map-hardening-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -99,6 +98,14 @@ fn regions_ending_alike_are_an_error_naming_both() {
 #[test]
 fn open_mesh_names_the_missing_file() {
     let dir = scratch("empty");
+    let e = match open_mesh(&dir) {
+        Ok(_) => panic!("open_mesh read an empty directory"),
+        Err(e) => e,
+    };
+    assert!(matches!(e, Error::Io(_)), "{e}");
+    let text = e.to_string();
+    assert!(text.contains("mesh.msh"), "{text}");
+    assert!(text.contains(&dir.display().to_string()), "{text}");
     let e = match open_mesh(&dir) {
         Ok(_) => panic!("open_mesh read an empty directory"),
         Err(e) => e.to_string(),

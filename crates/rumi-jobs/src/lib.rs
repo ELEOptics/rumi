@@ -129,7 +129,7 @@ mod tests {
 
     fn root(name: &str) -> PathBuf {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-jobs-{}-{name}", std::process::id()));
+            .join(format!("rumi-jobs-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

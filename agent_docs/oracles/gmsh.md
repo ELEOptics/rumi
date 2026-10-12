@@ -32,9 +32,10 @@ Protocol (v4), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    same region (`Shapes/a/1/lens`, `Shapes/b/2/lens`), a named solid whose region starts with `gmsh:`
    (kept for unnamed volumes), or a volume tag named twice with different regions, are
    `Error::RegionName` naming it or them, never merged. Solids with the same raw name (instances of one
-   part, or distinct parts a flat export names alike) share one region. Regions are never keyed by the full path (Onshape's instance ids change per export). A volume with no name, or one OCCT
-   named itself (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps
-   region `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
+   part, or distinct parts a flat export names alike) share one region. Regions are never keyed by the
+   full path (Onshape's instance ids change per export). A volume with no name, or one OCCT named itself
+   (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps region
+   `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
    unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.
 
 ## Face-map errors

@@ -71,3 +71,14 @@
   probe's flow emptied the model instead, so that run is not reproduced). A cut by Lens 1 or Lens 3 leaves none
   (the `L1+L3 cut` row prints `orphans=0`). After a cut, list the surfaces with no adjacent volume before
   trusting a `generate(3)` failure to the geometry.
+- 2026-10-11 (#405) — Gmsh 4.15.2, addition to the #390 entry above (orphan faces left by `occ.cut`;
+  `12-cad-healing.md` lines 166-167 hold the same two attempts). Ad hoc, not in `probe4.py`: `removeTool=True`
+  on the cut also leaves the orphans, and `Mesh.MeshOnlyVisible` hiding them fails with `PLC Error`.
+- 2026-10-11 (#424) — Gmsh 4.15.2: `Mesh.MeshSizeMax` is a target, not a cap. With it at 1 mm, the triplet
+  fixture's optical-face edges (`fixtures/step/triplet.step`, six faces `opt:1` to `opt:6`) run from 1.271 mm
+  (opt:2) up to 1.724 mm (opt:6), the longest edge L of each face back-solved from the printed bound with
+  `FACET_SAG` 0.04 mm (#424's issue comment has the table). Budget for up to about 1.7x the size
+  when a bound depends on edge length; `FACET_SAG` takes 2x headroom over (2h)^2/(8 R_min) for this.
+- 2026-10-11 (#438) — correction to the #405 entry above: its "`12-cad-healing.md` lines 166-167" are lines
+  167-168 (`removeTool=True` on 167, `Mesh.MeshOnlyVisible` on 168). Read them in the `Defect table` section of
+  `12-cad-healing.md`, which holds the same two attempts; lines move, the section name does not.

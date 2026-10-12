@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+# oracle: spec #370: no .rs under crates/ names a test dir with std::process::id().
+set -u
+here=$(cd "$(dirname "$0")/../.." && pwd)
+out=$(grep -rnF --include='*.rs' 'process::id()' "$here/crates")
+rc=$?
+if [ $rc -gt 1 ]; then
+  echo "FAIL grep broke (exit $rc)"; exit 2
+fi
+if [ $rc = 0 ]; then
+  echo "FAIL these name a path with process::id():"
+  printf '%s\n' "$out"
+  exit 1
+fi
+echo "ok   no .rs under crates/ names a path with process::id()"

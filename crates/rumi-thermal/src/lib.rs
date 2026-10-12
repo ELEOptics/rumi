@@ -295,6 +295,13 @@ mod tests {
     use rumi_core::Point3;
     use rumi_predicates::{Orientation, orient3d};
 
+    /// A run dir under `target/tmp` with a fixed name, removed (not created) so a rerun starts clean.
+    fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
             x: Length::new(x),
@@ -356,8 +363,7 @@ mod tests {
 
     #[test]
     fn cube_linear_profile_reactions_and_provenance() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let plane = |z| FacePlane {
             axis: Axis::Z,
@@ -414,8 +420,7 @@ mod tests {
 
     #[test]
     fn plane_that_selects_no_face_is_an_error() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-none-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-none");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let off = FacePlane {
             axis: Axis::X,
@@ -446,8 +451,7 @@ mod tests {
     fn uniform_source_splits_between_the_fixed_ends() {
         // Both ends at 300 K: every cube node is on an end, so T stays 300 K and each end's reaction is minus
         // the consistent load on its nodes, -q·V/2 by the cube's symmetry. q = 1e8 W/m³ in V = 1e-9 m³: 0.1 W.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-source-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-source");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let plane = |z| FacePlane {
             axis: Axis::Z,
@@ -483,8 +487,7 @@ mod tests {
 
     #[test]
     fn region_without_a_material_is_an_error_naming_it() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-nomat-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-nomat");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let mut mesh = cube();
         mesh.regions[0] = "glass".to_string();
@@ -512,8 +515,7 @@ mod tests {
 
     #[test]
     fn material_for_no_region_is_an_error_naming_it() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-extramat-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-extramat");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let plane = |z| FacePlane {
             axis: Axis::Z,
@@ -549,8 +551,7 @@ mod tests {
 
     #[test]
     fn convection_on_an_unknown_face_is_an_error_naming_it() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-conv-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-conv");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let e = steady_run_with(
             &cube(),
@@ -569,8 +570,7 @@ mod tests {
 
     #[test]
     fn convection_on_a_fixed_face_is_an_error_naming_it() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convfix-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convfix");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [(
             FacePlane {
@@ -597,8 +597,7 @@ mod tests {
     #[test]
     fn convection_on_a_face_twice_is_an_error_naming_it() {
         // The rustdoc's invariant (the tags' flows sum to -∫ q dV) needs each tag counted once.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convtwice-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convtwice");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let e = steady_run_with(
             &cube(),
@@ -619,8 +618,7 @@ mod tests {
     fn convection_on_a_wholly_fixed_face_is_an_error_naming_it() {
         // z = 0 and z = 1 fix all 8 nodes, so t:x0 lies in no fixed plane yet every node of it is fixed:
         // its h and T∞ would never enter the solve.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convallfixed-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convallfixed");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [0.0, 1.0].map(|z| {
             (
@@ -650,8 +648,7 @@ mod tests {
     fn convection_on_a_partly_fixed_face_is_allowed() {
         // The rustdoc: a tag partly fixed (an edge on a fixed tag) is allowed. t:x0 shares its z = 1 edge
         // (nodes 4, 6) with the fixed t:z1; its nodes 0 and 2 stay free.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convedge-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convedge");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [(
             FacePlane {
@@ -676,8 +673,7 @@ mod tests {
     fn convective_and_fixed_flows_balance_and_convection_is_a_run_input() {
         // Fixed at 400 K on z = 1, convection to 300 K on z = 0 (both its tags), no source: in steady state
         // the heat in through z = 1 leaves through z = 0, and the reactions of all three tags sum to zero.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convbal-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convbal");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [(
             FacePlane {
@@ -719,8 +715,7 @@ mod tests {
     fn convection_order_does_not_change_the_run_id() {
         // ADR-0010: a run id is the hash of its inputs, and the same convections in either order are the
         // same inputs.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-convorder-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-convorder");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let q0 = HeatGeneration::default();
         let run = |conv: &[Convection]| {
@@ -735,8 +730,7 @@ mod tests {
 
     #[test]
     fn two_materials_for_no_region_are_one_error_naming_both() {
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-extramat2-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-extramat2");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let plane = |z| FacePlane {
             axis: Axis::Z,
@@ -770,8 +764,7 @@ mod tests {
     fn negative_h_is_an_error_naming_the_face() {
         // A negative h moves heat from cold to hot (a small |h| still factors; a large one fails as
         // Singular, naming the wrong cause). A non-finite h is rejected the same way.
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
-            .join(format!("rumi-thermal-negh-{}", std::process::id()));
+        let root = fresh_dir("rumi-thermal-negh");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [(
             FacePlane {
