@@ -39,7 +39,9 @@ and linear elasticity with thermal strain; conduction is Tet4 only.
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
-  constant in each tet. `loads.body_force` does not enter.
+  constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
+  (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
+  does not enter.
 - `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
   `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
@@ -60,7 +62,7 @@ and linear elasticity with thermal strain; conduction is Tet4 only.
   the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
   the consistent body force (N times a quadratic b). ΔT and the body force are interpolated by the shape
   functions from all ten nodes. A non-positive Jacobian at a quadrature point is `Error::Singular` naming
-  the tet. `element_stress` is still Tet4 only (corners, constant gradients) until plan #472's stress item.
+  the tet.
 - Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
