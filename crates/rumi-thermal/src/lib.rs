@@ -78,7 +78,9 @@ pub fn run_steady_with_convection(
 }
 
 /// `run_steady_with_convection` with the mesh given as a [`MeshSpec`] (size and element order); `Linear` is
-/// `run_steady_with_convection` (the same run). `Quadratic` is `Error::NotImplemented` until plan #472's A4.
+/// `run_steady_with_convection` (the same run). `Quadratic` meshes a Tet10 mesh with Gmsh;
+/// conduction solves on the corner nodes and each mid-edge node takes the mean of its edge's two corner
+/// temperatures (ADR-0024).
 pub fn run_steady_meshed(
     step: &Path,
     spec: &MeshSpec,

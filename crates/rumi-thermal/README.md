@@ -16,8 +16,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   generated.
 - `run_steady_meshed(step, &MeshSpec, fixed, convection, k, q, runs_root)`: `run_steady_with_convection` with
   the mesh given as a `MeshSpec { size, order }` (re-exported with `ElementOrder` from `rumi-mesh-gmsh`);
-  `run_steady_from_step` and `run_steady_with_convection` call it with `Linear`. `Quadratic` is
-  `Error::NotImplemented` until plan #472's A4.
+  `run_steady_from_step` and `run_steady_with_convection` call it with `Linear`. `Quadratic` meshes a
+  Tet10 mesh with Gmsh; conduction solves on the corner nodes and each mid-edge node takes the mean of its
+  edge's two corner temperatures (ADR-0024).
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
   convection `h (T − T∞)` on each boundary tag a `Convection { face, h, ambient }` names
   (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed (or whose every node other tags
