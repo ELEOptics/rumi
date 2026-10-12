@@ -228,6 +228,37 @@ fn tet10_mid_out_of_range_fails_index() {
     let tets = vec![[0, 1, 2, 3], [0, 2, 1, 4]];
     let mut m = mesh(nodes, tets.clone(), skin(&tets));
     m.tet_mids = vec![[5, 6, 7, 8, 9, 10], [7, 6, 5, 11, 12, 99]];
+    // Each skin triangle carries its in-range mid-edge nodes (edges 0-1, 1-2, 2-0), as a Tet10 mesh does, so
+    // tet 1's mid is the only violation.
+    let edge_mid = |a: usize, b: usize| {
+        let key = (a.min(b), a.max(b));
+        [
+            (0, 1, 5),
+            (1, 2, 6),
+            (0, 2, 7),
+            (0, 3, 8),
+            (1, 3, 9),
+            (2, 3, 10),
+            (0, 4, 11),
+            (2, 4, 12),
+            (1, 4, 13),
+        ]
+        .iter()
+        .find(|e| (e.0, e.1) == key)
+        .map(|e| e.2)
+        .expect("a skin edge is one of the nine mesh edges")
+    };
+    let skin_mids = skin(&tets)
+        .iter()
+        .map(|t| {
+            [
+                edge_mid(t[0], t[1]),
+                edge_mid(t[1], t[2]),
+                edge_mid(t[2], t[0]),
+            ]
+        })
+        .collect();
+    m.boundary_mids = BTreeMap::from([("gmsh:1".to_string(), skin_mids)]);
     let report = m.validate();
     assert_eq!(report.ran(), [Check::Index], "{report}");
     assert!(
