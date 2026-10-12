@@ -1,7 +1,7 @@
 # rumi-fem
 
-In-house Tet4 finite elements (ADR-0006). Walking-skeleton subset of plan #4: steady conduction and linear
-elasticity with thermal strain; Tet10 later.
+In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
+and linear elasticity with thermal strain; conduction is Tet4 only.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
@@ -54,7 +54,14 @@ elasticity with thermal strain; Tet10 later.
   zero or negative volume is not an error: a node whose tet volumes sum to zero gets non-finite values, and a
   negative-volume tet skews its nodes' means; callers check for non-finite values, as
   `rumi_structural::run_static_with` does.
-- Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
+- Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
+  the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
+  mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
+  the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
+  the consistent body force (N times a quadratic b). ΔT and the body force are interpolated by the shape
+  functions from all ten nodes. A non-positive Jacobian at a quadrature point is `Error::Singular` naming
+  the tet. `element_stress` is still Tet4 only (corners, constant gradients) until plan #472's stress item.
+- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -70,6 +77,11 @@ a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes wit
 (ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). Its stress tests use one
 tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, and free thermal expansion
 u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
+`tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
+monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
+(ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
+`Singular`. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
+midpoints. The unit tests in
 `src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
 every face and no fixed node, T = T∞ everywhere; on one tet with a fixed node on the convective triangle and

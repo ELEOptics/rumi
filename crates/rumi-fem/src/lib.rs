@@ -1,5 +1,6 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
-//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet.
+//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet. `solve_elastic` also
+//! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
@@ -11,6 +12,7 @@ use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 mod assemble;
 mod elastic;
 mod stress;
+mod tet10;
 mod tet4;
 
 #[cfg(test)]
@@ -124,6 +126,34 @@ pub(crate) fn one_tet() -> rumi_mesh::VolumeMesh {
         tets: vec![[0, 1, 2, 3]],
         ..Default::default()
     }
+}
+
+/// `mesh` with each tet's six mid-edge nodes at the chord midpoints, shared between tets: `tet_mids` in
+/// VTK edge order (0-1, 1-2, 2-0, 0-3, 1-3, 2-3), the new nodes appended after the corners. Boundary
+/// triangles are left as they are (no `boundary_mids`).
+#[cfg(test)]
+pub(crate) fn promote_tet10(mut mesh: rumi_mesh::VolumeMesh) -> rumi_mesh::VolumeMesh {
+    use rumi_core::{Length, Point3};
+    let mut mids = BTreeMap::new();
+    let mut tet_mids = Vec::new();
+    for t in &mesh.tets {
+        let ids = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]].map(|[a, b]| {
+            let key = (t[a].min(t[b]), t[a].max(t[b]));
+            *mids.entry(key).or_insert_with(|| {
+                let (p, q) = (mesh.nodes[key.0], mesh.nodes[key.1]);
+                let mid = |u: Length, v: Length| Length::new(0.5 * (u.value() + v.value()));
+                mesh.nodes.push(Point3 {
+                    x: mid(p.x, q.x),
+                    y: mid(p.y, q.y),
+                    z: mid(p.z, q.z),
+                });
+                mesh.nodes.len() - 1
+            })
+        });
+        tet_mids.push(ids);
+    }
+    mesh.tet_mids = tet_mids;
+    mesh
 }
 
 #[cfg(test)]
