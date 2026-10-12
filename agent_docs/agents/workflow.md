@@ -102,7 +102,9 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
 - **Pushes** (Pushover). Normal: a decision is needed (with its code), a plan PR's head failed CI (`<name>: CI failed on PR #<p>`, once per head, naming the failed checks; `/orchestrate` sorts a failed head at the next milestone or plan end (a ready PR's at once, by Plan end's Failed branch)), an escalation was closed without an
   answer and reopened, a plan PR is ready for review, a run stopped partway and left its tree dirty
   (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
-  `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is). Low: an answer was applied, a run failed, a plan issue
+  `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is), the account's usage
+  reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
+  (`usage under limit, runs resume`). Low: an answer was applied, a run failed, a plan issue
   has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
@@ -111,7 +113,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   (`<repo>: not pinned any more`, logged as `skipped: unpinned`), a `Director` line for this Mac isn't exactly the
   pin (`<repo>: Director line not recognised`, quoting it), `~/.config/cure`
   couldn't fast-forward for a day (`<host>: config stuck (dirty | diverged | pull failed)`; this Mac runs with old
-  settings until it's clean).
+  settings until it's clean), the usage reading failed (`usage reading failed: <reason>`, once per stretch).
 - **Escalations**: a question you own becomes a `decision-needed` issue with Context, Options and its
   Decision rights row. Options is a table `| Choice (type this) | Option | Trade-off |`, one row per option;
   Choice is one lowercase word, the recommended row first with `(recommended)` after its word, e.g.
