@@ -14,13 +14,15 @@
 /// base, is 4.6e-4 mm.
 /// Plan #453's O1 holds the same on `triplet.step` at 2 mm (u_max about 1e-2 mm over the 14.5 mm barrel
 /// radius and 21.4 mm length, 4.6e-4 mm per mm): Tet4 is exact for the linear field whatever E of each
-/// region, and the measured largest error is 2.2e-13 mm.
+/// region. `triplet_uniform_heating_expands_freely` prints a largest error of 5.6e-14 mm over all nodes (5.2e-14 mm on
+/// `opt:` faces) (`cargo test -p rumi-structural --test triplet_run -- --nocapture`).
 pub const DISPLACEMENT_MM: f64 = 1e-8;
 
 /// Nodal temperature error, in K, of a uniform-temperature run (plan #453, O1): the constant Dirichlet
 /// data is exact in Tet4, so only the direct solve's roundoff remains. The same argument and value as
 /// `rumi-thermal`'s `TEMPERATURE_K` (`crates/rumi-thermal/tests/tolerances.rs`, not reachable from this
-/// crate's tests); the measured largest error on the triplet is 1.4e-12 K.
+/// crate's tests); `triplet_uniform_heating_expands_freely` prints a largest error of 1.0e-12 K over all nodes
+/// (9.1e-13 K on `opt:` faces) (`cargo test -p rumi-structural --test triplet_run -- --nocapture`).
 pub const TEMPERATURE_K: f64 = 1e-6;
 
 /// Relative L2 error, over the nodes, of the O4 column's displacement against (0, 0, −ρ|g|·(L·z − z²/2)/E)
