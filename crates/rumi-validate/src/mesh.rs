@@ -54,7 +54,7 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
 }
 
 /// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
-/// `boundary_mids` are parallel to their corner arrays. True when no
+/// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is). True when no
 /// violation was found.
 fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
@@ -147,6 +147,19 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
                 });
             }
         }
+    }
+    // ADR-0024: a Tet4 mesh has both mid arrays empty; `face_nodes(tag, true)` would add nodes of no tet.
+    if mesh.tet_mids.is_empty()
+        && let Some(tag) = mesh.boundary_mids.keys().next()
+    {
+        report.violations.push(Violation {
+            check: Check::Index,
+            site: Site::Face {
+                tag: tag.clone(),
+                triangle: 0,
+            },
+            why: "has boundary_mids on a mesh with no tet_mids".to_string(),
+        });
     }
     report.violations.len() == before
 }
@@ -624,6 +637,25 @@ mod tests {
         assert!(report.ran().contains(&Check::Index), "{report}");
         assert!(
             !report.violations().iter().any(|v| v.check == Check::Index),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn index_fails_boundary_mids_without_tet_mids() {
+        // oracle: property ADR-0024 (both mid arrays are empty for a Tet4 mesh); `boundary_mids` with no
+        // `tet_mids` makes `face_nodes(tag, true)` add nodes that belong to no tet.
+        let mut mesh = corner_tet(false);
+        mesh.boundary_mids = BTreeMap::from([("gmsh:1".to_string(), vec![[3, 3, 3]])]);
+
+        let report = mesh.validate();
+        assert_eq!(report.ran(), [Check::Index], "{report}");
+        assert_eq!(report.violations().len(), 1, "{report}");
+        assert_eq!(report.violations()[0].site, face("gmsh:1", 0), "{report}");
+        assert!(
+            report.violations()[0]
+                .why
+                .contains("boundary_mids on a mesh with no tet_mids"),
             "{report}"
         );
     }
