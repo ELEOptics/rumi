@@ -120,7 +120,7 @@ pub fn run_static_with(
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
 
-    let material_tet = material_per_tet(&mesh, materials)?;
+    let material_tet = rumi_mesh::per_region(&mesh, materials, "elastic material")?;
 
     // Nodal temperatures, by node id.
     let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
@@ -274,15 +274,6 @@ pub fn run_static_with(
     let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
-}
-
-/// The elastic material of each tet, by its region's name (`rumi_mesh::per_region`: every region with no
-/// material and every material for no region in one `Error::Failed`).
-fn material_per_tet(
-    mesh: &rumi_mesh::VolumeMesh,
-    materials: &BTreeMap<String, ElasticMaterial>,
-) -> Result<Vec<ElasticMaterial>, Error> {
-    rumi_mesh::per_region(mesh, materials, "elastic material")
 }
 
 /// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming
@@ -471,7 +462,8 @@ mod tests {
             alpha: rumi_core::Cte::new(23.0e-6),
         };
         let materials = BTreeMap::from([("metal".to_string(), m), ("glas".to_string(), m)]);
-        let r = material_per_tet(&mesh, &materials);
+        let r: Result<Vec<ElasticMaterial>, Error> =
+            rumi_mesh::per_region(&mesh, &materials, "elastic material");
         assert!(
             matches!(r, Err(Error::Failed { what: "material", ref detail })
                 if detail.contains("regions with no elastic material: foam, glass")
