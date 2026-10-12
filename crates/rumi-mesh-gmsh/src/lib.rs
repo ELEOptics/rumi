@@ -212,9 +212,10 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
 /// [`Error::Io`] whose text names the file. Two solids with different names whose last `/` component is
 /// equal, a named solid whose region starts with `gmsh:` (kept for unnamed volumes), or a volume tag
-/// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the same
-/// raw name (instances of one part, or distinct parts a flat export names alike) share one region. The client-side `gmsh:<id>` checks are defence in depth for a
-/// run directory this `mesh.py` did not write (#145).
+/// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
+/// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
+/// The client-side `gmsh:<id>` checks are defence in depth for a run directory this `mesh.py` did not
+/// write (#145).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = read_named(&run_dir.join("mesh.msh"), |p| std::fs::read_to_string(p))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
