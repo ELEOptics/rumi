@@ -24,6 +24,6 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 
 ## Test
 
-`cargo test -p rumi-ccx --test cross_check -- --nocapture --ignored`: O4 (the bar) and O5 (the triplet) run
-rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They stay
-`#[ignore]`d until #495 (C8).
+`cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
+rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
+and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
