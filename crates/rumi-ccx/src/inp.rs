@@ -107,7 +107,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     }
     let kind = if tet10 { "C3D10" } else { "C3D4" };
     for (i, (name, tets)) in regions.iter().enumerate() {
-        writeln!(out, "** region {name}").unwrap();
+        writeln!(out, "** region {}", name.escape_debug()).unwrap();
         writeln!(out, "*ELEMENT, TYPE={kind}, ELSET=REGION{}", i + 1).unwrap();
         for &t in tets {
             let mut ids = mesh.tets[t].to_vec();
@@ -372,6 +372,30 @@ mod tests {
         );
         m.k.insert("a".to_string(), Conductivity::new(167.0));
         m
+    }
+
+    /// oracle: spec CalculiX manual: a line starting `**` is a comment, one starting `*` a keyword card. A
+    /// region name holding a newline adds no card line: every card line equals one of the plain-name deck.
+    #[test]
+    fn region_name_newline_stays_a_comment() {
+        let cards = |inp: &str| -> Vec<String> {
+            inp.lines()
+                .filter(|l| l.starts_with('*') && !l.starts_with("**"))
+                .map(str::to_string)
+                .collect()
+        };
+        let plain = cards(&write_model(&one_tet10(), &model()).unwrap());
+        let evil = "a\n*BOUNDARY\nNALL, 1, 1, 0";
+        let mut mesh = one_tet10();
+        mesh.regions = vec![evil.to_string()];
+        let mut m = model();
+        let mat = m.materials["a"];
+        let k = m.k["a"];
+        m.materials = BTreeMap::from([(evil.to_string(), mat)]);
+        m.k = BTreeMap::from([(evil.to_string(), k)]);
+        let inp = write_model(&mesh, &m).unwrap();
+        assert_eq!(cards(&inp), plain);
+        assert!(inp.contains("** region a\\n*BOUNDARY"));
     }
 
     #[test]
