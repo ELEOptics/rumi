@@ -305,6 +305,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: [#559] `accept` applied: CR [#555] accepted, work item [#560] joins M3; review round 2 after it, [#557], [#558] and [#556] land
 - 2026-10-12 headless: review M3 round 2: 0 blocking; backlog [#561] and [#562] into M3 (small, named, in `rumi-ccx` files M3 changed); [#563] (`tag_nodes` built twice) stays a plain issue, a refactor with no test that `check-tests-touched.sh` fails, as [#511]; round 3 after they land (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M3 round 3: 0 blocking; backlog [#564] into M3 (`rumi-ccx` docs that [#561] and [#562] made incomplete); [#565] (`finite` check duplicated in `inp.rs`) stays a plain issue, a refactor with no test, as [#563]; round 4 after it lands, and later small findings stay plain issues (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M3 round 4: 1 blocking, CR [#566] (the `run_static` rustdoc inherits `run_thermal`'s errors, so says it rejects a Tet10 mesh since [#562]); blocking after round 2 is a dispute, so it is escalated to the user; backlog [#567] and [#568] found after round 3 stay plain issues (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -417,4 +418,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#563]: https://github.com/ELEOptics/rumi/issues/563
 [#564]: https://github.com/ELEOptics/rumi/issues/564
 [#565]: https://github.com/ELEOptics/rumi/issues/565
+[#566]: https://github.com/ELEOptics/rumi/issues/566
+[#567]: https://github.com/ELEOptics/rumi/issues/567
+[#568]: https://github.com/ELEOptics/rumi/issues/568
 [#94]: https://github.com/ELEOptics/rumi/issues/94
