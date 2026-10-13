@@ -90,6 +90,7 @@ Drafted after the dependency answer.
 ## Change log
 
 - 2026-10-12 headless: draft published; escalated the `tokio` dependency and the `rust-version` bump that `rmcp` 3.5.1 needs (row: adding a dependency, user).
+- 2026-10-13 [#573] (user): tokio
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -100,4 +101,5 @@ Drafted after the dependency answer.
 [#563]: https://github.com/ELEOptics/rumi/issues/563
 [#568]: https://github.com/ELEOptics/rumi/issues/568
 [#572]: https://github.com/ELEOptics/rumi/issues/572
+[#573]: https://github.com/ELEOptics/rumi/issues/573
 [#94]: https://github.com/ELEOptics/rumi/issues/94
