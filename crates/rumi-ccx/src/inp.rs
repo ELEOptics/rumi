@@ -35,9 +35,22 @@ fn bad(detail: String) -> Error {
     Error::Model { detail }
 }
 
-/// A float as the `.inp` carries it: shortest exact `e` form.
+/// The widest data field ccx 2.23 reads: a longer one fails the card (`*ERROR reading *NODE`), found by
+/// bisecting a gmsh bar deck against the binary (CR #547).
+const FIELD_WIDTH: usize = 20;
+
+/// A float as the `.inp` carries it: shortest exact `e` form, or when that is wider than ccx's
+/// [`FIELD_WIDTH`] the most significant digits that fit (at least 13, round-off for the oracle).
 fn num(x: f64) -> String {
-    format!("{x:e}")
+    let s = format!("{x:e}");
+    if s.len() <= FIELD_WIDTH {
+        return s;
+    }
+    (0..17)
+        .rev()
+        .map(|p| format!("{x:.p$e}"))
+        .find(|s| s.len() <= FIELD_WIDTH)
+        .expect("a one-digit mantissa and exponent fit")
 }
 
 /// Appends `ids` (rumi ids, written 1-based) as data lines of at most 16 per line, as the manual allows.
@@ -297,6 +310,32 @@ mod tests {
     use super::*;
     use rumi_core::HeatTransferCoeff;
     use rumi_core::units::{Cte, Point3, Ratio, Stress};
+
+    /// oracle: property. A value whose shortest form is wider than ccx's field is written with the most
+    /// digits that fit it; a short one is written as its shortest form, which parses back bit-exact.
+    #[test]
+    fn num_fits_the_ccx_field() {
+        for x in [5.0919685802133414e-3, -1.2345678901234567e-10] {
+            let s = num(x);
+            assert!(format!("{x:e}").len() > FIELD_WIDTH);
+            assert!(s.len() <= FIELD_WIDTH, "{s}");
+            let p = s
+                .split('.')
+                .nth(1)
+                .unwrap()
+                .split('e')
+                .next()
+                .unwrap()
+                .len();
+            assert_eq!(s, format!("{x:.p$e}"));
+            assert!(format!("{x:.q$e}", q = p + 1).len() > FIELD_WIDTH);
+        }
+        for x in [0.1, -3.25e-2, 0.0] {
+            let s = num(x);
+            assert_eq!(s, format!("{x:e}"));
+            assert_eq!(s.parse::<f64>().unwrap().to_bits(), x.to_bits());
+        }
+    }
 
     fn pt(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
