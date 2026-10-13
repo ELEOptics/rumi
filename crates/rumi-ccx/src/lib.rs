@@ -45,11 +45,6 @@ pub enum Error {
     },
     /// Writing the run directory or reading `job.dat`.
     Io(std::io::Error),
-    /// The path is not built yet.
-    NotImplemented {
-        /// What is missing.
-        what: &'static str,
-    },
 }
 
 impl std::fmt::Display for Error {
@@ -63,7 +58,6 @@ impl std::fmt::Display for Error {
             Error::Dat { detail } => write!(f, "ccx job.dat: {detail}"),
             Error::Model { detail } => write!(f, "ccx model: {detail}"),
             Error::Io(e) => write!(f, "ccx run directory: {e}"),
-            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
         }
     }
 }
@@ -262,6 +256,41 @@ mod tests {
     use super::*;
     use rumi_core::{Point3, units::Conductivity as K};
     use rumi_structural::Axis;
+
+    /// Each `Error` variant's Display names its cause. The match is exhaustive on purpose: a new variant
+    /// must be named here, and a variant nothing returns does not belong.
+    #[test]
+    fn error_display_names_each_variant() {
+        let failed = std::process::Command::new("false").status().unwrap();
+        let errors = [
+            Error::CcxUnavailable {
+                detail: "d1".into(),
+            },
+            Error::CcxFailed {
+                status: failed,
+                tail: "t1".into(),
+            },
+            Error::Dat {
+                detail: "d2".into(),
+            },
+            Error::Model {
+                detail: "d3".into(),
+            },
+            Error::Io(std::io::Error::other("io1")),
+        ];
+        for e in &errors {
+            let (needle, cause) = match e {
+                Error::CcxUnavailable { .. } => ("ccx 2.23 is not usable", "d1"),
+                Error::CcxFailed { .. } => ("ccx failed", "t1"),
+                Error::Dat { .. } => ("ccx job.dat", "d2"),
+                Error::Model { .. } => ("ccx model", "d3"),
+                Error::Io(_) => ("ccx run directory", "io1"),
+            };
+            let shown = e.to_string();
+            assert!(shown.contains(needle), "{shown}");
+            assert!(shown.contains(cause), "{shown}");
+        }
+    }
 
     fn pt(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {

@@ -20,7 +20,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
   (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
-  written as a model), `Io`, `NotImplemented`.
+  written as a model), `Io`.
 
 ## Test
 
