@@ -1,7 +1,7 @@
 # Plan [#572]: Agents
 
-Status: draft
-Branch: `plan/572-agents` PR: none yet Depends on: plan [#472] Roadmap: `agent_docs/roadmap.md`, row L
+Status: approved 2026-10-13
+Branch: `plan/572-agents` PR: draft (opened at publish) Depends on: plan [#472] Roadmap: `agent_docs/roadmap.md`, row L
 
 ## Problem
 
@@ -11,95 +11,194 @@ and no guide to read. Row L adds MCP tools over the pipeline (E8-01 to E8-03), a
 (E8-05), the guide and its contract tests (E8-06), and `inspect_mesh` (E4-03), the tool behind E8-02's
 `inspect`.
 
-## Ground truth (2026-10-12)
+## Ground truth (2026-10-13)
 
 - Entry points, all synchronous and all writing through `rumi-jobs`:
   - `mesh_step` and `mesh_step_spec` (`crates/rumi-mesh-gmsh/src/lib.rs:132,163`)
   - `open_mesh` (`:269`), which runs every `rumi-validate` check
   - `run_steady_meshed` and `run_steady_with_convection` (`crates/rumi-thermal/src/lib.rs:84,64`). `steady_run_with` is private (`:168`).
-  - `run_static_with` (`crates/rumi-structural/src/lib.rs:141`)
-- How faces are selected: fixed temperatures by `FacePlane`, mounts and convection by face name.
+    Both take the STEP and a `MeshSpec` and mesh it themselves through `mesh_step_spec`, so the mesh run is
+    their upstream and has the id a separate mesh call with the same STEP and spec gets (ADR-0010).
+  - `run_static_with(thermal_run, &StaticInput, runs_root)` (`crates/rumi-structural/src/lib.rs:141`);
+    `StaticInput` holds `t_ref`, materials by region, body force, rollers, mounts and `nodal_stress` (`:36`).
+- How faces are selected: fixed temperatures and rollers by `FacePlane`, mounts and convection by face name.
 - No input type derives `Deserialize` or `JsonSchema`. The only `schemars` use is `crates/rumi-mesh/src/export.rs:288` (0.8).
 - `rumi-jobs` (`crates/rumi-jobs/src/lib.rs`):
-  - `Run::create` and `Run::open` only: no submit, status or cancel.
+  - `Run::create` and `Run::open` only: no submit, status or cancel (ADR-0008 asks for them on long calls).
   - No cache hits: an existing run is rewritten (`:86`).
   - No async anywhere in the workspace.
-- `rumi_validate::Report` gives `violations()`, `dihedral_histogram()` and min and max dihedral.
-  `write_vtk` (`crates/rumi-mesh/src/vtk.rs:12`) writes no cell data.
+- `rumi_validate::Report` gives `violations()`, `dihedral_histogram()` and min and max dihedral; the per-tet
+  dihedrals are computed in `crates/rumi-validate/src/quality.rs:46` (private). No aspect ratio exists.
+- `write_vtk` (`crates/rumi-mesh/src/vtk.rs:12`) writes no cell data; `tools/render/render.py` reads point data only.
+- The bar free-expansion run in code: `crates/rumi-structural/tests/o2_free_expansion.rs` (both ends at
+  T0 + ΔT, three rollers, region `gmsh:1`).
 - `docs/` does not exist. `check.sh --fast` finds a new crate by its directory, so no script change is needed.
 - `deny.toml` allows MIT, Apache-2.0, BSD, ISC and Unicode-3.0.
 - `rmcp` 3.5.1 (crates.io, 2026-10-05, Apache-2.0):
   - `rust-version` 1.88. The workspace says 1.85; local rustc is 1.94.
   - Its default features include `server` and `macros`. It re-exports `schemars` 1.x as `rmcp::schemars` (`src/lib.rs:40`), so the workspace's `schemars = "0.8"` can stay.
   - Its `transport::io::stdio()` returns tokio's stdin and stdout, and it does not re-export tokio. A server binary therefore needs `tokio` (1.53.2, MIT) as a direct dependency, with features `rt`, `macros` and `io-std`.
-  - `tokio` is not in `[workspace.dependencies]`, and adding a dependency is the user's decision (Decision rights). Escalated before scoping.
+  - `tokio` added and `rust-version` raised to 1.88 by the user's answer on [#573].
+- No argument-parsing crate in the workspace (`clap` would be a new dependency).
 
-## Outcomes (draft, pending the dependency answer)
+## Outcomes
 
 Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
 
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
-| O1 | `rumi-cli` runs mesh → thermal → structural on `bar.step`. Each step is a `rumi-jobs` run, in a scripted session in the local gate | given `bar.step`, R1's end temperatures and roller supports; when `rumi mesh`, `rumi thermal` and `rumi structural` run in turn, each taking the previous step's run id; then each prints its run id and the structural `nodal.json` has u = αΔT·x | `closed-form` free expansion u = αΔT·x (R1) | `crates/rumi-cli/tests/session.rs::bar_session` |
-| O2 | The mesh, thermal and structural MCP servers list their tools with input schemas. A stdio client run gives the run ids the CLI gives | given the O1 inputs; when a client calls each server's tools over stdio; then `tools/list` gives every tool a schema and each call returns the CLI's run id | `property` same inputs, same content-hashed run id (ADR-0010) | `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` |
-| O3 | `inspect_mesh` prints the worst elements, the dihedral histogram and the validate report. It writes dihedral and aspect ratio as VTK cell data | given hand-built tets of known shape; when inspected; then the report and the cell data give their dihedral angles | `closed-form` dihedral angles of a regular tet (arccos 1/3) and a right-corner tet | `crates/rumi-validate/tests/inspect.rs::known_tets` |
-| O4 | `docs/agent-guide.md` names every tool, and contract tests hold it to the servers and the CLI | given the guide; when the contract test reads its tool table; then every tool exists in the servers and the CLI, and every listed failure returns its documented error. A fresh agent completes a run from the guide alone | `spec` the guide; `user` the human watches (R7) | `crates/rumi-cli/tests/contract.rs::guide_matches_tools` |
+| O1 | `rumi` (crate `rumi-cli`) runs mesh → thermal → structural on `bar.step`, each step a `rumi-jobs` run, in a scripted session in the local gate | given `bar.step`, both ends at T0 + ΔT and three rollers (as `o2_free_expansion.rs`) as request JSON files; when `rumi mesh`, `rumi thermal_steady` and `rumi structural_static` run in turn; then each prints a run id, the thermal manifest's upstream holds the mesh run id, the structural request takes the thermal run id, and the structural `nodal.json` has u = αΔT·x at every node | `closed-form` free expansion u = αΔT·x (R1) | `crates/rumi-cli/tests/session.rs::bar_session` |
+| O2 | The mesh, thermal and structural MCP servers list their tools with input schemas over stdio, and a client run gives the run ids the CLI gives | given the O1 request files; when an `rmcp` client spawns each server and calls its tools, directly and through `submit`, `status` and `result`; then `tools/list` gives every tool an input schema and each result is the CLI's run id for the same request | `property` same inputs, same content-hashed run id (ADR-0010) | `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` |
+| O3 | `inspect` prints the worst elements, the dihedral histogram and the validate report of a mesh run, and writes per-tet dihedral and aspect ratio as VTK cell data | given a regular tet and a right-corner tet built in the test; when inspected; then the per-tet values and the report give their dihedral angles and the regular tet's aspect ratio is 1 (the VTK cell data is checked by M3's tool item) | `closed-form` regular tet: six dihedrals arccos(1/3); right-corner tet (0,0,0),(1,0,0),(0,1,0),(0,0,1): three 90° and three arccos(1/√3) | `crates/rumi-validate/tests/inspect.rs::known_tets` |
+| O4 | `docs/agent-guide.md` names every tool, and contract tests hold it to the servers and the CLI; a fresh agent completes a run from the guide alone | given the guide; when the contract test reads its tool and error tables; then every tool exists in `rumi-mcp`'s tool table (the one `rumi tools` and the three servers' `tools/list` read; O2 proves the servers list it over stdio) and in `rumi tools`' output, and every listed failure (missing STEP, unknown face name, unknown region) makes `rumi` print its documented error kind. Then the human watches a fresh agent run (R7) | `spec` the guide; `user` the human watches (R7) | `crates/rumi-cli/tests/contract.rs::guide_matches_tools` |
 
-## Non-goals (draft)
+## Non-goals
 
 - `rumi-mcp-geom`: v1 has no geometry code outside `mesh_step`, which imports and tags in one step. The B-rep core row in v2 adds it.
-- Cache hits in `rumi-jobs` (E2-04's reuse): no outcome needs it.
+- Cache hits in `rumi-jobs` (E2-04's reuse): no outcome needs it. A repeated call rewrites the same run directory.
 - An HTTP or SSE transport: stdio is enough for an agent on the same machine.
+- `render.py` drawing cell data: an agent reads the text report; the cell data opens in ParaView. Next plan that touches `tools/render/`.
+- A CLI job queue: `rumi` runs each tool to completion in its process; `status`, `result` and `cancel` are MCP-only, where the server process outlives a call.
+- Cancelling a solve mid-way: no solver has a cancellation point. `cancel` drops the job; the thread finishes and its run directory stays valid.
+- E4-03's "cell data that `tools/render/render.py` draws": E4-03 lands without the render part; the plan's last commit notes it on the roadmap's E4-03 row.
 
 ## Existing issues
 
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
-| [#568] | absorb | the `CLAUDE.md` subprocess boundary and README layout lines, next to the Commands line E8-05 adds (Core, listed) |
-| [#514] | absorb | `vtk.rs` header, which E4-03's cell data edits |
-| [#525] | absorb | `Index` sites, which the `inspect_mesh` report prints |
+| [#568] | absorb | reuse as M4's `CLAUDE.md` and `README.md` item, beside the Commands line E8-05 adds (Core, listed) |
+| [#514] | absorb | `vtk.rs` header, rewritten by M3's cell-data item |
+| [#525] | absorb | reuse as M3's `Index` sites item: the `inspect` report prints those sites |
 | [#94] | related | the tools return run ids and file paths and never serialise `VolumeMesh`, so ADR-0024's `String` regions stand |
 | [#530] | related | the tools call `run_static_with`, never `nodal_stress` directly |
 | [#302] | related | no measurement shows it is the slowest test on the meshes inspected here |
-| [#369] | related | the long-call helper's place is settled by the E8-01 spec; absorb only if that spec lists `crates/rumi-jobs` |
+| [#369] | absorb | reuse as M2's guard item: the long-call helper lives in `rumi-jobs` (row L: absorb if it lists `crates/rumi-jobs`); `scripts/tests/no-temp-dir-roots.test.sh` is Core, listed |
 | [#563] | related | the tools wrap the public thermal entry points and leave `steady_run_with` as it is |
 
 ## Constraints and assumptions
 
 - Every tool is a thin wrapper over a typed core function (ADR-0008). Its result is a `rumi-jobs` run (ADR-0010).
-- E8-01 is `[SPEC]`: a spec work item comes first, and the human approves it on its issue (ADR-0012).
+- E8-01 is `[SPEC]`: its spec item comes first and the human approves it on its issue (ADR-0012). The spec
+  fixes the tool names, request fields with units, error kinds, the job lifecycle and the CLI invocation;
+  M1's later items and everything after run `After` it.
+- Request types are new DTOs in `rumi-mcp` (`serde` plus `rmcp::schemars`) that convert to the core types,
+  so no core or phos-consumed type gains a derive. Units sit in field names (`at_mm`, `t_k`), as `nodal.json` does.
+- The CLI takes the same JSON the MCP tool takes: `rumi <tool> <request.json> [--runs <dir>]`. One schema
+  per tool for both, and no argument-parsing dependency.
+- `rumi-mcp`'s lib holds one tool table (name, description, schema, call). `rumi` dispatches over it and
+  `rumi tools` prints it, so a new tool never edits `main.rs`; the servers' routers wrap the same calls.
+- Every discipline tool is synchronous and returns its run id, in the CLI and over MCP. Each server also
+  has `submit {tool, request}` → job id, `status`, `result` and `cancel` for long calls (ADR-0008); the
+  spec fixes the names.
+- `rmcp` features are written out: `server`, `macros` and `transport-io` for the servers (`transport-io` is
+  not a default), `client` and `transport-child-process` as `rumi-mcp`'s dev-dependency. Servers run on
+  `#[tokio::main(flavor = "current_thread")]`, so tokio needs no `rt-multi-thread`.
+- A crate quirk a worker finds (rmcp's features, its `schemars` re-export, MSRV) goes in
+  `agent_docs/knowledge/11-quirks.md` in the same item (`CLAUDE.md`, Workflow).
+- Tests that mesh need Gmsh on `PATH` and fail without it (`CLAUDE.md`). The session runs `bar.step` at
+  5 mm, as `o2_free_expansion.rs` does, so the gate gains seconds, not minutes.
 
 ## Decisions
 
-- ADR-0008 (one server per discipline, CLI mirrors every tool), ADR-0010, ADR-0012, ADR-0024.
-- Core changes, pending the escalation: `Cargo.toml`
-  - `[workspace.dependencies]`: pin `rmcp`, add `tokio`
-  - `[workspace.package]`: `rust-version`
-  - `members`: the new crates
-- `CLAUDE.md` ([#568] and the CLI command).
+- ADR-0008 (one server per discipline, CLI mirrors every tool, long calls through submit, status, result
+  and cancel), ADR-0009, ADR-0010, ADR-0012, ADR-0021, ADR-0024. No new ADR: the spec item records the tool contract.
+- The long-call job table sits in `rumi-jobs`, as ADR-0008 and row L say, as an in-process table keyed by
+  a `JobId`: the run id exists only once the core call hashes its inputs, so a job is not a run directory.
+- Core changes (approved with the plan):
+  - `Cargo.toml` `[workspace.dependencies]`: pin `rmcp = "3.5.1"`, add `tokio` 1 (`rt`, `macros`, `io-std`); `[workspace.package]` `rust-version = "1.88"`; `members`: `crates/rumi-mcp`, `crates/rumi-cli`.
+  - `scripts/tests/no-temp-dir-roots.test.sh` ([#369]).
+  - `CLAUDE.md`: a Commands line for `rumi` and the MCP servers; the Subprocess boundary names CalculiX ([#568]).
+  - Additive public API in `rumi-mesh` (VTK cell data) and `rumi-validate` (`inspect`): nothing phos-core calls changes.
 
 ## Milestones
 
-Drafted after the dependency answer.
+### M1: CLI session on the bar GitHub: `P572 M1: CLI session on the bar`
+
+Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --runs runs/` prints a run id, and
+`rumi thermal_steady` and `rumi structural_static` chain onto it. Proves: O1
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#574] | E8-01 spec: tools, request fields with units, error kinds, job lifecycle, CLI invocation | forced (ADR-0012: E8-01 is `[SPEC]`; the human approves it on the issue) | `agent_docs/specs/E8-01-mcp-tools.md` | none (spec) | none |
+| [#575] | Workspace and crate skeletons; O1 acceptance test skipped | forced (`workflow.md`, TDD: the first item writes them skipped; Core `Cargo.toml` lines listed above; rmcp 3.5.1 needs 1.88, [#573]) | `Cargo.toml`, `crates/rumi-mcp/Cargo.toml` (+ `src/lib.rs`, `README.md`), `crates/rumi-cli/Cargo.toml` (+ `src/main.rs`, `README.md`), `crates/rumi-cli/tests/session.rs`, `agent_docs/knowledge/11-quirks.md` | `crates/rumi-cli/tests/session.rs::bar_session` (ignored) | none |
+| [#576] | `mesh` and `thermal_steady` requests and tool functions | DTOs converting to `MeshSpec`, `FacePlane`, `Convection` and the conductivity map, calling `mesh_step_spec` and `run_steady_meshed`, registered in the tool table, because no core type gains a derive (ADR-0009 newtypes stay serde-free); considered `Deserialize` on the core types, ruled out: `rumi-mesh` and `rumi-thermal` types are phos-consumed API (Core) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::requests_match_core_calls`: a request JSON gives the run id of the direct core call | [#574], [#575] |
+| [#577] | `structural_static` request and tool function | a DTO for every `StaticInput` field (rollers, mounts, materials, body force, `nodal_stress`) calling `run_static_with`, because R7's agent runs mounted parts too; considered rollers only, ruled out: the guide would document a tool that cannot hold a lens | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::structural_request_matches_core_call` | [#576] |
+| [#578] | `rumi` CLI; unskip O1 | dispatch over `rumi-mcp`'s tool table: `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout; `rumi tools` prints each tool's name and JSON schema; an error prints `error: <kind>: <detail>` on stderr and exits 1; hand-parsed `std::env::args` because three arguments need no parser; considered `clap`, ruled out: a new dependency (user's) for three arguments | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/README.md`, `crates/rumi-cli/tests/bar/*.json`, `crates/rumi-cli/tests/session.rs` | `crates/rumi-cli/tests/session.rs::bar_session` (unskipped) | [#577] |
+
+### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
+
+Demo: `bar_over_mcp` in the gate; by hand, `npx @modelcontextprotocol/inspector target/debug/rumi-mcp-thermal`
+lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their schemas. Proves: O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#579] | Long-call jobs (`submit`, `status`, `result`, `cancel`); O2 acceptance test skipped | an in-process job table in `rumi-jobs` keyed by `JobId` (a thread per job, status `running`, `done` with the run id, `failed` with the error kind, or `cancelled`), because the run id is known only when the core call hashes its inputs and only the server process outlives a call, and ADR-0008 and row L put long calls on `rumi-jobs`; considered `status.json` in a run directory, ruled out: no run directory exists until the core call creates it; considered the table in `rumi-mcp`, ruled out: a deviation from ADR-0008's text | `crates/rumi-jobs/src/jobs.rs`, `crates/rumi-jobs/tests/jobs.rs`, `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-jobs/tests/jobs.rs::job_lifecycle`; `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (ignored) | [#578] |
+| [#369] reuse | The temp-dir guard also catches `TMPDIR"` and names the `CARGO_TARGET_DIR` limit in its header | forced ([#369]'s fix; `scripts/` Core, listed) | `scripts/tests/no-temp-dir-roots.test.sh` | the script's own case for a `TMPDIR"` line (run by `scripts/test-scripts.sh`) | [#579] |
+| [#580] | Three stdio servers; unskip O2 | one crate with three binaries (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`), each an `rmcp` `#[tool_router]` over `tools.rs` plus the shared job tools, because they share the request types and job table; the bins are five-line `main`s naming their discipline; considered a crate per server (E8-02's names), ruled out: three manifests and READMEs for five-line `main`s, and ADR-0008 asks for a server per discipline, not a crate | `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/src/bin/*.rs` (five lines each), `crates/rumi-mcp/tests/stdio.rs`, `agent_docs/knowledge/11-quirks.md` | `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (unskipped) | [#579] |
+
+### M3: Inspect a mesh GitHub: `P572 M3: Inspect a mesh`
+
+Demo: `rumi inspect inspect.json` on the bar's mesh run prints the worst 10 tets, the dihedral histogram and
+the validate report, and writes `quality.vtk` with `min_dihedral_rad` and `aspect_ratio` cell data in an
+inspect run. Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#581] | `inspect(&VolumeMesh)`: per-tet min and max dihedral and aspect ratio, worst 10, histogram, the `Report`; O3 acceptance test skipped | a new `rumi-validate` module reusing `quality.rs`'s `tet_dihedrals`, aspect ratio as the normalised radius ratio (Shewchuk 2002, "What is a good linear finite element?", 1 for a regular tet), because the checker crate already holds the geometry and `Report` stays a check list (ADR-0021); considered per-tet values on `Report`, ruled out by ADR-0021; considered the edge-ratio aspect, ruled out: it misses slivers, the tets inspection is for | `crates/rumi-validate/src/inspect.rs`, `crates/rumi-validate/src/quality.rs`, `crates/rumi-validate/tests/inspect.rs` | `crates/rumi-validate/tests/inspect.rs::known_tets` (ignored); `crates/rumi-validate/tests/inspect.rs::worst_first` | none |
+| [#525] reuse | `Index` sites a surplus `boundary_mids` entry at the tag, not a missing triangle | forced ([#525]'s fix: `take` as [#517] did for `tet_mids`) | `crates/rumi-validate/src/mesh.rs`, `crates/rumi-validate/tests/broken_meshes.rs` | `crates/rumi-validate/tests/broken_meshes.rs::surplus_boundary_mids_site` | none |
+| [#582] | VTK cell data; [#514]'s header | a new `write_vtk_cells(mesh, cells)` beside `write_vtk`, because `write_vtk`'s three callers and its phos-visible signature stay; considered a parameter on `write_vtk`, ruled out: a breaking change to an API phos-core may call (Core) | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-mesh/tests/vtk_cells.rs` | `crates/rumi-mesh/tests/vtk_cells.rs::cell_data_block` | none |
+| [#583] | `inspect` tool, CLI and mesh server; unskip O3 | an inspect run (`rumi-jobs`, upstream the mesh run) with `report.txt` and `quality.vtk`, returned as the run id plus the report text; `rumi inspect inspect.json` needs no `main.rs` edit (the tool table), because every result goes through `rumi-jobs` (ADR-0010); considered printing only, ruled out by ADR-0010 | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-validate/tests/inspect.rs` | `crates/rumi-mcp/tests/tools.rs::inspect_writes_report_and_cells` (the cell data's dihedrals on the bar); `known_tets` unskipped | [#581], [#582], [#580], [#525] |
+
+### M4: Agent guide GitHub: `P572 M4: Agent guide`
+
+Demo: the contract test in the gate; then the human starts a fresh agent with only `docs/agent-guide.md`
+and watches it finish the bar's thermal-structural run (R7). Proves: O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#584] | Contract test, skipped | parses the guide's tool and error tables and checks them against `rumi-mcp`'s tool table in process and `rumi tools` (`CARGO_BIN_EXE_rumi`), runs each failure request and matches its error kind, because a table the test reads cannot drift silently; considered a hand-kept tool list in the test, ruled out: it drifts with the guide | `crates/rumi-cli/tests/contract.rs`, `crates/rumi-cli/tests/fail/*.json` (missing STEP, unknown face name, unknown region) | `crates/rumi-cli/tests/contract.rs::guide_matches_tools` (ignored) | [#583] |
+| [#585] | `docs/agent-guide.md`; unskip O4 | sequencing (mesh, inspect, thermal, structural), what to check after each step, the failure table, one worked bar session with its exact invocations and output lines (`rumi mesh mesh.json --runs runs/` → the run id), because R7's agent reads nothing else; considered a page under `dev_docs/`, ruled out: the guide is for users of the tools (`workflow.md`, Docs) and R7 names `docs/agent-guide.md` | `docs/agent-guide.md` | `guide_matches_tools` (unskipped) | [#584] |
+| [#568] reuse | `CLAUDE.md` Commands line for `rumi` and the servers; Subprocess boundary names CalculiX; `README.md` layout lists `rumi-mcp`, `rumi-cli` and `tools/oracle-calculix/` | forced ([#568]'s fix; `CLAUDE.md` Core, listed above; `workflow.md`, Docs: the Commands line is the agent entry) | `CLAUDE.md`, `README.md`, `crates/rumi-cli/tests/contract.rs` | `crates/rumi-cli/tests/contract.rs::claude_md_names_cli` | [#585] |
 
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
+| `cargo deny` refuses a license among `rmcp`'s or `tokio`'s transitive crates | M1 skeleton item cannot go green | the skeleton item stops and returns a CR naming the crate and license; widening `deny.toml` is the user's |
+| `rmcp` 3.5.1's feature names differ from Ground truth (`transport-io`, `client`, `transport-child-process`) | skeleton or server item builds red | the skeleton item reads `rmcp`'s `Cargo.toml` at 3.5.1 before writing features (`05-ai-failure-modes.md` [#8]) |
+| The spec waits on the human | M1 stalls after its first wave | the skeleton runs beside the spec in the first wave; the orchestrator asks for approval at its end (ADR-0012) |
+| An MCP stdio test hangs on a server that never answers | gate hangs | the client call in `bar_over_mcp` has a timeout and kills the child on drop |
 
 ## Change log
 
 - 2026-10-12 headless: draft published; escalated the `tokio` dependency and the `rust-version` bump that `rmcp` 3.5.1 needs (row: adding a dependency, user).
 - 2026-10-13 [#573] (user): tokio
+- 2026-10-13 headless: drafted from row L, its absorbs and the code; scope inside the row decided (row: Choose, add or reorder rows, milestone acceptance within the plan): [#568], [#514], [#525] and [#369] absorbed; [#94], [#530], [#302] and [#563] related; `rumi-mcp-geom`, cache hits, HTTP transport, `render.py` cell data, a CLI job queue and mid-solve cancel to Non-goals.
+- 2026-10-13 headless: plan critic (fable) applied: contract test reads the shared tool table in process, not the server binaries (finding 1); the skeleton runs beside the spec, the M3-first claim dropped (finding 2); discipline tools synchronous plus `submit` (finding 3); the job table moved to `rumi-jobs` per ADR-0008 and row L, which absorbs [#369] (finding 4); `current_thread` and the non-default `rmcp` features in Constraints (finding 5); failure fixtures in the contract item (finding 6); E4-03's render part noted (finding 7); `rumi` dispatches over the tool table (finding 8); test files and `11-quirks.md` in Files (findings 9, 10); `known_tets` checks the report, the tool item the cell data (finding 12). Rejected: one bin source for three servers (finding 11), since a five-line `main` per server is clearer than an `argv[0]` switch and adds no logic (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-13 headless: approved (row: Choose, add or reorder rows, milestone acceptance within the plan): 4 outcomes and their oracles, 15 work items in 4 milestones; no contested Approach cells.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
 [#472]: https://github.com/ELEOptics/rumi/issues/472
 [#514]: https://github.com/ELEOptics/rumi/issues/514
+[#517]: https://github.com/ELEOptics/rumi/issues/517
 [#525]: https://github.com/ELEOptics/rumi/issues/525
 [#530]: https://github.com/ELEOptics/rumi/issues/530
 [#563]: https://github.com/ELEOptics/rumi/issues/563
 [#568]: https://github.com/ELEOptics/rumi/issues/568
 [#572]: https://github.com/ELEOptics/rumi/issues/572
 [#573]: https://github.com/ELEOptics/rumi/issues/573
+[#574]: https://github.com/ELEOptics/rumi/issues/574
+[#575]: https://github.com/ELEOptics/rumi/issues/575
+[#576]: https://github.com/ELEOptics/rumi/issues/576
+[#577]: https://github.com/ELEOptics/rumi/issues/577
+[#578]: https://github.com/ELEOptics/rumi/issues/578
+[#579]: https://github.com/ELEOptics/rumi/issues/579
+[#580]: https://github.com/ELEOptics/rumi/issues/580
+[#581]: https://github.com/ELEOptics/rumi/issues/581
+[#582]: https://github.com/ELEOptics/rumi/issues/582
+[#583]: https://github.com/ELEOptics/rumi/issues/583
+[#584]: https://github.com/ELEOptics/rumi/issues/584
+[#585]: https://github.com/ELEOptics/rumi/issues/585
+[#8]: https://github.com/ELEOptics/rumi/issues/8
 [#94]: https://github.com/ELEOptics/rumi/issues/94
