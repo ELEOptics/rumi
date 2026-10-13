@@ -233,7 +233,7 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#495] | Unskip O4 and O5 and drop the header's "skipped until" sentence (stale-doc CR [#543]); time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494], [#548] |
 | [#552] | `crates/rumi-ccx/README.md`'s Test section runs O4 and O5 without `--ignored` and names their Gmsh and CalculiX need (stale-doc CR [#551]) | the README is each crate's how-to-test (`CLAUDE.md`, Workflow); considered folding it into [#495] (its Files are the test file) | `crates/rumi-ccx/README.md` | docs only (`scripts/check.sh --fast`) | [#495] |
 | [#557] | The `fixed_nodes` rustdoc and `rumi-thermal` README say the selection is corner nodes only; a Tet10's mid-edge nodes take their edge's mean (CR [#553], review M3 round 1, blocking) | the reviewer's named fix because the code is right (the steady run solves Tet4 on the corners, ADR-0024); considered selecting `boundary_mids` too (changes a solved selection no outcome asks for) | `crates/rumi-thermal/src/lib.rs` (rustdoc only), `crates/rumi-thermal/README.md` | none: docs (rustdoc `-D warnings` in `scripts/check.sh`) | none |
-| [#558] | `rumi_ccx::Error` drops the dead `NotImplemented` variant, its Display arm and its README word (CR [#554], review M3 round 1, blocking) | the reviewer's named fix because #494 ended the reason for it, as M1's [#505] did for `rumi_mesh_gmsh::Error`; considered keeping it for future paths (no path is planned); a Display test because `check-tests-touched.sh` needs one for a source change | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::error_display_names_each_variant` (oracle: property) | none |
+| [#558] | `rumi_ccx::Error` drops the dead `NotImplemented` variant, its Display arm and its README word (CR [#554], review M3 round 1, blocking) | the reviewer's named fix because [#494] ended the reason for it, as M1's [#505] did for `rumi_mesh_gmsh::Error`; considered keeping it for future paths (no path is planned); a Display test because `check-tests-touched.sh` needs one for a source change | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::error_display_names_each_variant` (oracle: property) | none |
 | [#556] | `write_model` writes the region name escaped (`escape_debug`), so a newline in a STEP solid name stays inside its `**` comment (review M3 round 1, backlog) | the reviewer's named fix because the name is untrusted input that only this comment shows; considered dropping the comment (loses the name a reader of `job.inp` needs) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::region_name_newline_stays_a_comment` (oracle: spec, the manual's `**` comment rule) | none |
 
 ## Risks and spikes
@@ -297,6 +297,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: stale-doc CR [#549] (from [#548]: `11-quirks.md` lacks ccx's 20-character field) accepted as M3 item [#550] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-12 headless: stale-doc CR [#551] (from [#495]: `rumi-ccx` README's Test section says O4 and O5 are ignored) accepted as M3 item [#552] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-12 headless: review M3 round 1: 3 blocking; CRs [#553] (`fixed_nodes` docs) and [#554] (dead `Error::NotImplemented`) accepted as M3 items [#557] and [#558]; CR [#555] (`calculix.md` says the `*FILM` face numbers come from the manual) is Core, an oracle protocol, so escalated to the user; backlog [#556] into M3 (small, named, in `inp.rs`, which M3 changed) (row: milestone acceptance within the plan; row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-12 [#559] (user): accept
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -390,7 +391,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#544]: https://github.com/ELEOptics/rumi/issues/544
 [#545]: https://github.com/ELEOptics/rumi/issues/545
 [#546]: https://github.com/ELEOptics/rumi/issues/546
-[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#547]: https://github.com/ELEOptics/rumi/issues/547
 [#548]: https://github.com/ELEOptics/rumi/issues/548
 [#549]: https://github.com/ELEOptics/rumi/issues/549
@@ -403,3 +403,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#556]: https://github.com/ELEOptics/rumi/issues/556
 [#557]: https://github.com/ELEOptics/rumi/issues/557
 [#558]: https://github.com/ELEOptics/rumi/issues/558
+[#559]: https://github.com/ELEOptics/rumi/issues/559
+[#94]: https://github.com/ELEOptics/rumi/issues/94
