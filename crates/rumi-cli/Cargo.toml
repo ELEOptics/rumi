@@ -1,0 +1,19 @@
+[package]
+name = "rumi-cli"
+version = "0.1.0"
+description = "The rumi command line: every MCP tool as a subcommand taking the tool's request JSON (ADR-0008)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rumi"
+path = "src/main.rs"
+
+[dependencies]
+rumi-mcp = { path = "../rumi-mcp" }
+
+[dev-dependencies]
+serde_json = { workspace = true }

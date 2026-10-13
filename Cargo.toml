@@ -2,14 +2,14 @@
 resolver = "2"
 # Each plan adds the crates it creates (crates/<name>, package name = dir name; scripts/check.sh relies on it).
 # Target set: README.md layer diagram. A "crates/*" glob errors while crates/ is empty.
-members = ["crates/rumi-ccx", "crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-predicates", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
+members = ["crates/rumi-ccx", "crates/rumi-cli", "crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mcp", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-predicates", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
 
 [workspace.package]
 edition = "2024"
 license-file = "LICENSE.md"   # ELEO proprietary (ADR-0013)
 publish = false
 repository = "https://github.com/ELEOptics/rumi"
-rust-version = "1.85"
+rust-version = "1.88"   # rmcp 3.5.1 needs 1.88
 
 [workspace.dependencies]
 # Verify every version before first use (E0-01). Do not guess.
@@ -24,5 +24,6 @@ robust = "1"
 spade = "2"
 proptest = "1"
 rug = "1"
-rmcp = "*"          # official Rust MCP SDK; pin at E8-01
+rmcp = "3.5.1"     # official Rust MCP SDK; verified 2026-10-13: 3.5.1, Apache-2.0, rust-version 1.88. Features per crate (transport-io is not a default)
+tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 ruststep = "*"      # pin at E1-03
