@@ -239,6 +239,7 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#561] | `inp::write_model` returns `Error::Model` for every non-finite value it writes (`t_ref`, material constants, fixed temperatures, constraint values), as its doc says (review M3 round 2, backlog) | the reviewer's named fix (a `finite(x, what)` check like `write_step`'s) because the doc already promises it; considered narrowing the doc to coordinates (leaves a NaN to surface as `Error::Dat`) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::non_finite_material_is_a_model_error` (oracle: spec, `write_model`'s doc) | none |
 | [#562] | `run_thermal` returns `Error::Model` on a Tet10 mesh; its rustdoc and README say Tet10 conduction is not cross-checked (review M3 round 2, backlog) | reject because ccx's C3D10 conduction and rumi's corner solve (ADR-0024) differ by element, not round-off (Non-goals); considered a doc note only (a silent wrong comparison) | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::run_thermal_rejects_tet10_mesh` (oracle: spec ADR-0024) | none |
 | [#564] | The `Error::Model` rustdoc and `rumi-ccx`'s README `Error` bullet list a non-finite value and a Tet10 mesh in `run_thermal` among its causes (review M3 round 3, backlog) | the reviewer's named wording because [#561] and [#562] added those causes; considered a separate variant for the Tet10 refusal (a public enum change for one refusal) | `crates/rumi-ccx/src/lib.rs` (rustdoc only), `crates/rumi-ccx/README.md` | none: docs (rustdoc `-D warnings` in `scripts/check.sh`) | none |
+| [#571] | The `run_static` rustdoc says the run and the lookup are `run_thermal`'s and names its own `Error::Model` causes (a roller or mount rumi cannot resolve, a temperature list not one per node); a Tet10 mesh is accepted (CR [#566], review M3 round 4, blocking; accepted by the user on [#569]) | the CR's named wording because the code is right (O4's structural half runs Tet10 through `run_static`); considered listing causes per function in `Error::Model`'s rustdoc (away from the function a caller reads) | `crates/rumi-ccx/src/lib.rs` (rustdoc only) | none: docs (rustdoc `-D warnings` in `scripts/check.sh`) | none |
 
 ## Risks and spikes
 
@@ -307,6 +308,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M3 round 3: 0 blocking; backlog [#564] into M3 (`rumi-ccx` docs that [#561] and [#562] made incomplete); [#565] (`finite` check duplicated in `inp.rs`) stays a plain issue, a refactor with no test, as [#563]; round 4 after it lands, and later small findings stay plain issues (row: milestone acceptance within the plan)
 - 2026-10-12 headless: review M3 round 4: 1 blocking, CR [#566] (the `run_static` rustdoc inherits `run_thermal`'s errors, so says it rejects a Tet10 mesh since [#562]); blocking after round 2 is a dispute, so it is escalated to the user; backlog [#567] and [#568] found after round 3 stay plain issues (row: milestone acceptance within the plan)
 - 2026-10-12 [#569] (user): accept
+- 2026-10-12 headless: [#569] `accept` applied: CR [#566] accepted, work item [#571] joins M3; review round 5 after it lands (row: Split, CR triage, commit order, wave dispatch)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -423,4 +425,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#567]: https://github.com/ELEOptics/rumi/issues/567
 [#568]: https://github.com/ELEOptics/rumi/issues/568
 [#569]: https://github.com/ELEOptics/rumi/issues/569
+[#571]: https://github.com/ELEOptics/rumi/issues/571
 [#94]: https://github.com/ELEOptics/rumi/issues/94
