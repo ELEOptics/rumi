@@ -238,6 +238,7 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#560] | `agent_docs/oracles/calculix.md` says the `*FILM` face numbers come from a probe of the pinned binary (`inp::tests::film_face_numbers`), the rest from the manual (CR [#555], review M3 round 1, blocking; accepted by the user on [#559]) | the reviewer's named wording because it states how `TET_FACES` was found; considered a protocol v2 (the exchange is unchanged, only its provenance note) | `agent_docs/oracles/calculix.md` (Core) | none: docs (`scripts/check.sh --fast`) | none |
 | [#561] | `inp::write_model` returns `Error::Model` for every non-finite value it writes (`t_ref`, material constants, fixed temperatures, constraint values), as its doc says (review M3 round 2, backlog) | the reviewer's named fix (a `finite(x, what)` check like `write_step`'s) because the doc already promises it; considered narrowing the doc to coordinates (leaves a NaN to surface as `Error::Dat`) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::non_finite_material_is_a_model_error` (oracle: spec, `write_model`'s doc) | none |
 | [#562] | `run_thermal` returns `Error::Model` on a Tet10 mesh; its rustdoc and README say Tet10 conduction is not cross-checked (review M3 round 2, backlog) | reject because ccx's C3D10 conduction and rumi's corner solve (ADR-0024) differ by element, not round-off (Non-goals); considered a doc note only (a silent wrong comparison) | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::run_thermal_rejects_tet10_mesh` (oracle: spec ADR-0024) | none |
+| [#564] | The `Error::Model` rustdoc and `rumi-ccx`'s README `Error` bullet list a non-finite value and a Tet10 mesh in `run_thermal` among its causes (review M3 round 3, backlog) | the reviewer's named wording because [#561] and [#562] added those causes; considered a separate variant for the Tet10 refusal (a public enum change for one refusal) | `crates/rumi-ccx/src/lib.rs` (rustdoc only), `crates/rumi-ccx/README.md` | none: docs (rustdoc `-D warnings` in `scripts/check.sh`) | none |
 
 ## Risks and spikes
 
@@ -303,6 +304,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 [#559] (user): accept
 - 2026-10-12 headless: [#559] `accept` applied: CR [#555] accepted, work item [#560] joins M3; review round 2 after it, [#557], [#558] and [#556] land
 - 2026-10-12 headless: review M3 round 2: 0 blocking; backlog [#561] and [#562] into M3 (small, named, in `rumi-ccx` files M3 changed); [#563] (`tag_nodes` built twice) stays a plain issue, a refactor with no test that `check-tests-touched.sh` fails, as [#511]; round 3 after they land (row: milestone acceptance within the plan)
+- 2026-10-12 headless: review M3 round 3: 0 blocking; backlog [#564] into M3 (`rumi-ccx` docs that [#561] and [#562] made incomplete); [#565] (`finite` check duplicated in `inp.rs`) stays a plain issue, a refactor with no test, as [#563]; round 4 after it lands, and later small findings stay plain issues (row: milestone acceptance within the plan)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -413,4 +415,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#561]: https://github.com/ELEOptics/rumi/issues/561
 [#562]: https://github.com/ELEOptics/rumi/issues/562
 [#563]: https://github.com/ELEOptics/rumi/issues/563
+[#564]: https://github.com/ELEOptics/rumi/issues/564
+[#565]: https://github.com/ELEOptics/rumi/issues/565
 [#94]: https://github.com/ELEOptics/rumi/issues/94
