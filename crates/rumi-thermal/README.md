@@ -14,6 +14,11 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   an entry naming no region, is `Error::Failed` (`rumi_mesh::per_region`: one error naming every one), never a default. Run inputs `fixed`, `k` and `q`; upstream the mesh run. The uniform source `q` (`HeatGeneration`, W/m³) is
   applied at every node as a consistent load (`rumi_fem::solve_conduction`), so the reactions include the heat
   generated.
+- `run_steady_meshed(step, &MeshSpec, fixed, convection, k, q, runs_root)`: `run_steady_with_convection` with
+  the mesh given as a `MeshSpec { size, order }` (re-exported with `ElementOrder` from `rumi-mesh-gmsh`);
+  `run_steady_from_step` and `run_steady_with_convection` call it with `Linear`. `Quadratic` meshes a
+  Tet10 mesh with Gmsh; conduction solves on the corner nodes and each mid-edge node takes the mean of its
+  edge's two corner temperatures (ADR-0024).
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
   convection `h (T − T∞)` on each boundary tag a `Convection { face, h, ambient }` names
   (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed (or whose every node other tags
@@ -24,6 +29,10 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes it shares with a fixed tag; a fixed tag gets only the fixed part of its nodes' reactions, a node on
   several fixed tags split equally among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
+- `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
+  nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
+  mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
+  (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.

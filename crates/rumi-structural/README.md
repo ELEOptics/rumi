@@ -1,6 +1,6 @@
 # rumi-structural
 
-Linear static thermo-elasticity on a Tet4 mesh: a thermal run's nodal temperatures in, nodal displacements
+Linear static thermo-elasticity on a Tet4 or Tet10 mesh: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`; never on `rumi-thermal`.
 
@@ -16,7 +16,7 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   thermal run's `nodal.json`; writes `nodal.json` (`id`, `xyz_mm`, `u_mm`) and `fields.json` (per face tag:
   `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` (Voigt
   `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
-  stress is constant per element; a non-finite element stress value is `Error::Failed`, `element stress`; `run_static`
+  stress is constant per element; on a Tet10 mesh it is one stress per tet at its centroid (ADR-0024); a non-finite element stress value is `Error::Failed`, `element stress`; `run_static`
   writes no nodal stress, and `run_static_with` with `nodal_stress: true` adds the per-region nodal stress,
   `stress_nodal.json`, where a non-finite nodal stress value is `Error::Failed`, `nodal stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
   and mesh runs) and `frame`; `rumi_mesh::write_export`) and `result.vtk` (point data `T_K`, `u_mm`). Run inputs `rollers`, `material`,
@@ -25,10 +25,11 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
   solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
   face mount whose tag has no node (the error names the mount), a point mount on no mesh node within
-  `rumi_core::tolerance::COINCIDENT`, a point mount within `COINCIDENT` of more than one node (the error names the
-  node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u` gives a non-finite
-  value (the error names the mount, the axis and the value), or a component two constraints give different values
-  is `Error::Failed`, `mount`; constraints that leave a rigid-body motion (none at all included) are
+  `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate, a point mount within `COINCIDENT`
+  of more than one node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component
+  given"), a mount whose `u` gives a non-finite value (the error names the mount, the axis and the value), or a
+  component two constraints give different values is `Error::Failed`, `mount`; constraints that leave a rigid-body
+  motion (none at all included) are
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
@@ -36,8 +37,8 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018).
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
   `nodal_stress: bool`.
-- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, `names.json`'s name or `gmsh:<id>`) or
-  `Point { at, u }` (the mesh node at `at`); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
+- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, `names.json`'s name or `gmsh:<id>`) or
+  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
 
 ```rust,ignore
@@ -54,6 +55,11 @@ let run = run_static_with(
     root,
 )?; // the run dir holds nodal.json, fields.json, stress.json, export.json, result.vtk
 ```
+- `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
+  `(node, axis, u_mm)` list `run_static_with` solves with (rollers first, u zero, then mounts in order, each
+  component once; wraps `mount::resolve`), with the same `Error::Failed` cases (`face selection` for a roller
+  plane with no face, `mount` for a bad or conflicting mount). A cross-check (`rumi-ccx`) writes these
+  nodes and components instead of re-deriving them.
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
 
@@ -71,4 +77,8 @@ triplet `triplet.step` at uniform ΔT on a roller and two point mounts, free exp
 `opt:5`), and plan #453 O2 in the same file (`triplet_run_exports_fields_on_optical_faces`: the triplet at 1 mm with
 6061-T6 from `rumi-materials` (a dev-dependency, `lookup` at 293.15 K) for the barrel and N-BK7 by value for the lenses,
 bottom 293.15 K and top 313.15 K; each `export.json` against ADR-0018 and `export.schema.json`, and the heat in
-equals the heat out; about a minute). Tolerances: `tests/tolerances.rs`.
+equals the heat out; about a minute), and so do plan #472's `tests/cantilever.rs` (O1: the Tet10 bar clamped at
+z = 0 under a lateral body force, its mean tip u_x against Timoshenko's wL⁴/(8EI) + wL²/(2κGA) within
+`CANTILEVER_TIP_REL`; about 12 s in debug, and it prints Tet4's tip at the same size) and `tests/constrained_bar.rs`
+(O2: the Tet10 bar held at both ends and heated, every node's u and every tet's σ against the uniaxially constrained
+closed form). Tolerances: `tests/tolerances.rs`.

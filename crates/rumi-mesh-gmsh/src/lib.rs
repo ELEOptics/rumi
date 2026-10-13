@@ -1,4 +1,4 @@
-//! STEP to a Tet4 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
+//! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,6 +137,42 @@ pub fn mesh_step(
     mesh_step_with(OsStr::new("python3"), step, mesh_size, runs_root)
 }
 
+/// The element order of a mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ElementOrder {
+    /// Tet4: four corner nodes.
+    Linear,
+    /// Tet10: corners plus mid-edge nodes, which Gmsh places on the CAD geometry (`Mesh.ElementOrder` 2).
+    Quadratic,
+}
+
+/// What to mesh: the element size and order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshSpec {
+    /// The element size, at most.
+    pub size: Length,
+    /// The element order.
+    pub order: ElementOrder,
+}
+
+/// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
+/// the same way with `"order": 2` in `params.json` (protocol v5), so the mesh has `tet_mids` and
+/// `boundary_mids` and a different run id.
+pub fn mesh_step_spec(
+    step: &Path,
+    spec: &MeshSpec,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_ordered(
+        OsStr::new("python3"),
+        step,
+        spec.size,
+        spec.order,
+        runs_root,
+    )
+}
+
 /// The Gmsh driver the run directory gets as `mesh.py`.
 const MESH_PY: &str = include_str!("mesh.py");
 
@@ -144,6 +180,16 @@ fn mesh_step_with(
     python: &OsStr,
     step: &Path,
     mesh_size: Length,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_ordered(python, step, mesh_size, ElementOrder::Linear, runs_root)
+}
+
+fn mesh_step_ordered(
+    python: &OsStr,
+    step: &Path,
+    mesh_size: Length,
+    order: ElementOrder,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
@@ -156,11 +202,15 @@ fn mesh_step_with(
         .transpose()?;
     // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
     // within `PROBE` (a hand-entered point), passed here so no tolerance is inlined in the script.
-    let params = serde_json::json!({
+    let mut params = serde_json::json!({
         "mesh_size_mm": mesh_size.value(),
         "probe_mm": PROBE.length().value(),
-    })
-    .to_string();
+    });
+    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v5.
+    if order == ElementOrder::Quadratic {
+        params["order"] = 2.into();
+    }
+    let params = params.to_string();
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("input.step", &step_bytes),
         ("params.json", params.as_bytes()),
@@ -269,6 +319,10 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
             });
         }
         mesh.boundary.insert(face.name.clone(), tris);
+        // The Tri6 mid-edge nodes follow their face's triangles to its new tag.
+        if let Some(mids) = mesh.boundary_mids.remove(&own) {
+            mesh.boundary_mids.insert(face.name.clone(), mids);
+        }
     }
     let report = mesh.validate();
     if !report.is_pass() {
@@ -365,7 +419,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// #372: the `mesh.py` docstring names the command `mesh_step_with` runs (`.args(["-I", "mesh.py"])`).
-    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v4 step 3.
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v5 step 3.
     #[test]
     fn mesh_py_docstring_names_the_command_lib_runs() {
         let doc = MESH_PY.lines().take(3).collect::<Vec<_>>().join(" ");
@@ -380,6 +434,23 @@ mod tests {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// #36: `mesh_step_spec` with `Linear` is `mesh_step`: the same run id and the same mesh.
+    /// Oracle: property `mesh_step_spec(step, Linear)` equals `mesh_step(step, size)` (plan #472, A2).
+    #[test]
+    fn mesh_step_spec_linear_is_mesh_step() {
+        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+        let root = fresh_dir("rumi-mesh-gmsh-spec");
+        let size = Length::new(5.0);
+        let (run_a, mesh_a) = mesh_step(&step, size, &root).unwrap_or_else(|e| panic!("{e}"));
+        let spec = MeshSpec {
+            size,
+            order: ElementOrder::Linear,
+        };
+        let (run_b, mesh_b) = mesh_step_spec(&step, &spec, &root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(run_a.id, run_b.id);
+        assert_eq!(mesh_a, mesh_b);
     }
 
     #[test]
@@ -1082,6 +1153,7 @@ mod tests {
                 ("gmsh:3".to_string(), vec![[0, 3, 2]]),
                 ("gmsh:4".to_string(), vec![[1, 2, 3]]),
             ]),
+            ..Default::default()
         };
 
         let e = Error::InvalidMesh(mesh.validate());
@@ -1127,6 +1199,7 @@ mod tests {
             tets,
             regions: vec!["r".to_string(); 12],
             boundary: BTreeMap::from([("gmsh:3".to_string(), skin)]),
+            ..Default::default()
         };
         let report = mesh.validate();
         assert_eq!(report.violations().len(), 12, "{report}");

@@ -1,7 +1,9 @@
 # rumi-fem
 
-In-house Tet4 finite elements (ADR-0006). Walking-skeleton subset of plan #4: steady conduction and linear
-elasticity with thermal strain; Tet10 later.
+In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
+and linear elasticity with thermal strain; conduction is Tet4 only: on a Tet10 mesh (`tet_mids` non-empty) it
+solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
+`reaction` and `convective` stay on corners.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
@@ -23,7 +25,7 @@ elasticity with thermal strain; Tet10 later.
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k`, `material`, `mesh.regions` or `sigma` without one value per tet), `Singular` (a mesh part
+  without one value per node, or `k`, `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
@@ -39,7 +41,9 @@ elasticity with thermal strain; Tet10 later.
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
-  constant in each tet. `loads.body_force` does not enter.
+  constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
+  (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
+  does not enter.
 - `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
   `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
@@ -50,11 +54,19 @@ elasticity with thermal strain; Tet10 later.
   `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
   mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
-  region's mean, never a blend. `regions` or `sigma` without one entry per tet is `SourceLength`. A tet of
-  zero or negative volume is not an error: a node whose tet volumes sum to zero gets non-finite values, and a
-  negative-volume tet skews its nodes' means; callers check for non-finite values, as
-  `rumi_structural::run_static_with` does.
-- Element kernels (`tet4`, `elastic`'s B and D) and matrices are crate-private.
+  region's mean, never a blend. `regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet is `SourceLength`. The weight
+  is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
+  error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
+  `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
+  nodes, mid-edge nodes included.
+- Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
+  the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
+  mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
+  the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
+  the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
+  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
+  the tet.
+- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -70,7 +82,13 @@ a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes wit
 (ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). Its stress tests use one
 tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, and free thermal expansion
 u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
-`src/assemble.rs` check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
+`tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
+monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
+(ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
+`Singular`. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
+midpoints. The unit tests in
+`src/assemble.rs` check on a Tet10 mesh (`tet10_mesh_linear_t_at_every_node`) that a bar between two fixed faces gets
+the linear T at every corner and mid-edge node, with reactions on corners only, and check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
 linear T with T(L) = (k T₀/L + h T∞)/(k/L + h) and opposite face heat flows k·A·(T₀ − T(L))/L; with h on
 every face and no fixed node, T = T∞ everywhere; on one tet with a fixed node on the convective triangle and
 a source, `convective` gives h·A·(T∞ − T̄) for the face and the consistent Robin flow at each node. The unit test in `src/stress.rs`
@@ -80,4 +98,7 @@ uniaxial s gives (0, 0, s) and |s|, pure shear τ on each plane gives (−τ, 0,
 each region's σ (`nodal_stress_never_mixes_regions`); two tets of one region with volumes 1:8 sharing a
 node give it (σ₁ + 8 σ₂)/9 (`nodal_stress_weights_by_volume`); a missing region or an extra σ per tet is
 `SourceLength` with the tet count (`nodal_stress_wrong_lengths_are_errors`); one tet of zero volume gives
-every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`).
+every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`); an inverted tet gives the same as
+its positively oriented twin (`inverted_tet_equals_its_twin`); a Tet10 mesh gives each of a tet's ten nodes its one
+stress (`tet10_mid_nodes_get_stress`); `tet_mids` not parallel to `tets` is `SourceLength`
+(`short_tet_mids_is_source_length`).

@@ -13,10 +13,11 @@ mod quality;
 mod topology;
 
 /// One invariant check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Check {
-    /// Every tet and triangle index lies within `nodes`, and `regions` is parallel to `tets`.
+    /// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
+    /// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is).
     Index,
     /// Every tet is positively oriented and every boundary triangle is wound with the outward normal
     /// (`CONVENTIONS.md`, Meshes).
@@ -121,11 +122,6 @@ impl Dihedral {
     /// The value in radians.
     pub fn radians(self) -> f64 {
         self.0
-    }
-
-    /// The value in degrees.
-    pub fn degrees(self) -> f64 {
-        self.0.to_degrees()
     }
 }
 

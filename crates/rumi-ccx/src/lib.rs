@@ -1,0 +1,400 @@
+//! Client of the pinned CalculiX oracle (ADR-0016, `agent_docs/oracles/calculix.md`): runs rumi's mesh,
+//! loads and supports through `ccx` as a subprocess exchanging files, for the cross-check of
+//! `tests/cross_check.rs`. CalculiX is GPL: its manual and binary only, never its source (ADR-0002).
+//!
+//! `run_thermal` and `run_static` create a `rumi-jobs` run (tool `calculix`), write `job.inp`, run
+//! `ccx -i job` there and read `job.dat`.
+
+pub mod dat;
+pub mod inp;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rumi_core::{BodyForce, Conductivity, Length, Temperature};
+pub use rumi_jobs::RunId;
+use rumi_mesh::VolumeMesh;
+pub use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount};
+pub use rumi_thermal::Convection;
+
+/// Why a CalculiX run failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// No `ccx` of the pinned version: neither `tools/oracle-calculix/.conda/bin/ccx` nor `ccx` on `PATH`.
+    CcxUnavailable {
+        /// What went wrong when asking for `ccx -v`.
+        detail: String,
+    },
+    /// `ccx -i job` exited non-zero or printed an `*ERROR` line.
+    CcxFailed {
+        /// Its exit status.
+        status: std::process::ExitStatus,
+        /// The tail of its stdout.
+        tail: String,
+    },
+    /// `job.dat` could not be read as `*NODE PRINT` blocks; the text names the node or value.
+    Dat {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// The mesh or case cannot be written as a model: a node outside the mesh, a region with no material,
+    /// a non-finite value, or a Tet10 mesh for `run_thermal`.
+    Model {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// Writing the run directory or reading `job.dat`.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::CcxUnavailable { detail } => write!(
+                f,
+                "ccx 2.23 is not usable ({detail}); install it as tools/oracle-calculix/README.md says"
+            ),
+            Error::CcxFailed { status, tail } => write!(f, "ccx failed ({status}): {tail}"),
+            Error::Dat { detail } => write!(f, "ccx job.dat: {detail}"),
+            Error::Model { detail } => write!(f, "ccx model: {detail}"),
+            Error::Io(e) => write!(f, "ccx run directory: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+/// The inputs of a steady thermal run, as `rumi_thermal::run_steady_meshed` takes them.
+#[derive(Debug, Clone, Default)]
+pub struct ThermalCase {
+    /// Fixed temperatures by plane.
+    pub fixed: Vec<(FacePlane, Temperature)>,
+    /// Convection by boundary tag.
+    pub convection: Vec<Convection>,
+    /// Conductivity by region name.
+    pub k: BTreeMap<String, Conductivity>,
+}
+
+/// The inputs of a static run, as `rumi_structural::StaticInput` holds them, owned.
+#[derive(Debug, Clone)]
+pub struct StaticCase {
+    /// The temperature at which thermal strain is zero.
+    pub t_ref: Temperature,
+    /// Elastic material by region name.
+    pub materials: BTreeMap<String, ElasticMaterial>,
+    /// Uniform body force `[x, y, z]`, N/m^3.
+    pub body_force: [BodyForce; 3],
+    /// Rollers: the component `axis` is zero on the faces in `plane`.
+    pub rollers: Vec<(FacePlane, Axis)>,
+    /// Mounts (ADR-0019).
+    pub mounts: Vec<Mount>,
+}
+
+/// What [`run_thermal`] returns: the `rumi-jobs` run holding `job.inp` and `job.dat`, and T by node id.
+#[derive(Debug, Clone)]
+pub struct ThermalResult {
+    /// The CalculiX run.
+    pub run: RunId,
+    /// Nodal temperature, indexed by rumi node id.
+    pub temperature: Vec<Temperature>,
+}
+
+/// What [`run_static`] returns: the `rumi-jobs` run holding `job.inp` and `job.dat`, and u by node id.
+#[derive(Debug, Clone)]
+pub struct StaticResult {
+    /// The CalculiX run.
+    pub run: RunId,
+    /// Nodal displacement `[x, y, z]` in mm, indexed by rumi node id.
+    pub u: Vec<[Length; 3]>,
+}
+
+/// The CalculiX version the oracle is pinned to (ADR-0016, `tools/oracle-calculix/README.md`).
+pub const CCX_VERSION: &str = "2.23";
+
+/// The lines of `ccx` stdout kept in `Error::CcxFailed`.
+const TAIL_LINES: usize = 20;
+
+/// The `ccx` to run: the clone's `tools/oracle-calculix/.conda/bin/ccx` when it exists, else `ccx` on
+/// `PATH`. It must print `This is Version` [`CCX_VERSION`] for `-v`.
+fn find_ccx() -> Result<std::path::PathBuf, Error> {
+    let conda =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/oracle-calculix/.conda/bin/ccx");
+    let ccx = if conda.is_file() {
+        conda
+    } else {
+        std::path::PathBuf::from("ccx")
+    };
+    let unavailable = |detail: String| Error::CcxUnavailable { detail };
+    let out = std::process::Command::new(&ccx)
+        .arg("-v")
+        .output()
+        .map_err(|e| unavailable(format!("{}: {e}", ccx.display())))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let expected = format!("This is Version {CCX_VERSION}");
+    if !text.lines().any(|l| l.trim() == expected) {
+        return Err(unavailable(format!(
+            "{}: `-v` printed {:?}",
+            ccx.display(),
+            text.trim()
+        )));
+    }
+    Ok(ccx)
+}
+
+/// Writes `job.inp` (`model` and `step`) into a new `calculix` run under `runs_root`, runs `ccx -i job`
+/// there and returns the run and the text of `job.dat`.
+fn run_job(
+    mesh: &VolumeMesh,
+    model: &inp::Model,
+    step: &inp::Step,
+    runs_root: &Path,
+) -> Result<(rumi_jobs::Run, String), Error> {
+    let ccx = find_ccx()?;
+    let mut job = inp::write_model(mesh, model)?;
+    job.push_str(&inp::write_step(mesh, step)?);
+    let run = rumi_jobs::Run::create(
+        runs_root,
+        "calculix",
+        CCX_VERSION,
+        &[("job.inp", job.as_bytes())],
+        &[],
+    )?;
+    std::fs::write(run.dir.join("job.inp"), &job)?;
+    // A stale result of an earlier run of the same id must not be read back.
+    let _ = std::fs::remove_file(run.dir.join("job.dat"));
+    let out = std::process::Command::new(&ccx)
+        .args(["-i", "job"])
+        .current_dir(&run.dir)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || stdout.lines().any(|l| l.contains("*ERROR")) {
+        let lines: Vec<&str> = stdout.lines().collect();
+        let tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
+        return Err(Error::CcxFailed {
+            status: out.status,
+            tail,
+        });
+    }
+    let dat = std::fs::read_to_string(run.dir.join("job.dat"))?;
+    Ok((run, dat))
+}
+
+/// Runs CalculiX's steady heat transfer on `mesh` under `runs_root`: a `rumi-jobs` run (tool `calculix`)
+/// holding `job.inp` and `job.dat`. `ccx` is the clone's `.conda` one, else the one on `PATH`; its version
+/// must be [`CCX_VERSION`] or the error is `CcxUnavailable`. A non-zero exit or an `*ERROR` line is
+/// `CcxFailed`; a fixed plane or case the model cannot hold is `Model`, and so is a Tet10 mesh
+/// (`mesh.tet_mids` non-empty): rumi solves Tet4 conduction on the corners (ADR-0024), so the two would
+/// differ in element, not round-off.
+pub fn run_thermal(
+    mesh: &VolumeMesh,
+    case: &ThermalCase,
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
+    if !mesh.tet_mids.is_empty() {
+        return Err(Error::Model {
+            detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
+        });
+    }
+    let fixed = rumi_thermal::fixed_nodes(mesh, &case.fixed).map_err(|e| Error::Model {
+        detail: e.to_string(),
+    })?;
+    let model = inp::Model {
+        k: case.k.clone(),
+        fixed,
+        ..inp::Model::default()
+    };
+    let step = inp::Step::Thermal {
+        convection: &case.convection,
+    };
+    let (run, dat) = run_job(mesh, &model, &step, runs_root)?;
+    let temperature = dat::read(&dat, mesh.nodes.len())?
+        .temperature
+        .ok_or_else(|| Error::Dat {
+            detail: "job.dat has no temperatures block".into(),
+        })?;
+    Ok(ThermalResult {
+        run: run.id,
+        temperature,
+    })
+}
+
+/// Runs CalculiX's static analysis on `mesh` with `temperature`, the nodal T of rumi's thermal run by node
+/// id (written as `*TEMPERATURE`), under `runs_root`. The run and the `ccx` lookup are [`run_thermal`]'s,
+/// and so are its `CcxUnavailable`, `CcxFailed` and `Dat` errors. `Model` here is a roller or mount rumi
+/// cannot resolve (`rumi_structural::constraints`), a temperature list that is not one per node, or a
+/// model the `.inp` writer refuses. A Tet10 mesh is accepted, unlike [`run_thermal`]'s.
+pub fn run_static(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    temperature: &[Temperature],
+    runs_root: &Path,
+) -> Result<StaticResult, Error> {
+    let constraints =
+        rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
+            Error::Model {
+                detail: e.to_string(),
+            }
+        })?;
+    let model = inp::Model {
+        t_ref: case.t_ref,
+        materials: case.materials.clone(),
+        constraints,
+        ..inp::Model::default()
+    };
+    let step = inp::Step::Static {
+        body_force: case.body_force,
+        temperature,
+    };
+    let (run, dat) = run_job(mesh, &model, &step, runs_root)?;
+    let u = dat::read(&dat, mesh.nodes.len())?
+        .u
+        .ok_or_else(|| Error::Dat {
+            detail: "job.dat has no displacements block".into(),
+        })?;
+    Ok(StaticResult { run: run.id, u })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Point3, units::Conductivity as K};
+    use rumi_structural::Axis;
+
+    /// Each `Error` variant's Display names its cause. The match is exhaustive on purpose: a new variant
+    /// must be named here, and a variant nothing returns does not belong.
+    #[test]
+    fn error_display_names_each_variant() {
+        let failed = std::process::Command::new("false").status().unwrap();
+        let errors = [
+            Error::CcxUnavailable {
+                detail: "d1".into(),
+            },
+            Error::CcxFailed {
+                status: failed,
+                tail: "t1".into(),
+            },
+            Error::Dat {
+                detail: "d2".into(),
+            },
+            Error::Model {
+                detail: "d3".into(),
+            },
+            Error::Io(std::io::Error::other("io1")),
+        ];
+        for e in &errors {
+            let (needle, cause) = match e {
+                Error::CcxUnavailable { .. } => ("ccx 2.23 is not usable", "d1"),
+                Error::CcxFailed { .. } => ("ccx failed", "t1"),
+                Error::Dat { .. } => ("ccx job.dat", "d2"),
+                Error::Model { .. } => ("ccx model", "d3"),
+                Error::Io(_) => ("ccx run directory", "io1"),
+            };
+            let shown = e.to_string();
+            assert!(shown.contains(needle), "{shown}");
+            assert!(shown.contains(cause), "{shown}");
+        }
+    }
+
+    fn pt(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A triangular prism, 10 mm legs and 100 mm along z, split into three Tet4; the z = 0 and z = 100 mm
+    /// faces are tagged `bottom` and `top`.
+    fn prism() -> VolumeMesh {
+        VolumeMesh {
+            nodes: vec![
+                pt(0.0, 0.0, 0.0),
+                pt(10.0, 0.0, 0.0),
+                pt(0.0, 10.0, 0.0),
+                pt(0.0, 0.0, 100.0),
+                pt(10.0, 0.0, 100.0),
+                pt(0.0, 10.0, 100.0),
+            ],
+            tets: vec![[0, 1, 2, 5], [0, 1, 5, 4], [0, 4, 5, 3]],
+            regions: vec!["bar".to_string(); 3],
+            boundary: BTreeMap::from([
+                ("bottom".to_string(), vec![[0, 1, 2]]),
+                ("top".to_string(), vec![[3, 4, 5]]),
+            ]),
+            tet_mids: Vec::new(),
+            boundary_mids: BTreeMap::new(),
+        }
+    }
+
+    fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// oracle: closed-form. A linear T between two fixed faces is exact on Tet4, so every node holds
+    /// T0 + (T1 - T0) z / L, to the `.dat` print resolution (`XCHECK_T`).
+    #[test]
+    fn one_tet4_under_fixed_temperatures() {
+        let mesh = prism();
+        let plane = |at| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(at),
+        };
+        let case = ThermalCase {
+            fixed: vec![
+                (plane(0.0), Temperature::new(300.0)),
+                (plane(100.0), Temperature::new(400.0)),
+            ],
+            convection: Vec::new(),
+            k: BTreeMap::from([("bar".to_string(), K::new(100.0))]),
+        };
+        let root = fresh_dir("rumi-ccx-one-tet4");
+        let out = run_thermal(&mesh, &case, &root).expect("run_thermal");
+        assert!(root.join(out.run.as_str()).join("job.inp").is_file());
+        assert!(root.join(out.run.as_str()).join("job.dat").is_file());
+        assert_eq!(out.temperature.len(), mesh.nodes.len());
+        for (p, t) in mesh.nodes.iter().zip(&out.temperature) {
+            let want = 300.0 + p.z.value();
+            assert!(
+                (t.value() - want).abs() <= rumi_core::tolerance::XCHECK_T.kelvin().value(),
+                "T {} want {want}",
+                t.value()
+            );
+        }
+    }
+
+    /// oracle: ADR-0024 and the plan's Non-goals. rumi solves Tet4 conduction on the corners, so a Tet10 mesh
+    /// is a difference of element, not round-off: it is rejected before any run is created.
+    #[test]
+    fn run_thermal_rejects_tet10_mesh() {
+        let mut mesh = prism();
+        mesh.tet_mids = vec![[0; 6]; mesh.tets.len()];
+        let case = ThermalCase {
+            fixed: Vec::new(),
+            convection: Vec::new(),
+            k: BTreeMap::from([("bar".to_string(), K::new(100.0))]),
+        };
+        let root = fresh_dir("rumi-ccx-tet10-rejected");
+        let err = run_thermal(&mesh, &case, &root).expect_err("Tet10 must be rejected");
+        assert!(
+            matches!(&err, Error::Model { detail } if detail.contains("Tet10")),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&root).unwrap().count(),
+            0,
+            "a run was created"
+        );
+    }
+}

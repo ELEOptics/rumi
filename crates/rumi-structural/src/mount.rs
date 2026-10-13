@@ -11,7 +11,8 @@ use crate::Mount;
 /// Resolves `mounts` on `mesh` and merges them after the already resolved roller constraints `rollers`
 /// into one `(node, axis, u)` per constrained component, rollers first, then mounts in order.
 ///
-/// Errors are `Error::Failed` with `what` = `"mount"`: a `Face` naming no boundary tag of `mesh` (the
+/// Errors are `Error::Failed` with `what` = `"mount"`: a `Point` with a non-finite coordinate (the detail
+/// names the mount); a `Face` naming no boundary tag of `mesh` (the
 /// detail lists the known tags); a `Face` whose tag has no node (the detail names the mount); a `Point`
 /// on no node within `rumi_core::tolerance::COINCIDENT` (the detail names the point, the nearest node
 /// and its distance in mm); a `Point` within `COINCIDENT` of more than one node (the detail names the
@@ -28,45 +29,57 @@ pub(crate) fn resolve(
         what: "mount",
         detail,
     };
+    // A constraint's name in a message: a roller (`None`) or the mount at that index.
+    let label = |source: Option<usize>| match source.map(|i| (i, &mounts[i])) {
+        None => "a roller".to_string(),
+        Some((i, Mount::Face { name, .. })) => format!("mount {i} (face \"{name}\")"),
+        Some((i, Mount::Point { at, .. })) => format!("mount {i} (point {})", xyz(at)),
+    };
     // Each constrained (node, axis) once, with the constraint that set it, in insertion order.
     let mut out: Vec<(usize, Axis, Length)> = Vec::new();
-    let mut by_component: BTreeMap<(usize, usize), (usize, String)> = BTreeMap::new();
-    let mut add = |node: usize, axis: Axis, u: Length, source: &str| match by_component
+    let mut by_component: BTreeMap<(usize, usize), (usize, Option<usize>)> = BTreeMap::new();
+    let mut add = |node: usize, axis: Axis, u: Length, source: Option<usize>| match by_component
         .get(&(node, axis as usize))
     {
-        Some(&(i, ref first)) if out[i].2 != u => Err(failed(format!(
-            "node {node} {axis:?}: {first} gives {} mm, {} gives {} mm",
+        Some(&(i, first)) if out[i].2 != u => Err(failed(format!(
+            "node {node} {axis:?}: {} gives {} mm, {} gives {} mm",
+            label(first),
             out[i].2.value(),
-            source,
+            label(source),
             u.value()
         ))),
         Some(_) => Ok(()),
         None => {
-            by_component.insert((node, axis as usize), (out.len(), source.to_string()));
+            by_component.insert((node, axis as usize), (out.len(), source));
             out.push((node, axis, u));
             Ok(())
         }
     };
 
     for &(node, axis, u) in rollers {
-        add(node, axis, u, "a roller")?;
+        add(node, axis, u, None)?;
     }
     let axes = [Axis::X, Axis::Y, Axis::Z];
     for (i, mount) in mounts.iter().enumerate() {
-        let (nodes, u, label): (BTreeSet<usize>, _, String) = match mount {
+        let (nodes, u): (BTreeSet<usize>, _) = match mount {
             Mount::Face { name, u } => {
-                let Some(tris) = mesh.boundary.get(name) else {
+                if !mesh.boundary.contains_key(name) {
                     let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
                     return Err(failed(format!(
                         "mount {i}: no face tag \"{name}\"; known: {}",
                         known.join(", ")
                     )));
-                };
-                let label = format!("mount {i} (face \"{name}\")");
-                (tris.iter().flatten().copied().collect(), u, label)
+                }
+                (mesh.face_nodes(name, true).into_iter().collect(), u)
             }
             Mount::Point { at, u } => {
-                let xyz = format!("({}, {}, {}) mm", at.x.value(), at.y.value(), at.z.value());
+                let xyz = xyz(at);
+                if let Some(c) = [at.x, at.y, at.z].iter().find(|c| !c.value().is_finite()) {
+                    return Err(failed(format!(
+                        "mount {i}: point {xyz} has a coordinate that is not finite ({} mm)",
+                        c.value()
+                    )));
+                }
                 let tol = COINCIDENT.length().value();
                 let dist = |q: &Point3| {
                     let d =
@@ -103,23 +116,23 @@ pub(crate) fn resolve(
                         )));
                     }
                 };
-                (
-                    BTreeSet::from([node]),
-                    u,
-                    format!("mount {i} (point {xyz})"),
-                )
+                (BTreeSet::from([node]), u)
             }
         };
         if nodes.is_empty() {
-            return Err(failed(format!("{label}: the face tag has no node")));
+            return Err(failed(format!(
+                "{}: the face tag has no node",
+                label(Some(i))
+            )));
         }
         if u.iter().all(Option::is_none) {
-            return Err(failed(format!("{label}: no component given")));
+            return Err(failed(format!("{}: no component given", label(Some(i)))));
         }
         for (axis, c) in axes.iter().zip(u) {
             if let Some(c) = c.filter(|c| !c.value().is_finite()) {
                 return Err(failed(format!(
-                    "{label} {axis:?}: value {} mm is not finite",
+                    "{} {axis:?}: value {} mm is not finite",
+                    label(Some(i)),
                     c.value()
                 )));
             }
@@ -127,12 +140,17 @@ pub(crate) fn resolve(
         for node in nodes {
             for (axis, c) in axes.iter().zip(u) {
                 if let Some(c) = c {
-                    add(node, *axis, *c, &label)?;
+                    add(node, *axis, *c, Some(i))?;
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// A point's coordinates in mm, for a message.
+fn xyz(at: &Point3) -> String {
+    format!("({}, {}, {}) mm", at.x.value(), at.y.value(), at.z.value())
 }
 
 #[cfg(test)]
@@ -163,6 +181,7 @@ mod tests {
                 ("bottom".to_string(), vec![[0, 1, 2]]),
                 ("side".to_string(), vec![[0, 1, 3]]),
             ]),
+            ..Default::default()
         }
     }
 
@@ -205,6 +224,24 @@ mod tests {
     }
 
     #[test]
+    fn face_mount_on_tet10_fixes_mid_nodes() {
+        // oracle: spec, ADR-0019: a `Face` gives every node of its tag the set components; on a Tet10
+        // mesh the tag's nodes include the mid-edge nodes 5, 6, 7 of triangle (0, 1, 2).
+        let mut mesh = two_tets();
+        mesh.nodes
+            .extend([p(0.5, 0.0, 0.0), p(0.5, 0.5, 0.0), p(0.0, 0.5, 0.0)]);
+        mesh.boundary_mids
+            .insert("bottom".to_string(), vec![[5, 6, 7]]);
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [None, None, mm(0.0)],
+        }];
+        let got = resolve(&mesh, &[], &mounts).unwrap();
+        let nodes: Vec<usize> = got.iter().map(|&(n, _, _)| n).collect();
+        assert_eq!(nodes, vec![0, 1, 2, 5, 6, 7]);
+    }
+
+    #[test]
     fn unknown_face_lists_known() {
         // oracle: spec, ADR-0019: an unknown face tag fails listing the known ones.
         let mounts = [Mount::Face {
@@ -242,6 +279,21 @@ mod tests {
         let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
         assert!(
             detail.contains("(1, 1, 1.25)") && detail.contains("nearest node 4 at 0.25 mm"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn point_with_non_finite_coordinate_is_a_mount_error() {
+        // oracle: spec, ADR-0019: a `Point` with a NaN or infinite coordinate fails naming the mount and
+        // the coordinate, not as "on no mesh node" with a NaN distance.
+        let mounts = [Mount::Point {
+            at: p(0.0, f64::NAN, 0.0),
+            u: [mm(0.0); 3],
+        }];
+        let detail = failed_detail(resolve(&two_tets(), &[], &mounts));
+        assert!(
+            detail.contains("mount 0") && detail.contains("not finite"),
             "{detail}"
         );
     }

@@ -11,6 +11,7 @@ use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
 use crate::tet4::{self, Xyz};
+use crate::tet10;
 
 /// Strain-displacement rows of one node with shape-function gradient `g`: `ε = Σ_i B_i u_i`.
 pub(crate) fn b(g: Xyz) -> [[f64; 3]; 6] {
@@ -76,6 +77,51 @@ fn element(
     (k, f)
 }
 
+/// Tet10 stiffness `K = ∫ Bᵀ D B dV` (degree-2 Keast rule) and load `f = ∫ Bᵀ D ε_th dV + ∫ Nᵀ b dV`
+/// (degree-3 rule) in the order of `tet10`'s nodes, local dof `3 a + c`, for the nodal temperature rise
+/// `dt` (K) interpolated by the shape functions, the CTE `alpha` and the corner body force `body` (N/m³),
+/// interpolated linearly from the four corners (`Σ L_k b_k`) as Tet4 does, so `N b` is cubic and the
+/// degree-3 rule integrates it exactly. `None` when the Jacobian is not positive at a quadrature point.
+fn element10(
+    x: &[Xyz; 10],
+    dm: &[[f64; 6]; 6],
+    alpha: f64,
+    dt: &[f64; 10],
+    body: &[[f64; 3]; 4],
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let mut k = vec![0.0; 900];
+    let mut f = vec![0.0; 30];
+    let rule = &tet10::DEGREE_2;
+    for (&l, &w) in rule.points.iter().zip(rule.weights) {
+        let (det, g) = tet10::jacobian_gradients(x, l)?;
+        let bs = g.map(b);
+        for (a, ba) in bs.iter().enumerate() {
+            for (bb, bj) in bs.iter().enumerate() {
+                for cb in 0..3 {
+                    let dbj = dm.map(|row| (0..6).map(|m| row[m] * bj[m][cb]).sum::<f64>());
+                    for (ca, kc) in bt(ba, dbj).into_iter().enumerate() {
+                        k[(3 * a + ca) * 30 + 3 * bb + cb] += w * det * kc;
+                    }
+                }
+            }
+        }
+    }
+    let rule = &tet10::DEGREE_3;
+    for (&l, &w) in rule.points.iter().zip(rule.weights) {
+        let (det, g) = tet10::jacobian_gradients(x, l)?;
+        let n = tet10::shape(l);
+        let eps_th = alpha * n.iter().zip(dt).map(|(n, t)| n * t).sum::<f64>();
+        let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
+        let b_at = [0, 1, 2].map(|c| l.iter().zip(body).map(|(lk, bk)| lk * bk[c]).sum::<f64>());
+        for (a, ga) in g.into_iter().enumerate() {
+            for (c, fc) in bt(&b(ga), sigma_th).into_iter().enumerate() {
+                f[3 * a + c] += w * det * (fc + n[a] * b_at[c]);
+            }
+        }
+    }
+    Some((k, f))
+}
+
 fn component(axis: Axis) -> usize {
     match axis {
         Axis::X => 0,
@@ -106,7 +152,8 @@ pub struct Loads<'a> {
     pub temperature: &'a [Temperature],
     /// The stress-free temperature.
     pub t_ref: Temperature,
-    /// Body force `[x, y, z]` at every node, in N/m³, interpolated linearly in each tet.
+    /// Body force `[x, y, z]` at every node, in N/m³, interpolated linearly from the four corners of each tet
+    /// (a Tet10's mid-edge values are not read).
     pub body_force: &'a [[BodyForce; 3]],
 }
 
@@ -122,6 +169,11 @@ pub struct Loads<'a> {
 /// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
 /// that is not one value per node, or a `material` that is not one per tet (then `nodes` is the tet
 /// count), returns [`Error::SourceLength`].
+///
+/// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
+/// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
+/// from the four corners. A
+/// non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the tet.
 pub fn solve_elastic(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -164,24 +216,56 @@ pub fn solve_elastic(
         })
         .collect();
 
+    let quadratic = !mesh.tet_mids.is_empty();
+    if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
+        return Err(Error::NodeOutOfRange { node, nodes: n });
+    }
     let xyz = nodes_m(mesh);
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
-    for (t, m) in mesh.tets.iter().zip(material) {
+    for (e, (t, m)) in mesh.tets.iter().zip(material).enumerate() {
         let dm = d(m.e.value(), m.nu.value());
-        let dt = mean_dt(t, temperature, t_ref);
-        let body = t.map(|i| body_force[i].map(|b| b.value()));
-        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
-        let dofs: [usize; 12] = std::array::from_fn(|p| 3 * t[p / 3] + p % 3);
+        let (nodes, ke, fe): (Vec<usize>, Vec<f64>, Vec<f64>) = if quadratic {
+            let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
+            let at = |i: usize| nodes[i];
+            let (ke, fe) = element10(
+                &std::array::from_fn(|i| xyz[at(i)]),
+                &dm,
+                m.alpha.value(),
+                &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
+                &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
+            )
+            .ok_or_else(|| Error::Singular {
+                detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
+            })?;
+            (nodes, ke, fe)
+        } else {
+            let dt = mean_dt(t, temperature, t_ref);
+            let body = t.map(|i| body_force[i].map(|b| b.value()));
+            let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
+            (
+                t.to_vec(),
+                ke.iter().flatten().copied().collect(),
+                fe.to_vec(),
+            )
+        };
+        let nd = 3 * nodes.len();
+        let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
             let Some(i) = eq[gp] else { continue };
             rhs[(i, 0)] += fe[p];
             for (q, &gq) in dofs.iter().enumerate() {
                 match (eq[gq], prescribed[gq]) {
                     // Lower triangle only: that is the side the Cholesky reads.
-                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke[p][q])),
+                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke[p * nd + q])),
                     (Some(_), _) => {}
-                    (None, Some(u)) => rhs[(i, 0)] -= ke[p][q] * u,
+                    (None, Some(u)) => rhs[(i, 0)] -= ke[p * nd + q] * u,
                     (None, None) => unreachable!("a dof is free or fixed"),
                 }
             }
@@ -213,10 +297,13 @@ pub fn solve_elastic(
 /// displacement `u` (mm, per node, as [`solve_elastic`] returns it) on `mesh` with `material[t]` in tet `t`.
 /// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`solve_elastic`] loads
 /// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
-/// stress is constant in each tet. `loads.body_force` does not enter.
+/// stress is constant in each tet. On a Tet10 mesh (`mesh.tet_mids` non-empty) it is the stress at the tet's
+/// centroid (ADR-0024), with B through the isoparametric Jacobian and ΔT interpolated from all ten nodes.
+/// `loads.body_force` does not enter.
 ///
 /// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
-/// not one value per node, returns [`Error::SourceLength`].
+/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian
+/// is [`Error::Singular`] naming the tet.
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -235,25 +322,52 @@ pub fn element_stress(
             return Err(Error::SourceLength { len, nodes: n });
         }
     }
+    let quadratic = !mesh.tet_mids.is_empty();
+    if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
+        return Err(Error::NodeOutOfRange { node, nodes: n });
+    }
     let xyz = nodes_m(mesh);
-    Ok(mesh
-        .tets
+    mesh.tets
         .iter()
         .zip(material)
-        .map(|(t, m)| {
-            let (_, g) = tet4::volume_and_gradients(t.map(|i| xyz[i]));
-            let eps_th = m.alpha.value() * mean_dt(t, loads.temperature, loads.t_ref);
+        .enumerate()
+        .map(|(e, (t, m))| {
+            // Nodes, gradients and the thermal strain: Tet4's mean ΔT, or Tet10's quadratic ΔT at the centroid.
+            let (nodes, g, eps_th): (Vec<usize>, Vec<Xyz>, f64) = if quadratic {
+                let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
+                let x: [Xyz; 10] = std::array::from_fn(|i| xyz[nodes[i]]);
+                let l = [0.25; 4];
+                let (_, g) = tet10::jacobian_gradients(&x, l).ok_or_else(|| Error::Singular {
+                    detail: format!("tet {e} has a non-positive Jacobian at its centroid"),
+                })?;
+                let dt = tet10::shape(l)
+                    .iter()
+                    .zip(&nodes)
+                    .map(|(n, &i)| n * (loads.temperature[i].value() - loads.t_ref.value()))
+                    .sum::<f64>();
+                (nodes, g.to_vec(), m.alpha.value() * dt)
+            } else {
+                let (_, g) = tet4::volume_and_gradients(t.map(|i| xyz[i]));
+                let eps_th = m.alpha.value() * mean_dt(t, loads.temperature, loads.t_ref);
+                (t.to_vec(), g.to_vec(), eps_th)
+            };
             let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
-            for (ga, &i) in g.into_iter().zip(t) {
+            for (ga, &i) in g.into_iter().zip(&nodes) {
                 let ba = b(ga);
                 for (s, row) in strain.iter_mut().zip(&ba) {
                     *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
                 }
             }
-            d(m.e.value(), m.nu.value())
-                .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum()))
+            Ok(d(m.e.value(), m.nu.value())
+                .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum())))
         })
-        .collect())
+        .collect()
 }
 
 /// Node coordinates in m, indexed like `mesh.nodes`.
@@ -785,6 +899,184 @@ mod tests {
             solve_elastic(&mesh, &material, &loads, &rollers(&mesh)),
             Err(Error::SourceLength { len: 2, nodes: 1 })
         );
+    }
+
+    /// Oracle: closed form. A column of height `LZ` fixed at z = 0, free on top, loaded by gravity
+    /// `b = −ρ|g|` in z with ν = 0: σ_zz = −ρ|g| (LZ − z), so u_z = −ρ|g| (LZ z − z²/2) / E, quadratic, and
+    /// Tet10 holds it to roundoff on a Kuhn box with mid-edge nodes.
+    #[test]
+    fn tet10_gravity_column_is_exact() {
+        const LZ: f64 = 4.0;
+        /// ρ|g| in N/m³: aluminium, 2700 kg/m³ × 9.81 m/s².
+        const RHO_G: f64 = 2700.0 * 9.81;
+        let mesh = crate::promote_tet10(kuhn_box([1, 1, 4], 1.0));
+        let n = mesh.nodes.len();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t_ref; n],
+            t_ref,
+            body_force: &vec![
+                [
+                    BodyForce::new(0.0),
+                    BodyForce::new(0.0),
+                    BodyForce::new(-RHO_G)
+                ];
+                n
+            ],
+        };
+        let material = vec![
+            ElasticMaterial {
+                e: Stress::new(E_PA),
+                nu: Ratio::new(0.0),
+                alpha: Cte::new(ALPHA),
+            };
+            mesh.tets.len()
+        ];
+        let u = solve_elastic(&mesh, &material, &loads, &rollers(&mesh)).expect("solve");
+        // Lengths are mm: the column is LZ mm tall, so z is in mm and the body force per mm³ is 1e-9 of N/m³.
+        let m = 1e-3;
+        let scale = RHO_G * (LZ * m).powi(2) / (2.0 * E_PA) / m;
+        assert_field(&mesh, &u, scale, |x| {
+            let z = x[2] * m;
+            [0.0, 0.0, -RHO_G * (LZ * m * z - z * z / 2.0) / E_PA / m]
+        });
+    }
+
+    /// Oracle: closed form. On one straight-sided Tet10 whose corner body force is linear in x, the element
+    /// load is `det Σ_k b_k ∫ N_a L_k dξ`, with `∫ L₀ᵃ L₁ᵇ L₂ᶜ L₃ᵈ dξ = a! b! c! d! / (a+b+c+d+3)!`. The
+    /// mid-edge body-force values are off the corner field and must not enter.
+    #[test]
+    fn tet10_linear_body_force_load_is_exact() {
+        const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+        fn fact(n: usize) -> f64 {
+            (1..=n).map(|i| i as f64).product()
+        }
+        /// `∫ Π L_i^e_i dξ` over the reference tet.
+        fn mono(e: [usize; 4]) -> f64 {
+            e.iter().map(|&n| fact(n)).product::<f64>() / fact(e.iter().sum::<usize>() + 3)
+        }
+        let corners: [Xyz; 4] = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.1, 0.0],
+            [0.3, 1.5, 0.2],
+            [0.2, 0.4, 1.8],
+        ];
+        let x: [Xyz; 10] = std::array::from_fn(|i| match i {
+            0..=3 => corners[i],
+            _ => {
+                let [p, q] = EDGES[i - 4];
+                std::array::from_fn(|c| 0.5 * (corners[p][c] + corners[q][c]))
+            }
+        });
+        // b linear in x at the corners; the mid-edge values are not an argument of `element10`.
+        let field = |p: Xyz| [1.0 + 2.0 * p[0], -3.0 + 0.5 * p[0], 4.0 - 1.5 * p[0]];
+        let body: [[f64; 3]; 4] = std::array::from_fn(|i| field(corners[i]));
+        let dm = d(E_PA, 0.3);
+        let (_, f) = element10(&x, &dm, 0.0, &[0.0; 10], &body).expect("positive Jacobian");
+        let det = {
+            let e: [Xyz; 3] =
+                std::array::from_fn(|i| std::array::from_fn(|c| corners[i + 1][c] - corners[0][c]));
+            e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1])
+                - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0])
+                + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])
+        };
+        for a in 0..10 {
+            // ∫ N_a L_k: a corner N_a = 2 L_a² - L_a, a mid-edge N_a = 4 L_i L_j.
+            let int_nl: [f64; 4] = std::array::from_fn(|k| {
+                let mut e = [0; 4];
+                e[k] += 1;
+                if a < 4 {
+                    let mut e2 = e;
+                    e2[a] += 2;
+                    let mut e1 = e;
+                    e1[a] += 1;
+                    2.0 * mono(e2) - mono(e1)
+                } else {
+                    e[EDGES[a - 4][0]] += 1;
+                    e[EDGES[a - 4][1]] += 1;
+                    4.0 * mono(e)
+                }
+            });
+            for c in 0..3 {
+                let want = det * (0..4).map(|k| int_nl[k] * body[k][c]).sum::<f64>();
+                let got = f[3 * a + c];
+                assert!(
+                    (got - want).abs() <= crate::tolerances::QUADRATURE_REL * want.abs().max(1.0),
+                    "node {a} component {c}: got {got}, want {want}"
+                );
+            }
+        }
+    }
+
+    /// The same column: σ_zz = −ρ|g| (LZ − z) is linear, so the centroid stress of each Tet10 is exact at
+    /// the tet's centroid z, and every other component is zero (ν = 0).
+    #[test]
+    fn tet10_column_stress_at_centroid() {
+        const LZ: f64 = 4.0;
+        /// ρ|g| in N/m³: aluminium, 2700 kg/m³ × 9.81 m/s².
+        const RHO_G: f64 = 2700.0 * 9.81;
+        let mesh = crate::promote_tet10(kuhn_box([1, 1, 4], 1.0));
+        let n = mesh.nodes.len();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t_ref; n],
+            t_ref,
+            body_force: &vec![
+                [
+                    BodyForce::new(0.0),
+                    BodyForce::new(0.0),
+                    BodyForce::new(-RHO_G)
+                ];
+                n
+            ],
+        };
+        let material = vec![
+            ElasticMaterial {
+                e: Stress::new(E_PA),
+                nu: Ratio::new(0.0),
+                alpha: Cte::new(ALPHA),
+            };
+            mesh.tets.len()
+        ];
+        let u = solve_elastic(&mesh, &material, &loads, &rollers(&mesh)).expect("solve");
+        let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
+        assert_eq!(sigma.len(), mesh.tets.len());
+        let m = 1e-3;
+        let scale = RHO_G * LZ * m;
+        for (t, (tet, s)) in mesh.tets.iter().zip(&sigma).enumerate() {
+            let z_c = tet.iter().map(|&i| mm(&mesh.nodes[i])[2]).sum::<f64>() / 4.0 * m;
+            let want = [0.0, 0.0, -RHO_G * (LZ * m - z_c), 0.0, 0.0, 0.0];
+            for k in 0..6 {
+                assert!(
+                    (s[k].value() - want[k]).abs() <= crate::tolerances::STRESS_REL * scale,
+                    "tet {t} component {k}: {} Pa, want {} Pa",
+                    s[k].value(),
+                    want[k]
+                );
+            }
+        }
+    }
+
+    /// A positively oriented Tet10 mirrored in z has a negative Jacobian: `Error::Singular` naming tet 0.
+    #[test]
+    fn tet10_inverted_jacobian_is_singular() {
+        let mut mesh = crate::promote_tet10(crate::one_tet());
+        for p in &mut mesh.nodes {
+            p.z = Length::new(-p.z.value());
+        }
+        let n = mesh.nodes.len();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t_ref; n],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; n],
+        };
+        let err = solve_elastic(&mesh, &aluminium(&mesh), &loads, &rollers(&mesh))
+            .expect_err("inverted tet");
+        match err {
+            Error::Singular { detail } => assert!(detail.contains("tet 0"), "{detail}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

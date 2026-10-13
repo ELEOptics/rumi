@@ -85,3 +85,22 @@
 - 2026-10-12 (#456) — correction to the #424 entry above: its face names `opt:1` to `opt:6` are phos-core
   interface indices plus one. Under ADR-0023 the faces are `opt:0` to `opt:5`, so `opt:k` there is `opt:k-1` now
   (opt:2 is `opt:1`, opt:6 is `opt:5`).
+- 2026-10-12 (#476) — Gmsh MSH 4.1 second-order node order (Gmsh reference manual, "Node ordering"), against
+  VTK. Type 11 (10-node tet): nodes 0 to 3 are the corners; nodes 4 to 9 are the mid-edge nodes of edges 0-1,
+  1-2, 2-0, 3-0, 3-2, 3-1. VTK_QUADRATIC_TETRA has 0-1, 1-2, 2-0, 0-3, 1-3, 2-3. So Gmsh's nodes 8 and 9 swap
+  into VTK's 9 and 8 (`tet_mids = [n4, n5, n6, n7, n9, n8]`); 7 is the same edge in both. Type 9 (6-node
+  triangle): nodes 3 to 5 are the mid-edge nodes of edges 0-1, 1-2, 2-0, the same as `boundary_mids`. Type 8
+  is the 3-node line (corners, then mid), skipped like type 1. From the manual and VTK's cell documentation,
+  and pinned by `msh::tests::reads_one_tet10_msh41`; not checked against a real second-order Gmsh file until
+  #477.
+- 2026-10-12 (#236) — MIL-HDBK-5J stores its figure-page text (axis labels) as encoded glyphs, so text
+  extraction cannot read it. Figure values can still be read from the PDF's vector paths with PyMuPDF
+  `page.get_drawings()`, calibrated against the major grid lines. Figure 3.6.2.0 (6061) is on PDF page index 574
+  (p. 3-273); there 0 °F sits at x = 291.14 pt with 30.0 pt per 200 °F, the y major grid lines are 40.645 pt
+  apart, and K = 0 / C = 0 is at y = 578.57. Table 3.6.2.0(b1) is on PDF page index 565 (p. 3-264) and its text
+  extracts normally. The copy used is on everyspec.com: MIL_HDBK_5J.139.pdf, 67 MB.
+- 2026-10-12 (#548) — CalculiX ccx 2.23 reads at most 20 characters per data field. A wider field fails its card
+  (`*ERROR reading *NODE`), and ccx then drops that node and every element and set that names it. That shows as
+  the `> nk` warnings and the `*ERROR reading *FILM` of CR #547, far from the cause. `rumi-ccx`'s `inp::num`
+  keeps every value within `FIELD_WIDTH` (20). Found by bisecting a deck against the binary. When a deck loses
+  nodes or a later card fails, check for a field wider than 20 characters first.

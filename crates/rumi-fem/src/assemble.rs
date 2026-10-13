@@ -55,9 +55,14 @@ pub fn solve_conduction(
 /// `(f_h − H T)_n`, the heat its convection brings into the body there (positive where the ambient heats
 /// the body). At a node both fixed and convective, `reaction` minus the convective parts is the fixed flow.
 ///
+/// On a Tet10 mesh (`mesh.tet_mids` non-empty) this solves Tet4 on the corner nodes, then sets each mid-edge
+/// node to the mean of its edge's corners (a fixed mid-edge node's value is replaced by it); `reaction` and
+/// `convective` are on corners only (ADR-0024).
+///
 /// Convection with `h > 0` holds a part on its own, so a part with a convective face needs no fixed node.
 /// A triangle node that is not a mesh node returns [`Error::NodeOutOfRange`]; the other errors are
-/// [`solve_conduction`]'s.
+/// [`solve_conduction`]'s, and a non-empty `tet_mids` that is not one entry per tet returns
+/// [`Error::SourceLength`] (as `solve_elastic` does).
 pub fn solve_conduction_with(
     mesh: &VolumeMesh,
     k: &[Conductivity],
@@ -78,6 +83,12 @@ pub fn solve_conduction_with(
             nodes: mesh.tets.len(),
         });
     }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
     if let Some((&node, _)) = fixed.range(n..).next() {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
@@ -88,11 +99,20 @@ pub fn solve_conduction_with(
     {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
+    // A Tet10 mesh is solved as Tet4 on its corners (ADR-0024): a mid-edge node has no equation and
+    // takes its edge's mean afterwards.
+    let mut is_mid = vec![false; n];
+    for &m in mesh.tet_mids.iter().flatten() {
+        if m >= n {
+            return Err(Error::NodeOutOfRange { node: m, nodes: n });
+        }
+        is_mid[m] = true;
+    }
     // Free node → equation number.
     let mut eq = vec![None; n];
     let mut n_free = 0;
     for (node, e) in eq.iter_mut().enumerate() {
-        if !fixed.contains_key(&node) {
+        if !fixed.contains_key(&node) && !is_mid[node] {
             *e = Some(n_free);
             n_free += 1;
         }
@@ -182,9 +202,20 @@ pub fn solve_conduction_with(
         }
     }
 
+    for (t, mids) in mesh.tets.iter().zip(&mesh.tet_mids) {
+        for (&m, [a, b]) in mids
+            .iter()
+            .zip([[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]])
+        {
+            temperature[m] =
+                Temperature::new(0.5 * (temperature[t[a]].value() + temperature[t[b]].value()));
+        }
+    }
+
     let mut reaction: BTreeMap<usize, f64> = fixed
         .keys()
         .copied()
+        .filter(|&node| !is_mid[node])
         .chain(robin.iter().flat_map(|&(_, t, _)| t))
         .map(|node| (node, -load[node]))
         .collect();
@@ -423,6 +454,50 @@ mod tests {
     }
 
     #[test]
+    fn tet10_mesh_linear_t_at_every_node() {
+        // oracle: closed-form. A bar of length L with T0 fixed at x = 0 and T1 at x = L, insulated
+        // elsewhere, has T = T0 + (T1 - T0) x / L. Tet4 on the corners holds it exactly and a mid-edge
+        // node takes its edge's mean, which a linear T makes the value at the node itself.
+        let (side_mm, t0, t1) = (0.5, 400.0, 300.0);
+        let l_mm = 1.0;
+        let mesh = crate::promote_tet10(stacked_cubes(2, side_mm));
+        let corners = 12;
+        assert!(mesh.nodes.len() > corners);
+        let on = |n: usize, x: f64| mesh.nodes[n].x.value() == x;
+        let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+            .filter_map(|n| {
+                if on(n, 0.0) {
+                    Some((n, Temperature::new(t0)))
+                } else if on(n, l_mm) {
+                    Some((n, Temperature::new(t1)))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let sol = solve_conduction(
+            &mesh,
+            &vec![Conductivity::new(1.0); mesh.tets.len()],
+            &vec![HeatGeneration::default(); mesh.nodes.len()],
+            &fixed,
+        )
+        .expect("solve");
+        for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
+            let want = t0 + (t1 - t0) * p.x.value() / l_mm;
+            assert!(
+                (t.value() - want).abs() <= crate::tolerances::TEMPERATURE_K,
+                "node {n}: T = {} K, want {want} K",
+                t.value()
+            );
+        }
+        assert!(
+            sol.reaction.keys().all(|&n| n < corners),
+            "reactions stay on corners: {:?}",
+            sol.reaction.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn convection_alone_holds_a_part() {
         let mesh = stacked_cubes(2, 0.5);
         let t_inf = 293.15;
@@ -467,6 +542,20 @@ mod tests {
         assert_eq!(
             solve_conduction(&mesh, &[Conductivity::new(1.0)], &source, &fixed),
             Err(Error::SourceLength { len: 3, nodes: 4 })
+        );
+    }
+
+    #[test]
+    fn tet10_mids_length_mismatch_is_an_error() {
+        // oracle: spec ADR-0024, tet_mids parallel to tets (as solve_elastic checks)
+        let mut mesh = crate::promote_tet10(crate::one_tet());
+        mesh.tets.push(mesh.tets[0]);
+        assert_eq!(mesh.tet_mids.len(), 1);
+        let source = vec![HeatGeneration::new(0.0); mesh.nodes.len()];
+        let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+        assert_eq!(
+            solve_conduction_with(&mesh, &[Conductivity::new(1.0); 2], &source, &fixed, &[]),
+            Err(Error::SourceLength { len: 1, nodes: 2 })
         );
     }
 }

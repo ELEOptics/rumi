@@ -30,6 +30,7 @@ fn mesh_of(points: [[f64; 3]; 4]) -> VolumeMesh {
             "gmsh:1".to_string(),
             vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
         )]),
+        ..Default::default()
     }
 }
 

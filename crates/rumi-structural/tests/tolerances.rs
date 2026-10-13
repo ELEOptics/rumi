@@ -1,7 +1,8 @@
 //! Test tolerances for rumi-structural (`agent_docs/testing/README.md`, Tolerances in tests).
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
-//! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`); each uses a subset.
+//! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
+//! `tests/constrained_bar.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -54,3 +55,14 @@ pub const STRESS_REL: f64 = 1e-6;
 /// `triplet_run_exports_fields_on_optical_faces` prints reactions of -33.3351 W and 33.3351 W summing to 4.5e-13 W
 /// (1.4e-14 relative) (`cargo test -p rumi-structural --test triplet_run -- --ignored --nocapture`).
 pub const HEAT_FLOW_REL: f64 = 1e-6;
+
+/// Relative error of the Tet10 cantilever's mean tip u_x against Timoshenko's wL⁴/(8EI) + wL²/(2κGA) (plan #472,
+/// O1: 10 × 10 × 100 mm bar, ν = 0, clamped at z = 0, uniform lateral load, Tet10 at 2.5 mm, four elements
+/// through the depth). Two things separate the 3D solid from the beam. The clamp restrains the shear
+/// warping the beam theory lets the root section take, an end effect of the order of the shear term itself:
+/// (E/G)(h/L)²/(3κ) = 0.8% of the tip deflection at L/h = 10, ν = 0 (κ = 5/6, G = E/2). Tet10's
+/// discretisation error at four elements through the depth is expected well under 1%. 2e-2 is 2.5 times
+/// the shear term. Set before any Tet10 result existed; if the first Tet10 run misses it, plan #472's A10
+/// stops with a CR (refine, or change the tolerance by ADR), not a loosened value. Tet4 at the same size
+/// locks by tens of percent, which the test prints.
+pub const CANTILEVER_TIP_REL: f64 = 2e-2;

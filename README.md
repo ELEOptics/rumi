@@ -29,6 +29,7 @@ subprocesses exchanging files.
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, temporary)
+ rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
@@ -47,7 +48,7 @@ Rules (Core: changing them needs a change request):
 - phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
 - Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
 - Every solver and mesher is reachable through a trait (`Mesher`, `ThermalSolver`, `StructuralSolver`, `CadBackend`). Backends are swappable.
-- Subprocess backends (`rumi-geom-occt`, `rumi-mesh-gmsh`) exchange files only. No linking. This is the license boundary.
+- Subprocess backends (`rumi-geom-occt`, `rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
 - The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
 
 ### Data flow for one STOP run

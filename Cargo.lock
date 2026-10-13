@@ -600,6 +600,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
 
 [[package]]
+name = "rumi-ccx"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-materials",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-structural",
+ "rumi-thermal",
+ "serde_json",
+]
+
+[[package]]
 name = "rumi-core"
 version = "0.1.0"
 
