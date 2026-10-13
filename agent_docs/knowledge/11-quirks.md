@@ -99,3 +99,8 @@
   (p. 3-273); there 0 °F sits at x = 291.14 pt with 30.0 pt per 200 °F, the y major grid lines are 40.645 pt
   apart, and K = 0 / C = 0 is at y = 578.57. Table 3.6.2.0(b1) is on PDF page index 565 (p. 3-264) and its text
   extracts normally. The copy used is on everyspec.com: MIL_HDBK_5J.139.pdf, 67 MB.
+- 2026-10-12 (#548) — CalculiX ccx 2.23 reads at most 20 characters per data field. A wider field fails its card
+  (`*ERROR reading *NODE`), and ccx then drops that node and every element and set that names it. That shows as
+  the `> nk` warnings and the `*ERROR reading *FILM` of CR #547, far from the cause. `rumi-ccx`'s `inp::num`
+  keeps every value within `FIELD_WIDTH` (20). Found by bisecting a deck against the binary. When a deck loses
+  nodes or a later card fails, check for a field wider than 20 characters first.
