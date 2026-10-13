@@ -211,7 +211,7 @@ the out-of-range mid-edge index named by `Index`, and `stress_nodal.json`'s node
 | [#532] | The `rumi-validate` README's `index` bullet and the `Check::Index` rustdoc state [#523]'s rule, "(`boundary_mids` is empty when `tet_mids` is)" (CR [#529], review M2 round 5, blocking) | the reviewer's named fix (the private `fn index` doc's parenthetical, copied) because all three descriptions of the check then agree; considered a rustdoc link to `fn index` (private, so rustdoc `-D warnings` rejects it) | `crates/rumi-validate/README.md`, `crates/rumi-validate/src/lib.rs` (rustdoc only) | none: docs (`mesh::tests::index_fails_boundary_mids_without_tet_mids` covers the behaviour) | [#526] |
 | [#536] | The `rumi-fem` README's crate-level `Error` bullet lists a non-empty `mesh.tet_mids` among the per-tet `SourceLength` causes (CR [#535], review M2 round 6, blocking) | the reviewer's named fix (the line 57 bullet's wording, from [#531]) because the two bullets then agree; considered also naming `tet_mids` in `NodeOutOfRange` (an M1 gap outside the finding) | `crates/rumi-fem/README.md` | none: docs (`stress::tests::short_tet_mids_is_source_length` covers the behaviour) | [#531] |
 
-### M3: CalculiX agrees GitHub: `P472 M3: CalculiX agrees`
+### M3: CalculiX agrees ✅ done 2026-10-12 GitHub: `P472 M3: CalculiX agrees`
 
 Demo: `cargo test -p rumi-ccx --test cross_check -- --nocapture` prints, for the bar and the triplet, the node
 count, max |ΔT| and the relative L2 displacement difference beside their tolerances, and the two run directories
@@ -309,6 +309,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M3 round 4: 1 blocking, CR [#566] (the `run_static` rustdoc inherits `run_thermal`'s errors, so says it rejects a Tet10 mesh since [#562]); blocking after round 2 is a dispute, so it is escalated to the user; backlog [#567] and [#568] found after round 3 stay plain issues (row: milestone acceptance within the plan)
 - 2026-10-12 [#569] (user): accept
 - 2026-10-12 headless: [#569] `accept` applied: CR [#566] accepted, work item [#571] joins M3; review round 5 after it lands (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-12 headless: review M3 round 5 took base 2752cb5 (the parent of the round 4 commit) because round 4's Round line had no range; its own comment carries one (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-12 headless: review M3 round 5: 0 blocking, nothing pulled in; CR [#566] resolved by [#571] (row: milestone acceptance within the plan)
+- 2026-10-12 headless: M3 accepted (row: milestone acceptance within the plan): O4 and O5 have machine oracles (`reference` CalculiX 2.23), both green in the gate
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
