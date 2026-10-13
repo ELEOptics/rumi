@@ -90,6 +90,14 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             )))
         }
     };
+    let finite = |x: f64, what: &str| {
+        if x.is_finite() {
+            Ok(x)
+        } else {
+            Err(bad(format!("{what} is not finite")))
+        }
+    };
+    finite(model.t_ref.value(), "t_ref")?;
     let mut out = String::new();
     out.push_str("*NODE, NSET=NALL\n");
     for (i, p) in mesh.nodes.iter().enumerate() {
@@ -130,6 +138,9 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         }
         writeln!(out, "*MATERIAL, NAME=MAT{}", i + 1).unwrap();
         if let Some(m) = m {
+            finite(m.e.value(), &format!("e of region {name}"))?;
+            finite(m.nu.value(), &format!("nu of region {name}"))?;
+            finite(m.alpha.value(), &format!("alpha of region {name}"))?;
             writeln!(out, "*ELASTIC\n{}, {}", num(m.e.value()), num(m.nu.value())).unwrap();
             writeln!(
                 out,
@@ -140,6 +151,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             .unwrap();
         }
         if let Some(k) = k {
+            finite(k.value(), &format!("k of region {name}"))?;
             writeln!(out, "*CONDUCTIVITY\n{}", num(k.value())).unwrap();
         }
         // The body force is written as the vector rho * g, so the density is 1 (calculix.md, Constraints).
@@ -162,6 +174,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let mut by_t: BTreeMap<u64, (f64, Vec<usize>)> = BTreeMap::new();
     for (&node, t) in &model.fixed {
         check(node, "fixed")?;
+        finite(t.value(), &format!("fixed temperature of node {node}"))?;
         by_t.entry(t.value().to_bits())
             .or_insert((t.value(), Vec::new()))
             .1
@@ -177,7 +190,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let mut by_c: BTreeMap<(u8, u64), (f64, Vec<usize>)> = BTreeMap::new();
     for &(node, axis, u) in &model.constraints {
         check(node, "constraint")?;
-        let m = u.m();
+        let m = finite(u.m(), &format!("constraint value of node {node}"))?;
         by_c.entry((dof(axis), m.to_bits()))
             .or_insert((m, Vec::new()))
             .1
@@ -396,6 +409,54 @@ mod tests {
         let inp = write_model(&mesh, &m).unwrap();
         assert_eq!(cards(&inp), plain);
         assert!(inp.contains("** region a\\n*BOUNDARY"));
+    }
+
+    /// oracle: spec, `write_model`'s doc: a non-finite value is `Error::Model`, naming the value.
+    #[test]
+    fn non_finite_material_is_a_model_error() {
+        type Break = Box<dyn Fn(&mut Model)>;
+        let cases: Vec<(&str, Break)> = vec![
+            ("t_ref", Box::new(|m| m.t_ref = Temperature::new(f64::NAN))),
+            (
+                "e of",
+                Box::new(|m| m.materials.get_mut("a").unwrap().e = Stress::new(f64::NAN)),
+            ),
+            (
+                "nu of",
+                Box::new(|m| m.materials.get_mut("a").unwrap().nu = Ratio::new(f64::NAN)),
+            ),
+            (
+                "alpha of",
+                Box::new(|m| m.materials.get_mut("a").unwrap().alpha = Cte::new(f64::INFINITY)),
+            ),
+            (
+                "k of",
+                Box::new(|m| {
+                    m.k.insert("a".into(), Conductivity::new(f64::NAN));
+                }),
+            ),
+            (
+                "fixed temperature",
+                Box::new(|m| {
+                    m.fixed.insert(1, Temperature::new(f64::NAN));
+                }),
+            ),
+            (
+                "constraint value",
+                Box::new(|m| {
+                    m.constraints
+                        .push((0, Axis::X, Length::new(f64::NEG_INFINITY)))
+                }),
+            ),
+        ];
+        for (what, f) in cases {
+            let mut m = model();
+            f(&mut m);
+            match write_model(&one_tet10(), &m) {
+                Err(Error::Model { detail }) => assert!(detail.contains(what), "{what}: {detail}"),
+                other => panic!("{what}: {other:?}"),
+            }
+        }
     }
 
     #[test]
