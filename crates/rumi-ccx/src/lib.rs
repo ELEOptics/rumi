@@ -226,8 +226,10 @@ pub fn run_thermal(
 }
 
 /// Runs CalculiX's static analysis on `mesh` with `temperature`, the nodal T of rumi's thermal run by node
-/// id (written as `*TEMPERATURE`), under `runs_root`; the run, the lookup and the errors are
-/// [`run_thermal`]'s.
+/// id (written as `*TEMPERATURE`), under `runs_root`. The run and the `ccx` lookup are [`run_thermal`]'s,
+/// and so are its `CcxUnavailable`, `CcxFailed` and `Dat` errors. `Model` here is a roller or mount rumi
+/// cannot resolve (`rumi_structural::constraints`), a temperature list that is not one per node, or a
+/// model the `.inp` writer refuses. A Tet10 mesh is accepted, unlike [`run_thermal`]'s.
 pub fn run_static(
     mesh: &VolumeMesh,
     case: &StaticCase,
