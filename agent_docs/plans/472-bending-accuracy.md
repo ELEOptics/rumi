@@ -229,6 +229,7 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#539] | `crates/rumi-ccx/README.md` names `inp::write_model`, `inp::Model`, `inp::write_step`, `inp::Step` and `Error::Model` (stale-doc CRs [#538], [#541]) | the README is each crate's key-types list (`CLAUDE.md`, Workflow); considered folding it into [#494]'s usage section (a different item's Files) | `crates/rumi-ccx/README.md` | docs only (`scripts/check.sh --fast`) | [#491], [#492] |
 | [#546] | `agent_docs/oracles/calculix.md` protocol v1 step 3 names an `*ERROR` line in stdout as a failure beside a non-zero exit (stale-doc CR [#544], accepted on [#545]) | the CR's named wording because it states what [#494] built; considered a protocol v2 (the exchange is unchanged, only the failure test the client applies) | `agent_docs/oracles/calculix.md` | docs only (`scripts/check.sh --fast`) | [#494] |
 | [#548] | ccx 2.23 reads `rumi-ccx`'s deck in full on the gmsh-meshed bar and triplet: no `> nk` warning, no `*ERROR`, `NT` or `U` for every node (CR [#547]: ccx reads the `*NODE` / `*ELEMENT` blocks short); the cause found from the manual and the binary, never ccx source | a test that runs ccx on a meshed body because `inp.rs`'s text tests and [#494]'s one-Tet4 run never did; considered fixing it inside [#495] (outside its Files, and O4/O5 compare numbers, so a deck bug would show only as an opaque failure) | `crates/rumi-ccx/src/{inp.rs, lib.rs}`, `crates/rumi-ccx/tests/meshed_deck.rs` | `meshed_deck::bar_tet4_thermal_reads_every_node` (oracle: property, `NT` for each mesh node, no `*ERROR`) | [#494] |
+| [#550] | `agent_docs/knowledge/11-quirks.md` records that ccx 2.23 reads at most 20 characters per data field and drops the node and everything naming it on a wider one (stale-doc CR [#549]) | a quirk entry because `CLAUDE.md` puts crate and tool quirks a future agent would rediscover there; considered only `inp::num`'s doc comment (read only by someone already in `inp.rs`) | `agent_docs/knowledge/11-quirks.md` | docs only (`scripts/check.sh --fast`) | [#548] |
 | [#495] | Unskip O4 and O5 and drop the header's "skipped until" sentence (stale-doc CR [#543]); time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494], [#548] |
 
 ## Risks and spikes
@@ -289,6 +290,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 [#545] (user): accept
 - 2026-10-12 headless: CR [#544] accepted per [#545]; work item [#546] added to M3 (`calculix.md` step 3)
 - 2026-10-12 headless: CR [#547] (from [#495]: ccx 2.23 reads the deck short on a meshed body) accepted as M3 item [#548], [#495] runs after it (row: Split, CR triage, commit order, wave dispatch)
+- 2026-10-12 headless: stale-doc CR [#549] (from [#548]: `11-quirks.md` lacks ccx's 20-character field) accepted as M3 item [#550] (row: Split, CR triage, commit order, wave dispatch)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -385,3 +387,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#94]: https://github.com/ELEOptics/rumi/issues/94
 [#547]: https://github.com/ELEOptics/rumi/issues/547
 [#548]: https://github.com/ELEOptics/rumi/issues/548
+[#549]: https://github.com/ELEOptics/rumi/issues/549
+[#550]: https://github.com/ELEOptics/rumi/issues/550
