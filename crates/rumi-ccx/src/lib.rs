@@ -38,7 +38,8 @@ pub enum Error {
         /// What was wrong with it.
         detail: String,
     },
-    /// The mesh or case cannot be written as a model: a node outside the mesh, a region with no material.
+    /// The mesh or case cannot be written as a model: a node outside the mesh, a region with no material,
+    /// a non-finite value, or a Tet10 mesh for `run_thermal`.
     Model {
         /// What was wrong with it.
         detail: String,
