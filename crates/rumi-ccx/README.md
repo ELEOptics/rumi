@@ -10,8 +10,10 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   owned copies of the inputs of `rumi_thermal::run_steady_meshed` and `rumi_structural::StaticInput`.
 - `run_thermal(&VolumeMesh, &ThermalCase, runs_root) -> Result<ThermalResult, Error>` and
   `run_static(&VolumeMesh, &StaticCase, &[Temperature], runs_root) -> Result<StaticResult, Error>`: each
-  result holds the `rumi-jobs` run and the nodal values by rumi node id. Both are `Error::NotImplemented`
-  until plan #472's C7 (#494).
+  result holds the `rumi-jobs` run (tool `calculix`, version `CCX_VERSION`, holding `job.inp` and `job.dat`)
+  and the nodal values by rumi node id. `ccx` is `tools/oracle-calculix/.conda/bin/ccx` when it exists, else
+  `ccx` on `PATH`; a version other than `CCX_VERSION` is `Error::CcxUnavailable`. A non-zero exit or an
+  `*ERROR` line in stdout is `Error::CcxFailed` with the tail of stdout.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`).
