@@ -111,10 +111,10 @@ fn steady_run(
     steady_run_with(mesh, mesh_run, fixed, &[], k, q, runs_root)
 }
 
-/// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every node of every boundary face tag
-/// whose nodes all lie in `plane` (mid-edge nodes of a Tet10 mesh included), by node id. A plane with no
-/// such face, or a node given two temperatures, is `Error::Failed` (`face selection`). This is the
-/// selection the steady runs solve with.
+/// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every corner node of every boundary face
+/// tag whose nodes all lie in `plane`, by node id (a Tet10 mesh's mid-edge nodes take their edge's mean,
+/// ADR-0024). A plane with no such face, or a node given two temperatures, is `Error::Failed`
+/// (`face selection`). This is the selection the steady runs solve with.
 pub fn fixed_nodes(
     mesh: &VolumeMesh,
     fixed: &[(FacePlane, Temperature)],
