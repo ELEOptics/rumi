@@ -25,7 +25,8 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   client writes `*DENSITY` 1 and the body force as the vector.
 - Step cards name `SOLVER=SPOOLES`, so the build's default solver cannot change the comparison.
 - Node and face orders (C3D10, the face numbers `*FILM` uses), `*EXPANSION`'s reference temperature and
-  `*INITIAL CONDITIONS` come from the CalculiX 2.23 manual, never from memory.
+  `*INITIAL CONDITIONS` come from the CalculiX 2.23 manual or a probe of the pinned binary (the `*FILM`
+  face numbers: `inp::tests::film_face_numbers`), never from memory.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits
