@@ -227,7 +227,7 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#493] | `dat::read`: the `*NODE PRINT` blocks of `job.dat` into per-node `NT` or `U` (U converted m → mm), CalculiX node n to rumi node n − 1; a missing node, a repeated node or a non-finite value is an error naming it | a column reader because `.dat` blocks are whitespace columns under a header line the manual shows; considered `.frd` (Non-goals) | `crates/rumi-ccx/src/{dat.rs, lib.rs}` | `dat::tests::reads_displacement_block` (oracle: spec, the manual's `*NODE PRINT` output format; nodes 1..n land on 0..n−1), `dat::tests::missing_node_is_an_error` | [#489] |
 | [#494] | `run_thermal` and `run_static`: create the `rumi-jobs` run, find `ccx` (the clone's `.conda` first, then `PATH`), check its version against the pin, write, run, read; a non-zero exit or a `*ERROR` line in stdout is `CcxFailed` with its tail; the README's usage section | forced (ADR-0010: every tool result through `rumi-jobs`; ADR-0004: a subprocess exchanging files); the version check as `rumi-mesh-gmsh`'s `GMSH_VERSION`, considered trusting `PATH` (a silent oracle change on upgrade); the `.conda` lookup first because a `PATH`-only lookup repeats the Gmsh venv's red pushes in headless shells (Constraints), considered `PATH` only as `rumi-mesh-gmsh` does | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::one_tet4_under_fixed_temperatures` (oracle: closed-form, a linear T between two fixed faces is exact on Tet4) | [#492], [#493] |
 | [#539] | `crates/rumi-ccx/README.md` names `inp::write_model`, `inp::Model`, `inp::write_step`, `inp::Step` and `Error::Model` (stale-doc CRs [#538], [#541]) | the README is each crate's key-types list (`CLAUDE.md`, Workflow); considered folding it into [#494]'s usage section (a different item's Files) | `crates/rumi-ccx/README.md` | docs only (`scripts/check.sh --fast`) | [#491], [#492] |
-| [#495] | Unskip O4 and O5; time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494] |
+| [#495] | Unskip O4 and O5 and drop the header's "skipped until" sentence (stale-doc CR [#543]); time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494] |
 
 ## Risks and spikes
 
@@ -283,6 +283,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: stale-doc CR [#538] accepted as M3 item [#539] (row: milestone acceptance within the plan)
 - 2026-10-12 headless: CR [#540] (a worker's own scratch `rm` refused by a safety check) rejected, [#492] re-dispatched to probe the pinned `ccx` without `rm` (row: milestone acceptance within the plan)
 - 2026-10-12 headless: stale-doc CR [#541] accepted into M3 item [#539], which now also names `inp::write_step` and `inp::Step` (row: milestone acceptance within the plan)
+- 2026-10-12 headless: stale-doc CR [#543] (`cross_check.rs` header and `#[ignore]` reasons) accepted into M3 item [#495], which edits that file; stale-doc CR [#544] (`agent_docs/oracles/calculix.md` step 3 omits the `*ERROR` failure) is Core, an oracle protocol, so escalated to the user (row: Security triggers, ..., changing an oracle or acceptance test, ...)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -373,3 +374,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#539]: https://github.com/ELEOptics/rumi/issues/539
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#541]: https://github.com/ELEOptics/rumi/issues/541
+[#543]: https://github.com/ELEOptics/rumi/issues/543
+[#544]: https://github.com/ELEOptics/rumi/issues/544
