@@ -1,7 +1,7 @@
 # Plan [#472]: Bending accuracy
 
-Status: approved 2026-10-12
-Branch: `plan/472-bending-accuracy` PR: none yet Depends on: plan [#453] Roadmap: `agent_docs/roadmap.md`, row K
+Status: done 2026-10-12
+Branch: `plan/472-bending-accuracy` PR: [#496] Depends on: plan [#453] Roadmap: `agent_docs/roadmap.md`, row K
 
 ## Problem
 
@@ -312,6 +312,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: review M3 round 5 took base 2752cb5 (the parent of the round 4 commit) because round 4's Round line had no range; its own comment carries one (row: Split, CR triage, commit order, wave dispatch)
 - 2026-10-12 headless: review M3 round 5: 0 blocking, nothing pulled in; CR [#566] resolved by [#571] (row: milestone acceptance within the plan)
 - 2026-10-12 headless: M3 accepted (row: milestone acceptance within the plan): O4 and O5 have machine oracles (`reference` CalculiX 2.23), both green in the gate
+- 2026-10-12 headless: `CLAUDE.md` commands re-verified on MacMini2: `core.hooksPath` is `.githooks`; `cargo-deny` 0.20.2 and `uv` 0.12.23 present; the Gmsh venv imports `gmsh` 4.15.2 (its `gmsh` launcher runs `env python`, so it needs the `PATH` export, as the line says); `tools/oracle-calculix/.conda/bin/ccx` present; `scripts/check.sh --fast` and the full `scripts/check.sh` green on cbccbc1
+- 2026-10-12 headless: plan done; every work item `done`, M1–M3 accepted; Status done, row K done in the roadmap
+- 2026-10-12 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -357,6 +360,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#494]: https://github.com/ELEOptics/rumi/issues/494
 [#495]: https://github.com/ELEOptics/rumi/issues/495
 [#497]: https://github.com/ELEOptics/rumi/issues/497
+[#496]: https://github.com/ELEOptics/rumi/pull/496
 [#498]: https://github.com/ELEOptics/rumi/issues/498
 [#499]: https://github.com/ELEOptics/rumi/issues/499
 [#500]: https://github.com/ELEOptics/rumi/issues/500
