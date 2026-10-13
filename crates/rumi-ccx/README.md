@@ -13,7 +13,9 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   result holds the `rumi-jobs` run (tool `calculix`, version `CCX_VERSION`, holding `job.inp` and `job.dat`)
   and the nodal values by rumi node id. `ccx` is `tools/oracle-calculix/.conda/bin/ccx` when it exists, else
   `ccx` on `PATH`; a version other than `CCX_VERSION` is `Error::CcxUnavailable`. A non-zero exit or an
-  `*ERROR` line in stdout is `Error::CcxFailed` with the tail of stdout.
+  `*ERROR` line in stdout is `Error::CcxFailed` with the tail of stdout. `run_thermal` rejects a Tet10 mesh
+  (`tet_mids` non-empty) as `Error::Model` before any run is created: rumi's conduction is Tet4 on the
+  corners (ADR-0024), so a cross-check would compare elements, not round-off.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`).

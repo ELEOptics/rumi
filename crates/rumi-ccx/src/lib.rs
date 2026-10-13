@@ -188,12 +188,19 @@ fn run_job(
 /// Runs CalculiX's steady heat transfer on `mesh` under `runs_root`: a `rumi-jobs` run (tool `calculix`)
 /// holding `job.inp` and `job.dat`. `ccx` is the clone's `.conda` one, else the one on `PATH`; its version
 /// must be [`CCX_VERSION`] or the error is `CcxUnavailable`. A non-zero exit or an `*ERROR` line is
-/// `CcxFailed`; a fixed plane or case the model cannot hold is `Model`.
+/// `CcxFailed`; a fixed plane or case the model cannot hold is `Model`, and so is a Tet10 mesh
+/// (`mesh.tet_mids` non-empty): rumi solves Tet4 conduction on the corners (ADR-0024), so the two would
+/// differ in element, not round-off.
 pub fn run_thermal(
     mesh: &VolumeMesh,
     case: &ThermalCase,
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
+    if !mesh.tet_mids.is_empty() {
+        return Err(Error::Model {
+            detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
+        });
+    }
     let fixed = rumi_thermal::fixed_nodes(mesh, &case.fixed).map_err(|e| Error::Model {
         detail: e.to_string(),
     })?;
@@ -362,5 +369,29 @@ mod tests {
                 t.value()
             );
         }
+    }
+
+    /// oracle: ADR-0024 and the plan's Non-goals. rumi solves Tet4 conduction on the corners, so a Tet10 mesh
+    /// is a difference of element, not round-off: it is rejected before any run is created.
+    #[test]
+    fn run_thermal_rejects_tet10_mesh() {
+        let mut mesh = prism();
+        mesh.tet_mids = vec![[0; 6]; mesh.tets.len()];
+        let case = ThermalCase {
+            fixed: Vec::new(),
+            convection: Vec::new(),
+            k: BTreeMap::from([("bar".to_string(), K::new(100.0))]),
+        };
+        let root = fresh_dir("rumi-ccx-tet10-rejected");
+        let err = run_thermal(&mesh, &case, &root).expect_err("Tet10 must be rejected");
+        assert!(
+            matches!(&err, Error::Model { detail } if detail.contains("Tet10")),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&root).unwrap().count(),
+            0,
+            "a run was created"
+        );
     }
 }
