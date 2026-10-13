@@ -1,16 +1,17 @@
 # CalculiX FEM oracle (tools/oracle-calculix)
 
-The external cross-check for rumi's thermal and structural solvers (ADR-0016; plan #472, row K). Runs the
+The external cross-check for rumi's thermal and structural solvers (ADR-0016; plan [#472], row K). Runs the
 pinned CalculiX (`calculix=2.23`, `tools/oracle-calculix/README.md`) as a separate process exchanging files.
 Client: `rumi-ccx`. CalculiX is GPL: its manual and binary only, never its source (ADR-0002).
 
 Protocol (v1), in a `rumi-jobs` run directory (tool `calculix`, version = the pin):
+
 1. `ccx -v` must print `This is Version 2.23`, or the client errors naming the README. The binary is
    `tools/oracle-calculix/.conda/bin/ccx` (from the workspace root, through `CARGO_MANIFEST_DIR`) when it
    exists, else `ccx` on `PATH`; the lookup needs no `PATH` export.
 2. The client writes `job.inp` (CalculiX input, SI units; see Constraints).
-3. It runs `ccx -i job` with the run directory as the working directory. A non-zero exit is an error
-   carrying the status and the tail of the output.
+3. It runs `ccx -i job` with the run directory as the working directory. A non-zero exit, or an
+   `*ERROR` line in its stdout, is an error carrying the status and the tail of stdout.
 4. It reads `job.dat`, the `*NODE PRINT` tables (below), and nothing else: not `.frd`.
 
 The run's input hashes cover `job.inp`, so the model is part of the run id.
@@ -36,3 +37,5 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
 - Install: `brew install micromamba`, then
   `micromamba create -p tools/oracle-calculix/.conda -c conda-forge calculix=2.23`. A test that needs
   CalculiX fails, never skips, without it.
+
+[#472]: https://github.com/ELEOptics/rumi/issues/472
