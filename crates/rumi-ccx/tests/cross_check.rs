@@ -5,8 +5,6 @@
 //! oracle: reference CalculiX 2.23 (ADR-0016), a subprocess exchanging files
 //! (`agent_docs/oracles/calculix.md`); both codes integrate every term here exactly, so they differ by
 //! round-off and `.dat` print precision (`rumi_core::tolerance::XCHECK_T`, `XCHECK_U_REL`).
-//!
-//! Both tests are skipped until #495 (C8) unskips them: `rumi-ccx`'s runs are `Error::NotImplemented`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -120,7 +118,6 @@ fn ccx_u(u: &[[Length; 3]]) -> Vec<[f64; 3]> {
 }
 
 #[test]
-#[ignore = "#495: rumi-ccx's runs are NotImplemented until C7 (#494); C8 unskips"]
 fn bar_agrees_with_calculix() {
     let step = fixture("bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_bar");
@@ -242,7 +239,6 @@ fn bar_agrees_with_calculix() {
 }
 
 #[test]
-#[ignore = "#495: rumi-ccx's runs are NotImplemented until C7 (#494); C8 unskips"]
 fn triplet_agrees_with_calculix() {
     let step = fixture("triplet.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_triplet");
