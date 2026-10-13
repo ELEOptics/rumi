@@ -284,6 +284,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: CR [#540] (a worker's own scratch `rm` refused by a safety check) rejected, [#492] re-dispatched to probe the pinned `ccx` without `rm` (row: milestone acceptance within the plan)
 - 2026-10-12 headless: stale-doc CR [#541] accepted into M3 item [#539], which now also names `inp::write_step` and `inp::Step` (row: milestone acceptance within the plan)
 - 2026-10-12 headless: stale-doc CR [#543] (`cross_check.rs` header and `#[ignore]` reasons) accepted into M3 item [#495], which edits that file; stale-doc CR [#544] (`agent_docs/oracles/calculix.md` step 3 omits the `*ERROR` failure) is Core, an oracle protocol, so escalated to the user (row: Security triggers, ..., changing an oracle or acceptance test, ...)
+- 2026-10-12 [#545] (user): accept
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -376,3 +377,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#541]: https://github.com/ELEOptics/rumi/issues/541
 [#543]: https://github.com/ELEOptics/rumi/issues/543
 [#544]: https://github.com/ELEOptics/rumi/issues/544
+[#545]: https://github.com/ELEOptics/rumi/issues/545
