@@ -228,7 +228,8 @@ count, max |ΔT| and the relative L2 displacement difference beside their tolera
 | [#494] | `run_thermal` and `run_static`: create the `rumi-jobs` run, find `ccx` (the clone's `.conda` first, then `PATH`), check its version against the pin, write, run, read; a non-zero exit or a `*ERROR` line in stdout is `CcxFailed` with its tail; the README's usage section | forced (ADR-0010: every tool result through `rumi-jobs`; ADR-0004: a subprocess exchanging files); the version check as `rumi-mesh-gmsh`'s `GMSH_VERSION`, considered trusting `PATH` (a silent oracle change on upgrade); the `.conda` lookup first because a `PATH`-only lookup repeats the Gmsh venv's red pushes in headless shells (Constraints), considered `PATH` only as `rumi-mesh-gmsh` does | `crates/rumi-ccx/src/lib.rs`, `crates/rumi-ccx/README.md` | `tests::one_tet4_under_fixed_temperatures` (oracle: closed-form, a linear T between two fixed faces is exact on Tet4) | [#492], [#493] |
 | [#539] | `crates/rumi-ccx/README.md` names `inp::write_model`, `inp::Model`, `inp::write_step`, `inp::Step` and `Error::Model` (stale-doc CRs [#538], [#541]) | the README is each crate's key-types list (`CLAUDE.md`, Workflow); considered folding it into [#494]'s usage section (a different item's Files) | `crates/rumi-ccx/README.md` | docs only (`scripts/check.sh --fast`) | [#491], [#492] |
 | [#546] | `agent_docs/oracles/calculix.md` protocol v1 step 3 names an `*ERROR` line in stdout as a failure beside a non-zero exit (stale-doc CR [#544], accepted on [#545]) | the CR's named wording because it states what [#494] built; considered a protocol v2 (the exchange is unchanged, only the failure test the client applies) | `agent_docs/oracles/calculix.md` | docs only (`scripts/check.sh --fast`) | [#494] |
-| [#495] | Unskip O4 and O5 and drop the header's "skipped until" sentence (stale-doc CR [#543]); time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494] |
+| [#548] | ccx 2.23 reads `rumi-ccx`'s deck in full on the gmsh-meshed bar and triplet: no `> nk` warning, no `*ERROR`, `NT` or `U` for every node (CR [#547]: ccx reads the `*NODE` / `*ELEMENT` blocks short); the cause found from the manual and the binary, never ccx source | a test that runs ccx on a meshed body because `inp.rs`'s text tests and [#494]'s one-Tet4 run never did; considered fixing it inside [#495] (outside its Files, and O4/O5 compare numbers, so a deck bug would show only as an opaque failure) | `crates/rumi-ccx/src/{inp.rs, lib.rs}`, `crates/rumi-ccx/tests/meshed_deck.rs` | `meshed_deck::bar_tet4_thermal_reads_every_node` (oracle: property, `NT` for each mesh node, no `*ERROR`) | [#494] |
+| [#495] | Unskip O4 and O5 and drop the header's "skipped until" sentence (stale-doc CR [#543]); time each in debug | forced (`workflow.md`, TDD: the last item unskips them); over 30 s is a CR (a coarser mesh or `[profile.test]`, Non-goals) | `crates/rumi-ccx/tests/cross_check.rs` | O4, O5 | [#494], [#548] |
 
 ## Risks and spikes
 
@@ -287,6 +288,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-12 headless: stale-doc CR [#543] (`cross_check.rs` header and `#[ignore]` reasons) accepted into M3 item [#495], which edits that file; stale-doc CR [#544] (`agent_docs/oracles/calculix.md` step 3 omits the `*ERROR` failure) is Core, an oracle protocol, so escalated to the user (row: Security triggers, ..., changing an oracle or acceptance test, ...)
 - 2026-10-12 [#545] (user): accept
 - 2026-10-12 headless: CR [#544] accepted per [#545]; work item [#546] added to M3 (`calculix.md` step 3)
+- 2026-10-12 headless: CR [#547] (from [#495]: ccx 2.23 reads the deck short on a meshed body) accepted as M3 item [#548], [#495] runs after it (row: Split, CR triage, commit order, wave dispatch)
 
 [#186]: https://github.com/ELEOptics/rumi/issues/186
 [#201]: https://github.com/ELEOptics/rumi/issues/201
@@ -381,3 +383,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#545]: https://github.com/ELEOptics/rumi/issues/545
 [#546]: https://github.com/ELEOptics/rumi/issues/546
 [#94]: https://github.com/ELEOptics/rumi/issues/94
+[#547]: https://github.com/ELEOptics/rumi/issues/547
+[#548]: https://github.com/ELEOptics/rumi/issues/548
