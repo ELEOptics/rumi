@@ -1,7 +1,7 @@
 # Plan [#572]: Agents
 
 Status: approved 2026-10-13
-Branch: `plan/572-agents` PR: draft (opened at publish) Depends on: plan [#472] Roadmap: `agent_docs/roadmap.md`, row L
+Branch: `plan/572-agents` PR: [#586] Depends on: plan [#472] Roadmap: `agent_docs/roadmap.md`, row L
 
 ## Problem
 
@@ -165,7 +165,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
 | `cargo deny` refuses a license among `rmcp`'s or `tokio`'s transitive crates | M1 skeleton item cannot go green | the skeleton item stops and returns a CR naming the crate and license; widening `deny.toml` is the user's |
-| `rmcp` 3.5.1's feature names differ from Ground truth (`transport-io`, `client`, `transport-child-process`) | skeleton or server item builds red | the skeleton item reads `rmcp`'s `Cargo.toml` at 3.5.1 before writing features (`05-ai-failure-modes.md` [#8]) |
+| `rmcp` 3.5.1's feature names differ from Ground truth (`transport-io`, `client`, `transport-child-process`) | skeleton or server item builds red | the skeleton item reads `rmcp`'s `Cargo.toml` at 3.5.1 before writing features (`05-ai-failure-modes.md`, item 8) |
 | The spec waits on the human | M1 stalls after its first wave | the skeleton runs beside the spec in the first wave; the orchestrator asks for approval at its end (ADR-0012) |
 | An MCP stdio test hangs on a server that never answers | gate hangs | the client call in `bar_over_mcp` has a timeout and kills the child on drop |
 
@@ -200,5 +200,5 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#583]: https://github.com/ELEOptics/rumi/issues/583
 [#584]: https://github.com/ELEOptics/rumi/issues/584
 [#585]: https://github.com/ELEOptics/rumi/issues/585
-[#8]: https://github.com/ELEOptics/rumi/issues/8
+[#586]: https://github.com/ELEOptics/rumi/pull/586
 [#94]: https://github.com/ELEOptics/rumi/issues/94
