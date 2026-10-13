@@ -43,11 +43,14 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 2. `/orchestrate`: work items in waves (below), one commit per issue, a push through `scripts/push.sh` (the full gate) after each wave.
 3. End of each milestone: acceptance tests green, then the `code-reviewer` reviews the milestone's diff. Blocking
    findings become CRs. A small backlog finding with a named fix (one or two files plus its test) becomes a work
-   item in this milestone through round 3, first of all in files the milestone already changed; the milestone
+   item in this milestone at any round, first of all in files the milestone already changed; the milestone
    is ticked only after it lands. The rest become plain issues. Each round is posted on the PR as
-   `Review M<k>: <b> blocking`.
+   `Review M<k>: <b> blocking`. Later rounds review only the fixes since the last round and the carried CRs.
    The reviewer reads `agent_docs/adr/` first; a finding inside a risk an ADR explicitly accepts is never blocking.
-   After two rounds a blocking finding still open is a dispute, yours. Then you demo and say go.
+   A dispute is yours: a carried CR the reviewer raises again, or a finding still open after its fix landed,
+   goes to you as `CR #<c>: accept / reject <reason>`. A review whose count (blocking plus items pulled in that
+   round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
+   `Review M<k> stuck: <table>`. Then you demo and say go.
 4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator takes the PR out of
    draft and marks it ready for review. You review and merge it with a merge commit or a rebase. Never
    squash: that erases the issue-to-commit trail. Headless, when the base branch's roadmap (not the plan branch's)
