@@ -123,7 +123,7 @@ Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --run
 | [#588] | Collapse `rumi-mesh-gmsh`'s two nested `if`s for clippy at MSRV 1.88 (CR [#587]) | clippy's let-chain suggestion, because `rust-version` 1.88 turns on `collapsible_if` in edition 2024; considered allowing the lint workspace-wide, ruled out: a lint-config change to hide a two-line fix | `crates/rumi-mesh-gmsh/src/lib.rs` | none (refactor; clippy at 1.88 is the red) | none |
 | [#575] | Workspace and crate skeletons; O1 acceptance test skipped | forced (`workflow.md`, TDD: the first item writes them skipped; Core `Cargo.toml` lines listed above; rmcp 3.5.1 needs 1.88, [#573]) | `Cargo.toml`, `crates/rumi-mcp/Cargo.toml` (+ `src/lib.rs`, `README.md`), `crates/rumi-cli/Cargo.toml` (+ `src/main.rs`, `README.md`), `crates/rumi-cli/tests/session.rs`, `agent_docs/knowledge/11-quirks.md` | `crates/rumi-cli/tests/session.rs::bar_session` (ignored) | [#588] |
 | [#576] | `mesh` and `thermal_steady` requests and tool functions | DTOs converting to `MeshSpec`, `FacePlane`, `Convection` and the conductivity map, calling `mesh_step_spec` and `run_steady_meshed`, registered in the tool table, because no core type gains a derive (ADR-0009 newtypes stay serde-free); considered `Deserialize` on the core types, ruled out: `rumi-mesh` and `rumi-thermal` types are phos-consumed API (Core) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#590]), `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::requests_match_core_calls`: a request JSON gives the run id of the direct core call | [#574], [#575] |
-| [#577] | `structural_static` request and tool function | a DTO for every `StaticInput` field (rollers, mounts, materials, body force, `nodal_stress`) calling `run_static_with`, because R7's agent runs mounted parts too; considered rollers only, ruled out: the guide would document a tool that cannot hold a lens | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::structural_request_matches_core_call` | [#576] |
+| [#577] | `structural_static` request and tool function | a DTO for every `StaticInput` field (rollers, mounts, materials, body force, `nodal_stress`) calling `run_static_with`, because R7's agent runs mounted parts too; considered rollers only, ruled out: the guide would document a tool that cannot hold a lens | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#591]), `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::structural_request_matches_core_call` | [#576] |
 | [#578] | `rumi` CLI; unskip O1 | dispatch over `rumi-mcp`'s tool table: `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout; `rumi tools` prints each tool's name and JSON schema; an error prints `error: <kind>: <detail>` on stderr and exits 1; hand-parsed `std::env::args` because three arguments need no parser; considered `clap`, ruled out: a new dependency (user's) for three arguments | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/README.md`, `crates/rumi-cli/tests/bar/*.json`, `crates/rumi-cli/tests/session.rs` | `crates/rumi-cli/tests/session.rs::bar_session` (unskipped) | [#577] |
 
 ### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
@@ -181,6 +181,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 [#589] (user): approve
 - 2026-10-13 headless: E8-01 spec Status set to approved, recording the user's approval on [#589] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-13 headless: CR [#590] accepted (row: Split, CR triage, commit order, wave dispatch): [#576] also needs `rumi-mcp`'s `lib.rs`, `Cargo.toml` and `README.md`; its Files widen, no new item.
+- 2026-10-13 headless: CR [#591] accepted (row: Split, CR triage, commit order, wave dispatch): [#577] needs `rumi-structural` in `rumi-mcp`'s `Cargo.toml` and its tool table entry in `lib.rs` (and `README.md`'s tool list); its Files widen, no new item.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -209,5 +210,6 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#588]: https://github.com/ELEOptics/rumi/issues/588
 [#589]: https://github.com/ELEOptics/rumi/issues/589
 [#590]: https://github.com/ELEOptics/rumi/issues/590
+[#591]: https://github.com/ELEOptics/rumi/issues/591
 [#586]: https://github.com/ELEOptics/rumi/pull/586
 [#94]: https://github.com/ELEOptics/rumi/issues/94
