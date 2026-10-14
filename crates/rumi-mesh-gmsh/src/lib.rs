@@ -857,6 +857,19 @@ mod tests {
         assert!(text.contains("splits"), "{text}");
     }
 
+    /// #681: a split solid used later as a tool fails naming the split, not "names 2 solids".
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a cut that splits its object fails when a later pair uses it.
+    #[test]
+    fn heal_cut_that_splits_its_object_fails_naming_it_when_used_as_a_tool() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-split-tool",
+            "cutters",
+            r#"{"cut": [["bar", "knife"], ["core", "bar"]]}"#,
+        );
+        assert!(text.contains("bar"), "{text}");
+        assert!(text.contains("splits"), "{text}");
+    }
+
     /// #677: a `heal.json` that is not JSON fails naming the cause, with no traceback.
     // oracle: spec agent_docs/oracles/gmsh.md step 3: a malformed map fails with a `heal.json:` line.
     #[test]

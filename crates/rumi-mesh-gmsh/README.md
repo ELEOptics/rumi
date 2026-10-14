@@ -38,7 +38,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   solid named by its region (the last `/` component of its Gmsh name). It is copied into the run as `heal.json`
   (a hashed input). Before fragmenting, `mesh.py` removes each `drop` solid and every curve left with no
   surface, and cuts each pair's object by its tool (the tool stays; the result keeps the object's name).
-  An unknown or repeated solid, or a cut solid that is also dropped, fails with `Error::GmshFailed`
+  An unknown or repeated solid, a cut solid that is also dropped or cut by itself, a cut that consumes
+  its object, or one that splits it when a later pair uses it again, fails with `Error::GmshFailed`
   (`heal.json: ...`). After `generate(3)` it merges coincident nodes (`removeDuplicateNodes`), which the cut
   leaves as seam duplicates. Without the file the run is v5's: no heal, no merge.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.

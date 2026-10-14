@@ -5,8 +5,9 @@ rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `fa
 `heal.json` (`{"drop": [solid, ...], "cut": [[object, tool], ...]}`, a solid named by the last `/` component of
 its Gmsh name) is applied first: each `drop` solid goes with its surfaces and curves recursively, then every
 curve with no surface; each `cut` object is cut by its tool (kept) and the result takes the object's name.
-A solid that is unknown, or named twice by the STEP or in `drop`, or a cut solid that is dropped, fails the run
-with a `heal.json:` line naming it.
+A solid that is unknown, or named twice by the STEP or in `drop`, a cut solid that is dropped or cut by itself,
+a cut that consumes its object, or one that splits it when a later pair uses it again, fails the run with a
+`heal.json:` line naming it.
 
 With `heal.json`, `removeDuplicateNodes()` runs after `generate(3)` and merges coincident nodes (the seams
 the cut leaves); without it the mesh is written as generated.
@@ -171,8 +172,11 @@ def heal(occ):
         # Known here, not when the object is next looked up, where the map or the STEP would take the blame.
         if not result:
             heal_fail(f"cutting solid {obj!r} by {tool!r} consumes it")
-        if len(result) > 1 and any(o == obj for o, _ in cut[i + 1 :]):
-            heal_fail(f"cutting solid {obj!r} by {tool!r} splits it into {len(result)} solids, and it is cut again")
+        if len(result) > 1 and any(obj in pair for pair in cut[i + 1 :]):
+            heal_fail(f"cutting solid {obj!r} by {tool!r} splits it into {len(result)} solids, and it is used again")
+        # A removed volume keeps its name on its tag, and a later `fragment` reuses the tag (CR #672).
+        if obj_tag not in {tag for _, tag in result}:
+            gmsh.model.setEntityName(3, obj_tag, "")
         for _, tag in result:
             gmsh.model.setEntityName(3, tag, raw)
 
