@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -89,6 +89,23 @@ impl Server {
         serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 
+    /// Polls `status` until the job leaves `running`; panics once it has polled for `SILENCE`, so a job
+    /// stuck in `running` fails the gate instead of hanging it.
+    fn settled(&mut self, job_id: &Value, every: Duration) -> Value {
+        let start = Instant::now();
+        loop {
+            let status = self.call("status", json!({"job_id": job_id}));
+            if status["state"] != "running" {
+                return status;
+            }
+            assert!(
+                start.elapsed() < SILENCE,
+                "job still running after {SILENCE:?}: {status}"
+            );
+            std::thread::sleep(every);
+        }
+    }
+
     fn tool_names(&mut self) -> Vec<String> {
         let r = self.request("tools/list", json!({}));
         r["tools"]
@@ -145,14 +162,9 @@ fn bar_over_mcp() {
         json!({"tool": "thermal_steady", "request": thermal_req}),
     );
     let job_id = job["job_id"].clone();
-    let thermal_run = loop {
-        let status = thermal.call("status", json!({"job_id": job_id}));
-        match status["state"].as_str().unwrap() {
-            "running" => std::thread::sleep(Duration::from_millis(100)),
-            "done" => break thermal.call("result", json!({"job_id": job_id}))["run_id"].clone(),
-            other => panic!("job ended {other}: {status}"),
-        }
-    };
+    let status = thermal.settled(&job_id, Duration::from_millis(100));
+    assert_eq!(status["state"], "done", "job ended: {status}");
+    let thermal_run = thermal.call("result", json!({"job_id": job_id}))["run_id"].clone();
     let direct_thermal =
         rumi_mcp::call("thermal_steady", &thermal_req.to_string(), &runs).expect("direct thermal");
     assert_eq!(thermal_run, direct_thermal.run_id);
@@ -246,13 +258,7 @@ fn job_errors_over_mcp() {
         "submit",
         json!({"tool": "mesh", "request": {"step_path": missing, "size_mm": 5.0, "order": "linear"}}),
     );
-    let failed = loop {
-        let status = mesh.call("status", json!({"job_id": bad["job_id"]}));
-        if status["state"] != "running" {
-            break status;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let failed = mesh.settled(&bad["job_id"], Duration::from_millis(50));
     assert_eq!(failed["state"], "failed", "{failed}");
     let err = mesh.call_err("result", json!({"job_id": bad["job_id"]}));
     assert_eq!(err["kind"], "step_not_found", "{err}");
