@@ -35,10 +35,7 @@ fn forward_lines(stdout: ChildStdout) -> Receiver<String> {
 }
 
 impl Server {
-    fn start(bin: &str, runs: &PathBuf) -> Server {
-        let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/debug")
-            .join(bin);
+    fn start(exe: &str, runs: &PathBuf) -> Server {
         let mut child = Command::new(exe)
             .arg("--runs")
             .arg(runs)
@@ -126,9 +123,9 @@ fn bar_over_mcp() {
         "conductivity_w_per_m_k": {"gmsh:1": 1.0}
     });
 
-    let mut mesh = Server::start("rumi-mcp-mesh", &runs);
-    let mut thermal = Server::start("rumi-mcp-thermal", &runs);
-    let mut structural = Server::start("rumi-mcp-structural", &runs);
+    let mut mesh = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-mesh"), &runs);
+    let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
+    let mut structural = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-structural"), &runs);
     for (server, tool) in [
         (&mut mesh, "mesh"),
         (&mut thermal, "thermal_steady"),
