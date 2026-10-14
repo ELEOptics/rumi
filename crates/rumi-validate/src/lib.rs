@@ -8,6 +8,9 @@ use std::fmt;
 
 use rumi_mesh::VolumeMesh;
 
+pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
+
+mod inspect;
 mod mesh;
 mod quality;
 mod topology;

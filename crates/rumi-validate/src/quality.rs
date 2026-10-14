@@ -5,13 +5,13 @@ use rumi_mesh::VolumeMesh;
 
 use crate::{DIHEDRAL_BINS, Dihedral, Report};
 
-type V3 = [f64; 3];
+pub(crate) type V3 = [f64; 3];
 
-fn sub(a: V3, b: V3) -> V3 {
+pub(crate) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn cross(a: V3, b: V3) -> V3 {
+pub(crate) fn cross(a: V3, b: V3) -> V3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -19,7 +19,7 @@ fn cross(a: V3, b: V3) -> V3 {
     ]
 }
 
-fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -43,7 +43,7 @@ fn outward_normal(p: &[V3; 4], k: usize) -> Option<V3> {
 /// The six interior dihedral angles of a tet, in radians, one per edge; `None` when a face is degenerate.
 /// The angle at the edge shared by the faces opposite `k` and `l` is `pi - angle(n_k, n_l)` for outward
 /// normals, i.e. `acos(-n_k . n_l)`.
-fn tet_dihedrals(p: &[V3; 4]) -> Option<[f64; 6]> {
+pub(crate) fn tet_dihedrals(p: &[V3; 4]) -> Option<[f64; 6]> {
     let n = [
         outward_normal(p, 0)?,
         outward_normal(p, 1)?,
