@@ -186,6 +186,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 | -- | -- | -- | -- | -- | -- |
 | [#584] | Contract test, skipped | parses the guide's tool and error tables and checks them against `rumi-mcp`'s tool table in process and `rumi tools` (`CARGO_BIN_EXE_rumi`), runs each failure request and matches its error kind, because a table the test reads cannot drift silently; considered a hand-kept tool list in the test, ruled out: it drifts with the guide | `crates/rumi-cli/tests/contract.rs`, `crates/rumi-cli/tests/fail/*.json` (missing STEP, unknown face name, unknown region) | `crates/rumi-cli/tests/contract.rs::guide_matches_tools` (ignored) | [#583] |
 | [#585] | `docs/agent-guide.md`; unskip O4 | sequencing (mesh, inspect, thermal, structural), what to check after each step, the failure table, one worked bar session with its exact invocations and output lines (`rumi mesh mesh.json --runs runs/` → the run id), because R7's agent reads nothing else; considered a page under `dev_docs/`, ruled out: the guide is for users of the tools (`workflow.md`, Docs) and R7 names `docs/agent-guide.md` | `docs/agent-guide.md` | `guide_matches_tools` (unskipped) | [#584] |
+| [#651] | `rumi-cli` README names the contract test (CR [#650]) | forced (the CR's fix; `CLAUDE.md`, Workflow: a crate's README says how to test) | `crates/rumi-cli/README.md` | none (doc fix) | none |
 | [#568] reuse | `CLAUDE.md` Commands line for `rumi` and the servers; Subprocess boundary names CalculiX; `README.md` layout lists `rumi-mcp`, `rumi-cli` and `tools/oracle-calculix/` | forced ([#568]'s fix; `CLAUDE.md` Core, listed above; `workflow.md`, Docs: the Commands line is the agent entry) | `CLAUDE.md`, `README.md`, `crates/rumi-cli/tests/contract.rs` | `crates/rumi-cli/tests/contract.rs::claude_md_names_cli` | [#585] |
 
 ## Risks and spikes
@@ -238,6 +239,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M3 round 2 (0 blocking, 2 backlog); carried CRs [#633], [#634], [#635], [#637], [#638] and [#640] resolved. Backlog into M3 as one item, [#649] (row: Split, CR triage, commit order, wave dispatch): both findings are small and named, in `crates/rumi-mcp/tests/tools.rs`, which M3 changed.
 - 2026-10-13 headless: review M3 round 3: 0 blocking, 0 backlog, nothing pulled in; M3 ticked. The full `scripts/check.sh` is green on 834620b (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-13 headless: M3 accepted (row: milestone acceptance within the plan): O3's oracle is a machine oracle (`closed-form`: the regular tet's six dihedrals arccos(1/3) and aspect 1, and the right-corner tet's 90° and arccos(1/√3) dihedrals and aspect √3−1). `known_tets` is unskipped and green. On the bar, `rumi inspect` reports 434 tets with no violation, and the histogram's bins sum to 6 × 434.
+- 2026-10-13 headless: CR [#650] accepted (row: Split, CR triage, commit order, wave dispatch): `rumi-cli`'s README, not Core, does not name [#584]'s contract test. New item [#651] fixes it.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -327,3 +329,5 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#647]: https://github.com/ELEOptics/rumi/issues/647
 [#648]: https://github.com/ELEOptics/rumi/issues/648
 [#649]: https://github.com/ELEOptics/rumi/issues/649
+[#650]: https://github.com/ELEOptics/rumi/issues/650
+[#651]: https://github.com/ELEOptics/rumi/issues/651
