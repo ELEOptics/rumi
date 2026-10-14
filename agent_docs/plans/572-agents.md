@@ -112,7 +112,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: CLI session on the bar GitHub: `P572 M1: CLI session on the bar`
+### M1: CLI session on the bar ✅ done 2026-10-13 GitHub: `P572 M1: CLI session on the bar`
 
 Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --runs runs/` prints a run id, and
 `rumi thermal_steady` and `rumi structural_static` chain onto it. Proves: O1
@@ -199,6 +199,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: CR [#593] accepted on [#607]'s answer `accpet`, read as `accept` (a transposition; rejecting with "accpet" as the reason would contradict it) (row: Split, CR triage, commit order, wave dispatch); new item [#608] fixes `CLAUDE.md`'s Gotchas line.
 - 2026-10-13 headless: review M1 round 2 (0 blocking, 3 backlog). Backlog [#609] and [#610] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches `crates/rumi-mcp/tests/tools.rs`, a file M1 already changed. [#611] stays backlog: it edits the approved E8-01 spec, which is Core and needs a CR.
 - 2026-10-13 headless: review M1 round 3 (0 blocking, 1 backlog). Backlog [#612] into M1 (row: Split, CR triage, commit order, wave dispatch): small and named, in `crates/rumi-mcp/tests/tools.rs`, which M1 already changed.
+- 2026-10-13 headless: review M1 round 4: 0 blocking, 0 backlog, nothing pulled in; M1 ticked. The full `scripts/check.sh` is green on c62eae9 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-13 headless: M1 accepted (row: milestone acceptance within the plan): O1's oracle is a machine oracle (`closed-form` u = αΔT·x; `bar_session` green, and by hand the 190 nodes match it to 2.1e-15 mm). M1 exercised no `proposed` ADR: it meshes through the existing Gmsh subprocess and does not test the premises of ADR-0003, -0004 or -0005, all scoped to the first plan's skeleton.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
