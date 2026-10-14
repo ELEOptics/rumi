@@ -346,10 +346,10 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
     let id = req.thermal_run_id;
-    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
-            "thermal_run_id must be 64 hex digits",
+            "thermal_run_id must be 64 lowercase hex digits",
         ));
     }
     let thermal_run: RunId = serde_json::from_value(Value::String(id.clone()))

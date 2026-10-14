@@ -220,3 +220,16 @@ fn step_path_directory_is_step_not_found() {
     let err = call("mesh", &request.to_string(), &runs).expect_err("directory");
     assert_eq!(err.kind, "step_not_found", "{}", err.detail);
 }
+
+/// Given a `structural_static` request whose `thermal_run_id` is 64 uppercase hex digits; when `call` runs it;
+/// then it is `invalid_request`, so case-insensitive filesystems cannot mint a second run id (#597, ADR-0010).
+/// oracle: spec E8-01 run ids are lowercase hex
+#[test]
+fn uppercase_run_id_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("uppercase_run_id");
+    let request = serde_json::json!({
+        "thermal_run_id": "A".repeat(64), "t_ref_k": 293.15, "materials": {}, "rollers": []
+    });
+    let err = call("structural_static", &request.to_string(), &runs).expect_err("uppercase");
+    assert_eq!(err.kind, "invalid_request", "{}", err.detail);
+}
