@@ -135,6 +135,7 @@ Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --run
 | [#608] | `CLAUDE.md` Gotchas names only `ruststep` as unpinned (CR [#593]) | forced (the CR's fix: [#575] pinned `rmcp`; `CLAUDE.md` Core, accepted by the user on [#607]) | `CLAUDE.md` | none (doc fix) | none |
 | [#609] | An unreadable `step_path` gives `step_not_found`, tested (review M1 round 2, finding 2) | forced (the finding's fix: a `#[cfg(unix)]` mode-000 file pins the `File::open` branch [#596] added to `tools.rs`) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::unreadable_step_is_step_not_found` | none |
 | [#610] | `singular_thermal_is_solve_failed` names its oracle (review M1 round 2, finding 3) | forced (the finding's fix; `workflow.md`, TDD, Oracles) | `crates/rumi-mcp/tests/tools.rs` | none (a doc comment line) | [#609] |
+| [#612] | The unreadable-STEP test removes a stale `locked.step` before writing it (review M1 round 3, finding 1) | forced (the finding's fix: an existing mode-000 file can be deleted but not written, so a panicked run must not wedge the next) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::unreadable_step_is_step_not_found` passes with a mode-000 `locked.step` already present | none |
 
 ### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
 
@@ -197,6 +198,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 [#607] (user): accpet
 - 2026-10-13 headless: CR [#593] accepted on [#607]'s answer `accpet`, read as `accept` (a transposition; rejecting with "accpet" as the reason would contradict it) (row: Split, CR triage, commit order, wave dispatch); new item [#608] fixes `CLAUDE.md`'s Gotchas line.
 - 2026-10-13 headless: review M1 round 2 (0 blocking, 3 backlog). Backlog [#609] and [#610] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches `crates/rumi-mcp/tests/tools.rs`, a file M1 already changed. [#611] stays backlog: it edits the approved E8-01 spec, which is Core and needs a CR.
+- 2026-10-13 headless: review M1 round 3 (0 blocking, 1 backlog). Backlog [#612] into M1 (row: Split, CR triage, commit order, wave dispatch): small and named, in `crates/rumi-mcp/tests/tools.rs`, which M1 already changed.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -247,4 +249,5 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#609]: https://github.com/ELEOptics/rumi/issues/609
 [#610]: https://github.com/ELEOptics/rumi/issues/610
 [#611]: https://github.com/ELEOptics/rumi/issues/611
+[#612]: https://github.com/ELEOptics/rumi/issues/612
 [#94]: https://github.com/ELEOptics/rumi/issues/94
