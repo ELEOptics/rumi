@@ -148,6 +148,12 @@ lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their sch
 | [#614] | `rumi-jobs` README names the job table (CR [#613]) | forced (the CR's fix; `CLAUDE.md`, Workflow: a crate's README lists its key types) | `crates/rumi-jobs/README.md` | none (doc fix) | [#579] |
 | [#369] reuse | The temp-dir guard also catches `TMPDIR"` and names the `CARGO_TARGET_DIR` limit in its header | forced ([#369]'s fix; `scripts/` Core, listed) | `scripts/tests/no-temp-dir-roots.test.sh` | the script's own case for a `TMPDIR"` line (run by `scripts/test-scripts.sh`) | [#579] |
 | [#580] | Three stdio servers; unskip O2 | one crate with three binaries (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`), each an `rmcp` `#[tool_router]` over `tools.rs` plus the shared job tools, because they share the request types and job table; the bins are five-line `main`s naming their discipline; considered a crate per server (E8-02's names), ruled out: three manifests and READMEs for five-line `main`s, and ADR-0008 asks for a server per discipline, not a crate | `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/src/bin/*.rs` (five lines each), `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#615]), `crates/rumi-mcp/tests/stdio.rs`, `agent_docs/knowledge/11-quirks.md` | `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (unskipped) | [#579] |
+| [#625] | `stdio.rs` spawns the `CARGO_BIN_EXE_*` servers (CR [#616]) | forced (the CR's fix: cargo sets `CARGO_BIN_EXE_<name>` for each bin, as `rumi-cli`'s tests use) | `crates/rumi-mcp/tests/stdio.rs` | none (harness fix; `bar_over_mcp` stays green) | none |
+| [#626] | `new_id` uses the `RandomState` hash directly (CR [#619]) | forced (the CR's fix: the hash alone is the random suffix the spec asks for) | `crates/rumi-jobs/src/jobs.rs` | none (refactor; `job_lifecycle` stays green) | none |
+| [#627] | `tools/list` gives every tool an input schema, tested (CR [#617]) | a new test beside `bar_over_mcp`, because O2's "then" names the schemas and editing the acceptance test's assertions needs an ADR; considered an assertion inside `tool_names`, ruled out: it edits an existing test | `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-mcp/tests/stdio.rs::tools_list_gives_input_schemas` | [#625] |
+| [#628] | A direct call of an unknown tool gives `invalid_request` (CR [#618]) | forced (spec E8-01, Error kinds; `rumi_mcp::call` already does) | `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-mcp/tests/stdio.rs::direct_unknown_tool_is_invalid_request` | [#627] |
+| [#621] | Job error paths tested over MCP (review M2 round 1, finding 6) | forced (the finding's fix; spec E8-01's job lifecycle and Error kinds) | `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-mcp/tests/stdio.rs::job_errors_over_mcp` | [#628] |
+| [#622] | `bar_over_mcp`'s status polling has a deadline (review M2 round 1, finding 7) | forced (the finding's fix: panic once polling passes `SILENCE`, so a job stuck in `running` fails the gate instead of hanging it) | `crates/rumi-mcp/tests/stdio.rs` | none (harness guard; no assertion changes) | [#621] |
 
 ### M3: Inspect a mesh GitHub: `P572 M3: Inspect a mesh`
 
@@ -205,6 +211,9 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: [#579]'s Files widen to `crates/rumi-jobs/src/lib.rs` (`mod jobs` and the re-export, the only way to expose the module) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-13 headless: CR [#613] accepted (row: Split, CR triage, commit order, wave dispatch): the `rumi-jobs` README, not Core, still calls the job table future E2-04 work; new item [#614] fixes it.
 - 2026-10-13 headless: CR [#615] accepted (row: Split, CR triage, commit order, wave dispatch): [#580] needs `rumi-jobs` in `rumi-mcp`'s `Cargo.toml`, `mod server` and `serve` in `lib.rs`, and the servers in `README.md`; its Files widen, no new item. `bar_over_mcp` keeps its raw JSON-RPC client, so no `rmcp` client dev-dependency.
+- 2026-10-13 headless: review M2 round 1 (4 blocking, 5 backlog). CRs [#616], [#617], [#618] and [#619] accepted (row: Split, CR triage, commit order, wave dispatch); they become new items [#625], [#627], [#628] and [#626]. [#617] is a new test, not an edit of `bar_over_mcp`'s assertions.
+- 2026-10-13 headless: backlog [#621] and [#622] into M2 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in `crates/rumi-mcp/tests/stdio.rs`, which M2 already changed. [#620] (an E8-01 spec contradiction, Core) and [#623] (a job limit, which needs a spec kind) stay backlog.
+- 2026-10-13 headless: [#624]: [#580] built the servers as a hand-written `rmcp` `ServerHandler`, not `#[tool_router]` (its commit says why); the Approach cell and Constraints' `macros` "for the servers" describe the plan, not the code. `macros` stays on through `rmcp`'s defaults.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -259,4 +268,17 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#613]: https://github.com/ELEOptics/rumi/issues/613
 [#614]: https://github.com/ELEOptics/rumi/issues/614
 [#615]: https://github.com/ELEOptics/rumi/issues/615
+[#616]: https://github.com/ELEOptics/rumi/issues/616
+[#617]: https://github.com/ELEOptics/rumi/issues/617
+[#618]: https://github.com/ELEOptics/rumi/issues/618
+[#619]: https://github.com/ELEOptics/rumi/issues/619
+[#620]: https://github.com/ELEOptics/rumi/issues/620
+[#621]: https://github.com/ELEOptics/rumi/issues/621
+[#622]: https://github.com/ELEOptics/rumi/issues/622
+[#623]: https://github.com/ELEOptics/rumi/issues/623
+[#624]: https://github.com/ELEOptics/rumi/issues/624
+[#625]: https://github.com/ELEOptics/rumi/issues/625
+[#626]: https://github.com/ELEOptics/rumi/issues/626
+[#627]: https://github.com/ELEOptics/rumi/issues/627
+[#628]: https://github.com/ELEOptics/rumi/issues/628
 [#94]: https://github.com/ELEOptics/rumi/issues/94
