@@ -1,0 +1,96 @@
+//! The agent guide against the tools: `docs/agent-guide.md`'s tool and error tables match `rumi-mcp`'s tool
+//! table and `rumi tools`, and each failure request in `tests/fail/` fails with its documented error kind.
+//! oracle: spec E8-01 (the tool table, the error kinds) and the guide (`docs/agent-guide.md`, plan 572 M4)
+//!
+//! The guide's format this test reads: a `## Tools` section and a `## Errors` section, each holding a table whose
+//! rows start with the tool name or error kind in backticks, e.g. ``| `mesh` | ... |``.
+//! A failure request is `tests/fail/<tool>--<kind>.json`.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn manifest() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The backticked first cells of the table rows under the guide's `## <section>` heading.
+fn table_names(guide: &str, section: &str) -> BTreeSet<String> {
+    let heading = format!("## {section}");
+    let mut lines = guide.lines().skip_while(|l| l.trim_end() != heading);
+    assert!(
+        lines.next().is_some(),
+        "the guide has no `{heading}` section"
+    );
+    let names: BTreeSet<String> = lines
+        .take_while(|l| !l.starts_with("## "))
+        .filter_map(|l| {
+            let cell = l.strip_prefix('|')?.split('|').next()?.trim();
+            let name = cell.strip_prefix('`')?.strip_suffix('`')?;
+            Some(name.to_string())
+        })
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "the `{heading}` section has no table rows"
+    );
+    names
+}
+
+/// Given the guide, the in-process tool table and `rumi tools`; when the tool names are compared; then all three
+/// are the same set. Given each failure request in `tests/fail/`; when `rumi` runs it; then it exits 1 with
+/// `error: <kind>:` for the kind in its file name, and the guide's error table lists that kind.
+#[test]
+#[ignore = "#585: docs/agent-guide.md does not exist yet; unskipped there"]
+fn guide_matches_tools() {
+    let guide = std::fs::read_to_string(manifest().join("../../docs/agent-guide.md"))
+        .expect("docs/agent-guide.md");
+
+    let guide_tools = table_names(&guide, "Tools");
+    let table: BTreeSet<String> = rumi_mcp::tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    assert_eq!(guide_tools, table, "guide tools vs rumi_mcp::tools()");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+        .arg("tools")
+        .output()
+        .expect("run rumi tools");
+    assert!(out.status.success());
+    let cli: BTreeSet<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with(' '))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(guide_tools, cli, "guide tools vs `rumi tools`");
+
+    let guide_errors = table_names(&guide, "Errors");
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("contract_runs");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(manifest().join("tests/fail")).expect("tests/fail") {
+        let path = entry.unwrap().path();
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let (tool, kind) = stem.split_once("--").expect("<tool>--<kind>.json");
+        assert!(guide_errors.contains(kind), "guide lacks error kind {kind}");
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .current_dir(manifest())
+            .args([
+                tool,
+                path.to_str().unwrap(),
+                "--runs",
+                runs.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run rumi");
+        assert_eq!(out.status.code(), Some(1), "{stem}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.starts_with(&format!("error: {kind}: ")),
+            "{stem}: stderr was {err:?}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 3, "step_not_found, unknown_face, unknown_region");
+}
