@@ -319,7 +319,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
 pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
-    let (id, mesh_run) = existing_run(&req.mesh_run_id, runs_root)?;
+    let (id, mesh_run) = existing_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
         use rumi_mesh_gmsh::Error as E;
@@ -446,19 +446,20 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
 }
 
 /// The run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
-fn existing_run(id: &str, runs_root: &Path) -> Result<(String, RunId), ToolError> {
+/// `field` is the request field `id` came from; the errors name it.
+fn existing_run(field: &str, id: &str, runs_root: &Path) -> Result<(String, RunId), ToolError> {
     if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
-            "a run id must be 64 lowercase hex digits",
+            format!("{field} must be 64 lowercase hex digits"),
         ));
     }
     let run: RunId = serde_json::from_value(Value::String(id.to_string()))
-        .map_err(|e| err("invalid_request", e.to_string()))?;
+        .map_err(|e| err("invalid_request", format!("{field}: {e}")))?;
     if !runs_root.join(id).join("manifest.json").is_file() {
         return Err(err(
             "run_not_found",
-            format!("no run {id} under {}", runs_root.display()),
+            format!("{field}: no run {id} under {}", runs_root.display()),
         ));
     }
     Ok((id.to_string(), run))
@@ -467,7 +468,7 @@ fn existing_run(id: &str, runs_root: &Path) -> Result<(String, RunId), ToolError
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
-    let (_, thermal_run) = existing_run(&req.thermal_run_id, runs_root)?;
+    let (_, thermal_run) = existing_run("thermal_run_id", &req.thermal_run_id, runs_root)?;
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {

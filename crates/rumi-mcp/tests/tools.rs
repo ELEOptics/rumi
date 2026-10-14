@@ -333,3 +333,21 @@ fn inspect_writes_report_and_cells() {
     assert_eq!(err.kind, "run_not_found");
     assert!(tools().iter().any(|t| t.name == "inspect"));
 }
+
+/// Given an `inspect` request with a malformed `mesh_run_id` and a `structural_static` request with a malformed
+/// `thermal_run_id`; when `call` runs each; then each is `invalid_request` and its detail starts with the field's name.
+/// oracle: spec E8-01 an error names the request field that is wrong
+#[test]
+fn run_id_error_names_field() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_id_error_names_field");
+    let inspect = serde_json::json!({"mesh_run_id": "xyz"});
+    let err = call("inspect", &inspect.to_string(), &runs).expect_err("malformed mesh_run_id");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.starts_with("mesh_run_id"), "{}", err.detail);
+    let structural = serde_json::json!({
+        "thermal_run_id": "xyz", "t_ref_k": 293.15, "materials": {}, "rollers": []
+    });
+    let err = call("structural_static", &structural.to_string(), &runs).expect_err("malformed");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+}
