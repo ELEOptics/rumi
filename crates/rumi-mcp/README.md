@@ -6,7 +6,7 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 ## Key types
 
 - `tools() -> Vec<Tool>`: name, description and JSON Schema (from `rmcp::schemars`) of each tool. Today
-  `mesh` and `thermal_steady`.
+  `mesh`, `thermal_steady` and `structural_static`.
 - `call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`: parses the request into a DTO
   (unknown fields rejected; units in field names), converts to core types (no core type gains a derive),
   calls the core function. `ToolOutput` holds the 64-hex `run_id` and the result object; `ToolError` holds a

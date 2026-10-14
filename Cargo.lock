@@ -998,6 +998,7 @@ dependencies = [
  "rmcp",
  "rumi-core",
  "rumi-mesh-gmsh",
+ "rumi-structural",
  "rumi-thermal",
  "serde",
  "serde_json",

@@ -46,6 +46,11 @@ pub fn tools() -> Vec<Tool> {
             description: "Meshes a STEP file and solves steady heat conduction; returns the thermal run id.",
             input_schema: tools::schema::<tools::ThermalRequest>(),
         },
+        Tool {
+            name: "structural_static",
+            description: "Solves linear static thermo-elasticity on a thermal run's mesh and temperatures; returns the structural run id.",
+            input_schema: tools::schema::<tools::StructuralRequest>(),
+        },
     ]
 }
 
@@ -54,6 +59,7 @@ pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, T
     match tool {
         "mesh" => tools::mesh(request, runs_root),
         "thermal_steady" => tools::thermal_steady(request, runs_root),
+        "structural_static" => tools::structural_static(request, runs_root),
         other => Err(tools::err(
             "invalid_request",
             format!("unknown tool: {other}"),

@@ -13,6 +13,7 @@ rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
 tokio = { workspace = true }
 rumi-core = { path = "../rumi-core" }
 rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
+rumi-structural = { path = "../rumi-structural" }
 rumi-thermal = { path = "../rumi-thermal" }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -4,10 +4,15 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
+use rumi_core::{
+    BodyForce, Conductivity, Cte, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
+};
 use rumi_mcp::{call, tools};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
-use rumi_thermal::{Axis, FacePlane, run_steady_meshed};
+use rumi_structural::{
+    Axis, ElasticMaterial, FacePlane, Mount, RunId, StaticInput, run_static_with,
+};
+use rumi_thermal::run_steady_meshed;
 
 fn bar() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step")
@@ -73,4 +78,94 @@ fn requests_match_core_calls() {
     for t in tools() {
         assert_eq!(t.input_schema["type"], "object", "{}", t.name);
     }
+}
+
+/// Given the thermal run of `bar.step` held at 350 K and a `structural_static` request with rollers on three
+/// planes, a point mount, a material, a body force and `nodal_stress`; when `call` runs it; then the run id
+/// is the one `run_static_with` gives for the same inputs, and the nodal stress file exists.
+#[test]
+fn structural_request_matches_core_call() {
+    let runs =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_request_matches_core_call");
+    let step = bar();
+    let thermal_json = serde_json::json!({
+        "mesh": {"step_path": step, "size_mm": 5.0, "order": "linear"},
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 350.0},
+            {"axis": "z", "at_mm": 100.0, "t_k": 350.0}
+        ],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let thermal = call("thermal_steady", &thermal_json.to_string(), &runs).expect("thermal call");
+
+    let request = serde_json::json!({
+        "thermal_run_id": thermal.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"gmsh:1": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, -26487.0],
+        "rollers": [
+            {"axis": "z", "at_mm": 0.0, "fix": "z"},
+            {"axis": "x", "at_mm": 0.0, "fix": "x"},
+            {"axis": "y", "at_mm": 0.0, "fix": "y"}
+        ],
+        "mounts": [{"at_mm": [10.0, 0.0, 0.0], "u_mm": [0.0, null, null]}],
+        "nodal_stress": true
+    });
+    let out = call("structural_static", &request.to_string(), &runs).expect("structural call");
+
+    let plane = |axis, at: f64| FacePlane {
+        axis,
+        at: Length::new(at),
+    };
+    let materials = BTreeMap::from([(
+        "gmsh:1".to_string(),
+        ElasticMaterial {
+            e: Stress::new(69e9),
+            nu: Ratio::new(0.33),
+            alpha: Cte::new(2.3e-5),
+        },
+    )]);
+    let thermal_id: RunId = serde_json::from_value(thermal.run_id.clone().into()).unwrap();
+    let direct = run_static_with(
+        &thermal_id,
+        &StaticInput {
+            t_ref: Temperature::new(293.15),
+            materials: &materials,
+            body_force: [
+                BodyForce::new(0.0),
+                BodyForce::new(0.0),
+                BodyForce::new(-26487.0),
+            ],
+            rollers: &[
+                (plane(Axis::Z, 0.0), Axis::Z),
+                (plane(Axis::X, 0.0), Axis::X),
+                (plane(Axis::Y, 0.0), Axis::Y),
+            ],
+            mounts: &[Mount::Point {
+                at: Point3 {
+                    x: Length::new(10.0),
+                    y: Length::new(0.0),
+                    z: Length::new(0.0),
+                },
+                u: [Some(Length::new(0.0)), None, None],
+            }],
+            nodal_stress: true,
+        },
+        &runs,
+    )
+    .expect("direct structural");
+    assert_eq!(out.run_id, direct.as_str());
+    assert_eq!(out.result["run_id"], direct.as_str());
+    assert!(
+        runs.join(direct.as_str())
+            .join("stress_nodal.json")
+            .exists()
+    );
+    assert!(tools().iter().any(|t| t.name == "structural_static"));
+
+    let missing = serde_json::json!({
+        "thermal_run_id": "0".repeat(64), "t_ref_k": 293.15, "materials": {}, "rollers": []
+    });
+    let err = call("structural_static", &missing.to_string(), &runs).expect_err("no such run");
+    assert_eq!(err.kind, "run_not_found");
 }
