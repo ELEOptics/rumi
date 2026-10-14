@@ -12,6 +12,7 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range, a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
 | `triplet.faces.json` | face map for `triplet.step`: `opt:0` ... `opt:5`, phos-core's interface indices (ADR-0023), the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-12 |
+| `overlap3.step` | solids `a` and `b`, 10 mm cubes overlapping 5 mm in x and uncut, and `c`, a 10 mm cube apart with the highest tag, mm units, named by their `PRODUCT` lines; shows a dropped solid's name must not return on a fragment piece (CR #672, plan #659) | `overlap3.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
@@ -53,6 +54,15 @@ python3 triplet.py
 As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp; it also writes the
 face map. Committed `triplet.step`: SHA-256 `70564846dbefa789312d6420f29c1c90aaba23b32e4d96042e0d550555ccbb23`.
 Committed `triplet.faces.json`: SHA-256 `8785ddabcc4964ddd9590bc6b0232b10d2e821febd0a72402556d94c983aa10e`.
+
+`overlap3.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 overlap3.py
+```
+
+As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp.
+Committed `overlap3.step`: SHA-256 `babfc88d172d2cff46809ed33a5c9a2299e47cdb122ff4d222bbaad94051f275`.
 
 ## Cooke optical faces (before any heal)
 

@@ -776,6 +776,22 @@ mod tests {
         );
     }
 
+    /// #679 (CR #672): a dropped solid's name must not return on a volume `fragment` makes later. `c`
+    /// has the highest tag and is dropped; the uncut overlap of `a` and `b` makes a new volume that
+    /// reuses it, which must stay unnamed (`gmsh:<id>`), not `c`.
+    // oracle: spec agent_docs/oracles/gmsh.md protocol v6: `drop` removes the solid, so its region is gone.
+    #[test]
+    fn heal_dropped_name_does_not_return_on_a_fragment_piece() {
+        let (_, mesh) = heal_run(
+            "rumi-mesh-gmsh-heal-dropped-name",
+            "overlap3",
+            r#"{"drop": ["c"]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert!(!regions.contains("c"), "{regions:?}");
+    }
+
     /// #663: a solid name no solid has fails naming it.
     #[test]
     fn heal_unknown_solid_fails_naming_it() {

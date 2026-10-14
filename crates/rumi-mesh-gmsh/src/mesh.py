@@ -148,7 +148,11 @@ def heal(occ):
         return
     drop, cut = healed
     for name in drop:
-        occ.remove([(3, tag) for tag in solid_tags(name)], recursive=True)
+        tags = solid_tags(name)
+        # A removed volume keeps its name on its tag, and a later `fragment` reuses the tag (CR #672).
+        for tag in tags:
+            gmsh.model.setEntityName(3, tag, "")
+        occ.remove([(3, tag) for tag in tags], recursive=True)
     occ.synchronize()
     # Free sketch curves (no surface) in the STEP would stay in the mesh; drop them with heal.json.
     loose = [
