@@ -33,7 +33,6 @@ fn read_json(path: &Path) -> serde_json::Value {
 /// a run id, the thermal manifest's upstream holds the mesh run id, the structural request takes the thermal
 /// run id, and the structural `nodal.json` has u = αΔT·x at every node (closed form, R1).
 #[test]
-#[ignore = "#578: the CLI and the bar request files land in #578"]
 fn bar_session() {
     let bar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_session_runs");

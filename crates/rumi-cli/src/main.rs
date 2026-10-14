@@ -1,6 +1,89 @@
-//! The `rumi` command line. Skeleton: dispatch over `rumi-mcp`'s tool table arrives with the CLI item.
+//! The `rumi` command line: `rumi <tool> <request.json> [--runs <dir>]` and `rumi tools`, dispatching over
+//! `rumi-mcp`'s tool table (spec E8-01). Arguments are hand-parsed: three need no parser.
 
-fn main() {
-    eprintln!("error: not_implemented: rumi has no subcommands yet");
-    std::process::exit(1);
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: rumi <tool> <request.json|-> [--runs <dir>] | rumi tools";
+
+/// A failed command: the stderr line and the exit code (1 for a tool error, 2 for a bad command line).
+struct Failure {
+    line: String,
+    code: u8,
+}
+
+fn usage(detail: &str) -> Failure {
+    Failure {
+        line: format!("error: usage: {detail}"),
+        code: 2,
+    }
+}
+
+fn run(args: &[String]) -> Result<String, Failure> {
+    if args.first().map(String::as_str) == Some("tools") {
+        if args.len() != 1 {
+            return Err(usage(USAGE));
+        }
+        let mut out = String::new();
+        for t in rumi_mcp::tools() {
+            out.push_str(&format!(
+                "{}\n  {}\n  {}\n",
+                t.name, t.description, t.input_schema
+            ));
+        }
+        return Ok(out);
+    }
+    let mut positional = Vec::new();
+    let mut runs = PathBuf::from("runs");
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--runs" {
+            let dir = it.next().ok_or_else(|| usage("--runs needs a directory"))?;
+            runs = PathBuf::from(dir);
+        } else if a.starts_with("--") {
+            return Err(usage(&format!("unknown flag {a}; {USAGE}")));
+        } else {
+            positional.push(a.as_str());
+        }
+    }
+    let [tool, path] = positional[..] else {
+        return Err(usage(USAGE));
+    };
+    let request = if path == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| Failure {
+                line: format!("error: io: stdin: {e}"),
+                code: 1,
+            })?;
+        text
+    } else {
+        std::fs::read_to_string(path).map_err(|e| Failure {
+            line: format!("error: io: {path}: {e}"),
+            code: 1,
+        })?
+    };
+    match rumi_mcp::call(tool, &request, &runs) {
+        Ok(out) => Ok(format!("{}\n", out.run_id)),
+        Err(e) => Err(Failure {
+            line: format!("error: {}: {}", e.kind, e.detail),
+            code: 1,
+        }),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(f) => {
+            eprintln!("{}", f.line);
+            ExitCode::from(f.code)
+        }
+    }
 }
