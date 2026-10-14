@@ -162,12 +162,17 @@ def heal(occ):
     ]
     occ.remove(loose)
     occ.synchronize()
-    for obj, tool in cut:
+    for i, (obj, tool) in enumerate(cut):
         (obj_tag,) = solid_tags(obj)
         (tool_tag,) = solid_tags(tool)
         raw = gmsh.model.getEntityName(3, obj_tag)
         result, _ = occ.cut([(3, obj_tag)], [(3, tool_tag)], removeTool=False)
         occ.synchronize()
+        # Known here, not when the object is next looked up, where the map or the STEP would take the blame.
+        if not result:
+            heal_fail(f"cutting solid {obj!r} by {tool!r} consumes it")
+        if len(result) > 1 and any(o == obj for o, _ in cut[i + 1 :]):
+            heal_fail(f"cutting solid {obj!r} by {tool!r} splits it into {len(result)} solids, and it is cut again")
         for _, tag in result:
             gmsh.model.setEntityName(3, tag, raw)
 

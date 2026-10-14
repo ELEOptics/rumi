@@ -828,6 +828,35 @@ mod tests {
         assert_eq!(regions, BTreeSet::from(["glass", "metal"]));
     }
 
+    /// #676: a cut whose tool contains the object consumes it; the run fails naming the object, not
+    /// silently dropping the region. `core` lies inside `knife`.
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a cut that consumes its object, or splits it when it
+    // is cut again, fails with a `heal.json:` line naming the object.
+    #[test]
+    fn heal_cut_that_consumes_its_object_fails_naming_it() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-consumed",
+            "cutters",
+            r#"{"cut": [["core", "knife"]]}"#,
+        );
+        assert!(text.contains("core"), "{text}");
+        assert!(text.contains("consumes"), "{text}");
+    }
+
+    /// #676: a cut that splits its object into two volumes, when the object is cut again, fails naming
+    /// it (the later cut would blame the map: "names 2 solids").
+    // oracle: spec agent_docs/oracles/gmsh.md step 3, as above. `knife` spans `bar`'s section mid-length.
+    #[test]
+    fn heal_cut_that_splits_its_object_fails_naming_it_when_cut_again() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-split",
+            "cutters",
+            r#"{"cut": [["bar", "knife"], ["bar", "core"]]}"#,
+        );
+        assert!(text.contains("bar"), "{text}");
+        assert!(text.contains("splits"), "{text}");
+    }
+
     /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns
     /// the error the run must fail with, printed for the milestone demo.
     // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three

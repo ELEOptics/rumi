@@ -22,7 +22,8 @@ Protocol (v6), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    no adjacent surface, cuts each `cut` pair's object by its tool (`occ.cut`, `removeTool=False`, so the
    tool stays) and names each result volume with the object's raw name (`setEntityName`), after a `synchronize`
    each; exits non-zero with a `heal.json:` stderr line naming the solid when it is unknown or matches more
-   than one volume, is dropped twice, or is cut and dropped (or cut by itself);
+   than one volume, is dropped twice, or is cut and dropped (or cut by itself), or when a cut leaves nothing
+   of its object or splits it into several volumes and a later pair cuts it again;
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one
