@@ -857,6 +857,79 @@ mod tests {
         assert!(text.contains("splits"), "{text}");
     }
 
+    /// #677: a `heal.json` that is not JSON fails naming the cause, with no traceback.
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a malformed map fails with a `heal.json:` line.
+    #[test]
+    fn heal_malformed_json_fails_naming_the_cause() {
+        let text = heal_error("rumi-mesh-gmsh-heal-notjson", "two_slab", "{drop: [");
+        assert!(text.contains("not JSON"), "{text}");
+    }
+
+    /// #677: a `heal.json` of the wrong shape (not an object, or an extra key) fails naming the shape.
+    #[test]
+    fn heal_wrong_shape_fails_naming_the_keys() {
+        for (name, heal) in [
+            ("array", r#"["metal"]"#),
+            ("extra", r#"{"drop": [], "keep": ["glass"]}"#),
+        ] {
+            let text = heal_error(
+                &format!("rumi-mesh-gmsh-heal-shape-{name}"),
+                "two_slab",
+                heal,
+            );
+            assert!(
+                text.contains(r#"want an object with "drop" and "cut" only"#),
+                "{name}: {text}"
+            );
+        }
+    }
+
+    /// #677: `drop` or `cut` of the wrong type fails naming the key.
+    #[test]
+    fn heal_wrong_typed_drop_or_cut_fails_naming_the_key() {
+        for (name, heal, key) in [
+            ("drop-str", r#"{"drop": "metal"}"#, "\"drop\""),
+            ("drop-num", r#"{"drop": [1]}"#, "\"drop\""),
+            ("cut-str", r#"{"cut": "metal"}"#, "\"cut\""),
+            (
+                "cut-triple",
+                r#"{"cut": [["glass", "metal", "x"]]}"#,
+                "\"cut\"",
+            ),
+            ("cut-flat", r#"{"cut": ["glass", "metal"]}"#, "\"cut\""),
+            ("cut-num", r#"{"cut": [["glass", 2]]}"#, "\"cut\""),
+        ] {
+            let text = heal_error(
+                &format!("rumi-mesh-gmsh-heal-type-{name}"),
+                "two_slab",
+                heal,
+            );
+            assert!(text.contains(&format!("{key} wants")), "{name}: {text}");
+        }
+    }
+
+    /// #677: a solid dropped twice fails naming it.
+    #[test]
+    fn heal_dropped_twice_fails_naming_it() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-twice",
+            "two_slab",
+            r#"{"drop": ["metal", "metal"]}"#,
+        );
+        assert!(text.contains("'metal' dropped twice"), "{text}");
+    }
+
+    /// #677: a solid cut by itself fails naming it.
+    #[test]
+    fn heal_cut_by_itself_fails_naming_it() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-self",
+            "two_slab",
+            r#"{"cut": [["glass", "glass"]]}"#,
+        );
+        assert!(text.contains("'glass' is cut by itself"), "{text}");
+    }
+
     /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns
     /// the error the run must fail with, printed for the milestone demo.
     // oracle: spec agent_docs/oracles/gmsh.md steps 2-5: each map entry is one name, a point of three
