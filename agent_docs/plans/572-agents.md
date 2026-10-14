@@ -169,7 +169,7 @@ inspect run. Proves: O3
 | [#525] reuse | `Index` sites a surplus `boundary_mids` entry at the tag, not a missing triangle | forced ([#525]'s fix: `take` as [#517] did for `tet_mids`) | `crates/rumi-validate/src/mesh.rs`, `crates/rumi-validate/tests/broken_meshes.rs` | `crates/rumi-validate/tests/broken_meshes.rs::surplus_boundary_mids_site` | none |
 | [#582] | VTK cell data; [#514]'s header | a new `write_vtk_cells(mesh, cells)` beside `write_vtk`, because `write_vtk`'s three callers and its phos-visible signature stay; considered a parameter on `write_vtk`, ruled out: a breaking change to an API phos-core may call (Core) | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-mesh/tests/vtk_cells.rs` | `crates/rumi-mesh/tests/vtk_cells.rs::cell_data_block` | none |
 | [#636] | `rumi-mesh` README names `write_vtk_cells` (CR [#635]) | forced (the CR's fix; `CLAUDE.md`, Workflow: a crate's README lists its key types) | `crates/rumi-mesh/README.md` | none (doc fix) | none |
-| [#583] | `inspect` tool, CLI and mesh server; unskip O3 | an inspect run (`rumi-jobs`, upstream the mesh run) with `report.txt` and `quality.vtk`, returned as the run id plus the report text; `rumi inspect inspect.json` needs no `main.rs` edit (the tool table), because every result goes through `rumi-jobs` (ADR-0010); considered printing only, ruled out by ADR-0010 | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-validate/tests/inspect.rs` | `crates/rumi-mcp/tests/tools.rs::inspect_writes_report_and_cells` (the cell data's dihedrals on the bar); `known_tets` unskipped | [#581], [#582], [#580], [#525] |
+| [#583] | `inspect` tool, CLI and mesh server; unskip O3 | an inspect run (`rumi-jobs`, upstream the mesh run) with `report.txt` and `quality.vtk`, returned as the run id plus the report text; `rumi inspect inspect.json` needs no `main.rs` edit (the tool table), because every result goes through `rumi-jobs` (ADR-0010); considered printing only, ruled out by ADR-0010 | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#637]), `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-validate/tests/inspect.rs` | `crates/rumi-mcp/tests/tools.rs::inspect_writes_report_and_cells` (the cell data's dihedrals on the bar); `known_tets` unskipped | [#581], [#582], [#580], [#525] |
 
 ### M4: Agent guide GitHub: `P572 M4: Agent guide`
 
@@ -224,6 +224,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: CR [#633] accepted (row: Split, CR triage, commit order, wave dispatch): [#581] also needs `rumi-validate`'s `lib.rs` (the `mod` and the re-export) and `README.md` (Key types). Its Files widen; no new item. The aspect test's tolerance comes from `rumi-core::tolerance`.
 - 2026-10-13 headless: CR [#634] accepted (row: Split, CR triage, commit order, wave dispatch): [#581]'s Files widen by `crates/rumi-validate/tests/tolerances.rs` for `ASPECT_REL`, a dimensionless test tolerance. `agent_docs/testing/README.md` allows a crate's `tests/tolerances.rs`, and no `rumi-core::tolerance` constant fits. This corrects the [#633] line above.
 - 2026-10-13 headless: CR [#635] accepted (row: Split, CR triage, commit order, wave dispatch): `rumi-mesh`'s README, not Core, does not list [#582]'s `write_vtk_cells`. New item [#636] fixes it.
+- 2026-10-13 headless: CR [#637] accepted (row: Split, CR triage, commit order, wave dispatch): [#583] needs `rumi-mcp`'s `lib.rs` (the tool table and dispatch), `Cargo.toml` (path dependencies on `rumi-validate` and `rumi-mesh`) and `README.md` (the tool list). Its Files widen; no new item.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -300,3 +301,4 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#634]: https://github.com/ELEOptics/rumi/issues/634
 [#635]: https://github.com/ELEOptics/rumi/issues/635
 [#636]: https://github.com/ELEOptics/rumi/issues/636
+[#637]: https://github.com/ELEOptics/rumi/issues/637
