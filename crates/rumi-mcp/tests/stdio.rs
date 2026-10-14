@@ -174,3 +174,28 @@ fn bar_over_mcp() {
         direct.run_id
     );
 }
+
+/// Given each of the three stdio servers; when a client lists tools; then every listed tool has an
+/// `inputSchema` whose `type` is `"object"`.
+/// oracle: spec O2 "tools/list gives every tool an input schema" and E8-01 (MCP tools/list)
+#[test]
+fn tools_list_gives_input_schemas() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tools_list_gives_input_schemas");
+    for exe in [
+        env!("CARGO_BIN_EXE_rumi-mcp-mesh"),
+        env!("CARGO_BIN_EXE_rumi-mcp-thermal"),
+        env!("CARGO_BIN_EXE_rumi-mcp-structural"),
+    ] {
+        let mut server = Server::start(exe, &runs);
+        let listed = server.request("tools/list", json!({}));
+        let tools = listed["tools"].as_array().unwrap();
+        assert!(!tools.is_empty(), "{exe} lists no tools");
+        for tool in tools {
+            assert_eq!(
+                tool["inputSchema"]["type"], "object",
+                "{exe}: {} has no object inputSchema: {tool}",
+                tool["name"]
+            );
+        }
+    }
+}
