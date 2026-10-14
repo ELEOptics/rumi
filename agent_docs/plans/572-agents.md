@@ -1,6 +1,6 @@
 # Plan [#572]: Agents
 
-Status: approved 2026-10-13
+Status: done 2026-10-13
 Branch: `plan/572-agents` PR: [#586] Depends on: plan [#472] Roadmap: `agent_docs/roadmap.md`, row L
 
 ## Problem
@@ -247,6 +247,9 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M4 round 2 (1 blocking, 0 backlog); carried CRs [#650] and [#653] resolved. CR [#656] accepted (row: Split, CR triage, commit order, wave dispatch): [#654]'s transport wording in the guide is wrong for a direct MCP call. It becomes new item [#657].
 - 2026-10-13 headless: review M4 round 3: 0 blocking, 0 backlog, nothing pulled in; carried CRs [#650], [#653] and [#656] resolved; M4 ticked. The full `scripts/check.sh` is green on 16c51e1 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O4's oracle is part `user` (the human watches a fresh agent, R7), so M4 waits on a demo escalation, not accepted headless.
 - 2026-10-13 [#658] (user): go
+- 2026-10-13 headless: `CLAUDE.md` commands re-verified on MacMini2: `core.hooksPath` is `.githooks`; `cargo-deny` 0.20.2 and `uv` 0.12.23 present; the Gmsh venv imports `gmsh` 4.15.2; `tools/oracle-calculix/.conda/bin/ccx` present; `rumi tools` lists `mesh`, `inspect`, `thermal_steady` and the rest with their schemas; the `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` binaries and `docs/agent-guide.md` exist; the full `scripts/check.sh` runs through `scripts/push.sh` on this commit
+- 2026-10-13 headless: plan done; every work item `done`, M1–M3 accepted, M4 demoed (go on [#658]); Status done, row L done in the roadmap
+- 2026-10-13 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
