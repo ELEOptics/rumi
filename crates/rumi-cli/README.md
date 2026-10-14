@@ -23,3 +23,7 @@ rumi tools
 `tests/session.rs::bar_session` is the O1 acceptance test (plan 572): mesh, thermal and structural runs on
 `bar.step` from the request files in `tests/bar/`, checked against u = αΔT·x. `tests/bar/structural_static.json`
 holds the bar's thermal run id; it changes only if the thermal request or the run hashing does.
+`tests/contract.rs::guide_matches_tools` is the agent-guide contract test: it parses the tool and error tables of
+`docs/agent-guide.md` and holds them to `rumi-mcp`'s tool table and `rumi tools`, then runs each failure request
+`tests/fail/<tool>--<kind>.json` (missing STEP, unknown face name, unknown region) and matches the error kind the
+guide documents.
