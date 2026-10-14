@@ -334,9 +334,21 @@ fn inspect_writes_report_and_cells() {
     assert!(tools().iter().any(|t| t.name == "inspect"));
 }
 
+/// Given a well-formed 64-hex `mesh_run_id` with no run under the runs root; when `call` runs `inspect`; then it is
+/// `run_not_found` and its detail starts with the field's name.
+/// oracle: issue #649 Behaviour: a missing run's error names the request field that is wrong
+#[test]
+fn run_not_found_names_field() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_not_found_names_field");
+    let missing = serde_json::json!({"mesh_run_id": "0".repeat(64)});
+    let err = call("inspect", &missing.to_string(), &runs).expect_err("no such run");
+    assert_eq!(err.kind, "run_not_found");
+    assert!(err.detail.starts_with("mesh_run_id"), "{}", err.detail);
+}
+
 /// Given an `inspect` request with a malformed `mesh_run_id` and a `structural_static` request with a malformed
 /// `thermal_run_id`; when `call` runs each; then each is `invalid_request` and its detail starts with the field's name.
-/// oracle: spec E8-01 an error names the request field that is wrong
+/// oracle: issue #643 Behaviour: an error names the request field that is wrong ("thermal_run_id must be 64 lowercase hex digits")
 #[test]
 fn run_id_error_names_field() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_id_error_names_field");
