@@ -8,6 +8,9 @@ curve with no surface; each `cut` object is cut by its tool (kept) and the resul
 A solid that is unknown, or named twice by the STEP or in `drop`, or a cut solid that is dropped, fails the run
 with a `heal.json:` line naming it.
 
+With `heal.json`, `removeDuplicateNodes()` runs after `generate(3)` and merges coincident nodes (the seams
+the cut leaves); without it the mesh is written as generated.
+
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
 name must appear once, its point be three finite numbers a double can hold and lie, within `params["probe_mm"]`, on exactly one surface after
@@ -201,6 +204,9 @@ try:
             sys.exit(1)
         face_names.append({"dim": 2, "tag": hits[0], "name": name})
     gmsh.model.mesh.generate(3)
+    if os.path.exists("heal.json"):
+        # The cut leaves each seam as duplicate nodes (one per side of the split): merge them (#671).
+        gmsh.model.mesh.removeDuplicateNodes()
     gmsh.write("mesh.msh")
     names = [
         {"dim": 3, "tag": tag, "name": name}
