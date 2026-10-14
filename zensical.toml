@@ -14,5 +14,6 @@ nav = [
     { "ADR-0022 CAD healing v1" = "adr/0022-cad-healing-v1.md" },
     { "ADR-0023 Triplet optical face tags" = "adr/0023-triplet-optical-face-tags.md" },
     { "ADR-0024 Quadratic tets" = "adr/0024-quadratic-tets.md" },
+    { "ADR-0025 Heal map" = "adr/0025-heal-map.md" },
   ] },
 ]
