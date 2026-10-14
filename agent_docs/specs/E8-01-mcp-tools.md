@@ -44,7 +44,7 @@ Long calls (each server has all four, over its own tools):
 
 ### Request fields
 `mesh` (also nested as `mesh` in `thermal_steady`):
-- `step_path`: string. A `<stem>.faces.json` beside it names faces (`agent_docs/oracles/gmsh.md`).
+- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`).
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10).
 

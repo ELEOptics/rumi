@@ -123,7 +123,13 @@ impl From<std::io::Error> for Error {
 /// twice, a point that is not three finite numbers, a point on no surface, on more than one, or on an
 /// interior surface (a bonded interface between two solids), two names on one surface, or a name equal
 /// to another surface's `gmsh:<id>` tag (interior surfaces included) is [`Error::GmshFailed`] naming the
-/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`). A mesh that fails a
+/// face (the list: "Face-map errors" in `agent_docs/oracles/gmsh.md`).
+/// An optional `<stem>.heal.json` beside `step` (a hashed run input `heal.json`:
+/// `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a solid named by its region) is applied before
+/// fragmenting: each `drop` solid is removed with every curve left with no surface, each `cut` pair's
+/// object is cut by its tool (the tool stays) and the result keeps the object's name. An unknown or
+/// repeated solid, or a `cut` tool or object that is also dropped, is [`Error::GmshFailed`] with a
+/// `heal.json:` message naming it. A mesh that fails a
 /// `rumi-validate` check, or on which no check ran, is [`Error::InvalidMesh`], from [`open_mesh`].
 /// Two solids with different names whose last `/` component is equal, a named solid whose region
 /// starts with `gmsh:` (kept for unnamed volumes), or a volume tag named twice with different regions,
@@ -157,7 +163,7 @@ pub struct MeshSpec {
 }
 
 /// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
-/// the same way with `"order": 2` in `params.json` (protocol v5), so the mesh has `tet_mids` and
+/// the same way with `"order": 2` in `params.json` (protocol v6), so the mesh has `tet_mids` and
 /// `boundary_mids` and a different run id.
 pub fn mesh_step_spec(
     step: &Path,
@@ -200,13 +206,19 @@ fn mesh_step_ordered(
         .is_file()
         .then(|| std::fs::read(&faces_path))
         .transpose()?;
+    // The optional heal map `<stem>.heal.json` beside the STEP (protocol v6): solids to drop and cut.
+    let heal_bytes = step
+        .with_extension("heal.json")
+        .is_file()
+        .then(|| std::fs::read(step.with_extension("heal.json")))
+        .transpose()?;
     // A hashed input, so the mesh size is part of the run id. `mesh.py` matches map points to surfaces
     // within `PROBE` (a hand-entered point), passed here so no tolerance is inlined in the script.
     let mut params = serde_json::json!({
         "mesh_size_mm": mesh_size.value(),
         "probe_mm": PROBE.length().value(),
     });
-    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v5.
+    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v6.
     if order == ElementOrder::Quadratic {
         params["order"] = 2.into();
     }
@@ -218,6 +230,9 @@ fn mesh_step_ordered(
     ];
     if let Some(faces) = &faces_bytes {
         inputs.push(("faces.json", faces));
+    }
+    if let Some(heal) = &heal_bytes {
+        inputs.push(("heal.json", heal));
     }
     let run = Run::create(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])?;
     for (name, bytes) in &inputs {
@@ -416,10 +431,11 @@ fn check_version(python: &OsStr) -> Result<(), Error> {
 mod tests {
     use super::*;
     use rumi_core::tolerance::COINCIDENT;
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     /// #372: the `mesh.py` docstring names the command `mesh_step_with` runs (`.args(["-I", "mesh.py"])`).
-    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v5 step 3.
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v6 step 3.
     #[test]
     fn mesh_py_docstring_names_the_command_lib_runs() {
         let doc = MESH_PY.lines().take(3).collect::<Vec<_>>().join(" ");
@@ -704,6 +720,96 @@ mod tests {
         assert!(!text.contains("exit status: 0"), "{text}");
         assert!(text.starts_with("gmsh faces.json: "), "{text}");
         assert!(text.contains("glass:lid"), "{text}");
+    }
+
+    /// Meshes a temp copy of `fixture` (a `fixtures/step` stem) with `heal` as its `<stem>.heal.json`.
+    // oracle: spec agent_docs/oracles/gmsh.md protocol v6: the sidecar is a hashed input `heal.json`; the
+    // solids are named by the last `/` component of their raw Gmsh name (their region).
+    fn heal_run(dir_name: &str, stem: &str, heal: &str) -> Result<(Run, VolumeMesh), Error> {
+        let dir = fresh_dir(dir_name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(format!("{stem}.step"));
+        let step = dir.join(format!("{stem}.step"));
+        std::fs::copy(&fixture, &step).unwrap();
+        std::fs::write(dir.join(format!("{stem}.heal.json")), heal).unwrap();
+        mesh_step(&step, Length::new(5.0), &dir.join("runs"))
+    }
+
+    fn heal_error(dir_name: &str, stem: &str, heal: &str) -> String {
+        let e = heal_run(dir_name, stem, heal).unwrap_err();
+        println!("{e}");
+        assert!(matches!(e, Error::GmshFailed { .. }), "{e:?}");
+        let text = e.to_string();
+        assert!(text.contains("heal.json: "), "{text}");
+        assert!(!text.contains("Traceback"), "{text}");
+        text
+    }
+
+    /// #663: `<stem>.heal.json` is copied into the run as `heal.json` and hashed, so it changes the run id;
+    /// `drop` removes the solid (its region is gone).
+    #[test]
+    fn heal_json_is_a_hashed_input() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let (plain, _) = mesh_step(
+            &step,
+            Length::new(5.0),
+            &fresh_dir("rumi-mesh-gmsh-heal-plain"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let (run, mesh) = heal_run(
+            "rumi-mesh-gmsh-heal-hashed",
+            "two_slab",
+            r#"{"drop": ["metal"]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(run.dir.join("heal.json").is_file());
+        assert_ne!(run.id, plain.id);
+        assert_eq!(
+            mesh.regions
+                .iter()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["glass"])
+        );
+    }
+
+    /// #663: a solid name no solid has fails naming it.
+    #[test]
+    fn heal_unknown_solid_fails_naming_it() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-unknown",
+            "two_slab",
+            r#"{"drop": ["plastic"]}"#,
+        );
+        assert!(text.contains("plastic"), "{text}");
+    }
+
+    /// #663: a `cut` tool that is also dropped fails naming it.
+    #[test]
+    fn heal_dropped_cut_tool_fails_naming_it() {
+        let text = heal_error(
+            "rumi-mesh-gmsh-heal-tool",
+            "two_slab",
+            r#"{"drop": ["glass"], "cut": [["metal", "glass"]]}"#,
+        );
+        assert!(text.contains("glass"), "{text}");
+    }
+
+    /// #663: a cut's result keeps the object's name, so its region is the object's.
+    #[test]
+    fn heal_cut_renames_the_result_to_its_object() {
+        let (run, mesh) = heal_run(
+            "rumi-mesh-gmsh-heal-rename",
+            "two_slab",
+            r#"{"cut": [["metal", "glass"]]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(run.dir.join("heal.json").is_file());
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, BTreeSet::from(["glass", "metal"]));
     }
 
     /// Meshes a temp copy of `two_slab.step` with `faces` as its `two_slab.faces.json` and returns

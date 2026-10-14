@@ -12,7 +12,7 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
   `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
 - `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order }`
-  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v5), so
+  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v6), so
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
@@ -34,6 +34,12 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   (passed in `params.json`) of each point and that face's boundary tag becomes the name. A map that
   cannot be applied fails with `Error::GmshFailed`: the cases are the
   [face-map errors](../../agent_docs/oracles/gmsh.md#face-map-errors).
+- Heal map `<stem>.heal.json` beside the STEP: `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a
+  solid named by its region (the last `/` component of its Gmsh name). It is copied into the run as `heal.json`
+  (a hashed input). Before fragmenting, `mesh.py` removes each `drop` solid and every curve left with no
+  surface, and cuts each pair's object by its tool (the tool stays; the result keeps the object's name).
+  An unknown or repeated solid, or a cut solid that is also dropped, fails with `Error::GmshFailed`
+  (`heal.json: ...`). Without the file the run is v5's.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.

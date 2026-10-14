@@ -87,7 +87,7 @@ fn tet_faces(mesh: &VolumeMesh, region: &str) -> BTreeSet<[usize; 3]> {
 }
 
 #[test]
-#[ignore = "#663: heal.json is not read yet"]
+#[ignore = "#671: coincident seam nodes are not merged yet"]
 fn cooke_heals_lens1_and_lens3() {
     // oracle: fixture fixtures/step/Cooke Triplet Barrel Demo.heal.json (ADR-0022, ADR-0025): the STEP's solids are
     // `Barrel`, `Lens 1`, `Lens 2`, `Lens 3`, `Image Plane`; the map drops the last two and cuts the barrel
@@ -120,7 +120,7 @@ fn cooke_heals_lens1_and_lens3() {
 }
 
 #[test]
-#[ignore = "#663: heal.json is not read yet"]
+#[ignore = "#671: coincident seam nodes are not merged yet"]
 fn cooke_optical_faces_keep_their_areas() {
     // oracle: fixture the Cooke STEP's own face areas A_CAD, read before any heal (`OPTICAL`, `fixtures/README.md`).
     //

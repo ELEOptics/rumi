@@ -22,7 +22,7 @@ Rules for every call:
 - Units are in the field names: mm, K, Pa, W. Axes are `x`, `y`, `z`.
 - A run id is a hash of the request and its upstream runs: the same request gives the same id, anywhere.
 - Paths in a request (`step_path`) are relative to the working directory. A `<stem>.faces.json` beside the
-  STEP names its faces; a region or face without a name is `gmsh:<id>`.
+  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`.
 - Runs are written to `<runs>/<run id>/` (`--runs`, default `runs`). Every run holds `manifest.json`
   with its `upstream` run ids.
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`

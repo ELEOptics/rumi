@@ -72,7 +72,7 @@ impl From<AxisDto> for Axis {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct MeshRequest {
-    /// STEP file, read relative to the working directory; a `<stem>.faces.json` beside it names faces.
+    /// STEP file, read relative to the working directory; a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids.
     step_path: PathBuf,
     /// Element size at most, in mm (> 0).
     size_mm: f64,

@@ -1,6 +1,12 @@
-"""rumi-mesh-gmsh's Gmsh driver (protocol v5, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
-rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json`; writes
+"""rumi-mesh-gmsh's Gmsh driver (protocol v6, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
+rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json` and `heal.json`; writes
 `mesh.msh` and `names.json`.
+
+`heal.json` (`{"drop": [solid, ...], "cut": [[object, tool], ...]}`, a solid named by the last `/` component of
+its Gmsh name) is applied first: each `drop` solid goes with its surfaces and curves recursively, then every
+curve with no surface; each `cut` object is cut by its tool (kept) and the result takes the object's name.
+A solid that is unknown, or named twice by the STEP or in `drop`, or a cut solid that is dropped, fails the run
+with a `heal.json:` line naming it.
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
@@ -82,6 +88,83 @@ def on_surface(tag, point):
     return distance <= params["probe_mm"] and gmsh.model.isInside(2, tag, uv, parametric=True) > 0
 
 
+def heal_fail(message):
+    print(f"heal.json: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load_heal():
+    """The parsed `heal.json` as (drop names, cut pairs), or `None` when there is none."""
+    if not os.path.exists("heal.json"):
+        return None
+    with open("heal.json", encoding="utf-8") as f:
+        try:
+            heal = json.load(f)
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
+            heal_fail(f"not JSON: {e}")
+    if not isinstance(heal, dict) or not set(heal) <= {"drop", "cut"}:
+        heal_fail('want an object with "drop" and "cut" only')
+    drop = heal.get("drop", [])
+    cut = heal.get("cut", [])
+    if not (isinstance(drop, list) and all(isinstance(n, str) for n in drop)):
+        heal_fail('"drop" wants a list of solid names')
+    if not (
+        isinstance(cut, list)
+        and all(isinstance(p, list) and len(p) == 2 and all(isinstance(n, str) for n in p) for p in cut)
+    ):
+        heal_fail('"cut" wants a list of [object, tool] solid names')
+    for name in {n for n in drop if drop.count(n) > 1}:
+        heal_fail(f"solid {name!r} dropped twice")
+    for obj, tool in cut:
+        for name in (obj, tool):
+            if name in drop:
+                heal_fail(f"solid {name!r} is cut and dropped")
+        if obj == tool:
+            heal_fail(f"solid {obj!r} is cut by itself")
+    return drop, [tuple(p) for p in cut]
+
+
+def solid_tags(name):
+    """The tags of the volumes whose Gmsh name's last `/` component is `name`; exactly one, or the run fails."""
+    tags = [
+        tag
+        for _, tag in gmsh.model.getEntities(3)
+        if gmsh.model.getEntityName(3, tag).rsplit("/", 1)[-1] == name
+    ]
+    if not tags:
+        heal_fail(f"unknown solid {name!r}")
+    if len(tags) > 1:
+        heal_fail(f"solid {name!r} names {len(tags)} solids {tags}, want 1")
+    return tags
+
+
+def heal(occ):
+    """Applies `heal.json`: drops, then cuts, each result named for its object."""
+    healed = load_heal()
+    if healed is None:
+        return
+    drop, cut = healed
+    for name in drop:
+        occ.remove([(3, tag) for tag in solid_tags(name)], recursive=True)
+    occ.synchronize()
+    # Free sketch curves (no surface) in the STEP would stay in the mesh; drop them with heal.json.
+    loose = [
+        (1, tag)
+        for _, tag in gmsh.model.getEntities(1)
+        if not len(gmsh.model.getAdjacencies(1, tag)[0])
+    ]
+    occ.remove(loose)
+    occ.synchronize()
+    for obj, tool in cut:
+        (obj_tag,) = solid_tags(obj)
+        (tool_tag,) = solid_tags(tool)
+        raw = gmsh.model.getEntityName(3, obj_tag)
+        result, _ = occ.cut([(3, obj_tag)], [(3, tool_tag)], removeTool=False)
+        occ.synchronize()
+        for _, tag in result:
+            gmsh.model.setEntityName(3, tag, raw)
+
+
 gmsh.initialize()
 try:
     gmsh.option.setNumber("General.Terminal", 0)
@@ -93,6 +176,7 @@ try:
         gmsh.option.setNumber("Mesh.ElementOrder", 2)
     gmsh.merge("input.step")
     occ = gmsh.model.occ
+    heal(occ)
     volumes = occ.getEntities(3)
     if len(volumes) > 1:
         occ.fragment(volumes[:1], volumes[1:])
