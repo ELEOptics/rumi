@@ -208,3 +208,15 @@ fn overflowing_number_is_invalid_request() {
     let err = call("mesh", request, &runs).expect_err("overflow");
     assert_eq!(err.kind, "invalid_request", "{}", err.detail);
 }
+
+/// Given a `mesh` request whose `step_path` is a directory; when `call` runs it; then it is
+/// `step_not_found`, not an `io` error from the gmsh run (spec E8-01: does not exist or cannot be read; #596).
+/// oracle: spec E8-01 step_not_found covers a STEP that does not exist or cannot be read
+#[test]
+fn step_path_directory_is_step_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("step_path_directory");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let request = serde_json::json!({"step_path": dir, "size_mm": 5.0});
+    let err = call("mesh", &request.to_string(), &runs).expect_err("directory");
+    assert_eq!(err.kind, "step_not_found", "{}", err.detail);
+}

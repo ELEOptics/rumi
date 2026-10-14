@@ -94,12 +94,17 @@ impl MeshRequest {
     }
 
     fn step(&self) -> Result<&Path, ToolError> {
-        std::fs::metadata(&self.step_path).map_err(|e| {
+        let not_found = |e: String| {
             err(
                 "step_not_found",
                 format!("{}: {e}", self.step_path.display()),
             )
-        })?;
+        };
+        let meta = std::fs::metadata(&self.step_path).map_err(|e| not_found(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(not_found("not a file".to_string()));
+        }
+        std::fs::File::open(&self.step_path).map_err(|e| not_found(e.to_string()))?;
         Ok(&self.step_path)
     }
 }
