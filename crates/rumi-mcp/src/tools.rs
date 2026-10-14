@@ -274,7 +274,7 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
                 "io" => "io",
-                "cholesky" | "elastic solve" => "solve_failed",
+                "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => "internal",
             };
             err(kind, e.to_string())

@@ -169,3 +169,18 @@ fn structural_request_matches_core_call() {
     let err = call("structural_static", &missing.to_string(), &runs).expect_err("no such run");
     assert_eq!(err.kind, "run_not_found");
 }
+
+/// Given a `thermal_steady` request with no `fixed` faces and no convection; when `call` runs it; then the
+/// singular conduction solve is `solve_failed`, not `internal` (spec E8-01 Error kinds, CR #592).
+#[test]
+fn singular_thermal_is_solve_failed() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("singular_thermal_is_solve_failed");
+    let request = serde_json::json!({
+        "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
+        "fixed": [],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let err = call("thermal_steady", &request.to_string(), &runs).expect_err("singular");
+    assert_eq!(err.kind, "solve_failed", "{}", err.detail);
+    assert!(err.detail.contains("conduction solve"), "{}", err.detail);
+}
