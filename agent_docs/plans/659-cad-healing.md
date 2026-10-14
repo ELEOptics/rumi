@@ -174,6 +174,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-13 headless: plan approved as critiqued; no contested Approach cell (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-13 [#666] (user): retry
 - 2026-10-13 headless: stale-doc CR [#667] accepted as [#668] in M1 (row: milestone acceptance within the plan).
+- 2026-10-14 [#670] (user): accept
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -199,3 +200,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#666]: https://github.com/ELEOptics/rumi/issues/666
 [#667]: https://github.com/ELEOptics/rumi/issues/667
 [#668]: https://github.com/ELEOptics/rumi/issues/668
+[#669]: https://github.com/ELEOptics/rumi/issues/669
+[#670]: https://github.com/ELEOptics/rumi/issues/670
