@@ -74,13 +74,11 @@ fn run(args: &[String]) -> Result<String, Failure> {
     match rumi_mcp::call(tool, &request, &runs) {
         Ok(out) => {
             let mut text = format!("{}\n", out.run_id);
-            if tool == "inspect" {
-                // Spec E8-01: `inspect` prints the run id line, then the report text.
-                if let Some(report) = out.result["report"].as_str() {
-                    text.push_str(report);
-                    if !report.ends_with('\n') {
-                        text.push('\n');
-                    }
+            // A result's report follows the run id line (spec E8-01: inspect); main.rs names no tool (plan Constraints).
+            if let Some(report) = out.result["report"].as_str() {
+                text.push_str(report);
+                if !report.ends_with('\n') {
+                    text.push('\n');
                 }
             }
             Ok(text)

@@ -90,3 +90,39 @@ fn inspect_prints_report() {
     assert!(rest.contains("worst"), "report was {rest:?}");
     assert!(rest.contains("dihedral histogram"), "report was {rest:?}");
 }
+
+/// Given an `inspect` run; when `rumi inspect` prints; then stdout past the run id line equals that run's
+/// `report.txt` byte for byte, so `main.rs` passes a result's report through without naming the tool.
+#[test]
+fn report_is_passed_through() {
+    let bar = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
+    let runs =
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("report_passthrough_runs");
+    let run = |tool: &str, request: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args([
+                tool,
+                request.to_str().unwrap(),
+                "--runs",
+                runs.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run rumi");
+        assert!(
+            out.status.success(),
+            "rumi {tool}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let mesh_out = run("mesh", &bar.join("mesh.json"));
+    let mesh_id = mesh_out.trim();
+
+    std::fs::create_dir_all(&runs).unwrap();
+    let request = runs.join("inspect.json");
+    std::fs::write(&request, format!(r#"{{"mesh_run_id": "{mesh_id}"}}"#)).unwrap();
+    let out = run("inspect", &request);
+    let (run_id, rest) = out.split_once('\n').expect("run id line");
+    let report = std::fs::read_to_string(runs.join(run_id).join("report.txt")).expect("report.txt");
+    assert_eq!(rest, report);
+}
