@@ -120,7 +120,10 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
 - **Escalations**: a question you own becomes a `decision-needed` issue with Context, Options and its
   Decision rights row. Options is a table `| Choice (type this) | Option | Trade-off |`, one row per option;
   Choice is one lowercase word, the recommended row first with `(recommended)` after its word, e.g.
-  `` `drop` (recommended) ``. The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
+  `` `drop` (recommended) ``. Where the question or its options can be seen (geometry, meshes, rays,
+  fields, plots, a before and after), Context leads with an image or graphic of it, one per option where they
+  differ, captioned and hosted as in Writing for review; a demo request leads with the go/no-go image.
+  Text-only only when nothing can be drawn, and Context says so. The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
   plan is approved, `/plan` publishes a draft plan issue (body starts `Status: draft`) to hang it on.
   Between plans (a row drop is yours) the escalation has no plan issue: `/roadmap` writes `Waiting on: #<e>`
   in `roadmap.md`, the director skips the repo until #<e> has an answer, and the run that applies it clears
@@ -224,7 +227,9 @@ PR bodies, issues and review, demo or deferral comments. The reader should find 
   Escalations meet this through their title (the question) and Options (recommended first).
 - **Tables** for comparisons and options, not prose.
 - **Mermaid** blocks for flows and state, not ASCII art.
-- **Images** get a caption naming what to look for. In a private repo, commit the image and link it as
+- **Images** for anything the user reviews or decides that can be drawn: demos, escalations and their
+  options (Escalations, above). Draw it from the real artifact (the mesh, the STEP, the run), not a sketch.
+  Each gets a caption naming what to look for. In a private repo, commit the image and link it as
   `https://github.com/<owner>/<repo>/blob/<sha>/<path>?raw=true` (a `raw.githubusercontent.com` link breaks).
 - **Logs folded**: a one-line result, then the output inside `<details>`.
 - **PR order**: the draft line, Summary, Review guide, Outcomes, Milestones, then the `Closes` lines last
