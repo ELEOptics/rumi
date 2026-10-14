@@ -171,6 +171,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-13 headless: [#603]'s fix changes `bar_session` (plan [#572]'s O1), which needs the user's `tests-changed-approved` label (ADR-0011; roadmap Decision rights: changing an acceptance test is the user's): asked on the escalation.
 - 2026-10-13 [#660] (user): fix
 - 2026-10-13 headless: plan approved as critiqued; no contested Approach cell (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-13 [#666] (user): retry
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -193,3 +194,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#662]: https://github.com/ELEOptics/rumi/issues/662
 [#663]: https://github.com/ELEOptics/rumi/issues/663
 [#664]: https://github.com/ELEOptics/rumi/issues/664
+[#666]: https://github.com/ELEOptics/rumi/issues/666
