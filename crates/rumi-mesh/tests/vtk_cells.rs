@@ -48,3 +48,17 @@ LOOKUP_TABLE default
     let got = write_vtk_cells(&mesh, &[("min_dihedral_rad", &dih), ("aspect_ratio", &asp)]);
     assert_eq!(got, want);
 }
+
+#[test]
+#[should_panic(expected = "field name")]
+fn cell_name_with_space_panics() {
+    let mesh = VolumeMesh::default();
+    write_vtk_cells(&mesh, &[("min dihedral", &[])]);
+}
+
+#[test]
+#[should_panic(expected = "field name")]
+fn cell_name_empty_panics() {
+    let mesh = VolumeMesh::default();
+    write_vtk_cells(&mesh, &[("", &[])]);
+}

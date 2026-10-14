@@ -43,7 +43,7 @@ pub fn write_vtk(
 /// Legacy VTK text of `mesh` with a `CELL_DATA` block of named per-tet scalars, one `SCALARS` block per
 /// `(name, values)` in order. Values are dimensionless ([`Ratio`]); an angle goes in rad and its name says
 /// so (`min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty. Panics when a field's length is not
-/// the tet count.
+/// the tet count, or a field name is empty or contains whitespace (the file would not parse).
 pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String {
     use std::fmt::Write;
     let mut s = geometry(mesh);
@@ -52,6 +52,10 @@ pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String 
     }
     let _ = writeln!(s, "CELL_DATA {}", mesh.tets.len());
     for (name, values) in cells {
+        assert!(
+            !name.is_empty() && !name.contains(char::is_whitespace),
+            "field name {name:?} must be non-empty with no whitespace"
+        );
         assert_eq!(values.len(), mesh.tets.len(), "one {name} per tet");
         let _ = writeln!(s, "SCALARS {name} double 1\nLOOKUP_TABLE default");
         for v in *values {
