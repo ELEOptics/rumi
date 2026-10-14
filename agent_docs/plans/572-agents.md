@@ -144,7 +144,8 @@ lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their sch
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#579] | Long-call jobs (`submit`, `status`, `result`, `cancel`); O2 acceptance test skipped | an in-process job table in `rumi-jobs` keyed by `JobId` (a thread per job, status `running`, `done` with the run id, `failed` with the error kind, or `cancelled`), because the run id is known only when the core call hashes its inputs and only the server process outlives a call, and ADR-0008 and row L put long calls on `rumi-jobs`; considered `status.json` in a run directory, ruled out: no run directory exists until the core call creates it; considered the table in `rumi-mcp`, ruled out: a deviation from ADR-0008's text | `crates/rumi-jobs/src/jobs.rs`, `crates/rumi-jobs/tests/jobs.rs`, `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-jobs/tests/jobs.rs::job_lifecycle`; `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (ignored) | [#578] |
+| [#579] | Long-call jobs (`submit`, `status`, `result`, `cancel`); O2 acceptance test skipped | an in-process job table in `rumi-jobs` keyed by `JobId` (a thread per job, status `running`, `done` with the run id, `failed` with the error kind, or `cancelled`), because the run id is known only when the core call hashes its inputs and only the server process outlives a call, and ADR-0008 and row L put long calls on `rumi-jobs`; considered `status.json` in a run directory, ruled out: no run directory exists until the core call creates it; considered the table in `rumi-mcp`, ruled out: a deviation from ADR-0008's text | `crates/rumi-jobs/src/jobs.rs`, `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/tests/jobs.rs`, `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-jobs/tests/jobs.rs::job_lifecycle`; `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (ignored) | [#578] |
+| [#614] | `rumi-jobs` README names the job table (CR [#613]) | forced (the CR's fix; `CLAUDE.md`, Workflow: a crate's README lists its key types) | `crates/rumi-jobs/README.md` | none (doc fix) | [#579] |
 | [#369] reuse | The temp-dir guard also catches `TMPDIR"` and names the `CARGO_TARGET_DIR` limit in its header | forced ([#369]'s fix; `scripts/` Core, listed) | `scripts/tests/no-temp-dir-roots.test.sh` | the script's own case for a `TMPDIR"` line (run by `scripts/test-scripts.sh`) | [#579] |
 | [#580] | Three stdio servers; unskip O2 | one crate with three binaries (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`), each an `rmcp` `#[tool_router]` over `tools.rs` plus the shared job tools, because they share the request types and job table; the bins are five-line `main`s naming their discipline; considered a crate per server (E8-02's names), ruled out: three manifests and READMEs for five-line `main`s, and ADR-0008 asks for a server per discipline, not a crate | `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/src/bin/*.rs` (five lines each), `crates/rumi-mcp/tests/stdio.rs`, `agent_docs/knowledge/11-quirks.md` | `crates/rumi-mcp/tests/stdio.rs::bar_over_mcp` (unskipped) | [#579] |
 
@@ -201,6 +202,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M1 round 3 (0 blocking, 1 backlog). Backlog [#612] into M1 (row: Split, CR triage, commit order, wave dispatch): small and named, in `crates/rumi-mcp/tests/tools.rs`, which M1 already changed.
 - 2026-10-13 headless: review M1 round 4: 0 blocking, 0 backlog, nothing pulled in; M1 ticked. The full `scripts/check.sh` is green on c62eae9 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-13 headless: M1 accepted (row: milestone acceptance within the plan): O1's oracle is a machine oracle (`closed-form` u = αΔT·x; `bar_session` green, and by hand the 190 nodes match it to 2.1e-15 mm). M1 exercised no `proposed` ADR: it meshes through the existing Gmsh subprocess and does not test the premises of ADR-0003, -0004 or -0005, all scoped to the first plan's skeleton.
+- 2026-10-13 headless: [#579]'s Files widen to `crates/rumi-jobs/src/lib.rs` (`mod jobs` and the re-export, the only way to expose the module) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-13 headless: CR [#613] accepted (row: Split, CR triage, commit order, wave dispatch): the `rumi-jobs` README, not Core, still calls the job table future E2-04 work; new item [#614] fixes it.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -252,4 +255,6 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#610]: https://github.com/ELEOptics/rumi/issues/610
 [#611]: https://github.com/ELEOptics/rumi/issues/611
 [#612]: https://github.com/ELEOptics/rumi/issues/612
+[#613]: https://github.com/ELEOptics/rumi/issues/613
+[#614]: https://github.com/ELEOptics/rumi/issues/614
 [#94]: https://github.com/ELEOptics/rumi/issues/94
