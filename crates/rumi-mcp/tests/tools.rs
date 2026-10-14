@@ -184,3 +184,27 @@ fn singular_thermal_is_solve_failed() {
     assert_eq!(err.kind, "solve_failed", "{}", err.detail);
     assert!(err.detail.contains("conduction solve"), "{}", err.detail);
 }
+
+/// Given a `mesh` request that omits `order` and one that says `linear`; when `call` runs each; then both
+/// give the same run id (the default order is linear; #606).
+/// oracle: metamorphic omitting a field equals its documented default
+#[test]
+fn omitted_order_is_linear() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("omitted_order_is_linear");
+    let with = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let without = serde_json::json!({"step_path": bar(), "size_mm": 5.0});
+    let a = call("mesh", &with.to_string(), &runs).expect("explicit linear");
+    let b = call("mesh", &without.to_string(), &runs).expect("omitted order");
+    assert_eq!(a.run_id, b.run_id);
+}
+
+/// Given a `mesh` request whose `size_mm` overflows to infinity (`1e999`); when `call` runs it; then the
+/// parser refuses it as `invalid_request` before any meshing, so no finite check is needed (#606).
+/// oracle: spec serde_json refuses numbers out of f64 range while parsing
+#[test]
+fn overflowing_number_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overflowing_number");
+    let request = r#"{"step_path": "x.step", "size_mm": 1e999}"#;
+    let err = call("mesh", request, &runs).expect_err("overflow");
+    assert_eq!(err.kind, "invalid_request", "{}", err.detail);
+}

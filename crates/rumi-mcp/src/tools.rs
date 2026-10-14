@@ -30,20 +30,13 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(request: &str) -> Result<T, To
     serde_json::from_str(request).map_err(|e| err("invalid_request", e.to_string()))
 }
 
-fn finite(name: &str, v: f64) -> Result<f64, ToolError> {
-    if v.is_finite() {
-        Ok(v)
-    } else {
-        Err(err("invalid_request", format!("{name} must be finite")))
-    }
-}
-
 /// The element order of a mesh.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum OrderDto {
     /// Tet4.
+    #[default]
     Linear,
     /// Tet10.
     Quadratic,
@@ -82,17 +75,12 @@ pub(crate) struct MeshRequest {
     /// Element size at most, in mm (> 0).
     size_mm: f64,
     /// `linear` (Tet4, default) or `quadratic` (Tet10).
-    #[serde(default = "linear")]
+    #[serde(default)]
     order: OrderDto,
-}
-
-fn linear() -> OrderDto {
-    OrderDto::Linear
 }
 
 impl MeshRequest {
     fn spec(&self) -> Result<MeshSpec, ToolError> {
-        finite("size_mm", self.size_mm)?;
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
         }
@@ -310,8 +298,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
-        finite("at_mm", f.at_mm)?;
-        finite("t_k", f.t_k)?;
         fixed.push((
             FacePlane {
                 axis: f.axis.into(),
@@ -322,8 +308,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let mut convection = Vec::new();
     for c in req.convection {
-        finite("h_w_per_m2_k", c.h_w_per_m2_k)?;
-        finite("ambient_k", c.ambient_k)?;
         convection.push(Convection {
             face: c.face,
             h: HeatTransferCoeff::new(c.h_w_per_m2_k),
@@ -332,10 +316,9 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let mut k = BTreeMap::new();
     for (region, v) in req.conductivity_w_per_m_k {
-        finite("conductivity_w_per_m_k", v)?;
         k.insert(region, Conductivity::new(v));
     }
-    let q = finite("heat_generation_w_per_m3", req.heat_generation_w_per_m3)?;
+    let q = req.heat_generation_w_per_m3;
     let step = req.mesh.step()?;
     let id = rumi_thermal::run_steady_meshed(
         step,
@@ -352,10 +335,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         result: json!({ "run_id": run_id }),
         run_id,
     })
-}
-
-fn component(name: &str, v: Option<f64>) -> Result<Option<Length>, ToolError> {
-    v.map(|v| finite(name, v).map(Length::new)).transpose()
 }
 
 /// `structural_static`.
@@ -376,25 +355,24 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             format!("no run {id} under {}", runs_root.display()),
         ));
     }
-    let t_ref = Temperature::new(finite("t_ref_k", req.t_ref_k)?);
+    let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
         materials.insert(
             region,
             ElasticMaterial {
-                e: Stress::new(finite("e_pa", m.e_pa)?),
-                nu: Ratio::new(finite("nu", m.nu)?),
-                alpha: Cte::new(finite("alpha_per_k", m.alpha_per_k)?),
+                e: Stress::new(m.e_pa),
+                nu: Ratio::new(m.nu),
+                alpha: Cte::new(m.alpha_per_k),
             },
         );
     }
     let mut body_force = [BodyForce::default(); 3];
     for (slot, v) in body_force.iter_mut().zip(req.body_force_n_per_m3) {
-        *slot = BodyForce::new(finite("body_force_n_per_m3", v)?);
+        *slot = BodyForce::new(v);
     }
     let mut rollers = Vec::new();
     for r in req.rollers {
-        finite("at_mm", r.at_mm)?;
         rollers.push((
             FacePlane {
                 axis: r.axis.into(),
@@ -405,31 +383,20 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     }
     let mut mounts = Vec::new();
     for m in req.mounts {
-        let u_of = |u: [Option<f64>; 3]| -> Result<[Option<Length>; 3], ToolError> {
-            Ok([
-                component("u_mm", u[0])?,
-                component("u_mm", u[1])?,
-                component("u_mm", u[2])?,
-            ])
-        };
+        let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
         mounts.push(match m {
             MountDto::Face(f) => Mount::Face {
                 name: f.face,
-                u: u_of(f.u_mm)?,
+                u: u_of(f.u_mm),
             },
-            MountDto::Point(p) => {
-                for c in p.at_mm {
-                    finite("at_mm", c)?;
-                }
-                Mount::Point {
-                    at: Point3 {
-                        x: Length::new(p.at_mm[0]),
-                        y: Length::new(p.at_mm[1]),
-                        z: Length::new(p.at_mm[2]),
-                    },
-                    u: u_of(p.u_mm)?,
-                }
-            }
+            MountDto::Point(p) => Mount::Point {
+                at: Point3 {
+                    x: Length::new(p.at_mm[0]),
+                    y: Length::new(p.at_mm[1]),
+                    z: Length::new(p.at_mm[2]),
+                },
+                u: u_of(p.u_mm),
+            },
         });
     }
     let run = rumi_structural::run_static_with(
