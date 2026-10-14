@@ -174,9 +174,8 @@ def heal(occ):
             heal_fail(f"cutting solid {obj!r} by {tool!r} consumes it")
         if len(result) > 1 and any(obj in pair for pair in cut[i + 1 :]):
             heal_fail(f"cutting solid {obj!r} by {tool!r} splits it into {len(result)} solids, and it is used again")
-        # A removed volume keeps its name on its tag, and a later `fragment` reuses the tag (CR #672).
-        if obj_tag not in {tag for _, tag in result}:
-            gmsh.model.setEntityName(3, obj_tag, "")
+        # A removed volume keeps its name on its tag, and a later `fragment` reuses the tag (CR #672, #682).
+        gmsh.model.setEntityName(3, obj_tag, "")
         for _, tag in result:
             gmsh.model.setEntityName(3, tag, raw)
 

@@ -870,6 +870,21 @@ mod tests {
         assert!(text.contains("splits"), "{text}");
     }
 
+    /// #683: a cut that splits its object, with no later pair using it, meshes every piece in the object's
+    /// region, and the object's old name leaves no stale region. `core` is dropped; `knife` is the tool.
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a cut result keeps the object's name (its region).
+    #[test]
+    fn heal_cut_that_splits_its_object_names_every_piece() {
+        let (_, mesh) = heal_run(
+            "rumi-mesh-gmsh-heal-split-pieces",
+            "cutters",
+            r#"{"drop": ["core"], "cut": [["bar", "knife"]]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, BTreeSet::from(["bar", "knife"]));
+    }
+
     /// #677: a `heal.json` that is not JSON fails naming the cause, with no traceback.
     // oracle: spec agent_docs/oracles/gmsh.md step 3: a malformed map fails with a `heal.json:` line.
     #[test]
