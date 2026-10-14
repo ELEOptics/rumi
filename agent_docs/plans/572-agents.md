@@ -246,6 +246,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M4 round 1 (1 blocking, 2 backlog). CR [#653] accepted (row: Split, CR triage, commit order, wave dispatch): `README.md`'s front door, not Core, still names only OCCT and Gmsh in the subprocess boundary. Backlog [#654] and [#655] into M4 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in a file M4 changed; [#655] also fixes [#653]. [#652] (`CLAUDE.md` over its 80-line target, Core) stays a plain issue for the user.
 - 2026-10-13 headless: review M4 round 2 (1 blocking, 0 backlog); carried CRs [#650] and [#653] resolved. CR [#656] accepted (row: Split, CR triage, commit order, wave dispatch): [#654]'s transport wording in the guide is wrong for a direct MCP call. It becomes new item [#657].
 - 2026-10-13 headless: review M4 round 3: 0 blocking, 0 backlog, nothing pulled in; carried CRs [#650], [#653] and [#656] resolved; M4 ticked. The full `scripts/check.sh` is green on 16c51e1 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O4's oracle is part `user` (the human watches a fresh agent, R7), so M4 waits on a demo escalation, not accepted headless.
+- 2026-10-13 [#658] (user): go
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -343,3 +344,4 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#655]: https://github.com/ELEOptics/rumi/issues/655
 [#656]: https://github.com/ELEOptics/rumi/issues/656
 [#657]: https://github.com/ELEOptics/rumi/issues/657
+[#658]: https://github.com/ELEOptics/rumi/issues/658
