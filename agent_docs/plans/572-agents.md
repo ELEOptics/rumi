@@ -157,7 +157,7 @@ lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their sch
 | [#632] | `direct_unknown_tool_is_invalid_request` reads its error through `call_err` (CR [#629]) | forced (the CR's fix: `call_err` already does the parse) | `crates/rumi-mcp/tests/stdio.rs` | none (refactor; the test stays green) | none |
 | [#631] | `jobs.rs`'s doc names `RandomState`'s keys as per thread, not per process (review M2 round 2, finding 3) | forced (the finding's fix: std seeds `RandomState` keys per thread and bumps them per call) | `crates/rumi-jobs/src/jobs.rs` | none (doc comment) | none |
 
-### M3: Inspect a mesh GitHub: `P572 M3: Inspect a mesh`
+### M3: Inspect a mesh ✅ done 2026-10-13 GitHub: `P572 M3: Inspect a mesh`
 
 Demo: `rumi inspect inspect.json` on the bar's mesh run prints the worst 10 tets, the dihedral histogram and
 the validate report, and writes `quality.vtk` with `min_dihedral_rad` and `aspect_ratio` cell data in an
@@ -236,6 +236,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: backlog [#642], [#643] and [#644] into M3 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in a file M3 changed. [#645] (a `rumi-validate` API change) and [#646] (a double validate) stay backlog. So do [#647] (its error kind is a spec question) and [#648] (it renames a test tolerance, ADR-0011).
 - 2026-10-13 headless: [#641]'s Files widen to `crates/rumi-cli/tests/cli.rs` for a pinning test (row: Split, CR triage, commit order, wave dispatch): the pre-commit tests-touched hook refuses a source change with no test.
 - 2026-10-13 headless: review M3 round 2 (0 blocking, 2 backlog); carried CRs [#633], [#634], [#635], [#637], [#638] and [#640] resolved. Backlog into M3 as one item, [#649] (row: Split, CR triage, commit order, wave dispatch): both findings are small and named, in `crates/rumi-mcp/tests/tools.rs`, which M3 changed.
+- 2026-10-13 headless: review M3 round 3: 0 blocking, 0 backlog, nothing pulled in; M3 ticked. The full `scripts/check.sh` is green on 834620b (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-13 headless: M3 accepted (row: milestone acceptance within the plan): O3's oracle is a machine oracle (`closed-form`: the regular tet's six dihedrals arccos(1/3) and aspect 1, and the right-corner tet's 90° and arccos(1/√3) dihedrals and aspect √3−1). `known_tets` is unskipped and green. On the bar, `rumi inspect` reports 434 tets with no violation, and the histogram's bins sum to 6 × 434.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
