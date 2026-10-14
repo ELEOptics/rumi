@@ -50,6 +50,12 @@ fn run(args: &[String]) -> Result<String, Failure> {
     let [tool, path] = positional[..] else {
         return Err(usage(USAGE));
     };
+    if !rumi_mcp::tools().iter().any(|t| t.name == tool) {
+        return Err(Failure {
+            line: format!("error: invalid_request: unknown tool: {tool}"),
+            code: 1,
+        });
+    }
     let request = if path == "-" {
         let mut text = String::new();
         std::io::stdin()

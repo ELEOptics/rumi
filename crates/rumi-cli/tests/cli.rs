@@ -18,3 +18,19 @@ fn usage_says_usage_once() {
     );
     assert_eq!(err.matches("usage:").count(), 1, "stderr was {err:?}");
 }
+
+/// Given an unknown tool and a request file that does not exist; when `rumi` runs; then it exits 1 with
+/// `error: invalid_request: unknown tool`, not an io error (spec E8-01 puts `invalid_request` first).
+#[test]
+fn unknown_tool_before_reading_file() {
+    let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+        .args(["bogus", "missing.json"])
+        .output()
+        .expect("run rumi");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with("error: invalid_request: unknown tool"),
+        "stderr was {err:?}"
+    );
+}
