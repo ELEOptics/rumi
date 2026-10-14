@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: rumi <tool> <request.json|-> [--runs <dir>] | rumi tools";
+const USAGE: &str = "rumi <tool> <request.json|-> [--runs <dir>] | rumi tools";
 
 /// A failed command: the stderr line and the exit code (1 for a tool error, 2 for a bad command line).
 struct Failure {
