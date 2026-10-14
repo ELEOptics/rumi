@@ -125,7 +125,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the Cooke STEP heals and meshes GitHub: `P659 M1: Cooke heal`
+### M1: the Cooke STEP heals and meshes ✅ done 2026-10-14 GitHub: `P659 M1: Cooke heal`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test cooke -- --nocapture` prints the regions, the triangles each lens
 shares with the barrel and each optical face's A, A_CAD and B; and `rumi mesh req.json` with
@@ -190,6 +190,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: [#678] (review M1 round 1 finding 7, a nit refactor) closed not done: `check-tests-touched.sh` refuses a source change with no test and the refactor has no behaviour to test; the row is removed (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-14 headless: review M1 round 2 (0 blocking, carried CRs [#667], [#669], [#672], [#673] fixed): backlog findings 1-3 into M1 as [#681] (row: milestone acceptance within the plan).
 - 2026-10-14 headless: review M1 round 3 (1 blocking): CR [#682] accepted and, with backlog finding 2, into M1 as [#683] (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-10-14 headless: review M1 round 4: 0 blocking, 1 backlog ([#684], not pulled in: its fix edits an existing test, ADR-0011), nothing pulled in; carried CRs [#667], [#669], [#672], [#673], [#682] resolved; M1 ticked. The full `scripts/check.sh` is green on 686c3b3 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O1 and O2 have machine oracles, but M1 exercised ADR-0025 `proposed`, so M1 waits on a demo escalation with the ADR's verdict, not accepted headless.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -230,3 +231,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#681]: https://github.com/ELEOptics/rumi/issues/681
 [#682]: https://github.com/ELEOptics/rumi/issues/682
 [#683]: https://github.com/ELEOptics/rumi/issues/683
+[#684]: https://github.com/ELEOptics/rumi/issues/684
