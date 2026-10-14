@@ -171,6 +171,10 @@ inspect run. Proves: O3
 | [#636] | `rumi-mesh` README names `write_vtk_cells` (CR [#635]) | forced (the CR's fix; `CLAUDE.md`, Workflow: a crate's README lists its key types) | `crates/rumi-mesh/README.md` | none (doc fix) | none |
 | [#583] | `inspect` tool, CLI and mesh server; unskip O3 | an inspect run (`rumi-jobs`, upstream the mesh run) with `report.txt` and `quality.vtk`, returned as the run id plus the report text; `rumi inspect inspect.json` needs no `main.rs` edit (the tool table), because every result goes through `rumi-jobs` (ADR-0010); considered printing only, ruled out by ADR-0010 | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#637]), `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-validate/tests/inspect.rs` | `crates/rumi-mcp/tests/tools.rs::inspect_writes_report_and_cells` (the cell data's dihedrals on the bar); `known_tets` unskipped | [#581], [#582], [#580], [#525] |
 | [#639] | `rumi inspect` prints the report after the run id (CR [#638]) | forced (spec E8-01, CLI: "for `inspect`, the `run_id` line, then the report text"; the M3 demo prints it) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/README.md`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::inspect_prints_report` | [#583] |
+| [#641] | `rumi` prints a result's `report` with no tool-name check (CR [#640]) | forced (the CR's fix; plan Constraints: a new tool never edits `main.rs`) | `crates/rumi-cli/src/main.rs` | none (refactor; `inspect_prints_report` stays green) | none |
+| [#642] | `Index` sites a mids-only boundary tag at the mesh (review M3 round 1, finding 4) | forced (the finding's fix: `Site::Mesh` naming the tag, since the tag has no triangle to site) | `crates/rumi-validate/src/mesh.rs`, `crates/rumi-validate/tests/broken_meshes.rs` | `crates/rumi-validate/tests/broken_meshes.rs::mids_only_tag_site` | none |
+| [#643] | A run-id error names its field (review M3 round 1, finding 6) | forced (the finding's fix: `existing_run` takes the field name) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::run_id_error_names_field` | none |
+| [#644] | `write_vtk_cells` rejects a field name with whitespace (review M3 round 1, finding 7) | forced (the finding's fix: an assert beside the length check) | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-mesh/tests/vtk_cells.rs` | `crates/rumi-mesh/tests/vtk_cells.rs::cell_name_with_space_panics` | none |
 
 ### M4: Agent guide GitHub: `P572 M4: Agent guide`
 
@@ -227,6 +231,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: CR [#635] accepted (row: Split, CR triage, commit order, wave dispatch): `rumi-mesh`'s README, not Core, does not list [#582]'s `write_vtk_cells`. New item [#636] fixes it.
 - 2026-10-13 headless: CR [#637] accepted (row: Split, CR triage, commit order, wave dispatch): [#583] needs `rumi-mcp`'s `lib.rs` (the tool table and dispatch), `Cargo.toml` (path dependencies on `rumi-validate` and `rumi-mesh`) and `README.md` (the tool list). Its Files widen; no new item.
 - 2026-10-13 headless: CR [#638] accepted (row: Split, CR triage, commit order, wave dispatch): `rumi-cli` prints only the run id, but spec E8-01 has `rumi inspect` print the report after it. New item [#639], after [#583].
+- 2026-10-13 headless: review M3 round 1 (1 blocking, 7 backlog). CR [#640] accepted (row: Split, CR triage, commit order, wave dispatch): `main.rs` branched on the tool name. It becomes new item [#641].
+- 2026-10-13 headless: backlog [#642], [#643] and [#644] into M3 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in a file M3 changed. [#645] (a `rumi-validate` API change) and [#646] (a double validate) stay backlog. So do [#647] (its error kind is a spec question) and [#648] (it renames a test tolerance, ADR-0011).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -306,3 +312,12 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#637]: https://github.com/ELEOptics/rumi/issues/637
 [#638]: https://github.com/ELEOptics/rumi/issues/638
 [#639]: https://github.com/ELEOptics/rumi/issues/639
+[#640]: https://github.com/ELEOptics/rumi/issues/640
+[#641]: https://github.com/ELEOptics/rumi/issues/641
+[#642]: https://github.com/ELEOptics/rumi/issues/642
+[#643]: https://github.com/ELEOptics/rumi/issues/643
+[#644]: https://github.com/ELEOptics/rumi/issues/644
+[#645]: https://github.com/ELEOptics/rumi/issues/645
+[#646]: https://github.com/ELEOptics/rumi/issues/646
+[#647]: https://github.com/ELEOptics/rumi/issues/647
+[#648]: https://github.com/ELEOptics/rumi/issues/648
