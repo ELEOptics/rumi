@@ -169,6 +169,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-13 headless: O2's oracle is the Cooke STEP's own face areas read before any heal (the exit criterion's "unchanged"), not a new oracle kind; `opt:0`, `opt:1`, `opt:4`, `opt:5` for the Cooke faces, ADR-0023's numbering of the same surfaces (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-13 critic (fable): applied: [#603] absorbed ahead of the `mesh.py` edit (a hashed input; finding 1); heal order drop-then-cut with a dropped cut tool refused, so the orphan item is cut (finding 2); M1 demo reads `names.json` (finding 3); cut results renamed to their object (finding 4); free curves removed only with `heal.json`, risk row rewritten (finding 5); the sidecar's docs added to the heal item's Files (finding 6); probe points recorded with their command (finding 7); Approach clauses for `faces.json` keys, the `rumi-thermal` typed error and an unparsable manifest (finding 10). Rejected: O2 asserting the CAD area through `names.json` against a new tolerance constant (finding 9): the planner's probe shows the cut moves no optical face's CAD area by more than 1e-3 mm², and the facet bound is a `rumi-core::tolerance` constant as the exit criterion asks; it would grow the protocol and Core for no measured risk.
 - 2026-10-13 headless: [#603]'s fix changes `bar_session` (plan [#572]'s O1), which needs the user's `tests-changed-approved` label (ADR-0011; roadmap Decision rights: changing an acceptance test is the user's): asked on the escalation.
+- 2026-10-13 [#660] (user): fix
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -186,3 +187,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#647]: https://github.com/ELEOptics/rumi/issues/647
 [#648]: https://github.com/ELEOptics/rumi/issues/648
 [#659]: https://github.com/ELEOptics/rumi/issues/659
+[#660]: https://github.com/ELEOptics/rumi/issues/660
