@@ -6,19 +6,23 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 ## Key types
 
 - `tools() -> Vec<Tool>`: name, description and JSON Schema (from `rmcp::schemars`) of each tool. Today
-  `mesh`, `thermal_steady` and `structural_static`.
+  `mesh`, `inspect`, `thermal_steady` and `structural_static`.
 - `call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`: parses the request into a DTO
   (unknown fields rejected; units in field names), converts to core types (no core type gains a derive),
   calls the core function. `ToolOutput` holds the 64-hex `run_id` and the result object; `ToolError` holds a
   stable `kind` and free-text `detail`.
 
 - `serve(Discipline) -> ExitCode` (async): the stdio MCP server of one discipline (`Mesh`, `Thermal`,
-  `Structural`), `[--runs <dir>]`. It lists that discipline's tool plus `submit`, `status`, `result` and
+  `Structural`), `[--runs <dir>]`. It lists that discipline's tools (the mesh server has `mesh` and `inspect`) plus `submit`, `status`, `result` and
   `cancel` (a `rumi_jobs::JobTable`), and every call goes through `call`. The binaries `rumi-mcp-mesh`,
   `rumi-mcp-thermal` and `rumi-mcp-structural` are five-line `main`s over it. `npx
   @modelcontextprotocol/inspector target/debug/rumi-mcp-thermal` lists them with schemas.
 
-Dependencies: `rumi-jobs`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
+`inspect` takes `mesh_run_id` and `worst` (how many worst tets the report lists, default 10). It opens the mesh run, calls
+`rumi_validate::inspect`, and writes an inspect run (upstream the mesh run) with `report.txt` and `quality.vtk`
+(`min_dihedral_rad` and `aspect_ratio` cell data, via `rumi_mesh::vtk::write_vtk_cells`). It returns the run id and the report text.
+
+Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
 
 ## How to test
 

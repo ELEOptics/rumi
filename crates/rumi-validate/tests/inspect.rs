@@ -41,7 +41,6 @@ fn flat(h: f64, shift: f64) -> [[f64; 3]; 4] {
 }
 
 #[test]
-#[ignore = "#583: O3 is unskipped by the inspect tool item"]
 fn known_tets() {
     // Regular: alternate corners of the cube [-1, 1]^3, ordered so that orient3d is Positive.
     let regular = mesh_of(&[[[1., 1., 1.], [-1., -1., 1.], [-1., 1., -1.], [1., -1., -1.]]]);

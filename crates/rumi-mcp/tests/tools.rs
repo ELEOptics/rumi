@@ -260,3 +260,76 @@ fn unreadable_step_is_step_not_found() {
     let err = result.expect_err("unreadable");
     assert_eq!(err.kind, "step_not_found", "{}", err.detail);
 }
+
+/// Given the `mesh` run of `bar.step`; when `inspect` runs on its id; then the run's upstream is the mesh run,
+/// `report.txt` holds the returned report text, and `quality.vtk` has one `min_dihedral_rad` and one
+/// `aspect_ratio` per tet, equal to `rumi_validate::inspect` on the same mesh; a missing mesh run is
+/// `run_not_found` (spec E8-01, ADR-0010).
+/// oracle: property the cell data are the typed core call's per-tet values (exact: same function)
+#[test]
+fn inspect_writes_report_and_cells() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_writes_report_and_cells");
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let out = call("inspect", &request.to_string(), &runs).expect("inspect call");
+    assert_ne!(out.run_id, meshed.run_id);
+    let again = call("inspect", &request.to_string(), &runs).expect("inspect again");
+    assert_eq!(out.run_id, again.run_id);
+
+    let dir = runs.join(&out.run_id);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("report.txt");
+    assert_eq!(out.result["report"], report.as_str());
+    assert_eq!(out.result["run_id"], out.run_id.as_str());
+    assert!(report.contains("dihedral histogram"), "{report}");
+
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs.join(&meshed.run_id)).expect("open mesh");
+    let direct = rumi_validate::inspect(&mesh);
+    let vtk = std::fs::read_to_string(dir.join("quality.vtk")).expect("quality.vtk");
+    assert!(
+        vtk.contains(&format!("CELL_DATA {}", mesh.tets.len())),
+        "cell data block"
+    );
+    let block = |name: &str| -> Vec<f64> {
+        let head = format!("SCALARS {name} double 1\nLOOKUP_TABLE default\n");
+        let start = vtk.find(&head).unwrap_or_else(|| panic!("{name} block")) + head.len();
+        vtk[start..]
+            .lines()
+            .take(mesh.tets.len())
+            .map(|l| l.parse().unwrap())
+            .collect()
+    };
+    let lows = block("min_dihedral_rad");
+    let aspects = block("aspect_ratio");
+    assert_eq!(direct.tets().len(), mesh.tets.len());
+    for q in direct.tets() {
+        assert_eq!(lows[q.tet], q.min_dihedral.radians());
+        assert_eq!(aspects[q.tet], q.aspect_ratio.value());
+    }
+
+    // `worst` above 10 lists that many tets, or all of them.
+    let want = mesh.tets.len().min(25);
+    assert!(want > 10, "the bar has more than 10 tets");
+    let many = call(
+        "inspect",
+        &serde_json::json!({"mesh_run_id": meshed.run_id, "worst": 25}).to_string(),
+        &runs,
+    )
+    .expect("inspect worst 25");
+    let listed = many.result["report"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .filter(|l| l.starts_with("tet "))
+        .count();
+    assert_eq!(listed, want);
+
+    let missing = serde_json::json!({"mesh_run_id": "0".repeat(64)});
+    let err = call("inspect", &missing.to_string(), &runs).expect_err("no such run");
+    assert_eq!(err.kind, "run_not_found");
+    assert!(tools().iter().any(|t| t.name == "inspect"));
+}

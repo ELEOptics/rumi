@@ -45,6 +45,11 @@ pub fn tools() -> Vec<Tool> {
             input_schema: tools::schema::<tools::MeshRequest>(),
         },
         Tool {
+            name: "inspect",
+            description: "Inspects a mesh run: writes report.txt and quality.vtk (min_dihedral_rad, aspect_ratio per tet) into an inspect run; returns its run id and the report text.",
+            input_schema: tools::schema::<tools::InspectRequest>(),
+        },
+        Tool {
             name: "thermal_steady",
             description: "Meshes a STEP file and solves steady heat conduction; returns the thermal run id.",
             input_schema: tools::schema::<tools::ThermalRequest>(),
@@ -61,6 +66,7 @@ pub fn tools() -> Vec<Tool> {
 pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     match tool {
         "mesh" => tools::mesh(request, runs_root),
+        "inspect" => tools::inspect(request, runs_root),
         "thermal_steady" => tools::thermal_steady(request, runs_root),
         "structural_static" => tools::structural_static(request, runs_root),
         other => Err(tools::err(

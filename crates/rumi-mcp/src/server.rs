@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 /// Which server: the tools of one discipline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discipline {
-    /// `rumi-mcp-mesh`: `mesh`.
+    /// `rumi-mcp-mesh`: `mesh` and `inspect`.
     Mesh,
     /// `rumi-mcp-thermal`: `thermal_steady`.
     Thermal,
@@ -33,7 +33,7 @@ impl Discipline {
     /// The discipline tools this server has.
     fn tool_names(self) -> &'static [&'static str] {
         match self {
-            Discipline::Mesh => &["mesh"],
+            Discipline::Mesh => &["mesh", "inspect"],
             Discipline::Thermal => &["thermal_steady"],
             Discipline::Structural => &["structural_static"],
         }

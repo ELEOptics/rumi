@@ -1,4 +1,4 @@
-//! The `mesh`, `thermal_steady` and `structural_static` tools: request DTOs that convert to the core types (no core type gains a
+//! The `mesh`, `inspect`, `thermal_steady` and `structural_static` tools: request DTOs that convert to the core types (no core type gains a
 //! derive, ADR-0009), the calls, and the core-error to error-kind map (spec E8-01).
 
 use std::collections::BTreeMap;
@@ -9,9 +9,11 @@ use rumi_core::{
     BodyForce, Conductivity, Cte, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress,
     Temperature,
 };
+use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
 use rumi_thermal::{Axis, Convection, FacePlane};
+use rumi_validate::{WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -107,6 +109,22 @@ impl MeshRequest {
         std::fs::File::open(&self.step_path).map_err(|e| not_found(e.to_string()))?;
         Ok(&self.step_path)
     }
+}
+
+/// `inspect` request.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct InspectRequest {
+    /// 64-hex id of a `mesh` run under the runs root.
+    mesh_run_id: String,
+    /// How many worst elements the report lists (default 10).
+    #[serde(default = "default_worst")]
+    worst: usize,
+}
+
+fn default_worst() -> usize {
+    WORST
 }
 
 /// A boundary plane held at a temperature.
@@ -297,6 +315,91 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     })
 }
 
+/// `inspect`.
+pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    use std::fmt::Write;
+    let req: InspectRequest = parse(req)?;
+    let (id, mesh_run) = existing_run(&req.mesh_run_id, runs_root)?;
+    let worst = req.worst;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
+        use rumi_mesh_gmsh::Error as E;
+        let kind = match &e {
+            E::InvalidMesh(_) => "invalid_mesh",
+            E::GmshUnavailable { .. } => "gmsh_unavailable",
+            E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
+            E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+            _ => "internal",
+        };
+        err(kind, e.to_string())
+    })?;
+    let got = inspect_mesh(&mesh);
+    // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
+    let mut ranked = got.tets().to_vec();
+    ranked.sort_by(|x, y| {
+        (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
+    });
+    let mut report = format!("{}\n", got.report());
+    let _ = writeln!(
+        report,
+        "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
+        worst.min(ranked.len()),
+        got.tets().len()
+    );
+    for q in ranked.iter().take(worst) {
+        let _ = writeln!(
+            report,
+            "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
+            q.tet,
+            q.aspect_ratio.value(),
+            q.min_dihedral.radians().to_degrees(),
+            q.max_dihedral.radians().to_degrees()
+        );
+    }
+    report.push_str("dihedral histogram (10 degree bins from 0):\n");
+    for (k, n) in got.histogram().iter().enumerate() {
+        let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
+    }
+    let lows: Vec<Ratio> = got
+        .tets()
+        .iter()
+        .map(|q| Ratio::new(q.min_dihedral.radians()))
+        .collect();
+    let aspects: Vec<Ratio> = got
+        .tets()
+        .iter()
+        .map(|q| Ratio::new(q.aspect_ratio.value()))
+        .collect();
+    if lows.len() != mesh.tets.len() {
+        return Err(err(
+            "invalid_mesh",
+            format!(
+                "{} of {} tets have quality values; the cell data need one per tet",
+                lows.len(),
+                mesh.tets.len()
+            ),
+        ));
+    }
+    let cells: [(&str, &[Ratio]); 2] = [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
+    let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
+    let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
+    let worst_text = worst.to_string();
+    let run = Run::create(
+        runs_root,
+        "rumi-inspect",
+        env!("CARGO_PKG_VERSION"),
+        &[("worst", worst_text.as_bytes())],
+        &[mesh_run],
+    )
+    .map_err(io)?;
+    std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
+    std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+    let run_id = run.id.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id, "report": report }),
+        run_id,
+    })
+}
+
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
@@ -342,24 +445,29 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     })
 }
 
-/// `structural_static`.
-pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
-    let req: StructuralRequest = parse(req)?;
-    let id = req.thermal_run_id;
+/// The run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
+fn existing_run(id: &str, runs_root: &Path) -> Result<(String, RunId), ToolError> {
     if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
-            "thermal_run_id must be 64 lowercase hex digits",
+            "a run id must be 64 lowercase hex digits",
         ));
     }
-    let thermal_run: RunId = serde_json::from_value(Value::String(id.clone()))
+    let run: RunId = serde_json::from_value(Value::String(id.to_string()))
         .map_err(|e| err("invalid_request", e.to_string()))?;
-    if !runs_root.join(&id).join("manifest.json").is_file() {
+    if !runs_root.join(id).join("manifest.json").is_file() {
         return Err(err(
             "run_not_found",
             format!("no run {id} under {}", runs_root.display()),
         ));
     }
+    Ok((id.to_string(), run))
+}
+
+/// `structural_static`.
+pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: StructuralRequest = parse(req)?;
+    let (_, thermal_run) = existing_run(&req.thermal_run_id, runs_root)?;
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
