@@ -997,6 +997,7 @@ version = "0.1.0"
 dependencies = [
  "rmcp",
  "rumi-core",
+ "rumi-jobs",
  "rumi-mesh-gmsh",
  "rumi-structural",
  "rumi-thermal",

@@ -4,6 +4,8 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -11,8 +13,25 @@ use serde_json::{Value, json};
 struct Server {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    lines: Receiver<String>,
     next: u64,
+}
+
+/// How long a server may stay silent before the test gives up and `Drop` kills the child.
+const SILENCE: Duration = Duration::from_secs(120);
+
+/// Forwards each line of `stdout` to a channel, so a read can time out.
+fn forward_lines(stdout: ChildStdout) -> Receiver<String> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 impl Server {
@@ -28,11 +47,11 @@ impl Server {
             .spawn()
             .expect("server starts");
         let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let lines = forward_lines(child.stdout.take().unwrap());
         let mut s = Server {
             child,
             stdin,
-            stdout,
+            lines,
             next: 1,
         };
         s.request(
@@ -53,11 +72,11 @@ impl Server {
         self.next += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         loop {
-            let mut line = String::new();
-            assert!(
-                self.stdout.read_line(&mut line).unwrap() > 0,
-                "server closed"
-            );
+            let line = match self.lines.recv_timeout(SILENCE) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => panic!("server silent for {SILENCE:?}"),
+                Err(RecvTimeoutError::Disconnected) => panic!("server closed"),
+            };
             let msg: Value = serde_json::from_str(&line).unwrap();
             if msg["id"] == id {
                 assert!(msg.get("error").is_none(), "{msg}");
@@ -94,7 +113,6 @@ impl Drop for Server {
 /// (one end at 300 K, one at 400 K) and structurally, the thermal call through `submit`, `status` and
 /// `result`; then each run id is the one the in-process `call` gives, and every server lists the job tools.
 #[test]
-#[ignore = "#580: the three stdio servers do not exist yet"]
 fn bar_over_mcp() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_over_mcp");
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
@@ -133,7 +151,7 @@ fn bar_over_mcp() {
     let thermal_run = loop {
         let status = thermal.call("status", json!({"job_id": job_id}));
         match status["state"].as_str().unwrap() {
-            "running" => std::thread::sleep(std::time::Duration::from_millis(100)),
+            "running" => std::thread::sleep(Duration::from_millis(100)),
             "done" => break thermal.call("result", json!({"job_id": job_id}))["run_id"].clone(),
             other => panic!("job ended {other}: {status}"),
         }

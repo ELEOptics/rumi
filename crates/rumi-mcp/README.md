@@ -12,8 +12,14 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
   calls the core function. `ToolOutput` holds the 64-hex `run_id` and the result object; `ToolError` holds a
   stable `kind` and free-text `detail`.
 
-Dependencies: `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
+- `serve(Discipline) -> ExitCode` (async): the stdio MCP server of one discipline (`Mesh`, `Thermal`,
+  `Structural`), `[--runs <dir>]`. It lists that discipline's tool plus `submit`, `status`, `result` and
+  `cancel` (a `rumi_jobs::JobTable`), and every call goes through `call`. The binaries `rumi-mcp-mesh`,
+  `rumi-mcp-thermal` and `rumi-mcp-structural` are five-line `main`s over it. `npx
+  @modelcontextprotocol/inspector target/debug/rumi-mcp-thermal` lists them with schemas.
+
+Dependencies: `rumi-jobs`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
 
 ## How to test
 
-`cargo test -p rumi-mcp` (the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).
+`cargo test -p rumi-mcp` (`tests/stdio.rs::bar_over_mcp` drives the three servers over raw JSON-RPC; the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).

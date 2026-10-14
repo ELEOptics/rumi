@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
+mod server;
 mod tools;
+
+pub use server::{Discipline, serve};
 
 /// One tool of the table.
 pub struct Tool {
