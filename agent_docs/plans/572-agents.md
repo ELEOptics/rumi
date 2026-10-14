@@ -125,6 +125,13 @@ Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --run
 | [#576] | `mesh` and `thermal_steady` requests and tool functions | DTOs converting to `MeshSpec`, `FacePlane`, `Convection` and the conductivity map, calling `mesh_step_spec` and `run_steady_meshed`, registered in the tool table, because no core type gains a derive (ADR-0009 newtypes stay serde-free); considered `Deserialize` on the core types, ruled out: `rumi-mesh` and `rumi-thermal` types are phos-consumed API (Core) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#590]), `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::requests_match_core_calls`: a request JSON gives the run id of the direct core call | [#574], [#575] |
 | [#577] | `structural_static` request and tool function | a DTO for every `StaticInput` field (rollers, mounts, materials, body force, `nodal_stress`) calling `run_static_with`, because R7's agent runs mounted parts too; considered rollers only, ruled out: the guide would document a tool that cannot hold a lens | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/Cargo.toml`, `crates/rumi-mcp/README.md` (CR [#591]), `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::structural_request_matches_core_call` | [#576] |
 | [#578] | `rumi` CLI; unskip O1 | dispatch over `rumi-mcp`'s tool table: `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout; `rumi tools` prints each tool's name and JSON schema; an error prints `error: <kind>: <detail>` on stderr and exits 1; hand-parsed `std::env::args` because three arguments need no parser; considered `clap`, ruled out: a new dependency (user's) for three arguments | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/README.md`, `crates/rumi-cli/tests/bar/*.json`, `crates/rumi-cli/tests/session.rs` | `crates/rumi-cli/tests/session.rs::bar_session` (unskipped) | [#577] |
+| [#605] | A singular thermal solve maps to `solve_failed` (CR [#592]) | forced (spec E8-01, Error kinds: `solve_failed` is "a singular or non-finite solve") | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::singular_thermal_is_solve_failed` | none |
+| [#606] | Drop `finite`, `component` and `fn linear` (CRs [#594], [#595]) | delete the dead checks and use `#[default]` on `OrderDto`, because serde_json already refuses non-finite numbers and the file already uses `#[serde(default)]`; considered keeping `finite` as defence, ruled out: no input can reach it | `crates/rumi-mcp/src/tools.rs` | none (refactor; the M1 tests stay green) | [#605] |
+| [#596] | A directory or unreadable `step_path` gives `step_not_found` (review M1 finding 5) | forced (spec E8-01: `step_not_found` covers "does not exist or cannot be read") | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::step_path_directory_is_step_not_found` | [#606] |
+| [#597] | `thermal_run_id` accepts only lowercase hex (review M1 finding 7) | accept only `0-9a-f` because lowercase is how run ids are written, and an uppercase id on a case-insensitive filesystem changes the downstream run id (ADR-0010); considered lowercasing the input, ruled out: it accepts a spelling no tool ever prints | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::uppercase_run_id_is_invalid_request` | [#596] |
+| [#598] | The usage line says `usage:` once (review M1 finding 10) | forced (the finding's fix) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::usage_says_usage_once` | none |
+| [#599] | An unknown tool is reported before the request file is read (review M1 finding 11) | forced (spec E8-01 puts `invalid_request` first) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::unknown_tool_before_reading_file` | [#598] |
+| [#600] | A non-UTF-8 argument is a usage error, not a panic (review M1 finding 12) | forced (`args_os`, the finding's fix) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::non_utf8_argument_is_usage_error` | [#599] |
 
 ### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
 
@@ -182,6 +189,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: E8-01 spec Status set to approved, recording the user's approval on [#589] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-13 headless: CR [#590] accepted (row: Split, CR triage, commit order, wave dispatch): [#576] also needs `rumi-mcp`'s `lib.rs`, `Cargo.toml` and `README.md`; its Files widen, no new item.
 - 2026-10-13 headless: CR [#591] accepted (row: Split, CR triage, commit order, wave dispatch): [#577] needs `rumi-structural` in `rumi-mcp`'s `Cargo.toml` and its tool table entry in `lib.rs` (and `README.md`'s tool list); its Files widen, no new item.
+- 2026-10-13 headless: review M1 round 1 (4 blocking, 9 backlog). CRs [#592], [#594] and [#595] accepted (row: Split, CR triage, commit order, wave dispatch); they become new items [#605] and [#606]. CR [#593] (a stale `rmcp` line in `CLAUDE.md`, Core) goes to the user.
+- 2026-10-13 headless: backlog [#596], [#597], [#598], [#599], [#600] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches a file M1 already changed. [#601], [#602], [#604] stay backlog. [#603] changes the O1 acceptance test, which is the user's call, so it stays backlog too.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -213,3 +222,18 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#591]: https://github.com/ELEOptics/rumi/issues/591
 [#586]: https://github.com/ELEOptics/rumi/pull/586
 [#94]: https://github.com/ELEOptics/rumi/issues/94
+[#592]: https://github.com/ELEOptics/rumi/issues/592
+[#593]: https://github.com/ELEOptics/rumi/issues/593
+[#594]: https://github.com/ELEOptics/rumi/issues/594
+[#595]: https://github.com/ELEOptics/rumi/issues/595
+[#596]: https://github.com/ELEOptics/rumi/issues/596
+[#597]: https://github.com/ELEOptics/rumi/issues/597
+[#598]: https://github.com/ELEOptics/rumi/issues/598
+[#599]: https://github.com/ELEOptics/rumi/issues/599
+[#600]: https://github.com/ELEOptics/rumi/issues/600
+[#601]: https://github.com/ELEOptics/rumi/issues/601
+[#602]: https://github.com/ELEOptics/rumi/issues/602
+[#603]: https://github.com/ELEOptics/rumi/issues/603
+[#604]: https://github.com/ELEOptics/rumi/issues/604
+[#605]: https://github.com/ELEOptics/rumi/issues/605
+[#606]: https://github.com/ELEOptics/rumi/issues/606
