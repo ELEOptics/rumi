@@ -81,8 +81,14 @@ fn run(args: &[String]) -> Result<String, Failure> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    let args: Result<Vec<String>, Failure> = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|_| usage(&format!("arguments must be UTF-8; {USAGE}")))
+        })
+        .collect();
+    match args.and_then(|a| run(&a)) {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS

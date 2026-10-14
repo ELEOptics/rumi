@@ -34,3 +34,19 @@ fn unknown_tool_before_reading_file() {
         "stderr was {err:?}"
     );
 }
+
+/// Given an argument that is not UTF-8; when `rumi` runs; then it exits 2 with `error: usage: ...`, not a panic.
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_is_usage_error() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+        .arg(OsStr::from_bytes(b"to\xffol"))
+        .output()
+        .expect("run rumi");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.starts_with("error: usage: "), "stderr was {err:?}");
+    assert!(!err.contains("panicked"), "stderr was {err:?}");
+}
