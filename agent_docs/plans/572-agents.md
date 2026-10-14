@@ -175,6 +175,7 @@ inspect run. Proves: O3
 | [#642] | `Index` sites a mids-only boundary tag at the mesh (review M3 round 1, finding 4) | forced (the finding's fix: `Site::Mesh` naming the tag, since the tag has no triangle to site) | `crates/rumi-validate/src/mesh.rs`, `crates/rumi-validate/tests/broken_meshes.rs` | `crates/rumi-validate/tests/broken_meshes.rs::mids_only_tag_site` | none |
 | [#643] | A run-id error names its field (review M3 round 1, finding 6) | forced (the finding's fix: `existing_run` takes the field name) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::run_id_error_names_field` | none |
 | [#644] | `write_vtk_cells` rejects a field name with whitespace (review M3 round 1, finding 7) | forced (the finding's fix: an assert beside the length check) | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-mesh/tests/vtk_cells.rs` | `crates/rumi-mesh/tests/vtk_cells.rs::cell_name_with_space_panics` | none |
+| [#649] | `run_not_found` names its field, tested; `run_id_error_names_field`'s oracle line names [#643] (review M3 round 2, findings 1 and 2) | forced (the findings' fixes; the existing test's assertions are unchanged, only its oracle comment) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::run_not_found_names_field` | none |
 
 ### M4: Agent guide GitHub: `P572 M4: Agent guide`
 
@@ -234,6 +235,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M3 round 1 (1 blocking, 7 backlog). CR [#640] accepted (row: Split, CR triage, commit order, wave dispatch): `main.rs` branched on the tool name. It becomes new item [#641].
 - 2026-10-13 headless: backlog [#642], [#643] and [#644] into M3 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in a file M3 changed. [#645] (a `rumi-validate` API change) and [#646] (a double validate) stay backlog. So do [#647] (its error kind is a spec question) and [#648] (it renames a test tolerance, ADR-0011).
 - 2026-10-13 headless: [#641]'s Files widen to `crates/rumi-cli/tests/cli.rs` for a pinning test (row: Split, CR triage, commit order, wave dispatch): the pre-commit tests-touched hook refuses a source change with no test.
+- 2026-10-13 headless: review M3 round 2 (0 blocking, 2 backlog); carried CRs [#633], [#634], [#635], [#637], [#638] and [#640] resolved. Backlog into M3 as one item, [#649] (row: Split, CR triage, commit order, wave dispatch): both findings are small and named, in `crates/rumi-mcp/tests/tools.rs`, which M3 changed.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -322,3 +324,4 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#646]: https://github.com/ELEOptics/rumi/issues/646
 [#647]: https://github.com/ELEOptics/rumi/issues/647
 [#648]: https://github.com/ELEOptics/rumi/issues/648
+[#649]: https://github.com/ELEOptics/rumi/issues/649
