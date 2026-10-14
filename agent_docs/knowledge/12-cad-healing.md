@@ -1,6 +1,7 @@
 # CAD healing: what the Gmsh path does with the Onshape lens assembly
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
+Lens radii corrected and "Lens 2 at the micrometre scale" added 2026-10-14 (plan [#659], same Gmsh and fixture).
 
 Plan [#381] (spikes [#382], [#383], [#384], [#385], and the paper-only taxonomy [#386]). Clean room (ADR-0002): in the probes, option names and
 defaults were read back from the pinned binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options:
@@ -32,7 +33,9 @@ silently ignored option; there were none). Default values read back: `Geometry.T
 `Geometry.ToleranceBoolean` 0, `Geometry.OCCFixDegenerated` / `OCCFixSmallEdges` / `OCCFixSmallFaces` /
 `OCCSewFaces` 0, `Geometry.OCCAutoFix` 1, `Geometry.OCCBooleanGlue` 0. Solid bboxes (mm), merged as-is:
 Lens 1 r 12.43, z -0.09..4.28; Lens 3 r 9.81, z 14.79..18.04; Lens 2 r 6.53, z 8.20..11.51; Barrel r 12.03,
-z -1.91..17.39; Image Plane r 18.17, z 60.18..60.28. The run takes about 35 s and printed identical pass and
+z -1.91..17.39; Image Plane r 18.17, z 60.18..60.28. A lens's box radius is not its size: `getBoundingBox` on a
+trimmed BSpline optical face reports the untrimmed surface. Every lens edge lies within r 9.500 (Lens 1),
+7.500 (Lens 3) and 5.000 (Lens 2) ("Lens 2 at the micrometre scale", below). The run takes about 35 s and printed identical pass and
 fail columns on two runs.
 
 ## Defect table
@@ -82,12 +85,14 @@ Reading the interference cuts (`probe2.py`, [#383]):
 
 - Solid bboxes, merged as-is (mm): Barrel r 12.033, z -1.914..17.390; Lens 1 r 12.43, z -0.091..4.279;
   Lens 2 r 6.526, z 8.202..11.507; Lens 3 r 9.81, z 14.789..18.037; Image Plane r 18.17, z 60.18..60.28.
+  The lens radii are box radii, not rim radii (true rims r 9.500, 5.000, 7.500; see the probe recipe's note).
 - Cutting the barrel by the lens (`occ.cut([barrel],[lens], removeTool=False)`) does not sever the barrel:
   it stays one volume for both lenses, and the lens is not touched, so its two optical BSpline surfaces keep
   their area (summed BSpline face area, Lens 1 581.432 before and 581.432 to 581.433 after; Lens 3 361.663 before, 361.664 after). The
   rim face (type `Unknown`) grows by 0.006 mm2 or less where `fragment` imprints the barrel.
-- Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1, which reaches
-  past the barrel's outside (r 12.43 against 12.033), that leaves 2 volumes (core plus an outer ring) and fails;
+- Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1 that leaves 2 volumes
+  and fails (recorded then as "core plus an outer ring", from the box radius r 12.43; the rim is r 9.500, inside
+  the barrel's r 12.033, so what the second volume is has not been re-probed);
   Lens 3 stays one volume. Mass of Lens 1 falls 607.14 to 606.71 (glue 0), so this direction removes lens glass.
   Prefer barrel-by-lens: it never changes a lens.
 - `OCCBooleanGlue` 0 leaves 23 to 24 shared surfaces (the barrel wall and the lens rim split into many faces);
@@ -179,12 +184,40 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
   probably integration noise and not interpreted here; the barrel's grows from +7e-5 to +1.3e-4 above 1e-3.
 - The pass starts at 1e-3 mm, below the `occ.getDistance` values to the barrel (Lens 3 0.0022 mm, Lens 1 0.160 mm,
   11-quirks [#340]). Those positive distances do not detect the overlap, and the lenses overlap the barrel wall
-  and do not leave a gap: Lens 1 reaches past the barrel's outside (r 12.43 against 12.033), Lens 3 (r 9.81)
-  lies inside the wall's radial extent and its mass drops 350.09 to 349.82 when the barrel cuts it
+  and do not leave a gap: Lens 1 (rim r 9.500 against a bore of 9.498) and Lens 3 (rim r 7.500 against 7.499;
+  "Lens 2 at the micrometre scale") cross the bore, and Lens 3's mass drops 350.09 to 349.82 when the barrel cuts it
   (`probe2.py` output). The lens-by-barrel mass loss is what detects the overlap. So the tolerance merges
   slivers, not gaps. Anything from 1e-3 to 0.2 mm gave the same counts apart from Lens 3's third shared surface from 0.1.
   Pick the smallest value that passes, and recheck it per file: 7e-4 already half-passes.
 - Lens 2 was not in this fragment (it fails `generate(3)` with every setting).
+
+## Lens 2 at the micrometre scale (2026-10-14)
+
+Plan [#659] M1 drops Lens 2 in the heal map. These measurements show why, on the STEP as exported, with Gmsh 4.15.2
+and `importShapes` tags. They are printed by `agent_docs/plans/659-cad-healing/figures/` (`rim_vs_bore.py`,
+`lens2_facts.py`, `outline.py`; the README there has the command) and drawn in `lens2-why-no-mesh.png` beside it
+([#384] comment of 2026-10-14).
+
+- Lens radii: every edge of Lens 1, Lens 3 and Lens 2 lies within r 9.5000, 7.5000 and 5.0000. The box radii
+  12.43, 9.81 and 6.53 belong to the untrimmed BSpline optical surfaces (sampled over their parameter domain:
+  up to 13.43, 10.61 and 7.05), not to the lenses.
+- Lens 2's contact: in the section at y = 0, the rim (face 10) lies on the bore (face 19) from z 8.696 to
+  10.892. The seat plane z 10.892 meets the lens only along its top edge circle, because the optical face curves
+  away below it. Rim radius minus bore radius, by `getClosestPoint` at 360 angles at one height, is +0.02 to
+  +0.16 µm for Lens 2, against -1.24 to +1.58 µm for Lens 1 and -0.97 to +1.24 µm for Lens 3 (both rims wobble
+  about the bore). Lens 1 and Lens 3 cross the bore, and the barrel-by-lens cut makes their shared face. Lens 2 is
+  coincident to 0.16 µm, which is where `fragment` finds no common face (Defect table, "Lens 2 contact").
+- Lens 2 itself: rim face 10 lies at r 4.99932 (at z 9.8), but the edges it shares with the optical faces lie at
+  r 4.99996 (curve 10, top) and 4.99999 (curve 13, bottom). Its seam, curve 11 (one adjacent face), runs from
+  r 4.99931 to 4.99933, 0.67 µm inside them. The seam's bottom vertex 8 and vertex 9 are 0.12 µm apart, joined by
+  the 0.12 µm curve 12 (faces 10 and 12) that splits the bottom circle. Meshed alone at 1 mm, Gmsh puts one
+  node on curve 12 at r 4.99999 between the two vertices at r 4.99933: a hairpin 0.67 µm deep and 0.12 µm wide.
+  `generate(3)` then fails with `PLC Error: A segment and a facet intersect at point`. 4.15.2 names no entity in
+  that message. The probe of 2026-10-09 named curve 11 against surface 12. That the hairpin is the segment is an
+  inference.
+- So Lens 2 has two separate defects, a face that misses its own edges by 0.67 µm and a rim coincident with the
+  bore. The one heal that meshes Lens 2 (ring cut to r 4.995, Defect table) cuts away the bad
+  rim face, and the contact with it.
 
 ## Not run
 
