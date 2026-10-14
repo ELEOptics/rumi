@@ -72,7 +72,19 @@ fn run(args: &[String]) -> Result<String, Failure> {
         })?
     };
     match rumi_mcp::call(tool, &request, &runs) {
-        Ok(out) => Ok(format!("{}\n", out.run_id)),
+        Ok(out) => {
+            let mut text = format!("{}\n", out.run_id);
+            if tool == "inspect" {
+                // Spec E8-01: `inspect` prints the run id line, then the report text.
+                if let Some(report) = out.result["report"].as_str() {
+                    text.push_str(report);
+                    if !report.ends_with('\n') {
+                        text.push('\n');
+                    }
+                }
+            }
+            Ok(text)
+        }
         Err(e) => Err(Failure {
             line: format!("error: {}: {}", e.kind, e.detail),
             code: 1,

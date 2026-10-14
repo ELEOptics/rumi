@@ -8,9 +8,10 @@ rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
 
-- `<tool>` is `mesh`, `thermal_steady` or `structural_static`; `<request.json>` is the tool's request
+- `<tool>` is `mesh`, `inspect`, `thermal_steady` or `structural_static`; `<request.json>` is the tool's request
   (`-` reads stdin); `--runs` defaults to `runs`.
-  `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout.
+  `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout;
+  `inspect` prints that line, then the report text.
 - `rumi tools` prints each tool's name, description and JSON Schema.
 - An error prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is
   `error: usage: ...` and exits 2.

@@ -50,3 +50,43 @@ fn non_utf8_argument_is_usage_error() {
     assert!(err.starts_with("error: usage: "), "stderr was {err:?}");
     assert!(!err.contains("panicked"), "stderr was {err:?}");
 }
+
+/// Given the bar's mesh run; when `rumi mesh` and `rumi inspect` run; then `mesh` prints exactly one line (the
+/// run id), and `inspect` prints a 64-hex run id line followed by the report text (spec E8-01).
+#[test]
+fn inspect_prints_report() {
+    let bar = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
+    let runs = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_report_runs");
+    let run = |tool: &str, request: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args([
+                tool,
+                request.to_str().unwrap(),
+                "--runs",
+                runs.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run rumi");
+        assert!(
+            out.status.success(),
+            "rumi {tool}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let is_id = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+
+    let mesh_out = run("mesh", &bar.join("mesh.json"));
+    assert_eq!(mesh_out.lines().count(), 1, "mesh stdout was {mesh_out:?}");
+    let mesh_id = mesh_out.trim();
+    assert!(is_id(mesh_id), "mesh stdout was {mesh_out:?}");
+
+    std::fs::create_dir_all(&runs).unwrap();
+    let request = runs.join("inspect.json");
+    std::fs::write(&request, format!(r#"{{"mesh_run_id": "{mesh_id}"}}"#)).unwrap();
+    let out = run("inspect", &request);
+    let (first, rest) = out.split_once('\n').expect("run id line");
+    assert!(is_id(first), "first line was {first:?}");
+    assert!(rest.contains("worst"), "report was {rest:?}");
+    assert!(rest.contains("dihedral histogram"), "report was {rest:?}");
+}
