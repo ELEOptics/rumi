@@ -147,7 +147,6 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#675] | O2's oracle probe inlined in `fixtures/README.md` so the recorded values regenerate (review M1 round 1, backlog) | small and named; inline beside the table because the recorded command names an out-of-tree file | `fixtures/README.md` | none (doc) | |
 | [#676] | A cut that consumes its object, or splits it when the object is cut again, fails with `heal.json:` naming it (review M1 round 1, backlog) | small and named; checked after each cut because the result is known there; considered checking in `solid_tags` (blames the map) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (tests), `agent_docs/oracles/gmsh.md` | `heal_cut_that_consumes_its_object_fails_naming_it` | [#679] |
 | [#677] | A test for each malformed-`heal.json` path (review M1 round 1, backlog) | small and named: one `heal_error` call per case, as the faces.json tests | `crates/rumi-mesh-gmsh/src/lib.rs` (tests) | `heal_malformed_json_fails_naming_the_cause` | [#676] |
-| [#678] | Heal path bound once in `lib.rs`; `mesh.py` reuses `heal()`'s result for the merge (review M1 round 1, backlog) | small and named, no behaviour change | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mesh-gmsh/src/mesh.py` | existing tests green | [#677] |
 
 ### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
 
@@ -186,6 +185,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: CR [#669] accepted as [#671], ordered after [#663] rather than before it: the seam-node merge can only be checked on the healed mesh, so [#663] lands the heal with O1, O2 still skipped (reasons naming [#671]) and its stop narrowed to `read_msh`, regions and shared surfaces; [#671] merges the nodes and unskips O1, O2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-14 headless: review M1 round 1 (2 blocking): CRs [#672], [#673] accepted as [#679], [#680], each keeping every invariant (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-14 headless: backlog [#674], [#675], [#676], [#677], [#678] into M1 (row: milestone acceptance within the plan).
+- 2026-10-14 headless: [#678] (review M1 round 1 finding 7, a nit refactor) closed not done: `check-tests-touched.sh` refuses a source change with no test and the refactor has no behaviour to test; the row is removed (row: Split, CR triage, commit order, wave dispatch).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
