@@ -191,6 +191,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: CR [#591] accepted (row: Split, CR triage, commit order, wave dispatch): [#577] needs `rumi-structural` in `rumi-mcp`'s `Cargo.toml` and its tool table entry in `lib.rs` (and `README.md`'s tool list); its Files widen, no new item.
 - 2026-10-13 headless: review M1 round 1 (4 blocking, 9 backlog). CRs [#592], [#594] and [#595] accepted (row: Split, CR triage, commit order, wave dispatch); they become new items [#605] and [#606]. CR [#593] (a stale `rmcp` line in `CLAUDE.md`, Core) goes to the user.
 - 2026-10-13 headless: backlog [#596], [#597], [#598], [#599], [#600] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches a file M1 already changed. [#601], [#602], [#604] stay backlog. [#603] changes the O1 acceptance test, which is the user's call, so it stays backlog too.
+- 2026-10-13 [#607] (user): accpet
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -237,3 +238,4 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#604]: https://github.com/ELEOptics/rumi/issues/604
 [#605]: https://github.com/ELEOptics/rumi/issues/605
 [#606]: https://github.com/ELEOptics/rumi/issues/606
+[#607]: https://github.com/ELEOptics/rumi/issues/607
