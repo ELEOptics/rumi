@@ -41,7 +41,6 @@ fn table_names(guide: &str, section: &str) -> BTreeSet<String> {
 /// are the same set. Given each failure request in `tests/fail/`; when `rumi` runs it; then it exits 1 with
 /// `error: <kind>:` for the kind in its file name, and the guide's error table lists that kind.
 #[test]
-#[ignore = "#585: docs/agent-guide.md does not exist yet; unskipped there"]
 fn guide_matches_tools() {
     let guide = std::fs::read_to_string(manifest().join("../../docs/agent-guide.md"))
         .expect("docs/agent-guide.md");
