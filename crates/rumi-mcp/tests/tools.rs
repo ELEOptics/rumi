@@ -172,6 +172,7 @@ fn structural_request_matches_core_call() {
 
 /// Given a `thermal_steady` request with no `fixed` faces and no convection; when `call` runs it; then the
 /// singular conduction solve is `solve_failed`, not `internal` (spec E8-01 Error kinds, CR #592).
+/// oracle: spec E8-01 Error kinds: solve_failed is a singular or non-finite solve
 #[test]
 fn singular_thermal_is_solve_failed() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("singular_thermal_is_solve_failed");
