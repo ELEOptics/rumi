@@ -60,7 +60,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs` | use the same `--runs` as the call that made it |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
-| `gmsh_failed` | Gmsh ran and failed (a bad STEP or face map) | check the STEP and its `.faces.json` |
+| `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
 | `invalid_mesh` | the mesh fails a validation check | change `size_mm` or the geometry |
 | `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>` |
 | `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |

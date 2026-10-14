@@ -95,7 +95,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
-| `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error) | `Error::GmshFailed`, `Error::FaceMap` |
+| `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error) | `Error::GmshFailed`, `Error::FaceMap` |
 | `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh` |
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material or conductivity, or a material for no region | `rumi_mesh::per_region` `Error::Failed` |
