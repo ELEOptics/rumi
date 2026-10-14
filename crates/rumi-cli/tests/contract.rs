@@ -93,3 +93,37 @@ fn guide_matches_tools() {
     }
     assert_eq!(seen, 3, "step_not_found, unknown_face, unknown_region");
 }
+
+/// Given `CLAUDE.md`; when its Commands and Subprocess boundary are read; then Commands name `rumi` and the three
+/// servers, and the boundary names CalculiX and its tool directory.
+#[test]
+fn claude_md_names_cli() {
+    let text = std::fs::read_to_string(manifest().join("../../CLAUDE.md")).expect("CLAUDE.md");
+    let section = |start: &str| -> String {
+        text.lines()
+            .skip_while(|l| !l.starts_with(start))
+            .skip(1)
+            .take_while(|l| !l.starts_with("## ") && !l.starts_with("- **"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let commands = section("## Commands");
+    for name in [
+        "`rumi`",
+        "rumi-mcp-mesh",
+        "rumi-mcp-thermal",
+        "rumi-mcp-structural",
+    ] {
+        assert!(commands.contains(name), "Commands do not name {name}");
+    }
+    let boundary = text
+        .lines()
+        .skip_while(|l| !l.starts_with("- **Subprocess boundary."))
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        boundary.contains("CalculiX") && boundary.contains("tools/oracle-calculix"),
+        "Subprocess boundary does not name CalculiX: {boundary}"
+    );
+}

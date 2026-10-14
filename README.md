@@ -107,8 +107,11 @@ agent_docs/specs/         one spec per algorithm work item, approved before code
 agent_docs/knowledge/     everything learned; read before researching
 agent_docs/testing/       test harness, immutability, corpus and fixture policy
 agent_docs/oracles/       OCCT oracle protocol; Onshape manual procedure
+crates/rumi-mcp/          tool table and the per-discipline stdio MCP servers (ADR-0008)
+crates/rumi-cli/          the `rumi` command line over the same tool table
 tools/oracle-occt/        (planned) pythonocc scripts, subprocess only
-tools/oracle-gmsh/        (planned) Gmsh CLI wrapper, subprocess only, temporary
+tools/oracle-gmsh/        Gmsh CLI wrapper, subprocess only
+tools/oracle-calculix/    CalculiX runner for the cross-check tests, subprocess only
 fixtures/                 (planned) STEP, meshes, optics files; corpus fetched by checksum
 ```
 
