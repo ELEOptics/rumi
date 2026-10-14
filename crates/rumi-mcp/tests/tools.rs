@@ -233,3 +233,29 @@ fn uppercase_run_id_is_invalid_request() {
     let err = call("structural_static", &request.to_string(), &runs).expect_err("uppercase");
     assert_eq!(err.kind, "invalid_request", "{}", err.detail);
 }
+
+/// Given a `mesh` request whose `step_path` is a regular file with mode 000; when `call` runs it; then it is
+/// `step_not_found`, not an `io` error from the gmsh run (spec E8-01: cannot be read; #609).
+/// oracle: spec E8-01 step_not_found covers a STEP that does not exist or cannot be read
+#[cfg(unix)]
+#[test]
+fn unreadable_step_is_step_not_found() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable_step");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let step = dir.join("locked.step");
+    std::fs::write(&step, b"ISO-10303-21;").expect("write step");
+    std::fs::set_permissions(&step, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    // Root opens a mode-000 file, so the branch cannot be reached: skip the assertion then.
+    let readable = std::fs::File::open(&step).is_ok();
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0});
+    let result = call("mesh", &request.to_string(), &dir.join("runs"));
+    // Restore the mode so a later cleanup of the target directory can delete the file.
+    std::fs::set_permissions(&step, std::fs::Permissions::from_mode(0o600)).expect("chmod 600");
+    if readable {
+        return;
+    }
+    let err = result.expect_err("unreadable");
+    assert_eq!(err.kind, "step_not_found", "{}", err.detail);
+}
