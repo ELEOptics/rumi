@@ -1,0 +1,188 @@
+# Plan [#659]: CAD healing
+
+Status: draft
+Branch: `plan/659-cad-healing` PR: none yet Depends on: plan [#572] Roadmap: `agent_docs/roadmap.md`, row M
+
+## Problem
+
+Real exports will look like the Onshape lens assembly (`fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07), and
+it does not mesh: Lens 1 and Lens 3 overlap the barrel wall, Lens 2's rim fails `PLC Error` and Lens 2 shares no face
+with the barrel (`agent_docs/knowledge/12-cad-healing.md`, Defect table). v1 ran on a scripted triplet instead
+(ADR-0022). Row M heals what the probes show healable, Lens 1 and Lens 3, on the Gmsh path, so a real export
+meshes through `mesh_step`. It also takes the verified bug plan [#572] left in `rumi-mcp`'s error kinds.
+
+## Ground truth (2026-10-13)
+
+- `mesh_step` and `mesh_step_spec` (`crates/rumi-mesh-gmsh/src/lib.rs:132,162`) copy the STEP, `params.json`,
+  `mesh.py` and an optional `<stem>.faces.json` (`step.with_extension("faces.json")`, `:198`) into a `rumi-jobs`
+  run as hashed inputs, then run `python3 -I mesh.py` there (protocol v5, `agent_docs/oracles/gmsh.md`, Core).
+- `mesh.py` merges the STEP, `fragment`s every volume against the others, locates each `faces.json` point on
+  exactly one surface after the fragment, and meshes. It has no step between `merge` and `fragment`.
+- A face-map error is printed with a `faces.json:` prefix and reaches Rust as `Error::GmshFailed`; `rumi-mcp`
+  reports it as `gmsh_failed`. A heal error can take the same path with no new `Error` variant.
+- The rumi-mcp `mesh` tool and `rumi mesh` call `mesh_step_spec` with the request's `step_path`, so a sidecar
+  beside the STEP reaches them with no change to either (`crates/rumi-mcp/src/tools.rs:295`).
+- The heal H's probes support: cut the barrel by Lens 1 and Lens 3 (`occ.cut`, `removeTool=False`), then
+  `fragment` with `Geometry.OCCBooleanGlue` 0 (its default). It passes for both lenses together, with Lens 2 and
+  `Image Plane` removed first and the 279 free curves (`Curve N` sketch curves, no adjacent surface) removed
+  (`12-cad-healing.md`, `probe4.py`, "Lens 1 and Lens 3 only").
+- Planner's probe, 2026-10-13, pinned Gmsh 4.15.2, the same flow on the STEP as exported, out of tree (recipe in
+  `12-cad-healing.md`, Probe recipe): the four optical faces stay whole and are not shared with the barrel
+  (Lens 1: 297.970 and 283.461 mm², after 297.971 and 283.462; Lens 3: 184.640 and 177.023 mm², after 184.641
+  and 177.023), each lens shares 24 surfaces with the barrel (the rim), the barrel is one volume, and
+  `generate(3)` at 1 mm gives 9,874 nodes in 3 s. So the existing point face map names each optical face after
+  the heal: the face identity ADR-0022 asked for is the face map's, located after the boolean. Not checked:
+  `read_msh` and the `rumi-validate` checkers on that mesh.
+- Orphan faces: `occ.cut` with a tool that does not enter the `fragment` leaves surfaces that bound no volume and
+  that no tried API removes (`11-quirks.md`, 2026-10-11 entries; `probe4.py` `only Lens N` rows, `orphans=2`).
+  They arise only when a cut tool leaves the model before `fragment`; a tool that enters the `fragment` has its
+  faces consumed (`orphans=0` in the `L1+L3 cut` row).
+- Solid names in the STEP (last `/` component, as regions): `Barrel`, `Lens 1`, `Lens 2`, `Lens 3`, `Image Plane`.
+- Optical face tags: ADR-0023 numbers the triplet's faces `opt:0`–`opt:5` along +Z, phos-core's interface indices.
+- `rumi-mcp` (`crates/rumi-mcp/src/tools.rs`): `core_error` maps `"convection"` to `unknown_face` (`:279`),
+  reached only by a negative `h` ([#601]); `gmsh_kind` (`:262`) and `core_error` pick kinds by `contains` on text
+  that embeds Gmsh's stderr and face names ([#602]); the `mesh` tool maps its typed `rumi_mesh_gmsh::Error` through
+  that text (`:298`) while `inspect` matches it typed (`:327`); `existing_run` (`:450`) checks only that the
+  manifest exists, so `inspect` on a thermal run fails with `io` ([#647]). `ConvectionDto.h_w_per_m2_k` is a
+  bare `f64` (`:151`); `MeshRequest::spec` already rejects `size_mm <= 0` as `invalid_request` (`:86`).
+- Spec E8-01 (`agent_docs/specs/E8-01-mcp-tools.md`, approved, Core), Error kinds (`:89`): `solve_failed`'s
+  source omits `conduction solve` ([#611]); no `unknown_tool` row though `submit` gives it and
+  `docs/agent-guide.md:71` documents it ([#620]); no row for a negative `h` or a run of the wrong tool.
+  `docs/agent-guide.md:57-72` has the user-facing copy of the table.
+- `mesh.py` is a hashed run input (`crates/rumi-mesh-gmsh/src/lib.rs:216-218`), so any edit to it changes every
+  gmsh run id and, through `upstream`, every thermal run id. `crates/rumi-cli/tests/session.rs:82-83` asserts the
+  thermal id it got equals the literal in `crates/rumi-cli/tests/bar/structural_static.json:2` ([#603]), and
+  `docs/agent-guide.md`'s worked session prints three literal run ids. Editing that JSON or that assertion is a test
+  change (ADR-0011): it needs the user's `tests-changed-approved` label on the PR.
+- `read_msh` skips points and lines (`crates/rumi-mesh/src/msh.rs:16-17`), so free curves cannot fail it.
+- `MeshRequest.step_path`'s doc (`crates/rumi-mcp/src/tools.rs:72`, the schema `rumi tools` prints) and spec E8-01
+  `:47` name only `<stem>.faces.json`. `rumi mesh` prints only the run id (`crates/rumi-cli/src/main.rs:70-78`).
+- Tests: `cargo test -p rumi-mesh-gmsh` (Gmsh venv on `PATH`), `cargo test -p rumi-mcp`; `scripts/check.sh --fast` per item.
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | The Cooke STEP as exported meshes through `mesh_step` with Lens 1 and Lens 3 each bonded to the barrel, as one valid mesh | given `Cooke Triplet Barrel Demo.step` as exported, with `Cooke Triplet Barrel Demo.heal.json` (cut `Barrel` by `Lens 1` and `Lens 3`; drop `Lens 2` and `Image Plane`) and `.faces.json` beside it; when `mesh_step` at 1 mm; then the regions are `Barrel`, `Lens 1`, `Lens 3`, every check in `Check::ALL` ran with no violation, and each lens shares at least one triangle with the barrel | `fixture` the Cooke STEP as exported (E1-07) with H's pass for Lens 1 and Lens 3 (`12-cad-healing.md`, `probe4.py`); `property` the `rumi-validate` checks | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_heals_lens1_and_lens3` |
+| O2 | The heal leaves every optical face of Lens 1 and Lens 3 as exported | same mesh; then `opt:0`, `opt:1`, `opt:4`, `opt:5` are boundary tags and each one's meshed area A satisfies A_CAD − B ≤ A ≤ A_CAD, with A_CAD the face's area in the STEP before any heal and B the bound of `triplet_optical_faces_have_their_cap_areas` (`FACET_SAG`, `rumi-core::tolerance`) at the face's rim radius a and the radius R of the sphere through its rim and apex | `fixture` the Cooke STEP as exported: each optical face's area, rim radius and apex read by the pinned Gmsh (OCCT `occ.getMass`, `getBoundingBox`) before any heal, recorded with the command in `fixtures/README.md` | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_optical_faces_keep_their_areas` |
+| O3 | A negative convection `h` and an `inspect` of a run that is not a mesh run are request errors of the kinds spec E8-01 names | given a valid thermal request with `h_w_per_m2_k: -1`, and a thermal run id passed to `inspect` as `mesh_run_id`; when each tool is called; then the kinds are `invalid_request` and `run_not_found`, and no run is created for the first | `spec` E8-01 Error kinds, as amended by M2's first item | `crates/rumi-mcp/tests/tools.rs::negative_h_is_invalid_request`, `crates/rumi-mcp/tests/tools.rs::inspect_of_a_thermal_run_is_run_not_found` |
+
+## Non-goals
+
+- Lens 2 (its rim meshes only trimmed, its contact has no shared face): needs the user's optical-trim or
+  tied-contact decision (ADR-0022, ADR-0019); the exit criterion is Lens 1 and Lens 3. Next healing row.
+- Automatic healing (detect overlaps, pick which body yields): the probes support one explicit composition; an
+  automatic rule has no probe behind it. Next healing row, with a second real export.
+- The other dirty-CAD classes (gaps, sliver faces, tiny edges, non-manifold shells): paper only, unprobed (`12-cad-healing.md`).
+- A thermal-structural run or a phos-core export on the Cooke mesh: no exit criterion asks for it; the run path
+  is the triplet's (row J), and a healed mesh enters it unchanged.
+- `Image Plane` meshed: a reference body, not structure; dropped by the heal map. A later row adds it if phos-core needs it.
+- [#646], [#511], \[#302\]: the conditions the roadmap set did not hold (Existing issues).
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#601] | absorb | M2, reuse: a negative `h` is `invalid_request` |
+| [#602] | absorb | M2, reuse: typed kinds on the mesh path, prefix-anchored elsewhere |
+| [#647] | absorb | M2, reuse: a run of the wrong tool is `run_not_found` |
+| [#611] | absorb | M2, the spec item: `conduction solve` in `solve_failed`'s row |
+| [#620] | absorb | M2, the spec item: an `unknown_tool` row, as `submit` and the guide already have |
+| [#603] | absorb | M1, reuse: `bar_session` feeds the thermal id it got into the structural request, so a `mesh.py` change no longer turns O1 of plan [#572] red; needs `tests-changed-approved` (Change log) |
+| [#646] | related | no item edits `open_mesh`: the heal is in `mesh.py` before `fragment` |
+| [#511] | related | no item lists `crates/rumi-mesh/src/msh.rs` |
+| [#302] | related | the Cooke mesh (about 10k nodes) is the size of the bar at h=1, measured at 60 ms by the issue; not the slowest test |
+| [#630], [#645], [#623], [#604], [#648] | related | `rumi-mcp`/`rumi-validate` files no M2 item lists, or a test edit (ADR-0011) |
+
+## Constraints and assumptions
+
+- Clean room (ADR-0002): Gmsh's reference manual and the pinned binary only. Subprocess boundary: the heal runs in `mesh.py`.
+- Tests are immutable (ADR-0011): one existing test changes, [#603]'s `bar_session` (its pinned run id), under the user's
+  `tests-changed-approved` label on the PR; every other test here is new.
+- Assumption: the healed Cooke mesh passes `read_msh` and every `rumi-validate` check (the probe checked only
+  `generate(3)`). False: M1's heal item stops and the orchestrator escalates (Risks).
+- Assumption: the Cooke optical faces are close enough to spheres that the triplet's bound holds with R from rim
+  and apex. False: the fixture item stops with a CR on O2's bound (a user decision: it changes an acceptance test).
+- Assumption: a volume keeps its STEP name through `occ.cut` only if `mesh.py` sets it again: the heal item renames
+  each cut result to its object's name (`gmsh.model.setEntityName`) and O1 checks the regions.
+
+## Decisions
+
+- Relies on ADR-0022 (healing on the Gmsh path, starting from the barrel cut), ADR-0023 (`opt:` numbering),
+  ADR-0002, ADR-0005, ADR-0011, ADR-0019 (no MPCs: no tied contact here).
+- Writes ADR-0025 `proposed`: CAD healing on the Gmsh path is an explicit per-STEP heal map
+  (`<stem>.heal.json`: `drop` names, then `cut` pairs, applied before `fragment`; a cut tool may not be dropped, so
+  every tool enters the `fragment` and no orphan face can arise), not a `MeshSpec` field, not a key in
+  `faces.json` and not automatic overlap detection. M1 exercises it; the M1 demo gives it a verdict.
+- Core changes, approved with the plan: `agent_docs/oracles/gmsh.md` (protocol v6: the optional `heal.json`
+  input), `agent_docs/adr/0025-*.md` (new) and its `dev_docs/adr/` symlink with a `zensical.toml` nav line,
+  `agent_docs/specs/E8-01-mcp-tools.md` (Error kinds rows, and `:47`'s `step_path` line gains `<stem>.heal.json`;
+  approved spec). No public Rust API changes:
+  `mesh_step`'s signature, `MeshSpec` and `Error` stay as they are.
+- No new dependency.
+
+## Milestones
+
+### M1: the Cooke STEP heals and meshes GitHub: `P659 M1: Cooke heal`
+
+Demo: `cargo test -p rumi-mesh-gmsh --test cooke -- --nocapture` prints the regions, the triangles each lens
+shares with the barrel and each optical face's A, A_CAD and B; and `rumi mesh req.json` with
+`{"step_path": "fixtures/step/Cooke Triplet Barrel Demo.step", "size_mm": 1}` (`rumi mesh req.json --runs runs`)
+prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.json` prints `opt:0`, `opt:1`,
+`opt:4`, `opt:5`. Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O1, O2 acceptance tests, skipped, and the Cooke sidecars: `heal.json` (`{"drop": ["Lens 2", "Image Plane"], "cut": [["Barrel", "Lens 1"], ["Barrel", "Lens 3"]]}`), `faces.json` (a point on each of the four optical faces, `opt:0`, `opt:1` on Lens 1 and `opt:4`, `opt:5` on Lens 3, ADR-0023's numbering of the same surfaces, each evaluated on the face by the pinned Gmsh so it lies within `PROBE`), and `fixtures/README.md`: the Cooke row rewritten (meshes with its heal map, Lens 1 and Lens 3) and each face's A_CAD, rim radius, apex and probe point recorded with the command that read them | forced (`workflow.md`, TDD: the first item writes them skipped; O2's oracle is recorded before the code it checks). `cooke.rs` carries its `oracle:` line. Stop: a face's mid-aperture point lies off the sphere through its rim and apex by more than `FACET_SAG` (O2's bound does not hold: CR) | `crates/rumi-mesh-gmsh/tests/cooke.rs`, `fixtures/step/Cooke Triplet Barrel Demo.heal.json`, `fixtures/step/Cooke Triplet Barrel Demo.faces.json`, `fixtures/README.md` | `cooke_heals_lens1_and_lens3`, `cooke_optical_faces_keep_their_areas` (both `#[ignore = "#<i>: ..."]`) |  |
+| # | ADR-0025 `proposed`: CAD healing is an explicit per-STEP heal map applied before `fragment` | forced (`workflow.md`, Plans: a decision with a real alternative is an ADR; M1 exercises it) | `agent_docs/adr/0025-heal-map.md`, `dev_docs/adr/0025-heal-map.md` (symlink), `zensical.toml` | none (doc; `check.sh` builds the site) |  |
+| [#603] reuse | `bar_session` takes the thermal run id the CLI printed and feeds it into the structural request through `rumi structural_static -` (stdin); the literal leaves `bar/structural_static.json` and the README sentence goes; the guide's worked-session ids are marked as an example that changes with the pin | forced ([#603]'s fix; the next item edits `mesh.py`, a hashed input, which turns the pinned id red with no defect). Needs `tests-changed-approved` (ADR-0011) | `crates/rumi-cli/tests/session.rs`, `crates/rumi-cli/tests/bar/structural_static.json`, `docs/agent-guide.md` | `bar_session` green before and after a `mesh.py` edit |  |
+| # | Heal before `fragment`: an optional `<stem>.heal.json` beside the STEP is copied as a hashed run input `heal.json`; with it, `mesh.py` (after a `synchronize`) drops each `drop` solid recursively and every curve with no adjacent surface, cuts each `cut` pair's first solid by its second (`removeTool=False`) and names each result volume with the object's name (`setEntityName`), then fragments as today; without it, the run is v5's. An unknown or repeated solid name, or a `cut` tool that is also dropped (it would leave orphan faces, `11-quirks.md` 2026-10-11), fails with a `heal.json:` prefix naming it (`Error::GmshFailed`). Protocol v6 in `gmsh.md` and the `protocol v5` strings in `mesh.py` and `lib.rs`; the crate README, `docs/agent-guide.md:24`, spec E8-01 `:47` and `MeshRequest.step_path`'s doc (`tools.rs:72`) gain the sidecar; unskip O1, O2 | a sidecar beside the STEP because the face map already travels that way, so `rumi mesh`, the MCP `mesh` tool and every caller get it with no API or DTO change; considered a `MeshSpec` field (a public API phos-core consumes, and every request DTO grows), a key in `faces.json` (every top-level key there is a face name, gmsh.md) and automatic overlap detection (no probe says which body yields). Orphans refused up front because a tool that enters the `fragment` leaves none; considered a post-cut orphan check (no `heal.json` this item allows can reach it). Stop: the healed Cooke mesh fails `read_msh` or a `rumi-validate` check, or a lens shares no triangle with the barrel (the M row's kill criterion) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs`, docs: `agent_docs/oracles/gmsh.md`, `crates/rumi-mesh-gmsh/README.md`, `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md`, `crates/rumi-mcp/src/tools.rs` (doc comment) | `lib.rs` unit tests: `heal_json_is_a_hashed_input`, `heal_unknown_solid_fails_naming_it`, `heal_dropped_cut_tool_fails_naming_it`; O1, O2 unskipped and green | 1, 2, 3 |
+
+### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
+
+Demo: `rumi thermal_steady` with `h_w_per_m2_k: -1` prints `error: invalid_request: ...` and creates no run;
+`rumi inspect` with a thermal run id prints `error: run_not_found: mesh_run_id: run <id> is a rumi-thermal run, not a gmsh run`. Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | Spec E8-01 Error kinds settles the open rows, and O3's acceptance tests, skipped: `invalid_request` gains `h_w_per_m2_k < 0`; `run_not_found` gains "a run of another tool" for `mesh_run_id` and `thermal_run_id`; `solve_failed` gains `conduction solve` ([#611]); an `unknown_tool` row for `submit` ([#620]), as the guide has | forced (`workflow.md`, TDD: the first item writes them skipped; the spec is O3's oracle, so it is amended before the tests cite it). `invalid_request` for `h < 0` because `size_mm <= 0` is already rejected that way in the DTO, before a run exists; considered mapping core `"convection"` to `invalid_request` (the run directory is created first). `run_not_found` for a wrong-tool run because the field names a mesh run and none exists under that id; considered `invalid_request` (the id is well formed, so the request is not) | `agent_docs/specs/E8-01-mcp-tools.md`, `crates/rumi-mcp/tests/tools.rs` | `negative_h_is_invalid_request`, `inspect_of_a_thermal_run_is_run_not_found` (both `#[ignore = "#<i>: ..."]`) |  |
+| [#602] reuse | Kinds from types: the `mesh` tool maps `rumi_mesh_gmsh::Error` by variant (as `inspect` does, one shared function); `core_error` matches `Error::Failed`'s `what` and anchors any `detail` match on its Display prefix, so a face name or Gmsh stderr holding `invalid mesh`, `run directory`, `is not usable` or `no face tag` keeps its kind | [#602]'s fix, reusing the typed match `inspect` already has (`tools.rs:327`); considered carrying the typed error through `rumi-thermal` as a `rumi_core::Error` variant (a Core type change), which the prefix anchor makes unnecessary | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `kind_ignores_text_in_face_names_and_stderr` (a mount face named `x no face tag`; a `GmshFailed` whose stderr says `invalid mesh`) | 1 |
+| [#601] reuse | A negative `h` is `invalid_request`: the convection DTO rejects `h_w_per_m2_k < 0` before any run; the guide's `invalid_request` row gains it | as item 1's Approach (the DTO check, like `size_mm`); `rumi thermal_steady neg_h.json` prints `error: invalid_request: convection h_w_per_m2_k must be >= 0, got -1` | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | `negative_h_is_invalid_request` unskipped | 2 |
+| [#647] reuse | A run of the wrong tool is `run_not_found`: `existing_run` takes the tool its field wants and reads the manifest's `tool`; the guide's `run_not_found` row gains it; unskip O3 | as item 1's Approach; one check in `existing_run` because both run-id fields go through it; considered a check in `inspect` alone (`thermal_run_id` has the same hole); it reads the manifest with `rumi_jobs::Run::open` (`Manifest.tool` is public, no `rumi-jobs` change), and a manifest that does not parse stays `io` | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | `inspect_of_a_thermal_run_is_run_not_found` unskipped, plus `structural_on_a_mesh_run_is_run_not_found` | 3 |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| The healed Cooke mesh fails `read_msh` or a `rumi-validate` check (the probe ran only `generate(3)`) | O1 fails | M1's heal item stops; the orchestrator escalates with the failing check (kill row M / R3 asks the user: trim, tied contact or cut) |
+| The cut changes an optical face's area beyond the bound, or a lens loses its shared face (the M row's kill criterion) | O1 or O2 fails | the planner's probe shows neither (areas within 1e-3 mm², 24 shared surfaces each); if it fires, the orchestrator asks the kill row's question |
+| The Cooke optical faces are not near-spherical, so O2's bound from rim and apex is wrong | O2 cannot be asserted | M1's first item checks a mid-aperture point against the sphere before writing the bound; stop and CR |
+| The 279 free curves left in the model break `fragment` or `generate(3)` (unprobed: every probe removed them) | O1 fails | the heal removes them as the probes did, only when `heal.json` is present |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-13 headless: scope inside row M taken as written: M1 heals Lens 1 and Lens 3 by the barrel cut, M2 takes [#601], [#602], [#647] with [#611], [#620]; [#646], [#511], [#302] left related, their conditions not met (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-13 headless: O2's oracle is the Cooke STEP's own face areas read before any heal (the exit criterion's "unchanged"), not a new oracle kind; `opt:0`, `opt:1`, `opt:4`, `opt:5` for the Cooke faces, ADR-0023's numbering of the same surfaces (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-13 critic (fable): applied: [#603] absorbed ahead of the `mesh.py` edit (a hashed input; finding 1); heal order drop-then-cut with a dropped cut tool refused, so the orphan item is cut (finding 2); M1 demo reads `names.json` (finding 3); cut results renamed to their object (finding 4); free curves removed only with `heal.json`, risk row rewritten (finding 5); the sidecar's docs added to the heal item's Files (finding 6); probe points recorded with their command (finding 7); Approach clauses for `faces.json` keys, the `rumi-thermal` typed error and an unparsable manifest (finding 10). Rejected: O2 asserting the CAD area through `names.json` against a new tolerance constant (finding 9): the planner's probe shows the cut moves no optical face's CAD area by more than 1e-3 mm², and the facet bound is a `rumi-core::tolerance` constant as the exit criterion asks; it would grow the protocol and Core for no measured risk.
+- 2026-10-13 headless: [#603]'s fix changes `bar_session` (plan [#572]'s O1), which needs the user's `tests-changed-approved` label (ADR-0011; roadmap Decision rights: changing an acceptance test is the user's): asked on the escalation.
+
+[#302]: https://github.com/ELEOptics/rumi/issues/302
+[#511]: https://github.com/ELEOptics/rumi/issues/511
+[#572]: https://github.com/ELEOptics/rumi/issues/572
+[#601]: https://github.com/ELEOptics/rumi/issues/601
+[#602]: https://github.com/ELEOptics/rumi/issues/602
+[#603]: https://github.com/ELEOptics/rumi/issues/603
+[#604]: https://github.com/ELEOptics/rumi/issues/604
+[#611]: https://github.com/ELEOptics/rumi/issues/611
+[#620]: https://github.com/ELEOptics/rumi/issues/620
+[#623]: https://github.com/ELEOptics/rumi/issues/623
+[#630]: https://github.com/ELEOptics/rumi/issues/630
+[#645]: https://github.com/ELEOptics/rumi/issues/645
+[#646]: https://github.com/ELEOptics/rumi/issues/646
+[#647]: https://github.com/ELEOptics/rumi/issues/647
+[#648]: https://github.com/ELEOptics/rumi/issues/648
+[#659]: https://github.com/ELEOptics/rumi/issues/659
