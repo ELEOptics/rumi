@@ -267,3 +267,38 @@ fn tet10_mid_out_of_range_fails_index() {
     );
     assert_eq!(report.violations().len(), 1, "violations: {report}");
 }
+
+#[test]
+fn surplus_boundary_mids_site() {
+    // oracle: spec issue 525 (the reporter's case) and ADR-0024: a surplus `boundary_mids` entry is sited at
+    // its tag's last boundary triangle, never at a triangle `boundary` does not have.
+    // One Tet10 tet, one skin triangle [0, 2, 1]; the tag's mids list has two entries, the second naming node 99.
+    let nodes = vec![
+        p(0., 0., 0.),
+        p(1., 0., 0.),
+        p(0., 1., 0.),
+        p(0., 0., 1.),
+        p(0.5, 0., 0.),
+        p(0.5, 0.5, 0.),
+        p(0., 0.5, 0.),
+        p(0., 0., 0.5),
+        p(0.5, 0., 0.5),
+        p(0., 0.5, 0.5),
+    ];
+    let mut m = mesh(nodes, vec![[0, 1, 2, 3]], vec![[0, 2, 1]]);
+    m.tet_mids = vec![[4, 5, 6, 7, 8, 9]];
+    m.boundary_mids = BTreeMap::from([("gmsh:1".to_string(), vec![[4, 5, 6], [4, 5, 99]])]);
+    let report = m.validate();
+    let face = |triangle| Site::Face {
+        tag: "gmsh:1".to_string(),
+        triangle,
+    };
+    assert!(
+        !found(&report, Check::Index, &face(1)),
+        "a violation sited at a triangle the tag does not have: {report}"
+    );
+    assert!(
+        found(&report, Check::Index, &face(0)),
+        "violations: {report}"
+    );
+}

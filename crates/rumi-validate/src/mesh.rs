@@ -108,14 +108,15 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
         });
     }
     for (tag, mids) in &mesh.boundary_mids {
-        for (k, tri) in mids.iter().enumerate() {
+        let corners = mesh.boundary.get(tag).map_or(0, Vec::len);
+        // Only entries with a corner triangle: a surplus entry is reported by the parallel check below.
+        for (k, tri) in mids.iter().take(corners).enumerate() {
             let site = Site::Face {
                 tag: tag.clone(),
                 triangle: k,
             };
             report.violations.extend(out_of_range(&site, tri));
         }
-        let corners = mesh.boundary.get(tag).map_or(0, Vec::len);
         if mids.len() != corners {
             report.violations.push(Violation {
                 check: Check::Index,
