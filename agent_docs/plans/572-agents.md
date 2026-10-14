@@ -177,7 +177,7 @@ inspect run. Proves: O3
 | [#644] | `write_vtk_cells` rejects a field name with whitespace (review M3 round 1, finding 7) | forced (the finding's fix: an assert beside the length check) | `crates/rumi-mesh/src/vtk.rs`, `crates/rumi-mesh/tests/vtk_cells.rs` | `crates/rumi-mesh/tests/vtk_cells.rs::cell_name_with_space_panics` | none |
 | [#649] | `run_not_found` names its field, tested; `run_id_error_names_field`'s oracle line names [#643] (review M3 round 2, findings 1 and 2) | forced (the findings' fixes; the existing test's assertions are unchanged, only its oracle comment) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::run_not_found_names_field` | none |
 
-### M4: Agent guide GitHub: `P572 M4: Agent guide`
+### M4: Agent guide ✅ done 2026-10-13 GitHub: `P572 M4: Agent guide`
 
 Demo: the contract test in the gate; then the human starts a fresh agent with only `docs/agent-guide.md`
 and watches it finish the bar's thermal-structural run (R7). Proves: O4
@@ -245,6 +245,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: CR [#650] accepted (row: Split, CR triage, commit order, wave dispatch): `rumi-cli`'s README, not Core, does not name [#584]'s contract test. New item [#651] fixes it.
 - 2026-10-13 headless: review M4 round 1 (1 blocking, 2 backlog). CR [#653] accepted (row: Split, CR triage, commit order, wave dispatch): `README.md`'s front door, not Core, still names only OCCT and Gmsh in the subprocess boundary. Backlog [#654] and [#655] into M4 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in a file M4 changed; [#655] also fixes [#653]. [#652] (`CLAUDE.md` over its 80-line target, Core) stays a plain issue for the user.
 - 2026-10-13 headless: review M4 round 2 (1 blocking, 0 backlog); carried CRs [#650] and [#653] resolved. CR [#656] accepted (row: Split, CR triage, commit order, wave dispatch): [#654]'s transport wording in the guide is wrong for a direct MCP call. It becomes new item [#657].
+- 2026-10-13 headless: review M4 round 3: 0 blocking, 0 backlog, nothing pulled in; carried CRs [#650], [#653] and [#656] resolved; M4 ticked. The full `scripts/check.sh` is green on 16c51e1 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O4's oracle is part `user` (the human watches a fresh agent, R7), so M4 waits on a demo escalation, not accepted headless.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
