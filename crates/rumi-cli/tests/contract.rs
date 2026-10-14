@@ -127,3 +127,24 @@ fn claude_md_names_cli() {
         "Subprocess boundary does not name CalculiX: {boundary}"
     );
 }
+
+/// Given `README.md`; when its front door and Layout are read; then the subprocess boundary names OCCT, Gmsh and
+/// CalculiX, and the layout names `docs/agent-guide.md`.
+#[test]
+fn readme_names_boundary_and_guide() {
+    let text = std::fs::read_to_string(manifest().join("../../README.md")).expect("README.md");
+    assert!(
+        text.contains("OCCT, Gmsh and CalculiX run only as"),
+        "README does not state the boundary with CalculiX"
+    );
+    let layout = text
+        .lines()
+        .skip_while(|l| !l.starts_with("## Layout"))
+        .take_while(|l| !l.starts_with("## Working"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        layout.contains("docs/agent-guide.md"),
+        "Layout does not name docs/agent-guide.md"
+    );
+}

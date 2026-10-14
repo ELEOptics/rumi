@@ -11,7 +11,7 @@ a CLI mirrors every tool.
 **Status:** walking skeleton done (plan #4); solver verification in progress (plan #25). The roadmap is
 `agent_docs/roadmap.md`.
 
-Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT and Gmsh run only as
+Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT, Gmsh and CalculiX run only as
 subprocesses exchanging files.
 
 ## Architecture (target)
@@ -109,6 +109,7 @@ agent_docs/testing/       test harness, immutability, corpus and fixture policy
 agent_docs/oracles/       OCCT oracle protocol; Onshape manual procedure
 crates/rumi-mcp/          tool table and the per-discipline stdio MCP servers (ADR-0008)
 crates/rumi-cli/          the `rumi` command line over the same tool table
+docs/agent-guide.md       how to run mesh, thermal and structural with `rumi` or the MCP servers
 tools/oracle-occt/        (planned) pythonocc scripts, subprocess only
 tools/oracle-gmsh/        Gmsh CLI wrapper, subprocess only
 tools/oracle-calculix/    CalculiX runner for the cross-check tests, subprocess only
