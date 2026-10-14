@@ -246,14 +246,14 @@ fn unreadable_step_is_step_not_found() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("unreadable_step");
     std::fs::create_dir_all(&dir).expect("temp dir");
     let step = dir.join("locked.step");
+    // An earlier run leaves the file at mode 000: it cannot be written, but it can be removed.
+    let _ = std::fs::remove_file(&step);
     std::fs::write(&step, b"ISO-10303-21;").expect("write step");
     std::fs::set_permissions(&step, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
     // Root opens a mode-000 file, so the branch cannot be reached: skip the assertion then.
     let readable = std::fs::File::open(&step).is_ok();
     let request = serde_json::json!({"step_path": step, "size_mm": 5.0});
     let result = call("mesh", &request.to_string(), &dir.join("runs"));
-    // Restore the mode so a later cleanup of the target directory can delete the file.
-    std::fs::set_permissions(&step, std::fs::Permissions::from_mode(0o600)).expect("chmod 600");
     if readable {
         return;
     }
