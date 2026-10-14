@@ -246,7 +246,7 @@ impl ServerHandler for Server {
                 })
             }
             _ => Ok(error_response(
-                "unknown_tool",
+                "invalid_request",
                 format!("unknown tool: {name}"),
             )),
         }

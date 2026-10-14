@@ -199,3 +199,19 @@ fn tools_list_gives_input_schemas() {
         }
     }
 }
+
+/// Given `rumi-mcp-thermal`; when a client calls `mesh` directly, a tool that server lacks; then the
+/// result is an error of kind `invalid_request`, as `rumi_mcp::call` gives.
+/// oracle: spec E8-01 (Error kinds table)
+#[test]
+fn direct_unknown_tool_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("direct_unknown_tool");
+    let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
+    let r = thermal.request("tools/call", json!({"name": "mesh", "arguments": {}}));
+    assert_eq!(r["isError"], true, "{r}");
+    let body: Value = match r.get("structuredContent") {
+        Some(s) => s.clone(),
+        None => serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap(),
+    };
+    assert_eq!(body["kind"], "invalid_request", "{r}");
+}
