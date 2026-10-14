@@ -269,3 +269,30 @@ fn job_errors_over_mcp() {
     let err = mesh.call_err("result", json!({"job_id": slow["job_id"]}));
     assert_eq!(err["kind"], "job_cancelled", "{err}");
 }
+
+/// Given `rumi-mcp-mesh`; when a client `submit`s a tool this server does not have; then the error kind is
+/// `unknown_tool` and the guide's `## Errors` table has a row for that kind.
+/// oracle: spec E8-01:38 (Error kinds)
+#[test]
+fn guide_lists_unknown_tool() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide_lists_unknown_tool");
+    let mut mesh = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-mesh"), &runs);
+    let body = mesh.call_err("submit", json!({"tool": "no_such_tool", "request": {}}));
+    let kind = body["kind"].as_str().unwrap();
+    assert_eq!(kind, "unknown_tool", "{body}");
+
+    let guide = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/agent-guide.md"),
+    )
+    .expect("docs/agent-guide.md");
+    let errors = guide
+        .split("\n## Errors")
+        .nth(1)
+        .expect("an Errors section");
+    let errors = errors.split("\n## ").next().unwrap();
+    let row = format!("| `{kind}` |");
+    assert!(
+        errors.lines().any(|l| l.starts_with(&row)),
+        "guide lacks {kind}"
+    );
+}
