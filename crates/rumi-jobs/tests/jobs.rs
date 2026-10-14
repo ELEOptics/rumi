@@ -85,3 +85,25 @@ fn job_lifecycle() {
     assert_eq!(table.result(&other), Err(JobError::NotFound));
     assert_eq!(table.cancel(&other), None);
 }
+
+/// Given two jobs submitted in one process; then their ids differ and each is `job-<n>-<16 lowercase hex>`.
+#[test]
+fn job_ids_are_distinct_and_well_formed() {
+    let table = JobTable::new();
+    let a = table.submit(|| Err(fail("x", "a")));
+    let b = table.submit(|| Err(fail("x", "b")));
+    assert_ne!(a, b);
+    for id in [&a, &b] {
+        let parts: Vec<&str> = id.as_str().split('-').collect();
+        assert_eq!(parts.len(), 3, "{id:?}");
+        assert_eq!(parts[0], "job", "{id:?}");
+        assert!(parts[1].parse::<u64>().is_ok(), "{id:?}");
+        assert!(
+            parts[2].len() == 16
+                && parts[2]
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+            "{id:?}"
+        );
+    }
+}

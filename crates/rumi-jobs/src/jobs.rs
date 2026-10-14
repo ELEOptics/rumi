@@ -11,28 +11,15 @@ use crate::RunId;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// `job-<counter>-<16 hex>`: the suffix hashes per-process random keys, the clock and the counter, so an id from an
+/// `job-<counter>-<16 hex>`: the suffix is a hash under per-process random keys (`RandomState`), so an id from an
 /// earlier process does not name a job of this one.
 fn new_id() -> String {
-    use sha2::Digest;
-    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut h = sha2::Sha256::new();
-    // RandomState's keys are random per process, which stands in for the process id.
     use std::hash::BuildHasher;
-    let keys = std::collections::hash_map::RandomState::new();
-    h.update(keys.hash_one(n).to_le_bytes());
-    h.update(nanos.to_le_bytes());
-    h.update(n.to_le_bytes());
-    let suffix: String = h
-        .finalize()
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("job-{n}-{suffix}")
+    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "job-{n}-{:016x}",
+        std::collections::hash_map::RandomState::new().hash_one(n)
+    )
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
