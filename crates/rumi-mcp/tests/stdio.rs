@@ -296,3 +296,34 @@ fn guide_lists_unknown_tool() {
         "guide lacks {kind}"
     );
 }
+
+/// Given `rumi-mcp-thermal`; when a client calls a tool it does not have directly with `tools/call`;
+/// then the error kind is `invalid_request`, and the guide's `invalid_request` row names a direct call.
+/// oracle: spec E8-01:94 (an unknown `tool` is `invalid_request`)
+#[test]
+fn guide_direct_unknown_tool() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide_direct_unknown_tool");
+    let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
+    let body = thermal.call_err("no_such_tool", json!({}));
+    let kind = body["kind"].as_str().unwrap();
+    assert_eq!(kind, "invalid_request", "{body}");
+
+    let guide = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/agent-guide.md"),
+    )
+    .expect("docs/agent-guide.md");
+    let errors = guide
+        .split("\n## Errors")
+        .nth(1)
+        .expect("an Errors section");
+    let errors = errors.split("\n## ").next().unwrap();
+    let row = format!("| `{kind}` |");
+    let line = errors
+        .lines()
+        .find(|l| l.starts_with(&row))
+        .expect("guide lacks invalid_request");
+    assert!(
+        line.contains("direct"),
+        "row does not name a direct call: {line}"
+    );
+}

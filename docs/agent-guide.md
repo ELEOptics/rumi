@@ -56,7 +56,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, or (CLI only) the tool is unknown | read the schema in `rumi tools` |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs` | use the same `--runs` as the call that made it |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
@@ -68,7 +68,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet | do not retry; choose another path |
-| `unknown_tool` | `submit` names a tool this server does not have (MCP only; the CLI gives `invalid_request`) | use a name from `tools/list` |
+| `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |
 | `job_cancelled` | `result` on a cancelled job | submit again |
