@@ -11,7 +11,7 @@ use crate::RunId;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// `job-<counter>-<16 hex>`: the suffix is a hash under per-process random keys (`RandomState`), so an id from an
+/// `job-<counter>-<16 hex>`: the suffix is a hash under random keys (`RandomState`, seeded per thread), so an id from an
 /// earlier process does not name a job of this one.
 fn new_id() -> String {
     use std::hash::BuildHasher;
