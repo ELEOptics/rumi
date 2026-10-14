@@ -178,6 +178,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: plan critic (fable) applied: contract test reads the shared tool table in process, not the server binaries (finding 1); the skeleton runs beside the spec, the M3-first claim dropped (finding 2); discipline tools synchronous plus `submit` (finding 3); the job table moved to `rumi-jobs` per ADR-0008 and row L, which absorbs [#369] (finding 4); `current_thread` and the non-default `rmcp` features in Constraints (finding 5); failure fixtures in the contract item (finding 6); E4-03's render part noted (finding 7); `rumi` dispatches over the tool table (finding 8); test files and `11-quirks.md` in Files (findings 9, 10); `known_tets` checks the report, the tool item the cell data (finding 12). Rejected: one bin source for three servers (finding 11), since a five-line `main` per server is clearer than an `argv[0]` switch and adds no logic (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-10-13 headless: approved (row: Choose, add or reorder rows, milestone acceptance within the plan): 4 outcomes and their oracles, 15 work items in 4 milestones; no contested Approach cells.
 - 2026-10-13 headless: CR [#587] accepted (row: Split, CR triage, commit order, wave dispatch): `rust-version` 1.88 makes clippy `collapsible_if` fail twice in `rumi-mesh-gmsh`; new item [#588] fixes it and [#575] runs after it.
+- 2026-10-13 [#589] (user): approve
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -204,5 +205,6 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#585]: https://github.com/ELEOptics/rumi/issues/585
 [#587]: https://github.com/ELEOptics/rumi/issues/587
 [#588]: https://github.com/ELEOptics/rumi/issues/588
+[#589]: https://github.com/ELEOptics/rumi/issues/589
 [#586]: https://github.com/ELEOptics/rumi/pull/586
 [#94]: https://github.com/ELEOptics/rumi/issues/94
