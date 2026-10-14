@@ -1,5 +1,9 @@
 //! Run directories keyed by the SHA-256 of their inputs, each with a `manifest.json` (ADR-0010).
 
+mod jobs;
+
+pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable};
+
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
