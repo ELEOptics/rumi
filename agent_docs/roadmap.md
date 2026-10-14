@@ -28,7 +28,7 @@ workflow.md TDD > Oracles). Agents propose the oracles; the user approves the co
 | -- | -- | -- | -- |
 | R1 | Walking skeleton: STEP → Gmsh → Tet4 steady thermal → linear static with thermal strain → fields on `gmsh:<id>` tags, each step a `rumi-jobs` run | `closed-form` linear T profile on the bar; free expansion u = αΔT·x | A ([#4]) |
 | R2 | Trustworthy solvers: thermal and structural converge at Tet4's rate; source and body force match closed forms; solver sourcing decided | `property` MMS observed order (L2 ≥ 1.8, H1 ≥ 0.9; Brenner and Scott ch. 4–5); `closed-form` rod with generation, gravity column; `user` ADR-0016 at the M1 demo | B ([#25]); K (bending) |
-| R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the scripted triplet (`fixtures/step/triplet.py`, ADR-0022; the user pre-authorized a synthetic fixture for R3 on 2026-10-11, so the oracle changed with the pick: review 2026-10-11 finding 9) with its face-tag expectations, `closed-form` each optical face's meshed area against its spherical cap; the Onshape STEP (E1-07, `Cooke Triplet Barrel Demo.step`) is "CAD healing"'s fixture; `user` phos-core reads the exported fields | C, D, E, G, H, I, Lens assembly run; CAD healing after v1 |
+| R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the scripted triplet (`fixtures/step/triplet.py`, ADR-0022; the user pre-authorized a synthetic fixture for R3 on 2026-10-11, so the oracle changed with the pick: review 2026-10-11 finding 9) with its face-tag expectations, `closed-form` each optical face's meshed area against its spherical cap; the Onshape STEP (E1-07, `Cooke Triplet Barrel Demo.step`) is "CAD healing"'s fixture; `user` phos-core reads the exported fields | C, D, E, G, H, I, J; M (CAD healing) |
 | R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation, named `rug` at approval; `rug` is LGPL-3.0+, so OQ-11 asks the user for the reference (default `num-rational`); `property` mesh checker invariants (Euler, conformity, orientation) | F (checkers, gate); Volume mesher (predicates, E2-06) |
 | R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through `tools/oracle-occt` (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11) | B-rep core; STEP reader and OCCT oracle |
 | R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | Surface mesher; Volume mesher |
@@ -57,7 +57,9 @@ healing row "CAD healing" is added last in v1 (ADR-0022: healing on the Gmsh pat
 (`/roadmap next`, 2026-10-11): no clean re-export of E1-07 landed, so the run is on the triplet. K is "Bending accuracy"
 (`/roadmap next`, 2026-10-12): the order as written; J done on PR [#461], no re-export landed, so "CAD healing" stays last. L is
 "Agents" (`/roadmap next`, 2026-10-12): the order as written; K done on PR [#496]; no re-export landed and Lens 2 is undecided, so
-"CAD healing" stays last.
+"CAD healing" stays last. M is "CAD healing" (`/roadmap next`, 2026-10-13): the order as written, the last v1 row; L done on
+PR [#586]; no re-export landed and Lens 2 is undecided, so M's exit criterion stays Lens 1 and Lens 3, on the Cooke STEP as
+exported; after M, v1 is complete and v2's first row needs the human (E1-05).
 
 ### rumi v1
 
@@ -75,7 +77,7 @@ healing row "CAD healing" is added last in v1 (ADR-0022: healing on the Gmsh pat
 | J | [#453] | Lens assembly run (R3; next as written, `/roadmap next` 2026-10-11: no clean re-export of E1-07 landed after the user's 2026-10-11 answer, `fixtures/step/` still holds a541054's, so the run is on `triplet.step`, ADR-0022, row I done on PR [#434]). After I (split from G by plan [#336], the user on [#337]; moved behind H and I by the user, 2026-10-11; the re-export history is in the Change log and on [#132]). E0-05, the run, phos-core reads the export (its reader validates `version` against `export.schema.json`, ADR-0018: [#130] waits here); settles [#132] (E1-07: the export landed, and I carried its agent half, the face map and README rows, to the triplet; whether `Image Plane` and the `Curve N` free curves are meshed is "CAD healing"'s); the `opt:` numbering: plan [#422] named the faces `opt:1`–`opt:6` along +Z, assuming phos-core numbers the triplet that way (PR [#434]), so J renames them in `triplet.faces.json` and `crates/rumi-mesh-gmsh/tests/triplet.rs` if not, and takes [#437], [#440] (the triplet tests) when it edits that file; re-weigh [#94] (`VolumeMesh` regions as indices, a public API) before phos-core reads it; [#302] if the coincident-node check is the slowest test on the triplet mesh; [#154] (`rumi-mesh` export tests) in the files [#130] touches | fields on the lens assembly's `opt:` faces, read by phos-core | done |
 | K | [#472] | Bending accuracy (toward R2: trust on bending; `/roadmap next` 2026-10-12, the order as written). After J (independent of R3; its lens-assembly cross-check has `triplet.step`, PR [#461]). Tet10 (E5-01, E4-10 promotion on the Gmsh path; `VolumeMesh` gains a second element type, a public API phos-core consumes, so the change is a CR that re-weighs [#94] in the same change), cantilever and constrained bar ΔT (rest of E6-05), cross-check against CalculiX as a pinned subprocess exchanging files, as `tools/oracle-gmsh` does (E6-06; ADR-0016 names it, Elmer the fallback; clean room: its manual and binary only). Every full gate already runs the 1 mm triplet solve (about a minute in debug, PR [#461]): the plan weighs a `[profile.test]` opt-level (`Cargo.toml`, Core) or a coarser mesh before its cross-check adds a triplet run. Absorbs, in the files Tet10 rewrites: [#235] (`rumi-fem` `nodal_stress` weights by \|volume\|), [#223], [#225], [#226] (`mount.rs`: face node sets gain mid-edge nodes), [#242] (`rumi-structural` `lib.rs`), [#466] (`assert_keys` into `tests/common/mod.rs`, which the new benchmarks join), [#311], [#270] (`rumi-validate`, whose checkers run on the Tet10 meshes), [#302] if the coincident-node check is the slowest test on a Tet10 mesh, [#241] (the README's "exact, case-sensitive" sentence, the smaller fix, keeps [#201]'s approved exact match) and [#236] (one appended `11-quirks.md` entry) | Tet10 cantilever and constrained bar match closed form; the external solver agrees on the bar and the lens assembly within a relative L2 displacement and a max \|ΔT\| tolerance the plan sets in `rumi-core::tolerance`, each justified | done |
 | L | [#572] | Agents (R7; `/roadmap next` 2026-10-12, the order as written and the runner-up on record since 2026-10-06; K done on PR [#496]). After K: its tools wrap the Tet10 mesh and solver APIs K changed (ADR-0024). E8-01 (`rmcp` pinned in its first item: `Cargo.toml` `[workspace.dependencies]`, Core, listed in the plan; its `#[tool]` macros and schemars schemas, no macro of our own; one job-backed long-call helper on `rumi-jobs`), E8-02 and E8-03 (one server per discipline, ADR-0008; thin wrappers over `mesh_step`, `open_mesh`, `steady_run_with` and `run_static_with`), E8-05 (`rumi-cli` mirroring every tool; its scripted end-to-end session in the local gate runs on `bar.step` or a coarse mesh: the full gate already runs the 1 mm triplet solve, PR [#461], and the CalculiX cross-checks, PR [#496]), E8-06 (`docs/agent-guide.md`, contract tests), with E4-03 (`inspect_mesh`, the tool behind E8-02's `inspect`; from F, review 2026-10-06: the text report over the `rumi-validate` report, quality fields as VTK cell data). Re-weighs [#94] (`VolumeMesh` regions as `String`, kept by ADR-0024 while no consumer outside rumi reads the type) before a tool serialises `VolumeMesh`. Absorbs, in the files its items rewrite: [#568] (`CLAUDE.md`'s subprocess boundary and the README layout omit CalculiX; Core, listed in the plan as C did for [#45], beside the Commands line E8-05 adds; `CLAUDE.md` is a `merge.sh` security trigger, so the user merges L's PR), [#514] (`vtk.rs`'s header, which E4-03's quality cell data edits), [#525] (an `Index` violation sited past a tag's last triangle, which E4-03's report would print; today only `Display` reads sites); [#302] if the coincident-node check is the slowest test on the meshes E4-03 inspects; [#369] if E8-01's long-call helper lists `crates/rumi-jobs`; [#530] if an E8-03 tool calls `nodal_stress` outside `run_static_with` | E8 exit criterion: a fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (R7; `user` oracle, the human watches), with `rumi-cli`'s scripted session green in the local gate | done |
-| CAD healing |  | After "Lens assembly run" and the v1 rows (ADR-0022: healing on the Gmsh path is not v1; E4-14's prototype half, in `rumi-mesh-gmsh` before `fragment`). Starts from the one method H's probes support: the barrel cut by each lens, then `fragment` with `Geometry.OCCBooleanGlue` 0, which bonds Lens 1 and Lens 3 of the Cooke STEP as exported (`12-cad-healing.md`: `probe2.py`, `probe4.py`); handles the orphan faces a `removeTool=False` cut leaves (`11-quirks.md`, 2026-10-11); needs a face identity better than area signatures (ADR-0022, Decision). Lens 2 (a rim that meshes only trimmed, a contact with no shared face) only after the user decides the optical trim or tied contact (which supersedes ADR-0019's "no MPCs": the user's). Moves up when a real export with only interference defects lands, or the user decides Lens 2 (ADR-0022, Consequences) | the Cooke STEP as exported meshes through `mesh_step` with Lens 1 and Lens 3 each sharing an interior surface with the barrel and every optical face's area unchanged within a `rumi-core::tolerance` constant, in the local gate | later |
+| M |  | CAD healing (R3; `/roadmap next` 2026-10-13, the order as written: the last v1 row, L done on PR [#586]). After L and the v1 rows (ADR-0022: healing on the Gmsh path is not v1; E4-14's prototype half, in `rumi-mesh-gmsh` before `fragment`). Starts from the one method H's probes support: the barrel cut by each lens, then `fragment` with `Geometry.OCCBooleanGlue` 0, which bonds Lens 1 and Lens 3 of the Cooke STEP as exported (`12-cad-healing.md`: `probe2.py`, `probe4.py`); handles the orphan faces a `removeTool=False` cut leaves (`11-quirks.md`, 2026-10-11); needs a face identity better than area signatures (ADR-0022, Decision). Lens 2 (a rim that meshes only trimmed, a contact with no shared face) only after the user decides the optical trim or tied contact (which supersedes ADR-0019's "no MPCs": the user's). Lens 2's decision is asked only if a milestone needs it: the exit criterion is Lens 1 and Lens 3 (ADR-0022, Consequences). The healing milestone runs first: it carries the risk the kill row names. Second milestone, the verified bug plan [#572] left: [#601] (`crates/rumi-mcp/src/tools.rs:283` maps a negative convection `h` to `unknown_face`, a bad value, not a missing face), with [#602] on the same lines (kinds from substring matches on Gmsh stderr and face names: match the typed `rumi_mesh_gmsh::Error`, anchor the rest on the Display prefix, a test per kind) and [#647] (`inspect` on a non-mesh run id fails with `io`); their kinds are spec E8-01's (`agent_docs/specs/E8-01-mcp-tools.md`, approved, Core: listed in the plan as C did for [#45]), so the same spec edit settles [#611] and [#620]. Conditional absorbs: [#302] if the coincident-node check is the slowest test on the Cooke mesh; [#646] if the healing item edits `open_mesh`; [#511] if the plan lists `msh.rs` | the Cooke STEP as exported meshes through `mesh_step` with Lens 1 and Lens 3 each sharing an interior surface with the barrel and every optical face's area unchanged within a `rumi-core::tolerance` constant, in the local gate; a negative `h` and a non-mesh run id are request errors of the kind spec E8-01 names | next |
 
 ### rumi v2: in-house kernel and mesher
 
@@ -125,7 +127,7 @@ Per row, the signal that makes the agent stop and ask the user whether to pivot.
 | J / R3 | Superseded 2026-10-11 by H (the user replaced the `wait` on [#380]; history in the Change log); the row is J since 2026-10-11 | none |
 | CAD healing prototype / R3 | Did not fire: ADR-0022 picked the scripted fixture at H's end (2026-10-11), so the row is I, "Triplet fixture"; the healing row has its own signal below | none |
 | I / R3 | A planar-seat triplet does not bond all three lenses through `fragment` by the end of its fixture milestone. Did not fire: all three lenses bond on `triplet.step` (PR [#434], O1, 2026-10-11) | cut the run to the lenses that bond, or continue? Tied contact stays with the healing decision |
-| CAD healing / R3 | The interference cut changes an optical face's area beyond tolerance or loses a shared face at its first milestone | trim the optical face, tied contact (supersedes ADR-0019), or cut? |
+| M / R3 | The interference cut changes an optical face's area beyond tolerance or loses a shared face at its first milestone (the healing milestone; the row is M since 2026-10-13) | trim the optical face, tied contact (supersedes ADR-0019), or cut? |
 
 ## Shared tables
 
@@ -239,7 +241,7 @@ Adjust estimates as we learn.
 | E4-11 | Corpus scoreboard: per-model pass/fail, min dihedral, max aspect, count, time; JSON in the run dir; regression check in the local gate |  | E4-06, E1-08 | 1 |
 | E4-12 | Auto-minimizer: shrink failing point sets / STEP entity sets to smallest repro; store in `fixtures/repro/` |  | E4-06 | 1.5 |
 | E4-13 | `rumi-mesh-axi`: 2D CDT of cross-section + revolve/sweep → Hex8/Wedge6 (deferred until Hex elements exist) | [SPEC] | E5-01 | 2 |
-| E4-14 | Healing before `fragment` on the Gmsh path: interference, gaps and unmeshable rims in real exports (E1-07); spike (row H, done: `12-cad-healing.md`, ADR-0022), then the prototype in `rumi-mesh-gmsh` (row "CAD healing", after v1: ADR-0022 picked the scripted triplet fixture, row I, for v1). E3-10 is v2's in-house healing | [ADR] | E1-07, E4-04 | 3 |
+| E4-14 | Healing before `fragment` on the Gmsh path: interference, gaps and unmeshable rims in real exports (E1-07); spike (row H, done: `12-cad-healing.md`, ADR-0022), then the prototype in `rumi-mesh-gmsh` (row M, "CAD healing", next 2026-10-13: ADR-0022 picked the scripted triplet fixture, row I, for v1). E3-10 is v2's in-house healing | [ADR] | E1-07, E4-04 | 3 |
 
 #### E5 — FEM core and thermal (G5: all analytic thermal benchmarks pass; MMS convergence order verified)
 
@@ -302,7 +304,10 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
-- 2026-10-13 (plan [#572] done, headless): row L done on PR [#586]: O1–O4 green (`rumi` chains mesh → thermal → structural on `bar.step` and matches u = αΔT·x; the three stdio MCP servers `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` list input schemas and return the CLI's content-hashed run ids, with long calls as `rumi-jobs` jobs; `inspect` gives the regular and right-corner tets' closed-form dihedrals and aspect ratios, with quality as VTK cell data; `docs/agent-guide.md` is held to the tool table by a contract test). E8 exit criterion met: the user watched a fresh agent run the bar from the guide alone and answered go on [#658] (R7). [#369], [#514], [#525], [#568] closed with it; still related: [#94], [#302], [#530], [#563]. Left for later rows, filed from reviews: [#601], [#602], [#603] (changes O1's acceptance test, the user's), [#604], [#611] and [#620] (the approved E8-01 spec, Core), [#623], [#630], [#645], [#646], [#647], [#648] (a test tolerance, ADR-0011), [#652] (`CLAUDE.md` over its 80-line target, Core). `CLAUDE.md`, `Cargo.toml`, `Cargo.lock` and `scripts/` changed, so `merge.sh` may leave the merge to the user.
+- 2026-10-13 (`/roadmap next`, headless): M = CAD healing next, the order as written: the last v1 row (L done on PR [#586]; v2 is after v1). Its exit criterion needs no decision from the user: Lens 1 and Lens 3 bond by the one method H's probes support (the barrel cut by each lens, then `fragment` with `Geometry.OCCBooleanGlue` 0); Lens 2 stays behind the user's optical-trim or tied-contact decision (ADR-0022), asked only if a milestone needs it. No kill criterion fired: PR [#586] needed no paired phos-core PR (OQ-9); no re-export of E1-07 landed (`fixtures/step/` holds a541054's), so M runs on the Cooke STEP as exported. Weighed: one verified bug, [#601] (`tools.rs:283` maps a negative convection `h` to `unknown_face`; not fail-open), so M's second milestone takes it with [#602] on the same lines (kinds from substring matches on Gmsh stderr and face names) and [#647] (`inspect` on a non-mesh run id gives `io`), whose kinds are spec E8-01 questions: the plan lists the approved spec as Core and settles [#611] and [#620] in the same edit; the healing milestone runs first (it carries the risk the kill row names). Closed as fixed elsewhere: the 21 accepted CRs of plan [#572] whose work items merged in PR [#586] without a `Closes` line for the CR: [#587] ([#588]), [#590] ([#576]), [#591] ([#577]), [#592] ([#605]), [#593] ([#608]), [#594] and [#595] ([#606]), [#613] ([#614]), [#615] ([#580]), [#616] ([#625]), [#617] ([#627]), [#618] ([#628]), [#619] ([#626]), [#629] ([#632]), [#633] and [#634] ([#581]), [#635] ([#636]), [#637] ([#583]), [#638] ([#639]), [#640] ([#641]), [#650] ([#651]); [#540] stays open, rejected. No review: the pick adds and moves no row. Runner-up: B-rep core (v2's first row, R5), which needs the human for E1-05 (the phos-core NURBS survey, OQ-1's scope) before its spec; after M, v1 is complete, so the user may want to run `/roadmap` before the director reaches v2. 32 issues deferred: [#324], [#350], [#358], [#363], [#364], [#365], [#448], [#452] (OQ-12: the next plan listing `scripts/check-immutable.sh`), [#362] (`scripts/lint-predicates.sh`), [#226], [#563], [#530] (the next item with a test that changes `resolve`, `steady_run_with`/`fixed_selection`/`constraints`, or `nodal_stress`), [#511] (the next item with a test that touches `msh.rs`), [#630] (`rumi-mcp/tests/stdio.rs`), [#646] (`open_mesh`: M, if its healing item edits that function), [#645] (`rumi-validate/src/inspect.rs`, a public API), [#466], [#603], [#648] (each edits an existing test, ADR-0011: the next plan listing its file with the user's `tests-changed-approved` label), [#542], [#565], [#567] (the next item editing `rumi-ccx`; no row lists it), [#623] (a row that runs many jobs per server), [#604] (the next appended quirk entry or `rmcp` client dev-dependency), [#652] (`CLAUDE.md`, Core, the user's), [#94] (a consumer outside rumi reads `VolumeMesh`), [#443] (a one-time `cargo clean` per clone, the operator's), [#44] (the human's ADR-0011 verdict), [#79], [#287] (cure's managed lines), [#81], [#87] (CI turned back on). [#302] stays M's conditional absorb.
+
+- 2026-10-13 (plan [#572] done, headless): row L done on PR \[#586\]: O1–O4 green (`rumi` chains mesh → thermal → structural on `bar.step` and matches u = αΔT·x; the three stdio MCP servers `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` list input schemas and return the CLI's content-hashed run ids, with long calls as `rumi-jobs` jobs; `inspect` gives the regular and right-corner tets' closed-form dihedrals and aspect ratios, with quality as VTK cell data; `docs/agent-guide.md` is held to the tool table by a contract test). E8 exit criterion met: the user watched a fresh agent run the bar from the guide alone and answered go on [#658] (R7). [#369], [#514], [#525], [#568] closed with it; still related: [#94], [#302], [#530], [#563]. Left for later rows, filed from reviews: [#601], [#602], [#603] (changes O1's acceptance test, the user's), [#604], [#611] and [#620] (the approved E8-01 spec, Core), [#623], [#630], [#645], [#646], [#647], [#648] (a test tolerance, ADR-0011), [#652] (`CLAUDE.md` over its 80-line target, Core). `CLAUDE.md`, `Cargo.toml`, `Cargo.lock` and `scripts/` changed, so `merge.sh` may leave the merge to the user.
+
 - 2026-10-12 (`/roadmap next`, headless): L = Agents next, the order as written and the runner-up on record since 2026-10-06 (K done on PR [#496]; its MCP tools wrap the Tet10 mesh and solver APIs K changed, ADR-0024). No kill criterion fired: PR [#496] needed no paired phos-core PR (OQ-9), no re-export of E1-07 landed (`fixtures/step/` holds a541054's) and the user has not decided Lens 2, so "CAD healing" stays last. Weighed: no open verified bug ([#525] is cosmetic today, only `Display` reads sites; [#530]'s one caller in the repo is guarded by `solve_elastic`); both are hardening L's tools would read or call, so L takes [#525] with E4-03's report and weighs [#530]; [#568] (Core doc, CalculiX missing from the subprocess boundary) rides the `CLAUDE.md` line E8-05 adds; [#514] rides E4-03's `vtk.rs` edit; [#94] is re-weighed in L, as plan [#472] asked, before a tool serialises `VolumeMesh`. Closed as fixed elsewhere: the 16 accepted CRs of plan [#472] whose work items merged in PR [#496] without a `Closes` line for the CR: [#520] ([#521]), [#524] ([#526]), [#528] ([#531]), [#529] ([#532]), [#535] ([#536]), [#538] and [#541] ([#539]), [#543] ([#495]), [#544] ([#546]), [#547] ([#548]), [#549] ([#550]), [#551] ([#552]), [#553] ([#557]), [#554] ([#558]), [#555] ([#560]), [#566] ([#571]); [#540] stays open, rejected. ADR header: 0023 and 0024 accepted. Condition for later rows (PR [#496]): `ci.yml` has no CalculiX step; the row that turns CI back on installs both oracles there. No review: the pick adds and moves no row. Runner-up: CAD healing, after the v1 rows as written and waiting on a real export with only interference defects or the user's Lens 2 decision. 22 issues deferred: [#324], [#350], [#358], [#363], [#364], [#365], [#448], [#452] (OQ-12: the next plan listing `scripts/check-immutable.sh`), [#362] (the next plan listing `scripts/lint-predicates.sh`), [#226] (the next item with a test that changes `resolve`'s signature), [#563] (the next item with a test that changes `steady_run_with`, `fixed_selection` or `constraints`), [#511] (the next item with a test that touches `msh.rs`), [#466] (the next plan listing `triplet_run.rs` with the user's `tests-changed-approved` label: its fix deletes assertion lines, ADR-0011), [#542], [#565], [#567] (the next item editing `rumi-ccx`; no row after K lists it), [#443] (a one-time `cargo clean` per clone, the operator's), [#44] (the human's ADR-0011 verdict), [#79], [#287] (cure's managed lines), [#81], [#87] (CI turned back on).
 
 - 2026-10-12 (plan [#472] done, headless): row K done on PR [#496]: O1–O5 green (a Tet10 cantilever under self-weight matches Timoshenko's tip deflection within `CANTILEVER_TIP_REL`; a Tet10 bar held at both ends and heated carries σ_zz = −EαΔT on every tet and every node; `rumi-validate` checks the mid-edge indices without growing its check list; CalculiX 2.23, pinned through micromamba and run as a subprocess by the new `rumi-ccx`, agrees with rumi on the bar and on `triplet.step` within `XCHECK_T` and `XCHECK_U_REL`). ADR-0024 (quadratic tets) accepted at M1. [#35], [#36], [#37], [#223], [#225], [#235], [#236], [#241], [#242], [#270], [#311] closed. Left for later rows, filed from reviews: [#511], [#514], [#525], [#530], [#542], [#563], [#565], [#567], [#568] (`CLAUDE.md`'s subprocess boundary and layout omit CalculiX, Core); still related: [#94], [#226], [#302], [#466]. `CLAUDE.md`, `Cargo.toml`, `Cargo.lock`, `agent_docs/adr/` and `agent_docs/oracles/` changed, so `merge.sh` may leave the merge to the user.
@@ -648,10 +653,65 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#57]: https://github.com/ELEOptics/rumi/issues/57
 [#571]: https://github.com/ELEOptics/rumi/issues/571
 [#572]: https://github.com/ELEOptics/rumi/issues/572
+[#576]: https://github.com/ELEOptics/rumi/issues/576
+[#577]: https://github.com/ELEOptics/rumi/issues/577
 [#58]: https://github.com/ELEOptics/rumi/issues/58
+[#580]: https://github.com/ELEOptics/rumi/issues/580
+[#581]: https://github.com/ELEOptics/rumi/issues/581
+[#583]: https://github.com/ELEOptics/rumi/issues/583
+[#586]: https://github.com/ELEOptics/rumi/issues/586
+[#587]: https://github.com/ELEOptics/rumi/issues/587
+[#588]: https://github.com/ELEOptics/rumi/issues/588
+[#590]: https://github.com/ELEOptics/rumi/issues/590
+[#591]: https://github.com/ELEOptics/rumi/issues/591
+[#592]: https://github.com/ELEOptics/rumi/issues/592
+[#593]: https://github.com/ELEOptics/rumi/issues/593
+[#594]: https://github.com/ELEOptics/rumi/issues/594
+[#595]: https://github.com/ELEOptics/rumi/issues/595
 [#60]: https://github.com/ELEOptics/rumi/issues/60
+[#601]: https://github.com/ELEOptics/rumi/issues/601
+[#602]: https://github.com/ELEOptics/rumi/issues/602
+[#603]: https://github.com/ELEOptics/rumi/issues/603
+[#604]: https://github.com/ELEOptics/rumi/issues/604
+[#605]: https://github.com/ELEOptics/rumi/issues/605
+[#606]: https://github.com/ELEOptics/rumi/issues/606
+[#608]: https://github.com/ELEOptics/rumi/issues/608
 [#61]: https://github.com/ELEOptics/rumi/issues/61
+[#611]: https://github.com/ELEOptics/rumi/issues/611
+[#613]: https://github.com/ELEOptics/rumi/issues/613
+[#614]: https://github.com/ELEOptics/rumi/issues/614
+[#615]: https://github.com/ELEOptics/rumi/issues/615
+[#616]: https://github.com/ELEOptics/rumi/issues/616
+[#617]: https://github.com/ELEOptics/rumi/issues/617
+[#618]: https://github.com/ELEOptics/rumi/issues/618
+[#619]: https://github.com/ELEOptics/rumi/issues/619
 [#62]: https://github.com/ELEOptics/rumi/issues/62
+[#620]: https://github.com/ELEOptics/rumi/issues/620
+[#623]: https://github.com/ELEOptics/rumi/issues/623
+[#625]: https://github.com/ELEOptics/rumi/issues/625
+[#626]: https://github.com/ELEOptics/rumi/issues/626
+[#627]: https://github.com/ELEOptics/rumi/issues/627
+[#628]: https://github.com/ELEOptics/rumi/issues/628
+[#629]: https://github.com/ELEOptics/rumi/issues/629
+[#630]: https://github.com/ELEOptics/rumi/issues/630
+[#632]: https://github.com/ELEOptics/rumi/issues/632
+[#633]: https://github.com/ELEOptics/rumi/issues/633
+[#634]: https://github.com/ELEOptics/rumi/issues/634
+[#635]: https://github.com/ELEOptics/rumi/issues/635
+[#636]: https://github.com/ELEOptics/rumi/issues/636
+[#637]: https://github.com/ELEOptics/rumi/issues/637
+[#638]: https://github.com/ELEOptics/rumi/issues/638
+[#639]: https://github.com/ELEOptics/rumi/issues/639
+[#640]: https://github.com/ELEOptics/rumi/issues/640
+[#641]: https://github.com/ELEOptics/rumi/issues/641
+[#645]: https://github.com/ELEOptics/rumi/issues/645
+[#646]: https://github.com/ELEOptics/rumi/issues/646
+[#647]: https://github.com/ELEOptics/rumi/issues/647
+[#648]: https://github.com/ELEOptics/rumi/issues/648
+[#650]: https://github.com/ELEOptics/rumi/issues/650
+[#651]: https://github.com/ELEOptics/rumi/issues/651
+[#652]: https://github.com/ELEOptics/rumi/issues/652
+[#658]: https://github.com/ELEOptics/rumi/issues/658
 [#74]: https://github.com/ELEOptics/rumi/issues/74
 [#79]: https://github.com/ELEOptics/rumi/issues/79
 [#81]: https://github.com/ELEOptics/rumi/issues/81
@@ -663,17 +723,3 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#94]: https://github.com/ELEOptics/rumi/issues/94
 [#98]: https://github.com/ELEOptics/rumi/issues/98
 [#99]: https://github.com/ELEOptics/rumi/issues/99
-[#601]: https://github.com/ELEOptics/rumi/issues/601
-[#602]: https://github.com/ELEOptics/rumi/issues/602
-[#603]: https://github.com/ELEOptics/rumi/issues/603
-[#604]: https://github.com/ELEOptics/rumi/issues/604
-[#611]: https://github.com/ELEOptics/rumi/issues/611
-[#620]: https://github.com/ELEOptics/rumi/issues/620
-[#623]: https://github.com/ELEOptics/rumi/issues/623
-[#630]: https://github.com/ELEOptics/rumi/issues/630
-[#645]: https://github.com/ELEOptics/rumi/issues/645
-[#646]: https://github.com/ELEOptics/rumi/issues/646
-[#647]: https://github.com/ELEOptics/rumi/issues/647
-[#648]: https://github.com/ELEOptics/rumi/issues/648
-[#652]: https://github.com/ELEOptics/rumi/issues/652
-[#658]: https://github.com/ELEOptics/rumi/issues/658
