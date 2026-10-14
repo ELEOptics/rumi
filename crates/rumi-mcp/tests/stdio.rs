@@ -1,0 +1,161 @@
+//! E8-02 (#580) O2 acceptance: the bar's thermal-structural session over the stdio servers.
+//! oracle: property the run ids over MCP equal the ones `call` gives in process (ADR-0010 content hash)
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+/// A server process and the JSON-RPC lines it speaks.
+struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next: u64,
+}
+
+impl Server {
+    fn start(bin: &str, runs: &PathBuf) -> Server {
+        let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug")
+            .join(bin);
+        let mut child = Command::new(exe)
+            .arg("--runs")
+            .arg(runs)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("server starts");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut s = Server {
+            child,
+            stdin,
+            stdout,
+            next: 1,
+        };
+        s.request(
+            "initialize",
+            json!({"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "bar_over_mcp", "version": "0"}}),
+        );
+        s.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        s
+    }
+
+    fn send(&mut self, msg: &Value) {
+        writeln!(self.stdin, "{msg}").unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next;
+        self.next += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let mut line = String::new();
+            assert!(
+                self.stdout.read_line(&mut line).unwrap() > 0,
+                "server closed"
+            );
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["id"] == id {
+                assert!(msg.get("error").is_none(), "{msg}");
+                return msg["result"].clone();
+            }
+        }
+    }
+
+    /// A tool call's result object (the first text content, parsed).
+    fn call(&mut self, tool: &str, args: Value) -> Value {
+        let r = self.request("tools/call", json!({"name": tool, "arguments": args}));
+        assert_ne!(r["isError"], true, "{r}");
+        serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    fn tool_names(&mut self) -> Vec<String> {
+        let r = self.request("tools/list", json!({}));
+        r["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// Given the three stdio servers on one runs root; when a client meshes `bar.step`, solves it thermally
+/// (one end at 300 K, one at 400 K) and structurally, the thermal call through `submit`, `status` and
+/// `result`; then each run id is the one the in-process `call` gives, and every server lists the job tools.
+#[test]
+#[ignore = "#580: the three stdio servers do not exist yet"]
+fn bar_over_mcp() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_over_mcp");
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+    let mesh_req = json!({"step_path": step, "size_mm": 5.0, "order": "linear"});
+    let thermal_req = json!({
+        "mesh": mesh_req,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 100.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+
+    let mut mesh = Server::start("rumi-mcp-mesh", &runs);
+    let mut thermal = Server::start("rumi-mcp-thermal", &runs);
+    let mut structural = Server::start("rumi-mcp-structural", &runs);
+    for (server, tool) in [
+        (&mut mesh, "mesh"),
+        (&mut thermal, "thermal_steady"),
+        (&mut structural, "structural_static"),
+    ] {
+        let names = server.tool_names();
+        for want in [tool, "submit", "status", "result", "cancel"] {
+            assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+        }
+    }
+
+    let direct_mesh = rumi_mcp::call("mesh", &mesh_req.to_string(), &runs).expect("direct mesh");
+    assert_eq!(mesh.call("mesh", mesh_req)["run_id"], direct_mesh.run_id);
+
+    let job = thermal.call(
+        "submit",
+        json!({"tool": "thermal_steady", "request": thermal_req}),
+    );
+    let job_id = job["job_id"].clone();
+    let thermal_run = loop {
+        let status = thermal.call("status", json!({"job_id": job_id}));
+        match status["state"].as_str().unwrap() {
+            "running" => std::thread::sleep(std::time::Duration::from_millis(100)),
+            "done" => break thermal.call("result", json!({"job_id": job_id}))["run_id"].clone(),
+            other => panic!("job ended {other}: {status}"),
+        }
+    };
+    let direct_thermal =
+        rumi_mcp::call("thermal_steady", &thermal_req.to_string(), &runs).expect("direct thermal");
+    assert_eq!(thermal_run, direct_thermal.run_id);
+
+    let structural_req = json!({
+        "thermal_run_id": thermal_run, "t_ref_k": 293.15,
+        "materials": {"gmsh:1": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "rollers": [
+            {"axis": "z", "at_mm": 0.0, "fix": "z"},
+            {"axis": "x", "at_mm": 0.0, "fix": "x"},
+            {"axis": "y", "at_mm": 0.0, "fix": "y"}
+        ],
+        "mounts": [{"at_mm": [10.0, 0.0, 0.0], "u_mm": [0.0, null, null]}]
+    });
+    let direct = rumi_mcp::call("structural_static", &structural_req.to_string(), &runs)
+        .expect("direct structural");
+    assert_eq!(
+        structural.call("structural_static", structural_req)["run_id"],
+        direct.run_id
+    );
+}
