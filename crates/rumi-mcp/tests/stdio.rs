@@ -215,3 +215,56 @@ fn direct_unknown_tool_is_invalid_request() {
     };
     assert_eq!(body["kind"], "invalid_request", "{r}");
 }
+
+impl Server {
+    /// A tool call that must be an error: its body (`kind`, `detail`).
+    fn call_err(&mut self, tool: &str, args: Value) -> Value {
+        let r = self.request("tools/call", json!({"name": tool, "arguments": args}));
+        assert_eq!(r["isError"], true, "{r}");
+        match r.get("structuredContent") {
+            Some(s) => s.clone(),
+            None => serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap(),
+        }
+    }
+}
+
+/// Given `rumi-mcp-mesh`; when a client asks for the `result` of an unknown job, of a job whose `mesh`
+/// request names a missing `step_path`, of a just-submitted job still running, and of a cancelled job;
+/// then the error kinds are `unknown_job`, `step_not_found`, `job_not_done` and `job_cancelled`.
+/// oracle: spec E8-01 (Error kinds and job lifecycle)
+#[test]
+fn job_errors_over_mcp() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("job_errors_over_mcp");
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+    let mut mesh = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-mesh"), &runs);
+
+    let unknown = mesh.call_err("result", json!({"job_id": "no-such-job"}));
+    assert_eq!(unknown["kind"], "unknown_job", "{unknown}");
+
+    let missing = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-such.step");
+    let bad = mesh.call(
+        "submit",
+        json!({"tool": "mesh", "request": {"step_path": missing, "size_mm": 5.0, "order": "linear"}}),
+    );
+    let failed = loop {
+        let status = mesh.call("status", json!({"job_id": bad["job_id"]}));
+        if status["state"] != "running" {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(failed["state"], "failed", "{failed}");
+    let err = mesh.call_err("result", json!({"job_id": bad["job_id"]}));
+    assert_eq!(err["kind"], "step_not_found", "{err}");
+
+    let slow = mesh.call(
+        "submit",
+        json!({"tool": "mesh", "request": {"step_path": step, "size_mm": 5.0, "order": "linear"}}),
+    );
+    let running = mesh.call_err("result", json!({"job_id": slow["job_id"]}));
+    assert_eq!(running["kind"], "job_not_done", "{running}");
+    let cancelled = mesh.call("cancel", json!({"job_id": slow["job_id"]}));
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    let err = mesh.call_err("result", json!({"job_id": slow["job_id"]}));
+    assert_eq!(err["kind"], "job_cancelled", "{err}");
+}
