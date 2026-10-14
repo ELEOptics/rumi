@@ -66,8 +66,8 @@ Committed `overlap3.step`: SHA-256 `babfc88d172d2cff46809ed33a5c9a2299e47cdb122f
 
 ## Cooke optical faces (before any heal)
 
-Read from the unhealed STEP with Gmsh 4.15.2 (`python3 -I probe.py "Cooke Triplet Barrel Demo.step"`, the Gmsh
-venv's `bin` on `PATH`; the script is kept out of the tree). A face's STEP-order entity tag is in the first column.
+Read from the unhealed STEP with Gmsh 4.15.2 by the script below (run it from a directory outside the repo as
+`python3 -I probe.py "<path>/fixtures/step/Cooke Triplet Barrel Demo.step"`, the Gmsh venv's `bin` on `PATH`). A face's STEP-order entity tag is in the first column.
 A_CAD is `gmsh.model.occ.getMass(2, tag)`. The rim radius a and rim z are the mean over `gmsh.model.getValue` of
 points on the face's boundary curves (their radii spread by 0.003 mm, so a is given to 1 µm); the apex is
 `gmsh.model.getClosestPoint(2, tag, [0, 0, zq])` for axis points beyond each end. A `getBoundingBox` of a
@@ -83,3 +83,77 @@ surface within `PROBE`. Its distance to the sphere through rim and apex is the l
 | `opt:1` | Lens 1, 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749182, 3.225423) | 0.0003 |
 | `opt:4` | Lens 3, 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749304, 15.11375) | 0.0011 |
 | `opt:5` | Lens 3, 5 | 184.640350 | 7.499 | 16.3706 | 17.9697 | 18.4 | (0, 3.74897, 17.581427) | 0.0019 |
+
+`probe.py`:
+
+```python
+import math, sys
+import gmsh
+
+STEP = sys.argv[1]
+TAGS = {"opt:0": 2, "opt:1": 3, "opt:4": 6, "opt:5": 5}
+PROBE = 1e-3  # rumi-core::tolerance::PROBE (mm)
+
+gmsh.initialize()
+gmsh.option.setNumber("General.Terminal", 0)
+gmsh.model.add("probe")
+gmsh.model.occ.importShapes(STEP)
+gmsh.model.occ.synchronize()
+occ, m = gmsh.model.occ, gmsh.model
+print("gmsh", gmsh.__version__)
+
+def rim(tag):
+    pts = []
+    for _, c in m.getBoundary([(2, tag)], oriented=False):
+        lo, hi = m.getParametrizationBounds(1, abs(c))
+        n = 64
+        for i in range(n):
+            t = lo[0] + (hi[0] - lo[0]) * i / n
+            pts.append(m.getValue(1, abs(c), [t]))
+    a = sum(math.hypot(p[0], p[1]) for p in pts) / len(pts)
+    z = sum(p[2] for p in pts) / len(pts)
+    return a, z
+
+def apex(tag, rim_z):
+    best = None
+    for zq in (rim_z - 100.0, rim_z + 100.0):
+        c = m.getClosestPoint(2, tag, [0, 0, zq])[0]
+        r = math.hypot(c[0], c[1])
+        if best is None or r < best[0]:
+            best = (r, c[2])
+    return best[1]
+
+print("tag | surface | A_CAD | a | rim z | apex z | R | probe point | off sphere | faces within PROBE | inside")
+for name, tag in TAGS.items():
+    A = occ.getMass(2, tag)
+    a, zr = rim(tag)
+    za = apex(tag, zr)
+    s = abs(zr - za)
+    R = (a * a + s * s) / (2 * s)
+    zc = za + R if zr > za else za - R  # sphere centre on the axis
+    # the sphere's z at y = a/2, then the face's closest point to it
+    zsph = zc + (-1 if zr > za else 1) * math.sqrt(R * R - (a / 2) ** 2)
+    q = m.getClosestPoint(2, tag, [0, a / 2, zsph])[0]
+    q = [round(v, 6) + 0.0 for v in q]
+    off = abs(math.dist(q, [0, 0, zc]) - R)
+    n_near = sum(1 for _, t in m.getEntities(2)
+                 if math.dist(m.getClosestPoint(2, t, q)[0], q) < PROBE)
+    inside = m.isInside(2, tag, list(m.getParametrization(2, tag, q)), True)
+    print(f"{name} | {tag} | {A:.6f} | {a:.3f} | {zr:.4f} | {za:.4f} | {R:.3g} | "
+          f"(0, {q[1]:.6f}, {q[2]:.6f}) | {off:.4f} | {n_near} | {inside}")
+gmsh.finalize()
+```
+
+It prints (A_CAD, a, rim z, apex z and R match the table exactly; the probe-point and distance columns are
+reproduced to 1e-4 mm, not to the last digit: the table's probe points came from an earlier run of this probe whose
+sphere-point step was not kept, and they differ by at most 4e-5 mm; each is still inside its face, the only surface
+within `PROBE`, and off the sphere by the distances shown):
+
+```text
+gmsh 4.15.2
+tag | surface | A_CAD | a | rim z | apex z | R | probe point | off sphere | faces within PROBE | inside
+opt:0 | 2 | 297.970369 | 9.498 | 2.1554 | -0.0012 | 22 | (0, 4.748827, 0.519378) | 0.0018 | 1 | 1
+opt:1 | 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749208, 3.225422) | 0.0003 | 1 | 1
+opt:4 | 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749324, 15.113751) | 0.0011 | 1 | 1
+opt:5 | 5 | 184.640350 | 7.499 | 16.3706 | 17.9697 | 18.4 | (0, 3.748993, 17.581422) | 0.0019 | 1 | 1
+```
