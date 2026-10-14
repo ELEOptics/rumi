@@ -12,7 +12,9 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range, a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
 | `triplet.faces.json` | face map for `triplet.step`: `opt:0` ... `opt:5`, phos-core's interface indices (ADR-0023), the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-12 |
-| `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). Kept as is; healing is a later row (ADR-0022) | Onshape export, by hand | Onshape, before 2026-10 |
+| `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
+| `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
+| `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -51,3 +53,23 @@ python3 triplet.py
 As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp; it also writes the
 face map. Committed `triplet.step`: SHA-256 `70564846dbefa789312d6420f29c1c90aaba23b32e4d96042e0d550555ccbb23`.
 Committed `triplet.faces.json`: SHA-256 `8785ddabcc4964ddd9590bc6b0232b10d2e821febd0a72402556d94c983aa10e`.
+
+## Cooke optical faces (before any heal)
+
+Read from the unhealed STEP with Gmsh 4.15.2 (`python3 -I probe.py "Cooke Triplet Barrel Demo.step"`, the Gmsh
+venv's `bin` on `PATH`; the script is kept out of the tree). A face's STEP-order entity tag is in the first column.
+A_CAD is `gmsh.model.occ.getMass(2, tag)`. The rim radius a and rim z are the mean over `gmsh.model.getValue` of
+points on the face's boundary curves (their radii spread by 0.003 mm, so a is given to 1 µm); the apex is
+`gmsh.model.getClosestPoint(2, tag, [0, 0, zq])` for axis points beyond each end. A `getBoundingBox` of a
+BSpline face is its control box, wider than the face (Lens 1's reads r 12.18), so a is not taken from it. The sag
+is s = |rim z - apex z| and the sphere through rim and apex has R = (a^2 + s^2) / (2 s). The probe point is
+`getClosestPoint(2, tag, [0, a/2, z_sphere])` rounded to 1e-6 mm, inside the trimmed face (`isInside`) and the only
+surface within `PROBE`. Its distance to the sphere through rim and apex is the last column: all are far below
+`FACET_SAG` (0.04 mm), so O2's bound holds.
+
+| Tag | Face | A_CAD (mm²) | a (mm) | rim z (mm) | apex z (mm) | R (mm) | probe point (mm) | off the sphere (mm) |
+|---|---|---|---|---|---|---|---|---|
+| `opt:0` | Lens 1, 2 | 297.970369 | 9.498 | 2.1554 | -0.0012 | 22.0 | (0, 4.748798, 0.519372) | 0.0018 |
+| `opt:1` | Lens 1, 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749182, 3.225423) | 0.0003 |
+| `opt:4` | Lens 3, 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749304, 15.11375) | 0.0011 |
+| `opt:5` | Lens 3, 5 | 184.640350 | 7.499 | 16.3706 | 17.9697 | 18.4 | (0, 3.74897, 17.581427) | 0.0019 |
