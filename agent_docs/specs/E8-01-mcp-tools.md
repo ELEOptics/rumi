@@ -1,6 +1,6 @@
 # E8-01 (#574): MCP tools, requests, errors, jobs and CLI
 
-- Status: draft
+- Status: approved 2026-10-13 (#589)
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 

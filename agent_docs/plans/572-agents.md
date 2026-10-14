@@ -179,6 +179,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: approved (row: Choose, add or reorder rows, milestone acceptance within the plan): 4 outcomes and their oracles, 15 work items in 4 milestones; no contested Approach cells.
 - 2026-10-13 headless: CR [#587] accepted (row: Split, CR triage, commit order, wave dispatch): `rust-version` 1.88 makes clippy `collapsible_if` fail twice in `rumi-mesh-gmsh`; new item [#588] fixes it and [#575] runs after it.
 - 2026-10-13 [#589] (user): approve
+- 2026-10-13 headless: E8-01 spec Status set to approved, recording the user's approval on [#589] (row: Split, CR triage, commit order, wave dispatch).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
