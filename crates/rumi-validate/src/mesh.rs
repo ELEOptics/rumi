@@ -118,14 +118,23 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             report.violations.extend(out_of_range(&site, tri));
         }
         if mids.len() != corners {
+            // A tag with no corner triangle has no triangle to site: site the mesh and name the tag.
+            let (site, tag_note) = if corners == 0 {
+                (Site::Mesh, format!("tag {tag:?} "))
+            } else {
+                (
+                    Site::Face {
+                        tag: tag.clone(),
+                        triangle: mids.len().min(corners - 1),
+                    },
+                    String::new(),
+                )
+            };
             report.violations.push(Violation {
                 check: Check::Index,
-                site: Site::Face {
-                    tag: tag.clone(),
-                    triangle: mids.len().min(corners.saturating_sub(1)),
-                },
+                site,
                 why: format!(
-                    "breaks boundary_mids parallel to boundary (boundary_mids: {}, boundary: {corners})",
+                    "{tag_note}breaks boundary_mids parallel to boundary (boundary_mids: {}, boundary: {corners})",
                     mids.len()
                 ),
             });

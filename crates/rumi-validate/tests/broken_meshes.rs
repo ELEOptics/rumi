@@ -302,3 +302,43 @@ fn surplus_boundary_mids_site() {
         "violations: {report}"
     );
 }
+
+#[test]
+fn mids_only_tag_site() {
+    // oracle: spec issue 642 (review M3 round 1, finding 4) and ADR-0024: a `boundary_mids` tag with no
+    // `boundary` triangles is sited at the mesh and named in the text, never at a triangle it does not have.
+    // The same Tet10 tet as above; tag "gmsh:2" has one mids entry and no corner triangles.
+    let nodes = vec![
+        p(0., 0., 0.),
+        p(1., 0., 0.),
+        p(0., 1., 0.),
+        p(0., 0., 1.),
+        p(0.5, 0., 0.),
+        p(0.5, 0.5, 0.),
+        p(0., 0.5, 0.),
+        p(0., 0., 0.5),
+        p(0.5, 0., 0.5),
+        p(0., 0.5, 0.5),
+    ];
+    let mut m = mesh(nodes, vec![[0, 1, 2, 3]], vec![[0, 2, 1]]);
+    m.tet_mids = vec![[4, 5, 6, 7, 8, 9]];
+    m.boundary_mids = BTreeMap::from([
+        ("gmsh:1".to_string(), vec![[4, 5, 6]]),
+        ("gmsh:2".to_string(), vec![[4, 5, 6]]),
+    ]);
+    let report = m.validate();
+    assert!(
+        report
+            .violations()
+            .iter()
+            .any(|v| v.check == Check::Index && v.site == Site::Mesh && v.why.contains("gmsh:2")),
+        "no Index violation at Site::Mesh naming the tag: {report}"
+    );
+    assert!(
+        !report.violations().iter().any(|v| matches!(
+            &v.site,
+            Site::Face { tag, .. } if tag == "gmsh:2"
+        )),
+        "a violation sited at a triangle the tag does not have: {report}"
+    );
+}
