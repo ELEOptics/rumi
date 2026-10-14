@@ -133,6 +133,8 @@ Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --run
 | [#599] | An unknown tool is reported before the request file is read (review M1 finding 11) | forced (spec E8-01 puts `invalid_request` first) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::unknown_tool_before_reading_file` | [#598] |
 | [#600] | A non-UTF-8 argument is a usage error, not a panic (review M1 finding 12) | forced (`args_os`, the finding's fix) | `crates/rumi-cli/src/main.rs`, `crates/rumi-cli/tests/cli.rs` | `crates/rumi-cli/tests/cli.rs::non_utf8_argument_is_usage_error` | [#599] |
 | [#608] | `CLAUDE.md` Gotchas names only `ruststep` as unpinned (CR [#593]) | forced (the CR's fix: [#575] pinned `rmcp`; `CLAUDE.md` Core, accepted by the user on [#607]) | `CLAUDE.md` | none (doc fix) | none |
+| [#609] | An unreadable `step_path` gives `step_not_found`, tested (review M1 round 2, finding 2) | forced (the finding's fix: a `#[cfg(unix)]` mode-000 file pins the `File::open` branch [#596] added to `tools.rs`) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::unreadable_step_is_step_not_found` | none |
+| [#610] | `singular_thermal_is_solve_failed` names its oracle (review M1 round 2, finding 3) | forced (the finding's fix; `workflow.md`, TDD, Oracles) | `crates/rumi-mcp/tests/tools.rs` | none (a doc comment line) | [#609] |
 
 ### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
 
@@ -194,6 +196,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: backlog [#596], [#597], [#598], [#599], [#600] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches a file M1 already changed. [#601], [#602], [#604] stay backlog. [#603] changes the O1 acceptance test, which is the user's call, so it stays backlog too.
 - 2026-10-13 [#607] (user): accpet
 - 2026-10-13 headless: CR [#593] accepted on [#607]'s answer `accpet`, read as `accept` (a transposition; rejecting with "accpet" as the reason would contradict it) (row: Split, CR triage, commit order, wave dispatch); new item [#608] fixes `CLAUDE.md`'s Gotchas line.
+- 2026-10-13 headless: review M1 round 2 (0 blocking, 3 backlog). Backlog [#609] and [#610] into M1 (row: Split, CR triage, commit order, wave dispatch): each is small and named, and touches `crates/rumi-mcp/tests/tools.rs`, a file M1 already changed. [#611] stays backlog: it edits the approved E8-01 spec, which is Core and needs a CR.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -218,13 +221,12 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#583]: https://github.com/ELEOptics/rumi/issues/583
 [#584]: https://github.com/ELEOptics/rumi/issues/584
 [#585]: https://github.com/ELEOptics/rumi/issues/585
+[#586]: https://github.com/ELEOptics/rumi/pull/586
 [#587]: https://github.com/ELEOptics/rumi/issues/587
 [#588]: https://github.com/ELEOptics/rumi/issues/588
 [#589]: https://github.com/ELEOptics/rumi/issues/589
 [#590]: https://github.com/ELEOptics/rumi/issues/590
 [#591]: https://github.com/ELEOptics/rumi/issues/591
-[#586]: https://github.com/ELEOptics/rumi/pull/586
-[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#592]: https://github.com/ELEOptics/rumi/issues/592
 [#593]: https://github.com/ELEOptics/rumi/issues/593
 [#594]: https://github.com/ELEOptics/rumi/issues/594
@@ -242,3 +244,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#606]: https://github.com/ELEOptics/rumi/issues/606
 [#607]: https://github.com/ELEOptics/rumi/issues/607
 [#608]: https://github.com/ELEOptics/rumi/issues/608
+[#609]: https://github.com/ELEOptics/rumi/issues/609
+[#610]: https://github.com/ELEOptics/rumi/issues/610
+[#611]: https://github.com/ELEOptics/rumi/issues/611
+[#94]: https://github.com/ELEOptics/rumi/issues/94
