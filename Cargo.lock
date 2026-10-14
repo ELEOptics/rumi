@@ -996,6 +996,11 @@ name = "rumi-mcp"
 version = "0.1.0"
 dependencies = [
  "rmcp",
+ "rumi-core",
+ "rumi-mesh-gmsh",
+ "rumi-thermal",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

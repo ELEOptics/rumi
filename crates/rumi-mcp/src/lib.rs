@@ -1,1 +1,62 @@
-//! rumi's tool table and MCP servers (ADR-0008). Skeleton: the tools arrive with the E8-01 items.
+//! rumi's tool table and MCP servers (ADR-0008): [`tools`] lists the tools, [`call`] runs one on a request
+//! JSON (spec E8-01). Each tool wraps one typed core function and adds no numerics.
+
+use std::path::Path;
+
+mod tools;
+
+/// One tool of the table.
+pub struct Tool {
+    /// The tool's name.
+    pub name: &'static str,
+    /// What it does.
+    pub description: &'static str,
+    /// JSON Schema of its request.
+    pub input_schema: serde_json::Value,
+}
+
+/// A successful call.
+#[derive(Debug)]
+pub struct ToolOutput {
+    /// The run id.
+    pub run_id: String,
+    /// The result object.
+    pub result: serde_json::Value,
+}
+
+/// A failed call.
+#[derive(Debug)]
+pub struct ToolError {
+    /// Stable kind.
+    pub kind: &'static str,
+    /// Free text.
+    pub detail: String,
+}
+
+/// The table.
+pub fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "mesh",
+            description: "Mesh a STEP file with Gmsh into a run; returns its run id, counts, regions and face tags.",
+            input_schema: tools::schema::<tools::MeshRequest>(),
+        },
+        Tool {
+            name: "thermal_steady",
+            description: "Meshes a STEP file and solves steady heat conduction; returns the thermal run id.",
+            input_schema: tools::schema::<tools::ThermalRequest>(),
+        },
+    ]
+}
+
+/// Runs the tool `tool` on the request JSON `request`, with runs written under `runs_root`.
+pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    match tool {
+        "mesh" => tools::mesh(request, runs_root),
+        "thermal_steady" => tools::thermal_steady(request, runs_root),
+        other => Err(tools::err(
+            "invalid_request",
+            format!("unknown tool: {other}"),
+        )),
+    }
+}
