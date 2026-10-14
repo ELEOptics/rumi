@@ -154,6 +154,8 @@ lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their sch
 | [#628] | A direct call of an unknown tool gives `invalid_request` (CR [#618]) | forced (spec E8-01, Error kinds; `rumi_mcp::call` already does) | `crates/rumi-mcp/src/server.rs`, `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-mcp/tests/stdio.rs::direct_unknown_tool_is_invalid_request` | [#627] |
 | [#621] | Job error paths tested over MCP (review M2 round 1, finding 6) | forced (the finding's fix; spec E8-01's job lifecycle and Error kinds) | `crates/rumi-mcp/tests/stdio.rs` | `crates/rumi-mcp/tests/stdio.rs::job_errors_over_mcp` | [#628] |
 | [#622] | `bar_over_mcp`'s status polling has a deadline (review M2 round 1, finding 7) | forced (the finding's fix: panic once polling passes `SILENCE`, so a job stuck in `running` fails the gate instead of hanging it) | `crates/rumi-mcp/tests/stdio.rs` | none (harness guard; no assertion changes) | [#621] |
+| [#632] | `direct_unknown_tool_is_invalid_request` reads its error through `call_err` (CR [#629]) | forced (the CR's fix: `call_err` already does the parse) | `crates/rumi-mcp/tests/stdio.rs` | none (refactor; the test stays green) | none |
+| [#631] | `jobs.rs`'s doc names `RandomState`'s keys as per thread, not per process (review M2 round 2, finding 3) | forced (the finding's fix: std seeds `RandomState` keys per thread and bumps them per call) | `crates/rumi-jobs/src/jobs.rs` | none (doc comment) | none |
 
 ### M3: Inspect a mesh GitHub: `P572 M3: Inspect a mesh`
 
@@ -214,6 +216,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: review M2 round 1 (4 blocking, 5 backlog). CRs [#616], [#617], [#618] and [#619] accepted (row: Split, CR triage, commit order, wave dispatch); they become new items [#625], [#627], [#628] and [#626]. [#617] is a new test, not an edit of `bar_over_mcp`'s assertions.
 - 2026-10-13 headless: backlog [#621] and [#622] into M2 (row: Split, CR triage, commit order, wave dispatch): each is small and named, in `crates/rumi-mcp/tests/stdio.rs`, which M2 already changed. [#620] (an E8-01 spec contradiction, Core) and [#623] (a job limit, which needs a spec kind) stay backlog.
 - 2026-10-13 headless: [#624]: [#580] built the servers as a hand-written `rmcp` `ServerHandler`, not `#[tool_router]` (its commit says why); the Approach cell and Constraints' `macros` "for the servers" describe the plan, not the code. `macros` stays on through `rmcp`'s defaults.
+- 2026-10-13 headless: review M2 round 2 (1 blocking, 2 backlog). CR [#629] accepted (row: Split, CR triage, commit order, wave dispatch); it becomes new item [#632].
+- 2026-10-13 headless: backlog [#631] into M2 (row: Split, CR triage, commit order, wave dispatch): small and named, a doc comment in `crates/rumi-jobs/src/jobs.rs`, which M2 already changed. [#630] (a blocking test-only job) stays backlog.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
@@ -282,3 +286,7 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 [#627]: https://github.com/ELEOptics/rumi/issues/627
 [#628]: https://github.com/ELEOptics/rumi/issues/628
 [#94]: https://github.com/ELEOptics/rumi/issues/94
+[#629]: https://github.com/ELEOptics/rumi/issues/629
+[#630]: https://github.com/ELEOptics/rumi/issues/630
+[#631]: https://github.com/ELEOptics/rumi/issues/631
+[#632]: https://github.com/ELEOptics/rumi/issues/632
