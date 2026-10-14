@@ -137,7 +137,7 @@ Demo: `scripts/check.sh` runs `bar_session`; by hand, `rumi mesh mesh.json --run
 | [#610] | `singular_thermal_is_solve_failed` names its oracle (review M1 round 2, finding 3) | forced (the finding's fix; `workflow.md`, TDD, Oracles) | `crates/rumi-mcp/tests/tools.rs` | none (a doc comment line) | [#609] |
 | [#612] | The unreadable-STEP test removes a stale `locked.step` before writing it (review M1 round 3, finding 1) | forced (the finding's fix: an existing mode-000 file can be deleted but not written, so a panicked run must not wedge the next) | `crates/rumi-mcp/tests/tools.rs` | `crates/rumi-mcp/tests/tools.rs::unreadable_step_is_step_not_found` passes with a mode-000 `locked.step` already present | none |
 
-### M2: MCP servers over stdio GitHub: `P572 M2: MCP servers over stdio`
+### M2: MCP servers over stdio ✅ done 2026-10-13 GitHub: `P572 M2: MCP servers over stdio`
 
 Demo: `bar_over_mcp` in the gate; by hand, `npx @modelcontextprotocol/inspector target/debug/rumi-mcp-thermal`
 lists `thermal_steady`, `submit`, `status`, `result` and `cancel` with their schemas. Proves: O2
@@ -218,6 +218,8 @@ and watches it finish the bar's thermal-structural run (R7). Proves: O4
 - 2026-10-13 headless: [#624]: [#580] built the servers as a hand-written `rmcp` `ServerHandler`, not `#[tool_router]` (its commit says why); the Approach cell and Constraints' `macros` "for the servers" describe the plan, not the code. `macros` stays on through `rmcp`'s defaults.
 - 2026-10-13 headless: review M2 round 2 (1 blocking, 2 backlog). CR [#629] accepted (row: Split, CR triage, commit order, wave dispatch); it becomes new item [#632].
 - 2026-10-13 headless: backlog [#631] into M2 (row: Split, CR triage, commit order, wave dispatch): small and named, a doc comment in `crates/rumi-jobs/src/jobs.rs`, which M2 already changed. [#630] (a blocking test-only job) stays backlog.
+- 2026-10-13 headless: review M2 round 3: 0 blocking, 0 backlog, nothing pulled in; M2 ticked. The full `scripts/check.sh` is green on 0b4c7a7 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-13 headless: M2 accepted (row: milestone acceptance within the plan): O2's oracle is a machine oracle (`property`: the same inputs give the same content-hashed run id, ADR-0010). `bar_over_mcp` is unskipped and green, and `tools_list_gives_input_schemas` covers O2's input schemas.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#369]: https://github.com/ELEOptics/rumi/issues/369
