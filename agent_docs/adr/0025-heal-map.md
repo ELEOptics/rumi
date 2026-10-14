@@ -23,7 +23,8 @@ is copied into the run as a hashed input `heal.json` and read by `mesh.py`. It h
 and `cut`, a list of `[object, tool]` name pairs. `mesh.py` applies it before `fragment`: first every `drop` solid
 (and every curve with no adjacent surface), then each `cut` (the object cut by the tool, `removeTool=False`, the result
 keeping the object's name). A `cut` tool may not be dropped, so every tool enters the `fragment` and no orphan face can
-arise; an unknown or repeated name, or a dropped tool, fails with a `heal.json:` prefix naming it. Without the file the
+arise; an unknown or repeated name, or a dropped tool, fails with a `heal.json:` prefix naming it. After `generate(3)` of a run with a heal map, `mesh.py` calls `removeDuplicateNodes()`: the `cut` and `fragment` leave
+coincident nodes on the seam, which `rumi-validate` `conformity` rejects (`11-quirks.md`, 2026-10-14). Without the file the
 run is unchanged. The face identity the healed model needs is the existing point face map, located after the boolean.
 
 ## Consequences
