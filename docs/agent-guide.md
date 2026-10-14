@@ -1,0 +1,165 @@
+# Agent guide
+
+How to run a mesh, thermal and structural analysis with the `rumi` command line or the MCP servers, and what
+to check after each step. The tool names and error kinds below are held to the code by
+`crates/rumi-cli/tests/contract.rs::guide_matches_tools`. The full request and result contract is
+`agent_docs/specs/E8-01-mcp-tools.md`.
+
+## Sequence
+
+Run the tools in this order; each takes the run id of the one before it.
+
+1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
+2. `inspect` that mesh run. Check: the first report line says `no violation`, and the worst tets
+   (smallest aspect ratio, widest dihedral angle) are not slivers.
+3. `thermal_steady` on the same `mesh` object. Check: a run id. It meshes again, so its upstream is the mesh run
+   of step 1 (same request, same id).
+4. `structural_static` with `thermal_run_id` set to step 3's id. Check: a run id, and `nodal.json` in its run
+   directory holds `u_mm` at every node; compare it with a closed form when you have one.
+
+Rules for every call:
+
+- Units are in the field names: mm, K, Pa, W. Axes are `x`, `y`, `z`.
+- A run id is a hash of the request and its upstream runs: the same request gives the same id, anywhere.
+- Paths in a request (`step_path`) are relative to the working directory. A `<stem>.faces.json` beside the
+  STEP names its faces; a region or face without a name is `gmsh:<id>`.
+- Runs are written to `<runs>/<run id>/` (`--runs`, default `runs`). Every run holds `manifest.json`
+  with its `upstream` run ids.
+- A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
+  and exits 2. Over MCP it is a tool result with `isError: true` and `{"kind", "detail"}`. Fix the request and
+  call again; nothing is cached or half-written for you to clean up.
+- Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` only.
+
+## Tools
+
+`rumi tools` prints these with their JSON Schemas. `rumi <tool> <request.json> [--runs <dir>]` runs one; `-`
+reads the request from stdin.
+
+| Tool | Request | Prints |
+| -- | -- | -- |
+| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`) | the run id |
+| `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
+
+Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
+`axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
+`conductivity_w_per_m_k` and `materials` need one entry per region.
+
+## Long calls
+
+Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`) also has the tools
+`submit` (`{"tool", "request"}`, returns a `job_id` at once), `status`, `result` and `cancel` (each takes
+`{"job_id"}`). The CLI runs every tool to completion.
+
+## Errors
+
+| Kind | Meaning | Fix |
+| -- | -- | -- |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
+| `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs` | use the same `--runs` as the call that made it |
+| `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
+| `gmsh_failed` | Gmsh ran and failed (a bad STEP or face map) | check the STEP and its `.faces.json` |
+| `invalid_mesh` | the mesh fails a validation check | change `size_mm` or the geometry |
+| `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>` |
+| `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
+| `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
+| `io` | any other file error | check the path and permissions |
+| `not_implemented` | that path has no implementation yet | do not retry; choose another path |
+| `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
+| `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
+| `job_not_done` | `result` on a running job | call `status` until it is `done` |
+| `job_cancelled` | `result` on a cancelled job | submit again |
+| `internal` | anything else | report it with the request |
+
+The three an agent meets first, with the lines `rumi` prints (the bar fixtures of the worked session, one
+fault each):
+
+```
+error: step_not_found: ../../fixtures/step/no_such.step: No such file or directory (os error 2)
+error: unknown_face: face selection: convection on no_such_face, which no boundary face has
+error: unknown_region: material: regions with no conductivity: gmsh:1; conductivity for no region of the mesh: no_such_region
+```
+
+## Worked session: a 100 mm bar
+
+`fixtures/step/bar.step` is a 10 mm by 10 mm bar, 100 mm along z, one solid (region `gmsh:1`). Both ends are
+held at 393.15 K (100 K above the 293.15 K stress-free temperature), the bar is free to expand, and three
+rollers remove rigid-body motion. The closed form is u = alpha * dT * x, so the far end moves
+2.3e-5 * 100 * 100 = 0.23 mm. Run from the repository root, with Gmsh on `PATH`
+(`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`).
+
+Step 1, mesh. `mesh.json`:
+
+```json
+{"step_path": "fixtures/step/bar.step", "size_mm": 5.0, "order": "linear"}
+```
+
+```
+$ rumi mesh mesh.json --runs runs/
+57d3d83b1159d6a7e0722f2b2f8af15da1c03b356dcdf8fb7972ca1c9ea49866
+```
+
+Step 2, inspect, with `inspect.json` `{"mesh_run_id": "57d3d83b1159d6a7e0722f2b2f8af15da1c03b356dcdf8fb7972ca1c9ea49866", "worst": 3}`:
+
+```
+$ rumi inspect inspect.json --runs runs/
+a0941768446b677d1b76fd4865353ead04bd8a265e863635681a4b7c1314b2fb
+ran index, orientation, conformity, watertightness, manifoldness, euler; no violation
+worst 3 of 434 tets (aspect ratio, dihedral range in degrees):
+tet 80: aspect 0.3343, dihedral 18.16 to 149.45
+tet 78: aspect 0.3616, dihedral 19.12 to 147.38
+tet 85: aspect 0.4342, dihedral 22.89 to 138.39
+dihedral histogram (10 degree bins from 0):
+  0- 10: 0
+ 10- 20: 3
+ ...
+```
+
+(The histogram continues to 170-180; the lines between are cut here.) No violation and no tet below aspect 0.3:
+go on.
+
+Step 3, thermal. `thermal.json`:
+
+```json
+{
+  "mesh": {"step_path": "fixtures/step/bar.step", "size_mm": 5.0, "order": "linear"},
+  "fixed": [
+    {"axis": "z", "at_mm": 0.0, "t_k": 393.15},
+    {"axis": "z", "at_mm": 100.0, "t_k": 393.15}
+  ],
+  "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+}
+```
+
+```
+$ rumi thermal_steady thermal.json --runs runs/
+ff881d9ff308d69cc68faa78501f910b2d8ee50f19c7a6dd7370881d7ff3480d
+```
+
+`runs/ff881d9f.../manifest.json` lists the mesh run `57d3d83b...` under `upstream`.
+
+Step 4, structural. `structural.json` takes the thermal id:
+
+```json
+{
+  "thermal_run_id": "ff881d9ff308d69cc68faa78501f910b2d8ee50f19c7a6dd7370881d7ff3480d",
+  "t_ref_k": 293.15,
+  "materials": {"gmsh:1": {"e_pa": 69000000000.0, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+  "rollers": [
+    {"axis": "x", "at_mm": 0.0, "fix": "x"},
+    {"axis": "y", "at_mm": 0.0, "fix": "y"},
+    {"axis": "z", "at_mm": 0.0, "fix": "z"}
+  ]
+}
+```
+
+```
+$ rumi structural_static structural.json --runs runs/
+9145aba8d3942078635fb65ac75e32ce59de9af960ce087c639839f0d7c14c8e
+```
+
+Check: in `runs/9145aba8.../nodal.json` the node at (0, 0, 100) has `u_mm` `[0.0, 0.0, 0.2299999999999981]`,
+which is the closed-form 0.23 mm.

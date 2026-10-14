@@ -32,6 +32,13 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
   (No fake numbers). Displays as `no check ran`, `ran index, orientation, ...; no violation`, or each violation.
+- `inspect(&VolumeMesh) -> Inspection` (`src/inspect.rs`): runs `validate()` for the `Report` and, when the
+  index check passed, gives every tet's min and max dihedral and aspect ratio (`tets()`, `TetQuality`), the
+  worst `WORST` (10) tets (`worst()`, lowest aspect ratio first, ties by tet index), the dihedral histogram
+  (`histogram()`) and the `Report` unchanged (`report()`, ADR-0021). `AspectRatio` is the normalised radius
+  ratio 3·r_in/R_circ (Shewchuk 2002, "What is a good linear finite element?"): 1 for a regular tet, towards
+  0 for a sliver, 0 for a zero-volume tet. A tet with a zero-area face is left out. `Display` prints the
+  report, the worst tets and the histogram.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`), displayed lower-case (`orientation`); `Check::ALL` lists them in check order.
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`):

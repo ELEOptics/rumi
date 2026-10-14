@@ -15,6 +15,8 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Hooks: `git config core.hooksPath .githooks` once per clone (pre-commit runs the tests-touched check).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
+- Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
+  servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches, and the
   script tests when `scripts/` changed; the full gate when `Cargo.toml` or `Cargo.lock` changed)
 - License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
@@ -54,8 +56,8 @@ On top of `agent_docs/agents/workflow.md`:
   textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002). A file ported from
   permissive code keeps the original copyright and license notice in its header (ADR-0013). A port or binding
   of a restrictively licensed program counts as that program (weka and tritet are Triangle; ADR-0016).
-- **Subprocess boundary.** OCCT and Gmsh run only as separate processes exchanging files
-  (`tools/oracle-occt`, `tools/oracle-gmsh`). Never a link dependency.
+- **Subprocess boundary.** OCCT, Gmsh and CalculiX run only as separate processes exchanging files
+  (`tools/oracle-occt`, `tools/oracle-gmsh`, `tools/oracle-calculix`). Never a link dependency.
 - **Tests are immutable.** Add tests freely. Changing an existing assertion, tolerance or expected value
   needs an ADR and the human's `tests-changed-approved` label on the PR. Every `#[ignore]` states why and
   names the issue that removes it: `#[ignore = "#<issue>: why"]`. A bare `#[ignore]` fails (ADR-0011).
@@ -82,6 +84,6 @@ oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/
 `.githooks/`, and every public API phos-core or phos consumes (a breaking change needs a follow-up in that repo).
 
 ## Gotchas
-- `rmcp` and `ruststep` are `"*"` in `Cargo.toml`: pin them in the first item that uses them. Verify every
+- `ruststep` is `"*"` in `Cargo.toml`: pin it in the first item that uses it. Verify every
   crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
 - Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).

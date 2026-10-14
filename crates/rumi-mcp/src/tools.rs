@@ -1,0 +1,534 @@
+//! The `mesh`, `inspect`, `thermal_steady` and `structural_static` tools: request DTOs that convert to the core types (no core type gains a
+//! derive, ADR-0009), the calls, and the core-error to error-kind map (spec E8-01).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rmcp::schemars::{self, JsonSchema};
+use rumi_core::{
+    BodyForce, Conductivity, Cte, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress,
+    Temperature,
+};
+use rumi_jobs::Run;
+use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
+use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
+use rumi_thermal::{Axis, Convection, FacePlane};
+use rumi_validate::{WORST, inspect as inspect_mesh};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{ToolError, ToolOutput};
+
+/// An error of kind `kind`.
+pub(crate) fn err(kind: &'static str, detail: impl Into<String>) -> ToolError {
+    ToolError {
+        kind,
+        detail: detail.into(),
+    }
+}
+
+/// Parses `request` into a DTO; any failure is `invalid_request`.
+pub(crate) fn parse<T: for<'de> Deserialize<'de>>(request: &str) -> Result<T, ToolError> {
+    serde_json::from_str(request).map_err(|e| err("invalid_request", e.to_string()))
+}
+
+/// The element order of a mesh.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum OrderDto {
+    /// Tet4.
+    #[default]
+    Linear,
+    /// Tet10.
+    Quadratic,
+}
+
+/// A coordinate axis.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum AxisDto {
+    /// x.
+    X,
+    /// y.
+    Y,
+    /// z.
+    Z,
+}
+
+impl From<AxisDto> for Axis {
+    fn from(a: AxisDto) -> Axis {
+        match a {
+            AxisDto::X => Axis::X,
+            AxisDto::Y => Axis::Y,
+            AxisDto::Z => Axis::Z,
+        }
+    }
+}
+
+/// `mesh` request (also nested in `thermal_steady`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct MeshRequest {
+    /// STEP file, read relative to the working directory; a `<stem>.faces.json` beside it names faces.
+    step_path: PathBuf,
+    /// Element size at most, in mm (> 0).
+    size_mm: f64,
+    /// `linear` (Tet4, default) or `quadratic` (Tet10).
+    #[serde(default)]
+    order: OrderDto,
+}
+
+impl MeshRequest {
+    fn spec(&self) -> Result<MeshSpec, ToolError> {
+        if self.size_mm <= 0.0 {
+            return Err(err("invalid_request", "size_mm must be > 0"));
+        }
+        Ok(MeshSpec {
+            size: Length::new(self.size_mm),
+            order: match self.order {
+                OrderDto::Linear => ElementOrder::Linear,
+                OrderDto::Quadratic => ElementOrder::Quadratic,
+            },
+        })
+    }
+
+    fn step(&self) -> Result<&Path, ToolError> {
+        let not_found = |e: String| {
+            err(
+                "step_not_found",
+                format!("{}: {e}", self.step_path.display()),
+            )
+        };
+        let meta = std::fs::metadata(&self.step_path).map_err(|e| not_found(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(not_found("not a file".to_string()));
+        }
+        std::fs::File::open(&self.step_path).map_err(|e| not_found(e.to_string()))?;
+        Ok(&self.step_path)
+    }
+}
+
+/// `inspect` request.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct InspectRequest {
+    /// 64-hex id of a `mesh` run under the runs root.
+    mesh_run_id: String,
+    /// How many worst elements the report lists (default 10).
+    #[serde(default = "default_worst")]
+    worst: usize,
+}
+
+fn default_worst() -> usize {
+    WORST
+}
+
+/// A boundary plane held at a temperature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FixedDto {
+    /// Axis normal to the plane.
+    axis: AxisDto,
+    /// The plane's coordinate along `axis`, in mm.
+    at_mm: f64,
+    /// The temperature, in K.
+    t_k: f64,
+}
+
+/// Convection on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ConvectionDto {
+    /// A face name from the face map, or `gmsh:<id>`.
+    face: String,
+    /// Heat transfer coefficient, in W/(m²·K).
+    h_w_per_m2_k: f64,
+    /// Ambient temperature, in K.
+    ambient_k: f64,
+}
+
+/// `thermal_steady` request.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct ThermalRequest {
+    /// The mesh to solve on.
+    mesh: MeshRequest,
+    /// Every boundary face in each plane is held at its temperature.
+    fixed: Vec<FixedDto>,
+    /// Convective faces (default none).
+    #[serde(default)]
+    convection: Vec<ConvectionDto>,
+    /// Region name to conductivity in W/(m·K), one entry per region.
+    conductivity_w_per_m_k: BTreeMap<String, f64>,
+    /// Uniform heat generation in W/m³ (default 0).
+    #[serde(default)]
+    heat_generation_w_per_m3: f64,
+}
+
+/// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct RollerDto {
+    /// Axis normal to the plane.
+    axis: AxisDto,
+    /// The plane's coordinate along `axis`, in mm.
+    at_mm: f64,
+    /// The displacement component held at zero.
+    fix: AxisDto,
+}
+
+/// A mount (ADR-0019): displacement components in mm, `null` leaves a component free.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[schemars(crate = "rmcp::schemars")]
+enum MountDto {
+    /// Every node of a face.
+    Face(FaceMountDto),
+    /// The mesh node at a point.
+    Point(PointMountDto),
+}
+
+/// A mount on a face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FaceMountDto {
+    /// A face name from the face map, or `gmsh:<id>`.
+    face: String,
+    /// `[x, y, z]` displacement in mm, each a number or `null`.
+    u_mm: [Option<f64>; 3],
+}
+
+/// A mount at a point.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PointMountDto {
+    /// `[x, y, z]` of a mesh node, in mm.
+    at_mm: [f64; 3],
+    /// `[x, y, z]` displacement in mm, each a number or `null`.
+    u_mm: [Option<f64>; 3],
+}
+
+/// An isotropic thermo-elastic material.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct MaterialDto {
+    /// Young's modulus, in Pa.
+    e_pa: f64,
+    /// Poisson's ratio.
+    nu: f64,
+    /// Coefficient of thermal expansion, in 1/K.
+    alpha_per_k: f64,
+}
+
+/// `structural_static` request.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct StructuralRequest {
+    /// 64-hex id of a thermal run.
+    thermal_run_id: String,
+    /// The stress-free temperature, in K.
+    t_ref_k: f64,
+    /// Region name to material, one entry per region.
+    materials: BTreeMap<String, MaterialDto>,
+    /// Body force `[x, y, z]` in N/m³ (default zeros).
+    #[serde(default)]
+    body_force_n_per_m3: [f64; 3],
+    /// Rollers.
+    rollers: Vec<RollerDto>,
+    /// Mounts (default none).
+    #[serde(default)]
+    mounts: Vec<MountDto>,
+    /// Also write per-region nodal stress (default false).
+    #[serde(default)]
+    nodal_stress: bool,
+}
+
+/// JSON Schema of a request type.
+pub(crate) fn schema<T: JsonSchema>() -> Value {
+    serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
+}
+
+/// Maps a `rumi_mesh_gmsh::Error`'s text to a kind; the error is flattened to text by `rumi-thermal`, so
+/// both paths go through the text.
+fn gmsh_kind(text: &str) -> &'static str {
+    if text.contains("is not usable") {
+        "gmsh_unavailable"
+    } else if text.contains("invalid mesh") {
+        "invalid_mesh"
+    } else if text.contains("run directory") {
+        "io"
+    } else {
+        "gmsh_failed"
+    }
+}
+
+fn core_error(e: &rumi_core::Error) -> ToolError {
+    match e {
+        rumi_core::Error::NotImplemented { .. } => err("not_implemented", e.to_string()),
+        rumi_core::Error::Failed { what, detail } => {
+            let kind = match *what {
+                "gmsh" => gmsh_kind(detail),
+                "face selection" | "convection" => "unknown_face",
+                "mount" if detail.contains("no face tag") => "unknown_face",
+                "mount" => "bad_mount",
+                "material" => "unknown_region",
+                "io" => "io",
+                "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
+                _ => "internal",
+            };
+            err(kind, e.to_string())
+        }
+        _ => err("internal", e.to_string()),
+    }
+}
+
+/// `mesh`.
+pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: MeshRequest = parse(req)?;
+    let spec = req.spec()?;
+    let step = req.step()?;
+    let (run, mesh) = rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
+        .map_err(|e| err(gmsh_kind(&e.to_string()), e.to_string()))?;
+    let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
+    let run_id = run.id.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({
+            "run_id": run_id,
+            "nodes": mesh.nodes.len(),
+            "tets": mesh.tets.len(),
+            "regions": regions,
+            "faces": mesh.boundary.keys().collect::<Vec<_>>(),
+        }),
+        run_id,
+    })
+}
+
+/// `inspect`.
+pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    use std::fmt::Write;
+    let req: InspectRequest = parse(req)?;
+    let (id, mesh_run) = existing_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
+    let worst = req.worst;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
+        use rumi_mesh_gmsh::Error as E;
+        let kind = match &e {
+            E::InvalidMesh(_) => "invalid_mesh",
+            E::GmshUnavailable { .. } => "gmsh_unavailable",
+            E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
+            E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+            _ => "internal",
+        };
+        err(kind, e.to_string())
+    })?;
+    let got = inspect_mesh(&mesh);
+    // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
+    let mut ranked = got.tets().to_vec();
+    ranked.sort_by(|x, y| {
+        (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
+    });
+    let mut report = format!("{}\n", got.report());
+    let _ = writeln!(
+        report,
+        "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
+        worst.min(ranked.len()),
+        got.tets().len()
+    );
+    for q in ranked.iter().take(worst) {
+        let _ = writeln!(
+            report,
+            "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
+            q.tet,
+            q.aspect_ratio.value(),
+            q.min_dihedral.radians().to_degrees(),
+            q.max_dihedral.radians().to_degrees()
+        );
+    }
+    report.push_str("dihedral histogram (10 degree bins from 0):\n");
+    for (k, n) in got.histogram().iter().enumerate() {
+        let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
+    }
+    let lows: Vec<Ratio> = got
+        .tets()
+        .iter()
+        .map(|q| Ratio::new(q.min_dihedral.radians()))
+        .collect();
+    let aspects: Vec<Ratio> = got
+        .tets()
+        .iter()
+        .map(|q| Ratio::new(q.aspect_ratio.value()))
+        .collect();
+    if lows.len() != mesh.tets.len() {
+        return Err(err(
+            "invalid_mesh",
+            format!(
+                "{} of {} tets have quality values; the cell data need one per tet",
+                lows.len(),
+                mesh.tets.len()
+            ),
+        ));
+    }
+    let cells: [(&str, &[Ratio]); 2] = [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
+    let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
+    let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
+    let worst_text = worst.to_string();
+    let run = Run::create(
+        runs_root,
+        "rumi-inspect",
+        env!("CARGO_PKG_VERSION"),
+        &[("worst", worst_text.as_bytes())],
+        &[mesh_run],
+    )
+    .map_err(io)?;
+    std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
+    std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+    let run_id = run.id.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id, "report": report }),
+        run_id,
+    })
+}
+
+/// `thermal_steady`.
+pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: ThermalRequest = parse(req)?;
+    let spec = req.mesh.spec()?;
+    let mut fixed = Vec::new();
+    for f in req.fixed {
+        fixed.push((
+            FacePlane {
+                axis: f.axis.into(),
+                at: Length::new(f.at_mm),
+            },
+            Temperature::new(f.t_k),
+        ));
+    }
+    let mut convection = Vec::new();
+    for c in req.convection {
+        convection.push(Convection {
+            face: c.face,
+            h: HeatTransferCoeff::new(c.h_w_per_m2_k),
+            ambient: Temperature::new(c.ambient_k),
+        });
+    }
+    let mut k = BTreeMap::new();
+    for (region, v) in req.conductivity_w_per_m_k {
+        k.insert(region, Conductivity::new(v));
+    }
+    let q = req.heat_generation_w_per_m3;
+    let step = req.mesh.step()?;
+    let id = rumi_thermal::run_steady_meshed(
+        step,
+        &spec,
+        &fixed,
+        &convection,
+        &k,
+        HeatGeneration::new(q),
+        runs_root,
+    )
+    .map_err(|e| core_error(&e))?;
+    let run_id = id.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id }),
+        run_id,
+    })
+}
+
+/// The run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
+/// `field` is the request field `id` came from; the errors name it.
+fn existing_run(field: &str, id: &str, runs_root: &Path) -> Result<(String, RunId), ToolError> {
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(err(
+            "invalid_request",
+            format!("{field} must be 64 lowercase hex digits"),
+        ));
+    }
+    let run: RunId = serde_json::from_value(Value::String(id.to_string()))
+        .map_err(|e| err("invalid_request", format!("{field}: {e}")))?;
+    if !runs_root.join(id).join("manifest.json").is_file() {
+        return Err(err(
+            "run_not_found",
+            format!("{field}: no run {id} under {}", runs_root.display()),
+        ));
+    }
+    Ok((id.to_string(), run))
+}
+
+/// `structural_static`.
+pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: StructuralRequest = parse(req)?;
+    let (_, thermal_run) = existing_run("thermal_run_id", &req.thermal_run_id, runs_root)?;
+    let t_ref = Temperature::new(req.t_ref_k);
+    let mut materials = BTreeMap::new();
+    for (region, m) in req.materials {
+        materials.insert(
+            region,
+            ElasticMaterial {
+                e: Stress::new(m.e_pa),
+                nu: Ratio::new(m.nu),
+                alpha: Cte::new(m.alpha_per_k),
+            },
+        );
+    }
+    let mut body_force = [BodyForce::default(); 3];
+    for (slot, v) in body_force.iter_mut().zip(req.body_force_n_per_m3) {
+        *slot = BodyForce::new(v);
+    }
+    let mut rollers = Vec::new();
+    for r in req.rollers {
+        rollers.push((
+            FacePlane {
+                axis: r.axis.into(),
+                at: Length::new(r.at_mm),
+            },
+            Axis::from(r.fix),
+        ));
+    }
+    let mut mounts = Vec::new();
+    for m in req.mounts {
+        let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
+        mounts.push(match m {
+            MountDto::Face(f) => Mount::Face {
+                name: f.face,
+                u: u_of(f.u_mm),
+            },
+            MountDto::Point(p) => Mount::Point {
+                at: Point3 {
+                    x: Length::new(p.at_mm[0]),
+                    y: Length::new(p.at_mm[1]),
+                    z: Length::new(p.at_mm[2]),
+                },
+                u: u_of(p.u_mm),
+            },
+        });
+    }
+    let run = rumi_structural::run_static_with(
+        &thermal_run,
+        &StaticInput {
+            t_ref,
+            materials: &materials,
+            body_force,
+            rollers: &rollers,
+            mounts: &mounts,
+            nodal_stress: req.nodal_stress,
+        },
+        runs_root,
+    )
+    .map_err(|e| core_error(&e))?;
+    let run_id = run.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id }),
+        run_id,
+    })
+}

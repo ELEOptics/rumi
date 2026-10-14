@@ -1,0 +1,10 @@
+{
+  "thermal_run_id": "ff881d9ff308d69cc68faa78501f910b2d8ee50f19c7a6dd7370881d7ff3480d",
+  "t_ref_k": 293.15,
+  "materials": {"gmsh:1": {"e_pa": 69000000000.0, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+  "rollers": [
+    {"axis": "x", "at_mm": 0.0, "fix": "x"},
+    {"axis": "y", "at_mm": 0.0, "fix": "y"},
+    {"axis": "z", "at_mm": 0.0, "fix": "z"}
+  ]
+}

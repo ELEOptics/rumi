@@ -1,9 +1,11 @@
-//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4 mesh with nodal result fields.
+//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4 or Tet10 mesh with nodal result fields.
 //!
-//! Tet4 is written as `VTK_TETRA` (10) with the node order unchanged (`CONVENTIONS.md`, Meshes). Point data:
-//! scalar `T_K` and vector `u_mm`, each when given. No cell data.
+//! Tet4 is written as `VTK_TETRA` (10) with the node order unchanged (`CONVENTIONS.md`, Meshes). A Tet10 is
+//! written as its corner `VTK_TETRA` cells, its mid-edge nodes as points only (plan #472 Non-goals).
+//! [`write_vtk`] writes point data: scalar `T_K` and vector `u_mm`, each when given. [`write_vtk_cells`]
+//! writes the same geometry with `CELL_DATA`: named per-tet scalars, each a `SCALARS <name> double 1` block.
 
-use rumi_core::{Length, Temperature};
+use rumi_core::{Length, Ratio, Temperature};
 
 use crate::VolumeMesh;
 
@@ -16,22 +18,7 @@ pub fn write_vtk(
 ) -> String {
     use std::fmt::Write;
     let n = mesh.nodes.len();
-    // Writing to a String cannot fail.
-    let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "# vtk DataFile Version 3.0\nrumi result\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {n} double"
-    );
-    for p in &mesh.nodes {
-        let _ = writeln!(s, "{} {} {}", p.x.value(), p.y.value(), p.z.value());
-    }
-    let cells = mesh.tets.len();
-    let _ = writeln!(s, "CELLS {cells} {}", 5 * cells);
-    for [a, b, c, d] in &mesh.tets {
-        let _ = writeln!(s, "4 {a} {b} {c} {d}");
-    }
-    let _ = writeln!(s, "CELL_TYPES {cells}");
-    s.push_str(&"10\n".repeat(cells));
+    let mut s = geometry(mesh);
     if temperature.is_none() && displacement.is_none() {
         return s;
     }
@@ -50,6 +37,54 @@ pub fn write_vtk(
             let _ = writeln!(s, "{} {} {}", x.value(), y.value(), z.value());
         }
     }
+    s
+}
+
+/// Legacy VTK text of `mesh` with a `CELL_DATA` block of named per-tet scalars, one `SCALARS` block per
+/// `(name, values)` in order. Values are dimensionless ([`Ratio`]); an angle goes in rad and its name says
+/// so (`min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty. Panics when a field's length is not
+/// the tet count, or a field name is empty or contains whitespace (the file would not parse).
+pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String {
+    use std::fmt::Write;
+    let mut s = geometry(mesh);
+    if cells.is_empty() {
+        return s;
+    }
+    let _ = writeln!(s, "CELL_DATA {}", mesh.tets.len());
+    for (name, values) in cells {
+        assert!(
+            !name.is_empty() && !name.contains(char::is_whitespace),
+            "field name {name:?} must be non-empty with no whitespace"
+        );
+        assert_eq!(values.len(), mesh.tets.len(), "one {name} per tet");
+        let _ = writeln!(s, "SCALARS {name} double 1\nLOOKUP_TABLE default");
+        for v in *values {
+            let _ = writeln!(s, "{}", v.value());
+        }
+    }
+    s
+}
+
+/// The header, points, cells and cell types shared by both writers.
+fn geometry(mesh: &VolumeMesh) -> String {
+    use std::fmt::Write;
+    let n = mesh.nodes.len();
+    // Writing to a String cannot fail.
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "# vtk DataFile Version 3.0\nrumi result\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {n} double"
+    );
+    for p in &mesh.nodes {
+        let _ = writeln!(s, "{} {} {}", p.x.value(), p.y.value(), p.z.value());
+    }
+    let cells = mesh.tets.len();
+    let _ = writeln!(s, "CELLS {cells} {}", 5 * cells);
+    for [a, b, c, d] in &mesh.tets {
+        let _ = writeln!(s, "4 {a} {b} {c} {d}");
+    }
+    let _ = writeln!(s, "CELL_TYPES {cells}");
+    s.push_str(&"10\n".repeat(cells));
     s
 }
 

@@ -31,6 +31,10 @@ IO and the mesh checkers are E4-02.
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
   `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
+- `write_vtk_cells(mesh, cells) -> String`: the same geometry with a `CELL_DATA` block of named per-tet
+  scalars, one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
+  goes in rad and its name says so, e.g. `min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty.
+  Panics when a field's length is not the tet count.
 - `write_export(mesh, run, upstream, temperature, displacement) -> String`: `export.json` text per ADR-0018:
   per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
   and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types

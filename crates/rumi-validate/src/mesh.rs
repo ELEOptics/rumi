@@ -108,23 +108,33 @@ fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
         });
     }
     for (tag, mids) in &mesh.boundary_mids {
-        for (k, tri) in mids.iter().enumerate() {
+        let corners = mesh.boundary.get(tag).map_or(0, Vec::len);
+        // Only entries with a corner triangle: a surplus entry is reported by the parallel check below.
+        for (k, tri) in mids.iter().take(corners).enumerate() {
             let site = Site::Face {
                 tag: tag.clone(),
                 triangle: k,
             };
             report.violations.extend(out_of_range(&site, tri));
         }
-        let corners = mesh.boundary.get(tag).map_or(0, Vec::len);
         if mids.len() != corners {
+            // A tag with no corner triangle has no triangle to site: site the mesh and name the tag.
+            let (site, tag_note) = if corners == 0 {
+                (Site::Mesh, format!("tag {tag:?} "))
+            } else {
+                (
+                    Site::Face {
+                        tag: tag.clone(),
+                        triangle: mids.len().min(corners - 1),
+                    },
+                    String::new(),
+                )
+            };
             report.violations.push(Violation {
                 check: Check::Index,
-                site: Site::Face {
-                    tag: tag.clone(),
-                    triangle: mids.len().min(corners.saturating_sub(1)),
-                },
+                site,
                 why: format!(
-                    "breaks boundary_mids parallel to boundary (boundary_mids: {}, boundary: {corners})",
+                    "{tag_note}breaks boundary_mids parallel to boundary (boundary_mids: {}, boundary: {corners})",
                     mids.len()
                 ),
             });

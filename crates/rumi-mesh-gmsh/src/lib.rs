@@ -360,26 +360,26 @@ fn region_map(names: &[EntityName]) -> Result<BTreeMap<String, &str>, Error> {
                 ),
             });
         }
-        if let Some(first) = raw_of.insert(region, &n.name) {
-            if first != n.name {
-                return Err(Error::RegionName {
-                    detail: format!(
-                        "solids {first:?} and {:?} both give region {region:?}; \
-                         rename one part so its last `/` component differs",
-                        n.name
-                    ),
-                });
-            }
+        if let Some(first) = raw_of.insert(region, &n.name)
+            && first != n.name
+        {
+            return Err(Error::RegionName {
+                detail: format!(
+                    "solids {first:?} and {:?} both give region {region:?}; \
+                     rename one part so its last `/` component differs",
+                    n.name
+                ),
+            });
         }
-        if let Some(first) = regions.insert(format!("gmsh:{}", n.tag), region) {
-            if first != region {
-                return Err(Error::RegionName {
-                    detail: format!(
-                        "volume {} is named twice, as region {first:?} and region {region:?}",
-                        n.tag
-                    ),
-                });
-            }
+        if let Some(first) = regions.insert(format!("gmsh:{}", n.tag), region)
+            && first != region
+        {
+            return Err(Error::RegionName {
+                detail: format!(
+                    "volume {} is named twice, as region {first:?} and region {region:?}",
+                    n.tag
+                ),
+            });
         }
     }
     Ok(regions)
@@ -1089,6 +1089,24 @@ mod tests {
         // The same region twice for one tag is a repeat, not a conflict.
         let same = [solid(1, "Shapes/a/glass"), solid(1, "Shapes/a/glass")];
         assert_eq!(region_map(&same).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn region_map_conflicts_are_region_name_errors_and_repeats_pass() {
+        let solid = |tag, name: &str| EntityName {
+            dim: 3,
+            tag,
+            name: name.into(),
+        };
+        // Two solids, one region: the first collapsed branch.
+        let alike = [solid(1, "Shapes/asm/1/lens"), solid(2, "Shapes/asm/2/lens")];
+        assert!(matches!(region_map(&alike), Err(Error::RegionName { .. })));
+        // One volume tag, two regions: the second collapsed branch.
+        let twice = [solid(1, "Shapes/a/glass"), solid(1, "Shapes/a/metal")];
+        assert!(matches!(region_map(&twice), Err(Error::RegionName { .. })));
+        // The same pair repeated is no conflict.
+        let repeat = [solid(1, "Shapes/a/glass"), solid(1, "Shapes/a/glass")];
+        assert_eq!(region_map(&repeat).unwrap().len(), 1);
     }
 
     #[test]

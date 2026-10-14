@@ -104,3 +104,15 @@
   the `> nk` warnings and the `*ERROR reading *FILM` of CR #547, far from the cause. `rumi-ccx`'s `inp::num`
   keeps every value within `FIELD_WIDTH` (20). Found by bisecting a deck against the binary. When a deck loses
   nodes or a later card fails, check for a field wider than 20 characters first.
+- 2026-10-13 (#575) — `rmcp` 3.5.1 (read from `cargo info rmcp@3.5.1`, rust-version 1.88): `default` is
+  `base64`, `macros` and `server`; `transport-io` (stdio server transport) is not a default, so `rumi-mcp` names
+  it. `server` pulls in `schemars` (rmcp's own re-export, `rmcp::schemars`), so request DTOs need no direct
+  `schemars` dependency. Its MSRV 1.88 raised the workspace `rust-version` from 1.85, and at 1.88 edition 2024
+  turns on clippy's `collapsible_if` (let-chains), as #588 fixed in `rumi-mesh-gmsh`. A client needs `client`
+  and `transport-child-process`, which `rumi-mcp` takes as dev-dependencies only.
+- 2026-10-13 (#580) — `rmcp` 3.5.1 server without the macros: implement `ServerHandler` (`get_info` returns
+  `ServerConfig`, `list_tools`, `call_tool`) and `.serve(rmcp::transport::stdio())` (`ServiceExt`). `call_tool`
+  returns `CallToolResponse` (`CallToolResult::structured(..).into()`), not `CallToolResult`; `structured` also
+  fills `content[0].text` with the JSON, which a plain client reads. `Tool::new` takes the schema as
+  `Arc<serde_json::Map>`. Stdio is newline-delimited JSON-RPC. A tool error is a result with `isError: true`,
+  not a JSON-RPC error. `spawn_blocking` works on a `current_thread` runtime with only tokio's `rt`.

@@ -1,0 +1,22 @@
+[package]
+name = "rumi-mcp"
+version = "0.1.0"
+description = "rumi's tool table and MCP servers: one thin wrapper per typed core function (ADR-0008)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
+tokio = { workspace = true }
+rumi-core = { path = "../rumi-core" }
+rumi-jobs = { path = "../rumi-jobs" }
+rumi-mesh = { path = "../rumi-mesh" }
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
+rumi-structural = { path = "../rumi-structural" }
+rumi-thermal = { path = "../rumi-thermal" }
+rumi-validate = { path = "../rumi-validate" }
+serde = { workspace = true }
+serde_json = { workspace = true }
