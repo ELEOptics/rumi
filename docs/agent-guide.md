@@ -89,7 +89,8 @@ error: unknown_region: material: regions with no conductivity: gmsh:1; conductiv
 held at 393.15 K (100 K above the 293.15 K stress-free temperature), the bar is free to expand, and three
 rollers remove rigid-body motion. The closed form is u = alpha * dT * x, so the far end moves
 2.3e-5 * 100 * 100 = 0.23 mm. Run from the repository root, with Gmsh on `PATH`
-(`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`).
+(`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`). The run ids below are an example: they change
+with the pinned Gmsh, the mesh script and the request, so use the ids your own calls print.
 
 Step 1, mesh. `mesh.json`:
 

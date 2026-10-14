@@ -1,8 +1,9 @@
 //! O1 (plan 572): `rumi` runs mesh -> thermal -> structural on `bar.step` as a scripted session.
 //! oracle: closed-form free expansion u = αΔT·x of the bar (R1)
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// Nodal displacement error, in mm: the value and justification of `rumi-structural`'s test tolerance
 /// `DISPLACEMENT_MM` (`crates/rumi-structural/tests/tolerances.rs`, not reachable from this crate's tests).
@@ -23,6 +24,24 @@ fn rumi(args: &[&str]) -> std::process::Output {
         .expect("spawn rumi")
 }
 
+/// `rumi <tool> -` with `request` on stdin: the structural request carries the thermal run id the CLI printed.
+fn rumi_stdin(tool: &str, request: &str, runs: &Path) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rumi"))
+        .args([tool, "-", "--runs", runs.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rumi");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.as_bytes())
+        .expect("write stdin");
+    child.wait_with_output().expect("wait rumi")
+}
+
 fn read_json(path: &Path) -> serde_json::Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -36,15 +55,22 @@ fn read_json(path: &Path) -> serde_json::Value {
 fn bar_session() {
     let bar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_session_runs");
-    let mut ids = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
     for tool in ["mesh", "thermal_steady", "structural_static"] {
         let request = bar.join(format!("{tool}.json"));
-        let out = rumi(&[
-            tool,
-            request.to_str().unwrap(),
-            "--runs",
-            runs.to_str().unwrap(),
-        ]);
+        let out = if tool == "structural_static" {
+            // The structural request takes the thermal run id (E8-01 spec: `thermal_run_id`) printed above.
+            let mut body = read_json(&request);
+            body["thermal_run_id"] = ids[1].clone().into();
+            rumi_stdin(tool, &body.to_string(), &runs)
+        } else {
+            rumi(&[
+                tool,
+                request.to_str().unwrap(),
+                "--runs",
+                runs.to_str().unwrap(),
+            ])
+        };
         assert!(
             out.status.success(),
             "rumi {tool}: {}",
@@ -77,10 +103,6 @@ fn bar_session() {
         [mesh.as_str()],
         "thermal upstream is the mesh run"
     );
-
-    // The structural request takes the thermal run id (E8-01 spec: `thermal_run_id`).
-    let request = read_json(&bar.join("structural_static.json"));
-    assert_eq!(request["thermal_run_id"], thermal.as_str());
 
     // Every node: u = α·ΔT·x (closed form, R1).
     let nodal = read_json(&runs.join(structural).join("nodal.json"));
