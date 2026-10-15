@@ -10,8 +10,8 @@ A solid that is unknown, or named twice by the STEP or in `drop`, a cut solid th
 a cut that consumes its object, or one that splits it when a later pair uses it again, fails the run with a
 `heal.json:` line naming it.
 
-With `heal.json`, `removeDuplicateNodes()` runs after `generate(3)` and merges coincident nodes (the seams
-the cut leaves); without it the mesh is written as generated.
+Every run, with or without `heal.json`, calls `removeDuplicateNodes()` after `generate(3)`: it merges the
+coincident nodes (the seams `fragment` and the cut leave).
 
 Every solid is fragmented against the others, so bonded parts share one conformal mesh and their touching
 faces become one interior surface. `faces.json` maps a face name to a point `[x, y, z]` (mm) on it; each
