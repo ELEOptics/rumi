@@ -48,10 +48,11 @@ pub const COINCIDENT: DistTol = DistTol(Length::new(1e-6));
 pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 
 /// Gmsh's boolean tolerance (`Geometry.ToleranceBoolean`) for the STEP import: two CAD entities closer than
-/// this are one in `fragment`. 1e-3 mm. The Cooke export misses its rim edges by up to 1.25 um (Lens 2) and
-/// its Lens 1 and Lens 3 bores overlap the barrel by 1.6 and 1.2 um (`12-cad-healing.md`, "Lens 2 root
-/// cause"), so 1e-3 mm is the smallest decade that covers them; it equals `PROBE` and is far below the
-/// 0.0022 mm half-gap scale of a real design gap, and three decades above `COINCIDENT`.
+/// this are one in `fragment`. 1e-3 mm. It is the user's default (#685) and the smallest decade tried at
+/// which the exported Cooke meshes: 7e-4 passes for half the lenses and 1e-4 fails for Lens 2 as exported
+/// (`12-cad-healing.md`, "Lens 2 at the micrometre scale"). Defect sizes are context, not a claim that
+/// 1e-3 mm covers them: rim minus bore up to 1.58 um for Lens 1 and 1.24 um for Lens 3, Lens 2's edge gap
+/// 1.253 um. It equals `PROBE` and is three decades above `COINCIDENT`.
 pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
