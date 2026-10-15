@@ -422,7 +422,6 @@ fn negative_h_is_invalid_request() {
 /// `run_not_found` and its detail starts with `mesh_run_id` (spec E8-01 Error kinds: a run of another tool; #647).
 /// oracle: spec E8-01 Error kinds as amended in #664
 #[test]
-#[ignore = "#647: the kind is not checked yet"]
 fn inspect_of_a_thermal_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_thermal_run");
     let request = serde_json::json!({
@@ -439,4 +438,26 @@ fn inspect_of_a_thermal_run_is_run_not_found() {
         call("inspect", &inspect.to_string(), &runs).expect_err("thermal run is not a mesh run");
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("mesh_run_id"), "{}", err.detail);
+}
+
+/// Given the `mesh` run of `bar.step`; when `structural_static` runs with its id as `thermal_run_id`; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` (spec E8-01 Error kinds: a run of another tool; #647).
+/// oracle: spec E8-01 Error kinds as amended in #664
+#[test]
+fn structural_on_a_mesh_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_mesh_run");
+    let mesh = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let mesh = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
+    let request = serde_json::json!({
+        "thermal_run_id": mesh.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"gmsh:1": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err = call("structural_static", &request.to_string(), &runs)
+        .expect_err("mesh run is not a thermal run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
