@@ -404,7 +404,6 @@ fn nonpositive_boolean_tolerance_is_invalid_request() {
 /// `invalid_request` and no run is created (spec E8-01 Error kinds: `h_w_per_m2_k < 0`; #601).
 /// oracle: spec E8-01 invalid_request row, as `size_mm <= 0`
 #[test]
-#[ignore = "#601: the kind is not checked yet"]
 fn negative_h_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("negative_h");
     let _ = std::fs::remove_dir_all(&runs);

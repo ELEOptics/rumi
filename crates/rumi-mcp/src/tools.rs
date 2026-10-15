@@ -450,6 +450,15 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let mut convection = Vec::new();
     for c in req.convection {
+        if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
+            return Err(err(
+                "invalid_request",
+                format!(
+                    "convection h_w_per_m2_k must be >= 0, got {}",
+                    c.h_w_per_m2_k
+                ),
+            ));
+        }
         convection.push(Convection {
             face: c.face,
             h: HeatTransferCoeff::new(c.h_w_per_m2_k),
