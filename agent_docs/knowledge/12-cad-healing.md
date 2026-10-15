@@ -1,7 +1,7 @@
 # CAD healing: what the Gmsh path does with the Onshape lens assembly
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
-Lens radii corrected and "Lens 2 at the micrometre scale" added 2026-10-14 (plan [#659], same Gmsh and fixture).
+Lens radii corrected, "Lens 2 at the micrometre scale" and "Lens 2 root cause" added 2026-10-14 (plan [#659], same Gmsh and fixture).
 
 Plan [#381] (spikes [#382], [#383], [#384], [#385], and the paper-only taxonomy [#386]). Clean room (ADR-0002): in the probes, option names and
 defaults were read back from the pinned binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options:
@@ -218,6 +218,47 @@ and `importShapes` tags. They are printed by `agent_docs/plans/659-cad-healing/f
 - So Lens 2 has two separate defects, a face that misses its own edges by 0.67 µm and a rim coincident with the
   bore. The one heal that meshes Lens 2 (ring cut to r 4.995, Defect table) cuts away the bad
   rim face, and the contact with it.
+
+## Lens 2 root cause (2026-10-14)
+
+Probes: `agent_docs/plans/659-cad-healing/lens2-root-cause/` (`run.sh`, README), image `lens2-root-cause.png` beside
+it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
+
+- Not the concave optical faces. An exact biconcave lens with Lens 2's apexes and edge heights (spheres R 19.585 and
+  21.440, rim r 5.000) meshes alone at 1 mm (963 tets). Put in the real barrel, with the barrel cut by the lens and
+  then `fragment` (the Lens 1 and Lens 3 heal), it gives one volume each and 3 shared surfaces, and it meshes.
+- The exported rim. Read from the STEP text: the rims of Lens 1 and Lens 3 are `B_SPLINE_SURFACE_WITH_KNOTS`. Lens 2's
+  is `CYLINDRICAL_SURFACE` #37, r 4.999247 mm, axis tilted 59 µrad and 0.07 µm off the Z axis. Its two edges are
+  B-spline curves on the optical faces at r 4.99808 to 4.99999. The file declares an uncertainty of 1E-8 m (0.01 µm).
+  Largest gap from an edge curve to the rim face it bounds: Lens 1 0.285 µm, Lens 3 0.226 µm, Lens 2 1.253 µm. Lens 2's
+  bottom vertex #122 (r 4.999333) lies on the cylinder, 0.66 µm off its own edge curve. Lens 1's and Lens 3's lie on
+  theirs. In the file, Lens 2's topology is clean (2 edges, 2 vertices). The 0.12 µm curve 12 and vertex 9 (the
+  micrometre-scale section above) appear only after import. That the import splits the edge to reconcile the
+  off-curve vertex is an inference.
+- The contact. The bore is `CYLINDRICAL_SURFACE` #40, r 4.999161, exactly on +Z. Rim and bore look designed
+  line-to-line (both nominal 5.000) and are exported 0.09 µm apart in radius, with the rim's tilt on top. The seat
+  plane is at z 10.8921326 and Lens 2's top edge at z 10.8922803 (0.15 µm). So the rim and bore are coincident but
+  not identical, and `fragment` makes no common face.
+- A prototype that meshes all three lenses (not in rumi; `mesh.py` has neither step):
+  1. Rebuild Lens 2 from its two exported NURBS optical surfaces, untrimmed (read from the STEP), and an exact coaxial
+     cylinder at the bore's radius, 4.999161. The middle volume of the `fragment` is the lens.
+  2. Cut the barrel by all three lenses, then one `fragment` with `Geometry.ToleranceBoolean` 1e-4 mm.
+  3. `generate(3)` at 1 mm, then `removeDuplicateNodes`.
+
+  Result: 4 regions, one volume each. Shared triangles: Lens 1 328 and Lens 3 353 (as in M1), Lens 2 214. No
+  coincident nodes. Optical areas within 0.0015 mm² of the export. Worst minSICN: barrel 0.011 at the Lens 3 seat
+  (M1's barrel: 0.035, 53 elements below 0.1, now 56), and Lens 2 0.021 (one interior tet; next worst 0.32).
+- The prototype's failures, which locate the defects:
+  - Rim r 5.000 with the barrel cut: the cut removes nothing, and the 0.84 µm rim-in-bore ring (0.0575 mm³) stays
+    as a volume shared by both bodies.
+  - Rim at the bore radius with no tolerance: the topology is right (24 shared surfaces), but `generate(3)` gives
+    the `PLC Error`. The lens's concave top face meets the rim 0.07 µm below the seat plane's corner.
+  - `ToleranceBoolean` 1e-5: the same `PLC Error`.
+  - `ToleranceBoolean` 1e-3 also meshes, but merges enough that Lens 1 and Lens 3 keep only 2 shared surfaces
+    each (244 and 196 triangles). 1e-4 is the smallest tried that passes, so pick the smallest that passes, per file.
+- Not checked: `read_msh` and the `rumi-validate` checkers on the prototype mesh (it is written outside `rumi mesh`).
+  Not known: why Onshape exported Lens 2's rim as an analytic cylinder and the others as B-splines (a question about
+  how each lens was modelled).
 
 ## Not run
 

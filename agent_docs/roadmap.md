@@ -144,6 +144,12 @@ which grows E3-06 ("STEP reader and OCCT oracle"; its kill criterion stands).
 that parses `gh` output sets both `CLICOLOR_FORCE=0` and `NO_COLOR=1`, as `scripts/check-immutable.sh`'s label check
 does (plan [#422]: three review rounds, [#450], [#451]).
 
+`fixtures/step/triplet.step` is a different assembly from the Cooke, not a clean copy of it: its rims (r 12.43, 6.526, 9.81) and z ranges
+are the Cooke's bounding boxes, which belong to the untrimmed BSpline optical surfaces; the Cooke's rims are r 9.500,
+5.000, 7.500, and its Lens 2 is biconcave where the triplet's is convex (`12-cad-healing.md`, "Lens 2 at the
+micrometre scale"; 2026-10-14). Its tests are self-consistent and stand. A row that compares triplet and Cooke
+results, or reads the triplet as the Cooke, rebuilds it first (new expected values: an ADR and `tests-changed-approved`).
+
 ### Open questions
 
 Each blocks specific backlog items, not the roadmap.
