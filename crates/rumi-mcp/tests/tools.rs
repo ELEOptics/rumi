@@ -399,3 +399,45 @@ fn nonpositive_boolean_tolerance_is_invalid_request() {
     }
     assert!(!runs.exists(), "no run was created");
 }
+
+/// Given a valid `thermal_steady` request whose convection has `h_w_per_m2_k: -1`; when `call` runs it; then it is
+/// `invalid_request` and no run is created (spec E8-01 Error kinds: `h_w_per_m2_k < 0`; #601).
+/// oracle: spec E8-01 invalid_request row, as `size_mm <= 0`
+#[test]
+#[ignore = "#601: the kind is not checked yet"]
+fn negative_h_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("negative_h");
+    let _ = std::fs::remove_dir_all(&runs);
+    let request = serde_json::json!({
+        "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 300.0}],
+        "convection": [{"face": "gmsh:1", "h_w_per_m2_k": -1.0, "ambient_k": 293.15}],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let err = call("thermal_steady", &request.to_string(), &runs).expect_err("negative h");
+    assert_eq!(err.kind, "invalid_request", "{}", err.detail);
+    assert!(!runs.exists(), "no run was created");
+}
+
+/// Given the `thermal_steady` run of `bar.step`; when `inspect` runs with its id as `mesh_run_id`; then it is
+/// `run_not_found` and its detail starts with `mesh_run_id` (spec E8-01 Error kinds: a run of another tool; #647).
+/// oracle: spec E8-01 Error kinds as amended in #664
+#[test]
+#[ignore = "#647: the kind is not checked yet"]
+fn inspect_of_a_thermal_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_thermal_run");
+    let request = serde_json::json!({
+        "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 100.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let thermal = call("thermal_steady", &request.to_string(), &runs).expect("thermal call");
+    let inspect = serde_json::json!({"mesh_run_id": thermal.run_id});
+    let err =
+        call("inspect", &inspect.to_string(), &runs).expect_err("thermal run is not a mesh run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("mesh_run_id"), "{}", err.detail);
+}
