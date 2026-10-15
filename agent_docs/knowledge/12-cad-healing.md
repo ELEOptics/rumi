@@ -268,6 +268,36 @@ it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
   - So the tolerance makes the original lens mesh, and the rebuild makes the mesh usable. At 1 µm the 24 split
     interface faces of Lens 1 and Lens 3 merge into 2 each, with fewer, larger shared triangles.
 
+## Why Lens 2 stays dropped at the import tolerance (2026-10-14)
+
+Plan [#659] M1, spike #694 (stopped), CR [#692] (accepted on #693) and CR [#695] (rejected per #693: no small fix).
+Gmsh 4.15.2, boolean tolerance 1e-3 mm (`IMPORT_BOOLEAN`), size 1.0, in a standalone script.
+
+- With `{"drop": ["Image Plane"]}` at `IMPORT_BOOLEAN`, `generate(3)` raises
+  `PLC Error: Two facets intersect at point`. The Image Plane kept meshes.
+- The cause is the `fragment` object, not renumbering after the drop. After the drop the volumes are tag 1
+  (Lens 1), 2 (Lens 3), 4 (Lens 2) and 5 (Barrel), and `mesh.py` runs `occ.fragment(volumes[:1], volumes[1:])`,
+  so Lens 1 is the object.
+- Probed fragment orders:
+
+  | Fragment order | `generate(3)` | `rumi-validate` |
+  | -- | -- | -- |
+  | Lens 1 first (HEAD, tag order) | `PLC Error: Two facets intersect at point` | not reached |
+  | Barrel, then 1, 2, 4 (largest first) | passes | fails: `orientation: face gmsh:12 triangle 4 is wound inward` (a Lens 2 B-spline face) |
+  | Barrel, then 4, 2, 1 (tags reversed) | passes (standalone only) | not run |
+  | Lens 2, then 3, 1, Barrel (smallest volume first) | passes | passes |
+
+- Why smallest-first is not taken here: it renumbers the surfaces, and 3 tests in
+  `crates/rumi-mesh-gmsh/src/lib.rs` (`faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it`,
+  `faces_map_name_of_an_interior_tag_is_an_error_naming_it`, `faces_map_name_of_its_own_surface_tag_is_accepted`)
+  assume the `gmsh:<tag>` numbering of the tag-order object. Changing them needs an ADR and the user's
+  `tests-changed-approved` (ADR-0011). Only one order of four passed both Gmsh and `rumi-validate`, so the rule is
+  empirical, not a principled fix.
+- The "At a 1 µm boolean tolerance" result above is not changed: it held with the Image Plane in the model.
+- So Lens 2 stays dropped in this plan; the Cooke sidecars, `cooke.rs`, O1 and O2 stay over Lens 1 and Lens 3.
+  Follow-on [#696] holds the candidates (a principled order with an ADR, a reorder-on-failure retry, the rim
+  rebuild) and the Lens 2 sphere-check data from CR [#692].
+
 ## Not run
 
 - `Geometry.ToleranceBoolean` together with the cut methods (not needed: barrel-by-lens passes at the default 0).
@@ -1181,3 +1211,7 @@ elapsed 36s
 [#384]: https://github.com/ELEOptics/rumi/issues/384
 [#385]: https://github.com/ELEOptics/rumi/issues/385
 [#386]: https://github.com/ELEOptics/rumi/issues/386
+[#659]: https://github.com/ELEOptics/rumi/issues/659
+[#692]: https://github.com/ELEOptics/rumi/issues/692
+[#695]: https://github.com/ELEOptics/rumi/issues/695
+[#696]: https://github.com/ELEOptics/rumi/issues/696
