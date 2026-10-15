@@ -644,6 +644,22 @@ mod tests {
         assert_eq!(gmsh_kind(&e.to_string()), "io");
     }
 
+    /// Given `FaceMap` and `RegionName` errors flattened to their Display text; when `gmsh_kind` and
+    /// `gmsh_error_kind` map them; then both give `gmsh_failed`, not the `io` of a `Names` error.
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn flattened_face_map_and_region_name_errors_are_gmsh_failed() {
+        let detail = "bad entry".to_string();
+        let face_map = rumi_mesh_gmsh::Error::FaceMap {
+            detail: detail.clone(),
+        };
+        let region = rumi_mesh_gmsh::Error::RegionName { detail };
+        for e in [face_map, region] {
+            assert_eq!(gmsh_error_kind(&e), "gmsh_failed", "{e}");
+            assert_eq!(gmsh_kind(&e.to_string()), "gmsh_failed", "{e}");
+        }
+    }
+
     /// Given a mount face named `x no face tag` and a `GmshFailed` whose stderr says `invalid mesh`, `is not
     /// usable` or `run directory`; when the error maps to a kind (core path and mesh path); then each keeps
     /// its own kind, and a real unknown face or invalid mesh still gets its kind.
