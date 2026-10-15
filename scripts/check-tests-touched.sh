@@ -59,7 +59,7 @@ only_exempt_lines() {
   new=$(blob "$1" 2>/dev/null | testmod_line || true)
   old=$(oldblob "$1" 2>/dev/null | testmod_line || true)
   tn=${new% *}; te=${new#* }; to=${old% *}; oe=${old#* }
-  # a `.py` file: `#` comments, and its module docstring's lines on each side, are exempt; else `//` comments
+  # a `.py` file: `#` comments, and the lines strictly inside its module docstring on each side, are exempt; else `//` comments
   cre='^[+-][[:space:]]*(\/\/.*)?$'; dn=; dnn=; do_=; doe=
   case $1 in *.py)
     cre='^[+-][[:space:]]*(#.*)?$'
