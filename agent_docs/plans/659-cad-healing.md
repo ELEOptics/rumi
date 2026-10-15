@@ -169,7 +169,7 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#720] | `12-cad-healing.md:231`, `:234`, `:239` name the STEP entities `CYLINDRICAL_SURFACE #37`, `#122`, `CYLINDRICAL_SURFACE #40` as text in the code span; the three issue-link definitions go (CR [#718], review M1 round 7) | code span because a STEP entity id is file text, not an issue, and the span keeps the link rule from matching it again; considered plain `#37` outside a span (GitHub autolinks it) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
 | [#721] | The heal-map figure's Lens 2 callout says that at 1 µm, under `mesh.py`'s tag-order `fragment`, Lens 2 meshes only with the Image Plane kept; re-rendered (review M1 round 7 backlog 3) | qualify by fragment order because `12-cad-healing.md:310-315`'s result depends on it; re-render from the script because the PNG is generated; considered dropping the 1 µm clause (loses why Lens 2 stays dropped) | `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png` | none (figure) | |
 
-### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
+### M2: rumi-mcp error kinds from types ✅ done 2026-10-15 GitHub: `P659 M2: MCP error kinds`
 
 Demo: `rumi thermal_steady` with `h_w_per_m2_k: -1` prints `error: invalid_request: ...` and creates no run;
 `rumi inspect` with a thermal run id prints `error: run_not_found: mesh_run_id: run <id> is a rumi-thermal run, not a gmsh run`. Proves: O3
@@ -234,6 +234,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#723] accepted on [#724] with no new item (the change is [#601]'s own `#[ignore]` line, which the user allowed); [#601] unblocked and re-dispatched (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: review M2 round 1 (1 blocking): CR [#725] accepted as [#727], keeping every invariant (a doc, not Core) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: backlog [#726] into M2 (row: milestone acceptance within the plan).
+- 2026-10-15 headless: review M2 round 2: 0 blocking, 1 backlog ([#728], not pulled in: its fix changes `rumi-mesh-gmsh`'s public `Names` Display, which [#726]'s Approach left out), nothing pulled in; carried CRs [#723], [#725] resolved; M2 ticked. The full `scripts/check.sh` is green on b284abf (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-15 headless: M2 accepted: O3's oracle is spec E8-01, a machine oracle, and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -319,3 +321,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#725]: https://github.com/ELEOptics/rumi/issues/725
 [#726]: https://github.com/ELEOptics/rumi/issues/726
 [#727]: https://github.com/ELEOptics/rumi/issues/727
+[#728]: https://github.com/ELEOptics/rumi/issues/728
