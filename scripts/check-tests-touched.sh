@@ -9,6 +9,8 @@
 #   python comment   a `.py` hunk in which every added and removed line is blank, a `#` comment, or inside the file's
 #                    module docstring: the file's first statement, a `"""` block that starts at line 1 or after leading `#` /
 #                    blank lines and ends at the first line that ends in `"""` (old blob for removed lines, new blob for added).
+#                    Only the lines strictly between the delimiter lines are exempt, so moving the closing `"""` over code
+#                    fails; the cost is a false fail on text edited in a closing `..."""` line (accepted, #719).
 # A file passes when each of its hunks is exempt; any other hunk (code, or code mixed with comments) fails as before.
 # The comment-only exemption is line-based: a `//` line inside a multi-line string literal passes
 # (#285, accepted: no such string exists, and tracking open strings is not worth the parser).
@@ -73,8 +75,8 @@ only_exempt_lines() {
       oa = o; ob = 1; if (index(o, ",")) { split(o, x, ","); oa = x[1]; ob = x[2] }
       na = n; nb = 1; if (index(n, ",")) { split(n, y, ","); na = y[1]; nb = y[2] }
       ol = oa; nl = na; next }
-    h && /^-/ { l = ol++; if ($0 !~ cre && !(dob != "" && l >= dob && l <= doe)) code = 1 }
-    h && /^\+/ { l = nl++; if ($0 !~ cre && !(dn != "" && l >= dn && l <= dnn)) code = 1 }
+    h && /^-/ { l = ol++; if ($0 !~ cre && !(dob != "" && l > dob && l < doe)) code = 1 }
+    h && /^\+/ { l = nl++; if ($0 !~ cre && !(dn != "" && l > dn && l < dnn)) code = 1 }
     END { flush() }' \
   | while read -r oa ob na nb code; do
       [ "$code" = 0 ] && continue
