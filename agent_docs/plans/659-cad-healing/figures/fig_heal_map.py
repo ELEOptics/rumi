@@ -25,7 +25,7 @@ steps=[("STEP + <stem>.heal.json (+ faces.json)","hashed run inputs (rumi-jobs);
 ("2. cut","object minus tool, tool kept (removeTool=False); result keeps the object's name","#dfeaf7"),
 ("3. fragment","as before heal: shared faces between touching solids","#eee"),
 ("4. locate faces.json points → opt:0 opt:1 opt:4 opt:5","face identity after the boolean (ADR-0022's ask)","#eee"),
-("5. generate(3), then removeDuplicateNodes","merges 264 coincident seam nodes (CR #669); only with heal.json","#e3f2e3"),
+("5. generate(3), then removeDuplicateNodes","merges the coincident seam nodes (CR #669, #686); on every run, with or without heal.json","#e3f2e3"),
 ("mesh.msh: Barrel · Lens 1 · Lens 3","rumi-validate: no violation · 328 / 353 shared triangles","#d6efd6")]
 y=9.6
 for i,(t,b,fc) in enumerate(steps):
@@ -33,5 +33,5 @@ for i,(t,b,fc) in enumerate(steps):
     ax.text(0.55,y-0.33,t,fontsize=10.5,weight="bold"); ax.text(0.55,y-0.8,b,fontsize=9)
     if i<len(steps)-1: ax.add_patch(FancyArrowPatch((5,y-1.07),(5,y-1.32),arrowstyle="-|>",mutation_scale=12,color="#555"))
     y-=1.33
-ax.set_title("B. ADR-0025 (proposed): one explicit heal map per STEP, applied in mesh.py before fragment\n(not a MeshSpec field, not automatic)\nreaches `rumi mesh` and the MCP mesh tool with no API change",fontsize=11,loc="left")
+ax.set_title("B. ADR-0025 (proposed): one explicit heal map per STEP, applied in mesh.py before fragment\n(the tolerance is a MeshSpec field and applies on every run; the map is the per-file override)\nreaches `rumi mesh` and the MCP mesh tool with no API change",fontsize=11,loc="left")
 fig.tight_layout(); fig.savefig(out,dpi=130); print("ok")

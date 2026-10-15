@@ -34,8 +34,8 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
    ones included ([face-map errors](#face-map-errors));
-   meshes in 3D; if `heal.json` exists, then merges coincident nodes (`removeDuplicateNodes`), the seam
-   duplicates the cut leaves, and without `heal.json` does not; writes `mesh.msh` and `names.json`.
+   meshes in 3D; merges coincident nodes (`removeDuplicateNodes`) on every run, with or without `heal.json`: the seam
+   duplicates `fragment` and the cut leave; writes `mesh.msh` and `names.json`.
 4. `names.json` is a UTF-8 list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).

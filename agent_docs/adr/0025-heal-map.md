@@ -48,8 +48,9 @@ Healing has two parts.
    the tolerance does not heal (a rim that must yield, an `Image Plane` to drop) gets its map; a file the tolerance
    heals needs none.
 
-After `generate(3)` of a run with a heal map, `mesh.py` calls `removeDuplicateNodes()`: the `cut` and `fragment` leave
-coincident nodes on the seam, which `rumi-validate` `conformity` rejects (`11-quirks.md`, 2026-10-14). The face
+After `generate(3)` of every run, with a heal map or without, `mesh.py` calls `removeDuplicateNodes()`: the `cut` and
+`fragment` leave coincident nodes on the seam (247 of 8495 with the cut off, CR #686), which `rumi-validate`
+`conformity` rejects (`11-quirks.md`, 2026-10-14). The face
 identity the healed model needs is the existing point face map, located after the boolean.
 
 ## Consequences
@@ -61,7 +62,8 @@ identity the healed model needs is the existing point face map, located after th
   tolerance"; follow-on #696).
 - Every gmsh run's `params.json` gains `boolean_tolerance_mm` and `mesh.py` changes, so every gmsh run id changes once
   (protocol v7).
-- Healing is by default: a typical dirty export meshes with no sidecar. The tolerance is global, so it can merge
+- Healing is by default: a typical dirty export meshes with no sidecar, because the node merge runs on every run
+  (`cooke_without_heal_json_passes_every_check`). The tolerance is global, so it can merge
   features finer than it (the 24 interface faces of Lens 1 and Lens 3 became 2); the request lowers it, or the map
   overrides the file. Near-flat tets can appear (7 in the Cooke at 1e-3); `rumi-validate` reports them.
 - The user states which bodies yield in a map, so the map never trims an optical face on a guess. A new export that

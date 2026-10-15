@@ -40,8 +40,9 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   surface (free curves go on every run, not only with a heal map), and cuts each pair's object by its tool (the tool stays; the result keeps the object's name).
   An unknown or repeated solid, a cut solid that is also dropped or cut by itself, a cut that consumes
   its object, or one that splits it when a later pair uses it again, fails with `Error::GmshFailed`
-  (`heal.json: ...`). After `generate(3)` it merges coincident nodes (`removeDuplicateNodes`), which the cut
-  leaves as seam duplicates. Without the file there is no heal and no merge. Every run sets `Geometry.ToleranceBoolean` from
+  (`heal.json: ...`). Without the file there is no drop and no cut. After `generate(3)` every run, with or
+  without the file, merges coincident nodes (`removeDuplicateNodes`), which `fragment` and the cut leave as seam
+  duplicates. Every run sets `Geometry.ToleranceBoolean` from
   `params.json`'s `boolean_tolerance_mm` (`MeshSpec.boolean_tolerance`; `mesh_step` uses `IMPORT_BOOLEAN`, 1 µm)
   after merging the STEP, before the heal, so `fragment` bonds solids that overlap or miss by less than that.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.

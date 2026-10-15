@@ -226,9 +226,9 @@ try:
             sys.exit(1)
         face_names.append({"dim": 2, "tag": hits[0], "name": name})
     gmsh.model.mesh.generate(3)
-    if os.path.exists("heal.json"):
-        # The cut leaves each seam as duplicate nodes (one per side of the split): merge them (#671).
-        gmsh.model.mesh.removeDuplicateNodes()
+    # `fragment` (and a `heal.json` cut) leaves each seam as duplicate nodes, one per side: merge them on
+    # every run (#671, #686).
+    gmsh.model.mesh.removeDuplicateNodes()
     gmsh.write("mesh.msh")
     names = [
         {"dim": 3, "tag": tag, "name": name}

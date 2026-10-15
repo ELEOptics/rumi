@@ -197,3 +197,26 @@ fn lens1_and_lens3_bond_without_a_cut() {
         assert!(shared > 0, "{lens} shares no triangle with the barrel");
     }
 }
+
+#[test]
+fn cooke_without_heal_json_passes_every_check() {
+    // oracle: property CR #686, review M1 round 5: the import boolean tolerance's `fragment` leaves seam
+    // duplicate nodes (247 of 8495 with the cut off), so the merge must run on every run. The STEP is copied
+    // with no sidecar at all: no `heal.json` (Lens 2 is not dropped), no `faces.json`.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rumi-cooke-bare");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let step = dir.join("cooke.step");
+    std::fs::copy(fixture("Cooke Triplet Barrel Demo.step"), &step).unwrap();
+    let (_, mesh) = mesh_step(&step, Length::new(1.0), &dir.join("runs"))
+        .unwrap_or_else(|e| panic!("Cooke without heal.json: {e}"));
+
+    let report = mesh.validate();
+    for check in Check::ALL {
+        assert!(
+            report.ran().contains(&check),
+            "{check} did not run: {report}"
+        );
+    }
+    assert!(report.violations().is_empty(), "violations: {report}");
+}
