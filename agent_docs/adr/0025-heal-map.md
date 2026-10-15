@@ -21,8 +21,11 @@ faces consumed. The healing needs an input form, and `mesh_step`'s public API is
 
 The user rejected a heal that exists only when a sidecar is written (#685: "healing must handle defects expected in
 most imports"). `12-cad-healing.md` ("Defect table", "Lens 2 root cause") measures what a boolean tolerance does:
-at `Geometry.ToleranceBoolean` 1e-3 mm, Lens 1 and Lens 3 bond to the barrel with no cut, and the exported Lens 2
-meshes as its own region (4 regions; shared triangles 244 / 210 / 196; no coincident nodes). The cost, measured: 7 near
+at `Geometry.ToleranceBoolean` 1e-3 mm. Two setups give the numbers. "Lens 1 and Lens 3 bond to the barrel with no
+cut" comes from a drop-only map at 1e-3 (`lens1_and_lens3_bond_without_a_cut`). The 4 regions and the shared triangles
+244 / 210 / 196 (the exported Lens 2 meshes as its own region; no coincident nodes) come from `exp_full.py`, which
+removes the Image Plane, cuts the barrel by all three lenses and fragments with the barrel as the object
+(`agent_docs/plans/659-cad-healing/lens2-root-cause/exp_full.py:18-25`). The cost, measured: 7 near
 flat tets (minSICN < 0.01: 5 in the barrel, 2 in Lens 2), and the 24 split interface faces of Lens 1 and Lens 3 merge
 into 2 each. Lens 2's contact with the barrel is a 0.09 um rim-in-bore gap that no `cut` removes; the tolerance closes it.
 
@@ -51,8 +54,11 @@ identity the healed model needs is the existing point face map, located after th
 
 ## Consequences
 
-- No public Rust function changes: `mesh_step` and `Error` stay. `MeshSpec` gains `boolean_tolerance`, which phos-core
-  consumes: construction sites add the field (a follow-up in that repo), and the mesh request gains an optional key.
+- No public Rust function changes: `mesh_step` and `Error` stay. `MeshSpec` gains `boolean_tolerance`. No phos-core or
+  phos code builds a `MeshSpec` (neither repo references `rumi` in its `.rs` or `Cargo.toml`), so no follow-up is needed
+  in either. The mesh request gains an optional key.
+- In this plan the Cooke keeps Lens 2 dropped (CR #695; `12-cad-healing.md`, "Why Lens 2 stays dropped at the import
+  tolerance"; follow-on #696).
 - Every gmsh run's `params.json` gains `boolean_tolerance_mm` and `mesh.py` changes, so every gmsh run id changes once
   (protocol v7).
 - Healing is by default: a typical dirty export meshes with no sidecar. The tolerance is global, so it can merge
