@@ -10,9 +10,13 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `two_slab.faces.json` | face map for `two_slab.step` (`crates/rumi-mesh-gmsh/README.md`): `glass:top` at (5, 5, 50) mm, `metal:bottom` at (5, 5, 0) mm | the slab geometry above | by hand, 2026-10-05 |
 | `sphere.step` | solid sphere of R = 10 mm centred at the origin, mm units, one face; the solid named `sphere` by its `PRODUCT` line (O3, plan #133) | `sphere.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-06 |
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
-| `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range, a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
+| `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range (box radii of the untrimmed optical surfaces, not the Cooke's lenses: its rims are r 12.43, 6.526, 9.81 against the Cooke's 9.500, 5.000, 7.500, and its Lens 2 is convex where the Cooke's is biconcave; `12-cad-healing.md`, "Lens 2 at the micrometre scale"), a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
 | `triplet.faces.json` | face map for `triplet.step`: `opt:0` ... `opt:5`, phos-core's interface indices (ADR-0023), the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-12 |
-| `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). Kept as is; healing is a later row (ADR-0022) | Onshape export, by hand | Onshape, before 2026-10 |
+| `overlap3.step` | solids `a` and `b`, 10 mm cubes overlapping 5 mm in x and uncut, and `c`, a 10 mm cube apart with the highest tag, mm units, named by their `PRODUCT` lines; shows a dropped solid's name must not return on a fragment piece (CR #672, plan #659) | `overlap3.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
+| `cutters.step` | solids `bar` (30 × 10 × 10 mm), `knife` (10 mm slab across `bar`'s section at x = 10 to 20) and `core`, a 2 mm cube inside `knife`, mm units, named by their `PRODUCT` lines; cutting `core` by `knife` consumes it and `bar` by `knife` splits it in two (#676, plan #659) | `cutters.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
+| `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
+| `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
+| `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -51,3 +55,114 @@ python3 triplet.py
 As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp; it also writes the
 face map. Committed `triplet.step`: SHA-256 `70564846dbefa789312d6420f29c1c90aaba23b32e4d96042e0d550555ccbb23`.
 Committed `triplet.faces.json`: SHA-256 `8785ddabcc4964ddd9590bc6b0232b10d2e821febd0a72402556d94c983aa10e`.
+
+`overlap3.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 overlap3.py
+```
+
+As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp.
+Committed `overlap3.step`: SHA-256 `babfc88d172d2cff46809ed33a5c9a2299e47cdb122ff4d222bbaad94051f275`.
+
+`cutters.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 cutters.py
+```
+
+As `overlap3.py`. Committed `cutters.step`: SHA-256 `e3bd83ce68625e548474c069696ea908d5914bf4a96b8d4721232c705dce5a59`.
+
+## Cooke optical faces (before any heal)
+
+Read from the unhealed STEP with Gmsh 4.15.2 by the script below (run it from a directory outside the repo as
+`python3 -I probe.py "<path>/fixtures/step/Cooke Triplet Barrel Demo.step"`, the Gmsh venv's `bin` on `PATH`). A face's STEP-order entity tag is in the first column.
+A_CAD is `gmsh.model.occ.getMass(2, tag)`. The rim radius a and rim z are the mean over `gmsh.model.getValue` of
+points on the face's boundary curves (their radii spread by 0.003 mm, so a is given to 1 µm); the apex is
+`gmsh.model.getClosestPoint(2, tag, [0, 0, zq])` for axis points beyond each end. A `getBoundingBox` of a
+BSpline face is its control box, wider than the face (Lens 1's reads r 12.18), so a is not taken from it. The sag
+is s = |rim z - apex z| and the sphere through rim and apex has R = (a^2 + s^2) / (2 s). The probe point is
+`getClosestPoint(2, tag, [0, a/2, z_sphere])` rounded to 1e-6 mm, inside the trimmed face (`isInside`) and the only
+surface within `PROBE`. Its distance to the sphere through rim and apex is the last column: all are far below
+`FACET_SAG` (0.04 mm), so O2's bound holds.
+
+| Tag | Face | A_CAD (mm²) | a (mm) | rim z (mm) | apex z (mm) | R (mm) | probe point (mm) | off the sphere (mm) |
+|---|---|---|---|---|---|---|---|---|
+| `opt:0` | Lens 1, 2 | 297.970369 | 9.498 | 2.1554 | -0.0012 | 22.0 | (0, 4.748798, 0.519372) | 0.0018 |
+| `opt:1` | Lens 1, 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749182, 3.225423) | 0.0003 |
+| `opt:4` | Lens 3, 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749304, 15.11375) | 0.0011 |
+| `opt:5` | Lens 3, 5 | 184.640350 | 7.499 | 16.3706 | 17.9697 | 18.4 | (0, 3.74897, 17.581427) | 0.0019 |
+
+`probe.py`:
+
+```python
+import math, sys
+import gmsh
+
+STEP = sys.argv[1]
+TAGS = {"opt:0": 2, "opt:1": 3, "opt:4": 6, "opt:5": 5}
+PROBE = 1e-3  # rumi-core::tolerance::PROBE (mm)
+
+gmsh.initialize()
+gmsh.option.setNumber("General.Terminal", 0)
+gmsh.model.add("probe")
+gmsh.model.occ.importShapes(STEP)
+gmsh.model.occ.synchronize()
+occ, m = gmsh.model.occ, gmsh.model
+print("gmsh", gmsh.__version__)
+
+def rim(tag):
+    pts = []
+    for _, c in m.getBoundary([(2, tag)], oriented=False):
+        lo, hi = m.getParametrizationBounds(1, abs(c))
+        n = 64
+        for i in range(n):
+            t = lo[0] + (hi[0] - lo[0]) * i / n
+            pts.append(m.getValue(1, abs(c), [t]))
+    a = sum(math.hypot(p[0], p[1]) for p in pts) / len(pts)
+    z = sum(p[2] for p in pts) / len(pts)
+    return a, z
+
+def apex(tag, rim_z):
+    best = None
+    for zq in (rim_z - 100.0, rim_z + 100.0):
+        c = m.getClosestPoint(2, tag, [0, 0, zq])[0]
+        r = math.hypot(c[0], c[1])
+        if best is None or r < best[0]:
+            best = (r, c[2])
+    return best[1]
+
+print("tag | surface | A_CAD | a | rim z | apex z | R | probe point | off sphere | faces within PROBE | inside")
+for name, tag in TAGS.items():
+    A = occ.getMass(2, tag)
+    a, zr = rim(tag)
+    za = apex(tag, zr)
+    s = abs(zr - za)
+    R = (a * a + s * s) / (2 * s)
+    zc = za + R if zr > za else za - R  # sphere centre on the axis
+    # the sphere's z at y = a/2, then the face's closest point to it
+    zsph = zc + (-1 if zr > za else 1) * math.sqrt(R * R - (a / 2) ** 2)
+    q = m.getClosestPoint(2, tag, [0, a / 2, zsph])[0]
+    q = [round(v, 6) + 0.0 for v in q]
+    off = abs(math.dist(q, [0, 0, zc]) - R)
+    n_near = sum(1 for _, t in m.getEntities(2)
+                 if math.dist(m.getClosestPoint(2, t, q)[0], q) < PROBE)
+    inside = m.isInside(2, tag, list(m.getParametrization(2, tag, q)), True)
+    print(f"{name} | {tag} | {A:.6f} | {a:.3f} | {zr:.4f} | {za:.4f} | {R:.3g} | "
+          f"(0, {q[1]:.6f}, {q[2]:.6f}) | {off:.4f} | {n_near} | {inside}")
+gmsh.finalize()
+```
+
+It prints (A_CAD, a, rim z, apex z and R match the table exactly; the probe-point and distance columns are
+reproduced to 1e-4 mm, not to the last digit: the table's probe points came from an earlier run of this probe whose
+sphere-point step was not kept, and they differ by at most 4e-5 mm; each is still inside its face, the only surface
+within `PROBE`, and off the sphere by the distances shown):
+
+```text
+gmsh 4.15.2
+tag | surface | A_CAD | a | rim z | apex z | R | probe point | off sphere | faces within PROBE | inside
+opt:0 | 2 | 297.970369 | 9.498 | 2.1554 | -0.0012 | 22 | (0, 4.748827, 0.519378) | 0.0018 | 1 | 1
+opt:1 | 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749208, 3.225422) | 0.0003 | 1 | 1
+opt:4 | 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749324, 15.113751) | 0.0011 | 1 | 1
+opt:5 | 5 | 184.640350 | 7.499 | 16.3706 | 17.9697 | 18.4 | (0, 3.748993, 17.581422) | 0.0019 | 1 | 1
+```

@@ -22,7 +22,7 @@ Rules for every call:
 - Units are in the field names: mm, K, Pa, W. Axes are `x`, `y`, `z`.
 - A run id is a hash of the request and its upstream runs: the same request gives the same id, anywhere.
 - Paths in a request (`step_path`) are relative to the working directory. A `<stem>.faces.json` beside the
-  STEP names its faces; a region or face without a name is `gmsh:<id>`.
+  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`.
 - Runs are written to `<runs>/<run id>/` (`--runs`, default `runs`). Every run holds `manifest.json`
   with its `upstream` run ids.
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
@@ -37,7 +37,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`) | the run id |
+| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
@@ -56,11 +56,11 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs` | use the same `--runs` as the call that made it |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
-| `gmsh_failed` | Gmsh ran and failed (a bad STEP or face map) | check the STEP and its `.faces.json` |
+| `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
 | `invalid_mesh` | the mesh fails a validation check | change `size_mm` or the geometry |
 | `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>` |
 | `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
@@ -89,7 +89,8 @@ error: unknown_region: material: regions with no conductivity: gmsh:1; conductiv
 held at 393.15 K (100 K above the 293.15 K stress-free temperature), the bar is free to expand, and three
 rollers remove rigid-body motion. The closed form is u = alpha * dT * x, so the far end moves
 2.3e-5 * 100 * 100 = 0.23 mm. Run from the repository root, with Gmsh on `PATH`
-(`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`).
+(`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`). The run ids below are an example: they change
+with the pinned Gmsh, the mesh script and the request, so use the ids your own calls print.
 
 Step 1, mesh. `mesh.json`:
 

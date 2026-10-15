@@ -28,6 +28,7 @@ fn requests_match_core_calls() {
     let spec = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let mesh_json = serde_json::json!({
         "step_path": step, "size_mm": 5.0, "order": "linear"
@@ -361,5 +362,102 @@ fn run_id_error_names_field() {
     });
     let err = call("structural_static", &structural.to_string(), &runs).expect_err("malformed");
     assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+}
+
+/// Given a `mesh` request with `boolean_tolerance_mm: 0.002`; when `call` runs it; then the run's
+/// `params.json` holds 0.002 (CR #686, the request overrides `IMPORT_BOOLEAN`).
+/// oracle: spec E8-01 mesh request fields; agent_docs/oracles/gmsh.md protocol v7 (the `params.json` key)
+#[test]
+fn mesh_boolean_tolerance_reaches_the_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_boolean_tolerance");
+    let request = serde_json::json!({
+        "step_path": bar(), "size_mm": 5.0, "boolean_tolerance_mm": 0.002
+    });
+    let out = call("mesh", &request.to_string(), &runs).expect("mesh call");
+    let params: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(runs.join(&out.run_id).join("params.json")).expect("params.json"),
+    )
+    .expect("params json");
+    assert_eq!(params["boolean_tolerance_mm"], 0.002);
+}
+
+/// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or `1e999` (the JSON parse rejects it
+/// as out of f64 range); when `call` runs each; then each is `invalid_request` and no run is created (as `size_mm`).
+/// oracle: spec E8-01 invalid_request row
+#[test]
+fn nonpositive_boolean_tolerance_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("nonpositive_boolean_tolerance");
+    let _ = std::fs::remove_dir_all(&runs);
+    for tol in ["0.0", "-0.001", "1e999"] {
+        let request = format!(
+            r#"{{"step_path": {:?}, "size_mm": 5.0, "boolean_tolerance_mm": {tol}}}"#,
+            bar()
+        );
+        let err = call("mesh", &request, &runs).expect_err(tol);
+        assert_eq!(err.kind, "invalid_request", "{tol}: {}", err.detail);
+    }
+    assert!(!runs.exists(), "no run was created");
+}
+
+/// Given a valid `thermal_steady` request whose convection has `h_w_per_m2_k: -1`; when `call` runs it; then it is
+/// `invalid_request` and no run is created (spec E8-01 Error kinds: `h_w_per_m2_k < 0`; #601).
+/// oracle: spec E8-01 invalid_request row, as `size_mm <= 0`
+#[test]
+fn negative_h_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("negative_h");
+    let _ = std::fs::remove_dir_all(&runs);
+    let request = serde_json::json!({
+        "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 300.0}],
+        "convection": [{"face": "gmsh:1", "h_w_per_m2_k": -1.0, "ambient_k": 293.15}],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let err = call("thermal_steady", &request.to_string(), &runs).expect_err("negative h");
+    assert_eq!(err.kind, "invalid_request", "{}", err.detail);
+    assert!(!runs.exists(), "no run was created");
+}
+
+/// Given the `thermal_steady` run of `bar.step`; when `inspect` runs with its id as `mesh_run_id`; then it is
+/// `run_not_found` and its detail starts with `mesh_run_id` (spec E8-01 Error kinds: a run of another tool; #647).
+/// oracle: spec E8-01 Error kinds as amended in #664
+#[test]
+fn inspect_of_a_thermal_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_thermal_run");
+    let request = serde_json::json!({
+        "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 100.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let thermal = call("thermal_steady", &request.to_string(), &runs).expect("thermal call");
+    let inspect = serde_json::json!({"mesh_run_id": thermal.run_id});
+    let err =
+        call("inspect", &inspect.to_string(), &runs).expect_err("thermal run is not a mesh run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("mesh_run_id"), "{}", err.detail);
+}
+
+/// Given the `mesh` run of `bar.step`; when `structural_static` runs with its id as `thermal_run_id`; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` (spec E8-01 Error kinds: a run of another tool; #647).
+/// oracle: spec E8-01 Error kinds as amended in #664
+#[test]
+fn structural_on_a_mesh_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_mesh_run");
+    let mesh = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let mesh = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
+    let request = serde_json::json!({
+        "thermal_run_id": mesh.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"gmsh:1": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err = call("structural_static", &request.to_string(), &runs)
+        .expect_err("mesh run is not a thermal run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }

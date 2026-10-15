@@ -4,18 +4,28 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 (`tools/oracle-gmsh/requirements.txt`, 4.15.2) as a separate process exchanging files. Client:
 `rumi-mesh-gmsh`.
 
-Protocol (v5), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
+Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
 1. `python3 -I -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
    `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
-   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>}`; the tolerance is
-   passed from Rust, never inlined in `mesh.py`) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
+   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>, "boolean_tolerance_mm":
+   <MeshSpec.boolean_tolerance, default rumi_core::tolerance::IMPORT_BOOLEAN>}`; the tolerances are
+   passed from Rust, never inlined in `mesh.py`, and `boolean_tolerance_mm` is always present, so it is part of the run id) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
-   `{"glass:top": [5, 5, 50]}`.
+   `{"glass:top": [5, 5, 50]}`. When `<stem>.heal.json` sits beside the STEP, it also writes that file as
+   `heal.json`: a UTF-8 JSON object `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a solid named by
+   the last `/` component of its Gmsh name (its region), e.g. `{"drop": ["Image Plane"], "cut": [["Barrel", "Lens 1"]]}`.
 3. It runs `python3 -I mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
    API: sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
    `params.json` has `"order": 2` (Tet10 and Tri6, mid-edge nodes on the CAD geometry); merges `input.step`;
+   on every run, then sets `Geometry.ToleranceBoolean` to `boolean_tolerance_mm` and removes every curve with
+   no adjacent surface (free sketch curves); if `heal.json` exists, then removes each `drop` solid (`occ.remove`, recursive) and then again every curve with
+   no adjacent surface, cuts each `cut` pair's object by its tool (`occ.cut`, `removeTool=False`, so the
+   tool stays) and names each result volume with the object's raw name (`setEntityName`), after a `synchronize`
+   each; exits non-zero with a `heal.json:` stderr line naming the solid when it is unknown or matches more
+   than one volume, is dropped twice, or is cut and dropped (or cut by itself), or when a cut leaves nothing
+   of its object or splits it into several volumes and a later pair uses it again;
    fragments every volume against the others (`occ.fragment`, the API form of
    `BooleanFragments{ Volume{:}; Delete; }{}`), so bonded parts share one conformal mesh and each pair of
    touching faces becomes one interior surface; if `faces.json` exists, finds for each name the one
@@ -24,7 +34,8 @@ Protocol (v5), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
    ones included ([face-map errors](#face-map-errors));
-   meshes in 3D; writes `mesh.msh` and `names.json`.
+   meshes in 3D; merges coincident nodes (`removeDuplicateNodes`) on every run, with or without `heal.json`: the seam
+   duplicates `fragment` and the cut leave; writes `mesh.msh` and `names.json`.
 4. `names.json` is a UTF-8 list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
    entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
@@ -67,5 +78,5 @@ Face tags: faces are named by the optional point map `faces.json` (E3-09 v1); th
 `gmsh:<surface entity tag>` after fragmenting, from the `$Elements` block of each boundary triangle. No STEP
 face name reaches Gmsh (#62). Surface ids are not stable across Gmsh versions, geometry edits or
 fragmenting, so the map is keyed by a point, never an id.
-The run's input hashes cover `input.step`, `params.json`, `mesh.py` and, when present, `faces.json`, so the
-mesh size, the tolerance, the driver and the face map are part of the run id.
+The run's input hashes cover `input.step`, `params.json`, `mesh.py` and, when present, `faces.json` and `heal.json`, so the
+mesh size, the tolerance, the driver, the face map and the heal map are part of the run id.

@@ -116,3 +116,9 @@
   fills `content[0].text` with the JSON, which a plain client reads. `Tool::new` takes the schema as
   `Arc<serde_json::Map>`. Stdio is newline-delimited JSON-RPC. A tool error is a result with `isError: true`,
   not a JSON-RPC error. `spawn_blocking` works on a `current_thread` runtime with only tokio's `rt`.
+- 2026-10-14 (#674) — After `cut`, `cut` (`removeTool=False`) and `fragment` on the Cooke STEP, 262 vertex pairs on the
+  y=0 seam lie within 1e-6 mm, and Gmsh meshes each copy. `rumi-validate` `conformity` then reported 264 coincident
+  nodes (CR #669). `removeDuplicateNodes()` after `generate(3)`, with `heal.json` present, took 9857 nodes to 9610 (247
+  fewer): 247 node pairs lie within 1e-5 mm and none between 1e-5 and 1e-3 mm, so the merge touches only the seam
+  copies. After it both Cooke tests pass (a6459c5, #671). Without a heal map the call is not made and the run is
+  unchanged. Found by CR #669; decision in ADR-0025.

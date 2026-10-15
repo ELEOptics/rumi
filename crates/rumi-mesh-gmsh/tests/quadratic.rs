@@ -25,6 +25,7 @@ fn quadratic(name: &str, size: f64) -> VolumeMesh {
     let spec = MeshSpec {
         size: Length::new(size),
         order: ElementOrder::Quadratic,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     mesh_step_spec(&step, &spec, &root)
         .unwrap_or_else(|e| panic!("{name}: {e}"))

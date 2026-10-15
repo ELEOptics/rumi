@@ -6,6 +6,9 @@
 #   test-module-only the hunk lies after the file's first column-0 `#[cfg(test)]` line that is directly
 #                    followed by `mod <name> {`, and before the first column-0 `}` after that line (new side;
 #                    old side too when lines were removed). Code after the module's closing `}` is not exempt.
+#   python comment   a `.py` hunk in which every added and removed line is blank, a `#` comment, or inside the file's
+#                    module docstring: the file's first statement, a `"""` block that starts at line 1 or after leading `#` /
+#                    blank lines and ends at the first line that ends in `"""` (old blob for removed lines, new blob for added).
 # A file passes when each of its hunks is exempt; any other hunk (code, or code mixed with comments) fails as before.
 # The comment-only exemption is line-based: a `//` line inside a multi-line string literal passes
 # (#285, accepted: no such string exists, and tracking open strings is not worth the parser).
@@ -34,6 +37,14 @@ oldblob() {
     *) git show "$range:$1" ;;
   esac
 }
+# "<start> <end>": the lines of a Python module docstring (the file's first statement, a `"""` block); nothing
+# when there is none (stdin)
+docstring_line() {
+  awk '!start && /^[[:space:]]*(#.*)?$/ { next }
+       !start { if ($0 !~ /^[rRuU]?"""/) exit; start = NR; rest = substr($0, index($0, "\"\"\"") + 3)
+                if (rest ~ /"""[[:space:]]*$/) { print start, NR; exit }; next }
+       /"""[[:space:]]*$/ { print start, NR; exit }'
+}
 # "<start> <end>": the line of the first column-0 `#[cfg(test)]` directly followed by `mod <name> {`, and the
 # first column-0 `}` after it; nothing when there is no such module or no closing `}` (stdin)
 testmod_line() {
@@ -46,15 +57,24 @@ only_exempt_lines() {
   new=$(blob "$1" 2>/dev/null | testmod_line || true)
   old=$(oldblob "$1" 2>/dev/null | testmod_line || true)
   tn=${new% *}; te=${new#* }; to=${old% *}; oe=${old#* }
+  # a `.py` file: `#` comments, and its module docstring's lines on each side, are exempt; else `//` comments
+  cre='^[+-][[:space:]]*(\/\/.*)?$'; dn=; dnn=; do_=; doe=
+  case $1 in *.py)
+    cre='^[+-][[:space:]]*(#.*)?$'
+    d=$(blob "$1" 2>/dev/null | docstring_line || true); [ -z "$d" ] || { dn=${d% *}; dnn=${d#* }; }
+    d=$(oldblob "$1" 2>/dev/null | docstring_line || true); [ -z "$d" ] || { do_=${d% *}; doe=${d#* }; }
+    tn=; to=;;
+  esac
   # one line per hunk: old start, old count, new start, new count, 1 if it changes a line that is not blank or `//`
-  changed -U0 -- "$1" | awk '
+  changed -U0 -- "$1" | awk -v cre="$cre" -v dn="$dn" -v dnn="$dnn" -v dob="$do_" -v doe="$doe" '
     function flush() { if (h) print oa, ob, na, nb, code }
     /^@@ / { flush(); h = 1; code = 0
       o = $2; n = $3; sub(/^-/, "", o); sub(/^\+/, "", n)
       oa = o; ob = 1; if (index(o, ",")) { split(o, x, ","); oa = x[1]; ob = x[2] }
       na = n; nb = 1; if (index(n, ",")) { split(n, y, ","); na = y[1]; nb = y[2] }
-      next }
-    h && /^[+-]/ && $0 !~ /^[+-][[:space:]]*(\/\/.*)?$/ { code = 1 }
+      ol = oa; nl = na; next }
+    h && /^-/ { l = ol++; if ($0 !~ cre && !(dob != "" && l >= dob && l <= doe)) code = 1 }
+    h && /^\+/ { l = nl++; if ($0 !~ cre && !(dn != "" && l >= dn && l <= dnn)) code = 1 }
     END { flush() }' \
   | while read -r oa ob na nb code; do
       [ "$code" = 0 ] && continue

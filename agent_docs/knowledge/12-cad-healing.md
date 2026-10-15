@@ -1,6 +1,7 @@
 # CAD healing: what the Gmsh path does with the Onshape lens assembly
 
 Last verified: 2026-10-11 (Gmsh 4.15.2, `tools/oracle-gmsh/.venv`; fixture `fixtures/step/Cooke Triplet Barrel Demo.step`, E1-07, a541054).
+Lens radii corrected, "Lens 2 at the micrometre scale" and "Lens 2 root cause" added 2026-10-14 (plan [#659], same Gmsh and fixture).
 
 Plan [#381] (spikes [#382], [#383], [#384], [#385], and the paper-only taxonomy [#386]). Clean room (ADR-0002): in the probes, option names and
 defaults were read back from the pinned binary with `gmsh.option.getNumber`; the Gmsh reference manual (Options:
@@ -32,7 +33,9 @@ silently ignored option; there were none). Default values read back: `Geometry.T
 `Geometry.ToleranceBoolean` 0, `Geometry.OCCFixDegenerated` / `OCCFixSmallEdges` / `OCCFixSmallFaces` /
 `OCCSewFaces` 0, `Geometry.OCCAutoFix` 1, `Geometry.OCCBooleanGlue` 0. Solid bboxes (mm), merged as-is:
 Lens 1 r 12.43, z -0.09..4.28; Lens 3 r 9.81, z 14.79..18.04; Lens 2 r 6.53, z 8.20..11.51; Barrel r 12.03,
-z -1.91..17.39; Image Plane r 18.17, z 60.18..60.28. The run takes about 35 s and printed identical pass and
+z -1.91..17.39; Image Plane r 18.17, z 60.18..60.28. A lens's box radius is not its size: `getBoundingBox` on a
+trimmed BSpline optical face reports the untrimmed surface. Every lens edge lies within r 9.500 (Lens 1),
+7.500 (Lens 3) and 5.000 (Lens 2) ("Lens 2 at the micrometre scale", below). The run takes about 35 s and printed identical pass and
 fail columns on two runs.
 
 ## Defect table
@@ -60,7 +63,7 @@ fail columns on two runs.
 | same | barrel cut by Lens 1 and Lens 3 ([#383]) + Lens 2 rim ring r 4.995 ([#384]), one `fragment`, `OCCBooleanGlue` 0 | `probe4.py` | **fail, all three lenses**: Lens 1 and Lens 3 are 1 volume with 24 shared surfaces, the barrel is 1 volume, but Lens 2 shares 0 surfaces and `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
 | same | same, barrel also cut by the trimmed Lens 2 | `probe4.py` | fail, same counts and error |
 | same | same cuts, Lens 2 not trimmed (rim control) | `probe4.py` | fail: `Embedded edge node ... seam edge of surface 64`, Lens 2 shares 0 |
-| Lens 1 and Lens 3 only, the two barrel cuts composed | barrel cut by both lenses, `fragment`, glue 0 | `probe4.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, optical area unchanged |
+| Lens 1 and Lens 3 only, the two barrel cuts composed | barrel cut by both lenses, `fragment`, glue 0 | `probe4.py` | **pass, Lens 1 and Lens 3**: one volume each, barrel one volume, 24 shared surfaces each, `generate(3)` ok, optical area unchanged; the seam nodes are duplicated until `removeDuplicateNodes` runs after `generate(3)` (`11-quirks.md`, 2026-10-14 entry, [#674]) |
 | Lens 2 with the barrel | ring r 4.995, no barrel cut, `fragment` (glue 0) | `probe4.py` | fail: Lens 2 and barrel one volume each, shared 0, `generate(3)` fails `Invalid boundary mesh (overlapping facets)` |
 | Lens 1, Lens 3 and ring-trimmed Lens 2 | `OCCBooleanGlue` 1 | `probe4.py` | fail, all lenses: the ring cut is a no-op under glue 1 (Lens 2 optical area 159.209 to 159.21, rim unchanged), the barrel is 2 volumes, `generate(3)` fails (seam edge); Lens 1 and Lens 3 share 2 surfaces |
 | Lens 1 and Lens 3 only | cuts composed, `OCCBooleanGlue` 1 | `probe4.py` | fail: Lens 1 shared 0, `generate(3)` fails `Invalid boundary mesh`. The [#383] glue-1 pass for Lens 1 does not survive cutting the barrel by both lenses |
@@ -82,12 +85,14 @@ Reading the interference cuts (`probe2.py`, [#383]):
 
 - Solid bboxes, merged as-is (mm): Barrel r 12.033, z -1.914..17.390; Lens 1 r 12.43, z -0.091..4.279;
   Lens 2 r 6.526, z 8.202..11.507; Lens 3 r 9.81, z 14.789..18.037; Image Plane r 18.17, z 60.18..60.28.
+  The lens radii are box radii, not rim radii (true rims r 9.500, 5.000, 7.500; see the probe recipe's note).
 - Cutting the barrel by the lens (`occ.cut([barrel],[lens], removeTool=False)`) does not sever the barrel:
   it stays one volume for both lenses, and the lens is not touched, so its two optical BSpline surfaces keep
   their area (summed BSpline face area, Lens 1 581.432 before and 581.432 to 581.433 after; Lens 3 361.663 before, 361.664 after). The
   rim face (type `Unknown`) grows by 0.006 mm2 or less where `fragment` imprints the barrel.
-- Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1, which reaches
-  past the barrel's outside (r 12.43 against 12.033), that leaves 2 volumes (core plus an outer ring) and fails;
+- Cutting the lens by the barrel removes the part of the lens inside the barrel wall. For Lens 1 that leaves 2 volumes
+  and fails (recorded then as "core plus an outer ring", from the box radius r 12.43; the rim is r 9.500, inside
+  the barrel's r 12.033, so what the second volume is has not been re-probed);
   Lens 3 stays one volume. Mass of Lens 1 falls 607.14 to 606.71 (glue 0), so this direction removes lens glass.
   Prefer barrel-by-lens: it never changes a lens.
 - `OCCBooleanGlue` 0 leaves 23 to 24 shared surfaces (the barrel wall and the lens rim split into many faces);
@@ -151,8 +156,7 @@ Reading the combined probe (`probe4.py`, [#385]):
   Lens 3 removed first) prints the barrel at mass 5376.267 and 14 faces before and after. What the cut leaves
   is two faces of the trimmed Lens 2 (a BSpline optical face, 29, and a r 4.995 cylinder, 44) that bound no
   volume: `getAdjacencies` is empty for both and neither is in the volume's `getBoundary` (faces 30 to 43), with
-  or without `combined=False`. `generate(3)` meshes them and the cylinder overlaps the bore (`overlapping
-  facets` on 44 against 43, the 0.005 mm gap; 43 is the bore, bbox r 4.999, z 7.858 to 10.892). The orphan
+  or without `combined=False`. `generate(3)` meshes them and the cylinder overlaps the bore (`overlapping facets` on 44 against 43, the 0.005 mm gap; 43 is the bore, bbox r 4.999, z 7.858 to 10.892). The orphan
   flow and the `only Lens N` rows are different cases, with different tags. In the rows the barrel is cut by
   all three lenses and only the kept lens enters the `fragment`: `only Lens 1` and `only Lens 3` print
   `orphans=2` at glue 0 and `orphans=3` at glue 1 (a count; those rows print no tags, so that they are the same two faces is not shown), and `only Lens 2` prints
@@ -179,12 +183,154 @@ Caveats on the `ToleranceBoolean` pass (not yet a verdict for the ADR):
   probably integration noise and not interpreted here; the barrel's grows from +7e-5 to +1.3e-4 above 1e-3.
 - The pass starts at 1e-3 mm, below the `occ.getDistance` values to the barrel (Lens 3 0.0022 mm, Lens 1 0.160 mm,
   11-quirks [#340]). Those positive distances do not detect the overlap, and the lenses overlap the barrel wall
-  and do not leave a gap: Lens 1 reaches past the barrel's outside (r 12.43 against 12.033), Lens 3 (r 9.81)
-  lies inside the wall's radial extent and its mass drops 350.09 to 349.82 when the barrel cuts it
+  and do not leave a gap: Lens 1 (rim r 9.500 against a bore of 9.498) and Lens 3 (rim r 7.500 against 7.499;
+  "Lens 2 at the micrometre scale") cross the bore, and Lens 3's mass drops 350.09 to 349.82 when the barrel cuts it
   (`probe2.py` output). The lens-by-barrel mass loss is what detects the overlap. So the tolerance merges
   slivers, not gaps. Anything from 1e-3 to 0.2 mm gave the same counts apart from Lens 3's third shared surface from 0.1.
   Pick the smallest value that passes, and recheck it per file: 7e-4 already half-passes.
 - Lens 2 was not in this fragment (it fails `generate(3)` with every setting).
+
+## Lens 2 at the micrometre scale (2026-10-14)
+
+Plan [#659] M1 drops Lens 2 in the heal map. These measurements show why, on the STEP as exported, with Gmsh 4.15.2
+and `importShapes` tags. They are printed by `agent_docs/plans/659-cad-healing/figures/` (`rim_vs_bore.py`,
+`lens2_facts.py`, `outline.py`; the README there has the command) and drawn in `lens2-why-no-mesh.png` beside it
+([#384] comment of 2026-10-14).
+
+- Lens radii: every edge of Lens 1, Lens 3 and Lens 2 lies within r 9.5000, 7.5000 and 5.0000. The box radii
+  12.43, 9.81 and 6.53 belong to the untrimmed BSpline optical surfaces (sampled over their parameter domain:
+  up to 13.43, 10.61 and 7.05), not to the lenses.
+- Lens 2's contact: in the section at y = 0, the rim (face 10) lies on the bore (face 19) from z 8.696 to
+  10.892. The seat plane z 10.892 meets the lens only along its top edge circle, because the optical face curves
+  away below it. Rim radius minus bore radius, by `getClosestPoint` at 360 angles at one height, is +0.02 to
+  +0.16 µm for Lens 2, against -1.24 to +1.58 µm for Lens 1 and -0.97 to +1.24 µm for Lens 3 (both rims wobble
+  about the bore). Lens 1 and Lens 3 cross the bore, and the barrel-by-lens cut makes their shared face. Lens 2 is
+  coincident to 0.16 µm, which is where `fragment` finds no common face (Defect table, "Lens 2 contact").
+- Lens 2 itself: rim face 10 lies at r 4.99932 (at z 9.8), but the edges it shares with the optical faces lie at
+  r 4.99996 (curve 10, top) and 4.99999 (curve 13, bottom). Its seam, curve 11 (one adjacent face), runs from
+  r 4.99931 to 4.99933, 0.67 µm inside them. The seam's bottom vertex 8 and vertex 9 are 0.12 µm apart, joined by
+  the 0.12 µm curve 12 (faces 10 and 12) that splits the bottom circle. Meshed alone at 1 mm, Gmsh puts one
+  node on curve 12 at r 4.99999 between the two vertices at r 4.99933: a hairpin 0.67 µm deep and 0.12 µm wide.
+  `generate(3)` then fails with `PLC Error: A segment and a facet intersect at point`. 4.15.2 names no entity in
+  that message. The probe of 2026-10-09 named curve 11 against surface 12. That the hairpin is the segment is an
+  inference.
+- So Lens 2 has two separate defects, a face that misses its own edges by 0.67 µm and a rim coincident with the
+  bore. The one heal that meshes Lens 2 (ring cut to r 4.995, Defect table) cuts away the bad
+  rim face, and the contact with it.
+
+## Lens 2 root cause (2026-10-14)
+
+Probes: `agent_docs/plans/659-cad-healing/lens2-root-cause/` (`run.sh`, README), image `lens2-root-cause.png` beside
+it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
+
+- Not the concave optical faces. An exact biconcave lens with Lens 2's apexes and edge heights (spheres R 19.585 and
+  21.440, rim r 5.000) meshes alone at 1 mm (963 tets). Put in the real barrel, with the barrel cut by the lens and
+  then `fragment` (the Lens 1 and Lens 3 heal), it gives one volume each and 3 shared surfaces, and it meshes.
+
+- The exported rim. Read from the STEP text: the rims of Lens 1 and Lens 3 are `B_SPLINE_SURFACE_WITH_KNOTS`. Lens 2's
+  is `CYLINDRICAL_SURFACE #37`, r 4.999247 mm, axis tilted 59 µrad and 0.07 µm off the Z axis. Its two edges are
+  B-spline curves on the optical faces at r 4.99808 to 4.99999. The file declares an uncertainty of 1E-8 m (0.01 µm).
+  Largest gap from an edge curve to the rim face it bounds: Lens 1 0.285 µm, Lens 3 0.226 µm, Lens 2 1.253 µm. Lens 2's
+  bottom vertex `#122` (r 4.999333) lies on the cylinder, 0.66 µm off its own edge curve. Lens 1's and Lens 3's lie on
+  theirs. In the file, Lens 2's topology is clean (2 edges, 2 vertices). The 0.12 µm curve 12 and vertex 9 (the
+  micrometre-scale section above) appear only after import. That the import splits the edge to reconcile the
+  off-curve vertex is an inference.
+
+- The contact. The bore is `CYLINDRICAL_SURFACE #40`, r 4.999161, exactly on +Z. Rim and bore look designed
+  line-to-line (both nominal 5.000) and are exported 0.09 µm apart in radius, with the rim's tilt on top. The seat
+  plane is at z 10.8921326 and Lens 2's top edge at z 10.8922803 (0.15 µm). So the rim and bore are coincident but
+  not identical, and `fragment` makes no common face.
+
+- A prototype that meshes all three lenses. Of its two steps, only step 1 (the rebuild) is missing from rumi; step 2
+  can be written as a `heal.json` with cuts plus `boolean_tolerance_mm: 1e-4`:
+
+  1. Rebuild Lens 2 from its two exported NURBS optical surfaces, untrimmed (read from the STEP), and an exact coaxial
+     cylinder at the bore's radius, 4.999161. The middle volume of the `fragment` is the lens.
+  2. Cut the barrel by all three lenses, then one `fragment` with `Geometry.ToleranceBoolean` 1e-4 mm.
+  3. `generate(3)` at 1 mm, then `removeDuplicateNodes`.
+
+  Result: 4 regions, one volume each. Shared triangles: Lens 1 328 and Lens 3 353 (M1 at protocol v6), Lens 2 214. No
+  coincident nodes. Optical areas within 0.0015 mm² of the export. Worst minSICN: barrel 0.011 at the Lens 3 seat
+  (M1's barrel: 0.035, 53 elements below 0.1, now 56), and Lens 2 0.021 (one interior tet; next worst 0.32).
+
+- The prototype's failures, which locate the defects:
+
+  - Rim r 5.000 with the barrel cut: the cut removes nothing, and the 0.84 µm rim-in-bore ring (0.0575 mm³) stays
+    as a volume shared by both bodies.
+  - Rim at the bore radius with no tolerance: the topology is right (24 shared surfaces), but `generate(3)` gives
+    the `PLC Error`. The lens's concave top face meets the rim 0.07 µm below the seat plane's corner.
+  - `ToleranceBoolean` 1e-5: the same `PLC Error`.
+  - `ToleranceBoolean` 1e-3 also meshes, but merges enough that Lens 1 and Lens 3 keep only 2 shared surfaces
+    each (244 and 196 triangles). 1e-4 is the smallest tried that passes, so pick the smallest that passes, per file.
+
+- Not checked: `read_msh` and the `rumi-validate` checkers on the prototype mesh (it is written outside `rumi mesh`).
+
+- The user modelled all three lenses the same way in Onshape (2026-10-14), so the cylinder-versus-B-spline
+  rim is the export's choice, not the model's. The user expects defects like these in most exports.
+
+- At a 1 µm boolean tolerance (`Geometry.ToleranceBoolean` 1e-3 mm, the user's proposed default, 2026-10-14):
+
+  - Lens 2 as exported, no rebuild: meshes as 4 regions (shared triangles 244 / 210 / 196, no coincident nodes),
+    but 7 tets are near flat (minSICN < 0.01: 5 in the barrel, 2 in Lens 2; worst minDetJac 4e-14).
+  - The same with `Geometry.Tolerance` 1e-3 too: `PLC Error`.
+  - Lens 2 as exported at 1e-4: fails ("Embedded edge node ... seam edge").
+  - Rebuilt Lens 2 at 1e-3: meshes with no near-flat tet (worst minDetJac 0.03; shared triangles 244 / 214 / 196).
+  - So the tolerance makes the original lens mesh, and the rebuild makes the mesh usable. At 1 µm the 24 split
+    interface faces of Lens 1 and Lens 3 merge into 2 each, with fewer, larger shared triangles.
+
+## Why Lens 2 stays dropped at the import tolerance (2026-10-14)
+
+Plan [#659] M1, spike [#694] (stopped), CR [#692] (accepted on [#693]) and CR [#695] (rejected per [#693]: no small fix).
+Gmsh 4.15.2, boolean tolerance 1e-3 mm (`IMPORT_BOOLEAN`), size 1.0, in a standalone script.
+
+- With `{"drop": ["Image Plane"]}` at `IMPORT_BOOLEAN`, `generate(3)` raises
+  `PLC Error: Two facets intersect at point`. The Image Plane's own mesh was not the failure: Gmsh's `generate(3)`
+  meshes it, and `rumi-validate` was not run on it (but see the 2026-10-14 protocol v7 line below).
+
+- The cause is the `fragment` object, not renumbering after the drop. After the drop the volumes are tag 1
+  (Lens 1), 2 (Lens 3), 4 (Lens 2) and 5 (Barrel), and `mesh.py` runs `occ.fragment(volumes[:1], volumes[1:])`,
+  so Lens 1 is the object.
+
+- Probed fragment orders:
+
+  | Fragment order | `generate(3)` | `rumi-validate` |
+  | -- | -- | -- |
+  | Lens 1 first (HEAD, tag order) | `PLC Error: Two facets intersect at point` | not reached |
+  | Barrel, then 1, 2, 4 (largest first) | passes | fails: `orientation: face gmsh:12 triangle 4 is wound inward` (a Lens 2 B-spline face) |
+  | Barrel, then 4, 2, 1 (tags reversed) | passes (standalone only) | not run |
+  | Lens 2, then 3, 1, Barrel (smallest volume first) | passes | passes |
+
+- Why smallest-first is not taken here: it renumbers the surfaces, and 3 tests in
+  `crates/rumi-mesh-gmsh/src/lib.rs` (`faces_map_name_of_a_renamed_surface_tag_is_an_error_naming_it`,
+  `faces_map_name_of_an_interior_tag_is_an_error_naming_it`, `faces_map_name_of_its_own_surface_tag_is_accepted`)
+  assume the `gmsh:<tag>` numbering of the tag-order object. Changing them needs an ADR and the user's
+  `tests-changed-approved` (ADR-0011). Only one order of four passed both Gmsh and `rumi-validate`, so the rule is
+  empirical, not a principled fix.
+
+- The "At a 1 µm boolean tolerance" result above is not changed. It came with the Image Plane removed, the barrel
+  cut by every lens and the barrel as the `fragment` object (`exp_full.py:18-25`, `run.sh:16-19`), which is the
+  table's "Barrel first ... passes" row. What separates it from [#694]'s failure is the cut and the fragment order,
+  not the Image Plane.
+
+- 2026-10-14, protocol v7 with the merge on every run ([#708]): the Image-Plane-kept Cooke passes `Check::ALL` with
+  Lens 2 bonded. Probe: `rumi mesh` on a scratch copy of the STEP, size 1.0, `IMPORT_BOOLEAN`, tag-order `fragment`
+  (Lens 1 first), no renumbering.
+
+  | heal.json | result |
+  | -- | -- |
+  | `{"drop": [], "cut": [[Barrel, Lens 1], [Barrel, Lens 3]]}`, with faces.json | passes: all 4 `opt:` names map, all six checks report no violation, shared triangles 244 / 196 / 210 |
+  | `{"drop": ["Image Plane"], "cut": [same two]}` | `PLC Error: A segment and a facet intersect at point` |
+  | `{"drop": ["Image Plane"], "cut": [all three lenses]}` | `invalid_mesh: orientation: face "gmsh:24" triangle 0 is wound inward` |
+
+  The no-sidecar run (`cooke_without_heal_json_passes_every_check`) also passes. Its near-flat tets: minSICN 6e-5 in
+  the barrel, 1.3e-4 in Lens 2 (8 near-flat tets). Keeping the Image Plane is what decides pass or fail under the tag
+  order. Lens 2 stays dropped in this plan for the Image Plane Non-goal (it would enter the mesh as a floating,
+  unbonded body a structural run cannot constrain) and the near-flat tets, not because it fails to mesh. The
+  [#693] decision stands.
+
+- So Lens 2 stays dropped in this plan; the Cooke sidecars, `cooke.rs`, O1 and O2 stay over Lens 1 and Lens 3.
+  Follow-on [#696] holds the candidates (a principled order with an ADR, a reorder-on-failure retry, the rim
+  rebuild) and the Lens 2 sphere-check data from CR [#692].
 
 ## Not run
 
@@ -204,7 +350,7 @@ Plan scope: on paper only (the user, 2026-10-11).
 | Form | What it is | Cost to rumi | Source | Status |
 | -- | -- | -- | -- | -- |
 | Node-to-surface tie, eliminated | each slave node's displacement is the shape-function interpolation of the master face it projects on; slave dofs removed by u = T u_r | K_r = TᵀKT stays symmetric positive definite, so faer's Cholesky (ADR-0016) is unchanged; needs a projection per slave node and sparse T. Not variationally consistent: fails the patch test across non-matching meshes, stress oscillates near the interface; the choice of master side matters. An MPC (it ties nodes of two meshes together), so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wriggers 2006; Bathe (constraint equations) | unprobed |
-| Mortar with Lagrange multipliers | weak equality of the two traces, ∫ λ·(u_s − u_m) over the slave face, with a multiplier space on the slave side | saddle-point system [K Bᵀ; B 0]: indefinite, so Cholesky does not apply (an LU, or a Krylov solver with a block preconditioner); the multiplier space has to satisfy the inf-sup condition; needs the geometric overlap of non-matching faces integrated segment by segment (clipping, exact predicates per `CLAUDE.md`). Supersedes the ADR-0019 consequence "No multi-point constraints" and its Lagrange alternative | Bernardi, Maday, Patera 1994; Puso 2004; Puso & Laursen 2004; Benzi, Golub, Liesen 2005; Babuska 1973; Brezzi 1974 | unprobed |
+| Mortar with Lagrange multipliers | weak equality of the two traces, ∫ λ·(u_s − u_m) over the slave face, with a multiplier space on the slave side | saddle-point system \[K Bᵀ; B 0\]: indefinite, so Cholesky does not apply (an LU, or a Krylov solver with a block preconditioner); the multiplier space has to satisfy the inf-sup condition; needs the geometric overlap of non-matching faces integrated segment by segment (clipping, exact predicates per `CLAUDE.md`). Supersedes the ADR-0019 consequence "No multi-point constraints" and its Lagrange alternative | Bernardi, Maday, Patera 1994; Puso 2004; Puso & Laursen 2004; Benzi, Golub, Liesen 2005; Babuska 1973; Brezzi 1974 | unprobed |
 | Mortar with dual multipliers | the same, with a biorthogonal multiplier basis (Wohlmuth) whose slave-slave coupling matrix D is diagonal | the multiplier condenses out locally (u_s = D⁻¹ M u_m, with M = ∫ψ N_m over the slave face and D = ∫ψ N_s, from ∫ ψ·(u_s − u_m) = 0), which is again a sparse transformation T and keeps K SPD; the mortar integration is still needed; on curved faces the dual basis needs care at the boundary of the interface. An MPC like the Lagrange row, so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wohlmuth 2000; Puso 2004 | unprobed |
 | Penalty tie | the constraint added as a stiff spring on the gap, ε ∫ (u_s − u_m)² | no new unknowns and K stays SPD, but ε is a tolerance with no physical value (`CLAUDE.md` wants each justified) and ill-conditions K as it grows; the tie holds only approximately. ADR-0019 already rejected this for mounts. An MPC like the Lagrange row, so it supersedes the ADR-0019 consequence "No multi-point constraints" | Wriggers 2006; Bathe (constraint equations) | unprobed |
 
@@ -228,7 +374,7 @@ the Gmsh switches named in the sliver, tiny-edge and degenerated rows (`OCCFixSm
 (curve 12), and changed nothing that fixes it (Defect table). The rows say what else to try, not what works.
 
 `Geometry.OCCSewFaces` and `healShapes()`, offered in the gap and non-manifold rows, were also run on Lens 2 by
-the 2026-10-09 probe (`11-quirks.md`, #340 entry; cited at the top of this file): Lens 2 still failed with the
+the 2026-10-09 probe (`11-quirks.md`, [#340] entry; cited at the top of this file): Lens 2 still failed with the
 `PLC Error` after `healShapes()`, and `OCCSewFaces` gave 0 tets. They fixed nothing, and this file has no gap or
 non-manifold defect on Lens 2 for them to fix, so those two rows stay unprobed.
 
@@ -1099,3 +1245,11 @@ elapsed 36s
 [#384]: https://github.com/ELEOptics/rumi/issues/384
 [#385]: https://github.com/ELEOptics/rumi/issues/385
 [#386]: https://github.com/ELEOptics/rumi/issues/386
+[#659]: https://github.com/ELEOptics/rumi/issues/659
+[#674]: https://github.com/ELEOptics/rumi/issues/674
+[#692]: https://github.com/ELEOptics/rumi/issues/692
+[#693]: https://github.com/ELEOptics/rumi/issues/693
+[#694]: https://github.com/ELEOptics/rumi/issues/694
+[#695]: https://github.com/ELEOptics/rumi/issues/695
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#708]: https://github.com/ELEOptics/rumi/issues/708

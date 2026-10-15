@@ -10,7 +10,7 @@ cd "$tmp"
 git init -q .
 git config user.email t@t
 git config user.name t
-mkdir -p scripts crates/a/src
+mkdir -p scripts crates/a/src tools/x
 cp "$here/check-tests-touched.sh" "$here/workflow.env" scripts/
 f=crates/a/src/lib.rs
 cat > $f <<'RS'
@@ -26,6 +26,19 @@ mod tests {
     fn t() { assert_eq!(1, 1); }
 }
 RS
+py=tools/x/m.py
+cat > $py <<'PY'
+#!/usr/bin/env python3
+# leading comment
+"""Module docstring.
+
+More text.
+"""
+import os
+# trailing comment
+def f():
+    return os.getcwd()
+PY
 git add -A && git commit -qm base
 git branch a
 
@@ -47,6 +60,19 @@ expect fail '4 /// change plus code change fails' -e 's|/// doc one|/// doc two|
 expect fail '5 code change after a lone #[cfg(test)] fn fails' -e 's|{ 4 }|{ 9 }|'
 expect fail '7 fn appended after mod tests fails' -e '$a\
 pub fn evil() -> u32 { 9 }'
+
+# python: a docstring-only hunk and a `#`-only hunk pass, a hunk mixing docstring and code fails
+f=$py
+expect pass '8 py docstring-only hunk passes' -e 's|More text.|Other text.|'
+expect pass '9 py #-only hunk passes' -e 's|# trailing comment|# other comment|'
+expect fail '10 py hunk mixing docstring and code fails' -e '5,7c\
+New text.\
+"""\
+x = 1'
+expect fail '11 py code change fails' -e 's|os.getcwd()|os.getpid()|'
+expect pass '12 py docstring and # lines in separate hunks pass' -e 's|More text.|Other text.|' -e 's|# trailing|# other|'
+expect fail '13 py line after docstring is not exempt' -e 's|^import os|import sys|'
+f=crates/a/src/lib.rs
 
 # 6: the same comment-only change, committed, in range mode `a..` (a..HEAD)
 sed -e 's|/// doc one|/// doc two|' $f > $f.new && mv $f.new $f

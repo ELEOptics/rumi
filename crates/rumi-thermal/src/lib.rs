@@ -73,6 +73,7 @@ pub fn run_steady_with_convection(
     let spec = MeshSpec {
         size: mesh_size,
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     run_steady_meshed(step, &spec, fixed, convection, k, q, runs_root)
 }

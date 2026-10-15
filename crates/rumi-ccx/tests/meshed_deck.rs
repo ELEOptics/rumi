@@ -17,6 +17,7 @@ fn bar_tet4_thermal_reads_every_node() {
     let spec = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let (_, mesh) = rumi_mesh_gmsh::mesh_step_spec(&step, &spec, &root).expect("mesh");
     let plane = |axis, at| FacePlane {
