@@ -1,7 +1,7 @@
 # Plan [#729]: NURBS core
 
 Status: approved 2026-10-15
-Branch: `plan/729-nurbs-core` PR: none yet Depends on: plan [#659] Roadmap: `agent_docs/roadmap.md`, row N
+Branch: `plan/729-nurbs-core` PR: [#737](https://github.com/ELEOptics/rumi/pull/737) Depends on: plan [#659] Roadmap: `agent_docs/roadmap.md`, row N
 
 ## Problem
 
@@ -153,6 +153,8 @@ Demo: `scripts/tests/check-tests-touched-exempt.test.sh` passes, its moved-`"""`
 | -- | -- | -- | -- | -- | -- |
 | [#719] reuse | The docstring exemption covers only lines strictly between its delimiters on each side, and the opening line only when unchanged; the script header says so, and that an edit to text on a closing `..."""` line now counts as code (a false fail, recorded as an `expect fail` case). Writes O1's case red, then green (the item is O1's first and last) | [#719]'s fix, because it closes the hole on both blobs with no new parse; considered also exempting a changed end line that still ends in `"""` (removes the false fail, but adds a third condition to a fail-open check; a closing line with text is rare in this repo's `.py` files) | `scripts/check-tests-touched.sh`, `scripts/tests/check-tests-touched-exempt.test.sh` | the moved-closing-`"""` case and the text-on-closing-line case, both `expect fail` | |
 | [#728] reuse | `Names` prints `gmsh names.json read: {e}` and `gmsh_kind`'s `io` branch matches that prefix before the fallthrough. Writes O2's test red, then green | [#728]'s fix: a unique prefix, because `FaceMap` and `RegionName` share the old one and are `gmsh_failed`; considered matching `Names` before the shared prefix (no unique text to match). No consumer quotes the old text (Ground truth) | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mcp/src/tools.rs` | `flattened_names_error_is_io` | |
+| [#738] | A test pins `FaceMap` and `RegionName` as `gmsh_failed` from both `gmsh_error_kind` and `gmsh_kind`, as `flattened_names_error_is_io`'s doc comment claims (review M1 round 1, finding 1) | a new test, not a widened one, because existing assertions are immutable (ADR-0011); considered dropping the doc clause (leaves #728's split half-pinned) | `crates/rumi-mcp/src/tools.rs` | `flattened_face_map_and_region_name_errors_are_gmsh_failed` (oracle: `spec` E8-01:91) | [#728] |
+| [#739] | `check-tests-touched.sh:62`'s inline comment says only the lines strictly inside the module docstring are exempt, matching the header (review M1 round 1, finding 2) | forced (the comment contradicts the code since [#719]) | `scripts/check-tests-touched.sh` | none (comment-only `.sh`, outside `SRC_RE`) | [#719] |
 
 ### M2: the move spec, and NURBS curves in rumi GitHub: `P729 M2: NURBS curves`
 
@@ -196,6 +198,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: issue buckets [#719], [#728] absorb; [#287], [#94] related (row: Choose, add or reorder rows).
 - 2026-10-15 plan critic (fable), applied: Files gain `lib.rs`, `Cargo.lock`, the README (findings 1, 12); `ParamTol` and the constants by role, `approx` dropped (2, 5); `rayon` and `itertools` dropped, one new dependency (3, 17); the rumi-core units made definite, their own item (4); [#719]'s false fail recorded (6); full gate and `cargo fetch` noted (7); 2D and 3D curves (8); the surface type in the crate item (9, 19); the use closure in Ground truth (10); the user merges (11); clippy, rustdoc and the quirk entry (13); proptest generators (14); `Failed`, no new variant (15); truck's API verified (16); acceptance tests folded into the crate item (18, 21).
 - 2026-10-15 headless: [#719] keeps the simpler fix with its false fail recorded rather than a third exemption condition (critic finding 6's second option; row: Choose, add or reorder rows).
+- 2026-10-15 headless: backlog [#738], [#739] into M1 (review M1 round 1, findings 1 and 2; row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#94]: https://github.com/ELEOptics/rumi/issues/94
 [#287]: https://github.com/ELEOptics/rumi/issues/287
@@ -210,3 +213,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#734]: https://github.com/ELEOptics/rumi/issues/734
 [#735]: https://github.com/ELEOptics/rumi/issues/735
 [#736]: https://github.com/ELEOptics/rumi/issues/736
+[#738]: https://github.com/ELEOptics/rumi/issues/738
+[#739]: https://github.com/ELEOptics/rumi/issues/739
