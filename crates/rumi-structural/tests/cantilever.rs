@@ -104,6 +104,7 @@ fn tet10_cantilever_under_self_weight() {
         &MeshSpec {
             size,
             order: ElementOrder::Quadratic,
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
         },
         Length::from_m(length).value(),
         &runs_root,
@@ -112,6 +113,7 @@ fn tet10_cantilever_under_self_weight() {
         &MeshSpec {
             size,
             order: ElementOrder::Linear,
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
         },
         Length::from_m(length).value(),
         &runs_root,

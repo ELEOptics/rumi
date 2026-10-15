@@ -47,6 +47,13 @@ pub const COINCIDENT: DistTol = DistTol(Length::new(1e-6));
 /// radius cannot reach two faces at once. `COINCIDENT` is too tight for a typed point.
 pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 
+/// Gmsh's boolean tolerance (`Geometry.ToleranceBoolean`) for the STEP import: two CAD entities closer than
+/// this are one in `fragment`. 1e-3 mm. The Cooke export misses its rim edges by up to 1.25 um (Lens 2) and
+/// its Lens 1 and Lens 3 bores overlap the barrel by 1.6 and 1.2 um (`12-cad-healing.md`, "Lens 2 root
+/// cause"), so 1e-3 mm is the smallest decade that covers them; it equals `PROBE` and is far below the
+/// 0.0022 mm half-gap scale of a real design gap, and three decades above `COINCIDENT`.
+pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
+
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
 /// sphere of radius R is L^2/(8R). 0.04 mm. The triplet's smallest optical radius is 25 mm; Gmsh at a
 /// 1 mm size target meshes edges up to about 1.7 mm (it overshoots the target; `11-quirks.md`), so
@@ -85,6 +92,12 @@ mod tests {
         let gap_mm = 0.0022;
         assert!(PROBE.length().value() < gap_mm / 2.0);
         assert!(PROBE.length().value() > COINCIDENT.length().value());
+    }
+
+    #[test]
+    fn import_boolean_is_between_coincident_and_probe() {
+        assert!(COINCIDENT <= IMPORT_BOOLEAN);
+        assert!(IMPORT_BOOLEAN <= PROBE);
     }
 
     #[test]

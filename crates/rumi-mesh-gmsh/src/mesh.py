@@ -1,9 +1,10 @@
-"""rumi-mesh-gmsh's Gmsh driver (protocol v6, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
+"""rumi-mesh-gmsh's Gmsh driver (protocol v7, agent_docs/oracles/gmsh.md). Run as `python3 -I mesh.py` in a
 rumi-jobs run directory holding `input.step`, `params.json` and, optionally, `faces.json` and `heal.json`; writes
 `mesh.msh` and `names.json`.
 
 `heal.json` (`{"drop": [solid, ...], "cut": [[object, tool], ...]}`, a solid named by the last `/` component of
-its Gmsh name) is applied first: each `drop` solid goes with its surfaces and curves recursively, then every
+its Gmsh name) is applied first, after the tolerance step (every run: `Geometry.ToleranceBoolean` from
+`params["boolean_tolerance_mm"]`, then every curve with no surface removed): each `drop` solid goes with its surfaces and curves recursively, then every
 curve with no surface; each `cut` object is cut by its tool (kept) and the result takes the object's name.
 A solid that is unknown, or named twice by the STEP or in `drop`, a cut solid that is dropped or cut by itself,
 a cut that consumes its object, or one that splits it when a later pair uses it again, fails the run with a
@@ -142,6 +143,17 @@ def solid_tags(name):
     return tags
 
 
+def remove_free_curves(occ):
+    """Removes every curve with no adjacent surface: free sketch curves in the STEP would stay in the mesh."""
+    loose = [
+        (1, tag)
+        for _, tag in gmsh.model.getEntities(1)
+        if not len(gmsh.model.getAdjacencies(1, tag)[0])
+    ]
+    occ.remove(loose)
+    occ.synchronize()
+
+
 def heal(occ):
     """Applies `heal.json`: drops, then cuts, each result named for its object."""
     healed = load_heal()
@@ -155,14 +167,8 @@ def heal(occ):
             gmsh.model.setEntityName(3, tag, "")
         occ.remove([(3, tag) for tag in tags], recursive=True)
     occ.synchronize()
-    # Free sketch curves (no surface) in the STEP would stay in the mesh; drop them with heal.json.
-    loose = [
-        (1, tag)
-        for _, tag in gmsh.model.getEntities(1)
-        if not len(gmsh.model.getAdjacencies(1, tag)[0])
-    ]
-    occ.remove(loose)
-    occ.synchronize()
+    # The drops can leave curves with no surface.
+    remove_free_curves(occ)
     for i, (obj, tool) in enumerate(cut):
         (obj_tag,) = solid_tags(obj)
         (tool_tag,) = solid_tags(tool)
@@ -191,6 +197,10 @@ try:
         gmsh.option.setNumber("Mesh.ElementOrder", 2)
     gmsh.merge("input.step")
     occ = gmsh.model.occ
+    # The import's boolean tolerance (`params.json`, protocol v7): the exported solids overlap or miss by
+    # micrometres, and `fragment` and `cut` below treat entities closer than this as one.
+    gmsh.option.setNumber("Geometry.ToleranceBoolean", params["boolean_tolerance_mm"])
+    remove_free_curves(occ)
     heal(occ)
     volumes = occ.getEntities(3)
     if len(volumes) > 1:

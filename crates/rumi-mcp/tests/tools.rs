@@ -28,6 +28,7 @@ fn requests_match_core_calls() {
     let spec = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let mesh_json = serde_json::json!({
         "step_path": step, "size_mm": 5.0, "order": "linear"

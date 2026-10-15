@@ -15,7 +15,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   applied at every node as a consistent load (`rumi_fem::solve_conduction`), so the reactions include the heat
   generated.
 - `run_steady_meshed(step, &MeshSpec, fixed, convection, k, q, runs_root)`: `run_steady_with_convection` with
-  the mesh given as a `MeshSpec { size, order }` (re-exported with `ElementOrder` from `rumi-mesh-gmsh`);
+  the mesh given as a `MeshSpec { size, order, boolean_tolerance }` (re-exported with `ElementOrder` from `rumi-mesh-gmsh`);
   `run_steady_from_step` and `run_steady_with_convection` call it with `Linear`. `Quadratic` meshes a
   Tet10 mesh with Gmsh; conduction solves on the corner nodes and each mid-edge node takes the mean of its
   edge's two corner temperatures (ADR-0024).

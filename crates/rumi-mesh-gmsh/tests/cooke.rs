@@ -172,3 +172,28 @@ fn cooke_optical_faces_keep_their_areas() {
         );
     }
 }
+
+#[test]
+fn lens1_and_lens3_bond_without_a_cut() {
+    // oracle: property the import boolean tolerance (#685, `12-cad-healing.md` "Lens 2 root cause"): the
+    // lens/barrel bore overlaps are 1.6 and 1.2 um, under `IMPORT_BOOLEAN`, so `fragment` bonds each lens to
+    // the barrel with no cut. The map drops Lens 2 and the image plane only; `.faces.json` is not copied.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rumi-cooke-nocut");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let step = dir.join("cooke.step");
+    std::fs::copy(fixture("Cooke Triplet Barrel Demo.step"), &step).unwrap();
+    std::fs::write(
+        dir.join("cooke.heal.json"),
+        r#"{"drop": ["Lens 2", "Image Plane"]}"#,
+    )
+    .unwrap();
+    let (_, mesh) = mesh_step(&step, Length::new(1.0), &dir.join("runs"))
+        .unwrap_or_else(|e| panic!("Cooke without a cut: {e}"));
+
+    let barrel = tet_faces(&mesh, "Barrel");
+    for lens in ["Lens 1", "Lens 3"] {
+        let shared = tet_faces(&mesh, lens).intersection(&barrel).count();
+        assert!(shared > 0, "{lens} shares no triangle with the barrel");
+    }
+}

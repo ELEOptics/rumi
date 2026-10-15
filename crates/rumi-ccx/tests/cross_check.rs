@@ -133,6 +133,7 @@ fn bar_agrees_with_calculix() {
     let tet4 = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let (_, meshed) = rumi_mesh_gmsh::mesh_step_spec(&step, &tet4, &runs_root).expect("mesh");
     let laterals = [
@@ -184,6 +185,7 @@ fn bar_agrees_with_calculix() {
     let tet10 = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Quadratic,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let thermal10 = rumi_thermal::run_steady_meshed(
         &step,
@@ -280,6 +282,7 @@ fn triplet_agrees_with_calculix() {
     let spec = MeshSpec {
         size: Length::new(2.0),
         order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
     };
     let thermal = rumi_thermal::run_steady_meshed(
         &step,

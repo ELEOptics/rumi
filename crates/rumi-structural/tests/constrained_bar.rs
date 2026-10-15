@@ -36,6 +36,7 @@ fn tet10_constrained_bar_under_uniform_heating() {
         &MeshSpec {
             size: Length::new(5.0),
             order: ElementOrder::Quadratic,
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
         },
         &[(plane(Axis::Z, 0.0), hot), (plane(Axis::Z, length_mm), hot)],
         &[],
@@ -135,6 +136,7 @@ fn tet10_nodal_stress_covers_every_node() {
         &MeshSpec {
             size: Length::new(5.0),
             order: ElementOrder::Quadratic,
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
         },
         &[(plane(Axis::Z, 0.0), hot), (plane(Axis::Z, length_mm), hot)],
         &[],

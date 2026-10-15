@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rumi_core::Length;
-use rumi_core::tolerance::PROBE;
+use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use rumi_validate::{Report, Validate};
@@ -153,17 +153,19 @@ pub enum ElementOrder {
     Quadratic,
 }
 
-/// What to mesh: the element size and order.
+/// What to mesh: the element size, order and import boolean tolerance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeshSpec {
     /// The element size, at most.
     pub size: Length,
     /// The element order.
     pub order: ElementOrder,
+    /// Gmsh's `Geometry.ToleranceBoolean` for the import, normally `IMPORT_BOOLEAN`. Part of the run id.
+    pub boolean_tolerance: Length,
 }
 
 /// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
-/// the same way with `"order": 2` in `params.json` (protocol v6), so the mesh has `tet_mids` and
+/// the same way with `"order": 2` in `params.json` (protocol v7), so the mesh has `tet_mids` and
 /// `boundary_mids` and a different run id.
 pub fn mesh_step_spec(
     step: &Path,
@@ -175,6 +177,7 @@ pub fn mesh_step_spec(
         step,
         spec.size,
         spec.order,
+        spec.boolean_tolerance,
         runs_root,
     )
 }
@@ -188,7 +191,14 @@ fn mesh_step_with(
     mesh_size: Length,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
-    mesh_step_ordered(python, step, mesh_size, ElementOrder::Linear, runs_root)
+    mesh_step_ordered(
+        python,
+        step,
+        mesh_size,
+        ElementOrder::Linear,
+        IMPORT_BOOLEAN.length(),
+        runs_root,
+    )
 }
 
 fn mesh_step_ordered(
@@ -196,6 +206,7 @@ fn mesh_step_ordered(
     step: &Path,
     mesh_size: Length,
     order: ElementOrder,
+    boolean_tolerance: Length,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
@@ -206,7 +217,7 @@ fn mesh_step_ordered(
         .is_file()
         .then(|| std::fs::read(&faces_path))
         .transpose()?;
-    // The optional heal map `<stem>.heal.json` beside the STEP (protocol v6): solids to drop and cut.
+    // The optional heal map `<stem>.heal.json` beside the STEP (protocol v7): solids to drop and cut.
     let heal_bytes = step
         .with_extension("heal.json")
         .is_file()
@@ -217,8 +228,9 @@ fn mesh_step_ordered(
     let mut params = serde_json::json!({
         "mesh_size_mm": mesh_size.value(),
         "probe_mm": PROBE.length().value(),
+        "boolean_tolerance_mm": boolean_tolerance.value(),
     });
-    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v6.
+    // Absent for `Linear`, so a Tet4 run keeps its params. Protocol v7.
     if order == ElementOrder::Quadratic {
         params["order"] = 2.into();
     }
@@ -435,7 +447,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// #372: the `mesh.py` docstring names the command `mesh_step_with` runs (`.args(["-I", "mesh.py"])`).
-    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v6 step 3.
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v7 step 3.
     #[test]
     fn mesh_py_docstring_names_the_command_lib_runs() {
         let doc = MESH_PY.lines().take(3).collect::<Vec<_>>().join(" ");
@@ -463,10 +475,30 @@ mod tests {
         let spec = MeshSpec {
             size,
             order: ElementOrder::Linear,
+            boolean_tolerance: IMPORT_BOOLEAN.length(),
         };
         let (run_b, mesh_b) = mesh_step_spec(&step, &spec, &root).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(run_a.id, run_b.id);
         assert_eq!(mesh_a, mesh_b);
+    }
+
+    /// Protocol v7: `params.json` always holds the spec's boolean tolerance, so it is part of the run id.
+    /// Oracle: spec agent_docs/oracles/gmsh.md protocol v7 (the `params.json` key).
+    #[test]
+    fn mesh_step_spec_passes_the_boolean_tolerance() {
+        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+        let root = fresh_dir("rumi-mesh-gmsh-booltol");
+        let spec = |mm: f64| MeshSpec {
+            size: Length::new(5.0),
+            order: ElementOrder::Linear,
+            boolean_tolerance: Length::new(mm),
+        };
+        let (a, _) = mesh_step_spec(&step, &spec(1e-3), &root).unwrap_or_else(|e| panic!("{e}"));
+        let (b, _) = mesh_step_spec(&step, &spec(2e-3), &root).unwrap_or_else(|e| panic!("{e}"));
+        let params: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(a.dir.join("params.json")).unwrap()).unwrap();
+        assert_eq!(params["boolean_tolerance_mm"], 1e-3);
+        assert_ne!(a.id, b.id);
     }
 
     #[test]
@@ -723,7 +755,7 @@ mod tests {
     }
 
     /// Meshes a temp copy of `fixture` (a `fixtures/step` stem) with `heal` as its `<stem>.heal.json`.
-    // oracle: spec agent_docs/oracles/gmsh.md protocol v6: the sidecar is a hashed input `heal.json`; the
+    // oracle: spec agent_docs/oracles/gmsh.md protocol v7: the sidecar is a hashed input `heal.json`; the
     // solids are named by the last `/` component of their raw Gmsh name (their region).
     fn heal_run(dir_name: &str, stem: &str, heal: &str) -> Result<(Run, VolumeMesh), Error> {
         let dir = fresh_dir(dir_name);
@@ -779,7 +811,7 @@ mod tests {
     /// #679 (CR #672): a dropped solid's name must not return on a volume `fragment` makes later. `c`
     /// has the highest tag and is dropped; the uncut overlap of `a` and `b` makes a new volume that
     /// reuses it, which must stay unnamed (`gmsh:<id>`), not `c`.
-    // oracle: spec agent_docs/oracles/gmsh.md protocol v6: `drop` removes the solid, so its region is gone.
+    // oracle: spec agent_docs/oracles/gmsh.md protocol v7: `drop` removes the solid, so its region is gone.
     #[test]
     fn heal_dropped_name_does_not_return_on_a_fragment_piece() {
         let (_, mesh) = heal_run(

@@ -92,6 +92,7 @@ impl MeshRequest {
                 OrderDto::Linear => ElementOrder::Linear,
                 OrderDto::Quadratic => ElementOrder::Quadratic,
             },
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
         })
     }
 

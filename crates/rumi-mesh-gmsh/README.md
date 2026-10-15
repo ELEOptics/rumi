@@ -11,8 +11,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   with the names from `names.json` applied. `mesh.py` fragments the solids, so bonded parts share one
   conformal mesh. A solid named in the STEP gives its tets that region (`glass`); an unnamed one stays
   `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
-- `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order }`
-  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v6), so
+- `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order, boolean_tolerance }`
+  (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v7), so
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
@@ -37,11 +37,13 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - Heal map `<stem>.heal.json` beside the STEP: `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a
   solid named by its region (the last `/` component of its Gmsh name). It is copied into the run as `heal.json`
   (a hashed input). Before fragmenting, `mesh.py` removes each `drop` solid and every curve left with no
-  surface, and cuts each pair's object by its tool (the tool stays; the result keeps the object's name).
+  surface (free curves go on every run, not only with a heal map), and cuts each pair's object by its tool (the tool stays; the result keeps the object's name).
   An unknown or repeated solid, a cut solid that is also dropped or cut by itself, a cut that consumes
   its object, or one that splits it when a later pair uses it again, fails with `Error::GmshFailed`
   (`heal.json: ...`). After `generate(3)` it merges coincident nodes (`removeDuplicateNodes`), which the cut
-  leaves as seam duplicates. Without the file the run is v5's: no heal, no merge.
+  leaves as seam duplicates. Without the file there is no heal and no merge. Every run sets `Geometry.ToleranceBoolean` from
+  `params.json`'s `boolean_tolerance_mm` (`MeshSpec.boolean_tolerance`; `mesh_step` uses `IMPORT_BOOLEAN`, 1 µm)
+  after the merge, so `fragment` bonds solids that overlap or miss by less than that.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.
