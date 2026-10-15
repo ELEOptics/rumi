@@ -210,6 +210,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: CR [#692] accepted on [#693] as spike [#694] in M1, ahead of [#691] (`After`); no small fix keeps Lens 2 dropped and re-scopes [#691] to record the finding, as [#693] chose (row: Split, CR triage, commit order, wave dispatch; the CR's decision is the user's, [#693]).
 - 2026-10-14 headless: spike [#694] found no small fix (CR [#695]: only smallest-volume-first `fragment` order meshes Lens 2, and it renumbers the surfaces 3 existing tests pin); CR [#695] rejected per [#693]'s branch for no small fix, [#694] closed not done and its row removed, [#691] re-scoped to record the finding, O1 and O2 back over Lens 1 and Lens 3, Lens 2 to follow-on [#696] (row: Split, CR triage, commit order, wave dispatch; the branch is the user's, [#693]).
 - 2026-10-14 headless: review M1 round 5 (5 blocking): CRs [#697], [#698], [#699], [#700] accepted as [#701], [#702], [#703], [#704], each keeping every invariant; backlog 6-8 into M1 as [#702], [#705], [#706]; finding 1 is the carried CR [#686] still open (healing with no sidecar leaves coincident nodes), escalated as a dispute (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-10-14 [#707] (user): accept
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -273,3 +274,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#704]: https://github.com/ELEOptics/rumi/issues/704
 [#705]: https://github.com/ELEOptics/rumi/issues/705
 [#706]: https://github.com/ELEOptics/rumi/issues/706
+[#707]: https://github.com/ELEOptics/rumi/issues/707
