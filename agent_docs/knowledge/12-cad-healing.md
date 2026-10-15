@@ -228,15 +228,15 @@ it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
   then `fragment` (the Lens 1 and Lens 3 heal), it gives one volume each and 3 shared surfaces, and it meshes.
 
 - The exported rim. Read from the STEP text: the rims of Lens 1 and Lens 3 are `B_SPLINE_SURFACE_WITH_KNOTS`. Lens 2's
-  is `CYLINDRICAL_SURFACE` [#37], r 4.999247 mm, axis tilted 59 µrad and 0.07 µm off the Z axis. Its two edges are
+  is `CYLINDRICAL_SURFACE #37`, r 4.999247 mm, axis tilted 59 µrad and 0.07 µm off the Z axis. Its two edges are
   B-spline curves on the optical faces at r 4.99808 to 4.99999. The file declares an uncertainty of 1E-8 m (0.01 µm).
   Largest gap from an edge curve to the rim face it bounds: Lens 1 0.285 µm, Lens 3 0.226 µm, Lens 2 1.253 µm. Lens 2's
-  bottom vertex [#122] (r 4.999333) lies on the cylinder, 0.66 µm off its own edge curve. Lens 1's and Lens 3's lie on
+  bottom vertex `#122` (r 4.999333) lies on the cylinder, 0.66 µm off its own edge curve. Lens 1's and Lens 3's lie on
   theirs. In the file, Lens 2's topology is clean (2 edges, 2 vertices). The 0.12 µm curve 12 and vertex 9 (the
   micrometre-scale section above) appear only after import. That the import splits the edge to reconcile the
   off-curve vertex is an inference.
 
-- The contact. The bore is `CYLINDRICAL_SURFACE` [#40], r 4.999161, exactly on +Z. Rim and bore look designed
+- The contact. The bore is `CYLINDRICAL_SURFACE #40`, r 4.999161, exactly on +Z. Rim and bore look designed
   line-to-line (both nominal 5.000) and are exported 0.09 µm apart in radius, with the rim's tilt on top. The seat
   plane is at z 10.8921326 and Lens 2's top edge at z 10.8922803 (0.15 µm). So the rim and bore are coincident but
   not identical, and `fragment` makes no common face.
@@ -1237,17 +1237,14 @@ elapsed 36s
 
 </details>
 
-[#122]: https://github.com/ELEOptics/rumi/issues/122
 [#132]: https://github.com/ELEOptics/rumi/issues/132
 [#340]: https://github.com/ELEOptics/rumi/issues/340
-[#37]: https://github.com/ELEOptics/rumi/issues/37
 [#381]: https://github.com/ELEOptics/rumi/issues/381
 [#382]: https://github.com/ELEOptics/rumi/issues/382
 [#383]: https://github.com/ELEOptics/rumi/issues/383
 [#384]: https://github.com/ELEOptics/rumi/issues/384
 [#385]: https://github.com/ELEOptics/rumi/issues/385
 [#386]: https://github.com/ELEOptics/rumi/issues/386
-[#40]: https://github.com/ELEOptics/rumi/issues/40
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#674]: https://github.com/ELEOptics/rumi/issues/674
 [#692]: https://github.com/ELEOptics/rumi/issues/692
