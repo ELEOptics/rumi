@@ -229,6 +229,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: M1 accepted on [#722], and ADR-0025 accepted as built (Decision as built, plus a Verdict section); M2 starts (row: milestone acceptance within the plan; the go is the user's, [#722]).
 - 2026-10-15 headless: [#664] skips each O3 test on its own issue (`#601:`, `#647:`), not the combined `#601 or #647:` reason the row named, because the bare-ignore check needs `#<issue>:` first (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 [#724] (user): accept
+- 2026-10-15 headless: CR [#723] accepted on [#724] with no new item (the change is [#601]'s own `#[ignore]` line, which the user allowed); [#601] unblocked and re-dispatched (row: Split, CR triage, commit order, wave dispatch).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -309,4 +310,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#720]: https://github.com/ELEOptics/rumi/issues/720
 [#721]: https://github.com/ELEOptics/rumi/issues/721
 [#722]: https://github.com/ELEOptics/rumi/issues/722
+[#723]: https://github.com/ELEOptics/rumi/issues/723
 [#724]: https://github.com/ELEOptics/rumi/issues/724
