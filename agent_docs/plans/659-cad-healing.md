@@ -161,6 +161,7 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#704] | The heal-map figure's first step says protocol v7 (tolerance and free-curve removal on every run), re-rendered for the re-demo (CR [#700]) | re-render from the script because the PNG is generated; step 5 left for the carried CR [#686]'s answer | `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png` | none (figure) | |
 | [#705] | `boolean_tolerance_mm`'s `is_finite()` kept as hardening with a comment that the JSON parse rejects `1e999`; the test's doc says so (review M1 round 5 backlog 7) | small and named; keep the check because a Rust caller can build the request; considered dropping it (no JSON input reaches it) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` (doc comment) | none (comments) | |
 | [#706] | The crate README says the tolerance is set after merging the STEP, before the heal (review M1 round 5 backlog 8) | small and named | `crates/rumi-mesh-gmsh/README.md` | none (doc) | |
+| [#708] | `mesh.py` merges coincident nodes (`removeDuplicateNodes`) on every run, not only with a `heal.json`, so a tolerance-bonded STEP with no sidecar passes `Check::ALL`; `gmsh.md` step 3, the crate README, ADR-0025 and the heal-map figure's step 5 say so (CR [#686] still open after its fix, review M1 round 5 finding 1, dispute [#707]) | the user's accept on [#707]; on every run because the tolerance's `fragment` alone leaves seam duplicates (247 of 8495 nodes with the cut off, round 5 evidence) and `COINCIDENT`'s 1e-6 mm scale is far below element sizes; considered keeping the `heal.json` guard (the rejected option: a dirty export with no sidecar fails `conformity`). Stop: an existing mesh test goes red | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/tests/cooke.rs`, `agent_docs/oracles/gmsh.md`, `crates/rumi-mesh-gmsh/README.md`, `agent_docs/adr/0025-heal-map.md`, `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png` | `cooke_without_heal_json_passes_every_check` | [#702], [#704], [#706] |
 
 ### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
 
@@ -211,6 +212,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: spike [#694] found no small fix (CR [#695]: only smallest-volume-first `fragment` order meshes Lens 2, and it renumbers the surfaces 3 existing tests pin); CR [#695] rejected per [#693]'s branch for no small fix, [#694] closed not done and its row removed, [#691] re-scoped to record the finding, O1 and O2 back over Lens 1 and Lens 3, Lens 2 to follow-on [#696] (row: Split, CR triage, commit order, wave dispatch; the branch is the user's, [#693]).
 - 2026-10-14 headless: review M1 round 5 (5 blocking): CRs [#697], [#698], [#699], [#700] accepted as [#701], [#702], [#703], [#704], each keeping every invariant; backlog 6-8 into M1 as [#702], [#705], [#706]; finding 1 is the carried CR [#686] still open (healing with no sidecar leaves coincident nodes), escalated as a dispute (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-14 [#707] (user): accept
+- 2026-10-14 headless: dispute [#707] applied: CR [#686] still open after its fix becomes [#708] in M1, after [#702], [#704], [#706] (same ADR, figure and README) (row: Split, CR triage, commit order, wave dispatch; the dispute's decision is the user's, [#707]).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -275,3 +277,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#705]: https://github.com/ELEOptics/rumi/issues/705
 [#706]: https://github.com/ELEOptics/rumi/issues/706
 [#707]: https://github.com/ELEOptics/rumi/issues/707
+[#708]: https://github.com/ELEOptics/rumi/issues/708
