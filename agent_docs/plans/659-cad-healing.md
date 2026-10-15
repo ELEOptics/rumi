@@ -127,7 +127,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the Cooke STEP heals and meshes GitHub: `P659 M1: Cooke heal`
+### M1: the Cooke STEP heals and meshes ✅ done 2026-10-15 GitHub: `P659 M1: Cooke heal`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test cooke -- --nocapture` prints the regions, the triangles each lens
 shares with the barrel and each optical face's A, A_CAD and B; and `rumi mesh req.json` with
@@ -224,6 +224,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#715] accepted on [#716] as Core item [#717] in M1, ahead of [#712] (`After`) (row: Split, CR triage, commit order, wave dispatch; the CR's decision is the user's, [#716]).
 - 2026-10-15 headless: review M1 round 7 (1 blocking): CR [#718] accepted as [#720], keeping every invariant (a knowledge doc, not Core); backlog 3 into M1 as [#721]; backlog 2 left as [#719] (`scripts/` is Core) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-15 headless: backlog [#721] into M1 (row: milestone acceptance within the plan).
+- 2026-10-15 headless: review M1 round 8: 0 blocking, 0 backlog, nothing pulled in; carried CRs [#667]-[#718] resolved, [#695] (rejected) holds; [#719] (round 7 backlog, Core) left for the user; M1 ticked. The full `scripts/check.sh` is green on 0eca6f3 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). M1 exercised ADR-0025 `proposed`, so it waits on a demo escalation with the ADR's verdict, not accepted headless.
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
