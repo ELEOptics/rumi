@@ -162,6 +162,9 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#705] | `boolean_tolerance_mm`'s `is_finite()` kept as hardening with a comment that the JSON parse rejects `1e999`; the test's doc says so (review M1 round 5 backlog 7) | small and named; keep the check because a Rust caller can build the request; considered dropping it (no JSON input reaches it) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` (doc comment) | none (comments) | |
 | [#706] | The crate README says the tolerance is set after merging the STEP, before the heal (review M1 round 5 backlog 8) | small and named | `crates/rumi-mesh-gmsh/README.md` | none (doc) | |
 | [#708] | `mesh.py` merges coincident nodes (`removeDuplicateNodes`) on every run, not only with a `heal.json`, so a tolerance-bonded STEP with no sidecar passes `Check::ALL`; `gmsh.md` step 3, the crate README, ADR-0025 and the heal-map figure's step 5 say so (CR [#686] still open after its fix, review M1 round 5 finding 1, dispute [#707]) | the user's accept on [#707]; on every run because the tolerance's `fragment` alone leaves seam duplicates (247 of 8495 nodes with the cut off, round 5 evidence) and `COINCIDENT`'s 1e-6 mm scale is far below element sizes; considered keeping the `heal.json` guard (the rejected option: a dirty export with no sidecar fails `conformity`). Stop: an existing mesh test goes red | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/tests/cooke.rs`, `agent_docs/oracles/gmsh.md`, `crates/rumi-mesh-gmsh/README.md`, `agent_docs/adr/0025-heal-map.md`, `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png` | `cooke_without_heal_json_passes_every_check` | [#702], [#704], [#706] |
+| [#712] | `mesh.py`'s module docstring says the node merge runs on every run, with or without `heal.json` (CR [#709], review M1 round 6) | comment only; `check-tests-touched.sh` exempts comment-only hunks | `crates/rumi-mesh-gmsh/src/mesh.py` (docstring) | none (comment) | |
+| [#713] | The heal-map figure says Lens 2 is kept dropped in this plan, meshing at 1 µm only with the Image Plane kept, and shows 244 / 196 shared triangles (protocol v7); `12-cad-healing.md:249` marks 328 / 353 as protocol v6 (CR [#710], review M1 round 6) | re-render from the script because the PNG is generated; the reviewer's HEAD run is the source of the counts | `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png`, `agent_docs/knowledge/12-cad-healing.md` | none (figure, doc) | |
+| [#714] | `12-cad-healing.md`, "Why Lens 2 stays dropped": a dated line that at protocol v7 the Image-Plane-kept Cooke passes `Check::ALL` with Lens 2 bonded, and that Lens 2 stays dropped for the Image Plane Non-goal and the near-flat tets (review M1 round 6 backlog 3) | small and named, in a file the milestone changed; a dated line because the finding is a probe result; [#693]'s decision unchanged, considered reopening it (the user's) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | [#713] |
 
 ### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
 
@@ -213,6 +216,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: review M1 round 5 (5 blocking): CRs [#697], [#698], [#699], [#700] accepted as [#701], [#702], [#703], [#704], each keeping every invariant; backlog 6-8 into M1 as [#702], [#705], [#706]; finding 1 is the carried CR [#686] still open (healing with no sidecar leaves coincident nodes), escalated as a dispute (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-14 [#707] (user): accept
 - 2026-10-14 headless: dispute [#707] applied: CR [#686] still open after its fix becomes [#708] in M1, after [#702], [#704], [#706] (same ADR, figure and README) (row: Split, CR triage, commit order, wave dispatch; the dispute's decision is the user's, [#707]).
+- 2026-10-14 headless: review M1 round 6 (2 blocking): CRs [#709], [#710] accepted as [#712], [#713], each keeping every invariant; backlog 3 into M1 as [#714]; backlog 4 left as [#711] (its fix is not chosen) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -278,3 +282,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#706]: https://github.com/ELEOptics/rumi/issues/706
 [#707]: https://github.com/ELEOptics/rumi/issues/707
 [#708]: https://github.com/ELEOptics/rumi/issues/708
+[#709]: https://github.com/ELEOptics/rumi/issues/709
+[#710]: https://github.com/ELEOptics/rumi/issues/710
+[#711]: https://github.com/ELEOptics/rumi/issues/711
+[#712]: https://github.com/ELEOptics/rumi/issues/712
+[#713]: https://github.com/ELEOptics/rumi/issues/713
+[#714]: https://github.com/ELEOptics/rumi/issues/714
