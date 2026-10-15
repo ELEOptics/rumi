@@ -1,6 +1,6 @@
 # Plan [#659]: CAD healing
 
-Status: approved 2026-10-13
+Status: done 2026-10-15
 Branch: `plan/659-cad-healing` PR: none yet Depends on: plan [#572] Roadmap: `agent_docs/roadmap.md`, row M
 
 ## Problem
@@ -236,6 +236,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: backlog [#726] into M2 (row: milestone acceptance within the plan).
 - 2026-10-15 headless: review M2 round 2: 0 blocking, 1 backlog ([#728], not pulled in: its fix changes `rumi-mesh-gmsh`'s public `Names` Display, which [#726]'s Approach left out), nothing pulled in; carried CRs [#723], [#725] resolved; M2 ticked. The full `scripts/check.sh` is green on b284abf (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-15 headless: M2 accepted: O3's oracle is spec E8-01, a machine oracle, and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-10-15 headless: `CLAUDE.md` commands re-verified on MacMini2: `core.hooksPath` is `.githooks`; `cargo-deny` 0.20.2 and `uv` 0.12.23 present; the Gmsh venv imports `gmsh` 4.15.2; `tools/oracle-calculix/.conda/bin/ccx` present; `rumi tools` lists `mesh` (with `boolean_tolerance_mm`), `inspect`, `thermal_steady` and the rest with their schemas; the `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` binaries and `docs/agent-guide.md` exist; `scripts/check.sh --fast` exists; the full `scripts/check.sh` runs through `scripts/push.sh` on this commit.
+- 2026-10-15 headless: plan done: M1 accepted on [#722], M2 accepted headless (machine oracle); every work item `done`; Status done, roadmap row M done.
+- 2026-10-15 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
