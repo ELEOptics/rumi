@@ -1,18 +1,23 @@
-# E4: the whole Cooke assembly: Lens 1, Lens 3 as exported, Lens 2 rebuilt (rebuild_lens2.py); barrel cut by all
+# E4: the whole Cooke assembly: Lens 1, Lens 3 as exported, Lens 2 rebuilt (rebuild_lens2.py) or, with KEEP_L2=1, as
+# exported; barrel cut by all
 # three lenses, one fragment, generate(3) at 1 mm, then removeDuplicateNodes (mesh.py's heal path).
-# Usage: [TOLB=<Geometry.ToleranceBoolean mm>] python3 -I exp_full.py <cooke.step> <rim r mm> [<out dir> | --nomesh]
+# Usage: [TOLB=<Geometry.ToleranceBoolean mm>] [GTOL=<Geometry.Tolerance mm>] [FIX=<OCCFix...,...>] [KEEP_L2=1] python3 -I exp_full.py <cooke.step> <rim r mm> [<out dir> | --nomesh]
 # With <out dir>: writes mesh.msh and names.json there (the layout fig_healed_mesh.py reads).
 import gmsh, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from rebuild_lens2 import build
 step=sys.argv[1]; r=float(sys.argv[2]) if len(sys.argv)>2 else 5.0
 gmsh.initialize(); gmsh.option.setNumber("General.Terminal",0); occ=gmsh.model.occ
 if os.environ.get("TOLB"): gmsh.option.setNumber("Geometry.ToleranceBoolean",float(os.environ["TOLB"]))
+if os.environ.get("GTOL"): gmsh.option.setNumber("Geometry.Tolerance",float(os.environ["GTOL"]))
+for o in os.environ.get("FIX","").split(","):
+    if o: gmsh.option.setNumber("Geometry."+o,1)
 occ.importShapes(step); occ.synchronize()
 names={t:gmsh.model.getEntityName(3,t).split("/")[-1] for _,t in gmsh.model.getEntities(3)}
 vid={n:t for t,n in names.items()}
-occ.remove([(3,vid["Lens 2"]),(3,vid["Image Plane"])],recursive=True); occ.synchronize()
+KEEP=os.environ.get("KEEP_L2")=="1"
+occ.remove(([] if KEEP else [(3,vid["Lens 2"])])+[(3,vid["Image Plane"])],recursive=True); occ.synchronize()
 occ.remove([(1,c) for _,c in gmsh.model.getEntities(1) if len(gmsh.model.getAdjacencies(1,c)[0])==0]); occ.synchronize()
-L2=build(occ,r)
+L2=vid["Lens 2"] if KEEP else build(occ,r)
 lenses={"Lens 1":vid["Lens 1"],"Lens 2":L2,"Lens 3":vid["Lens 3"]}
 b=vid["Barrel"]
 for n,t in lenses.items():
@@ -58,3 +63,8 @@ pairs={}
 for f,o in face_owner.items():
     if len(o)==2: pairs[" / ".join(sorted(o))]=pairs.get(" / ".join(sorted(o)),0)+1
 print("shared triangles:",pairs)
+for k,vs in groups.items():
+    for v in vs:
+        et,etags,en=gmsh.model.mesh.getElements(3,v)
+        q=gmsh.model.mesh.getElementQualities(etags[0],"minSICN"); jac=gmsh.model.mesh.getElementQualities(etags[0],"minDetJac")
+        print(f"  {k}: tets with minSICN<0.01: {(q<0.01).sum()}, minDetJac<=0: {(jac<=0).sum()}, min minDetJac {jac.min():.3g}")

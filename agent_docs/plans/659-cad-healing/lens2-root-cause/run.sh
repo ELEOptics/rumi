@@ -13,6 +13,10 @@ echo "== exp_full r 5.0"; "$py" -I "$here/exp_full.py" "$s" 5.0 --nomesh 2>&1 | 
 echo "== exp_full r bore"; "$py" -I "$here/exp_full.py" "$s" 4.99916112969963 2>&1 | grep -v '^Info\|^Warning\|^   '
 for t in 1e-4 1e-3; do echo "== exp_full r bore, ToleranceBoolean $t"
   TOLB=$t "$py" -I "$here/exp_full.py" "$s" 4.99916112969963 "$out/work/full_$t" 2>&1 | grep -v '^Info\|^Warning\|^   '; done
+echo "== the 1 um default (the user's, 2026-10-14)"
+for cfg in "KEEP_L2=1 TOLB=1e-3" "KEEP_L2=1 TOLB=1e-3 GTOL=1e-3" "KEEP_L2=1 TOLB=1e-4" "KEEP_L2=0 TOLB=1e-3"; do echo "-- $cfg"
+  # shellcheck disable=SC2086
+  env $cfg "$py" -I "$here/exp_full.py" "$s" 4.99916112969963 2>&1 | grep -E '^Lens [123]: vol|^barrel vol|generate|coincident|shared triangles|minDetJac'; done
 "$py" -I "$here/fig_root.py" "$out/lens2-root-cause.png"
 "$py" -I "$here/../figures/outline.py" "$s" "$out/work/outline.json" >/dev/null
 FIG_TITLE="Prototype (not in rumi): Lens 2 rebuilt from its exported NURBS faces, rim at the bore radius, ToleranceBoolean 0.1 µm" \

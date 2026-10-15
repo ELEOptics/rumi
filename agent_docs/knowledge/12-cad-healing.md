@@ -257,8 +257,16 @@ it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
   - `ToleranceBoolean` 1e-3 also meshes, but merges enough that Lens 1 and Lens 3 keep only 2 shared surfaces
     each (244 and 196 triangles). 1e-4 is the smallest tried that passes, so pick the smallest that passes, per file.
 - Not checked: `read_msh` and the `rumi-validate` checkers on the prototype mesh (it is written outside `rumi mesh`).
-  Not known: why Onshape exported Lens 2's rim as an analytic cylinder and the others as B-splines (a question about
-  how each lens was modelled).
+- The user modelled all three lenses the same way in Onshape (2026-10-14), so the cylinder-versus-B-spline
+  rim is the export's choice, not the model's. The user expects defects like these in most exports.
+- At a 1 µm boolean tolerance (`Geometry.ToleranceBoolean` 1e-3 mm, the user's proposed default, 2026-10-14):
+  - Lens 2 as exported, no rebuild: meshes as 4 regions (shared triangles 244 / 210 / 196, no coincident nodes),
+    but 7 tets are near flat (minSICN < 0.01: 5 in the barrel, 2 in Lens 2; worst minDetJac 4e-14).
+  - The same with `Geometry.Tolerance` 1e-3 too: `PLC Error`.
+  - Lens 2 as exported at 1e-4: fails ("Embedded edge node ... seam edge").
+  - Rebuilt Lens 2 at 1e-3: meshes with no near-flat tet (worst minDetJac 0.03; shared triangles 244 / 214 / 196).
+  - So the tolerance makes the original lens mesh, and the rebuild makes the mesh usable. At 1 µm the 24 split
+    interface faces of Lens 1 and Lens 3 merge into 2 each, with fewer, larger shared triangles.
 
 ## Not run
 
