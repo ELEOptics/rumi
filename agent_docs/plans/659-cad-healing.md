@@ -65,14 +65,14 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
-| O1 | The Cooke STEP as exported meshes through `mesh_step` with Lens 1 and Lens 3 each bonded to the barrel, as one valid mesh | given `Cooke Triplet Barrel Demo.step` as exported, with `Cooke Triplet Barrel Demo.heal.json` (cut `Barrel` by `Lens 1` and `Lens 3`; drop `Lens 2` and `Image Plane`) and `.faces.json` beside it; when `mesh_step` at 1 mm; then the regions are `Barrel`, `Lens 1`, `Lens 3`, every check in `Check::ALL` ran with no violation, and each lens shares at least one triangle with the barrel | `fixture` the Cooke STEP as exported (E1-07) with H's pass for Lens 1 and Lens 3 (`12-cad-healing.md`, `probe4.py`); `property` the `rumi-validate` checks | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_heals_lens1_and_lens3` |
-| O2 | The heal leaves every optical face of Lens 1 and Lens 3 as exported | same mesh; then `opt:0`, `opt:1`, `opt:4`, `opt:5` are boundary tags and each one's meshed area A satisfies A_CAD − B ≤ A ≤ A_CAD, with A_CAD the face's area in the STEP before any heal and B the bound of `triplet_optical_faces_have_their_cap_areas` (`FACET_SAG`, `rumi-core::tolerance`) at the face's rim radius a and the radius R of the sphere through its rim and apex | `fixture` the Cooke STEP as exported: each optical face's area, rim radius and apex read by the pinned Gmsh (OCCT `occ.getMass`, `getBoundingBox`) before any heal, recorded with the command in `fixtures/README.md` | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_optical_faces_keep_their_areas` |
+| O1 | The Cooke STEP as exported meshes through `mesh_step` with all three lenses each bonded to the barrel, as one valid mesh (CR [#686]: was Lens 1 and Lens 3) | given `Cooke Triplet Barrel Demo.step` as exported, with `Cooke Triplet Barrel Demo.heal.json` (drop `Image Plane`) and `.faces.json` beside it, at the default `IMPORT_BOOLEAN`; when `mesh_step` at 1 mm; then the regions are `Barrel`, `Lens 1`, `Lens 2`, `Lens 3`, every check in `Check::ALL` ran with no violation, and each lens shares at least one triangle with the barrel | `fixture` the Cooke STEP as exported (E1-07) with H's pass for Lens 1 and Lens 3 (`12-cad-healing.md`, `probe4.py`); `property` the `rumi-validate` checks | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_heals_all_three_lenses` |
+| O2 | The heal leaves every optical face of the three lenses as exported (CR [#686]: was Lens 1 and Lens 3) | same mesh; then `opt:0` to `opt:5` are boundary tags and each one's meshed area A satisfies A_CAD − B ≤ A ≤ A_CAD, with A_CAD the face's area in the STEP before any heal and B the bound of `triplet_optical_faces_have_their_cap_areas` (`FACET_SAG`, `rumi-core::tolerance`) at the face's rim radius a and the radius R of the sphere through its rim and apex | `fixture` the Cooke STEP as exported: each optical face's area, rim radius and apex read by the pinned Gmsh (OCCT `occ.getMass`, `getBoundingBox`) before any heal, recorded with the command in `fixtures/README.md` | `crates/rumi-mesh-gmsh/tests/cooke.rs::cooke_optical_faces_keep_their_areas` |
 | O3 | A negative convection `h` and an `inspect` of a run that is not a mesh run are request errors of the kinds spec E8-01 names | given a valid thermal request with `h_w_per_m2_k: -1`, and a thermal run id passed to `inspect` as `mesh_run_id`; when each tool is called; then the kinds are `invalid_request` and `run_not_found`, and no run is created for the first | `spec` E8-01 Error kinds, as amended by M2's first item | `crates/rumi-mcp/tests/tools.rs::negative_h_is_invalid_request`, `crates/rumi-mcp/tests/tools.rs::inspect_of_a_thermal_run_is_run_not_found` |
 
 ## Non-goals
 
-- Lens 2 (its rim meshes only trimmed, its contact has no shared face): needs the user's optical-trim or
-  tied-contact decision (ADR-0022, ADR-0019); the exit criterion is Lens 1 and Lens 3. Next healing row.
+- Lens 2's rim rebuild (the exported cylinder misses its edges by up to 1.25 µm): the 1 µm import tolerance meshes it
+  as exported (CR [#686]); a rebuild is a follow-on only if [#691] stops on its near-flat tets.
 - Automatic healing (detect overlaps, pick which body yields): the probes support one explicit composition; an
   automatic rule has no probe behind it. Next healing row, with a second real export.
 - The other dirty-CAD classes (gaps, sliver faces, tiny edges, non-manifold shells): paper only, unprobed (`12-cad-healing.md`).
@@ -120,12 +120,14 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
   input), `agent_docs/adr/0025-*.md` (new) and its `dev_docs/adr/` symlink with a `zensical.toml` nav line,
   `agent_docs/specs/E8-01-mcp-tools.md` (Error kinds rows, and `:47`'s `step_path` line gains `<stem>.heal.json`;
   approved spec). No public Rust API changes:
-  `mesh_step`'s signature, `MeshSpec` and `Error` stay as they are.
+  `mesh_step`'s signature, `MeshSpec` and `Error` stay as they are. Revised by CR [#686] (the user, [#687]):
+  `MeshSpec` gains `boolean_tolerance`, `rumi-core::tolerance` gains `IMPORT_BOOLEAN`, `gmsh.md` moves to protocol v7,
+  and ADR-0025 makes the tolerance the general heal (phos-core does not use `MeshSpec`).
 - No new dependency.
 
 ## Milestones
 
-### M1: the Cooke STEP heals and meshes ✅ done 2026-10-14 GitHub: `P659 M1: Cooke heal`
+### M1: the Cooke STEP heals and meshes GitHub: `P659 M1: Cooke heal`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test cooke -- --nocapture` prints the regions, the triangles each lens
 shares with the barrel and each optical face's A, A_CAD and B; and `rumi mesh req.json` with
@@ -149,6 +151,10 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#677] | A test for each malformed-`heal.json` path (review M1 round 1, backlog) | small and named: one `heal_error` call per case, as the faces.json tests | `crates/rumi-mesh-gmsh/src/lib.rs` (tests) | `heal_malformed_json_fails_naming_the_cause` | [#676] |
 | [#681] | A cut that splits its object fails naming the split when a later pair uses it as object or tool; a cut clears its object's old name as `drop` does; the README and `mesh.py` heal-error lists match `gmsh.md` (review M1 round 2, backlog 1-3) | small and named, one item because all three touch the cut loop; the name clearing rides with finding 1's test because it has no observable effect alone (the tests-touched gate) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (tests), `crates/rumi-mesh-gmsh/README.md`, `agent_docs/oracles/gmsh.md` | `heal_cut_that_splits_its_object_fails_naming_it_when_used_as_a_tool` | [#677] |
 | [#683] | A cut clears its object's old name unconditionally, as `drop` does (CR [#682], review M1 round 3); a split with no later use keeps every piece in the object's region (round 3 backlog 2) | one item because the CR's one-line change needs a test to pass the tests-touched gate; the test pins the observable split naming because a freed cut tag can't be reused by `fragment` (cut results take higher tags, round 2 evidence); considered a freed-tag fixture (not constructible) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (tests) | `heal_cut_that_splits_its_object_names_every_piece` | [#681] |
+| [#688] | ADR-0025 revised (still `proposed`): an import boolean tolerance on every run (`IMPORT_BOOLEAN`, 1e-3 mm, adjustable per request) is the general heal; `heal.json` is the per-file override (CR [#686]) | the user's no-go on [#685] and accept on [#687]; the ADR is revised before the code that rests on it; considered opt-in tolerance only (the CR's smaller alternative: not healing by default) | `agent_docs/adr/0025-heal-map.md` | none (doc) | |
+| [#689] | `rumi-core::tolerance::IMPORT_BOOLEAN` (1e-3 mm); `MeshSpec.boolean_tolerance`; `params.json` carries `boolean_tolerance_mm` (protocol v7); `mesh.py` sets `Geometry.ToleranceBoolean` before the heal and `fragment`, and removes free curves, on every run (CR [#686]) | one item because a `params.json` key `mesh.py` ignores is no behaviour; the default on every run because the user asked for healing by default; existing `MeshSpec` literals gain the field (construction only). Stop: an existing mesh test goes red under the default | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mesh-gmsh/src/mesh.py`, `agent_docs/oracles/gmsh.md`, `crates/rumi-mesh-gmsh/README.md`, `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/README.md`, `crates/rumi-mcp/src/tools.rs`, `MeshSpec` literals in `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-ccx/tests/meshed_deck.rs`, `crates/rumi-ccx/tests/cross_check.rs`, `crates/rumi-mesh-gmsh/tests/quadratic.rs` | `mesh_step_spec_passes_the_boolean_tolerance`, `lens1_and_lens3_bond_without_a_cut` | [#688] |
+| [#690] | The mesh request gains an optional `boolean_tolerance_mm` (default `IMPORT_BOOLEAN`; `<= 0` is `invalid_request` before any run); guide and spec E8-01 say so (CR [#686]) | a DTO check as `size_mm` has; considered a `heal.json` key (per file, not per request, which the user asked for) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs`, `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | `mesh_boolean_tolerance_reaches_the_run`, `nonpositive_boolean_tolerance_is_invalid_request` | [#689] |
+| [#691] | The Cooke keeps Lens 2: `heal.json` is `{"drop": ["Image Plane"]}`; O1 over three lenses (`cooke_heals_all_three_lenses` replaces `cooke_heals_lens1_and_lens3`), O2 over six optical faces (`opt:2`, `opt:3` added to `faces.json` and `fixtures/README.md`) (CR [#686]) | no cut because at 1e-3 Lens 1 and Lens 3 bond without one (`12-cad-healing.md`); the test change is approved on [#687] and by the PR's `tests-changed-approved` (ADR-0011). Stop: `rumi-validate` rejects Lens 2's near-flat tets, a lens shares no triangle with the barrel, or a Lens 2 face fails the sphere check | `fixtures/step/Cooke Triplet Barrel Demo.heal.json`, `fixtures/step/Cooke Triplet Barrel Demo.faces.json`, `fixtures/README.md`, `crates/rumi-mesh-gmsh/tests/cooke.rs` | `cooke_heals_all_three_lenses`, `cooke_optical_faces_keep_their_areas` (six faces) | [#688], [#689] |
 
 ### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
 
@@ -193,6 +199,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: review M1 round 4: 0 blocking, 1 backlog ([#684], not pulled in: its fix edits an existing test, ADR-0011), nothing pulled in; carried CRs [#667], [#669], [#672], [#673], [#682] resolved; M1 ticked. The full `scripts/check.sh` is green on 686c3b3 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O1 and O2 have machine oracles, but M1 exercised ADR-0025 `proposed`, so M1 waits on a demo escalation with the ADR's verdict, not accepted headless.
 - 2026-10-14 [#685] (user): no-go import tolerance: boolean tolerance, default 1 micron, adjustable per request; healing must handle defects expected in most imports
 - 2026-10-14 [#687] (user): accept
+- 2026-10-14 headless: CR [#686] accepted on [#687]: M1 unticked, items [#688], [#689], [#690], [#691] added to M1; O1 and O2 extended to Lens 2, the Non-goal and Decisions revised; M1 is re-reviewed and re-demoed after them (row: Split, CR triage, commit order, wave dispatch; the CR's decision is the user's, [#687]).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -235,4 +242,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#683]: https://github.com/ELEOptics/rumi/issues/683
 [#684]: https://github.com/ELEOptics/rumi/issues/684
 [#685]: https://github.com/ELEOptics/rumi/issues/685
+[#686]: https://github.com/ELEOptics/rumi/issues/686
 [#687]: https://github.com/ELEOptics/rumi/issues/687
+[#688]: https://github.com/ELEOptics/rumi/issues/688
+[#689]: https://github.com/ELEOptics/rumi/issues/689
+[#690]: https://github.com/ELEOptics/rumi/issues/690
+[#691]: https://github.com/ELEOptics/rumi/issues/691
