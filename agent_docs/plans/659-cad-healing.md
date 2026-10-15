@@ -166,6 +166,8 @@ prints one run id, and `jq -r '.[] | select(.dim == 2) | .name' runs/<id>/names.
 | [#712] | `mesh.py`'s module docstring says the node merge runs on every run, with or without `heal.json` (CR [#709], review M1 round 6) | comment only; `check-tests-touched.sh` exempts the hunk once [#717] lands | `crates/rumi-mesh-gmsh/src/mesh.py` (docstring) | none (comment) | [#717] |
 | [#713] | The heal-map figure says Lens 2 is kept dropped in this plan, meshing at 1 µm only with the Image Plane kept, and shows 244 / 196 shared triangles (protocol v7); `12-cad-healing.md:249` marks 328 / 353 as protocol v6 (CR [#710], review M1 round 6) | re-render from the script because the PNG is generated; the reviewer's HEAD run is the source of the counts | `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png`, `agent_docs/knowledge/12-cad-healing.md` | none (figure, doc) | |
 | [#714] | `12-cad-healing.md`, "Why Lens 2 stays dropped": a dated line that at protocol v7 the Image-Plane-kept Cooke passes `Check::ALL` with Lens 2 bonded, and that Lens 2 stays dropped for the Image Plane Non-goal and the near-flat tets (review M1 round 6 backlog 3) | small and named, in a file the milestone changed; a dated line because the finding is a probe result; [#693]'s decision unchanged, considered reopening it (the user's) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | [#713] |
+| [#720] | `12-cad-healing.md:231`, `:234`, `:239` name the STEP entities `CYLINDRICAL_SURFACE #37`, `#122`, `CYLINDRICAL_SURFACE #40` as text in the code span; the three issue-link definitions go (CR [#718], review M1 round 7) | code span because a STEP entity id is file text, not an issue, and the span keeps the link rule from matching it again; considered plain `#37` outside a span (GitHub autolinks it) | `agent_docs/knowledge/12-cad-healing.md` | none (doc) | |
+| [#721] | The heal-map figure's Lens 2 callout says that at 1 µm, under `mesh.py`'s tag-order `fragment`, Lens 2 meshes only with the Image Plane kept; re-rendered (review M1 round 7 backlog 3) | qualify by fragment order because `12-cad-healing.md:310-315`'s result depends on it; re-render from the script because the PNG is generated; considered dropping the 1 µm clause (loses why Lens 2 stays dropped) | `agent_docs/plans/659-cad-healing/figures/fig_heal_map.py`, `agent_docs/plans/659-cad-healing/m1-heal-map.png` | none (figure) | |
 
 ### M2: rumi-mcp error kinds from types GitHub: `P659 M2: MCP error kinds`
 
@@ -220,6 +222,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: review M1 round 6 (2 blocking): CRs [#709], [#710] accepted as [#712], [#713], each keeping every invariant; backlog 3 into M1 as [#714]; backlog 4 left as [#711] (its fix is not chosen) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-15 [#716] (user): accept
 - 2026-10-15 headless: CR [#715] accepted on [#716] as Core item [#717] in M1, ahead of [#712] (`After`) (row: Split, CR triage, commit order, wave dispatch; the CR's decision is the user's, [#716]).
+- 2026-10-15 headless: review M1 round 7 (1 blocking): CR [#718] accepted as [#720], keeping every invariant (a knowledge doc, not Core); backlog 3 into M1 as [#721]; backlog 2 left as [#719] (`scripts/` is Core) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-10-15 headless: backlog [#721] into M1 (row: milestone acceptance within the plan).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -295,3 +299,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#285]: https://github.com/ELEOptics/rumi/issues/285
 [#715]: https://github.com/ELEOptics/rumi/issues/715
 [#717]: https://github.com/ELEOptics/rumi/issues/717
+[#718]: https://github.com/ELEOptics/rumi/issues/718
+[#719]: https://github.com/ELEOptics/rumi/issues/719
+[#720]: https://github.com/ELEOptics/rumi/issues/720
+[#721]: https://github.com/ELEOptics/rumi/issues/721
