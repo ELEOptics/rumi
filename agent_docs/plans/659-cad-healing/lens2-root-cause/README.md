@@ -17,4 +17,4 @@ agent_docs/plans/659-cad-healing/lens2-root-cause/run.sh /tmp/fig/bin/python /tm
 | `exp_full.py` | the whole assembly with the rebuilt Lens 2 (rim radius and `TOLB` as arguments), with mesh checks |
 | `fig_root.py` | the root-cause figure; its numbers are typed in from the runs above, so re-check them before re-rendering |
 
-A prototype, not a heal rumi has: `mesh.py` has no rebuild operation and no boolean tolerance (ADR-0025).
+A prototype, not a heal rumi has: `mesh.py` has no rebuild operation (ADR-0025).

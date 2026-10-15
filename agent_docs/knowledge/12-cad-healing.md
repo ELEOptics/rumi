@@ -239,7 +239,8 @@ it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
   line-to-line (both nominal 5.000) and are exported 0.09 µm apart in radius, with the rim's tilt on top. The seat
   plane is at z 10.8921326 and Lens 2's top edge at z 10.8922803 (0.15 µm). So the rim and bore are coincident but
   not identical, and `fragment` makes no common face.
-- A prototype that meshes all three lenses (not in rumi; `mesh.py` has neither step):
+- A prototype that meshes all three lenses. Of its two steps, only step 1 (the rebuild) is missing from rumi; step 2
+  can be written as a `heal.json` with cuts plus `boolean_tolerance_mm: 1e-4`:
   1. Rebuild Lens 2 from its two exported NURBS optical surfaces, untrimmed (read from the STEP), and an exact coaxial
      cylinder at the bore's radius, 4.999161. The middle volume of the `fragment` is the lens.
   2. Cut the barrel by all three lenses, then one `fragment` with `Geometry.ToleranceBoolean` 1e-4 mm.
@@ -274,7 +275,8 @@ Plan [#659] M1, spike #694 (stopped), CR [#692] (accepted on #693) and CR [#695]
 Gmsh 4.15.2, boolean tolerance 1e-3 mm (`IMPORT_BOOLEAN`), size 1.0, in a standalone script.
 
 - With `{"drop": ["Image Plane"]}` at `IMPORT_BOOLEAN`, `generate(3)` raises
-  `PLC Error: Two facets intersect at point`. The Image Plane kept meshes.
+  `PLC Error: Two facets intersect at point`. The Image Plane's own mesh was not the failure: Gmsh's `generate(3)`
+  meshes it, and `rumi-validate` was not run on it.
 - The cause is the `fragment` object, not renumbering after the drop. After the drop the volumes are tag 1
   (Lens 1), 2 (Lens 3), 4 (Lens 2) and 5 (Barrel), and `mesh.py` runs `occ.fragment(volumes[:1], volumes[1:])`,
   so Lens 1 is the object.
@@ -293,7 +295,10 @@ Gmsh 4.15.2, boolean tolerance 1e-3 mm (`IMPORT_BOOLEAN`), size 1.0, in a standa
   assume the `gmsh:<tag>` numbering of the tag-order object. Changing them needs an ADR and the user's
   `tests-changed-approved` (ADR-0011). Only one order of four passed both Gmsh and `rumi-validate`, so the rule is
   empirical, not a principled fix.
-- The "At a 1 µm boolean tolerance" result above is not changed: it held with the Image Plane in the model.
+- The "At a 1 µm boolean tolerance" result above is not changed. It came with the Image Plane removed, the barrel
+  cut by every lens and the barrel as the `fragment` object (`exp_full.py:18-25`, `run.sh:16-19`), which is the
+  table's "Barrel first ... passes" row. What separates it from #694's failure is the cut and the fragment order,
+  not the Image Plane.
 - So Lens 2 stays dropped in this plan; the Cooke sidecars, `cooke.rs`, O1 and O2 stay over Lens 1 and Lens 3.
   Follow-on [#696] holds the candidates (a principled order with an ADR, a reorder-on-failure retry, the rim
   rebuild) and the Lens 2 sphere-check data from CR [#692].
