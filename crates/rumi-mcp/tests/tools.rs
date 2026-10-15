@@ -382,8 +382,8 @@ fn mesh_boolean_tolerance_reaches_the_run() {
     assert_eq!(params["boolean_tolerance_mm"], 0.002);
 }
 
-/// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or overflows to infinity; when
-/// `call` runs each; then each is `invalid_request` and no run is created (as `size_mm`).
+/// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or `1e999` (the JSON parse rejects it
+/// as out of f64 range); when `call` runs each; then each is `invalid_request` and no run is created (as `size_mm`).
 /// oracle: spec E8-01 invalid_request row
 #[test]
 fn nonpositive_boolean_tolerance_is_invalid_request() {

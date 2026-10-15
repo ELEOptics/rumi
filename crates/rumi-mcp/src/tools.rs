@@ -91,6 +91,7 @@ impl MeshRequest {
         }
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            // Hardening for a `MeshRequest` built in Rust: the JSON parse already rejects out-of-range numbers.
             Some(mm) if mm.is_finite() && mm > 0.0 => Length::new(mm),
             Some(_) => {
                 return Err(err(
