@@ -191,6 +191,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 headless: review M1 round 2 (0 blocking, carried CRs [#667], [#669], [#672], [#673] fixed): backlog findings 1-3 into M1 as [#681] (row: milestone acceptance within the plan).
 - 2026-10-14 headless: review M1 round 3 (1 blocking): CR [#682] accepted and, with backlog finding 2, into M1 as [#683] (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-14 headless: review M1 round 4: 0 blocking, 1 backlog ([#684], not pulled in: its fix edits an existing test, ADR-0011), nothing pulled in; carried CRs [#667], [#669], [#672], [#673], [#682] resolved; M1 ticked. The full `scripts/check.sh` is green on 686c3b3 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). O1 and O2 have machine oracles, but M1 exercised ADR-0025 `proposed`, so M1 waits on a demo escalation with the ADR's verdict, not accepted headless.
+- 2026-10-14 [#685] (user): no-go import tolerance: boolean tolerance, default 1 micron, adjustable per request; healing must handle defects expected in most imports
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -232,3 +233,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#682]: https://github.com/ELEOptics/rumi/issues/682
 [#683]: https://github.com/ELEOptics/rumi/issues/683
 [#684]: https://github.com/ELEOptics/rumi/issues/684
+[#685]: https://github.com/ELEOptics/rumi/issues/685
