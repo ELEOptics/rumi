@@ -43,7 +43,7 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   (`heal.json: ...`). After `generate(3)` it merges coincident nodes (`removeDuplicateNodes`), which the cut
   leaves as seam duplicates. Without the file there is no heal and no merge. Every run sets `Geometry.ToleranceBoolean` from
   `params.json`'s `boolean_tolerance_mm` (`MeshSpec.boolean_tolerance`; `mesh_step` uses `IMPORT_BOOLEAN`, 1 µm)
-  after the merge, so `fragment` bonds solids that overlap or miss by less than that.
+  after merging the STEP, before the heal, so `fragment` bonds solids that overlap or miss by less than that.
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.
