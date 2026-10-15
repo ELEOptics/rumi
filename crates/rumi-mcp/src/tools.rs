@@ -275,18 +275,44 @@ pub(crate) fn schema<T: JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
 }
 
-/// Maps a `rumi_mesh_gmsh::Error`'s text to a kind; the error is flattened to text by `rumi-thermal`, so
-/// both paths go through the text.
+/// Maps a `rumi_mesh_gmsh::Error` to a kind by variant, never by its text (which holds Gmsh's stderr and
+/// face names). Shared by `mesh` and `inspect`.
+fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
+    use rumi_mesh_gmsh::Error as E;
+    match e {
+        E::InvalidMesh(_) => "invalid_mesh",
+        E::GmshUnavailable { .. } => "gmsh_unavailable",
+        E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
+        E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+        _ => "internal",
+    }
+}
+
+/// Maps a `rumi_mesh_gmsh::Error` that `rumi-thermal` flattened to its Display text. Each match is anchored
+/// on the start of that text, which is fixed; the rest holds caller-controlled text.
 fn gmsh_kind(text: &str) -> &'static str {
-    if text.contains("is not usable") {
+    if text.starts_with(&format!(
+        "gmsh {} is not usable",
+        rumi_mesh_gmsh::GMSH_VERSION
+    )) {
         "gmsh_unavailable"
-    } else if text.contains("invalid mesh") {
+    } else if text.starts_with("invalid mesh") {
         "invalid_mesh"
-    } else if text.contains("run directory") {
+    } else if text.starts_with("gmsh run directory") {
         "io"
     } else {
         "gmsh_failed"
     }
+}
+
+/// Whether a `mount` failure is an unknown face: `mount <i>: no face tag "<name>"; known: ...`.
+fn is_unknown_mount_face(detail: &str) -> bool {
+    detail
+        .strip_prefix("mount ")
+        .and_then(|rest| rest.split_once(": "))
+        .is_some_and(|(i, msg)| {
+            i.bytes().all(|b| b.is_ascii_digit()) && msg.starts_with("no face tag ")
+        })
 }
 
 fn core_error(e: &rumi_core::Error) -> ToolError {
@@ -296,7 +322,7 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
             let kind = match *what {
                 "gmsh" => gmsh_kind(detail),
                 "face selection" | "convection" => "unknown_face",
-                "mount" if detail.contains("no face tag") => "unknown_face",
+                "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
                 "io" => "io",
@@ -315,7 +341,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let spec = req.spec()?;
     let step = req.step()?;
     let (run, mesh) = rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
-        .map_err(|e| err(gmsh_kind(&e.to_string()), e.to_string()))?;
+        .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
@@ -337,14 +363,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     let (id, mesh_run) = existing_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
-        use rumi_mesh_gmsh::Error as E;
-        let kind = match &e {
-            E::InvalidMesh(_) => "invalid_mesh",
-            E::GmshUnavailable { .. } => "gmsh_unavailable",
-            E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
-            E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
-            _ => "internal",
-        };
+        let kind = gmsh_error_kind(&e);
         err(kind, e.to_string())
     })?;
     let got = inspect_mesh(&mesh);
@@ -546,4 +565,53 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         result: json!({ "run_id": run_id }),
         run_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    fn failed(what: &'static str, detail: impl Into<String>) -> rumi_core::Error {
+        rumi_core::Error::Failed {
+            what,
+            detail: detail.into(),
+        }
+    }
+
+    fn gmsh_failed(stderr: &str) -> rumi_mesh_gmsh::Error {
+        rumi_mesh_gmsh::Error::GmshFailed {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stderr: stderr.to_string(),
+        }
+    }
+
+    /// Given a mount face named `x no face tag` and a `GmshFailed` whose stderr says `invalid mesh`, `is not
+    /// usable` or `run directory`; when the error maps to a kind (core path and mesh path); then each keeps
+    /// its own kind, and a real unknown face or invalid mesh still gets its kind.
+    /// oracle: spec E8-01 Error kinds: a kind comes from the error's type, not text a caller controls
+    #[test]
+    fn kind_ignores_text_in_face_names_and_stderr() {
+        let conflict = "node 5 X: mount 0 (face \"x no face tag\") gives 1 mm, a roller gives 2 mm";
+        assert_eq!(core_error(&failed("mount", conflict)).kind, "bad_mount");
+        let unknown = "mount 2: no face tag \"x\"; known: a, b";
+        assert_eq!(core_error(&failed("mount", unknown)).kind, "unknown_face");
+
+        for text in ["invalid mesh", "gmsh run directory", "is not usable"] {
+            let e = gmsh_failed(text);
+            let flat = failed("gmsh", e.to_string());
+            assert_eq!(core_error(&flat).kind, "gmsh_failed", "{text}");
+            assert_eq!(gmsh_error_kind(&e), "gmsh_failed", "{text}");
+        }
+
+        let unusable = rumi_mesh_gmsh::Error::GmshUnavailable {
+            detail: "invalid mesh".to_string(),
+        };
+        let io = rumi_mesh_gmsh::Error::Io(std::io::Error::other("is not usable"));
+        for (e, kind) in [(unusable, "gmsh_unavailable"), (io, "io")] {
+            assert_eq!(core_error(&failed("gmsh", e.to_string())).kind, kind);
+            assert_eq!(gmsh_error_kind(&e), kind);
+        }
+    }
 }
