@@ -200,6 +200,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 [#685] (user): no-go import tolerance: boolean tolerance, default 1 micron, adjustable per request; healing must handle defects expected in most imports
 - 2026-10-14 [#687] (user): accept
 - 2026-10-14 headless: CR [#686] accepted on [#687]: M1 unticked, items [#688], [#689], [#690], [#691] added to M1; O1 and O2 extended to Lens 2, the Non-goal and Decisions revised; M1 is re-reviewed and re-demoed after them (row: Split, CR triage, commit order, wave dispatch; the CR's decision is the user's, [#687]).
+- 2026-10-14 [#693] (user): accept
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -248,3 +249,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#689]: https://github.com/ELEOptics/rumi/issues/689
 [#690]: https://github.com/ELEOptics/rumi/issues/690
 [#691]: https://github.com/ELEOptics/rumi/issues/691
+[#693]: https://github.com/ELEOptics/rumi/issues/693
