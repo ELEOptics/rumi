@@ -298,7 +298,7 @@ fn gmsh_kind(text: &str) -> &'static str {
         "gmsh_unavailable"
     } else if text.starts_with("invalid mesh") {
         "invalid_mesh"
-    } else if text.starts_with("gmsh run directory") {
+    } else if text.starts_with("gmsh run directory") || text.starts_with("gmsh output") {
         "io"
     } else {
         "gmsh_failed"
@@ -616,6 +616,18 @@ mod tests {
             status: std::process::ExitStatus::from_raw(1 << 8),
             stderr: stderr.to_string(),
         }
+    }
+
+    /// Given a `rumi_mesh_gmsh::Error::Mesh`; when `thermal_steady` sees its flattened Display text; then
+    /// `gmsh_kind` gives the kind `gmsh_error_kind` gives the error (`io`), so both tools agree.
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn flattened_gmsh_output_error_is_io() {
+        let e = rumi_mesh_gmsh::Error::Mesh(rumi_mesh::Error::Parse {
+            what: "x".to_string(),
+        });
+        assert_eq!(gmsh_error_kind(&e), "io");
+        assert_eq!(gmsh_kind(&e.to_string()), gmsh_error_kind(&e));
     }
 
     /// Given a mount face named `x no face tag` and a `GmshFailed` whose stderr says `invalid mesh`, `is not
