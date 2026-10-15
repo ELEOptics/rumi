@@ -1,11 +1,12 @@
 # ADR-0025: CAD healing on the Gmsh path is an import boolean tolerance on every run, with a per-STEP heal map as the override
 
-Status: proposed
+Status: accepted
 Date: 2026-10-13
 Revised: 2026-10-14 (CR #686, accepted on #687)
 
 Plan: #659 (row M, "CAD healing"), milestone M1. Builds on ADR-0022 (healing starts from the barrel cut), ADR-0002
-(clean room), ADR-0019 (no MPCs, so no tied contact) and ADR-0023 (`opt:` face numbering).
+(clean room), ADR-0019 (no MPCs, so no tied contact) and ADR-0023 (`opt:` face numbering). Accepted at the M1 re-demo of plan #659
+(#722, 2026-10-15).
 
 ## Context
 
@@ -53,6 +54,18 @@ After `generate(3)` of every run, with a heal map or without, `mesh.py` calls `r
 `conformity` rejects (`11-quirks.md`, 2026-10-14). The face
 identity the healed model needs is the existing point face map, located after the boolean.
 
+## Verdict
+
+M1 of plan #659 tested the decision on the exported Cooke STEP. With its `heal.json` (Lens 1 and Lens 3 cut out of
+the barrel wall they cross by about 1 µm; Lens 2 and the Image Plane dropped), the 1 µm import tolerance and the node
+merge, `mesh_step` gives the regions Barrel, Lens 1 and Lens 3 with every `rumi-validate` check run and no violation;
+Lens 1 and Lens 3 share 244 and 196 triangles with the barrel (`crates/rumi-mesh-gmsh/tests/cooke.rs`,
+`cooke_heals_lens1_and_lens3`). Each optical face's meshed area falls within its bound of the CAD area (opt:0 297.38
+against 297.97 mm², bound 1.46; `cooke_optical_faces_keep_their_areas`). Without a sidecar the export passes every
+check (`cooke_without_heal_json_passes_every_check`). Go (user, #722).
+
+Decision as built: unchanged. Lens 2 stays dropped in the Cooke's map (follow-on #696).
+
 ## Consequences
 
 - No public Rust function changes: `mesh_step` and `Error` stay. `MeshSpec` gains `boolean_tolerance`. No phos-core or
@@ -68,9 +81,8 @@ identity the healed model needs is the existing point face map, located after th
   overrides the file. Near-flat tets can appear (7 in the Cooke at 1e-3); `rumi-validate` reports them.
 - The user states which bodies yield in a map, so the map never trims an optical face on a guess. A new export that
   needs it has its map written by hand.
-- This ADR stays `proposed`: the M1 re-demo gives its verdict.
 - Revisit when a second real export shows a rule for choosing the yielding body (automatic overlap detection), when a
-  second export shows 1e-3 mm is the wrong default, or when the M1 demo fails.
+  second export shows 1e-3 mm is the wrong default.
 
 ## Alternatives
 

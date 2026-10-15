@@ -225,6 +225,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: review M1 round 7 (1 blocking): CR [#718] accepted as [#720], keeping every invariant (a knowledge doc, not Core); backlog 3 into M1 as [#721]; backlog 2 left as [#719] (`scripts/` is Core) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-10-15 headless: backlog [#721] into M1 (row: milestone acceptance within the plan).
 - 2026-10-15 headless: review M1 round 8: 0 blocking, 0 backlog, nothing pulled in; carried CRs [#667]-[#718] resolved, [#695] (rejected) holds; [#719] (round 7 backlog, Core) left for the user; M1 ticked. The full `scripts/check.sh` is green on 0eca6f3 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan). M1 exercised ADR-0025 `proposed`, so it waits on a demo escalation with the ADR's verdict, not accepted headless.
+- 2026-10-15 [#722] (user): go
+- 2026-10-15 headless: M1 accepted on [#722], and ADR-0025 accepted as built (Decision as built, plus a Verdict section); M2 starts (row: milestone acceptance within the plan; the go is the user's, [#722]).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -304,3 +306,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#719]: https://github.com/ELEOptics/rumi/issues/719
 [#720]: https://github.com/ELEOptics/rumi/issues/720
 [#721]: https://github.com/ELEOptics/rumi/issues/721
+[#722]: https://github.com/ELEOptics/rumi/issues/722
