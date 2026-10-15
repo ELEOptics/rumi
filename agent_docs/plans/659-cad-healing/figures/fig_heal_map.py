@@ -12,7 +12,7 @@ for n in ["Barrel","Lens 1","Lens 3","Lens 2"]:
         ax.add_patch(Polygon([(-p[0],p[1]) for p in L],closed=True,fc=C[n],ec="k",lw=0.7,alpha=0.85,hatch="////" if n=="Lens 2" else None))
 kw=dict(fontsize=9.5,bbox=dict(fc="white",ec="#999",boxstyle="round,pad=0.3"))
 ax.annotate("cut Barrel by Lens 1\nrim r 9.500 vs bore 9.498:\ncrosses the wall by up to 1.6 µm",xy=(9.5,2.6),xytext=(13.2,0.2),arrowprops=dict(arrowstyle="->"),**kw)
-ax.annotate("drop Lens 2\nrim coincident with the bore;\ndoes not mesh (see #384)",xy=(4.0,9.9),xytext=(13.2,8.4),arrowprops=dict(arrowstyle="->",color="#b5551c"),color="#b5551c",fontsize=9.5,bbox=dict(fc="white",ec="#b5551c",boxstyle="round,pad=0.3"))
+ax.annotate("drop Lens 2\nrim coincident with the bore;\nkept dropped in this plan (#695, #696):\nat 1 µm it meshes only with the Image Plane kept",xy=(4.0,9.9),xytext=(13.2,8.4),arrowprops=dict(arrowstyle="->",color="#b5551c"),color="#b5551c",fontsize=9.5,bbox=dict(fc="white",ec="#b5551c",boxstyle="round,pad=0.3"))
 ax.annotate("cut Barrel by Lens 3\nrim r 7.500 vs bore 7.499:\ncrosses the wall by up to 1.2 µm",xy=(7.5,15.9),xytext=(13.2,15.4),arrowprops=dict(arrowstyle="->"),**kw)
 ax.text(13.2,19.6,"drop Image Plane\n(a reference disc at z 60, off this plot)",**kw)
 ax.set_xlim(-12.6,24); ax.set_ylim(-2.5,21.5); ax.set_aspect("equal"); ax.set_xlabel("x (mm)"); ax.set_ylabel("z (mm, optical axis)")
@@ -26,7 +26,7 @@ steps=[("STEP + <stem>.heal.json (+ faces.json)","hashed run inputs (rumi-jobs);
 ("3. fragment","as before heal: shared faces between touching solids","#eee"),
 ("4. locate faces.json points → opt:0 opt:1 opt:4 opt:5","face identity after the boolean (ADR-0022's ask)","#eee"),
 ("5. generate(3), then removeDuplicateNodes","merges the coincident seam nodes (CR #669, #686); on every run, with or without heal.json","#e3f2e3"),
-("mesh.msh: Barrel · Lens 1 · Lens 3","rumi-validate: no violation · 328 / 353 shared triangles","#d6efd6")]
+("mesh.msh: Barrel · Lens 1 · Lens 3","rumi-validate: no violation · 244 / 196 shared triangles","#d6efd6")]
 y=9.6
 for i,(t,b,fc) in enumerate(steps):
     ax.add_patch(FancyBboxPatch((0.3,y-1.05),9.4,1.0,boxstyle="round,pad=0.05",fc=fc,ec="#888"))

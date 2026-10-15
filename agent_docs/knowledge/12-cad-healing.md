@@ -246,7 +246,7 @@ it ([#384] comment of 2026-10-14). Gmsh 4.15.2, the STEP as exported.
   2. Cut the barrel by all three lenses, then one `fragment` with `Geometry.ToleranceBoolean` 1e-4 mm.
   3. `generate(3)` at 1 mm, then `removeDuplicateNodes`.
 
-  Result: 4 regions, one volume each. Shared triangles: Lens 1 328 and Lens 3 353 (as in M1), Lens 2 214. No
+  Result: 4 regions, one volume each. Shared triangles: Lens 1 328 and Lens 3 353 (M1 at protocol v6), Lens 2 214. No
   coincident nodes. Optical areas within 0.0015 mm² of the export. Worst minSICN: barrel 0.011 at the Lens 3 seat
   (M1's barrel: 0.035, 53 elements below 0.1, now 56), and Lens 2 0.021 (one interior tet; next worst 0.32).
 - The prototype's failures, which locate the defects:
