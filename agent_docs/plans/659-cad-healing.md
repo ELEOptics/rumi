@@ -180,6 +180,8 @@ Demo: `rumi thermal_steady` with `h_w_per_m2_k: -1` prints `error: invalid_reque
 | [#602] reuse | Kinds from types: the `mesh` tool maps `rumi_mesh_gmsh::Error` by variant (as `inspect` does, one shared function); `core_error` matches `Error::Failed`'s `what` and anchors any `detail` match on its Display prefix, so a face name or Gmsh stderr holding `invalid mesh`, `run directory`, `is not usable` or `no face tag` keeps its kind | [#602]'s fix, reusing the typed match `inspect` already has (`tools.rs:327`); considered carrying the typed error through `rumi-thermal` as a `rumi_core::Error` variant (a Core type change), which the prefix anchor makes unnecessary | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `kind_ignores_text_in_face_names_and_stderr` (a mount face named `x no face tag`; a `GmshFailed` whose stderr says `invalid mesh`) | [#664] |
 | [#601] reuse | A negative `h` is `invalid_request`: the convection DTO rejects `h_w_per_m2_k < 0` before any run; the guide's `invalid_request` row gains it | as item 1's Approach (the DTO check, like `size_mm`); `rumi thermal_steady neg_h.json` prints `error: invalid_request: convection h_w_per_m2_k must be >= 0, got -1` | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | `negative_h_is_invalid_request` unskipped | [#602] |
 | [#647] reuse | A run of the wrong tool is `run_not_found`: `existing_run` takes the tool its field wants and reads the manifest's `tool`; the guide's `run_not_found` row gains it; unskip O3 | as item 1's Approach; one check in `existing_run` because both run-id fields go through it; considered a check in `inspect` alone (`thermal_run_id` has the same hole); it reads the manifest with `rumi_jobs::Run::open` (`Manifest.tool` is public, no `rumi-jobs` change), and a manifest that does not parse stays `io` | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | `inspect_of_a_thermal_run_is_run_not_found` unskipped, plus `structural_on_a_mesh_run_is_run_not_found` | [#601] |
+| [#727] | The guide's `run_not_found` Fix cell also says what to do for a run of another tool: pass the id the `mesh` (`mesh_run_id`) or `thermal_steady` (`thermal_run_id`) call returned (CR [#725], review M2 round 1) | the Fix cell only, because the When cell already names the cause; considered a separate row (one kind, one row) | `docs/agent-guide.md` | none (doc) | |
+| [#726] | `gmsh_kind` maps a flattened `Mesh` error (`gmsh output`) to `io`, as `gmsh_error_kind` maps `Mesh(_)`, so `thermal_steady` and `mesh` agree (review M2 round 1 backlog 2) | small and named, in a file the milestone changed; a prefix match because the `Mesh` prefix is unique; `Names` left out, its prefix is shared with `FaceMap` and `RegionName` (a `rumi-mesh-gmsh` Display change) | `crates/rumi-mcp/src/tools.rs` | `flattened_gmsh_output_error_is_io` | |
 
 ## Risks and spikes
 
@@ -230,6 +232,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: [#664] skips each O3 test on its own issue (`#601:`, `#647:`), not the combined `#601 or #647:` reason the row named, because the bare-ignore check needs `#<issue>:` first (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 [#724] (user): accept
 - 2026-10-15 headless: CR [#723] accepted on [#724] with no new item (the change is [#601]'s own `#[ignore]` line, which the user allowed); [#601] unblocked and re-dispatched (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-15 headless: review M2 round 1 (1 blocking): CR [#725] accepted as [#727], keeping every invariant (a doc, not Core) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-15 headless: backlog [#726] into M2 (row: milestone acceptance within the plan).
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -312,3 +316,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#722]: https://github.com/ELEOptics/rumi/issues/722
 [#723]: https://github.com/ELEOptics/rumi/issues/723
 [#724]: https://github.com/ELEOptics/rumi/issues/724
+[#725]: https://github.com/ELEOptics/rumi/issues/725
+[#726]: https://github.com/ELEOptics/rumi/issues/726
+[#727]: https://github.com/ELEOptics/rumi/issues/727
