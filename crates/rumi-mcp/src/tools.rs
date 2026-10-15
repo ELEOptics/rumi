@@ -298,7 +298,10 @@ fn gmsh_kind(text: &str) -> &'static str {
         "gmsh_unavailable"
     } else if text.starts_with("invalid mesh") {
         "invalid_mesh"
-    } else if text.starts_with("gmsh run directory") || text.starts_with("gmsh output") {
+    } else if text.starts_with("gmsh run directory")
+        || text.starts_with("gmsh output")
+        || text.starts_with("gmsh names.json read:")
+    {
         "io"
     } else {
         "gmsh_failed"
@@ -628,6 +631,17 @@ mod tests {
         });
         assert_eq!(gmsh_error_kind(&e), "io");
         assert_eq!(gmsh_kind(&e.to_string()), gmsh_error_kind(&e));
+    }
+
+    /// Given a `Names` error flattened to its Display text; when `gmsh_kind` and `gmsh_error_kind` map it;
+    /// then both give `io`, though `FaceMap` and `RegionName` stay `gmsh_failed`.
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn flattened_names_error_is_io() {
+        let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let e = rumi_mesh_gmsh::Error::Names(json_err);
+        assert_eq!(gmsh_error_kind(&e), "io");
+        assert_eq!(gmsh_kind(&e.to_string()), "io");
     }
 
     /// Given a mount face named `x no face tag` and a `GmshFailed` whose stderr says `invalid mesh`, `is not
