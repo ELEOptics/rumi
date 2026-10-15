@@ -79,6 +79,9 @@ pub(crate) struct MeshRequest {
     /// `linear` (Tet4, default) or `quadratic` (Tet10).
     #[serde(default)]
     order: OrderDto,
+    /// Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
+    #[serde(default)]
+    boolean_tolerance_mm: Option<f64>,
 }
 
 impl MeshRequest {
@@ -86,13 +89,23 @@ impl MeshRequest {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
         }
+        let boolean_tolerance = match self.boolean_tolerance_mm {
+            None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            Some(mm) if mm.is_finite() && mm > 0.0 => Length::new(mm),
+            Some(_) => {
+                return Err(err(
+                    "invalid_request",
+                    "boolean_tolerance_mm must be finite and > 0",
+                ));
+            }
+        };
         Ok(MeshSpec {
             size: Length::new(self.size_mm),
             order: match self.order {
                 OrderDto::Linear => ElementOrder::Linear,
                 OrderDto::Quadratic => ElementOrder::Quadratic,
             },
-            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            boolean_tolerance,
         })
     }
 

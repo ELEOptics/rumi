@@ -364,3 +364,38 @@ fn run_id_error_names_field() {
     assert_eq!(err.kind, "invalid_request");
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
+
+/// Given a `mesh` request with `boolean_tolerance_mm: 0.002`; when `call` runs it; then the run's
+/// `params.json` holds 0.002 (CR #686, the request overrides `IMPORT_BOOLEAN`).
+/// oracle: spec E8-01 mesh request fields; agent_docs/oracles/gmsh.md protocol v7 (the `params.json` key)
+#[test]
+fn mesh_boolean_tolerance_reaches_the_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_boolean_tolerance");
+    let request = serde_json::json!({
+        "step_path": bar(), "size_mm": 5.0, "boolean_tolerance_mm": 0.002
+    });
+    let out = call("mesh", &request.to_string(), &runs).expect("mesh call");
+    let params: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(runs.join(&out.run_id).join("params.json")).expect("params.json"),
+    )
+    .expect("params json");
+    assert_eq!(params["boolean_tolerance_mm"], 0.002);
+}
+
+/// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or overflows to infinity; when
+/// `call` runs each; then each is `invalid_request` and no run is created (as `size_mm`).
+/// oracle: spec E8-01 invalid_request row
+#[test]
+fn nonpositive_boolean_tolerance_is_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("nonpositive_boolean_tolerance");
+    let _ = std::fs::remove_dir_all(&runs);
+    for tol in ["0.0", "-0.001", "1e999"] {
+        let request = format!(
+            r#"{{"step_path": {:?}, "size_mm": 5.0, "boolean_tolerance_mm": {tol}}}"#,
+            bar()
+        );
+        let err = call("mesh", &request, &runs).expect_err(tol);
+        assert_eq!(err.kind, "invalid_request", "{tol}: {}", err.detail);
+    }
+    assert!(!runs.exists(), "no run was created");
+}
