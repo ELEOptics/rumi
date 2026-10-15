@@ -20,7 +20,7 @@ ax.set_title("A. The Cooke STEP as Onshape exported it (section y = 0)\nand what
 for s in ("top","right"): ax.spines[s].set_visible(False)
 # B: flow
 ax=fig.add_subplot(gs[1]); ax.set_axis_off(); ax.set_xlim(0,10); ax.set_ylim(0,10)
-steps=[("STEP + <stem>.heal.json (+ faces.json)","hashed run inputs (rumi-jobs); without heal.json the run is protocol v5's","#eef"),
+steps=[("STEP + <stem>.heal.json (+ faces.json)","hashed run inputs (rumi-jobs); heal.json optional; boolean tol 1 µm, free curves removed every run (v7)","#eef"),
 ("1. drop","remove named solids (+ free sketch curves); clear their names","#fbe3d6"),
 ("2. cut","object minus tool, tool kept (removeTool=False); result keeps the object's name","#dfeaf7"),
 ("3. fragment","as before heal: shared faces between touching solids","#eee"),
