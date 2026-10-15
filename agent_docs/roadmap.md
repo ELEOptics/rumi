@@ -5,11 +5,12 @@ Goal: the geometry, meshing and thermal-structural half of STOP (structural-ther
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
 phos wraps phos-core and rumi in a GUI (ADR-0017). Architecture and data flow: `README.md`.
-ADRs: 0001–0024 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0006, 0007, 0009–0021, 0023 and 0024
+ADRs: 0001–0025 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0006, 0007, 0009–0021 and 0023–0025
 accepted (0016: in-house solvers on faer, CalculiX as the external oracle; 0017: aurora renamed phos-core; 0018: field export;
 0019: mount idealizations; 0020: materials by value; 0021: the validate check list grows; 0023: the triplet's optical faces are
 phos-core's interface indices `opt:0`–`opt:5`; 0024: quadratic tets as mid-edge arrays beside the corner arrays, accepted at
-K's M1); 0022 accepted at M1's verdict of row I (CAD healing v1: the scripted triplet fixture now, healing as a later row);
+K's M1; 0025: every run fragments at an import boolean tolerance, `heal.json` the per-file override, accepted at M's M1 after
+its no-go [#685] and CR [#686]); 0022 accepted at M1's verdict of row I (CAD healing v1: the scripted triplet fixture now, healing as a later row);
 0003, 0004 and 0005 `proposed` until the rows that exercise them give a verdict.
 
 The one living roadmap of this repo: the only agent_docs artifact edited and appended as work lands. The
@@ -30,7 +31,7 @@ workflow.md TDD > Oracles). Agents propose the oracles; the user approves the co
 | R2 | Trustworthy solvers: thermal and structural converge at Tet4's rate; source and body force match closed forms; solver sourcing decided | `property` MMS observed order (L2 ≥ 1.8, H1 ≥ 0.9; Brenner and Scott ch. 4–5); `closed-form` rod with generation, gravity column; `user` ADR-0016 at the M1 demo | B ([#25]); K (bending) |
 | R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the scripted triplet (`fixtures/step/triplet.py`, ADR-0022; the user pre-authorized a synthetic fixture for R3 on 2026-10-11, so the oracle changed with the pick: review 2026-10-11 finding 9) with its face-tag expectations, `closed-form` each optical face's meshed area against its spherical cap; the Onshape STEP (E1-07, `Cooke Triplet Barrel Demo.step`) is "CAD healing"'s fixture; `user` phos-core reads the exported fields | C, D, E, G, H, I, J; M (CAD healing) |
 | R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation, named `rug` at approval; `rug` is LGPL-3.0+, so OQ-11 asks the user for the reference (default `num-rational`); `property` mesh checker invariants (Euler, conformity, orientation) | F (checkers, gate); Volume mesher (predicates, E2-06) |
-| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through `tools/oracle-occt` (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11) | B-rep core; STEP reader and OCCT oracle |
+| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through `tools/oracle-occt` (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11); N's NURBS evaluator oracle is proposed by its planner and approved by the user with the E1-05 spec | N (NURBS core); B-rep core; STEP reader and OCCT oracle |
 | R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | Surface mesher; Volume mesher |
 | R7 | A fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (E8 exit) | `user` the human watches a fresh-agent run | L |
 
@@ -59,7 +60,10 @@ healing row "CAD healing" is added last in v1 (ADR-0022: healing on the Gmsh pat
 "Agents" (`/roadmap next`, 2026-10-12): the order as written; K done on PR [#496]; no re-export landed and Lens 2 is undecided, so
 "CAD healing" stays last. M is "CAD healing" (`/roadmap next`, 2026-10-13): the order as written, the last v1 row; L done on
 PR [#586]; no re-export landed and Lens 2 is undecided, so M's exit criterion stays Lens 1 and Lens 3, on the Cooke STEP as
-exported; after M, v1 is complete and v2's first row needs the human (E1-05).
+exported; after M, v1 is complete and v2's first row needs the human (E1-05). N is "NURBS core" (`/roadmap next`, 2026-10-15):
+v1 complete (M done on PR [#665]), so v2 starts; "B-rep core" as written was two plans (the NURBS move with its phos-core
+half, then the ON_Brep port), so it was split: N takes E1-05 and E3-01 with the verified bugs plan [#659] left, and "B-rep
+core" keeps E1-06 and E3-02–E3-04 after N.
 
 ### rumi v1
 
@@ -85,7 +89,8 @@ After v1. Replaces the Gmsh and OCCT subprocess path with rumi's own; ADR-0003, 
 
 | Row | Plan | Scope | Exit criterion | Status |
 | -- | -- | -- | -- | -- |
-| B-rep core |  | R5: E1-05 [SPEC] [HUMAN], E1-06 [SPEC], E3-01–E3-04 | NURBS moved into `rumi-nurbs`; `rumi-brep` topology, trims and tolerances pass `rumi-validate` | later |
+| N |  | NURBS core (toward R5; `/roadmap next` 2026-10-15: v1 complete, M done on PR [#665]; split from "B-rep core", whose NURBS half is its own plan). After M. First milestone, the verified bugs plan [#659] left, as D, E, G, I and M took the previous plan's: [#719] (`scripts/check-tests-touched.sh`'s Python docstring exemption counts a moved closing `"""` as docstring, so code passes the pre-commit TDD check without a test: fails open, reproduced by the reviewer; `scripts/` is Core, listed in the plan as F, G and I did), [#728] (`rumi_mesh_gmsh::Error::Names` is `io` from `mesh` and `inspect` but `gmsh_failed` from `thermal_steady`: its Display shares `FaceMap`'s prefix, so `gmsh_kind` falls through; spec E8-01 says one kind per error; check phos-core and phos for the old Display text first, a public error's text). It lands before the spec blocks the plan: a blocked plan makes the director skip the repo. Then E1-05 [SPEC] \[HUMAN\]: survey phos-core's NURBS code (`~/code/ELEOptics/phos-core`, `tools/src/geometry/{nurbs,b_spline}/{curve,surface}.rs`, the `phos_tools` crate) against OQ-1's scope default (curves and surfaces, rational, second derivatives, no knot insertion) and write the move spec `agent_docs/specs/E1-05-nurbs-move.md`: what moves into `rumi-nurbs`, what stays (its `bvh` and `sample` coupling), how phos-core re-exports, and the phos-core commit it surveyed (the phos-core plan diffs `geometry/{nurbs,b_spline}` from that SHA before switching its call sites: the two copies drift until then); the user approves it on the issue (ADR-0012), with one more decision bundled into that escalation: the evaluator's oracle, not in R5's column (proposed: `reference` truck-geometry's `NurbsCurve` and `NurbsSurface`, Apache-2.0, "Read, port, depend" in `06-licenses.md`, as a dev-dependency, on random rational curves and surfaces; `closed-form` the circle as a rational quadratic; a new oracle and a new dependency are the user's). Then E3-01, rumi's half: `rumi-nurbs` holds the code the spec names (ELEO's own code moves with no relicensing and no added notice, ADR-0013 Consequences; its README records the surveyed phos-core SHA), a public API with `rumi-core` newtypes at its boundary (ADR-0009), its tests green in the local gate; the phos-core half (re-export, switch the call sites) is a phos-core plan the user runs [HUMAN] | The E1-05 spec is approved; `rumi-nurbs` evaluates the spec's curves and surfaces (point, first and second derivatives) against its approved oracle within a `rumi-core::tolerance` constant, in the local gate; phos-core unchanged; `check-tests-touched.sh` fails a moved docstring delimiter that exempts code, and `Names` is one kind from every tool | next |
+| B-rep core |  | R5: E1-06 [SPEC], E3-02–E3-04 (E1-05 and E3-01 moved to N, 2026-10-15). After N: its faces and edges carry `rumi-nurbs` surfaces and curves | `rumi-brep` topology, trims and tolerances pass `rumi-validate` | later |
 | STEP reader and OCCT oracle |  | R5: E1-02, E1-03, E3-05–E3-08, E3-10, E3-11 | E3 exit criterion; ADR-0003 and ADR-0004 verdicts | later |
 | Surface mesher |  | R6: E4-05 | Watertight surface meshes of the fixtures, matched to OCCT tessellation | later |
 | Volume mesher |  | R6: E4-06–E4-12, E1-08 (corpus); E2-06 and the Delaunay checker of E4-02 (from F, review 2026-10-06: v1 calls neither; OQ-11 picks their exact reference); Gmsh stays as fallback | E4 exit criterion; predicates pass adversarial suites against OQ-11's reference; ADR-0005 verdict | later |
@@ -127,7 +132,8 @@ Per row, the signal that makes the agent stop and ask the user whether to pivot.
 | J / R3 | Superseded 2026-10-11 by H (the user replaced the `wait` on [#380]; history in the Change log); the row is J since 2026-10-11 | none |
 | CAD healing prototype / R3 | Did not fire: ADR-0022 picked the scripted fixture at H's end (2026-10-11), so the row is I, "Triplet fixture"; the healing row has its own signal below | none |
 | I / R3 | A planar-seat triplet does not bond all three lenses through `fragment` by the end of its fixture milestone. Did not fire: all three lenses bond on `triplet.step` (PR [#434], O1, 2026-10-11) | cut the run to the lenses that bond, or continue? Tied contact stays with the healing decision |
-| M / R3 | The interference cut changes an optical face's area beyond tolerance or loses a shared face at its first milestone (the healing milestone; the row is M since 2026-10-13) | trim the optical face, tied contact (supersedes ADR-0019), or cut? |
+| M / R3 | The interference cut changes an optical face's area beyond tolerance or loses a shared face at its first milestone (the healing milestone; the row is M since 2026-10-13). Fired 2026-10-14 at M1's demo: the healed mesh failed conformity on 264 seam nodes ([#669]) and the user answered no-go on [#685] with continue as CR [#686] (every run fragments at an import boolean tolerance, 1 µm, adjustable per request; the node merge on every run); go on the re-demo [#722], ADR-0025 accepted. Lens 2 stays dropped ([#696]) | trim the optical face, tied contact (supersedes ADR-0019), or cut? |
+| N / R5 | The `use` closure of the set the E1-05 spec moves reaches a phos-core module outside `geometry/{nurbs,b_spline}`, `bvh`, `error` and `sample`, or needs a type that carries an optical quantity (index, wavelength: ADR-0014, rumi knows no optics) | move a reduced set (curves only, OQ-1's smaller default), port or depend on truck-geometry's nurbs module instead, or continue? |
 
 ## Shared tables
 
@@ -149,6 +155,11 @@ are the Cooke's bounding boxes, which belong to the untrimmed BSpline optical su
 5.000, 7.500, and its Lens 2 is biconcave where the triplet's is convex (`12-cad-healing.md`, "Lens 2 at the
 micrometre scale"; 2026-10-14). Its tests are self-consistent and stand. A row that compares triplet and Cooke
 results, or reads the triplet as the Cooke, rebuilds it first (new expected values: an ADR and `tests-changed-approved`).
+
+Since plan [#659] (PR [#665]) `mesh.py` merges coincident nodes on every run, so a failed `fragment` bond can pass the
+coincident-node checks ([#711]: with `fragment` stubbed out, `two_slab.step` still gives two volumes sharing 14 triangles
+and no coincident node). A row that relies on bonding on the Gmsh path checks for shared interior triangles (as `cooke.rs`
+and `triplet.rs` do), or has `mesh.py` report the merged-node count, not only that the checkers pass.
 
 ### Open questions
 
@@ -197,7 +208,7 @@ Adjust estimates as we learn.
 | E1-02 | License audit of the "read, port" rows of `agent_docs/knowledge/06-licenses.md` (openNURBS, truck, foxtrot, MFEM, Shewchuk, fenris) against upstream, plus the corrections ADR-0016 lists; linked deps are gated by `cargo deny` |  | E0 | 0.5 |
 | E1-03 | Evaluate `ruststep`: parse the fixtures and 50 ABC models; failure taxonomy; decide use vs fork | [ADR] | E0-05 | 1 |
 | E1-04 | Evaluate `faer` sparse direct (LU/Cholesky) and CG+preconditioner on 100k-DOF synthetic systems; timings |  | E0 | 1 |
-| E1-05 | Survey phos-core's NURBS code (`phos_tools::geometry::{nurbs,b_spline}`) against OQ-1; write the move spec: what moves into `rumi-nurbs`, what stays (its `bvh`, `sample` coupling), how phos-core re-exports | [SPEC] [HUMAN] | OQ-1 | 1 |
+| E1-05 | Survey phos-core's NURBS code (`phos_tools::geometry::{nurbs,b_spline}`, `tools/src/geometry/` in its checkout) against OQ-1; write the move spec: what moves into `rumi-nurbs`, what stays (its `bvh`, `sample` coupling), how phos-core re-exports. On row N since 2026-10-15 | [SPEC] [HUMAN] | OQ-1 | 1 |
 | E1-06 | ON_Brep port spec: entity set (Vertex, Edge, Trim, Loop, Face, Surface, Curve2d/3d), tolerance fields, orientation rules, what is out of scope (booleans, fillets) | [SPEC] | E0 | 2 |
 | E1-07 | Sample assembly: human builds in Onshape, exports STEP (AP242) + parts (done 2026-10-09, commit 0409431, [#132]); agent writes `<stem>.faces.json` and `fixtures/README.md` with face-tag expectations (row G) | [HUMAN] | OQ-8 | 0.5 |
 | E1-08 | Corpus: ABC subset selection script (200 models, size-bounded, licence-checked), checksums, download in `corpus.yml` |  | E0-05 | 1 |
@@ -218,7 +229,7 @@ Adjust estimates as we learn.
 
 | Id | Title | Tags | Deps | Est |
 | -- | -- | -- | -- | -- |
-| E3-01 | Move NURBS into `rumi-nurbs` per the E1-05 spec; reference evaluator in `rug` for tests. phos-core's side (re-export, switch the call sites) is an phos-core plan | [HUMAN] | E1-05 | 2 |
+| E3-01 | Move NURBS into `rumi-nurbs` per the E1-05 spec; tests against the oracle that spec approves (not `rug`: LGPL-3.0+). phos-core's side (re-export, switch the call sites) is an phos-core plan. On row N since 2026-10-15 | [HUMAN] | E1-05 | 2 |
 | E3-02 | `rumi-brep` topology: port ON_Brep entities per E1-06; arena storage; Euler-Poincaré check in `rumi-validate` | [SPEC] | E1-06, E2 | 3 |
 | E3-03 | `rumi-brep` trims and pcurves: 2D curves in surface parameter space, loop orientation, trim ↔ edge sense; checker: loops close, senses opposite on shared edges | [SPEC] | E3-02 | 2 |
 | E3-04 | `rumi-brep` tolerance model: per-entity tolerances (Jackson 1995); ADR on global vs local | [ADR] | E3-02 | 1 |
@@ -309,6 +320,19 @@ The `ruststep`, sliver and material-key risks are kill criteria above.
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-10-15 (`/roadmap next`, headless): N = NURBS core next: v1 is complete (M done on PR [#665]), so v2 starts with the order as written, but "B-rep core" as written was two plans (E1-05 and E3-01, the NURBS move whose other half is a phos-core plan the user runs; then E1-06 and E3-02–E3-04, the ON_Brep port, about 8 sessions on its own), so it was split: N is the NURBS half and "B-rep core" keeps the port, after N. The pick adds a row, so the roadmap-reviewer ran (below). No kill criterion fired on this pick: PR [#665] needed no paired phos-core PR (OQ-9); no re-export of E1-07 landed (`fixtures/step/` holds 0409431's). M's own signal fired at its M1 and was answered inside the plan (no-go on [#685], CR [#686], go on [#722]): recorded in Kill criteria. Weighed: two verified bugs plan [#659] left, [#719] (a moved Python docstring delimiter exempts code from `check-tests-touched.sh`: fails open, reproduced by the reviewer; `scripts/` is Core) and [#728] (`Names` maps to two error kinds; spec E8-01 says one), so N's first milestone takes them before the E1-05 spec escalation blocks the plan; [#684] (test-only hardening of a heal test) and [#711] (the node merge on every run can hide a failed bond; no fix chosen) are hardening, [#711] recorded in Facts for later rows. The user's decisions N needs are bundled into the spec's one escalation: the spec itself (ADR-0012) and the evaluator's oracle (R5's column has none for NURBS evaluation; proposed: `reference` truck-geometry as a dev-dependency, with the closed-form circle). Closed as fixed elsewhere: the 17 accepted CRs of plan [#659] whose work items merged in PR [#665] without a `Closes` line for the CR: [#667] ([#668]), [#669] ([#671]), [#672] ([#679]), [#673] ([#680]), [#682] ([#683]), [#686] ([#688], [#689], [#690], [#691], [#708]), [#692] ([#694]), [#697] ([#701]), [#698] ([#702]), [#699] ([#703]), [#700] ([#703], [#704]), [#709] ([#712]), [#710] ([#713]), [#715] ([#717]), [#718] ([#720], [#721]), [#723] ([#601], its unskip accepted on [#724]), [#725] ([#727]); [#540] and [#695] stay open, rejected. Runner-up: "B-rep core" unsplit, as written, leaving the split to the planner, which would escalate it as plans [#60] and [#133] did. 35 issues deferred: [#684] (the next item editing the heal cut in `rumi-mesh-gmsh`), [#324], [#350], [#358], [#363], [#364], [#365], [#448], [#452] (OQ-12: the next plan listing `scripts/check-immutable.sh`), [#362] (`scripts/lint-predicates.sh`), [#226], [#563], [#530] (the next item with a test that changes `resolve`, `steady_run_with`/`fixed_selection`/`constraints`, or `nodal_stress`), [#511] (the next item with a test that touches `msh.rs`), [#630] (`rumi-mcp/tests/stdio.rs`), [#646] (the next item editing `rumi-mcp`'s `inspect` tool or `open_mesh`), [#645] (`rumi-validate/src/inspect.rs`, a public API), [#466], [#648] (each edits an existing test, ADR-0011: the next plan listing its file with the user's `tests-changed-approved` label), [#542], [#565], [#567] (the next item editing `rumi-ccx`; no row lists it), [#623] (a row that runs many jobs per server), [#604] (the next appended quirk entry or `rmcp` client dev-dependency), [#652] (`CLAUDE.md`, Core, the user's), [#94] (a consumer outside rumi reads `VolumeMesh`), [#302] (the next plan listing `rumi-validate`'s coincident-node check, or a mesh on which it is the slowest test), [#696] (the user's Lens 2 decision: a `fragment` order ADR with `tests-changed-approved`, the rim rebuild, or the optical trim or tied contact; left out of plan [#659] on [#693]), [#711] (the next row that relies on `fragment` bonding on the Gmsh path or edits `mesh.py`'s node merge), [#443] (a one-time `cargo clean` per clone, the operator's), [#44] (the human's ADR-0011 verdict), [#79], [#287] (cure's managed lines), [#81], [#87] (CI turned back on).
+
+- 2026-10-15: review (roadmap-reviewer, claude-opus-5-5)
+
+  - 1: accepted: the OQ-9 clause is struck from N's Scope; the "all rows / R3" kill row covers it
+  - 2: accepted in part: OQ-11 is out of N's escalation (N's oracle needs no exact arithmetic; OQ-11 stays with "Volume mesher"); E3-01 is restored to "per the E1-05 spec" but keeps a note that its tests follow the spec's oracle, not `rug`, which is LGPL-3.0+ and cannot stand in a backlog row as written
+  - 3: accepted: [#684] is deferred to the next item editing the heal cut; N's first milestone keeps [#719] and [#728]
+  - 4: accepted: no per-file notice; ADR-0013 Consequences says ELEO's code moves with no relicensing; provenance once in `rumi-nurbs/README.md`
+  - 5: accepted: the signal is the `use` closure of the moved set reaching a module outside the known five, or an optical type; the approval clause is struck
+  - 6: accepted in part: truck-geometry is the proposed `reference` oracle and the kill row's fallback; it is a dependency, so it is proposed in the spec's escalation for the user, not settled here (Decision rights)
+  - 7: accepted: the spec records the surveyed phos-core SHA, `rumi-nurbs/README.md` carries it, and the phos-core plan diffs from it
+  - 8: accepted: the 17 CRs close in this run, before the commit and push
 
 - 2026-10-15 (plan [#659] done, headless): row M done on PR [#665]: O1–O3 green (the Cooke STEP as exported meshes through `mesh_step` with a `heal.json` sidecar, Lens 1 and Lens 3 each bonded to the barrel, as one valid mesh; `opt:0`, `opt:1`, `opt:4`, `opt:5` keep their areas as exported within `FACET_SAG`; a negative `h` is `invalid_request` and `inspect` of a non-mesh run is `run_not_found`, spec E8-01). ADR-0025 (heal map) accepted at M1 on the user's go ([#722]). Scope change, CR [#686] (M1 no-go [#685]): every run fragments at an import boolean tolerance, `IMPORT_BOOLEAN` 1 µm, adjustable per request (`boolean_tolerance_mm`), and merges coincident nodes; Gmsh protocol v7. Lens 2 stays dropped: spike CR [#695] found only a smallest-volume-first `fragment` order meshes it, which renumbers surfaces existing tests pin; follow-on [#696]. [#601], [#602], [#603], [#611], [#620], [#647] closed with it. Left for later rows, filed from reviews: [#684] (a heal test edit, ADR-0011), [#711] (the node merge can hide a failed bond), [#719] (`check-tests-touched.sh`, Core), [#728] (`Names` Display error kind). `scripts/`, `agent_docs/adr/`, `agent_docs/oracles/` and approved spec E8-01 changed, so `merge.sh` may leave the merge to the user.
 
@@ -721,6 +745,55 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#652]: https://github.com/ELEOptics/rumi/issues/652
 [#658]: https://github.com/ELEOptics/rumi/issues/658
 [#659]: https://github.com/ELEOptics/rumi/issues/659
+[#665]: https://github.com/ELEOptics/rumi/pull/665
+[#667]: https://github.com/ELEOptics/rumi/issues/667
+[#668]: https://github.com/ELEOptics/rumi/issues/668
+[#669]: https://github.com/ELEOptics/rumi/issues/669
+[#671]: https://github.com/ELEOptics/rumi/issues/671
+[#672]: https://github.com/ELEOptics/rumi/issues/672
+[#673]: https://github.com/ELEOptics/rumi/issues/673
+[#679]: https://github.com/ELEOptics/rumi/issues/679
+[#680]: https://github.com/ELEOptics/rumi/issues/680
+[#682]: https://github.com/ELEOptics/rumi/issues/682
+[#683]: https://github.com/ELEOptics/rumi/issues/683
+[#684]: https://github.com/ELEOptics/rumi/issues/684
+[#685]: https://github.com/ELEOptics/rumi/issues/685
+[#686]: https://github.com/ELEOptics/rumi/issues/686
+[#688]: https://github.com/ELEOptics/rumi/issues/688
+[#689]: https://github.com/ELEOptics/rumi/issues/689
+[#690]: https://github.com/ELEOptics/rumi/issues/690
+[#691]: https://github.com/ELEOptics/rumi/issues/691
+[#692]: https://github.com/ELEOptics/rumi/issues/692
+[#693]: https://github.com/ELEOptics/rumi/issues/693
+[#694]: https://github.com/ELEOptics/rumi/issues/694
+[#695]: https://github.com/ELEOptics/rumi/issues/695
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#697]: https://github.com/ELEOptics/rumi/issues/697
+[#698]: https://github.com/ELEOptics/rumi/issues/698
+[#699]: https://github.com/ELEOptics/rumi/issues/699
+[#700]: https://github.com/ELEOptics/rumi/issues/700
+[#701]: https://github.com/ELEOptics/rumi/issues/701
+[#702]: https://github.com/ELEOptics/rumi/issues/702
+[#703]: https://github.com/ELEOptics/rumi/issues/703
+[#704]: https://github.com/ELEOptics/rumi/issues/704
+[#708]: https://github.com/ELEOptics/rumi/issues/708
+[#709]: https://github.com/ELEOptics/rumi/issues/709
+[#710]: https://github.com/ELEOptics/rumi/issues/710
+[#711]: https://github.com/ELEOptics/rumi/issues/711
+[#712]: https://github.com/ELEOptics/rumi/issues/712
+[#713]: https://github.com/ELEOptics/rumi/issues/713
+[#715]: https://github.com/ELEOptics/rumi/issues/715
+[#717]: https://github.com/ELEOptics/rumi/issues/717
+[#718]: https://github.com/ELEOptics/rumi/issues/718
+[#719]: https://github.com/ELEOptics/rumi/issues/719
+[#720]: https://github.com/ELEOptics/rumi/issues/720
+[#721]: https://github.com/ELEOptics/rumi/issues/721
+[#722]: https://github.com/ELEOptics/rumi/issues/722
+[#723]: https://github.com/ELEOptics/rumi/issues/723
+[#724]: https://github.com/ELEOptics/rumi/issues/724
+[#725]: https://github.com/ELEOptics/rumi/issues/725
+[#727]: https://github.com/ELEOptics/rumi/issues/727
+[#728]: https://github.com/ELEOptics/rumi/issues/728
 [#74]: https://github.com/ELEOptics/rumi/issues/74
 [#79]: https://github.com/ELEOptics/rumi/issues/79
 [#81]: https://github.com/ELEOptics/rumi/issues/81
@@ -732,13 +805,3 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#94]: https://github.com/ELEOptics/rumi/issues/94
 [#98]: https://github.com/ELEOptics/rumi/issues/98
 [#99]: https://github.com/ELEOptics/rumi/issues/99
-[#665]: https://github.com/ELEOptics/rumi/pull/665
-[#684]: https://github.com/ELEOptics/rumi/issues/684
-[#685]: https://github.com/ELEOptics/rumi/issues/685
-[#686]: https://github.com/ELEOptics/rumi/issues/686
-[#695]: https://github.com/ELEOptics/rumi/issues/695
-[#696]: https://github.com/ELEOptics/rumi/issues/696
-[#711]: https://github.com/ELEOptics/rumi/issues/711
-[#719]: https://github.com/ELEOptics/rumi/issues/719
-[#722]: https://github.com/ELEOptics/rumi/issues/722
-[#728]: https://github.com/ELEOptics/rumi/issues/728
