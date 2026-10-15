@@ -217,6 +217,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-14 [#707] (user): accept
 - 2026-10-14 headless: dispute [#707] applied: CR [#686] still open after its fix becomes [#708] in M1, after [#702], [#704], [#706] (same ADR, figure and README) (row: Split, CR triage, commit order, wave dispatch; the dispute's decision is the user's, [#707]).
 - 2026-10-14 headless: review M1 round 6 (2 blocking): CRs [#709], [#710] accepted as [#712], [#713], each keeping every invariant; backlog 3 into M1 as [#714]; backlog 4 left as [#711] (its fix is not chosen) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-10-15 [#716] (user): accept
 
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#511]: https://github.com/ELEOptics/rumi/issues/511
@@ -288,3 +289,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#712]: https://github.com/ELEOptics/rumi/issues/712
 [#713]: https://github.com/ELEOptics/rumi/issues/713
 [#714]: https://github.com/ELEOptics/rumi/issues/714
+[#716]: https://github.com/ELEOptics/rumi/issues/716
