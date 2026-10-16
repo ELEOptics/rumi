@@ -454,19 +454,20 @@ impl BrepBuilder {
             brep.loops[i].face =
                 slot.ok_or_else(|| BrepError::Mismatch(format!("loop {i} is in no face")))?;
         }
-        for (ti, t) in (0u32..).zip(&brep.trims.clone()) {
-            if let Some(e) = t.edge {
-                brep.edges[e.index()].trims.push(TrimId(ti));
+        for ti in 0..brep.trims.len() {
+            if let Some(e) = brep.trims[ti].edge {
+                brep.edges[e.index()].trims.push(TrimId(ti as u32));
             }
         }
-        for (ei, e) in (0u32..).zip(&brep.edges.clone()) {
-            let [a, z] = e.vertices;
-            brep.vertices[a.index()].edges.push(EdgeId(ei));
+        for ei in 0..brep.edges.len() {
+            let [a, z] = brep.edges[ei].vertices;
+            brep.vertices[a.index()].edges.push(EdgeId(ei as u32));
             if z != a {
-                brep.vertices[z.index()].edges.push(EdgeId(ei));
+                brep.vertices[z.index()].edges.push(EdgeId(ei as u32));
             }
         }
         // Trim ParamTol: the edge (a singular trim: its vertex) tolerance over the surface scale.
+        let mut scales: Vec<Option<[f64; 2]>> = vec![None; brep.surfaces.len()];
         for i in 0..brep.trims.len() {
             let t = &brep.trims[i];
             let dist_tol = match t.edge {
@@ -474,7 +475,11 @@ impl BrepBuilder {
                 None => brep.vertices[t.vertices[0].index()].tolerance,
             };
             let face = &brep.faces[brep.loops[t.loop_.index()].face.index()];
-            let g = surface_scale(brep.surface(face.surface))?;
+            let si = face.surface.index();
+            let g = match scales[si] {
+                Some(g) => g,
+                None => *scales[si].insert(surface_scale(brep.surface(face.surface))?),
+            };
             let floor = KNOT_ROUND_OFF.param().value();
             // A surface with no first derivative anywhere has no scale; take the floor.
             let tol = g.map(|g| {
@@ -738,6 +743,43 @@ mod tests {
         let rel = NURBS_ORACLE.ratio().value();
         assert!((u.param().value() - edge_tol / 2.0).abs() <= rel * edge_tol / 2.0);
         assert!((v.param().value() - edge_tol).abs() <= rel * edge_tol);
+    }
+
+    #[test]
+    fn trims_on_one_surface_share_its_param_tol() {
+        // oracle: spec E1-06 Tolerances (g is a property of the surface, so equal edge tolerances give equal ParamTol)
+        let mut b = BrepBuilder::new();
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
+        let ea = b.add_edge(c3, DOM, [v0, v1]);
+        let eb = b.add_edge(c3, DOM, [v0, v1]);
+        let ta = b.add_trim(TrimInput {
+            edge: Some(ea),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let tb = b.add_trim(TrimInput {
+            edge: Some(eb),
+            vertices: [v1, v0],
+            reversed: true,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![ta, tb]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().unwrap();
+        assert_eq!(
+            brep.edge(ea).tolerance.length().value(),
+            brep.edge(eb).tolerance.length().value()
+        );
+        assert_eq!(brep.trim(ta).tolerance, brep.trim(tb).tolerance);
     }
 
     #[test]
