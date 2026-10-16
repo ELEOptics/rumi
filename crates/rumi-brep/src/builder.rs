@@ -130,8 +130,10 @@ fn within(
     d: (Param, Param),
     of: (Param, Param),
 ) -> Result<(), BrepError> {
-    // A domain on a knot boundary may differ by round-off.
-    let slack = KNOT_ROUND_OFF.param().value();
+    // A domain on a knot boundary may differ by round-off, relative to the knot scale (E1-05, as
+    // `rumi_nurbs::basis::span_index` applies it).
+    let (first, last) = (of.0.value(), of.1.value());
+    let slack = KNOT_ROUND_OFF.param().value() * first.abs().max(last.abs()).max(last - first);
     if d.0.value() >= of.0.value() - slack && d.1.value() <= of.1.value() + slack {
         Ok(())
     } else {
@@ -594,6 +596,40 @@ mod tests {
         assert_eq!(brep.edge(e).trims, vec![t]);
         assert_eq!(brep.vertex(v1).edges, vec![e]);
         assert_eq!(brep.trim(t).kind, TrimKind::Boundary);
+    }
+
+    #[test]
+    fn domain_round_off_on_a_long_curve_builds() {
+        // oracle: spec E1-05 KNOT_ROUND_OFF, relative to the knot scale
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(250.0),
+            Param::new(250.0),
+        ];
+        let long = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(250., 0., 0.)], None).unwrap();
+        let mut b = BrepBuilder::new();
+        let c3 = b.add_curve3d(long);
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(250., 0., 0.));
+        let e = b.add_edge(
+            c3,
+            (Param::new(0.0), Param::new(250.0 * (1.0 + 1e-13))),
+            [v0, v1],
+        );
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        b.build().expect("round-off at the domain end is accepted");
     }
 
     #[test]
