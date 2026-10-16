@@ -12,3 +12,7 @@ rust-version.workspace = true
 rumi-core = { path = "../rumi-core" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-predicates = { path = "../rumi-predicates" }
+
+[dev-dependencies]
+rumi-brep = { path = "../rumi-brep" }
+rumi-nurbs = { path = "../rumi-nurbs" }
