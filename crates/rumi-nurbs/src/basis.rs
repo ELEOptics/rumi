@@ -6,6 +6,7 @@
 
 use crate::Error;
 use rumi_core::tolerance::{BASIS_ZERO, KNOT_ROUND_OFF};
+use rumi_core::units::Param;
 
 /// The number of control points a knot vector of `num_knots` knots and `degree` needs: `n + 1` with
 /// `m = n + p + 1` (Eq. 3.2).
@@ -22,9 +23,9 @@ pub(crate) fn span_index(degree: usize, knots: &[f64], knot_pt: f64) -> Result<u
     let n = num_control_pts(degree, knots.len()) - 1;
     let (first, last) = (knots[degree], knots[n + 1]);
     let outside = || Error::OutOfDomain {
-        param: knot_pt,
-        first,
-        last,
+        param: Param::new(knot_pt),
+        first: Param::new(first),
+        last: Param::new(last),
     };
     let tolerance = KNOT_ROUND_OFF.param().value() * first.abs().max(last.abs()).max(last - first);
     if knot_pt.is_nan() || knot_pt < first - tolerance || knot_pt > last + tolerance {
@@ -228,6 +229,19 @@ mod tests {
         // Round-off either side of the ends is on that end.
         assert_eq!(span_index(2, &EX2_3_KNOTS, -f64::EPSILON).unwrap(), 2);
         assert_eq!(span_index(2, &EX2_3_KNOTS, 5.0 + f64::EPSILON).unwrap(), 7);
+    }
+
+    // oracle: spec ADR-0009, E1-05 Outputs -- the error carries `Param`s, not bare floats.
+    #[test]
+    fn out_of_domain_carries_params() {
+        match span_index(2, &EX2_3_KNOTS, 6.0) {
+            Err(Error::OutOfDomain { param, first, last }) => {
+                assert_eq!(param, Param::new(6.0));
+                assert_eq!(first, Param::new(0.0));
+                assert_eq!(last, Param::new(5.0));
+            }
+            other => panic!("expected OutOfDomain, got {other:?}"),
+        }
     }
 
     // oracle: property -- B-spline basis functions sum to 1 and their derivatives sum to 0.

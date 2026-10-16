@@ -30,14 +30,14 @@ pub enum Error {
     #[error("weights: {0}")]
     Weights(String),
     /// An evaluation parameter outside the domain.
-    #[error("parameter {param} outside [{first}, {last}]")]
+    #[error("parameter {} outside [{}, {}]", .param.value(), .first.value(), .last.value())]
     OutOfDomain {
         /// The offending parameter.
-        param: f64,
+        param: Param,
         /// Domain start.
-        first: f64,
+        first: Param,
         /// Domain end.
-        last: f64,
+        last: Param,
     },
 }
 
