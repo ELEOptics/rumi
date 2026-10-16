@@ -10,8 +10,8 @@ analytic and B-spline entities land with the plan #834 items after them.
   several `Part { name, params }`), `Param` (`Int`, `Real`, `Str`, `Enum`, `Ref`, `List`, `Typed`, `Null` for `$`,
   `Star` for `*`).
 - Subset: one `HEADER` and one `DATA` section, `/* */` comments, string encodings apostrophe doubling, `\\`, `\X\`,
-  `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number or anything else outside the
-  grammar is `Error::Parse { offset, detail }`.
+  `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number, parameter lists nested past
+  64 levels (`MAX_NESTING`) or anything else outside the grammar is `Error::Parse { offset, detail }`.
 - `geometry::Geometry::new(&File)` indexes instances and reads the length unit (`SI_UNIT` metre with no, milli, centi
   or kilo prefix; else `Error::Units`). `point`, `frame` (right-handed: Z = `axis`, X =
   `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
@@ -30,7 +30,8 @@ analytic and B-spline entities land with the plan #834 items after them.
   the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
-  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids.
+  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached solid, an ABSR `MAPPED_ITEM` or a nested
+  `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Planes and lines only so far (anything else is `Error::Unsupported`); poles, seams and `VERTEX_LOOP` come with
   the analytic items.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error> { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }`

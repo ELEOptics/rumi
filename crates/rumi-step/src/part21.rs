@@ -56,8 +56,8 @@ pub struct File {
 ///
 /// Accepted: one `HEADER` and one `DATA` section, simple and complex instances, `/* */` comments, and the string
 /// encodings apostrophe doubling, `\\`, `\X\`, `\X2\`...`\X0\` and `\S\` (ADR-0028). An `ANCHOR` or `REFERENCE`
-/// section, a second `DATA` section, a repeated instance number and anything else outside the grammar is
-/// [`Error::Parse`] with the byte offset.
+/// section, a second `DATA` section, a repeated instance number, parameter lists nested past 64 levels
+/// (`MAX_NESTING`) and anything else outside the grammar is [`Error::Parse`] with the byte offset.
 pub fn parse(bytes: &[u8]) -> Result<File, Error> {
     let mut p = Parser {
         b: bytes,

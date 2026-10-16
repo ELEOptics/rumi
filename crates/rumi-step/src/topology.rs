@@ -49,6 +49,7 @@ const BOX_MARGIN: f64 = 1.0;
 
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
+/// An unreached solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
 pub fn read(
     bytes: &[u8],
     tolerance: DistTol,
