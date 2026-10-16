@@ -1,4 +1,4 @@
-//! B-spline basis functions and their derivatives (The NURBS Book, A2.1-A2.3), moved from phos-core's
+//! B-spline basis functions and their derivatives (The NURBS Book, A2.1-A2.5), moved from phos-core's
 //! `geometry/b_spline.rs` (spec E1-05).
 //!
 //! Crate-private: the signatures take bare `f64` slices, which ADR-0009 forbids in a public one. The
@@ -176,6 +176,158 @@ pub(crate) fn derivatives(
     Ok(derivatives)
 }
 
+/// Compute the basis function `N_i,p`, where `i` is the `span_index` input and
+/// `p` is the `degree` input. The `knots` are the `U` vector, and `knot_pt` is
+/// `u` in the NURBS book notation.
+///
+/// The output is `N_i,p` evaluated at `knot_pt`
+///
+/// This function is implemented based on the algorithm in The NURBS book A2.4.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "A2.4, moved with its tests; no caller yet (spec E1-05)"
+    )
+)]
+pub(crate) fn value(degree: usize, knots: &[f64], knot_pt: f64, span_index: usize) -> f64 {
+    // Special cases of indices
+    if (span_index == 0 && knot_pt == knots[0]) || (span_index == knots.len() - degree - 2) {
+        return 1.0;
+    }
+    // Local property of the basis fns. Zero outsize of the knots
+    if knot_pt < knots[span_index] || knot_pt >= knots[span_index + degree + 1] {
+        return 0.0;
+    }
+
+    // Initialize the zeroth degree functions
+    let mut fn_vals = Vec::with_capacity(degree + 1);
+    for j in 0..degree + 1 {
+        if knot_pt >= knots[span_index + j] && knot_pt < knots[span_index + j + 1] {
+            fn_vals.push(1.0);
+        } else {
+            fn_vals.push(0.0);
+        }
+    }
+
+    // Compute the triangular table
+    for k in 1..degree + 1 {
+        let mut saved = if is_zero(fn_vals[0]) {
+            0.0
+        } else {
+            (knot_pt - knots[span_index]) * fn_vals[0] / (knots[span_index + k] - knots[span_index])
+        };
+        for j in 0..degree - k + 1 {
+            let knot_left = knots[span_index + j + 1];
+            let knot_right = knots[span_index + j + k + 1];
+            if is_zero(fn_vals[j + 1]) {
+                fn_vals[j] = saved;
+                saved = 0.0;
+            } else {
+                let temp = fn_vals[j + 1] / (knot_right - knot_left);
+                fn_vals[j] = saved + (knot_right - knot_pt) * temp;
+                saved = (knot_pt - knot_left) * temp;
+            }
+        }
+    }
+    fn_vals[0]
+}
+
+/// Compute the `k`th derivative, `N(k)_i,p` where `i` is the `span_index` and `p`
+/// is the `degree` input. The `knots` are the `U` vector, and `knot_pt` is `u`
+/// in the NURBS book notation.
+///
+/// The output is a vector of derivatives, where the `k`th derivative is `out[k]`.
+///
+/// This function is implemented based on the algorithm in The NURBS book A2.5.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "A2.5, moved with its tests; no caller yet (spec E1-05)"
+    )
+)]
+pub(crate) fn derivative(
+    degree: usize,
+    knots: &[f64],
+    knot_pt: f64,
+    span_index: usize,
+    derivative_order: usize,
+) -> Vec<f64> {
+    // Local property of the basis fns. Zero outsize of the knots.
+    if knot_pt < knots[span_index] || knot_pt >= knots[span_index + degree + 1] {
+        return vec![0.0; derivative_order + 1];
+    }
+
+    // Initialize the zeroth degree functions
+    let mut fn_vals = Vec::with_capacity(degree + 1);
+    for j in 0..degree + 1 {
+        fn_vals.push(vec![0.0; degree + 1]);
+        if knot_pt >= knots[span_index + j] && knot_pt < knots[span_index + j + 1] {
+            fn_vals[j][0] = 1.0;
+        }
+    }
+
+    // Compute the full triangular table, note that this is different than the
+    // triangular table when computing the basis fn value.
+    for k in 1..degree + 1 {
+        let mut saved = if is_zero(fn_vals[0][k - 1]) {
+            0.0
+        } else {
+            (knot_pt - knots[span_index]) * fn_vals[0][k - 1]
+                / (knots[span_index + k] - knots[span_index])
+        };
+        for j in 0..degree - k + 1 {
+            let knot_left = knots[span_index + j + 1];
+            let knot_right = knots[span_index + j + k + 1];
+            if is_zero(fn_vals[j + 1][k - 1]) {
+                fn_vals[j][k] = saved;
+                saved = 0.0;
+            } else {
+                let temp = fn_vals[j + 1][k - 1] / (knot_right - knot_left);
+                fn_vals[j][k] = saved + (knot_right - knot_pt) * temp;
+                saved = (knot_pt - knot_left) * temp;
+            }
+        }
+    }
+
+    // Compute the derivatives
+    // The zeroth derivative is just the function value
+    let mut derivatives = vec![fn_vals[0][degree]];
+    for k in 1..derivative_order + 1 {
+        let mut fn_column = fn_vals.iter().map(|v| v[degree - k]).collect::<Vec<_>>();
+        // Compute table of width k
+        for j in 1..k + 1 {
+            let mut saved = if is_zero(fn_column[0]) {
+                0.0
+            } else {
+                fn_column[0] / (knots[span_index + degree - k + j] - knots[span_index])
+            };
+            for i in 0..k - j + 1 {
+                let knot_left = knots[span_index + i + 1];
+                // Wrong in the NURBS book: -k is missing. The correct expression
+                // is the same as saved above with the added j offset
+                let knot_right = knots[span_index + i + degree - k + j + 1];
+                if is_zero(fn_column[i + 1]) {
+                    fn_column[i] = (degree - k + j) as f64 * saved;
+                    saved = 0.0;
+                } else {
+                    let temp = fn_column[i + 1] / (knot_right - knot_left);
+                    fn_column[i] = (degree - k + j) as f64 * (saved - temp);
+                    saved = temp;
+                }
+            }
+        }
+        derivatives.push(fn_column[0]);
+    }
+    derivatives
+}
+
+/// A basis value at or below `BASIS_ZERO` is zero in the A2.4 and A2.5 `saved` updates.
+fn is_zero(x: f64) -> bool {
+    x.abs() <= BASIS_ZERO.param().value()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +415,252 @@ mod tests {
             prop_assert!(close(d[0].iter().sum::<f64>(), 1.0));
             for (k, row) in d.iter().enumerate().skip(1) {
                 prop_assert!(close(row.iter().sum::<f64>(), 0.0), "k = {k}");
+            }
+        }
+    }
+    /// A parameter outside the knot vector by more than `KNOT_ROUND_OFF` of its range, above it,
+    /// below it or NaN, is an error. Above the last knot the binary search set `low = mid` with
+    /// `mid = (low + high) / 2 == low` and never terminated; NaN failed both comparisons and was
+    /// handed a span.
+    // oracle: spec E1-05 Inputs (knot round-off band)
+    #[test]
+    fn a_parameter_outside_the_knots_is_an_error() {
+        let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        for u in [3.62, 1.0 + 1e-9, -1e-9, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(span_index(3, &knots, u).is_err(), "span_index accepted {u}");
+        }
+    }
+
+    /// Both ends of the knot range take a parameter exactly on the end knot and one round-off step
+    /// either side of it, and give it the end span. The check was lopsided: a hair above the last
+    /// knot was accepted and handled as the last knot, a hair BELOW the first passed the check and
+    /// then fell out of the binary search as an error, so round-off at the start edge failed.
+    #[test]
+    fn a_parameter_a_round_off_step_past_either_end_is_on_that_end() {
+        let knots = [0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+        let (first_span, last_span) = (3, 4);
+        for u in [0.0, -1e-17, 1e-17, -f64::EPSILON, f64::EPSILON] {
+            assert_eq!(span_index(3, &knots, u).unwrap(), first_span, "u = {u:e}");
+        }
+        for u in [1.0, 1.0 - f64::EPSILON / 2.0, 1.0 + f64::EPSILON] {
+            assert_eq!(
+                span_index(3, &knots, u).unwrap(),
+                last_span,
+                "u = 1 {:+e}",
+                u - 1.0
+            );
+        }
+        // A knot range that does not start at zero, where round-off is relative.
+        let shifted = [10.0, 10.0, 10.0, 20.0, 30.0, 30.0, 30.0];
+        for u in [10.0, 10.0 - 4.0 * f64::EPSILON, 30.0 + 8.0 * f64::EPSILON] {
+            assert!(span_index(2, &shifted, u).is_ok(), "u = {u}");
+        }
+    }
+
+    // oracle: paper Piegl and Tiller, The NURBS Book, Ex. 2.3
+    #[test]
+    /// Using the definition that `n = m - p - 1`, where `p` is the degree, and
+    /// `m = knots.len() - 1`
+    fn num_control_pts_ex2_3() {
+        let degree = 2;
+        let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0];
+        let num_pts = num_control_pts(degree, knots.len());
+        assert_eq!(num_pts, 8)
+    }
+
+    // oracle: paper Piegl and Tiller, The NURBS Book, Ex. 2.3
+    #[test]
+    /// The stated span index from Ex2.3 in the NURBS book
+    fn span_index_ex2_3() {
+        let degree = 2;
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0];
+        let knot_pt = 5.0 / 2.0;
+        let index = span_index(degree, &knots, knot_pt).unwrap();
+        assert_eq!(index, 4);
+    }
+
+    #[test]
+    // oracle: paper Piegl and Tiller, The NURBS Book, Ex. 2.5
+    /// Ex2.5 from the NURBS book
+    fn one_basis_fn_ex2_5() {
+        let degree = 2;
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0];
+        let knot_pt = 5.0 / 2.0;
+
+        // N_2,2
+        let span_index = 2;
+        let fn_val = value(degree, &knots, knot_pt, span_index);
+        assert!(close(fn_val, 1.0 / 8.0), "{} vs {}", fn_val, 1.0 / 8.0);
+
+        // N_3,2
+        let span_index = 3;
+        let fn_val = value(degree, &knots, knot_pt, span_index);
+        assert!(close(fn_val, 6.0 / 8.0), "{} vs {}", fn_val, 6.0 / 8.0);
+
+        // N_4,2
+        let span_index = 4;
+        let fn_val = value(degree, &knots, knot_pt, span_index);
+        assert!(close(fn_val, 1.0 / 8.0), "{} vs {}", fn_val, 1.0 / 8.0);
+    }
+
+    // oracle: paper Piegl and Tiller, The NURBS Book, Ex. 2.4
+    #[test]
+    /// Repeat Ex2.4 from the NURBS book, computing each derivative on its own
+    fn one_derivative_ex2_4() {
+        let degree = 2;
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0];
+        let knot_pt = 5.0 / 2.0;
+
+        // The 0th derivative is the value of the fn
+        let derivative_order = 0;
+
+        // N_2,2
+        let span_index = 2;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 1);
+        assert!(
+            close(der_vals[0], 1.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            1.0 / 8.0
+        );
+
+        // N_3,2
+        let span_index = 3;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 1);
+        assert!(
+            close(der_vals[0], 6.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            6.0 / 8.0
+        );
+
+        // N_4,2
+        let span_index = 4;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 1);
+        assert!(
+            close(der_vals[0], 1.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            1.0 / 8.0
+        );
+
+        // First derivative
+        let derivative_order = 1;
+
+        // N(1)_2,2
+        let span_index = 2;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 2);
+        assert!(
+            close(der_vals[0], 1.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            1.0 / 8.0
+        );
+        assert!(close(der_vals[1], -0.5), "{} vs {}", der_vals[1], -0.5);
+
+        // N(1)_3,2
+        let span_index = 3;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 2);
+        assert!(
+            close(der_vals[0], 6.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            6.0 / 8.0
+        );
+        assert!(close(der_vals[1], 0.0), "{} vs {}", der_vals[1], 0.0);
+
+        // N(1)_4,2
+        let span_index = 4;
+        let der_vals = derivative(degree, &knots, knot_pt, span_index, derivative_order);
+        assert_eq!(der_vals.len(), 2);
+        assert!(
+            close(der_vals[0], 1.0 / 8.0),
+            "{} vs {}",
+            der_vals[0],
+            1.0 / 8.0
+        );
+        assert!(close(der_vals[1], 0.5), "{} vs {}", der_vals[1], 0.5);
+    }
+
+    /// Compare against the Python library geomdl
+    #[test]
+
+    // oracle: fixture phos-core e7b5cc4 (geomdl values)
+    fn derivative_eval() {
+        let degree = 2;
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0];
+        let span = 4;
+        let knot_pt = 5.0 / 2.0;
+        let derivative_order = 2;
+
+        let s = span_index(degree, &knots, knot_pt).unwrap();
+        assert_eq!(s, span);
+
+        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
+        let test = vec![
+            vec![0.125, 0.75, 0.125],
+            vec![-0.5, 0.0, 0.5],
+            vec![1.0, -2.0, 1.0],
+        ];
+
+        assert_eq!(ders.len(), test.len());
+        for (der, test) in ders.into_iter().zip(test) {
+            assert_eq!(der.len(), test.len());
+            for (d, t) in der.into_iter().zip(test) {
+                assert!(close(d, t), "{} vs {}", d, t);
+            }
+        }
+    }
+
+    // oracle: fixture phos-core e7b5cc4 (recorded table)
+    #[test]
+    fn derivative_all_orders_eval() {
+        let degree = 3;
+        let knots = [0.0, 0.0, 0.0, 0.0, 0.33, 0.66, 1.0, 1.0, 1.0, 1.0];
+        let knot_pt = 0.2;
+        let span = 3;
+        let derivative_order = degree;
+        let test = [
+            [
+                0.06113476361410245,
+                0.5548598937028689,
+                0.34727439686117373,
+                0.03673094582185492,
+            ],
+            [
+                -1.410802237248518,
+                -1.5944569663577925,
+                2.454295016278487,
+                0.5509641873278237,
+            ],
+            [
+                21.704649803823354,
+                -24.209032473495277,
+                -3.005259203606313,
+                5.509641873278237,
+            ],
+            [
+                -166.95884464479502,
+                292.1779781283913,
+                -152.76734284998744,
+                27.548209366391184,
+            ],
+        ];
+
+        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
+        let s = span_index(degree, &knots, knot_pt).unwrap();
+
+        assert_eq!(s, span);
+        assert_eq!(ders.len(), test.len());
+        for (der, test) in ders.into_iter().zip(test) {
+            assert_eq!(der.len(), test.len());
+            for (d, t) in der.into_iter().zip(test) {
+                assert!(close(d, t), "{} vs {}", d, t);
             }
         }
     }
