@@ -17,7 +17,7 @@ spade (2D CDT), delaunator, tritet, any tet crates; Triangle (Shewchuk; license 
 non-commercial — do not use).
 
 ## CAD / STEP
-ruststep coverage of AP242 entities; foxtrot's STEP handling; truck-stepio; OCCT via
+~~ruststep coverage of AP242 entities~~ (answered: ADR-0028, no AP214 or AP242 schema); foxtrot's STEP handling; truck-stepio; OCCT via
 pythonocc: STEP import fidelity, ShapeFix healing, BRepMesh parameters (linear/angular
 deflection), exporting tessellation with face ids.
 
