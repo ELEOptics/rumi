@@ -59,13 +59,22 @@ pub struct File {
 /// section, a second `DATA` section, a repeated instance number and anything else outside the grammar is
 /// [`Error::Parse`] with the byte offset.
 pub fn parse(bytes: &[u8]) -> Result<File, Error> {
-    let mut p = Parser { b: bytes, pos: 0 };
+    let mut p = Parser {
+        b: bytes,
+        pos: 0,
+        depth: 0,
+    };
     p.file()
 }
+
+/// The deepest parameter list nesting `parse` accepts. Bounds the recursion; no fixture nests past a few levels.
+const MAX_NESTING: usize = 64;
 
 struct Parser<'a> {
     b: &'a [u8],
     pos: usize,
+    /// Parameter lists open around the cursor.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -258,6 +267,20 @@ impl Parser<'_> {
     /// `( item, item, ... )`, the cursor on the `(`.
     fn list_items(&mut self) -> Result<Vec<Param>, Error> {
         self.expect(b'(')?;
+        if self.depth >= MAX_NESTING {
+            return self.err_at(
+                self.pos - 1,
+                format!("parameter lists nest deeper than {MAX_NESTING}"),
+            );
+        }
+        self.depth += 1;
+        let items = self.list_body();
+        self.depth -= 1;
+        items
+    }
+
+    /// The items and closing `)` of a list whose `(` is consumed.
+    fn list_body(&mut self) -> Result<Vec<Param>, Error> {
         let mut items = Vec::new();
         self.skip()?;
         if self.peek() == Some(b')') {
@@ -623,5 +646,18 @@ mod tests {
             parse(b"not step"),
             Err(Error::Parse { offset: 0, .. })
         ));
+    }
+
+    // oracle: spec ISO 10303-21 grammar plus the MAX_NESTING bound
+    #[test]
+    fn deep_nesting_is_a_parse_error() {
+        let deep = format!("#1=E({}", "(".repeat(200_000));
+        assert!(matches!(parse(&wrap(&deep)), Err(Error::Parse { .. })));
+        let ok = format!(
+            "#1=E({}{});",
+            "(".repeat(MAX_NESTING - 1),
+            ")".repeat(MAX_NESTING - 1)
+        );
+        assert!(parse(&wrap(&ok)).is_ok());
     }
 }
