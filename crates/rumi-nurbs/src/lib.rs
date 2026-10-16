@@ -50,6 +50,9 @@ impl From<Error> for CoreError {
     }
 }
 
+/// Highest curve derivative order the public API serves (spec E1-05 Inputs).
+const MAX_DERIVATIVE_ORDER: usize = 2;
+
 fn not_implemented(what: &'static str) -> CoreError {
     CoreError::NotImplemented { what }
 }
@@ -205,8 +208,8 @@ impl Curve2D {
             y: Length::new(c[1]),
         })
     }
-    /// Derivatives `0..=order` at `u`, `out[0]` the position as a vector; components are mm per
-    /// `Param^k` for the `k`th (A3.2, A4.2).
+    /// Derivatives `0..=order` at `u` (`order` at most 2, else `NotImplemented`), `out[0]` the
+    /// position as a vector; components are mm per `Param^k` for the `k`th (A3.2, A4.2).
     pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector2>, CoreError> {
         Ok(self
             .derivative_rows(u, order)?
@@ -218,6 +221,9 @@ impl Curve2D {
             .collect())
     }
     fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 2]>, CoreError> {
+        if order > MAX_DERIVATIVE_ORDER {
+            return Err(not_implemented("nurbs curve derivatives above order 2"));
+        }
         let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
         let points: Vec<[f64; 2]> = self
             .control_points
@@ -283,8 +289,8 @@ impl Curve3D {
             z: Length::new(c[2]),
         })
     }
-    /// Derivatives `0..=order` at `u`, `out[0]` the position as a vector; components are mm per
-    /// `Param^k` for the `k`th (A3.2, A4.2).
+    /// Derivatives `0..=order` at `u` (`order` at most 2, else `NotImplemented`), `out[0]` the
+    /// position as a vector; components are mm per `Param^k` for the `k`th (A3.2, A4.2).
     pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector3>, CoreError> {
         Ok(self
             .derivative_rows(u, order)?
@@ -297,6 +303,9 @@ impl Curve3D {
             .collect())
     }
     fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 3]>, CoreError> {
+        if order > MAX_DERIVATIVE_ORDER {
+            return Err(not_implemented("nurbs curve derivatives above order 2"));
+        }
         let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
         let points: Vec<[f64; 3]> = self
             .control_points
@@ -493,6 +502,36 @@ mod tests {
         assert!(matches!(c.evaluate(p(2.0)), Err(CoreError::Failed { .. })));
         let c3 = Curve3D::new(2, clamped(), vec![pt(0.0), pt(1.0), pt(2.0)], None).unwrap();
         assert_eq!(c3.derivatives(p(0.5), 1).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn derivative_order_above_two_is_not_implemented() {
+        let c = Curve2D::new(2, clamped(), vec![pt2(0.0), pt2(1.0), pt2(2.0)], None).unwrap();
+        assert_eq!(c.derivatives(p(0.5), 2).unwrap().len(), 3);
+        assert!(matches!(
+            c.derivatives(p(0.5), 3),
+            Err(CoreError::NotImplemented { .. })
+        ));
+        let c3 = Curve3D::new(2, clamped(), vec![pt(0.0), pt(1.0), pt(2.0)], None).unwrap();
+        assert_eq!(c3.derivatives(p(0.5), 2).unwrap().len(), 3);
+        assert!(matches!(
+            c3.derivatives(p(0.5), 3),
+            Err(CoreError::NotImplemented { .. })
+        ));
+    }
+
+    #[test]
+    fn derivative_order_usize_max_is_not_implemented() {
+        let c = Curve2D::new(2, clamped(), vec![pt2(0.0), pt2(1.0), pt2(2.0)], None).unwrap();
+        assert!(matches!(
+            c.derivatives(p(0.5), usize::MAX),
+            Err(CoreError::NotImplemented { .. })
+        ));
+        let c3 = Curve3D::new(2, clamped(), vec![pt(0.0), pt(1.0), pt(2.0)], None).unwrap();
+        assert!(matches!(
+            c3.derivatives(p(0.5), usize::MAX),
+            Err(CoreError::NotImplemented { .. })
+        ));
     }
 
     #[test]
