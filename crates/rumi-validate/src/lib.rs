@@ -40,7 +40,7 @@ pub enum Check {
     Referential,
     /// B-rep: per shell, V − E + F − R = 2 (1 − genus), counted in integers (Mäntylä 1988, ch. 2).
     EulerPoincare,
-    /// B-rep: consecutive trims of a loop meet in parameter space and in 3D (declared; run by a later item).
+    /// B-rep: consecutive trims of a loop meet in parameter space and in 3D.
     LoopClosure,
     /// B-rep: every edge has two trims of opposite sense (declared; run by a later item).
     TrimSense,
@@ -263,9 +263,9 @@ impl Validate for VolumeMesh {
 }
 
 impl Validate for Brep {
-    /// Runs the referential checks, then Euler–Poincaré if they passed (it follows ids). The other
-    /// `Check::BREP` checks are declared and not run yet. A B-rep with no shell runs the referential
-    /// check only.
+    /// Runs the referential checks, then Euler–Poincaré and loop closure if the referential checks
+    /// passed (both follow ids). The other `Check::BREP` checks are declared and not run yet. A B-rep
+    /// with no shell runs all three, over nothing.
     fn validate(&self) -> Report {
         brep::validate(self)
     }
