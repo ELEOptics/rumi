@@ -50,3 +50,23 @@ fn debug_build_checks_after_build() {
         .unwrap_or_default();
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
+
+#[test]
+fn panic_message_follows_the_spec() {
+    // oracle: spec E1-06 Operations that mutate (`brep check <check> failed at <site>: <detail>`).
+    let mut brep = unit_box_with(Defect::None, BrepChecks);
+    let id = brep.edges()[0].vertices[1];
+    let mut far = brep.vertex(id).point;
+    far.x = Length::new(far.x.value() + 10.0 * BREP_DEFAULT.length().value());
+    let err = catch_unwind(AssertUnwindSafe(|| brep.move_vertex(id, far)))
+        .expect_err("a mutation that fails a check panics in a debug build");
+    let msg = err
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(
+        msg.contains("brep check loop-closure failed at "),
+        "panic message: {msg}"
+    );
+}

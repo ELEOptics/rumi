@@ -165,7 +165,7 @@ pub struct Solid {
 
 /// Why a [`BrepChecker`] refused a `Brep`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{check} failed at {site}: {detail}")]
+#[error("brep check {check} failed at {site}: {detail}")]
 pub struct CheckFailure {
     /// The failed check, e.g. `"VertexOnEdge"`.
     pub check: String,
@@ -295,7 +295,7 @@ impl Brep {
     #[cfg(debug_assertions)]
     pub(crate) fn debug_check(&self, op: &str) {
         if let Err(failure) = self.checker.check(self) {
-            panic!("{op} left a B-rep that fails a check: {failure}");
+            panic!("{op}: {failure}");
         }
     }
 
