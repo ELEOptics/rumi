@@ -157,9 +157,17 @@ fn read_summary(dir: &Path) -> Result<StepSummary, Error> {
 mod tests {
     use super::*;
 
+    /// A run dir under `target/tmp` with a fixed name, removed (not created) so a rerun starts clean.
+    fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn missing_summary_error_names_its_path() {
-        let dir = std::env::temp_dir().join("rumi-missing-summary-no-such-run");
+        let dir = fresh_dir("rumi-missing-summary-no-such-run");
         match read_summary(&dir) {
             Err(Error::Io(e)) => assert!(e.to_string().contains("summary.json"), "{e}"),
             other => panic!("expected Error::Io, got {other:?}"),
@@ -168,7 +176,7 @@ mod tests {
 
     #[test]
     fn malformed_summary_names_summary_json() {
-        let dir = std::env::temp_dir().join("rumi-malformed-summary-run");
+        let dir = fresh_dir("rumi-malformed-summary-run");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("summary.json"), "{ not json").unwrap();
         match read_summary(&dir) {
