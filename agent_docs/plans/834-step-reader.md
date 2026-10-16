@@ -118,6 +118,12 @@ the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-valida
 | [#837] | ADR-0004: title and Decision as tested (Decisions), Status accepted, Verdict (what M1 ran, the probe's counts); `agent_docs/oracles/occt.md` points at `gmsh.md`'s `step_import`; `CLAUDE.md`'s subprocess-boundary line and `README.md`'s layer diagram lose `tools/oracle-occt` and `rumi-geom-occt` | forced (`workflow.md`, Plans: a go accepts the ADR with its Decision as built; roadmap row P: the edit is approved with the plan; the owner docs must stay true, `workflow.md` Docs) | `agent_docs/adr/0004-occt-subprocess-backend-and-oracle.md`, `agent_docs/oracles/occt.md`, `CLAUDE.md`, `README.md` | none (ADR, docs) | [#836] |
 | [#852] | `fixtures/README.md`'s `step/` table lists the seven `<stem>.oracle.json` records (from CR [#851], stale doc) | one row in the existing table because the README owns each fixture file and `gmsh.md` owns the re-record procedure; considered a regenerate block per record (a second copy of `gmsh.md`) | `fixtures/README.md` | none (doc) | [#836] |
 | [#854] | `agent_docs/testing/README.md` and `knowledge/10-solver-options.md` name Gmsh's `occ` kernel as the OCCT oracle, not `tools/oracle-occt` (from CR [#853], stale doc) | edit the stale lines in place because ADR-0004 owns the decision and these docs point at it; considered deleting the pythonocc row (it still records a measured option and its licence) | `agent_docs/testing/README.md`, `agent_docs/knowledge/10-solver-options.md` | none (doc) | [#837] |
+| [#860] | Each `step_import` test gets its own runs root, `rumi-step-import-{test}-{stem}` (from CR [#855], review M1 round 1: the two tests raced on one root) | the test name in the root because that is the repo's idiom (`face_map_hardening.rs`); considered a process-wide lock (serialises the spawns and hides the shared state) | `crates/rumi-mesh-gmsh/tests/step_import.rs` | the two existing tests, each on its own root |  |
+| [#861] | `step_import` reads `summary.json` through `crate::read_named` (from CR [#857]) | reuse the private helper because it does exactly this; considered keeping the copy (two spellings of one error wrap) | `crates/rumi-mesh-gmsh/src/step_import.rs` | none new (refactor) |  |
+| [#862] | Roadmap R5's oracle and E3-07 name OCCT through Gmsh's `occ` kernel, not `tools/oracle-occt` or `rumi-geom-occt` (from CR [#856]) | edit the cells in place because ADR-0004 owns the decision; considered leaving it to `/roadmap` (a false oracle until the next pick) | `agent_docs/roadmap.md` | none (doc) |  |
+| [#863] | `step_import.py` calls `gmsh.initialize(["gmsh", "-noenv"], readConfigFiles=False)` (backlog, review M1 round 1) | keep the isolation the line meant, spelled so Gmsh reads it; considered dropping the argument (a user option file could change the oracle) | `crates/rumi-mesh-gmsh/src/step_import.py` | the recorded summaries still reproduce |  |
+| [#864] | A malformed `summary.json` is `Error::Summary`, naming `summary.json` (backlog, review M1 round 1) | a variant because the message must name the file; considered widening `Names`'s Display (still not saying which) | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mesh-gmsh/src/step_import.rs` | `step_import::tests::malformed_summary_names_summary_json` | [#861] |
+| [#865] | `recorded_summaries_reproduce` compares volume tags (backlog, review M1 round 1) | one added assertion because the record carries the tag; considered matching by tag (a renumbering would go unreported) | `crates/rumi-mesh-gmsh/tests/step_import.rs` | the added assertion | [#860] |
 
 ### M2: parser decided, planar fixtures read GitHub: `P834 M2: STEP parser and planar fixtures`
 
@@ -182,6 +188,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: published: plan approved on [#835] (`gmsh`: Gmsh's `occ` kernel is the oracle, 16 items); milestones P834 M1–M4, items [#836]–[#849] with [#799] and [#826] reused; [#832] absorbed into [#839] (row: Choose, add or reorder rows).
 - 2026-10-16 headless: CR [#851] accepted (stale doc `fixtures/README.md`, reported by the [#836] worker; not Core), fixed by [#852] in M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#853] accepted (stale doc `agent_docs/testing/README.md`, `knowledge/10-solver-options.md`, reported by the [#837] worker; not Core), fixed by [#854] in M1; `adr/0016-solver-sourcing.md:24` (pythonocc as the CAD oracle) is an ADR, reported to the user, not filed (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M1 round 1 (3 blocking): CRs [#855] (step_import tests race on one root), [#856] (roadmap R5 and E3-07 stale oracle), [#857] (`read_named` copy) accepted, fixed by [#860], [#862], [#861] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: backlog [#863], [#864], [#865] into M1; [#858] (ADR-0016, the user's) and [#859] (shared spawn helper, not yet smaller) stay backlog (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -210,4 +218,15 @@ One bullet per entry (bare lines render as one paragraph).
 [#852]: https://github.com/ELEOptics/rumi/issues/852
 [#853]: https://github.com/ELEOptics/rumi/issues/853
 [#854]: https://github.com/ELEOptics/rumi/issues/854
+[#855]: https://github.com/ELEOptics/rumi/issues/855
+[#856]: https://github.com/ELEOptics/rumi/issues/856
+[#857]: https://github.com/ELEOptics/rumi/issues/857
+[#858]: https://github.com/ELEOptics/rumi/issues/858
+[#859]: https://github.com/ELEOptics/rumi/issues/859
+[#860]: https://github.com/ELEOptics/rumi/issues/860
+[#861]: https://github.com/ELEOptics/rumi/issues/861
+[#862]: https://github.com/ELEOptics/rumi/issues/862
+[#863]: https://github.com/ELEOptics/rumi/issues/863
+[#864]: https://github.com/ELEOptics/rumi/issues/864
+[#865]: https://github.com/ELEOptics/rumi/issues/865
 [#87]: https://github.com/ELEOptics/rumi/issues/87
