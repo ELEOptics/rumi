@@ -32,7 +32,7 @@ pub enum Error {
         /// What went wrong when asking `python3` for `gmsh.__version__`.
         detail: String,
     },
-    /// `python3 -I mesh.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
+    /// `python3 -I mesh.py` or `step_import.py` ran and failed, or exited 0 and the face map then failed in [`open_mesh`].
     GmshFailed {
         /// Its exit status.
         status: std::process::ExitStatus,
@@ -46,6 +46,8 @@ pub enum Error {
     Mesh(rumi_mesh::Error),
     /// The `names.json` `mesh.py` wrote could not be read.
     Names(serde_json::Error),
+    /// The `summary.json` `step_import.py` wrote could not be parsed.
+    Summary(serde_json::Error),
     /// [`open_mesh`] could not apply a face-map name from `names.json`. [`mesh_step`] reports it as
     /// [`Error::GmshFailed`].
     FaceMap {
@@ -85,6 +87,7 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
+            Error::Summary(e) => write!(f, "gmsh summary.json read: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
             Error::RegionName { detail } => write!(f, "gmsh names.json: {detail}"),
             // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy

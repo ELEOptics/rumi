@@ -118,7 +118,7 @@ impl StepSummary {
 /// `gmsh-step-import`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `step_import.py`
 /// and `summary.json`, and returns the run with the parsed summary. `python3` on `PATH` must import `gmsh`
 /// [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`). A failed Gmsh run is
-/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Names`].
+/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Summary`].
 pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), Error> {
     let python = OsStr::new("python3");
     check_version(python)?;
@@ -150,7 +150,7 @@ pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), 
 /// Reads and parses `summary.json` of a run directory; a failed read is [`Error::Io`] naming the file.
 fn read_summary(dir: &Path) -> Result<StepSummary, Error> {
     let text = crate::read_named(&dir.join("summary.json"), |p| std::fs::read_to_string(p))?;
-    StepSummary::from_json(&text).map_err(Error::Names)
+    StepSummary::from_json(&text).map_err(Error::Summary)
 }
 
 #[cfg(test)]
@@ -163,6 +163,17 @@ mod tests {
         match read_summary(&dir) {
             Err(Error::Io(e)) => assert!(e.to_string().contains("summary.json"), "{e}"),
             other => panic!("expected Error::Io, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn malformed_summary_names_summary_json() {
+        let dir = std::env::temp_dir().join("rumi-malformed-summary-run");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("summary.json"), "{ not json").unwrap();
+        match read_summary(&dir) {
+            Err(e @ Error::Summary(_)) => assert!(e.to_string().contains("summary.json"), "{e}"),
+            other => panic!("expected Error::Summary, got {other:?}"),
         }
     }
 }
