@@ -85,6 +85,12 @@ pub fn read(
                         id: item,
                     });
                 }
+                "MAPPED_ITEM" => {
+                    return Err(Error::Unsupported {
+                        entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
+                        id: item,
+                    });
+                }
                 _ => continue,
             }
             let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
@@ -111,6 +117,29 @@ pub fn read(
                 build(Some(t), Some(*nauo))?;
             }
         }
+    }
+    // Never a partial model (spec E3-06): a solid that no product chain reached is refused, not skipped.
+    let built: HashSet<u64> = solids.iter().map(|s: &StepSolid| s.instance).collect();
+    for inst in &file.instances {
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
+        if part.name != "MANIFOLD_SOLID_BREP" || built.contains(&inst.id) {
+            continue;
+        }
+        let holder = file.instances.iter().find_map(|h| {
+            let [hp] = h.parts.as_slice() else {
+                return None;
+            };
+            hp.params
+                .iter()
+                .any(|p| matches!(p, P::List(l) if l.iter().any(|x| matches!(x, P::Ref(r) if *r == inst.id))))
+                .then(|| hp.name.clone())
+        });
+        return Err(Error::Unsupported {
+            entity: holder.unwrap_or_else(|| part.name.clone()),
+            id: inst.id,
+        });
     }
     Ok(StepModel { solids })
 }
@@ -738,6 +767,22 @@ mod tests {
         for c in Check::BREP {
             assert!(r.ran().contains(&c), "{stem}: {c:?} did not run");
         }
+    }
+
+    #[test]
+    fn cooke_is_unsupported_not_empty() {
+        // oracle: spec E3-06 "never a partial model"; the Cooke's ABSRs #44-#48 are reached only
+        // through SHAPE_REPRESENTATION_RELATIONSHIP, so no solid is built from them.
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let e = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, .. } if entity == "ADVANCED_BREP_SHAPE_REPRESENTATION"),
+            "{e:?}"
+        );
     }
 
     #[test]
