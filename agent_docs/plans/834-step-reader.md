@@ -104,7 +104,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: hardening and the oracle skeleton GitHub: `P834 M1: Hardening and the OCCT oracle`
+### M1: hardening and the oracle skeleton ✅ done 2026-10-16 GitHub: `P834 M1: Hardening and the OCCT oracle`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test step_import` green (bar: 1 solid, 6 faces, 12 edges, bbox 10 × 10 × 100;
 the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-validate` green with [#799]'s three tests;
@@ -190,6 +190,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#853] accepted (stale doc `agent_docs/testing/README.md`, `knowledge/10-solver-options.md`, reported by the [#837] worker; not Core), fixed by [#854] in M1; `adr/0016-solver-sourcing.md:24` (pythonocc as the CAD oracle) is an ADR, reported to the user, not filed (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M1 round 1 (3 blocking): CRs [#855] (step_import tests race on one root), [#856] (roadmap R5 and E3-07 stale oracle), [#857] (`read_named` copy) accepted, fixed by [#860], [#862], [#861] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: backlog [#863], [#864], [#865] into M1; [#858] (ADR-0016, the user's) and [#859] (shared spawn helper, not yet smaller) stay backlog (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: the full gate's no-temp-dir-roots script test refused [#861] and [#864]'s unit-test dirs (the fast gate skips script tests); fixed in place in `c0b1229` rather than reverting both, because [#864] builds on [#861]'s seam (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M1 round 2: 0 blocking, nothing pulled in; backlog [#866] (`mesh.py` reads user option files; re-ids every mesh run) and [#867] (MCP error kind for `Error::Summary`, when `step_import` becomes a tool) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form` `bar.geo`, `metamorphic` record reproduction, `spec` E1-06) and are green in the full gate; ADR-0004's go is O1 green, as Decisions set at approval (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -229,4 +232,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#863]: https://github.com/ELEOptics/rumi/issues/863
 [#864]: https://github.com/ELEOptics/rumi/issues/864
 [#865]: https://github.com/ELEOptics/rumi/issues/865
+[#866]: https://github.com/ELEOptics/rumi/issues/866
+[#867]: https://github.com/ELEOptics/rumi/issues/867
 [#87]: https://github.com/ELEOptics/rumi/issues/87
