@@ -21,7 +21,7 @@ pub(crate) fn derivatives<const D: usize>(
     order: usize,
 ) -> Result<Vec<[f64; D]>, Error> {
     let span = basis::span_index(degree, knots, u)?;
-    let basis_ders = basis::derivatives(degree, knots, u, Some(order))?;
+    let basis_ders = basis::derivatives(degree, knots, u, span, Some(order))?;
     let first = span - degree;
     let mut numerator = vec![[0.0; D]; order + 1];
     let mut weight = vec![0.0; order + 1];

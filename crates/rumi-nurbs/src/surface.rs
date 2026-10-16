@@ -28,8 +28,8 @@ pub(crate) fn partials(
     let (pu, pv) = degrees;
     let span_u = basis::span_index(pu, knots_u, u)?;
     let span_v = basis::span_index(pv, knots_v, v)?;
-    let nu = basis::derivatives(pu, knots_u, u, Some(order))?;
-    let nv = basis::derivatives(pv, knots_v, v, Some(order))?;
+    let nu = basis::derivatives(pu, knots_u, u, span_u, Some(order))?;
+    let nv = basis::derivatives(pv, knots_v, v, span_v, Some(order))?;
     let (first_u, first_v) = (span_u - pu, span_v - pv);
     // Derivatives above the degree of a direction are zero: the basis rows are absent.
     let row = |rows: &[Vec<f64>], k: usize, j: usize| rows.get(k).map_or(0.0, |r| r[j]);

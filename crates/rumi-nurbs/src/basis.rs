@@ -87,15 +87,16 @@ pub(crate) fn values(degree: usize, knots: &[f64], knot_pt: f64) -> Result<Vec<f
 }
 
 /// The derivatives of the non-zero basis functions up to `derivative_order` (clamped to `degree`;
-/// `None` is `degree`), A2.3. `out[k][j]` is the `k`th derivative of `N_{i-p+j,p}`.
+/// `None` is `degree`), A2.3, `span_index` the span of `knot_pt` the caller found with [`span_index`].
+/// `out[k][j]` is the `k`th derivative of `N_{i-p+j,p}`.
 pub(crate) fn derivatives(
     degree: usize,
     knots: &[f64],
     knot_pt: f64,
+    span_index: usize,
     derivative_order: Option<usize>,
 ) -> Result<Vec<Vec<f64>>, Error> {
     let max_derivative = derivative_order.unwrap_or(degree).min(degree);
-    let span_index = span_index(degree, knots, knot_pt)?;
 
     // The book's `ndu`, `left` and `right`, indexed as the book does.
     let mut diff_store = vec![vec![1.0; degree + 1]; degree + 1];
@@ -360,7 +361,14 @@ mod tests {
     #[test]
     fn basis_derivative_gen_ex2_4() {
         let degree = 2;
-        let d = derivatives(degree, &EX2_3_KNOTS, 5.0 / 2.0, None).unwrap();
+        let d = derivatives(
+            degree,
+            &EX2_3_KNOTS,
+            5.0 / 2.0,
+            span_index(degree, &EX2_3_KNOTS, 5.0 / 2.0).unwrap(),
+            None,
+        )
+        .unwrap();
         assert_eq!(d.len(), degree + 1);
         assert_eq!(d[0].len(), degree + 1);
         let want0 = [1.0 / 8.0, 6.0 / 8.0, 1.0 / 8.0];
@@ -415,7 +423,7 @@ mod tests {
             knots.extend(vec![1.0; degree + 1]);
             let v = values(degree, &knots, t).unwrap();
             prop_assert!(close(v.iter().sum::<f64>(), 1.0));
-            let d = derivatives(degree, &knots, t, Some(2)).unwrap();
+            let d = derivatives(degree, &knots, t, span_index(degree, &knots, t).unwrap(), Some(2)).unwrap();
             prop_assert!(close(d[0].iter().sum::<f64>(), 1.0));
             for (k, row) in d.iter().enumerate().skip(1) {
                 prop_assert!(close(row.iter().sum::<f64>(), 0.0), "k = {k}");
@@ -613,7 +621,7 @@ mod tests {
         let s = span_index(degree, &knots, knot_pt).unwrap();
         assert_eq!(s, span);
 
-        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
+        let ders = derivatives(degree, &knots, knot_pt, s, Some(derivative_order)).unwrap();
         let test = vec![
             vec![0.125, 0.75, 0.125],
             vec![-0.5, 0.0, 0.5],
@@ -664,8 +672,8 @@ mod tests {
             ],
         ];
 
-        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
         let s = span_index(degree, &knots, knot_pt).unwrap();
+        let ders = derivatives(degree, &knots, knot_pt, s, Some(derivative_order)).unwrap();
 
         assert_eq!(s, span);
         assert_eq!(ders.len(), test.len());

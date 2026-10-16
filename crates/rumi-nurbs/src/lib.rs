@@ -111,17 +111,14 @@ fn check_weight(w: Ratio) -> Result<(), Error> {
     }
 }
 
-fn check_weights(weights: &Option<Vec<Ratio>>, n: usize) -> Result<(), Error> {
-    if let Some(ws) = weights {
-        if ws.len() != n {
-            return Err(Error::Weights(format!(
-                "{} weights for {n} points",
-                ws.len()
-            )));
-        }
-        ws.iter().try_for_each(|&w| check_weight(w))?;
+fn check_weights(ws: &[Ratio], n: usize) -> Result<(), Error> {
+    if ws.len() != n {
+        return Err(Error::Weights(format!(
+            "{} weights for {n} points",
+            ws.len()
+        )));
     }
-    Ok(())
+    ws.iter().try_for_each(|&w| check_weight(w))
 }
 
 fn check_finite(coords: &[f64]) -> Result<(), Error> {
@@ -142,23 +139,66 @@ fn check_net(net: &[Vec<Point3>]) -> Result<(usize, usize), Error> {
     Ok((net.len(), nv))
 }
 
+/// The checked, unit-free data of a curve of dimension `D`, converted once in `new` so evaluation
+/// allocates nothing in proportion to the control net.
+#[derive(Debug, Clone, PartialEq)]
+struct Raw<const D: usize> {
+    degree: usize,
+    knots: Vec<f64>,
+    points: Vec<[f64; D]>,
+    weights: Option<Vec<f64>>,
+}
+
+impl<const D: usize> Raw<D> {
+    /// Check the spec's preconditions and drop the units.
+    fn new(
+        degree: usize,
+        knots: &[Param],
+        points: Vec<[f64; D]>,
+        weights: Option<&[Ratio]>,
+    ) -> Result<Self, Error> {
+        check_knots(degree, knots, points.len())?;
+        for q in &points {
+            check_finite(q)?;
+        }
+        if let Some(ws) = weights {
+            check_weights(ws, points.len())?;
+        }
+        Ok(Self {
+            degree,
+            knots: knots.iter().map(|k| k.value()).collect(),
+            points,
+            weights: weights.map(|ws| ws.iter().map(|w| w.value()).collect()),
+        })
+    }
+    fn domain(&self) -> (Param, Param) {
+        (
+            Param::new(self.knots[self.degree]),
+            Param::new(self.knots[self.points.len()]),
+        )
+    }
+    fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; D]>, CoreError> {
+        if order > MAX_DERIVATIVE_ORDER {
+            return Err(not_implemented("nurbs curve derivatives above order 2"));
+        }
+        Ok(curve::derivatives(
+            self.degree,
+            &self.knots,
+            &self.points,
+            self.weights.as_deref(),
+            u.value(),
+            order,
+        )?)
+    }
+}
+
 /// A NURBS curve in the plane (a pcurve).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Curve2D {
-    degree: usize,
-    knots: Vec<Param>,
-    control_points: Vec<Point2>,
-    weights: Option<Vec<Ratio>>,
-}
+pub struct Curve2D(Raw<2>);
 
 /// A NURBS curve in space.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Curve3D {
-    degree: usize,
-    knots: Vec<Param>,
-    control_points: Vec<Point3>,
-    weights: Option<Vec<Ratio>>,
-}
+pub struct Curve3D(Raw<3>);
 
 /// A tensor-product NURBS surface; `control_points[i][j]`, `i` along `u`, `j` along `v`.
 #[derive(Debug, Clone, PartialEq)]
@@ -178,36 +218,27 @@ impl Curve2D {
         control_points: Vec<Point2>,
         weights: Option<Vec<Ratio>>,
     ) -> Result<Self, Error> {
-        check_knots(degree, &knots, control_points.len())?;
-        for q in &control_points {
-            check_finite(&[q.x.value(), q.y.value()])?;
-        }
-        check_weights(&weights, control_points.len())?;
-        Ok(Self {
-            degree,
-            knots,
-            control_points,
-            weights,
-        })
+        let points = control_points
+            .iter()
+            .map(|q| [q.x.value(), q.y.value()])
+            .collect();
+        Raw::new(degree, &knots, points, weights.as_deref()).map(Self)
     }
     /// The degree.
     pub fn degree(&self) -> usize {
-        self.degree
+        self.0.degree
     }
     /// The parameter domain `[knots[degree], knots[n + 1]]`.
     pub fn domain(&self) -> (Param, Param) {
-        (
-            self.knots[self.degree],
-            self.knots[self.control_points.len()],
-        )
+        self.0.domain()
     }
     /// True when weights were given.
     pub fn is_rational(&self) -> bool {
-        self.weights.is_some()
+        self.0.weights.is_some()
     }
     /// The point at `u`.
     pub fn evaluate(&self, u: Param) -> Result<Point2, CoreError> {
-        let c = self.derivative_rows(u, 0)?[0];
+        let c = self.0.derivative_rows(u, 0)?[0];
         Ok(Point2 {
             x: Length::new(c[0]),
             y: Length::new(c[1]),
@@ -217,6 +248,7 @@ impl Curve2D {
     /// position as a vector; components are mm per `Param^k` for the `k`th (A3.2, A4.2).
     pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector2>, CoreError> {
         Ok(self
+            .0
             .derivative_rows(u, order)?
             .into_iter()
             .map(|c| Vector2 {
@@ -224,29 +256,6 @@ impl Curve2D {
                 y: Length::new(c[1]),
             })
             .collect())
-    }
-    fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 2]>, CoreError> {
-        if order > MAX_DERIVATIVE_ORDER {
-            return Err(not_implemented("nurbs curve derivatives above order 2"));
-        }
-        let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
-        let points: Vec<[f64; 2]> = self
-            .control_points
-            .iter()
-            .map(|q| [q.x.value(), q.y.value()])
-            .collect();
-        let weights: Option<Vec<f64>> = self
-            .weights
-            .as_ref()
-            .map(|ws| ws.iter().map(|w| w.value()).collect());
-        Ok(curve::derivatives(
-            self.degree,
-            &knots,
-            &points,
-            weights.as_deref(),
-            u.value(),
-            order,
-        )?)
     }
 }
 
@@ -258,36 +267,27 @@ impl Curve3D {
         control_points: Vec<Point3>,
         weights: Option<Vec<Ratio>>,
     ) -> Result<Self, Error> {
-        check_knots(degree, &knots, control_points.len())?;
-        for q in &control_points {
-            check_finite(&[q.x.value(), q.y.value(), q.z.value()])?;
-        }
-        check_weights(&weights, control_points.len())?;
-        Ok(Self {
-            degree,
-            knots,
-            control_points,
-            weights,
-        })
+        let points = control_points
+            .iter()
+            .map(|q| [q.x.value(), q.y.value(), q.z.value()])
+            .collect();
+        Raw::new(degree, &knots, points, weights.as_deref()).map(Self)
     }
     /// The degree.
     pub fn degree(&self) -> usize {
-        self.degree
+        self.0.degree
     }
     /// The parameter domain `[knots[degree], knots[n + 1]]`.
     pub fn domain(&self) -> (Param, Param) {
-        (
-            self.knots[self.degree],
-            self.knots[self.control_points.len()],
-        )
+        self.0.domain()
     }
     /// True when weights were given.
     pub fn is_rational(&self) -> bool {
-        self.weights.is_some()
+        self.0.weights.is_some()
     }
     /// The point at `u`.
     pub fn evaluate(&self, u: Param) -> Result<Point3, CoreError> {
-        let c = self.derivative_rows(u, 0)?[0];
+        let c = self.0.derivative_rows(u, 0)?[0];
         Ok(Point3 {
             x: Length::new(c[0]),
             y: Length::new(c[1]),
@@ -298,6 +298,7 @@ impl Curve3D {
     /// position as a vector; components are mm per `Param^k` for the `k`th (A3.2, A4.2).
     pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector3>, CoreError> {
         Ok(self
+            .0
             .derivative_rows(u, order)?
             .into_iter()
             .map(|c| Vector3 {
@@ -306,29 +307,6 @@ impl Curve3D {
                 z: Length::new(c[2]),
             })
             .collect())
-    }
-    fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 3]>, CoreError> {
-        if order > MAX_DERIVATIVE_ORDER {
-            return Err(not_implemented("nurbs curve derivatives above order 2"));
-        }
-        let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
-        let points: Vec<[f64; 3]> = self
-            .control_points
-            .iter()
-            .map(|q| [q.x.value(), q.y.value(), q.z.value()])
-            .collect();
-        let weights: Option<Vec<f64>> = self
-            .weights
-            .as_ref()
-            .map(|ws| ws.iter().map(|w| w.value()).collect());
-        Ok(curve::derivatives(
-            self.degree,
-            &knots,
-            &points,
-            weights.as_deref(),
-            u.value(),
-            order,
-        )?)
     }
 }
 
