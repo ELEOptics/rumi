@@ -284,6 +284,39 @@ fn truck_second_partials_by_difference_match_closed_form() {
     }
 }
 
+#[test]
+fn fd_second_partial_matches_on_a_narrow_rational_span() {
+    // oracle: truck-geometry 0.5 `vvder` at degree 2 (correct there, `11-quirks.md`); CR #763's shrunk case (its y and weights;
+    // the issue's S_vv.y = -13.66653647236 does not reproduce from them, the rest of the net is a guess).
+    // Degrees (1, 2), v knots [0, 0, 0, 0.05, 1, 1, 1], one row y = 8.03 / 2.87 / 0.85, weights
+    // 1.44 / 0.63 / 0.5. The fourth control point and the other row lie outside the span at u = 1.
+    let ys = [8.03, 2.87, 0.85, 0.0];
+    let ws = [1.44, 0.63, 0.5, 1.0];
+    let row = |live: bool| -> Vec<Vector4> {
+        (0..4)
+            .map(|j| {
+                let y = if live { ys[j] } else { 0.0 };
+                Vector4::new(0.0, y * ws[j], 0.0, ws[j])
+            })
+            .collect()
+    };
+    let s = NurbsSurface::new(BSplineSurface::new(
+        (
+            KnotVec::from(vec![0., 0., 1., 1.]),
+            KnotVec::from(vec![0., 0., 0., 0.05, 1., 1., 1.]),
+        ),
+        vec![row(false), row(true)],
+    ));
+    let got = truck_second_pure(&s, 1.0, 0.025, Dir::V);
+    let want = s.vvder(1.0, 0.025);
+    assert!(
+        close_fd(got.y, want.y),
+        "S_vv y: difference {} vs vvder {}",
+        got.y,
+        want.y
+    );
+}
+
 /// The unit circle as the rational quadratic of The NURBS Book, section 7.3 (nine control points).
 fn unit_circle_data() -> (Vec<Param>, Vec<(f64, f64)>, Vec<f64>) {
     let s = std::f64::consts::FRAC_1_SQRT_2;

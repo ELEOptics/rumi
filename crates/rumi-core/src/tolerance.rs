@@ -111,20 +111,22 @@ pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
 pub const NURBS_ORACLE: RelTol = RelTol(Ratio::new(1e-9));
 
 /// Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder`, which are
-/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-5 (a
+/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-6 (a
 /// parameter distance, in the surface's own knot units). Spans of the oracle's surfaces are at least 0.05
 /// (knots `L * s / 20`, `L >= 1`), so a step never reaches a knot from a span centre. Truncation of the
-/// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`; with `f'''` up to about 1e4 (cubic
-/// pieces on spans of 0.05, coordinates to 10, weights in [0.5, 2]) and `f'` up to about 1e3 the first is
-/// about 2e-7 and the second about 1e-8. At the ends of the knot range the difference is one-sided, the
+/// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`. On a span of 0.05 with weights in
+/// [0.5, 2] and coordinates to 10, `f'''` reaches about 2.5e7 (CR #763; 1e4 was a wrong estimate) and `f'`
+/// about 1e3. At 1e-6 the first is about 4e-6 and the second about 2e-7 (`eps` 2.2e-16 times 1e3 over
+/// 1e-6), both under `NURBS_FD_ORACLE` (1e-5); at 1e-5 the first was 4e-4 on the worst surfaces. At the ends of
+/// the knot range the difference is one-sided, the
 /// second-order three-point form `(-3 f(a) + 4 f(a + h) - f(a + 2h)) / 2h` (truncation `h^2/3 * f'''`), so
 /// it never leaves the range.
-pub const NURBS_FD_STEP: ParamTol = ParamTol(Param::new(1e-5));
+pub const NURBS_FD_STEP: ParamTol = ParamTol(Param::new(1e-6));
 
 /// The oracle comparison for a second partial taken as a difference of truck's first partials:
 /// `abs(a - b) <= NURBS_FD_ORACLE * max(1, abs(b))`. 1e-5 (dimensionless). The difference carries the
-/// truncation and round-off error of `NURBS_FD_STEP` (about 2e-7 at worst, on the same `max(1, |b|)`
-/// scale), so 1e-5 is more than an order above it. A wrong term in a second partial changes it by order
+/// truncation and round-off error of `NURBS_FD_STEP` (about 4e-6 truncation plus 2e-7 round-off at worst, on the
+/// same `max(1, |b|)` scale), so 1e-5 clears it. A wrong term in a second partial changes it by order
 /// 1e-2 or more, three decades above. Looser than `NURBS_ORACLE` because a difference is not exact.
 pub const NURBS_FD_ORACLE: RelTol = RelTol(Ratio::new(1e-5));
 
