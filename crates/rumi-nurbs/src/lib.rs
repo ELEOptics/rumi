@@ -585,6 +585,44 @@ mod tests {
         ));
     }
 
+    fn unit_bilinear() -> Surface {
+        let k = [0.0, 0.0, 1.0, 1.0].map(p).to_vec();
+        let net = vec![vec![pt(0.0), pt(1.0)], vec![pt(2.0), pt(3.0)]];
+        Surface::new(1, 1, k.clone(), k, net, None).unwrap()
+    }
+
+    #[test]
+    fn surface_partials_order_above_two_is_not_implemented() {
+        let s = unit_bilinear();
+        for order in [3, usize::MAX] {
+            assert!(matches!(
+                s.partials(p(0.5), p(0.5), order),
+                Err(CoreError::NotImplemented { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn surface_refuses_a_parameter_outside_the_domain() {
+        let s = unit_bilinear();
+        assert!(matches!(
+            s.evaluate(p(1.5), p(0.5)),
+            Err(CoreError::Failed { .. })
+        ));
+        assert!(matches!(
+            s.partials(p(1.5), p(0.5), 1),
+            Err(CoreError::Failed { .. })
+        ));
+    }
+
+    #[test]
+    fn surface_partials_prefix_lengths() {
+        let s = unit_bilinear();
+        for (order, len) in [(0, 1), (1, 3), (2, 6)] {
+            assert_eq!(s.partials(p(0.5), p(0.5), order).unwrap().len(), len);
+        }
+    }
+
     #[test]
     fn errors_convert_to_the_core_failed_variant() {
         let e: CoreError = Error::Degree(0).into();
