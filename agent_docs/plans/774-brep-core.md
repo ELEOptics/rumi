@@ -204,6 +204,10 @@ stopping a mutation that moves a vertex out of tolerance ([#817]). Proves: O3, O
 | [#821] | CRs [#811], [#813], [#814], [#815] (review M2 round 1, findings 2, 4, 5, 6): `BrepBuilder` drops `Default`; one `debug_check` with `cfg!`; `Brep::checker()` deleted; one `Counting(Arc<AtomicUsize>)` test type | one item because all four trim the same three files of #808 and #785; considered four items (serial in the same files anyway) | `crates/rumi-brep/src/builder.rs`, `crates/rumi-brep/src/lib.rs`, `crates/rumi-brep/README.md` | `builder::tests::build_stores_the_checker` and the hook tests still green, debug and release (oracle: `spec` ADR-0026 Decision) | [#819] |
 | [#822] | CR [#812] (review M2 round 1, finding 3): `rumi-validate`'s README Key types names `BrepChecks`; `:40` ends in ";" | forced (CLAUDE.md Workflow: a crate's README names its key types) | `crates/rumi-validate/README.md` | none (README) | [#785] |
 | [#816] | Backlog (review M2 round 1, finding 7): `trim_sense` flags a trim with no edge whose vertices differ | in `trim_sense`, because E1-06's TrimSense row states the singular clause; considered Referential (it checks references, not this invariant) | `crates/rumi-validate/src/brep/trims.rs` | `brep::trims::tests::singular_trim_with_two_vertices_fails` (oracle: `spec` E1-06 TrimSense) | [#785] |
+| [#829] | CRs [#823], [#824] (review M2 round 2, findings 1 and 2): `trim_sense`'s singular clause is the vertices only; the README, the `TrimSense` doc and `trim_sense`'s doc name it | the vertices only because Referential fails an edged `Singular` trim and `validate` then skips `trim_sense`; considered keeping both halves (one unreachable branch) | `crates/rumi-validate/src/brep/trims.rs`, `crates/rumi-validate/README.md`, `crates/rumi-validate/src/lib.rs` (doc) | `brep::trims::tests::edged_singular_trim_fails_referential` (oracle: `spec` E1-06 Referential) | [#816] |
+| [#830] | CR [#825] (review M2 round 2, finding 3): `move_vertex_runs_the_checker_only_in_debug` moves to `builder::tests` beside the one `Counting` | beside `Counting` because both entry points are public; considered a shared test-support module (a new file for one type) | `crates/rumi-brep/src/lib.rs`, `crates/rumi-brep/src/builder.rs` | `builder::tests::move_vertex_runs_the_checker_only_in_debug` (oracle: `spec` ADR-0026) | [#816] |
+| [#828] | Backlog (review M2 round 2, finding 6): `Brep`'s public `Default` becomes a `pub(crate)` `Brep::empty()`, so `build()` is the only public way to a `Brep` | `pub(crate)` because the README says built only through `BrepBuilder` and CR [#811] removed the same silent `NoChecker` from the builder; considered rewording the README (keeps the silent default) | `crates/rumi-brep/src/lib.rs`, `crates/rumi-brep/src/builder.rs`, `crates/rumi-brep/README.md` | `builder::tests::build_stores_the_checker` keeps its meaning (oracle: `spec` ADR-0026 Decision) | [#830] |
+| [#827] | Backlog (review M2 round 2, finding 5): one `panic_text` helper in `brep_hook.rs` replaces three downcast copies | a helper because the three copies are identical; considered merging the two move tests (the plan names both) | `crates/rumi-validate/tests/brep_hook.rs` | the `brep_hook` tests unchanged and green, debug and `--release` (oracle: `spec` E1-06) | [#818] |
 
 ## Risks and spikes
 
@@ -247,6 +251,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: review M2 round 1, 6 blocking. CRs [#810], [#811], [#812], [#813], [#814] and [#815] are accepted, with fixes [#820], [#821] and [#822]; none touches an invariant, and [#810] applies E1-06 as approved (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: backlog [#816], [#818] and [#819] into M2; [#817] applied here to O4's Given and the M2 Demo, which named a flipped sense that no mutator makes (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-16 headless: on verifying [#820], `build_stores_the_checker`'s count after `build()` becomes `usize::from(cfg!(debug_assertions))`, because the debug build now calls the checker once, as CR [#810] requires. No invariant is touched: the test exists only on this branch (`rumi-brep` is not on `main`), and `check-immutable.sh` measures against `main` (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M2 round 2, 3 blocking; the 12 carried CRs are resolved. CRs [#823], [#824] and [#825] are accepted, with fixes [#829] and [#830]; none touches an invariant (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: backlog [#827] and [#828] into M2 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#826] (a release run of `brep_hook` in `scripts/check.sh`) stays a plain issue: `scripts/` is Core, so it needs the user's CR.
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
@@ -313,3 +319,11 @@ One bullet per entry (bare lines render as one paragraph).
 [#820]: https://github.com/ELEOptics/rumi/issues/820
 [#821]: https://github.com/ELEOptics/rumi/issues/821
 [#822]: https://github.com/ELEOptics/rumi/issues/822
+[#823]: https://github.com/ELEOptics/rumi/issues/823
+[#824]: https://github.com/ELEOptics/rumi/issues/824
+[#825]: https://github.com/ELEOptics/rumi/issues/825
+[#826]: https://github.com/ELEOptics/rumi/issues/826
+[#827]: https://github.com/ELEOptics/rumi/issues/827
+[#828]: https://github.com/ELEOptics/rumi/issues/828
+[#829]: https://github.com/ELEOptics/rumi/issues/829
+[#830]: https://github.com/ELEOptics/rumi/issues/830
