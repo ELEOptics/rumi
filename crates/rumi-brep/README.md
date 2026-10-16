@@ -5,7 +5,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 `rumi-core`, `rumi-nurbs` and `thiserror`.
 
 ## Key types
-- `Brep`: the arenas, read by slice (`vertices()`, ...) or id (`vertex(id)`, ...). Built only through `BrepBuilder`. `move_vertex(id, point)` sets a vertex's point and leaves every tolerance (no widening) and, in a debug build, runs the stored checker and panics naming the failed check (release builds do not). `checker()` is the `BrepChecker` the builder was given, kept out of `PartialEq` and `Debug`; `Default` holds `NoChecker`.
+- `Brep`: the arenas, read by slice (`vertices()`, ...) or id (`vertex(id)`, ...). Built only through `BrepBuilder`. `move_vertex(id, point)` sets a vertex's point and leaves every tolerance (no widening) and, in a debug build, runs the stored checker and panics naming the failed check (release builds do not). The `BrepChecker` the builder was given is kept out of `PartialEq` and `Debug`; `Brep::default()` holds `NoChecker`.
 - `VertexId`, `EdgeId`, `TrimId`, `LoopId`, `FaceId`, `ShellId`, `SolidId`, `Curve3DId`, `Curve2DId`, `SurfaceId`:
   `Copy` index newtypes. Geometry is stored once and referenced by id.
 - `BrepChecker` (`check(&Brep) -> Result<(), CheckFailure>`), `CheckFailure { check, site, detail }` and `NoChecker`, the visible no-op (ADR-0026). `rumi-validate::BrepChecks` implements the trait; `build()` and every mutator (today `move_vertex`) call it under `cfg(debug_assertions)`.

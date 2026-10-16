@@ -97,7 +97,7 @@ pub struct Widened {
 }
 
 /// Collects entities; ids may be given before their targets are added, `build()` checks them.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct BrepBuilder {
     brep: Brep,
     kinds: Vec<Option<TrimKind>>,
@@ -236,9 +236,14 @@ impl BrepBuilder {
     /// An empty builder with the default ceiling, `IMPORT_BOOLEAN`. `build()` stores `checker` on the `Brep`;
     /// pass `NoChecker` for no checking.
     pub fn new(checker: impl BrepChecker + 'static) -> Self {
-        let mut b = Self::default();
-        b.brep.checker = Arc::new(checker);
-        b
+        Self {
+            brep: Brep {
+                checker: Arc::new(checker),
+                ..Brep::default()
+            },
+            kinds: Vec::new(),
+            ceiling: None,
+        }
     }
 
     /// Set the tolerance ceiling (an importer raises it with its import tolerance).
@@ -841,33 +846,26 @@ mod tests {
         );
     }
 
-    #[derive(Default)]
-    struct Counting(std::sync::atomic::AtomicUsize);
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
     impl BrepChecker for Counting {
         fn check(&self, _: &Brep) -> Result<(), CheckFailure> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
     }
-    struct Shared(std::sync::Arc<Counting>);
-    impl BrepChecker for Shared {
-        fn check(&self, b: &Brep) -> Result<(), CheckFailure> {
-            self.0.check(b)
-        }
-    }
 
     #[test]
     fn build_stores_the_checker() {
         // oracle: spec ADR-0026 Decision (BrepBuilder::new takes the checker; the Brep holds it)
-        let count = std::sync::Arc::new(Counting::default());
-        let b = BrepBuilder::new(Shared(count.clone()));
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let b = BrepBuilder::new(Counting(count.clone()));
         let brep = b.build().expect("empty builds");
         // CR #810: a debug build runs the checker once at the end of `build()`; a release build never does.
         let at_build = usize::from(cfg!(debug_assertions));
-        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), at_build);
-        brep.checker().check(&brep).expect("counting passes");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), at_build);
+        brep.checker.check(&brep).expect("counting passes");
         assert_eq!(
-            count.0.load(std::sync::atomic::Ordering::SeqCst),
+            count.load(std::sync::atomic::Ordering::SeqCst),
             at_build + 1
         );
         let plain = BrepBuilder::new(NoChecker).build().unwrap();
