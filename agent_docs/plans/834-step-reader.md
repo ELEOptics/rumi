@@ -125,7 +125,7 @@ the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-valida
 | [#864] | A malformed `summary.json` is `Error::Summary`, naming `summary.json` (backlog, review M1 round 1) | a variant because the message must name the file; considered widening `Names`'s Display (still not saying which) | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mesh-gmsh/src/step_import.rs` | `step_import::tests::malformed_summary_names_summary_json` | [#861] |
 | [#865] | `recorded_summaries_reproduce` compares volume tags (backlog, review M1 round 1) | one added assertion because the record carries the tag; considered matching by tag (a renumbering would go unreported) | `crates/rumi-mesh-gmsh/tests/step_import.rs` | the added assertion | [#860] |
 
-### M2: parser decided, planar fixtures read GitHub: `P834 M2: STEP parser and planar fixtures`
+### M2: parser decided, planar fixtures read ✅ done 2026-10-16 GitHub: `P834 M2: STEP parser and planar fixtures`
 
 Demo: ADR-0028 decided and the E3-06 spec approved on their escalation; `cargo test -p rumi-step --test fixtures planar` green: bar, two_slab, cutters and overlap3 pass `Check::BREP` and match the recorded oracle; a torus is a
 typed error. Proves: O3, O6
@@ -232,6 +232,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: dispute [#906] applied: CR [#876] stays `cr:accepted`, still open after [#888]; work item [#907] added to M2 (widen the check to `BREP_WITH_VOIDS` and `FACETED_BREP`) (row: not listed (one level up: user)).
 - 2026-10-16 headless: review M2 round 3 (1 blocking; counts 5, 3, 1+1): CR [#908] (`Error::Unsupported`'s doc omits the new cases) accepted, fixed by [#909] (row: Split, CR triage, commit order, wave dispatch); backlog [#911] (README re-wrap) into M2 (row: milestone acceptance within the plan); backlog [#910] (E3-06 spec's `Unsupported` row, a Core amendment for the user) stays backlog.
 - 2026-10-16 headless: [#911] also re-wraps the `summary::summarize` bullet, because its check (`awk 'length>120'` prints nothing) is the oracle and its premise that the rest of the README was wrapped was wrong; wording unchanged (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M2 round 4 (0 blocking; counts 5, 3, 1+1, 0): backlog [#912] (`Error::Unsupported`'s doc omits not-yet-mapped entities and wrong-kind references) stays backlog, not pulled in, because half of it waits on [#910]'s Core decision and the other half goes away with M3 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: M2 accepted: O3 and O6 have machine oracles (`fixture` record match, `spec` E3-06) and `cargo test -p rumi-step --test fixtures planar` is green in the full gate; ADR-0028 and the E3-06 spec were decided by the user on their escalation (row: milestone acceptance within the plan).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -317,3 +319,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#909]: https://github.com/ELEOptics/rumi/issues/909
 [#910]: https://github.com/ELEOptics/rumi/issues/910
 [#911]: https://github.com/ELEOptics/rumi/issues/911
+[#912]: https://github.com/ELEOptics/rumi/issues/912
