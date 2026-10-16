@@ -49,16 +49,7 @@ fn box_and_cylinder_pass_topology_and_closure() {
         ("cylinder", unit_cylinder()),
     ] {
         let report = b.validate();
-        assert_eq!(
-            report.ran(),
-            [
-                Check::Referential,
-                Check::EulerPoincare,
-                Check::LoopClosure,
-                Check::TrimSense
-            ],
-            "{name}"
-        );
+        assert_eq!(report.ran(), Check::BREP, "{name}");
         assert!(report.is_pass(), "{name}: {report}");
     }
 }
@@ -75,14 +66,16 @@ fn box_missing_a_face_fails_topology() {
 fn open_loop_fails_closure() {
     let report = unit_box(Defect::OpenLoop).validate();
     let failed: Vec<Check> = report.violations().iter().map(|v| v.check).collect();
-    assert_eq!(failed, [Check::LoopClosure], "{report}");
+    assert_eq!(
+        failed,
+        [Check::LoopClosure, Check::PcurveOnEdge],
+        "{report}"
+    );
 }
 
-// O3: the trim-sense and tolerance checks. The tolerance checks are a later item (#784); these three are
-// ignored until it lands.
+// O3: the trim-sense and tolerance checks.
 
 #[test]
-#[ignore = "#784: the tolerance checks (VertexOnEdge, PcurveOnEdge) do not exist yet"]
 fn box_and_cylinder_pass_senses_and_tolerances() {
     for (name, b) in [
         ("box", unit_box(Defect::None)),
@@ -95,7 +88,6 @@ fn box_and_cylinder_pass_senses_and_tolerances() {
 }
 
 #[test]
-#[ignore = "#784: the tolerance checks do not exist yet; flipped-trim failure is only TrimSense once they run"]
 fn flipped_trim_sense_fails() {
     let report = unit_box(Defect::FlippedTrim).validate();
     let failed: Vec<Check> = report.violations().iter().map(|v| v.check).collect();
@@ -103,7 +95,6 @@ fn flipped_trim_sense_fails() {
 }
 
 #[test]
-#[ignore = "#784: the tolerance checks do not exist yet"]
 fn vertex_outside_tolerance_fails() {
     let report = unit_box(Defect::VertexMoved).validate();
     let failed: Vec<Check> = report.violations().iter().map(|v| v.check).collect();

@@ -369,35 +369,32 @@ mod tests {
     /// A tetrahedron shell with `faces` of its four faces (each a triangle loop of three trims).
     fn tetrahedron(faces: usize) -> rumi_brep::Brep {
         let mut b = BrepBuilder::new();
-        let pts = [
-            p3(0., 0., 0.),
-            p3(1., 0., 0.),
-            p3(0., 1., 0.),
-            p3(0., 0., 1.),
-        ];
+        let raw = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let pts = raw.map(|[x, y, z]| p3(x, y, z));
         let verts: Vec<_> = pts.iter().map(|&p| b.add_vertex(p)).collect();
         let dom = (Param::new(0.), Param::new(1.));
-        let patch = {
-            let net = vec![
-                vec![p3(0., 0., 0.), p3(0., 1., 0.)],
-                vec![p3(1., 0., 0.), p3(1., 1., 0.)],
-            ];
-            Surface::new(
-                1,
-                1,
-                knots(),
-                knots(),
-                net,
-                None::<Vec<Vec<rumi_core::units::Ratio>>>,
-            )
-            .unwrap()
-        };
         let mut edges = std::collections::HashMap::new();
         let mut ids = Vec::new();
         // Faces as vertex cycles with outward-consistent travel: each edge is walked once each way.
         let cycles = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
         for cyc in cycles.iter().take(faces) {
-            let s = b.add_surface(patch.clone());
+            // The face's own planar patch S(u, v) = A + u (B - A) + v (C - A), A, B, C its first three vertices.
+            let (pa, pb, pc3) = (pts[cyc[0]], pts[cyc[1]], pts[cyc[2]]);
+            let pd = p3(
+                raw[cyc[1]][0] + raw[cyc[2]][0] - raw[cyc[0]][0],
+                raw[cyc[1]][1] + raw[cyc[2]][1] - raw[cyc[0]][1],
+                raw[cyc[1]][2] + raw[cyc[2]][2] - raw[cyc[0]][2],
+            );
+            let patch = Surface::new(
+                1,
+                1,
+                knots(),
+                knots(),
+                vec![vec![pa, pc3], vec![pb, pd]],
+                None::<Vec<Vec<rumi_core::units::Ratio>>>,
+            )
+            .unwrap();
+            let s = b.add_surface(patch);
             let mut trims = Vec::new();
             for k in 0..3 {
                 let (a, z) = (cyc[k], cyc[(k + 1) % 3]);
@@ -437,30 +434,14 @@ mod tests {
             (4, 6, 4)
         );
         let report = b.validate();
-        assert_eq!(
-            report.ran(),
-            [
-                Check::Referential,
-                Check::EulerPoincare,
-                Check::LoopClosure,
-                Check::TrimSense
-            ]
-        );
+        assert_eq!(report.ran(), Check::BREP);
         assert!(report.is_pass(), "{report}");
     }
 
     #[test]
     fn missing_face_breaks_euler() {
         let report = tetrahedron(3).validate();
-        assert_eq!(
-            report.ran(),
-            [
-                Check::Referential,
-                Check::EulerPoincare,
-                Check::LoopClosure,
-                Check::TrimSense
-            ]
-        );
+        assert_eq!(report.ran(), Check::BREP);
         let of = |c: Check| -> Vec<&Site> {
             report
                 .violations()

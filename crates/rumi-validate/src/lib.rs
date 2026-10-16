@@ -42,11 +42,11 @@ pub enum Check {
     EulerPoincare,
     /// B-rep: consecutive trims of a loop meet in parameter space and in 3D.
     LoopClosure,
-    /// B-rep: every edge has two trims of opposite sense (declared; run by a later item).
+    /// B-rep: every edge has two trims of opposite sense.
     TrimSense,
-    /// B-rep: each edge's ends lie within tolerance of its vertices (declared; run by a later item).
+    /// B-rep: each edge's ends lie within tolerance of its vertices.
     VertexOnEdge,
-    /// B-rep: each pcurve through its surface lies on its edge within tolerance (declared; run by a later item).
+    /// B-rep: each pcurve through its surface lies on its edge within tolerance.
     PcurveOnEdge,
 }
 
@@ -263,9 +263,8 @@ impl Validate for VolumeMesh {
 }
 
 impl Validate for Brep {
-    /// Runs the referential checks, then Euler–Poincaré and loop closure if the referential checks
-    /// passed (both follow ids). The other `Check::BREP` checks are declared and not run yet. A B-rep
-    /// with no shell runs all three, over nothing.
+    /// Runs the referential checks, then the rest of `Check::BREP` if the referential checks
+    /// passed (the others follow ids). A B-rep with no shell runs all of them, over nothing.
     fn validate(&self) -> Report {
         brep::validate(self)
     }
