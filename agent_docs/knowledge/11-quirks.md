@@ -133,3 +133,7 @@
   (correct -17.908), at (1, 1) it gives -9.949 (correct -19.898), the same as its `uder`. Degree 2 is right, `uvder`,
   `uder`, `vder` and `subs` are right. `rumi-nurbs`'s oracle compares S_uu and S_vv against a central difference of
   `uder` and `vder` instead (`NURBS_FD_STEP`, `NURBS_FD_ORACLE`).
+- 2026-10-15 (#766, review M3 round 1) — correction to the #762 line above: truck-geometry 0.5's `uuder`/`vvder` bug
+  also hits non-rational `BSplineSurface` at degree 3, not only rational surfaces. Evidence: degrees (2, 3),
+  kv = [0,0,0,0,2,2,2,2]. At (0.2, 0.7) truck's `vvder` z is -1.171875, while rumi and a central difference of S_v
+  give -2.34375; at (0.7, 1.3) the sign flips. truck is off by a factor of 2.
