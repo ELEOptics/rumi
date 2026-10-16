@@ -861,4 +861,446 @@ mod tests {
             }
         }
     }
+
+    /// What a frame file gets wrong, if anything.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fault {
+        None,
+        /// Both bounds of the top face are `FACE_OUTER_BOUND`.
+        TwoOuter,
+        /// The shell leaves out one face.
+        DropFace,
+        /// The shell names an instance that does not exist.
+        MissingFace,
+        /// One vertex point has two coordinates.
+        ShortPoint,
+    }
+
+    /// The options of [`frame`].
+    #[derive(Clone, Copy)]
+    struct Frame {
+        /// Every `ADVANCED_FACE` is `.F.` and every plane axis is flipped.
+        face_flip: bool,
+        /// Every bound is `.F.`, its loop listed backwards.
+        bound_flip: bool,
+        /// Every `EDGE_CURVE` is `.F.`, its line running from end to start.
+        edge_flip: bool,
+        /// Coordinates in metres, not millimetres.
+        metres: bool,
+        fault: Fault,
+    }
+
+    const PLAIN: Frame = Frame {
+        face_flip: false,
+        bound_flip: false,
+        edge_flip: false,
+        metres: false,
+        fault: Fault::None,
+    };
+
+    fn sub(a: V, b: V) -> V {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    /// A 30 x 30 x 10 mm frame with a 10 x 10 hole through it (0..30, hole 10..20), as minimal STEP.
+    fn frame(o: Frame) -> String {
+        let k = if o.metres { 1e-3 } else { 1.0 };
+        let mut lines: Vec<String> = Vec::new();
+        let mut next = 0u64;
+        let mut add = |lines: &mut Vec<String>, body: String| -> u64 {
+            next += 1;
+            lines.push(format!("#{next}={body};"));
+            next
+        };
+        let unit = if o.metres {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.))"
+        } else {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))"
+        };
+        add(&mut lines, unit.into());
+        let pt = |lines: &mut Vec<String>,
+                  add: &mut dyn FnMut(&mut Vec<String>, String) -> u64,
+                  p: V| {
+            add(
+                lines,
+                format!(
+                    "CARTESIAN_POINT('',({:?},{:?},{:?}))",
+                    p[0] * k,
+                    p[1] * k,
+                    p[2] * k
+                ),
+            )
+        };
+        let dir = |lines: &mut Vec<String>,
+                   add: &mut dyn FnMut(&mut Vec<String>, String) -> u64,
+                   d: V| {
+            add(
+                lines,
+                format!("DIRECTION('',({:?},{:?},{:?}))", d[0], d[1], d[2]),
+            )
+        };
+        // Vertices 0..8 are the outer corners (bottom ring, top ring), 8..16 the hole's.
+        let ring = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
+        let hole = [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0]];
+        let mut corner: Vec<V> = Vec::new();
+        for r in [&ring, &hole] {
+            for z in [0.0, 10.0] {
+                for c in r {
+                    corner.push([c[0], c[1], z]);
+                }
+            }
+        }
+        let mut vertex = Vec::new();
+        for (i, c) in corner.iter().enumerate() {
+            let p = if i == 0 && o.fault == Fault::ShortPoint {
+                add(&mut lines, "CARTESIAN_POINT('',(0.,0.))".into())
+            } else {
+                pt(&mut lines, &mut add, *c)
+            };
+            vertex.push(add(&mut lines, format!("VERTEX_POINT('',#{p})")));
+        }
+        let at = |ringno: usize, z: usize, i: usize| ringno * 8 + z * 4 + i % 4;
+        // Faces: (outward normal, loops as vertex cycles).
+        let mut faces: Vec<(V, Vec<Vec<usize>>)> = Vec::new();
+        for (z, n) in [(0, [0.0, 0.0, -1.0]), (1, [0.0, 0.0, 1.0])] {
+            faces.push((
+                n,
+                vec![
+                    (0..4).map(|i| at(0, z, i)).collect(),
+                    (0..4).map(|i| at(1, z, i)).collect(),
+                ],
+            ));
+        }
+        let side =
+            |r: usize, i: usize| vec![at(r, 0, i), at(r, 0, i + 1), at(r, 1, i + 1), at(r, 1, i)];
+        for (i, n) in [
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            faces.push((n, vec![side(0, i)]));
+        }
+        for (i, n) in [
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            faces.push((n, vec![side(1, i)]));
+        }
+        // Edges by vertex pair, start the lower index.
+        let mut edge: std::collections::BTreeMap<(usize, usize), u64> = Default::default();
+        let mut face_ids = Vec::new();
+        for (n, loops) in &faces {
+            let mut bounds = Vec::new();
+            for (li, cyc) in loops.iter().enumerate() {
+                // Counter-clockwise about the outward normal for the outer loop, clockwise for a hole.
+                let mut cyc = cyc.clone();
+                let mut turn = 0.0;
+                for i in 0..cyc.len() {
+                    let (a, b, c) = (
+                        corner[cyc[i]],
+                        corner[cyc[(i + 1) % cyc.len()]],
+                        corner[cyc[(i + 2) % cyc.len()]],
+                    );
+                    let w = cross(sub(b, a), sub(c, b));
+                    turn += w[0] * n[0] + w[1] * n[1] + w[2] * n[2];
+                }
+                if (turn > 0.0) != (li == 0) {
+                    cyc.reverse();
+                }
+                let mut oriented = Vec::new();
+                for i in 0..cyc.len() {
+                    let (a, b) = (cyc[i], cyc[(i + 1) % cyc.len()]);
+                    let key = (a.min(b), a.max(b));
+                    let ec = *edge.entry(key).or_insert_with(|| {
+                        let (s, e) = (corner[key.0], corner[key.1]);
+                        let (from, to) = if o.edge_flip { (e, s) } else { (s, e) };
+                        let p = pt(&mut lines, &mut add, from);
+                        let d = dir(&mut lines, &mut add, unit_vector(sub(to, from)));
+                        let v = add(&mut lines, format!("VECTOR('',#{d},1.)"));
+                        let l = add(&mut lines, format!("LINE('',#{p},#{v})"));
+                        let sense = if o.edge_flip { ".F." } else { ".T." };
+                        add(
+                            &mut lines,
+                            format!(
+                                "EDGE_CURVE('',#{},#{},#{l},{sense})",
+                                vertex[key.0], vertex[key.1]
+                            ),
+                        )
+                    });
+                    let forward = a == key.0;
+                    oriented.push((ec, forward));
+                }
+                if o.bound_flip {
+                    oriented.reverse();
+                }
+                let oes: Vec<String> = oriented
+                    .iter()
+                    .map(|&(ec, forward)| {
+                        let flag = if forward != o.bound_flip {
+                            ".T."
+                        } else {
+                            ".F."
+                        };
+                        let id = add(&mut lines, format!("ORIENTED_EDGE('',*,*,#{ec},{flag})"));
+                        format!("#{id}")
+                    })
+                    .collect();
+                let lp = add(&mut lines, format!("EDGE_LOOP('',({}))", oes.join(",")));
+                let outer = li == 0 || (o.fault == Fault::TwoOuter && n[2] == 1.0);
+                let name = if outer {
+                    "FACE_OUTER_BOUND"
+                } else {
+                    "FACE_BOUND"
+                };
+                let ori = if o.bound_flip { ".F." } else { ".T." };
+                bounds.push(format!(
+                    "#{}",
+                    add(&mut lines, format!("{name}('',#{lp},{ori})"))
+                ));
+            }
+            let first = corner[loops[0][0]];
+            let origin = pt(&mut lines, &mut add, first);
+            let axis = if o.face_flip {
+                [-n[0], -n[1], -n[2]]
+            } else {
+                *n
+            };
+            let axis = dir(&mut lines, &mut add, axis);
+            let ref_d = {
+                let a = loops[0][0];
+                let b = loops[0][1];
+                dir(&mut lines, &mut add, unit_vector(sub(corner[b], corner[a])))
+            };
+            let frame = add(
+                &mut lines,
+                format!("AXIS2_PLACEMENT_3D('',#{origin},#{axis},#{ref_d})"),
+            );
+            let plane = add(&mut lines, format!("PLANE('',#{frame})"));
+            let sense = if o.face_flip { ".F." } else { ".T." };
+            face_ids.push(add(
+                &mut lines,
+                format!("ADVANCED_FACE('',({}),#{plane},{sense})", bounds.join(",")),
+            ));
+        }
+        let mut listed: Vec<String> = face_ids.iter().map(|f| format!("#{f}")).collect();
+        match o.fault {
+            Fault::DropFace => {
+                listed.pop();
+            }
+            Fault::MissingFace => listed[0] = "#9999".into(),
+            _ => {}
+        }
+        let shell = add(
+            &mut lines,
+            format!("CLOSED_SHELL('',({}))", listed.join(",")),
+        );
+        let solid = add(&mut lines, format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+        let context = add(
+            &mut lines,
+            "PRODUCT_DEFINITION_CONTEXT('part definition',$,'design')".into(),
+        );
+        let pc = add(&mut lines, "PRODUCT_CONTEXT('',$,'mechanical')".into());
+        let product = add(&mut lines, format!("PRODUCT('frame','frame','',(#{pc}))"));
+        let pdf = add(
+            &mut lines,
+            format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"),
+        );
+        let pd = add(
+            &mut lines,
+            format!("PRODUCT_DEFINITION('design','',#{pdf},#{context})"),
+        );
+        let pds = add(&mut lines, format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+        let rep = add(
+            &mut lines,
+            format!("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{solid}),$)"),
+        );
+        add(
+            &mut lines,
+            format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"),
+        );
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('frame','',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
+            lines.join("\n")
+        )
+    }
+
+    fn unit_vector(v: V) -> V {
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / n, v[1] / n, v[2] / n]
+    }
+
+    fn read_frame(o: Frame) -> Result<StepModel, Error> {
+        read(frame(o).as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+    }
+
+    /// The frame's closed-form answers: genus 1, 10 faces, 24 edges, 0..30 x 0..30 x 0..10 mm, and the
+    /// 30 x 30 loop outer on the top and bottom faces.
+    fn assert_frame(name: &str, m: &StepModel) {
+        assert_eq!(m.solids.len(), 1, "{name}");
+        let b = &m.solids[0].brep;
+        passes(name, b);
+        assert_eq!(b.shells()[0].genus, 1, "{name}");
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 24), "{name}");
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        let (lo, hi) = bbox(b);
+        for k in 0..3 {
+            assert!(lo[k].abs() <= tol, "{name}: {lo:?}");
+            assert!(
+                (hi[k] - [30.0, 30.0, 10.0][k]).abs() <= tol,
+                "{name}: {hi:?}"
+            );
+        }
+        let mut two_loop_faces = 0;
+        for f in b.faces().iter().filter(|f| f.loops.len() == 2) {
+            two_loop_faces += 1;
+            let outer = b.loop_(f.loops[0]);
+            assert_eq!(outer.kind, LoopKind::Outer, "{name}");
+            let xs: Vec<f64> = outer
+                .trims
+                .iter()
+                .map(|&t| b.vertex(b.trim(t).vertices[0]).point.x.value())
+                .collect();
+            let width = xs.iter().cloned().fold(f64::MIN, f64::max)
+                - xs.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(
+                (width - 30.0).abs() <= tol,
+                "{name}: outer loop {width} wide"
+            );
+        }
+        assert_eq!(two_loop_faces, 2, "{name}");
+    }
+
+    #[test]
+    fn frame_same_sense_combinations_agree() {
+        // oracle: closed-form, the 30 x 30 x 10 mm frame with a 10 x 10 hole: genus 1 (V 16 - E 24 + F 10 - R 2 = 0).
+        let cases = [
+            ("plain", PLAIN),
+            (
+                "face .F.",
+                Frame {
+                    face_flip: true,
+                    ..PLAIN
+                },
+            ),
+            (
+                "bound .F.",
+                Frame {
+                    bound_flip: true,
+                    ..PLAIN
+                },
+            ),
+            (
+                "edge .F.",
+                Frame {
+                    edge_flip: true,
+                    ..PLAIN
+                },
+            ),
+        ];
+        for (name, o) in cases {
+            let m = read_frame(o).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_frame(name, &m);
+        }
+    }
+
+    #[test]
+    fn frame_in_metres_matches_mm() {
+        // oracle: closed-form, the same frame spelt in metres reads to the same millimetre model.
+        let mm = read_frame(PLAIN).unwrap();
+        let m = read_frame(Frame {
+            metres: true,
+            ..PLAIN
+        })
+        .unwrap();
+        assert_frame("metres", &m);
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        let (a, b) = (bbox(&mm.solids[0].brep), bbox(&m.solids[0].brep));
+        for k in 0..3 {
+            assert!((a.0[k] - b.0[k]).abs() <= tol && (a.1[k] - b.1[k]).abs() <= tol);
+        }
+    }
+
+    #[test]
+    fn outer_bound_is_reported() {
+        // oracle: closed-form, a face with two FACE_OUTER_BOUNDs has no single outer loop (spec E3-06, "Topology").
+        let e = read_frame(Frame {
+            fault: Fault::TwoOuter,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(matches!(e, Error::OuterBound { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn genus_is_reported() {
+        // oracle: closed-form, nine of the frame's ten faces give V 16 - E 24 + F 9 - R 2 = -1, odd.
+        let e = read_frame(Frame {
+            fault: Fault::DropFace,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Genus {
+                    v: 16,
+                    e: 24,
+                    f: 9,
+                    r: 2,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn dangling_is_reported() {
+        // oracle: closed-form, the shell names #9999, which the file does not hold.
+        let e = read_frame(Frame {
+            fault: Fault::MissingFace,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Dangling {
+                    id: 9999,
+                    expected: "ADVANCED_FACE"
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn bad_parameter_is_reported() {
+        // oracle: closed-form, a point has three coordinates.
+        let e = read_frame(Frame {
+            fault: Fault::ShortPoint,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::BadParameter {
+                    entity: "CARTESIAN_POINT",
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
 }
