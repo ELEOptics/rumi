@@ -25,8 +25,13 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
 }
 
-fn run(stem: &str) -> StepSummary {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rumi-step-import-{stem}"));
+/// The runs root of one test on one fixture; per test so parallel tests never delete each other's run.
+fn runs_root(test: &str, stem: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rumi-step-import-{test}-{stem}"))
+}
+
+fn run(test: &str, stem: &str) -> StepSummary {
+    let root = runs_root(test, stem);
     let _ = std::fs::remove_dir_all(&root);
     let (run, summary) = step_import(&fixtures().join(format!("{stem}.step")), &root)
         .unwrap_or_else(|e| panic!("{stem}: {e}"));
@@ -56,8 +61,16 @@ fn assert_bbox(b: &StepBbox, min: [f64; 3], max: [f64; 3], what: &str) {
 }
 
 #[test]
+fn each_test_has_its_own_runs_root() {
+    assert_ne!(
+        runs_root("bar_summary_matches_its_geometry", "bar"),
+        runs_root("recorded_summaries_reproduce", "bar")
+    );
+}
+
+#[test]
 fn bar_summary_matches_its_geometry() {
-    let s = run("bar");
+    let s = run("bar_summary_matches_its_geometry", "bar");
     assert_eq!(s.gmsh_version, GMSH_VERSION);
     assert!(!s.occt_version.is_empty());
     assert_eq!(s.free_curves, 0);
@@ -80,7 +93,7 @@ fn recorded_summaries_reproduce() {
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let recorded = StepSummary::from_json(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let got = run(stem);
+        let got = run("recorded_summaries_reproduce", stem);
         assert_eq!(got.gmsh_version, recorded.gmsh_version, "{stem}");
         assert_eq!(got.occt_version, recorded.occt_version, "{stem}");
         assert_eq!(got.free_curves, recorded.free_curves, "{stem}");
