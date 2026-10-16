@@ -2,7 +2,7 @@
 //!
 //! A [`Brep`] is built only through [`BrepBuilder`]. Field names follow ON_Brep. Derived fields
 //! (`Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face`, `Trim::kind`) are filled by
-//! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; `move_vertex` calls it in debug builds.
+//! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; `build()` and `move_vertex` call it in debug builds.
 
 mod builder;
 
@@ -293,14 +293,14 @@ impl Brep {
 
     /// Runs the stored checker after a mutation, in debug builds only.
     #[cfg(debug_assertions)]
-    fn debug_check(&self, op: &str) {
+    pub(crate) fn debug_check(&self, op: &str) {
         if let Err(failure) = self.checker.check(self) {
             panic!("{op} left a B-rep that fails a check: {failure}");
         }
     }
 
     #[cfg(not(debug_assertions))]
-    fn debug_check(&self, _op: &str) {}
+    pub(crate) fn debug_check(&self, _op: &str) {}
 }
 
 arena! {

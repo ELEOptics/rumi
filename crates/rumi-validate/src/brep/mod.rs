@@ -25,8 +25,8 @@ pub(crate) fn validate(brep: &Brep) -> Report {
 }
 
 /// The [`BrepChecker`] of `rumi-validate` (ADR-0026): runs `Check::BREP` and fails with the first violation,
-/// naming its check, site and reason. Pass it to `BrepBuilder::new`; in debug builds every mutating
-/// `rumi-brep` operation then runs it.
+/// naming its check, site and reason. Pass it to `BrepBuilder::new`; in debug builds `build()` and every mutating
+/// `rumi-brep` operation then run it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BrepChecks;
 

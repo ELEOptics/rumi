@@ -517,6 +517,7 @@ impl BrepBuilder {
                 }
             };
         }
+        brep.debug_check("build");
         Ok(brep)
     }
 }
@@ -861,9 +862,14 @@ mod tests {
         let count = std::sync::Arc::new(Counting::default());
         let b = BrepBuilder::new(Shared(count.clone()));
         let brep = b.build().expect("empty builds");
-        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // CR #810: a debug build runs the checker once at the end of `build()`; a release build never does.
+        let at_build = usize::from(cfg!(debug_assertions));
+        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), at_build);
         brep.checker().check(&brep).expect("counting passes");
-        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            count.0.load(std::sync::atomic::Ordering::SeqCst),
+            at_build + 1
+        );
         let plain = BrepBuilder::new(NoChecker).build().unwrap();
         assert_eq!(brep, plain, "the checker is outside equality");
         assert_eq!(format!("{brep:?}"), format!("{plain:?}"));

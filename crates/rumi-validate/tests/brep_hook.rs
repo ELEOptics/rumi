@@ -37,3 +37,16 @@ fn debug_build_checks_after_mutation() {
         .unwrap_or_default();
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
+
+#[test]
+fn debug_build_checks_after_build() {
+    // oracle: spec E1-06 Operations that mutate (`build()` is a mutating operation).
+    let err = catch_unwind(|| unit_box_with(Defect::OpenLoop, BrepChecks))
+        .expect_err("a build that fails a check panics in a debug build");
+    let msg = err
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(msg.contains("loop-closure"), "panic message: {msg}");
+}
