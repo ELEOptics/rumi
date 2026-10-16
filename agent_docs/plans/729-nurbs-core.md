@@ -154,7 +154,7 @@ Demo: `scripts/tests/check-tests-touched-exempt.test.sh` passes, its moved-`"""`
 | [#738] | A test pins `FaceMap` and `RegionName` as `gmsh_failed` from both `gmsh_error_kind` and `gmsh_kind`, as `flattened_names_error_is_io`'s doc comment claims (review M1 round 1, finding 1) | a new test, not a widened one, because existing assertions are immutable (ADR-0011); considered dropping the doc clause (leaves [#728]'s split half-pinned) | `crates/rumi-mcp/src/tools.rs` | `flattened_face_map_and_region_name_errors_are_gmsh_failed` (oracle: `spec` E8-01:91) | [#728] |
 | [#739] | `check-tests-touched.sh:62`'s inline comment says only the lines strictly inside the module docstring are exempt, matching the header (review M1 round 1, finding 2) | forced (the comment contradicts the code since [#719]) | `scripts/check-tests-touched.sh` | none (comment-only `.sh`, outside `SRC_RE`) | [#719] |
 
-### M2: the move spec, and NURBS curves in rumi GitHub: `P729 M2: NURBS curves`
+### M2: the move spec, and NURBS curves in rumi ✅ done 2026-10-15 GitHub: `P729 M2: NURBS curves`
 
 Demo: the approved spec on its issue; `cargo test -p rumi-nurbs` runs `curves_match_truck` (2D and 3D) and
 `circle_is_exact` green, the surface tests ignored citing M3's item. Proves: O3
@@ -212,6 +212,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 [#745] (user): accept. CR [#744] (the E1-05 spec's truncated `KNOT_ROUND_OFF` row, reported by the [#732] worker) accepted; becomes [#746] in M2.
 - 2026-10-15 headless: review M2 round 1: 3 blocking, filed as CRs [#748], [#749], [#750] and accepted (spec- and invariant-conforming), becoming [#751], [#753], [#752]; backlog finding 6 pulled in as [#754]; findings 4, 5 left as [#755], [#756] (row: milestone acceptance within the plan).
 - 2026-10-15 headless: review M2 round 2: 0 blocking, all five carried CRs resolved; backlog findings 1 and 2 pulled in as [#757], [#758] (small, named, in `basis.rs`, which M2 changed), so M2 is not ticked until a later round says 0 blocking with nothing pulled in (row: milestone acceptance within the plan).
+- 2026-10-15 headless: review M2 round 3: 0 blocking, all five carried CRs resolved, 1 backlog, nothing pulled in. The backlog finding is filed as [#759] and not pulled in, because the fix it names makes only the order-0 entry of `basis::derivative` at the last knot consistent; orders 1..n need a left-limit design the finding does not give. M2 is ticked. The full `scripts/check.sh` is green on cfa45ca (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-15 headless: M2 accepted. Every acceptance test has a machine oracle: the spec is approved on [#741], and O3 is `reference` truck-geometry and `closed-form` circle (row: milestone acceptance within the plan).
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -245,4 +247,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#756]: https://github.com/ELEOptics/rumi/issues/756
 [#757]: https://github.com/ELEOptics/rumi/issues/757
 [#758]: https://github.com/ELEOptics/rumi/issues/758
+[#759]: https://github.com/ELEOptics/rumi/issues/759
 [#94]: https://github.com/ELEOptics/rumi/issues/94
