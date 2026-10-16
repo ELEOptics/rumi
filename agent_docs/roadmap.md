@@ -5,8 +5,8 @@ Goal: the geometry, meshing and thermal-structural half of STOP (structural-ther
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
 phos wraps phos-core and rumi in a GUI (ADR-0017). Architecture and data flow: `README.md`.
-ADRs: 0001–0027 (0001, 0002 and 0008 superseded in part by 0015, 0013 and 0014). 0003, 0006, 0007, 0009–0021 and 0023–0027
-accepted (0003: port the ON_Brep data model, go at O's M1 [#801]; 0026: a `BrepChecker` taken by `BrepBuilder::new`, debug builds
+ADRs: 0001–0028 (0001, 0002, 0003 and 0008 superseded in part by 0015, 0013, 0028 and 0014). 0006, 0007, 0009–0021 and 0023–0028
+accepted (0003, superseded in part: port the ON_Brep data model, go at O's M1 [#801], its `rumi-step`-on-`ruststep` clause replaced by 0028's own Part 21 reader; 0026: a `BrepChecker` taken by `BrepBuilder::new`, debug builds
 check after `build()` and every mutator; 0027: per-entity tolerances, widened by `build()` to the gaps it finds; 0016: in-house solvers on faer, CalculiX as the external oracle; 0017: aurora renamed phos-core; 0018: field export;
 0019: mount idealizations; 0020: materials by value; 0021: the validate check list grows; 0023: the triplet's optical faces are
 phos-core's interface indices `opt:0`–`opt:5`; 0024: quadratic tets as mid-edge arrays beside the corner arrays, accepted at
