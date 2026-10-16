@@ -874,6 +874,8 @@ mod tests {
         MissingFace,
         /// One vertex point has two coordinates.
         ShortPoint,
+        /// The length unit is micrometres, which the reader does not support.
+        MicroUnit,
     }
 
     /// The options of [`frame`].
@@ -912,7 +914,9 @@ mod tests {
             lines.push(format!("#{next}={body};"));
             next
         };
-        let unit = if o.metres {
+        let unit = if o.fault == Fault::MicroUnit {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MICRO.,.METRE.))"
+        } else if o.metres {
             "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.))"
         } else {
             "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))"
@@ -1299,6 +1303,33 @@ mod tests {
                     entity: "CARTESIAN_POINT",
                     ..
                 }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn units_is_reported() {
+        // oracle: closed-form, micrometres are not milli, centi, kilo or none (spec E3-06, "Units").
+        let e = read_frame(Frame {
+            fault: Fault::MicroUnit,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(matches!(e, Error::Units { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn brep_is_reported() {
+        // oracle: closed-form, a tolerance a thousandth of BREP_FLOOR is below BREP_FLOOR, which build() refuses (spec E3-06, "Errors").
+        let below_floor = DistTol::new(Length::new(
+            rumi_core::tolerance::BREP_FLOOR.length().value() / 1000.0,
+        ));
+        let e = read(frame(PLAIN).as_bytes(), below_floor, BrepChecks).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Brep(rumi_brep::BrepError::ToleranceBelowFloor { .. })
             ),
             "{e:?}"
         );
