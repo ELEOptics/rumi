@@ -1,7 +1,8 @@
 //! `BrepBuilder`: collects entities, then `build()` resolves every id and derives the back-references.
 
 use crate::*;
-use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, KNOT_ROUND_OFF};
+use rumi_core::tolerance::{BREP_DEFAULT, BREP_FLOOR, IMPORT_BOOLEAN, KNOT_ROUND_OFF};
+use rumi_core::units::{Length, Vector3};
 
 /// Why `build()` refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -22,6 +23,33 @@ pub enum BrepError {
         entity: &'static str,
         /// Its index.
         id: u32,
+    },
+    /// A vertex or edge tolerance is below `BREP_FLOOR` (ADR-0027).
+    #[error("{entity} {id} has tolerance {} mm, below the floor", .value.length().value())]
+    ToleranceBelowFloor {
+        /// Entity kind, `"vertex"` or `"edge"`.
+        entity: &'static str,
+        /// Its index.
+        id: u32,
+        /// The tolerance given.
+        value: DistTol,
+    },
+    /// The vertex-to-edge-end gap exceeds the ceiling: the model needs healing, not a wider tolerance.
+    #[error(
+        "{entity} {id} needs tolerance {} mm, above the ceiling {} mm",
+        .needed.length().value(), .ceiling.length().value()
+    )]
+    ToleranceAboveCeiling {
+        /// Entity kind, `"vertex"` or `"edge"`.
+        entity: &'static str,
+        /// Its index.
+        id: u32,
+        /// The tolerance it has.
+        value: DistTol,
+        /// The tolerance the gap needs.
+        needed: DistTol,
+        /// The ceiling in force.
+        ceiling: DistTol,
     },
     /// An entity is not in exactly one owner, or an input disagrees with itself.
     #[error("mismatch: {0}")]
@@ -52,6 +80,19 @@ pub struct TrimInput {
     pub curve: Curve2DId,
     /// Sub-interval of the pcurve's domain.
     pub domain: (Param, Param),
+}
+
+/// A tolerance `build()` raised to cover a vertex-to-edge-end gap (ADR-0027 propagation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Widened {
+    /// Entity kind, `"vertex"` or `"edge"`.
+    pub entity: &'static str,
+    /// Its index.
+    pub id: u32,
+    /// The tolerance it was given.
+    pub from: DistTol,
+    /// The tolerance it gets.
+    pub to: DistTol,
 }
 
 /// Collects entities; ids may be given before their targets are added, `build()` checks them.
@@ -98,6 +139,96 @@ fn within(
     }
 }
 
+/// A given tolerance must lie in `[BREP_FLOOR, ceiling]`. Above the ceiling, `needed` is the given value.
+fn in_range(
+    entity: &'static str,
+    id: u32,
+    value: DistTol,
+    ceiling: DistTol,
+) -> Result<(), BrepError> {
+    if value < BREP_FLOOR {
+        Err(BrepError::ToleranceBelowFloor { entity, id, value })
+    } else if value > ceiling {
+        Err(BrepError::ToleranceAboveCeiling {
+            entity,
+            id,
+            value,
+            needed: value,
+            ceiling,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn dist(a: Point3, b: Point3) -> f64 {
+    let d = |p: Length, q: Length| p.value() - q.value();
+    d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
+}
+
+/// The tolerances that must rise to cover each vertex-to-edge-end gap, edges first. An edge or
+/// vertex with an unresolved id or an unevaluable curve end contributes nothing; `build()` has
+/// rejected those before it calls this.
+fn widenings(b: &Brep) -> Vec<Widened> {
+    let mut edge_need = vec![0.0_f64; b.edges.len()];
+    let mut vertex_need = vec![0.0_f64; b.vertices.len()];
+    for (i, e) in b.edges.iter().enumerate() {
+        let (Some(c), [Some(v0), Some(v1)]) = (
+            b.curves3d.get(e.curve.index()),
+            e.vertices.map(|v| b.vertices.get(v.index())),
+        ) else {
+            continue;
+        };
+        let (Ok(p0), Ok(p1)) = (c.evaluate(e.domain.0), c.evaluate(e.domain.1)) else {
+            continue;
+        };
+        for (v, vid, p) in [(v0, e.vertices[0], p0), (v1, e.vertices[1], p1)] {
+            let gap = dist(v.point, p);
+            edge_need[i] = edge_need[i].max(gap);
+            vertex_need[vid.index()] = vertex_need[vid.index()].max(gap);
+        }
+    }
+    let mut out = Vec::new();
+    let mut push = |entity: &'static str, id: usize, from: DistTol, need: f64| {
+        if need > from.length().value() {
+            out.push(Widened {
+                entity,
+                id: u32::try_from(id).expect("arena index fits u32"),
+                from,
+                to: DistTol::new(Length::new(need)),
+            });
+        }
+    };
+    for (i, e) in b.edges.iter().enumerate() {
+        push("edge", i, e.tolerance, edge_need[i]);
+    }
+    for (i, v) in b.vertices.iter().enumerate() {
+        push("vertex", i, v.tolerance, vertex_need[i]);
+    }
+    out
+}
+
+/// The largest `|S_u|` and `|S_v|` (mm per unit parameter) over a 5 x 5 grid of the surface domain.
+fn surface_scale(s: &Surface) -> Result<[f64; 2], BrepError> {
+    const GRID: usize = 5;
+    let ((u0, u1), (v0, v1)) = s.domains();
+    let at = |a: Param, z: Param, i: usize| {
+        Param::new(a.value() + (z.value() - a.value()) * i as f64 / (GRID - 1) as f64)
+    };
+    let norm = |v: Vector3| v.x.value().hypot(v.y.value()).hypot(v.z.value());
+    let mut g = [0.0_f64; 2];
+    for i in 0..GRID {
+        for j in 0..GRID {
+            let p = s
+                .partials(at(u0, u1, i), at(v0, v1, j), 1)
+                .map_err(|e| BrepError::Mismatch(format!("surface partials: {e}")))?;
+            g[0] = g[0].max(norm(p[1]));
+            g[1] = g[1].max(norm(p[2]));
+        }
+    }
+    Ok(g)
+}
+
 impl BrepBuilder {
     /// An empty builder with the default ceiling, `IMPORT_BOOLEAN`.
     pub fn new() -> Self {
@@ -127,28 +258,47 @@ impl BrepBuilder {
     pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
         SurfaceId(push(&mut self.brep.surfaces, s))
     }
-    /// Add a vertex with the programmatic default tolerance (`COINCIDENT`, ADR-0027's `BREP_DEFAULT`).
+    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved.
+    pub fn widened(&self) -> Vec<Widened> {
+        widenings(&self.brep)
+    }
+
+    /// Add a vertex with the programmatic default tolerance, `BREP_DEFAULT`.
     pub fn add_vertex(&mut self, point: Point3) -> VertexId {
+        self.add_vertex_tol(point, BREP_DEFAULT)
+    }
+    /// Add a vertex with an explicit tolerance (an importer's import tolerance).
+    pub fn add_vertex_tol(&mut self, point: Point3, tolerance: DistTol) -> VertexId {
         let v = Vertex {
             point,
-            tolerance: COINCIDENT,
+            tolerance,
             edges: Vec::new(),
         };
         VertexId(push(&mut self.brep.vertices, v))
     }
-    /// Add an edge with the default tolerance.
+    /// Add an edge with the default tolerance, `BREP_DEFAULT`.
     pub fn add_edge(
         &mut self,
         curve: Curve3DId,
         domain: (Param, Param),
         vertices: [VertexId; 2],
     ) -> EdgeId {
+        self.add_edge_tol(curve, domain, vertices, BREP_DEFAULT)
+    }
+    /// Add an edge with an explicit tolerance (an importer's import tolerance).
+    pub fn add_edge_tol(
+        &mut self,
+        curve: Curve3DId,
+        domain: (Param, Param),
+        vertices: [VertexId; 2],
+        tolerance: DistTol,
+    ) -> EdgeId {
         let e = Edge {
             curve,
             domain,
             vertices,
             trims: Vec::new(),
-            tolerance: COINCIDENT,
+            tolerance,
         };
         EdgeId(push(&mut self.brep.edges, e))
     }
@@ -203,6 +353,7 @@ impl BrepBuilder {
 
     /// Resolve every id, derive the back-references and trim kinds, and return the B-rep.
     pub fn build(self) -> Result<Brep, BrepError> {
+        let ceiling = self.ceiling();
         let Self {
             mut brep, kinds, ..
         } = self;
@@ -252,6 +403,32 @@ impl BrepBuilder {
             }
         }
 
+        // Tolerances: the floor, then widening to the vertex-to-edge-end gaps within the ceiling.
+        for (i, v) in (0u32..).zip(&b.vertices) {
+            in_range("vertex", i, v.tolerance, ceiling)?;
+        }
+        for (i, e) in (0u32..).zip(&b.edges) {
+            in_range("edge", i, e.tolerance, ceiling)?;
+        }
+        let widened = widenings(b);
+        for w in &widened {
+            if w.to > ceiling {
+                return Err(BrepError::ToleranceAboveCeiling {
+                    entity: w.entity,
+                    id: w.id,
+                    value: w.from,
+                    needed: w.to,
+                    ceiling,
+                });
+            }
+        }
+        for w in &widened {
+            match w.entity {
+                "edge" => brep.edges[w.id as usize].tolerance = w.to,
+                _ => brep.vertices[w.id as usize].tolerance = w.to,
+            }
+        }
+
         // Back-references: each trim in exactly one loop, each loop in exactly one face.
         let mut trim_loop: Vec<Option<LoopId>> = vec![None; brep.trims.len()];
         for (li, l) in (0u32..).zip(&brep.loops) {
@@ -289,6 +466,27 @@ impl BrepBuilder {
                 brep.vertices[z.index()].edges.push(EdgeId(ei));
             }
         }
+        // Trim ParamTol: the edge (a singular trim: its vertex) tolerance over the surface scale.
+        for i in 0..brep.trims.len() {
+            let t = &brep.trims[i];
+            let dist_tol = match t.edge {
+                Some(e) => brep.edges[e.index()].tolerance,
+                None => brep.vertices[t.vertices[0].index()].tolerance,
+            };
+            let face = &brep.faces[brep.loops[t.loop_.index()].face.index()];
+            let g = surface_scale(brep.surface(face.surface))?;
+            let floor = KNOT_ROUND_OFF.param().value();
+            // A surface with no first derivative anywhere has no scale; take the floor.
+            let tol = g.map(|g| {
+                let p = if g > 0.0 {
+                    dist_tol.length().value() / g
+                } else {
+                    floor
+                };
+                ParamTol::new(Param::new(p.max(floor)))
+            });
+            brep.trims[i].tolerance = tol;
+        }
         for (i, k) in kinds.iter().enumerate() {
             if k.is_some() {
                 continue;
@@ -316,6 +514,7 @@ impl BrepBuilder {
 mod tests {
     // oracle: spec E1-06 preconditions (every input id must name an entity already added)
     use super::*;
+    use rumi_core::tolerance::{BREP_FLOOR, NURBS_ORACLE};
     use rumi_core::units::{Length, Point2, Ratio};
 
     fn p3(x: f64, y: f64, z: f64) -> Point3 {
@@ -421,5 +620,141 @@ mod tests {
             core,
             rumi_core::Error::Failed { what: "brep", .. }
         ));
+    }
+
+    /// One square-ish face: a line edge from `(0,0,0)` to `(1,0,0)`, its end vertex placed at `end`,
+    /// on a plane scaled to `scale_u` in u.
+    fn one_edge(
+        b: &mut BrepBuilder,
+        end: Point3,
+        scale_u: f64,
+        tols: Option<DistTol>,
+    ) -> (VertexId, VertexId, EdgeId, TrimId) {
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+            vec![p3(scale_u, 0., 0.), p3(scale_u, 1., 0.)],
+        ];
+        let s =
+            b.add_surface(Surface::new(1, 1, k.clone(), k, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let (v0, v1) = match tols {
+            Some(t) => (
+                b.add_vertex_tol(p3(0., 0., 0.), t),
+                b.add_vertex_tol(end, t),
+            ),
+            None => (b.add_vertex(p3(0., 0., 0.)), b.add_vertex(end)),
+        };
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        (v0, v1, e, t)
+    }
+
+    #[test]
+    fn vertex_gap_widens_edge_tolerance() {
+        // oracle: spec E1-06 Tolerances (widen to the gap, never tighten)
+        let gap = DistTol::new(Length::new(3e-6));
+        let mut b = BrepBuilder::new();
+        let (v0, v1, e, _) = one_edge(&mut b, p3(1. + 3e-6, 0., 0.), 1.0, None);
+        let w = b.widened();
+        let brep = b.build().expect("gap is under the ceiling");
+        let near = |a: DistTol, want: DistTol| {
+            (a.length().value() - want.length().value()).abs()
+                <= NURBS_ORACLE.ratio().value() * want.length().value()
+        };
+        assert!(near(brep.edge(e).tolerance, gap), "edge widened to the gap");
+        assert!(near(brep.vertex(v1).tolerance, gap), "far vertex widened");
+        assert_eq!(brep.vertex(v0).tolerance, BREP_DEFAULT, "near vertex kept");
+        let mut listed: Vec<_> = w.iter().map(|x| (x.entity, x.id)).collect();
+        listed.sort();
+        assert_eq!(listed, vec![("edge", e.0), ("vertex", v1.0)]);
+        assert!(w.iter().all(|x| x.from == BREP_DEFAULT && near(x.to, gap)));
+    }
+
+    #[test]
+    fn gap_above_ceiling_is_an_error() {
+        // oracle: spec E1-06 Tolerances (needed above the ceiling is an error, not a wider tolerance)
+        let mut b = BrepBuilder::new();
+        one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
+        let err = b.build().unwrap_err();
+        match err {
+            BrepError::ToleranceAboveCeiling {
+                entity,
+                needed,
+                ceiling,
+                ..
+            } => {
+                assert_eq!(entity, "edge");
+                assert!(needed > IMPORT_BOOLEAN);
+                assert_eq!(ceiling, IMPORT_BOOLEAN);
+            }
+            other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
+        }
+        // A raised ceiling admits the same gap.
+        let mut b = BrepBuilder::new().with_ceiling(DistTol::new(Length::new(1e-2)));
+        one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
+        b.build().expect("under the raised ceiling");
+    }
+
+    #[test]
+    fn tolerance_below_floor_is_an_error() {
+        // oracle: spec E1-06 Tolerances (BREP_FLOOR)
+        let below = DistTol::new(Length::new(BREP_FLOOR.length().value() * 0.5));
+        let mut b = BrepBuilder::new();
+        one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(below));
+        assert_eq!(
+            b.build().unwrap_err(),
+            BrepError::ToleranceBelowFloor {
+                entity: "vertex",
+                id: 0,
+                value: below
+            }
+        );
+    }
+
+    #[test]
+    fn trim_param_tol_is_edge_tol_over_surface_scale() {
+        // oracle: closed-form, a plane scaled by 2 in u has |S_u| = 2 and |S_v| = 1
+        let mut b = BrepBuilder::new();
+        let (_, _, e, t) = one_edge(&mut b, p3(1., 0., 0.), 2.0, None);
+        let brep = b.build().unwrap();
+        let edge_tol = brep.edge(e).tolerance.length().value();
+        let [u, v] = brep.trim(t).tolerance;
+        let rel = NURBS_ORACLE.ratio().value();
+        assert!((u.param().value() - edge_tol / 2.0).abs() <= rel * edge_tol / 2.0);
+        assert!((v.param().value() - edge_tol).abs() <= rel * edge_tol);
+    }
+
+    #[test]
+    fn explicit_tolerance_above_ceiling_is_an_error() {
+        // oracle: spec E1-06 Outputs (a tolerance outside [BREP_FLOOR, ceiling] is an error)
+        let above = DistTol::new(Length::new(2.0 * IMPORT_BOOLEAN.length().value()));
+        let mut b = BrepBuilder::new();
+        one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(above));
+        assert_eq!(
+            b.build().unwrap_err(),
+            BrepError::ToleranceAboveCeiling {
+                entity: "vertex",
+                id: 0,
+                value: above,
+                needed: above,
+                ceiling: IMPORT_BOOLEAN
+            }
+        );
     }
 }

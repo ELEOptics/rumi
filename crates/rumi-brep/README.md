@@ -14,8 +14,13 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 - `BrepError`: `DanglingReference { entity, id }`, `DomainEmpty`, `Mismatch`; converts to
   `rumi_core::Error::Failed { what: "brep", .. }`.
 
-Entity tolerances are `COINCIDENT` (the value ADR-0027 names `BREP_DEFAULT`) until the ADR-0027 constants land;
-tolerance propagation, the floor and ceiling checks, the mutators and the checker hook are later items.
+Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
+`add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
+(`ToleranceBelowFloor`) or above the ceiling (`ToleranceAboveCeiling`, `needed` = the given value), widens each vertex and edge to its vertex-to-edge-end gap, never tightening, and rejects a gap
+above the ceiling (`with_ceiling`, default `IMPORT_BOOLEAN`; `ToleranceAboveCeiling`). `BrepBuilder::widened()` lists
+what would be widened (call it before `build()`, which consumes the builder). A trim's `ParamTol` is its edge's (a
+singular trim: its vertex's) tolerance over the maximum `|S_u|`, `|S_v|` on a 5 x 5 grid, not below `KNOT_ROUND_OFF`.
+The mutators and the checker hook are later items.
 
 ## Test
 `cargo test -p rumi-brep`.

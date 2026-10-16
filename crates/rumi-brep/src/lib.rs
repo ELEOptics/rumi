@@ -6,7 +6,7 @@
 
 mod builder;
 
-pub use builder::{BrepBuilder, BrepError, TrimInput};
+pub use builder::{BrepBuilder, BrepError, TrimInput, Widened};
 
 use rumi_core::tolerance::{DistTol, ParamTol};
 use rumi_core::units::{Param, Point3};
