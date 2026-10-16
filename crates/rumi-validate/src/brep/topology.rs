@@ -367,8 +367,10 @@ mod tests {
                         .add_curve3d(Curve3D::new(1, knots(), vec![pts[a], pts[z]], None).unwrap());
                     (b.add_edge(c, dom, [verts[a], verts[z]]), a)
                 });
+                // The loop's corners in (u, v), so the pcurves close (loop closure runs on this fixture too).
+                let corner = [p2(0., 0.), p2(1., 0.), p2(0., 1.)];
                 let pc = b.add_curve2d(
-                    Curve2D::new(1, knots(), vec![p2(0., 0.), p2(1., 0.)], None).unwrap(),
+                    Curve2D::new(1, knots(), vec![corner[k], corner[(k + 1) % 3]], None).unwrap(),
                 );
                 trims.push(b.add_trim(TrimInput {
                     edge: Some(edge),
@@ -395,14 +397,20 @@ mod tests {
             (4, 6, 4)
         );
         let report = b.validate();
-        assert_eq!(report.ran(), [Check::Referential, Check::EulerPoincare]);
+        assert_eq!(
+            report.ran(),
+            [Check::Referential, Check::EulerPoincare, Check::LoopClosure]
+        );
         assert!(report.is_pass(), "{report}");
     }
 
     #[test]
     fn missing_face_breaks_euler() {
         let report = tetrahedron(3).validate();
-        assert_eq!(report.ran(), [Check::Referential, Check::EulerPoincare]);
+        assert_eq!(
+            report.ran(),
+            [Check::Referential, Check::EulerPoincare, Check::LoopClosure]
+        );
         assert_eq!(report.violations().len(), 1, "{report}");
         let v = &report.violations()[0];
         assert_eq!(

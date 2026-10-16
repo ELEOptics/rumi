@@ -7,6 +7,7 @@
 mod fixtures;
 
 use fixtures::{Defect, unit_box, unit_cylinder};
+use rumi_validate::{Check, Validate};
 
 /// Every edge has two trims of opposite sense (`CONVENTIONS.md` Orientation).
 fn assert_opposite_senses(b: &rumi_brep::Brep) {
@@ -42,22 +43,32 @@ fn cylinder_counts() {
 }
 
 #[test]
-#[ignore = "#781: the B-rep checkers (#779) and loop closure (#781) are not in yet"]
 fn box_and_cylinder_pass_topology_and_closure() {
-    let _fixtures = (unit_box(Defect::None), unit_cylinder());
-    todo!("run Check::BREP on both: Referential, EulerPoincare, LoopClosure pass (#781)");
+    for (name, b) in [
+        ("box", unit_box(Defect::None)),
+        ("cylinder", unit_cylinder()),
+    ] {
+        let report = b.validate();
+        assert_eq!(
+            report.ran(),
+            [Check::Referential, Check::EulerPoincare, Check::LoopClosure],
+            "{name}"
+        );
+        assert!(report.is_pass(), "{name}: {report}");
+    }
 }
 
 #[test]
-#[ignore = "#781: the B-rep checkers (#779) and loop closure (#781) are not in yet"]
 fn box_missing_a_face_fails_topology() {
-    let _broken = unit_box(Defect::MissingFace);
-    todo!("EulerPoincare fails on the box without its top face (#781)");
+    let report = unit_box(Defect::MissingFace).validate();
+    assert!(!report.is_pass());
+    let failed: Vec<Check> = report.violations().iter().map(|v| v.check).collect();
+    assert!(failed.contains(&Check::EulerPoincare), "{report}");
 }
 
 #[test]
-#[ignore = "#781: the B-rep checkers (#779) and loop closure (#781) are not in yet"]
 fn open_loop_fails_closure() {
-    let _broken = unit_box(Defect::OpenLoop);
-    todo!("LoopClosure fails on the box with one pcurve end moved (#781)");
+    let report = unit_box(Defect::OpenLoop).validate();
+    let failed: Vec<Check> = report.violations().iter().map(|v| v.check).collect();
+    assert_eq!(failed, [Check::LoopClosure], "{report}");
 }

@@ -1,0 +1,111 @@
+//! The loop-closure check of a [`Brep`] (spec E1-06, Checkers, `LoopClosure`).
+
+use rumi_brep::Brep;
+
+use crate::{Check, Report, Site, Violation};
+
+fn fail(report: &mut Report, site: Site, why: String) {
+    report.violations.push(Violation {
+        check: Check::LoopClosure,
+        site,
+        why,
+    });
+}
+
+/// Consecutive trims of each loop meet (cyclic, the last back to the first): the end vertex of one is the
+/// start vertex of the next; the pcurve gap is within the larger of the two trims' `ParamTol` in u and in v;
+/// and the edge curve's end, accounting for `reversed`, is within `max(vertex, edge)` tolerance of the vertex
+/// point. Needs resolved ids (run after `Referential`).
+pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
+    report.ran.push(Check::LoopClosure);
+    for lp in b.loops() {
+        let n = lp.trims.len();
+        for k in 0..n {
+            let (ti, tj) = (lp.trims[k], lp.trims[(k + 1) % n]);
+            let (i, j) = (b.trim(ti), b.trim(tj));
+            let site = || Site::BrepTrim(ti.index());
+
+            if i.vertices[1] != j.vertices[0] {
+                fail(
+                    report,
+                    site(),
+                    format!(
+                        "ends at vertex {}, but the next trim {} starts at vertex {}",
+                        i.vertices[1].index(),
+                        tj.index(),
+                        j.vertices[0].index()
+                    ),
+                );
+            }
+
+            // Parameter space: pcurve end of `i` against pcurve start of `j`.
+            let end = b.curve2d(i.curve).evaluate(i.domain.1);
+            let start = b.curve2d(j.curve).evaluate(j.domain.0);
+            match (end, start) {
+                (Ok(e), Ok(s)) => {
+                    let tol_u = i.tolerance[0]
+                        .param()
+                        .value()
+                        .max(j.tolerance[0].param().value());
+                    let tol_v = i.tolerance[1]
+                        .param()
+                        .value()
+                        .max(j.tolerance[1].param().value());
+                    let (du, dv) = (
+                        (e.x.value() - s.x.value()).abs(),
+                        (e.y.value() - s.y.value()).abs(),
+                    );
+                    if du > tol_u || dv > tol_v {
+                        fail(
+                            report,
+                            site(),
+                            format!(
+                                "pcurve end is ({du:e}, {dv:e}) from the next trim {}'s start, over the tolerance ({tol_u:e}, {tol_v:e})",
+                                tj.index()
+                            ),
+                        );
+                    }
+                }
+                _ => fail(report, site(), "a pcurve end does not evaluate".to_string()),
+            }
+
+            // 3D: the edge curve's end at the trim's end against the vertex point.
+            if let Some(eid) = i.edge {
+                let e = b.edge(eid);
+                let at = if i.reversed { e.domain.0 } else { e.domain.1 };
+                let v = b.vertex(i.vertices[1]);
+                match b.curve3d(e.curve).evaluate(at) {
+                    Ok(p) => {
+                        let (dx, dy, dz) = (
+                            p.x.value() - v.point.x.value(),
+                            p.y.value() - v.point.y.value(),
+                            p.z.value() - v.point.z.value(),
+                        );
+                        let gap = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let tol = v
+                            .tolerance
+                            .length()
+                            .value()
+                            .max(e.tolerance.length().value());
+                        if gap > tol {
+                            fail(
+                                report,
+                                site(),
+                                format!(
+                                    "edge {} ends {gap:e} from vertex {}, over the tolerance {tol:e}",
+                                    eid.index(),
+                                    i.vertices[1].index()
+                                ),
+                            );
+                        }
+                    }
+                    Err(_) => fail(
+                        report,
+                        site(),
+                        "the edge curve end does not evaluate".to_string(),
+                    ),
+                }
+            }
+        }
+    }
+}

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use rumi_brep::{Brep, BrepBuilder, LoopKind, TrimInput, TrimKind, VertexId};
+use rumi_brep::{Brep, BrepBuilder, LoopKind, TrimInput, VertexId};
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
@@ -234,7 +234,7 @@ pub fn unit_cylinder() -> Brep {
             edge: Some(edge),
             vertices: [v, v],
             reversed,
-            kind: Some(TrimKind::Boundary),
+            kind: None,
             curve: pc,
             domain: DOM,
         });

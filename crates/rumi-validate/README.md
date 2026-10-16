@@ -32,9 +32,12 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   Also implemented for `rumi_brep::Brep` (`src/brep/`, spec E1-06): `referential` (`src/brep/topology.rs`: every
   id resolves; a loop and its face, a trim and its loop list each other; an edge's `trims` and a vertex's `edges`
   match the trims' and edges' fields; stored trim kinds agree with the edge's trim count, `Slit` excepted), then
-  `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2). The
-  other `Check::BREP` checks are declared and not run yet. A `Brep` with no shell runs `referential` and
-  `euler-poincare` over nothing, and passes.
+  `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2), then
+  `loop-closure` (`src/brep/trims.rs`): for consecutive trims of each loop (the last back to the first) the end
+  vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
+  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point. The
+  other `Check::BREP` checks are declared and not run yet. A `Brep` with no shell runs `referential`,
+  `euler-poincare` and `loop-closure` over nothing, and passes.
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
