@@ -23,7 +23,9 @@ pub enum Error {
         /// What was expected or found.
         detail: String,
     },
-    /// An entity outside the spec's coverage table was reached.
+    /// An entity `read` cannot represent: one outside the spec's coverage table that `read`
+    /// reaches; a solid no product reaches (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`,
+    /// `FACETED_BREP`); an ABSR `MAPPED_ITEM`; or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE`.
     #[error("unsupported entity {entity} (#{id})")]
     Unsupported {
         /// The entity name as the file spells it.
