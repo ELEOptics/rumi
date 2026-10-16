@@ -5,6 +5,7 @@
 
 pub mod geometry;
 pub mod part21;
+pub mod pcurve;
 
 /// Why a file was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -49,6 +50,18 @@ pub enum Error {
     Units {
         /// What is wrong.
         detail: String,
+    },
+    /// A pcurve fit missed the edge tolerance or needed more than 64 spans (spec E3-06, "Pcurves").
+    #[error("pcurve of edge #{edge} on face #{face}: gap {} mm after {spans} spans", .gap.value())]
+    PcurveFit {
+        /// The face's instance number.
+        face: u64,
+        /// The edge's instance number.
+        edge: u64,
+        /// The largest 3D distance between the pcurve mapped through the surface and the edge.
+        gap: rumi_core::units::Length,
+        /// The spans of the last fit tried.
+        spans: usize,
     },
     /// A `rumi-nurbs` constructor refused.
     #[error("nurbs: {0}")]
