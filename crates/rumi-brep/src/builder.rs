@@ -3,6 +3,7 @@
 use crate::*;
 use rumi_core::tolerance::{BREP_DEFAULT, BREP_FLOOR, IMPORT_BOOLEAN, KNOT_ROUND_OFF};
 use rumi_core::units::{Length, Vector3};
+use std::sync::Arc;
 
 /// Why `build()` refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -232,9 +233,12 @@ fn surface_scale(s: &Surface) -> Result<[f64; 2], BrepError> {
 }
 
 impl BrepBuilder {
-    /// An empty builder with the default ceiling, `IMPORT_BOOLEAN`.
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty builder with the default ceiling, `IMPORT_BOOLEAN`. `build()` stores `checker` on the `Brep`;
+    /// pass `NoChecker` for no checking.
+    pub fn new(checker: impl BrepChecker + 'static) -> Self {
+        let mut b = Self::default();
+        b.brep.checker = Arc::new(checker);
+        b
     }
 
     /// Set the tolerance ceiling (an importer raises it with its import tolerance).
@@ -572,7 +576,7 @@ mod tests {
 
     #[test]
     fn one_face_one_loop_builds() {
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let c3 = b.add_curve3d(line3());
         let c2 = b.add_curve2d(line2());
         let s = b.add_surface(plane());
@@ -608,7 +612,7 @@ mod tests {
             Param::new(250.0),
         ];
         let long = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(250., 0., 0.)], None).unwrap();
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let c3 = b.add_curve3d(long);
         let c2 = b.add_curve2d(line2());
         let s = b.add_surface(plane());
@@ -634,7 +638,7 @@ mod tests {
 
     #[test]
     fn trim_on_a_missing_edge_is_an_error() {
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let c2 = b.add_curve2d(line2());
         let s = b.add_surface(plane());
         let v0 = b.add_vertex(p3(0., 0., 0.));
@@ -710,7 +714,7 @@ mod tests {
     fn vertex_gap_widens_edge_tolerance() {
         // oracle: spec E1-06 Tolerances (widen to the gap, never tighten)
         let gap = DistTol::new(Length::new(3e-6));
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let (v0, v1, e, _) = one_edge(&mut b, p3(1. + 3e-6, 0., 0.), 1.0, None);
         let w = b.widened();
         let brep = b.build().expect("gap is under the ceiling");
@@ -730,7 +734,7 @@ mod tests {
     #[test]
     fn gap_above_ceiling_is_an_error() {
         // oracle: spec E1-06 Tolerances (needed above the ceiling is an error, not a wider tolerance)
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
         let err = b.build().unwrap_err();
         match err {
@@ -747,7 +751,7 @@ mod tests {
             other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
         }
         // A raised ceiling admits the same gap.
-        let mut b = BrepBuilder::new().with_ceiling(DistTol::new(Length::new(1e-2)));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1e-2)));
         one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
         b.build().expect("under the raised ceiling");
     }
@@ -756,7 +760,7 @@ mod tests {
     fn tolerance_below_floor_is_an_error() {
         // oracle: spec E1-06 Tolerances (BREP_FLOOR)
         let below = DistTol::new(Length::new(BREP_FLOOR.length().value() * 0.5));
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(below));
         assert_eq!(
             b.build().unwrap_err(),
@@ -771,7 +775,7 @@ mod tests {
     #[test]
     fn trim_param_tol_is_edge_tol_over_surface_scale() {
         // oracle: closed-form, a plane scaled by 2 in u has |S_u| = 2 and |S_v| = 1
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let (_, _, e, t) = one_edge(&mut b, p3(1., 0., 0.), 2.0, None);
         let brep = b.build().unwrap();
         let edge_tol = brep.edge(e).tolerance.length().value();
@@ -784,7 +788,7 @@ mod tests {
     #[test]
     fn trims_on_one_surface_share_its_param_tol() {
         // oracle: spec E1-06 Tolerances (g is a property of the surface, so equal edge tolerances give equal ParamTol)
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let c3 = b.add_curve3d(line3());
         let c2 = b.add_curve2d(line2());
         let s = b.add_surface(plane());
@@ -822,7 +826,7 @@ mod tests {
     fn explicit_tolerance_above_ceiling_is_an_error() {
         // oracle: spec E1-06 Outputs (a tolerance outside [BREP_FLOOR, ceiling] is an error)
         let above = DistTol::new(Length::new(2.0 * IMPORT_BOOLEAN.length().value()));
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(above));
         assert_eq!(
             b.build().unwrap_err(),
@@ -834,5 +838,35 @@ mod tests {
                 ceiling: IMPORT_BOOLEAN
             }
         );
+    }
+
+    #[derive(Default)]
+    struct Counting(std::sync::atomic::AtomicUsize);
+    impl BrepChecker for Counting {
+        fn check(&self, _: &Brep) -> Result<(), CheckFailure> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    struct Shared(std::sync::Arc<Counting>);
+    impl BrepChecker for Shared {
+        fn check(&self, b: &Brep) -> Result<(), CheckFailure> {
+            self.0.check(b)
+        }
+    }
+
+    #[test]
+    fn build_stores_the_checker() {
+        // oracle: spec ADR-0026 Decision (BrepBuilder::new takes the checker; the Brep holds it)
+        let count = std::sync::Arc::new(Counting::default());
+        let b = BrepBuilder::new(Shared(count.clone()));
+        let brep = b.build().expect("empty builds");
+        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        brep.checker().check(&brep).expect("counting passes");
+        assert_eq!(count.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let plain = BrepBuilder::new(NoChecker).build().unwrap();
+        assert_eq!(brep, plain, "the checker is outside equality");
+        assert_eq!(format!("{brep:?}"), format!("{plain:?}"));
+        assert_eq!(Brep::default(), plain);
     }
 }

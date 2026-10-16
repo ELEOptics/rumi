@@ -107,7 +107,7 @@ pub(crate) fn pcurve_on_edge(b: &Brep, report: &mut Report) {
 mod tests {
     use super::*;
     use crate::Check;
-    use rumi_brep::{BrepBuilder, LoopKind, TrimInput};
+    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
@@ -130,7 +130,7 @@ mod tests {
 
     /// One trim along the edge (0,0,0)-(1,0,0) over the unit patch z = 0; its pcurve runs at v = `v`.
     fn one_trim(v: f64) -> Brep {
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let net = vec![vec![p3(0., 0.), p3(0., 1.)], vec![p3(1., 0.), p3(1., 1.)]];
         let s = b.add_surface(
             Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),

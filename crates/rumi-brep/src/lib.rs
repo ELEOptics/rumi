@@ -2,7 +2,7 @@
 //!
 //! A [`Brep`] is built only through [`BrepBuilder`]. Field names follow ON_Brep. Derived fields
 //! (`Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face`, `Trim::kind`) are filled by
-//! `build()`. Checkers, mutators and the debug hook are later items.
+//! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; the calls to it are a later item.
 
 mod builder;
 
@@ -11,6 +11,7 @@ pub use builder::{BrepBuilder, BrepError, TrimInput, Widened};
 use rumi_core::tolerance::{DistTol, ParamTol};
 use rumi_core::units::{Param, Point3};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
+use std::sync::Arc;
 
 macro_rules! id {
     ($($(#[$m:meta])* $name:ident),*) => {$(
@@ -162,8 +163,38 @@ pub struct Solid {
     pub shells: Vec<ShellId>,
 }
 
-/// The B-rep: one arena per entity kind.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Why a [`BrepChecker`] refused a `Brep`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{check} failed at {site}: {detail}")]
+pub struct CheckFailure {
+    /// The failed check, e.g. `"VertexOnEdge"`.
+    pub check: String,
+    /// Where: the entity, e.g. `"vertex 3"`.
+    pub site: String,
+    /// What is wrong there.
+    pub detail: String,
+}
+
+/// Checks a `Brep`; the builder stores one on every `Brep` it builds (ADR-0026).
+pub trait BrepChecker: Send + Sync {
+    /// `Ok` when the `Brep` passes, else the first failure.
+    fn check(&self, brep: &Brep) -> Result<(), CheckFailure>;
+}
+
+/// The visible no-op: a caller that wants no checking passes this.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoChecker;
+
+impl BrepChecker for NoChecker {
+    fn check(&self, _: &Brep) -> Result<(), CheckFailure> {
+        Ok(())
+    }
+}
+
+/// The B-rep: one arena per entity kind, and the checker its builder was given.
+///
+/// The stored checker is outside `PartialEq` and `Debug`: two `Brep`s with the same arenas are equal.
+#[derive(Clone)]
 pub struct Brep {
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) edges: Vec<Edge>,
@@ -175,6 +206,57 @@ pub struct Brep {
     pub(crate) curves3d: Vec<Curve3D>,
     pub(crate) curves2d: Vec<Curve2D>,
     pub(crate) surfaces: Vec<Surface>,
+    pub(crate) checker: Arc<dyn BrepChecker>,
+}
+
+impl Default for Brep {
+    fn default() -> Self {
+        Self {
+            vertices: Vec::new(),
+            edges: Vec::new(),
+            trims: Vec::new(),
+            loops: Vec::new(),
+            faces: Vec::new(),
+            shells: Vec::new(),
+            solids: Vec::new(),
+            curves3d: Vec::new(),
+            curves2d: Vec::new(),
+            surfaces: Vec::new(),
+            checker: Arc::new(NoChecker),
+        }
+    }
+}
+
+impl PartialEq for Brep {
+    fn eq(&self, o: &Self) -> bool {
+        self.vertices == o.vertices
+            && self.edges == o.edges
+            && self.trims == o.trims
+            && self.loops == o.loops
+            && self.faces == o.faces
+            && self.shells == o.shells
+            && self.solids == o.solids
+            && self.curves3d == o.curves3d
+            && self.curves2d == o.curves2d
+            && self.surfaces == o.surfaces
+    }
+}
+
+impl std::fmt::Debug for Brep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Brep")
+            .field("vertices", &self.vertices)
+            .field("edges", &self.edges)
+            .field("trims", &self.trims)
+            .field("loops", &self.loops)
+            .field("faces", &self.faces)
+            .field("shells", &self.shells)
+            .field("solids", &self.solids)
+            .field("curves3d", &self.curves3d)
+            .field("curves2d", &self.curves2d)
+            .field("surfaces", &self.surfaces)
+            .finish_non_exhaustive()
+    }
 }
 
 macro_rules! arena {
@@ -193,6 +275,11 @@ macro_rules! arena {
 }
 
 impl Brep {
+    /// The checker the builder was given.
+    pub fn checker(&self) -> &dyn BrepChecker {
+        &*self.checker
+    }
+
     /// Sets a vertex's point. Every tolerance stays as it is: `build()` alone widens (E1-06), so a move
     /// that opens a gap shows up to the checkers. No debug hook yet (it comes with every mutator).
     pub fn move_vertex(&mut self, id: VertexId, point: Point3) {
@@ -237,7 +324,7 @@ mod tests {
             Param::new(1.0),
         ];
         let line = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(1., 0., 0.)], None).unwrap();
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let c = b.add_curve3d(line);
         // The end vertex is 1e-5 mm off the edge end, so build() widens it and the edge.
         let v0 = b.add_vertex(p3(0., 0., 0.));

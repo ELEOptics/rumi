@@ -340,7 +340,7 @@ fn back_reference_violations(
 #[cfg(test)]
 mod tests {
     // oracle: property Euler-Poincare, Mantyla 1988 ch. 2 (a tetrahedron shell: V 4, E 6, F 4, R 0)
-    use rumi_brep::{BrepBuilder, LoopKind, TrimInput};
+    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
     use rumi_core::units::{Length, Param, Point2, Point3};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
@@ -368,7 +368,7 @@ mod tests {
 
     /// A tetrahedron shell with `faces` of its four faces (each a triangle loop of three trims).
     fn tetrahedron(faces: usize) -> rumi_brep::Brep {
-        let mut b = BrepBuilder::new();
+        let mut b = BrepBuilder::new(NoChecker);
         let raw = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         let pts = raw.map(|[x, y, z]| p3(x, y, z));
         let verts: Vec<_> = pts.iter().map(|&p| b.add_vertex(p)).collect();

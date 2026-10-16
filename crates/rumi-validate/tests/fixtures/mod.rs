@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use rumi_brep::{Brep, BrepBuilder, LoopKind, TrimInput, VertexId};
+use rumi_brep::{Brep, BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
 use rumi_core::tolerance::BREP_DEFAULT;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -98,7 +98,7 @@ fn circle_data() -> (Vec<Param>, Vec<(f64, f64)>, Vec<f64>) {
 /// one solid. Each face is a bilinear patch `o + u a + v b` with `a x b` outward, so no face is reversed and
 /// each loop runs counter-clockwise in (u, v).
 pub fn unit_box(defect: Defect) -> Brep {
-    let mut b = BrepBuilder::new();
+    let mut b = BrepBuilder::new(NoChecker);
     let corner = |x: usize, y: usize, z: usize| x | (y << 1) | (z << 2);
     let verts: Vec<VertexId> = (0..8)
         .map(|i| {
@@ -185,7 +185,7 @@ pub fn unit_box(defect: Defect) -> Brep {
 /// around the circle over [0, 1], v along Z) with one outer loop of bottom circle, seam (u = 1), top circle
 /// reversed and seam (u = 0) reversed; the caps are planar, one trim each, the bottom cap reversed.
 pub fn unit_cylinder() -> Brep {
-    let mut b = BrepBuilder::new();
+    let mut b = BrepBuilder::new(NoChecker);
     let (knots, pts, ws) = circle_data();
     let vb = b.add_vertex(p3(1., 0., 0.));
     let vt = b.add_vertex(p3(1., 0., 1.));
