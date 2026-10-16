@@ -84,6 +84,5 @@ oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/
 `.githooks/`, and every public API phos-core or phos consumes (a breaking change needs a follow-up in that repo).
 
 ## Gotchas
-- `ruststep` is `"*"` in `Cargo.toml`: pin it in the first item that uses it. Verify every
-  crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
+- Verify every crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
 - Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).
