@@ -188,6 +188,7 @@ Demo: `cargo test -p rumi-nurbs` all green, no ignored test; the README's key ty
 | [#766] | `11-quirks.md` gets an appended, dated correction: truck's `uuder`/`vvder` bug also hits non-rational degree-3 `BSplineSurface` (review M3 finding 3) | append only, because the file is append-only; considered rewording `tolerance.rs`, the spec and `oracle.rs` now (the spec is Core; they get reworded when next edited) | `agent_docs/knowledge/11-quirks.md` | none (doc) | [#762] |
 | [#767] | Tests pin `Surface`'s order cap (3, `usize::MAX`), out-of-domain error and prefix lengths 1/3/6 (review M3 finding 6) | tests only, because the behaviour exists and the curve siblings are pinned the same way; considered leaving it unpinned | `crates/rumi-nurbs/src/lib.rs` | `surface_partials_order_above_two_is_not_implemented`, `surface_refuses_a_parameter_outside_the_domain`, `surface_partials_prefix_lengths` | [#765] |
 | [#768] | One `binomial`: `curve.rs`'s becomes `pub(crate)` and `surface.rs` calls it (review M3 finding 5) | reuse the exact `usize` one, because it removes a function; considered keeping both | `crates/rumi-nurbs/src/surface.rs`, `crates/rumi-nurbs/src/curve.rs` | existing `cargo test -p rumi-nurbs` stays green | [#767] |
+| [#771] | `NURBS_FD_STEP` is 1e-6, and its justification and the E1-05 row give the measured f''' bound (about 2.5e7) and the error terms at that step. A test pins CR [#763]'s shrunk case (CR [#763], user on [#770]) | 1e-6, because the reviewer ran 200,000 cases at that step without a failure and the oracle stays a plain central difference; considered a Richardson difference (more oracle code to trust) and widening `NURBS_FD_ORACLE` (weakens O4) | `crates/rumi-core/src/tolerance.rs`, `agent_docs/specs/E1-05-nurbs-move.md`, `crates/rumi-nurbs/tests/oracle.rs` | `fd_second_partial_matches_on_a_narrow_rational_span` (oracle: `reference` truck-geometry 0.5 `vvder` at degree 2, CR [#763]) | [#762] |
 
 ## Risks and spikes
 
@@ -223,6 +224,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#760] labelled `cr:accepted`; its fix is [#762] in M3, before [#736]. The PR needs the user's `tests-changed-approved` label for `surfaces_match_truck`'s changed comparison (ADR-0011).
 - 2026-10-15 headless: review M3 round 1: 2 blocking. Finding 1 is filed as CR [#763] (`NURBS_FD_STEP` makes O4 flaky). It changes an acceptance test's tolerance and an approved spec row, so it goes to the user (row: changing an oracle or acceptance test). Finding 2 is CR [#764] (the surface tests the spec moves are missing): accepted, because it adds what the approved spec requires, and it becomes [#765] (row: Split, CR triage). Backlog findings 3, 6 and 5 are pulled in as [#766], [#767] and [#768]; finding 4 is left as [#769] (row: milestone acceptance within the plan).
 - 2026-10-15 [#770] (user): accept. CR [#763] (`NURBS_FD_STEP` = 1e-5 makes O4's `surfaces_match_truck` flaky) accepted.
+- 2026-10-15 headless: CR [#763] labelled `cr:accepted`. Its fix is [#771] in M3. It changes O4's step constant, which the PR's `tests-changed-approved` label already has to cover (ADR-0011).
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -269,3 +271,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#768]: https://github.com/ELEOptics/rumi/issues/768
 [#769]: https://github.com/ELEOptics/rumi/issues/769
 [#770]: https://github.com/ELEOptics/rumi/issues/770
+[#771]: https://github.com/ELEOptics/rumi/issues/771
