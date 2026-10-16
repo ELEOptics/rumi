@@ -225,6 +225,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: [#888]'s `topology::tests::cooke_is_unsupported_not_empty` pins the Cooke as `Unsupported` until the chain lands, so [#849] (M4) changes an existing assertion: that needs an ADR and the user's `tests-changed-approved` label (ADR-0011); noted on [#849] for M4's planning (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: [#890] and [#894] (Test cells "none new", "none (removal)") each gained one inline characterization test because `check-tests-touched.sh` refuses a test-free source change; [#678]'s close-undone precedent not followed because [#890] fixes blocking CR [#878] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M2 round 2 (3 blocking): CRs [#900] (no `Units`/`Brep` variant test) and [#901] (docs miss `MAX_NESTING` and the new `Unsupported` cases) accepted, fixed by [#904], [#905]; finding 1 (an unreached `BREP_WITH_VOIDS` or `FACETED_BREP` is still a partial `Ok`) marks carried CR [#876] open, a dispute escalated to the user; backlog [#902] (`Unsupported` id/entity pairing, for [#849]) and [#903] (`roadmap.md:152`, for `/roadmap`) stay backlog (row: Split, CR triage, commit order, wave dispatch; dispute: user).
+- 2026-10-16 [#906] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -303,4 +304,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#903]: https://github.com/ELEOptics/rumi/issues/903
 [#904]: https://github.com/ELEOptics/rumi/issues/904
 [#905]: https://github.com/ELEOptics/rumi/issues/905
+[#906]: https://github.com/ELEOptics/rumi/issues/906
 [#678]: https://github.com/ELEOptics/rumi/issues/678
