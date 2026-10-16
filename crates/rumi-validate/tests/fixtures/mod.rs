@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use rumi_brep::{Brep, BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
+use rumi_brep::{Brep, BrepBuilder, BrepChecker, LoopKind, NoChecker, TrimInput, VertexId};
 use rumi_core::tolerance::BREP_DEFAULT;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -98,7 +98,12 @@ fn circle_data() -> (Vec<Param>, Vec<(f64, f64)>, Vec<f64>) {
 /// one solid. Each face is a bilinear patch `o + u a + v b` with `a x b` outward, so no face is reversed and
 /// each loop runs counter-clockwise in (u, v).
 pub fn unit_box(defect: Defect) -> Brep {
-    let mut b = BrepBuilder::new(NoChecker);
+    unit_box_with(defect, NoChecker)
+}
+
+/// [`unit_box`] built with `checker`, which the `Brep` keeps (ADR-0026).
+pub fn unit_box_with(defect: Defect, checker: impl BrepChecker + 'static) -> Brep {
+    let mut b = BrepBuilder::new(checker);
     let corner = |x: usize, y: usize, z: usize| x | (y << 1) | (z << 2);
     let verts: Vec<VertexId> = (0..8)
         .map(|i| {

@@ -5,7 +5,7 @@ mod tolerance;
 mod topology;
 mod trims;
 
-use rumi_brep::Brep;
+use rumi_brep::{Brep, BrepChecker, CheckFailure};
 
 use crate::{Check, Report};
 
@@ -22,4 +22,23 @@ pub(crate) fn validate(brep: &Brep) -> Report {
     }
     debug_assert!(report.ran.iter().all(|c| Check::BREP.contains(c)));
     report
+}
+
+/// The [`BrepChecker`] of `rumi-validate` (ADR-0026): runs `Check::BREP` and fails with the first violation,
+/// naming its check, site and reason. Pass it to `BrepBuilder::new`; in debug builds every mutating
+/// `rumi-brep` operation then runs it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BrepChecks;
+
+impl BrepChecker for BrepChecks {
+    fn check(&self, brep: &Brep) -> Result<(), CheckFailure> {
+        match validate(brep).violations().first() {
+            None => Ok(()),
+            Some(v) => Err(CheckFailure {
+                check: v.check.to_string(),
+                site: v.site.to_string(),
+                detail: v.why.clone(),
+            }),
+        }
+    }
 }

@@ -2,7 +2,7 @@
 //!
 //! A [`Brep`] is built only through [`BrepBuilder`]. Field names follow ON_Brep. Derived fields
 //! (`Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face`, `Trim::kind`) are filled by
-//! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; the calls to it are a later item.
+//! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; `move_vertex` calls it in debug builds.
 
 mod builder;
 
@@ -281,10 +281,26 @@ impl Brep {
     }
 
     /// Sets a vertex's point. Every tolerance stays as it is: `build()` alone widens (E1-06), so a move
-    /// that opens a gap shows up to the checkers. No debug hook yet (it comes with every mutator).
+    /// that opens a gap shows up to the checkers.
+    ///
+    /// # Panics
+    /// In a debug build, if the stored [`BrepChecker`] refuses the result (ADR-0026); the message names the
+    /// check. Release builds do not call it.
     pub fn move_vertex(&mut self, id: VertexId, point: Point3) {
         self.vertices[id.index()].point = point;
+        self.debug_check("move_vertex");
     }
+
+    /// Runs the stored checker after a mutation, in debug builds only.
+    #[cfg(debug_assertions)]
+    fn debug_check(&self, op: &str) {
+        if let Err(failure) = self.checker.check(self) {
+            panic!("{op} left a B-rep that fails a check: {failure}");
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn debug_check(&self, _op: &str) {}
 }
 
 arena! {

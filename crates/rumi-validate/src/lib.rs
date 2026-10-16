@@ -9,6 +9,8 @@ use std::fmt;
 use rumi_brep::Brep;
 use rumi_mesh::VolumeMesh;
 
+/// The [`rumi_brep::BrepChecker`] that runs `Check::BREP` (ADR-0026); pass it to `BrepBuilder::new`.
+pub use brep::BrepChecks;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 
 mod brep;
