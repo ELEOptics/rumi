@@ -1,6 +1,7 @@
 // oracle: reference truck-geometry 0.5 NurbsCurve/NurbsSurface; closed-form circle and cylinder
-//! O3 and O4 acceptance tests (plan #729, spec E1-05 Test plan). Ignored until evaluation lands
-//! (#735 curves, #736 surfaces); those items only remove the ignore attribute.
+//! O3 and O4 acceptance tests (plan #729, spec E1-05 Test plan). The curve tests run (#735);
+//! the surface tests are ignored until surface evaluation lands (#736), which only removes their
+//! ignore attribute.
 
 use proptest::prelude::*;
 use rumi_core::tolerance::NURBS_ORACLE;
