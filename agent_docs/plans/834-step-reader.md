@@ -151,6 +151,8 @@ typed error. Proves: O3, O6
 | [#894] | The unused public `Geometry::vector` is removed (backlog, review M2 round 1) | delete because no consumer exists and `LINE` is bounded by its vertices; considered `pub(crate)` (dead code fails clippy) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | none (removal) | [#890] |
 | [#895] | `09-research-backlog.md:20` strikes the ruststep AP242 item, citing ADR-0028 (backlog, review M2 round 1, stale doc) | strike in place because the backlog keeps answered items' history; considered deleting it | `agent_docs/knowledge/09-research-backlog.md` | none (doc) |  |
 | [#899] | `CLAUDE.md:55`'s Clean room line reads foxtrot (MIT OR Apache-2.0), ruststep (Apache-2.0), as `06-licenses.md` (from CR [#879], review M2 round 1; the user accepted it on [#896]) | edit the two licences in place because `06-licenses.md` owns the facts; considered pointing the line at `06-licenses.md` (a rule rewrite the CR did not ask for) | `CLAUDE.md` | none (doc) |  |
+| [#904] | Minimal-STEP tests for `Error::Units` (an unsupported length unit) and `Error::Brep` (refused by `build()`) through `read` (from CR [#900], review M2 round 2) | a fault option on [#893]'s frame generator because every case is a variant of it; considered standalone strings (another copy of the frame) | `crates/rumi-step/src/topology.rs` (`mod tests`) | `topology::tests::units_is_reported`, `::brep_is_reported` (oracle: `spec` E3-06) |  |
+| [#905] | `parse`'s and `read`'s rustdoc and the crate README name the `MAX_NESTING` parse error and the new `Unsupported` cases (unreached solid, ABSR `MAPPED_ITEM`, nested NAUO) (from CR [#901], review M2 round 2) | edit the existing cause lists in place because they already enumerate them; considered a separate errors section (duplicates the lists) | `crates/rumi-step/src/part21.rs`, `crates/rumi-step/src/topology.rs` (doc comments), `crates/rumi-step/README.md` | none (docs) |  |
 
 ### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
 
@@ -221,6 +223,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#879] accepted on [#896] (answer `approve`, outside its Options `accept` and `reject <reason>`; read as `accept`, since as a rejection its reason would be the word "approve"); work item [#899] added to M2 (`CLAUDE.md`, Core, approved by that answer) (row: not listed (one level up: user)).
 - 2026-10-16 headless: CR [#881] accepted on [#897]; work item [#898] (E3-06 amendment, approved spec, approved by that answer) added to M4, and [#849] reads the chain, After [#898] (row: not listed (one level up: user)).
 - 2026-10-16 headless: [#888]'s `topology::tests::cooke_is_unsupported_not_empty` pins the Cooke as `Unsupported` until the chain lands, so [#849] (M4) changes an existing assertion: that needs an ADR and the user's `tests-changed-approved` label (ADR-0011); noted on [#849] for M4's planning (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: [#890] and [#894] (Test cells "none new", "none (removal)") each gained one inline characterization test because `check-tests-touched.sh` refuses a test-free source change; [#678]'s close-undone precedent not followed because [#890] fixes blocking CR [#878] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M2 round 2 (3 blocking): CRs [#900] (no `Units`/`Brep` variant test) and [#901] (docs miss `MAX_NESTING` and the new `Unsupported` cases) accepted, fixed by [#904], [#905]; finding 1 (an unreached `BREP_WITH_VOIDS` or `FACETED_BREP` is still a partial `Ok`) marks carried CR [#876] open, a dispute escalated to the user; backlog [#902] (`Unsupported` id/entity pairing, for [#849]) and [#903] (`roadmap.md:152`, for `/roadmap`) stay backlog (row: Split, CR triage, commit order, wave dispatch; dispute: user).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -293,3 +297,10 @@ One bullet per entry (bare lines render as one paragraph).
 [#897]: https://github.com/ELEOptics/rumi/issues/897
 [#898]: https://github.com/ELEOptics/rumi/issues/898
 [#899]: https://github.com/ELEOptics/rumi/issues/899
+[#900]: https://github.com/ELEOptics/rumi/issues/900
+[#901]: https://github.com/ELEOptics/rumi/issues/901
+[#902]: https://github.com/ELEOptics/rumi/issues/902
+[#903]: https://github.com/ELEOptics/rumi/issues/903
+[#904]: https://github.com/ELEOptics/rumi/issues/904
+[#905]: https://github.com/ELEOptics/rumi/issues/905
+[#678]: https://github.com/ELEOptics/rumi/issues/678
