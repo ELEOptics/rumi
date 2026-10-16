@@ -1,6 +1,6 @@
 # E1-06 ([#776]): ON_Brep port: the B-rep model, its checks and their tolerances
 
-- Status: draft
+- Status: approved 2026-10-15 (#787)
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and

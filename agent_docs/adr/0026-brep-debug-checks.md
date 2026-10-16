@@ -1,6 +1,6 @@
 # ADR-0026: How the debug-build checker hook reaches `rumi-validate` from `rumi-brep`
 
-Status: proposed
+Status: accepted
 Date: 2026-10-15
 
 Plan: #774 (row O, "B-rep core"), milestone M1. Builds on ADR-0003 (port the ON_Brep model), ADR-0021 (the
@@ -42,10 +42,14 @@ must name the failed check (O4).
 
 ## Decision
 
-Recommended: option 1, with the install made hard to forget: `rumi-brep`'s constructor in debug builds takes the checker
-(`Brep::new(checker)`), and a `#[cfg(not(debug_assertions))]` build compiles the parameter away. Tests and tools pass
-`rumi_validate::BrepChecks`. This keeps the layer rule and `CLAUDE.md` as written and keeps the check list in
-`rumi-validate`. The user decides in the E1-06 spec escalation; this ADR stays `proposed` until then.
+Option 1, accepted by the user on #787 (2026-10-15) with the E1-06 spec's amendment. `rumi-brep` defines
+`trait BrepChecker` and `rumi-validate` implements it for its B-rep checks (`Check::BREP`, outside `Check::ALL`).
+`BrepBuilder::new(checker: impl BrepChecker)` takes the checker in every build profile, so debug and release builds
+have the same API; each mutating operation calls `checker.check(&brep)` only under `cfg(debug_assertions)` and panics
+with the failed check's message. Tests and tools pass `rumi_validate::BrepChecks`; a caller that wants no checking
+passes `NoChecker`, a visible no-op. This keeps the layer rule and `CLAUDE.md` as written and keeps the check list in
+`rumi-validate`. The earlier draft compiled the parameter away in release builds; it was dropped because each build
+profile would then have a different API (E1-06, "Outputs").
 
 ## Consequences
 

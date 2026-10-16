@@ -1,6 +1,6 @@
 # ADR-0027: B-rep tolerances: defaults, floors, propagation and trim parameter tolerance
 
-Status: proposed
+Status: accepted
 Date: 2026-10-15
 
 Plan: #774 (row O, "B-rep core"), milestone M1; roadmap item E3-04. Builds on ADR-0003, ADR-0007 (no check makes an
@@ -31,14 +31,17 @@ pcurve on edge, loop closure) compare distances against these values, so they mu
 
 ## Decision
 
-Recommended: option 2. Constants in `rumi-core::tolerance`, each with unit, kind and justification:
-`BREP_DEFAULT` (DistTol, 1e-6 mm, the same decade as `COINCIDENT`: a CAD export in mm with 16 digits is good to far
-better, and it must sit above float noise of a NURBS evaluation, ~1e-12 mm), `BREP_FLOOR` (DistTol, 1e-9 mm, below which a check
-is evaluating noise), `BREP_CEILING` (DistTol, 1e-3 mm, `rumi-core::tolerance::IMPORT_BOOLEAN`, the CAD healing import tolerance, ADR-0025;
-beyond it the model needs healing, not a wider tolerance), and a trim `ParamTol` derived, not a constant. The numeric values are
-proposals: work item #780, which writes the constants, gets them from the user's approved spec and states
-the measured basis. Construction widens within `[BREP_FLOOR, BREP_CEILING]`, rejects outside it. The
-user decides in the E1-06 spec escalation; this ADR stays `proposed` until then.
+Option 2, accepted by the user on #787 (2026-10-15) with the E1-06 spec's amendment, which follows the user's
+2026-10-14 direction that dirty CAD exports are the norm and the import tolerance is adjustable. Constants in
+`rumi-core::tolerance`, each with unit, kind and justification: `BREP_DEFAULT` (DistTol, 1e-6 mm, the decade of
+`COINCIDENT`, well above the ~1e-12 mm float noise of a NURBS evaluation) for programmatic geometry only, and
+`BREP_FLOOR` (DistTol, 1e-9 mm, below which a check is evaluating noise). The ceiling is not a constant: it is a
+builder setting (`BrepBuilder::with_ceiling(DistTol)`), default `IMPORT_BOOLEAN` (1e-3 mm = 1 µm, ADR-0025), because
+the import tolerance is user-adjustable. Imported entities take the import tolerance, not `BREP_DEFAULT`: the Cooke
+exports carry gaps of 1.2-1.6 µm (`12-cad-healing.md`), so a 1e-6 mm import default would flag every real export.
+Construction widens an entity within `[BREP_FLOOR, ceiling]`, never tightens, and rejects outside it with a typed
+error. A trim's `ParamTol` (u, v) is derived from its edge's `DistTol` and the surface's local scale (E1-06,
+"Tolerances"), not a constant. Work item #780 writes the constants.
 
 ## Consequences
 
@@ -46,5 +49,5 @@ user decides in the E1-06 spec escalation; this ADR stays `proposed` until then.
   report which tolerance they widened.
 - Harder: constructors can fail or change a value; the plan's work item for the constants (#780) waits for the answer.
 - Ruled out by option 2: tightening automatically (it hides a defect the checker should show).
-- Revisit if a STEP corpus shows models needing more than `BREP_CEILING`, or if `ParamTol` derivation proves
+- Revisit if a STEP corpus shows models needing more than the default ceiling, or if `ParamTol` derivation proves
   unstable near a surface's singularities (poles of a cylinder cap or sphere).
