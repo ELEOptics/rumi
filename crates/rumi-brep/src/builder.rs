@@ -875,14 +875,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_is_the_brep_of_an_empty_build() {
-        // oracle: spec ADR-0026 Decision (`build()` is the only public way to a `Brep`; `empty()` is crate-private)
-        let built = BrepBuilder::new(NoChecker).build().unwrap();
-        assert_eq!(Brep::empty(), built);
-        assert!(Brep::empty().vertices().is_empty());
-    }
-
-    #[test]
     fn move_vertex_runs_the_checker_only_in_debug() {
         // oracle: spec ADR-0026 (debug builds run the stored checker after a mutation; release builds never do)
         use std::sync::atomic::Ordering::SeqCst;

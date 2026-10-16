@@ -197,7 +197,7 @@ impl BrepChecker for NoChecker {
 ///
 /// `BrepBuilder::build` is the only public way to a `Brep`; there is no `Default`.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// let _ = rumi_brep::Brep::default();
 /// ```
 #[derive(Clone)]
