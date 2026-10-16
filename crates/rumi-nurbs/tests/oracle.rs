@@ -114,7 +114,6 @@ fn homogeneous4(pts: &[[f64; 3]], ws: &[f64]) -> Vec<Vector4> {
 
 proptest! {
     #[test]
-    #[ignore = "#735: not evaluated yet"]
     fn curves_match_truck((p, knots, pts, ws) in curve_strategy()) {
         let kv = || KnotVec::from(knots.clone());
         // 3D: truck's NurbsCurve<Vector4> holds (w x, w y, w z, w)
@@ -237,7 +236,6 @@ fn unit_circle_data() -> (Vec<Param>, Vec<(f64, f64)>, Vec<f64>) {
 }
 
 #[test]
-#[ignore = "#735: not evaluated yet"]
 fn circle_is_exact() {
     let (knots, pts, ws) = unit_circle_data();
     let c = Curve2D::new(

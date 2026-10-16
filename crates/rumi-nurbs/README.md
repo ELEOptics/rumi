@@ -10,9 +10,10 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 - `Curve2D`, `Curve3D`, `Surface`: built only through `new`, which checks degree, knots, control points and
   weights (`CONVENTIONS.md`, NURBS and surfaces). A value that exists passes every check.
 - `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
-- Evaluation (`evaluate`, `derivatives`, `partials`) returns `rumi_core::Error::NotImplemented` until items
-  #735 (curves) and #736 (surfaces) land.
+- `Curve2D::{evaluate, derivatives}`, same for `Curve3D`: point and derivatives `0..=order` (A3.2, A4.2), one
+  routine in `src/curve.rs` for 2D, 3D, rational or not. A parameter outside the domain is an error.
+- `Surface::{evaluate, partials}` return `rumi_core::Error::NotImplemented` until item #736 lands.
 
 ## Test
 `cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry
-0.5 (dev-dependency) and the closed-form circle and cylinder; they are ignored until #735 and #736.
+0.5 (dev-dependency) and the closed-form circle and cylinder; the surface tests are ignored until #736.

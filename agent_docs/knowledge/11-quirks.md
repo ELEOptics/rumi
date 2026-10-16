@@ -122,3 +122,8 @@
   fewer): 247 node pairs lie within 1e-5 mm and none between 1e-5 and 1e-3 mm, so the merge touches only the seam
   copies. After it both Cooke tests pass (a6459c5, #671). Without a heal map the call is not made and the run is
   unchanged. Found by CR #669; decision in ADR-0025.
+- 2026-10-15 (#735) — truck-geometry 0.5 `NurbsCurve<V>` stores homogeneous control points: `NurbsCurve<Vector4>`
+  holds `(w x, w y, w z, w)`, so the 2D form is `NurbsCurve<Vector3>` with `(w x, w y, w)`. Build it from a
+  `BSplineCurve` of the pre-multiplied points; passing plain `(x, y, z, w)` gives a wrong curve with no error. Its
+  `subs` returns the projected point (divided by `w`) and `der`, `der2` the derivatives of the projected curve.
+  `rumi-nurbs`'s tests against truck multiply by `w` first (`tests/oracle.rs`, `homogeneous4`).

@@ -1,19 +1,17 @@
 //! NURBS curves and surfaces (spec E1-05, `CONVENTIONS.md` NURBS and surfaces).
 //!
 //! Constructors check degree, knots, control points and weights; a value that exists passes every
-//! check. Evaluation is not implemented yet and returns `rumi_core::Error::NotImplemented`.
+//! check. Curves evaluate; surfaces return `rumi_core::Error::NotImplemented` until they are moved (#736).
 
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the curve and surface evaluators use it (#735, #736)"
-    )
+    expect(dead_code, reason = "the surface evaluator uses the rest of it (#736)")
 )]
 mod basis;
+mod curve;
 
 use rumi_core::Error as CoreError;
-use rumi_core::units::{Param, Point2, Point3, Ratio, Vector2, Vector3};
+use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector2, Vector3};
 
 /// Why a curve or surface was rejected, or a parameter refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -199,13 +197,45 @@ impl Curve2D {
     pub fn is_rational(&self) -> bool {
         self.weights.is_some()
     }
-    /// The point at `u`. Not implemented yet.
-    pub fn evaluate(&self, _u: Param) -> Result<Point2, CoreError> {
-        Err(not_implemented("rumi_nurbs::Curve2D::evaluate"))
+    /// The point at `u`.
+    pub fn evaluate(&self, u: Param) -> Result<Point2, CoreError> {
+        let c = self.derivative_rows(u, 0)?[0];
+        Ok(Point2 {
+            x: Length::new(c[0]),
+            y: Length::new(c[1]),
+        })
     }
-    /// Derivatives `0..=order` at `u`. Not implemented yet.
-    pub fn derivatives(&self, _u: Param, _order: usize) -> Result<Vec<Vector2>, CoreError> {
-        Err(not_implemented("rumi_nurbs::Curve2D::derivatives"))
+    /// Derivatives `0..=order` at `u`, `out[0]` the position as a vector; components are mm per
+    /// `Param^k` for the `k`th (A3.2, A4.2).
+    pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector2>, CoreError> {
+        Ok(self
+            .derivative_rows(u, order)?
+            .into_iter()
+            .map(|c| Vector2 {
+                x: Length::new(c[0]),
+                y: Length::new(c[1]),
+            })
+            .collect())
+    }
+    fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 2]>, CoreError> {
+        let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
+        let points: Vec<[f64; 2]> = self
+            .control_points
+            .iter()
+            .map(|q| [q.x.value(), q.y.value()])
+            .collect();
+        let weights: Option<Vec<f64>> = self
+            .weights
+            .as_ref()
+            .map(|ws| ws.iter().map(|w| w.value()).collect());
+        Ok(curve::derivatives(
+            self.degree,
+            &knots,
+            &points,
+            weights.as_deref(),
+            u.value(),
+            order,
+        )?)
     }
 }
 
@@ -244,13 +274,47 @@ impl Curve3D {
     pub fn is_rational(&self) -> bool {
         self.weights.is_some()
     }
-    /// The point at `u`. Not implemented yet.
-    pub fn evaluate(&self, _u: Param) -> Result<Point3, CoreError> {
-        Err(not_implemented("rumi_nurbs::Curve3D::evaluate"))
+    /// The point at `u`.
+    pub fn evaluate(&self, u: Param) -> Result<Point3, CoreError> {
+        let c = self.derivative_rows(u, 0)?[0];
+        Ok(Point3 {
+            x: Length::new(c[0]),
+            y: Length::new(c[1]),
+            z: Length::new(c[2]),
+        })
     }
-    /// Derivatives `0..=order` at `u`. Not implemented yet.
-    pub fn derivatives(&self, _u: Param, _order: usize) -> Result<Vec<Vector3>, CoreError> {
-        Err(not_implemented("rumi_nurbs::Curve3D::derivatives"))
+    /// Derivatives `0..=order` at `u`, `out[0]` the position as a vector; components are mm per
+    /// `Param^k` for the `k`th (A3.2, A4.2).
+    pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector3>, CoreError> {
+        Ok(self
+            .derivative_rows(u, order)?
+            .into_iter()
+            .map(|c| Vector3 {
+                x: Length::new(c[0]),
+                y: Length::new(c[1]),
+                z: Length::new(c[2]),
+            })
+            .collect())
+    }
+    fn derivative_rows(&self, u: Param, order: usize) -> Result<Vec<[f64; 3]>, CoreError> {
+        let knots: Vec<f64> = self.knots.iter().map(|k| k.value()).collect();
+        let points: Vec<[f64; 3]> = self
+            .control_points
+            .iter()
+            .map(|q| [q.x.value(), q.y.value(), q.z.value()])
+            .collect();
+        let weights: Option<Vec<f64>> = self
+            .weights
+            .as_ref()
+            .map(|ws| ws.iter().map(|w| w.value()).collect());
+        Ok(curve::derivatives(
+            self.degree,
+            &knots,
+            &points,
+            weights.as_deref(),
+            u.value(),
+            order,
+        )?)
     }
 }
 
@@ -423,12 +487,12 @@ mod tests {
     }
 
     #[test]
-    fn evaluation_is_not_implemented() {
+    fn curve_evaluates_and_refuses_a_parameter_outside_the_domain() {
         let c = Curve2D::new(2, clamped(), vec![pt2(0.0), pt2(1.0), pt2(2.0)], None).unwrap();
-        assert!(matches!(
-            c.evaluate(p(0.5)),
-            Err(CoreError::NotImplemented { .. })
-        ));
+        assert_eq!(c.evaluate(p(0.5)).unwrap(), pt2(1.0));
+        assert!(matches!(c.evaluate(p(2.0)), Err(CoreError::Failed { .. })));
+        let c3 = Curve3D::new(2, clamped(), vec![pt(0.0), pt(1.0), pt(2.0)], None).unwrap();
+        assert_eq!(c3.derivatives(p(0.5), 1).unwrap().len(), 2);
     }
 
     #[test]
