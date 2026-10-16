@@ -142,6 +142,14 @@ typed error. Proves: O3, O6
 | [#845] | Topology: `MANIFOLD_SOLID_BREP` → `CLOSED_SHELL` → `ADVANCED_FACE` (`same_sense`) → `FACE_BOUND` (no fixture has a `FACE_OUTER_BOUND`: the outer loop is chosen by signed area through `rumi-predicates`) → `EDGE_LOOP` → `ORIENTED_EDGE` → `EDGE_CURVE` (`same_sense`) → `VERTEX_POINT`; `ITEM_DEFINED_TRANSFORMATION` placements; genus per shell; one `Brep` per solid; `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` | one item because the face, loop and edge `same_sense` flags compose into each trim's `reversed` and the shell is only checkable whole; considered faces and loops first with shells in a second item (the first item's `Brep` could not pass `Check::BREP`, so its test would assert less than the mapping does) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/lib.rs`, `crates/rumi-step/src/geometry.rs` (a `pub(crate)` instance accessor), `crates/rumi-step/Cargo.toml` (path dependencies `rumi-brep`, `rumi-predicates`; `rumi-validate` dev only; CR [#874]), `Cargo.lock`, `crates/rumi-step/README.md` | `topology::tests::bar_builds_one_solid` (oracle: `closed-form` `bar.geo`), `::two_slab_places_its_second_solid` (oracle: `fixture` `two_slab.py`'s z ranges) | [#844] |
 | [#846] | Summary: per-solid face and edge counts and bbox as the spec defines them, free-curve count, per-solid matching to the record; unskip O3 | separate from topology because the counts and bbox are the spec's comparison rules, not the model; considered methods on `Brep` (E3-05's bbox query belongs to "B-rep queries") | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-core/src/tolerance.rs` (the spec's `ORACLE_BBOX_TESS`, 1e-2 mm), `crates/rumi-step/README.md` | O3 unskipped | [#845] |
 | [#871] | `CLAUDE.md` Gotchas drops the stale ruststep pin clause and keeps "Verify every crate version and API before use" (from CR [#869], stale doc; the user accepted it on [#870]) | drop the clause and keep the verification rule because it still applies to every dependency; considered deleting the whole bullet (loses a live rule) | `CLAUDE.md` | none (doc) |  |
+| [#888] | `read` refuses a `MANIFOLD_SOLID_BREP` no solid was built from, and an ABSR item it doesn't read (`MAPPED_ITEM`), as `Unsupported`; the Cooke is `Unsupported`, not 0 solids (from CR [#876], review M2 round 1) | one check after the SDR loop because it catches every unreachable chain at once; considered refusing non-ABSR representations in the loop (a `SHAPE_REPRESENTATION` also carries free curves, which would break M4) | `crates/rumi-step/src/topology.rs` | `topology::tests::cooke_is_unsupported_not_empty` (oracle: `spec` E3-06 "never a partial model") |  |
+| [#889] | A nested assembly is `Unsupported { entity: "NEXT_ASSEMBLY_USAGE_OCCURRENCE", id }` (from CR [#877], review M2 round 1) | refuse in `placements()` from the related product definitions because the spec refuses nesting; considered composing transforms (deferred by the spec, no fixture) | `crates/rumi-step/src/topology.rs` | `topology::tests::nested_assembly_is_unsupported` (oracle: `spec` E3-06 "Units and placements") | [#888] |
+| [#890] | `topology.rs` calls `Geometry::reference`, `Geometry::reals` and `cross` (`pub(crate)`) instead of copies (from CR [#878], review M2 round 1) | widen the helpers because both modules read the same instances; considered a shared `instance.rs` (one more file for three functions) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | none new (refactor; `cargo test -p rumi-step` green before and after) | [#889] |
+| [#891] | `03-kernel-strategy.md`'s ruststep and foxtrot rows and `roadmap.md:8`'s ADR line agree with ADR-0028 (from CR [#880], review M2 round 1, stale doc) | edit in place because ADR-0028 and `06-licenses.md` own the facts; considered leaving the roadmap line to `/roadmap` (CR [#856]'s precedent) | `agent_docs/knowledge/03-kernel-strategy.md`, `agent_docs/roadmap.md` | none (doc) |  |
+| [#892] | Part 21 nesting past a named depth bound is `Error::Parse`, not a stack overflow (backlog, review M2 round 1) | a depth counter in `Parser` because one check bounds the existing recursion; considered an iterative parser (a rewrite for one bound) | `crates/rumi-step/src/part21.rs` | `part21::tests::deep_nesting_is_a_parse_error` (oracle: `spec` ISO 10303-21 plus the bound) |  |
+| [#893] | E3-06 Test plan tests: the four `same_sense` combinations and a metres variant on a genus-1 two-bound frame, and one minimal-STEP test per error variant produced today (backlog, review M2 round 1) | one frame generator in the test module because every case is a variant of it; considered a fixture file (`fixtures/` holds oracle-recorded parts) | `crates/rumi-step/src/topology.rs` (`mod tests`) | `topology::tests::frame_same_sense_combinations_agree`, `::frame_in_metres_matches_mm`, `::<variant>_is_reported` (oracle: `closed-form` the frame) | [#888], [#889], [#890] |
+| [#894] | The unused public `Geometry::vector` is removed (backlog, review M2 round 1) | delete because no consumer exists and `LINE` is bounded by its vertices; considered `pub(crate)` (dead code fails clippy) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | none (removal) | [#890] |
+| [#895] | `09-research-backlog.md:20` strikes the ruststep AP242 item, citing ADR-0028 (backlog, review M2 round 1, stale doc) | strike in place because the backlog keeps answered items' history; considered deleting it | `agent_docs/knowledge/09-research-backlog.md` | none (doc) |  |
 
 ### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
 
@@ -204,6 +212,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#873] (the [#844] worker: `pcurve.rs` is never compiled without `pub mod pcurve;`, and E3-06's `Error::PcurveFit` has no variant) accepted, and [#844] re-scoped: its Files gain `crates/rumi-step/src/lib.rs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#874] (the [#845] worker: `rumi-step` has no `rumi-brep` or `rumi-predicates` dependency, and `Geometry`'s instance map is private) accepted, and [#845] re-scoped: its Files gain `crates/rumi-step/Cargo.toml` (two downward path dependencies, `rumi-validate` dev only, no `[workspace.dependencies]` change), `Cargo.lock`, the crate README and `geometry.rs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: [#846]'s `pub mod summary;` in `crates/rumi-step/src/lib.rs` (outside its Files) accepted in verification as forced, with no CR: one line, as CR [#873] decided for [#844] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M2 round 1 (5 blocking): CRs [#876] (partial model), [#877] (nested assembly), [#878] (duplicate helpers), [#880] (stale docs) accepted, fixed by [#888]–[#891]; CR [#879] (`CLAUDE.md:55` licences, Core) and CR [#881] (E3-06 lacks the AP242 SR→SRR→ABSR chain, M4) escalated to the user (row: Split, CR triage, commit order, wave dispatch; Core and approved spec: not listed (one level up: user)).
+- 2026-10-16 headless: backlog [#892], [#893], [#894], [#895] into M2; [#882], [#883], [#884], [#885], [#886], [#887] stay backlog (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -252,3 +262,23 @@ One bullet per entry (bare lines render as one paragraph).
 [#872]: https://github.com/ELEOptics/rumi/issues/872
 [#873]: https://github.com/ELEOptics/rumi/issues/873
 [#874]: https://github.com/ELEOptics/rumi/issues/874
+[#876]: https://github.com/ELEOptics/rumi/issues/876
+[#877]: https://github.com/ELEOptics/rumi/issues/877
+[#878]: https://github.com/ELEOptics/rumi/issues/878
+[#879]: https://github.com/ELEOptics/rumi/issues/879
+[#880]: https://github.com/ELEOptics/rumi/issues/880
+[#881]: https://github.com/ELEOptics/rumi/issues/881
+[#882]: https://github.com/ELEOptics/rumi/issues/882
+[#883]: https://github.com/ELEOptics/rumi/issues/883
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#885]: https://github.com/ELEOptics/rumi/issues/885
+[#886]: https://github.com/ELEOptics/rumi/issues/886
+[#887]: https://github.com/ELEOptics/rumi/issues/887
+[#888]: https://github.com/ELEOptics/rumi/issues/888
+[#889]: https://github.com/ELEOptics/rumi/issues/889
+[#890]: https://github.com/ELEOptics/rumi/issues/890
+[#891]: https://github.com/ELEOptics/rumi/issues/891
+[#892]: https://github.com/ELEOptics/rumi/issues/892
+[#893]: https://github.com/ELEOptics/rumi/issues/893
+[#894]: https://github.com/ELEOptics/rumi/issues/894
+[#895]: https://github.com/ELEOptics/rumi/issues/895
