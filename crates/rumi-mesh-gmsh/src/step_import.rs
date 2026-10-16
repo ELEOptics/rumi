@@ -143,13 +143,26 @@ pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), 
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         });
     }
-    let path = run.dir.join("summary.json");
-    let text = std::fs::read_to_string(&path).map_err(|e| {
-        Error::Io(std::io::Error::new(
-            e.kind(),
-            format!("{}: {e}", path.display()),
-        ))
-    })?;
-    let summary = StepSummary::from_json(&text).map_err(Error::Names)?;
+    let summary = read_summary(&run.dir)?;
     Ok((run, summary))
+}
+
+/// Reads and parses `summary.json` of a run directory; a failed read is [`Error::Io`] naming the file.
+fn read_summary(dir: &Path) -> Result<StepSummary, Error> {
+    let text = crate::read_named(&dir.join("summary.json"), |p| std::fs::read_to_string(p))?;
+    StepSummary::from_json(&text).map_err(Error::Names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_summary_error_names_its_path() {
+        let dir = std::env::temp_dir().join("rumi-missing-summary-no-such-run");
+        match read_summary(&dir) {
+            Err(Error::Io(e)) => assert!(e.to_string().contains("summary.json"), "{e}"),
+            other => panic!("expected Error::Io, got {other:?}"),
+        }
+    }
 }
