@@ -15,5 +15,7 @@ nav = [
     { "ADR-0023 Triplet optical face tags" = "adr/0023-triplet-optical-face-tags.md" },
     { "ADR-0024 Quadratic tets" = "adr/0024-quadratic-tets.md" },
     { "ADR-0025 Heal map" = "adr/0025-heal-map.md" },
+    { "ADR-0026 B-rep debug checks" = "adr/0026-brep-debug-checks.md" },
+    { "ADR-0027 B-rep tolerances" = "adr/0027-brep-tolerances.md" },
   ] },
 ]
