@@ -116,10 +116,10 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   or no-op run waits the 5 minutes. To tick now by hand: `launchctl kickstart gui/$(id -u)/com.cure.director`.
 - **Pushes** (Pushover). Normal: a decision is needed (with its code), a plan PR's head failed CI (`<name>: CI failed on PR #<p>`, once per head, naming the failed checks; `/orchestrate` sorts a failed head at the next milestone or plan end (a ready PR's at once, by Plan end's Failed branch)), an escalation was closed without an
   answer and reopened, a plan PR is ready for review, a run stopped partway and left its tree dirty
-  (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
+  (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output; under `MIN_FREE_GB` the title ends `, disk full (<n> GB free)`), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
   `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is), the account's usage
   reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
-  (`usage under limit, runs resume`). Low: an answer was applied, a run failed, a plan issue
+  (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`). Low: an answer was applied, a run failed, a plan issue
   has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
@@ -296,7 +296,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 - Only the orchestrator commits. Push after each wave with `scripts/push.sh`, which runs the full gate and pushes only when it is green.
 - Issues close when the PR merges, and only through the PR body: GitHub links and closes issues listed
   there (`Closes #<n>`), not ones named in commit messages. The PR body has one `Closes #<n>` line for
-  the plan issue, every work item, and every absorbed or superseded issue. The orchestrator keeps that list current. A
+  the plan issue, every work item, every accepted CR, and every absorbed or superseded issue. The orchestrator keeps that list current. A
   committed item is labelled `done`; it stays open until the merge.
 
 ## Core, CRs, ADRs
@@ -324,7 +324,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 - Wave: its items committed, full `check.sh` green, pushed.
 - Milestone: all its items `done`, acceptance tests unskipped and green, full `check.sh` green on the pushed head (run by the orchestrator), `Review M<k>: 0 blocking` on the PR, demoed.
 - Plan: every milestone done, full `check.sh` green on the pushed head, docs updated where behaviour changed, `CLAUDE.md` commands re-verified
-  and logged in the plan's Change log, Status: done, `Closes #<n>` in the PR body for the plan issue and every work item, PR ready (or merged by `director/merge.sh`).
+  and logged in the plan's Change log, Status: done, `Closes #<n>` in the PR body for the plan issue, every work item and every accepted CR, PR ready (or merged by `director/merge.sh`).
 
 ## Anti-patterns that fail review
 
