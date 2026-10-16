@@ -150,6 +150,7 @@ typed error. Proves: O3, O6
 | [#893] | E3-06 Test plan tests: the four `same_sense` combinations and a metres variant on a genus-1 two-bound frame, and one minimal-STEP test per error variant produced today (backlog, review M2 round 1) | one frame generator in the test module because every case is a variant of it; considered a fixture file (`fixtures/` holds oracle-recorded parts) | `crates/rumi-step/src/topology.rs` (`mod tests`) | `topology::tests::frame_same_sense_combinations_agree`, `::frame_in_metres_matches_mm`, `::<variant>_is_reported` (oracle: `closed-form` the frame) | [#888], [#889], [#890] |
 | [#894] | The unused public `Geometry::vector` is removed (backlog, review M2 round 1) | delete because no consumer exists and `LINE` is bounded by its vertices; considered `pub(crate)` (dead code fails clippy) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | none (removal) | [#890] |
 | [#895] | `09-research-backlog.md:20` strikes the ruststep AP242 item, citing ADR-0028 (backlog, review M2 round 1, stale doc) | strike in place because the backlog keeps answered items' history; considered deleting it | `agent_docs/knowledge/09-research-backlog.md` | none (doc) |  |
+| [#899] | `CLAUDE.md:55`'s Clean room line reads foxtrot (MIT OR Apache-2.0), ruststep (Apache-2.0), as `06-licenses.md` (from CR [#879], review M2 round 1; the user accepted it on [#896]) | edit the two licences in place because `06-licenses.md` owns the facts; considered pointing the line at `06-licenses.md` (a rule rewrite the CR did not ask for) | `CLAUDE.md` | none (doc) |  |
 
 ### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
 
@@ -168,7 +169,8 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
 | [#848] | `B_SPLINE_CURVE_WITH_KNOTS`, `B_SPLINE_SURFACE_WITH_KNOTS` (non-rational; the rational complex instances are `Unsupported`, no fixture has one), knot multiplicities expanded, and `CONICAL_SURFACE` → `rumi-nurbs`; O5's test, `#[ignore = "#849: AP242 header and free curves"]` | in `geometry.rs` with the other entities; the cone here because the Cooke is its only fixture; considered a `bspline.rs` (one more file for two match arms and a knot expansion) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/tests/fixtures.rs` | `geometry::tests::bspline_surface_maps_a_cooke_instance` (oracle: `spec` ISO 10303-42 `b_spline_surface_with_knots`; `fixture` a non-rational Cooke `B_SPLINE_SURFACE_WITH_KNOTS` instance) | [#847] |
-| [#849] | AP242 header accepted (the Cooke's solids are already placed: 0 `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, 0 `ITEM_DEFINED_TRANSFORMATION`); `GEOMETRIC_CURVE_SET` and its `TRIMMED_CURVE`s counted as free curves, never in a solid; unskip O5 | in `topology.rs` and `summary.rs` where solids and counts are made; considered stripping free curves silently as the Gmsh path does (the spec reports them) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-step/README.md` | O5 unskipped | [#848] |
+| [#898] | E3-06 covers the AP242 solid chain SDR → `SHAPE_REPRESENTATION` → `SHAPE_REPRESENTATION_RELATIONSHIP` → ABSR: the ABSR's solids, named from the SDR's product; row 93 keeps plain SRR for free curves (from CR [#881], review M2 round 1; the user accepted it on [#897]) | amend the coverage table and procedure in place because the spec is the reader's contract; considered widening [#849] only (the code would outrun its approved spec) | `agent_docs/specs/E3-06-step-reader.md` | none (spec) |  |
+| [#849] | The AP242 SDR → SR → SRR → ABSR chain yields the ABSR's solids (E3-06 as [#898] amends it, CR [#881]); AP242 header accepted (the Cooke's solids are already placed: 0 `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, 0 `ITEM_DEFINED_TRANSFORMATION`); `GEOMETRIC_CURVE_SET` and its `TRIMMED_CURVE`s counted as free curves, never in a solid; unskip O5 | in `topology.rs` and `summary.rs` where solids and counts are made; considered stripping free curves silently as the Gmsh path does (the spec reports them) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-step/README.md` | O5 unskipped | [#848], [#898] |
 
 Size: 16 items in 4 milestones, over the 15-item guideline (`workflow.md`, Plans); roadmap row P says the planner
 splits milestones, not the row, and escalates when the plan outgrows the cap (the approval escalation carries it).
@@ -216,6 +218,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: backlog [#892], [#893], [#894], [#895] into M2; [#882], [#883], [#884], [#885], [#886], [#887] stay backlog (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 [#896] (user): approve
 - 2026-10-16 [#897] (user): accept
+- 2026-10-16 headless: CR [#879] accepted on [#896] (answer `approve`, outside its Options `accept` and `reject <reason>`; read as `accept`, since as a rejection its reason would be the word "approve"); work item [#899] added to M2 (`CLAUDE.md`, Core, approved by that answer) (row: not listed (one level up: user)).
+- 2026-10-16 headless: CR [#881] accepted on [#897]; work item [#898] (E3-06 amendment, approved spec, approved by that answer) added to M4, and [#849] reads the chain, After [#898] (row: not listed (one level up: user)).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -286,3 +290,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#895]: https://github.com/ELEOptics/rumi/issues/895
 [#896]: https://github.com/ELEOptics/rumi/issues/896
 [#897]: https://github.com/ELEOptics/rumi/issues/897
+[#898]: https://github.com/ELEOptics/rumi/issues/898
+[#899]: https://github.com/ELEOptics/rumi/issues/899
