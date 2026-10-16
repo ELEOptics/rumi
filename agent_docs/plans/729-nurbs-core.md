@@ -222,6 +222,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 [#761] (user): accept. CR [#760] (O4's truck-geometry 0.5 oracle is wrong for S_uu and S_vv on rational degree-3 surfaces) accepted.
 - 2026-10-15 headless: CR [#760] labelled `cr:accepted`; its fix is [#762] in M3, before [#736]. The PR needs the user's `tests-changed-approved` label for `surfaces_match_truck`'s changed comparison (ADR-0011).
 - 2026-10-15 headless: review M3 round 1: 2 blocking. Finding 1 is filed as CR [#763] (`NURBS_FD_STEP` makes O4 flaky). It changes an acceptance test's tolerance and an approved spec row, so it goes to the user (row: changing an oracle or acceptance test). Finding 2 is CR [#764] (the surface tests the spec moves are missing): accepted, because it adds what the approved spec requires, and it becomes [#765] (row: Split, CR triage). Backlog findings 3, 6 and 5 are pulled in as [#766], [#767] and [#768]; finding 4 is left as [#769] (row: milestone acceptance within the plan).
+- 2026-10-15 [#770] (user): accept. CR [#763] (`NURBS_FD_STEP` = 1e-5 makes O4's `surfaces_match_truck` flaky) accepted.
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -267,3 +268,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#767]: https://github.com/ELEOptics/rumi/issues/767
 [#768]: https://github.com/ELEOptics/rumi/issues/768
 [#769]: https://github.com/ELEOptics/rumi/issues/769
+[#770]: https://github.com/ELEOptics/rumi/issues/770
