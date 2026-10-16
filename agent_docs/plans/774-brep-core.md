@@ -180,6 +180,10 @@ box missing a face and the open loop fail. ADR-0003 verdict (the user). Proves: 
 | [#791] | CR \[#790\]: `DistTol::new(Length)` and `ParamTol::new(Param)`, `pub const fn`, documented for runtime values (a user setting, a measured gap, a derived value); fixed epsilons stay named constants | constructors because [#789]'s widened tolerances, derived trim `ParamTol` and the importer's user-adjustable tolerance are runtime values the private fields cannot hold; considered derive-only helpers (`at_least`, `from_dist`: cannot carry the importer's tolerance) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-core/README.md` | `tolerance::tests::dist_and_param_tol_round_trip` (oracle: `closed-form` round trip) |  |
 | [#781] | Loop closure in `brep/trims.rs`: consecutive trims meet in parameter space within the trim `ParamTol` and in 3D within the edge tolerances, the last back to the first; unskip O2 | one module for the trim checks because closure and senses share the loop walk; considered closure in 3D only (misses a pcurve gap that the surface mesher would meet, and the kill criterion names pcurves) | `crates/rumi-validate/src/brep/trims.rs`, `crates/rumi-validate/src/brep/mod.rs`, `crates/rumi-validate/README.md`, `crates/rumi-validate/tests/brep.rs`, `crates/rumi-validate/tests/fixtures/mod.rs` (the cylinder caps' trim kind only), `crates/rumi-validate/src/brep/topology.rs` (the two `ran()` assertions, CR [#792]) | O2's three tests unskipped | [#779], [#780], [#789] |
 | [#782] | ADR-0003 verdict, on the user's go at M1's demo: Status accepted, Decision rewritten to what was built (and that the NURBS half landed in plan [#729]), a Verdict section with what the skeleton showed | forced (`workflow.md`, Plans: a go accepts the ADR with its Decision as built and a Verdict; plan [#659] did it as work items) | `agent_docs/adr/0003-brep-kernel-port-onbrep.md` | none (ADR) | [#781], the M1 demo go |
+| [#795] | CR [#793] (review M1 round 1, finding 1): the `rumi-validate` rustdoc says LoopClosure runs; `impl Validate for Brep` documents referential, then Euler–Poincaré and loop closure | forced (the doc contradicts the code and the README) | `crates/rumi-validate/src/lib.rs` (doc comments) | none (rustdoc, `-D warnings`) |  |
+| [#796] | CR [#794] (review M1 round 1, finding 2): Referential's back-reference checks in one pass over the trims and one over the edges, compared with each stored list | sets per id because E1-06's budget is O(trims) and M2's hook runs it after every mutation; considered a `HashMap` (a `Vec` indexed by id is smaller) | `crates/rumi-validate/src/brep/topology.rs` | `brep::topology::tests::referential_flags_an_edge_missing_a_trim` (oracle: `spec` E1-06 Referential) |  |
+| [#797] | Backlog (review M1 round 1, findings 3 and 7): `surface_scale` once per surface, not per trim; `build()` stops cloning the `trims` and `edges` arenas | one item because both are `build()` passes in one file; considered two items (same file, serial anyway) | `crates/rumi-brep/src/builder.rs` | `builder::tests::trims_on_one_surface_share_its_param_tol` (oracle: `spec` E1-06 Tolerances) |  |
+| [#798] | Backlog (review M1 round 1, finding 6): `within` scales `KNOT_ROUND_OFF` by the curve's knot scale, as E1-05 and `basis::span_index` do | relative because E1-05 defines it so; considered a fixed larger absolute slack (wrong at both small and large scales) | `crates/rumi-brep/src/builder.rs` | `builder::tests::domain_round_off_on_a_long_curve_builds` (oracle: `spec` E1-05 `KNOT_ROUND_OFF`) | [#797] |
 
 ### M2: senses, tolerances and the debug hook GitHub: `P774 M2: Senses, tolerances and the debug hook`
 
@@ -221,6 +225,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#790] accepted, fixed by [#791] before [#789]: `DistTol` and `ParamTol` get public constructors for runtime values; it touches no invariant, because fixed epsilons stay named constants (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: [#781]'s Files gain `crates/rumi-validate/tests/fixtures/mod.rs`. [#778]'s `unit_cylinder` stores its cap trims as `Boundary`, but the cap edges are shared with the side loop, so the trims are `Mated`, and [#779]'s Referential fails the cylinder. The fix is `kind: None`, the one change in that file (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: CR [#792] accepted, fixed in [#781]. [#779]'s `topology.rs` unit tests assert `ran() == [Referential, EulerPoincare]`, and that list gains `LoopClosure`. No invariant is touched: the assertions exist only on this branch, and ADR-0011's gate, `check-immutable.sh`, measures against `main`. The change also adds a check to the list and weakens none (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-15 headless: review M1 round 1, 2 blocking. CRs [#793] and [#794] are accepted, with fixes [#795] and [#796]; neither touches an invariant (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-15 headless: backlog [#797] and [#798] into M1 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#799] and [#800] stay plain issues.
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
@@ -257,4 +263,12 @@ One bullet per entry (bare lines render as one paragraph).
 [#790]: https://github.com/ELEOptics/rumi/issues/790
 [#791]: https://github.com/ELEOptics/rumi/issues/791
 [#792]: https://github.com/ELEOptics/rumi/issues/792
+[#793]: https://github.com/ELEOptics/rumi/issues/793
+[#794]: https://github.com/ELEOptics/rumi/issues/794
+[#795]: https://github.com/ELEOptics/rumi/issues/795
+[#796]: https://github.com/ELEOptics/rumi/issues/796
+[#797]: https://github.com/ELEOptics/rumi/issues/797
+[#798]: https://github.com/ELEOptics/rumi/issues/798
+[#799]: https://github.com/ELEOptics/rumi/issues/799
+[#800]: https://github.com/ELEOptics/rumi/issues/800
 [#94]: https://github.com/ELEOptics/rumi/issues/94
