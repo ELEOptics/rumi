@@ -873,4 +873,20 @@ mod tests {
         assert_eq!(format!("{brep:?}"), format!("{plain:?}"));
         assert_eq!(Brep::default(), plain);
     }
+
+    #[test]
+    fn move_vertex_runs_the_checker_only_in_debug() {
+        // oracle: spec ADR-0026 (debug builds run the stored checker after a mutation; release builds never do)
+        use std::sync::atomic::Ordering::SeqCst;
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut b = BrepBuilder::new(Counting(count.clone()));
+        let v = b.add_vertex(p3(0., 0., 0.));
+        let mut brep = b.build().expect("one vertex builds");
+        let after_build = count.load(SeqCst);
+        brep.move_vertex(v, p3(1., 0., 0.));
+        assert_eq!(
+            count.load(SeqCst),
+            after_build + usize::from(cfg!(debug_assertions))
+        );
+    }
 }
