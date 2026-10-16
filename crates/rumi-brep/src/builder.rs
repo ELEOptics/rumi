@@ -440,6 +440,30 @@ impl BrepBuilder {
             }
         }
 
+        // Ownership: a face in at most one shell, a shell in at most one solid.
+        let mut face_shell: Vec<Option<u32>> = vec![None; brep.faces.len()];
+        for (si, s) in (0u32..).zip(&brep.shells) {
+            for f in &s.faces {
+                if let Some(first) = face_shell[f.index()].replace(si) {
+                    return Err(BrepError::Mismatch(format!(
+                        "face {} is in shells {first} and {si}",
+                        f.0
+                    )));
+                }
+            }
+        }
+        let mut shell_solid: Vec<Option<u32>> = vec![None; brep.shells.len()];
+        for (si, s) in (0u32..).zip(&brep.solids) {
+            for sh in &s.shells {
+                if let Some(first) = shell_solid[sh.index()].replace(si) {
+                    return Err(BrepError::Mismatch(format!(
+                        "shell {} is in solids {first} and {si}",
+                        sh.0
+                    )));
+                }
+            }
+        }
+
         // Back-references: each trim in exactly one loop, each loop in exactly one face.
         let mut trim_loop: Vec<Option<LoopId>> = vec![None; brep.trims.len()];
         for (li, l) in (0u32..).zip(&brep.loops) {
@@ -606,6 +630,50 @@ mod tests {
         assert_eq!(brep.edge(e).trims, vec![t]);
         assert_eq!(brep.vertex(v1).edges, vec![e]);
         assert_eq!(brep.trim(t).kind, TrimKind::Boundary);
+    }
+
+    /// Two single-trim faces on one edge's geometry; returns the builder and both face ids.
+    fn two_faces() -> (BrepBuilder, [FaceId; 2]) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let c3 = b.add_curve3d(line3());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let mut faces = Vec::new();
+        for _ in 0..2 {
+            let c2 = b.add_curve2d(line2());
+            let t = b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [v0, v1],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: DOM,
+            });
+            let l = b.add_loop(LoopKind::Outer, vec![t]);
+            faces.push(b.add_face(s, false, vec![l], None));
+        }
+        (b, [faces[0], faces[1]])
+    }
+
+    // oracle: BrepError::Mismatch, "not in exactly one owner"
+    #[test]
+    fn face_in_two_shells_is_a_mismatch() {
+        let (mut b, [f0, f1]) = two_faces();
+        b.add_shell(vec![f0, f1], 0);
+        b.add_shell(vec![f0], 0);
+        assert!(matches!(b.build(), Err(BrepError::Mismatch(_))));
+    }
+
+    // oracle: BrepError::Mismatch, "not in exactly one owner"
+    #[test]
+    fn shell_in_two_solids_is_a_mismatch() {
+        let (mut b, [f0, f1]) = two_faces();
+        let sh = b.add_shell(vec![f0, f1], 0);
+        b.add_solid(vec![sh]);
+        b.add_solid(vec![sh]);
+        assert!(matches!(b.build(), Err(BrepError::Mismatch(_))));
     }
 
     #[test]

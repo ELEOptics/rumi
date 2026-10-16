@@ -253,7 +253,30 @@ pub(crate) fn referential(b: &Brep, report: &mut Report) -> bool {
             );
         }
     }
-    report.violations.len() == before
+    // Ids resolve and ownership agrees, so the checks that follow may index; the trim-vertex rule below
+    // is reported but does not stop them (a trim with its sense flipped is still seen by trim-sense).
+    let ok = report.violations.len() == before;
+    // Trim vertices (reported, not blocking): the start is `edge.vertices[reversed as usize]`.
+    for (i, t) in b.trims().iter().enumerate() {
+        if let Some(e) = t.edge {
+            let want = b.edge(e).vertices[usize::from(t.reversed)];
+            if t.vertices[0] != want {
+                fail(
+                    report,
+                    c,
+                    Site::BrepTrim(i),
+                    format!(
+                        "starts at vertex {}, but reversed = {} puts edge {}'s start vertex at {}",
+                        t.vertices[0].index(),
+                        t.reversed,
+                        e.index(),
+                        want.index()
+                    ),
+                );
+            }
+        }
+    }
+    ok
 }
 
 /// Euler–Poincaré per shell: V − E + F − R = 2 (1 − genus), V, E, F the distinct vertices, edges and faces
@@ -368,6 +391,11 @@ mod tests {
 
     /// A tetrahedron shell with `faces` of its four faces (each a triangle loop of three trims).
     fn tetrahedron(faces: usize) -> rumi_brep::Brep {
+        tetrahedron_with(faces, false)
+    }
+
+    /// As [`tetrahedron`]; `flip_first` states the first trim's `reversed` the wrong way round.
+    fn tetrahedron_with(faces: usize, flip_first: bool) -> rumi_brep::Brep {
         let mut b = BrepBuilder::new(NoChecker);
         let raw = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
         let pts = raw.map(|[x, y, z]| p3(x, y, z));
@@ -412,7 +440,7 @@ mod tests {
                 trims.push(b.add_trim(TrimInput {
                     edge: Some(edge),
                     vertices: [verts[a], verts[z]],
-                    reversed: first != a,
+                    reversed: (first != a) ^ (flip_first && trims.is_empty() && ids.is_empty()),
                     kind: None,
                     curve: pc,
                     domain: dom,
@@ -461,6 +489,20 @@ mod tests {
             .collect();
         assert_eq!(edges.len(), 3, "{report}");
         assert_eq!(report.violations().len(), 4, "{report}");
+    }
+
+    // oracle: spec E1-06 Referential (the trim's start vertex is edge.vertices[reversed as usize])
+    #[test]
+    fn trim_start_vertex_under_reversed_fails_referential() {
+        let report = tetrahedron_with(4, true).validate();
+        let hits: Vec<&Violation> = report
+            .violations()
+            .iter()
+            .filter(|v| v.check == Check::Referential)
+            .collect();
+        assert_eq!(hits.len(), 1, "{report}");
+        assert_eq!(hits[0].site, Site::BrepTrim(0), "{report}");
+        assert!(hits[0].why.contains("start vertex"), "{report}");
     }
 
     // oracle: spec E1-06 Checkers, Referential (an edge's stored trims equal the trims that name it)
