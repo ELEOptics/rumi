@@ -3,17 +3,17 @@
 //!
 //! oracle: spec CLAUDE.md Invariants (debug builds run the checkers after every mutating operation), ADR-0026
 
-#![cfg(debug_assertions)]
-
 mod fixtures;
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use fixtures::{Defect, unit_box_with};
 use rumi_core::tolerance::BREP_DEFAULT;
 use rumi_core::units::Length;
 use rumi_validate::BrepChecks;
 
+#[cfg(debug_assertions)]
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[cfg(debug_assertions)]
 #[test]
 fn debug_build_checks_after_mutation() {
     let mut brep = unit_box_with(Defect::None, BrepChecks);
@@ -38,6 +38,7 @@ fn debug_build_checks_after_mutation() {
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn debug_build_checks_after_build() {
     // oracle: spec E1-06 Operations that mutate (`build()` is a mutating operation).
@@ -51,6 +52,7 @@ fn debug_build_checks_after_build() {
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn panic_message_follows_the_spec() {
     // oracle: spec E1-06 Operations that mutate (`brep check <check> failed at <site>: <detail>`).
@@ -69,4 +71,16 @@ fn panic_message_follows_the_spec() {
         msg.contains("brep check loop-closure failed at "),
         "panic message: {msg}"
     );
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn release_build_skips_the_checker() {
+    // oracle: spec ADR-0026 (release builds do not call the checker).
+    let mut brep = unit_box_with(Defect::None, BrepChecks);
+    let id = brep.edges()[0].vertices[1];
+    let mut far = brep.vertex(id).point;
+    far.x = Length::new(far.x.value() + 10.0 * BREP_DEFAULT.length().value());
+    // The same move that panics in a debug build: no panic here.
+    brep.move_vertex(id, far);
 }
