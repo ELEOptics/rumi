@@ -184,6 +184,10 @@ Demo: `cargo test -p rumi-nurbs` all green, no ignored test; the README's key ty
 | -- | -- | -- | -- | -- | -- |
 | [#762] | `surfaces_match_truck` compares S_uu and S_vv against a central difference of truck's `uder` and `vder`, with the step and bound as named `rumi-core::tolerance` constants; S, S_u, S_v, S_uv stay direct; the E1-05 Tolerances table and O4 oracle say so; truck's quirk in `11-quirks.md` (CR [#760], user on [#761]) | the CR's option 1, accepted by the user, because truck stays the independent reference and the cubic cases stay covered; considered limiting the strategy to degree 2 (loses the cubics) and a closed-form surface only (drops truck for those partials) | `crates/rumi-nurbs/tests/oracle.rs`, `crates/rumi-core/src/tolerance.rs`, `agent_docs/specs/E1-05-nurbs-move.md`, `agent_docs/knowledge/11-quirks.md` | `truck_second_partials_by_difference_match_closed_form` (oracle: `closed-form` z = -3.3164·u³, CR [#760]) | [#735] |
 | [#736] | Surface evaluation: point and partials to second order as `[S, S_u, S_v, S_uu, S_uv, S_vv]` (A4.4), moved from `b_spline/surface.rs` and `nurbs/surface.rs` (`surface_point`, `surface_derivative`) onto the crate item's surface type, replacing its stubs; README key types; unskip O4 | evaluation only, because the crate item already owns the surface type and its checks, so this item reshapes phos-core's `out[k][l]` into the `CONVENTIONS.md:50` order and moves code; considered defining the type here (two behaviours in one item) | `crates/rumi-nurbs/src/surface.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/tests/oracle.rs`, `crates/rumi-nurbs/README.md` | `surfaces_match_truck`, `cylinder_is_exact` unskipped | [#735], [#762] |
+| [#765] | The seven surface tests the E1-05 Test plan moves (`derivative_eval`, `surface_ex3_4`, `surface_ex3_4_complex`, `surface_eval`, `surface_eval_ex4_3`, `python_surface_ders`, `convex_unit_hemisphere_ders`) in `surface.rs`'s test module, with the spec's constants (CR [#764]) | move the tests as [#753] did for `basis.rs`, because the approved spec lists them and they cover the non-rational path; considered a CR to drop them (the spec's Not moved list keeps them) | `crates/rumi-nurbs/src/surface.rs` | the seven tests | [#736] |
+| [#766] | `11-quirks.md` gets an appended, dated correction: truck's `uuder`/`vvder` bug also hits non-rational degree-3 `BSplineSurface` (review M3 finding 3) | append only, because the file is append-only; considered rewording `tolerance.rs`, the spec and `oracle.rs` now (the spec is Core; they get reworded when next edited) | `agent_docs/knowledge/11-quirks.md` | none (doc) | [#762] |
+| [#767] | Tests pin `Surface`'s order cap (3, `usize::MAX`), out-of-domain error and prefix lengths 1/3/6 (review M3 finding 6) | tests only, because the behaviour exists and the curve siblings are pinned the same way; considered leaving it unpinned | `crates/rumi-nurbs/src/lib.rs` | `surface_partials_order_above_two_is_not_implemented`, `surface_refuses_a_parameter_outside_the_domain`, `surface_partials_prefix_lengths` | [#765] |
+| [#768] | One `binomial`: `curve.rs`'s becomes `pub(crate)` and `surface.rs` calls it (review M3 finding 5) | reuse the exact `usize` one, because it removes a function; considered keeping both | `crates/rumi-nurbs/src/surface.rs`, `crates/rumi-nurbs/src/curve.rs` | existing `cargo test -p rumi-nurbs` stays green | [#767] |
 
 ## Risks and spikes
 
@@ -217,6 +221,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: M2 accepted. Every acceptance test has a machine oracle: the spec is approved on [#741], and O3 is `reference` truck-geometry and `closed-form` circle (row: milestone acceptance within the plan).
 - 2026-10-15 [#761] (user): accept. CR [#760] (O4's truck-geometry 0.5 oracle is wrong for S_uu and S_vv on rational degree-3 surfaces) accepted.
 - 2026-10-15 headless: CR [#760] labelled `cr:accepted`; its fix is [#762] in M3, before [#736]. The PR needs the user's `tests-changed-approved` label for `surfaces_match_truck`'s changed comparison (ADR-0011).
+- 2026-10-15 headless: review M3 round 1: 2 blocking. Finding 1 is filed as CR [#763] (`NURBS_FD_STEP` makes O4 flaky). It changes an acceptance test's tolerance and an approved spec row, so it goes to the user (row: changing an oracle or acceptance test). Finding 2 is CR [#764] (the surface tests the spec moves are missing): accepted, because it adds what the approved spec requires, and it becomes [#765] (row: Split, CR triage). Backlog findings 3, 6 and 5 are pulled in as [#766], [#767] and [#768]; finding 4 is left as [#769] (row: milestone acceptance within the plan).
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -255,3 +260,10 @@ One bullet per entry (bare lines render as one paragraph).
 [#761]: https://github.com/ELEOptics/rumi/issues/761
 [#762]: https://github.com/ELEOptics/rumi/issues/762
 [#94]: https://github.com/ELEOptics/rumi/issues/94
+[#763]: https://github.com/ELEOptics/rumi/issues/763
+[#764]: https://github.com/ELEOptics/rumi/issues/764
+[#765]: https://github.com/ELEOptics/rumi/issues/765
+[#766]: https://github.com/ELEOptics/rumi/issues/766
+[#767]: https://github.com/ELEOptics/rumi/issues/767
+[#768]: https://github.com/ELEOptics/rumi/issues/768
+[#769]: https://github.com/ELEOptics/rumi/issues/769
