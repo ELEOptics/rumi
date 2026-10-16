@@ -1,0 +1,18 @@
+# rumi-nurbs
+
+NURBS curves (2D pcurves, 3D) and tensor-product surfaces, with the B-spline and rational evaluation moved
+from phos-core (spec `agent_docs/specs/E1-05-nurbs-move.md`, ADR-0013). Depends on `rumi-core` and
+`thiserror` only.
+
+Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, branch `main`).
+
+## Key types
+- `Curve2D`, `Curve3D`, `Surface`: built only through `new`, which checks degree, knots, control points and
+  weights (`CONVENTIONS.md`, NURBS and surfaces). A value that exists passes every check.
+- `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
+- Evaluation (`evaluate`, `derivatives`, `partials`) returns `rumi_core::Error::NotImplemented` until items
+  #735 (curves) and #736 (surfaces) land.
+
+## Test
+`cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry
+0.5 (dev-dependency) and the closed-form circle and cylinder; they are ignored until #735 and #736.

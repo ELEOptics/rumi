@@ -1,0 +1,430 @@
+//! NURBS curves and surfaces (spec E1-05, `CONVENTIONS.md` NURBS and surfaces).
+//!
+//! Constructors check degree, knots, control points and weights; a value that exists passes every
+//! check. Evaluation is not implemented yet and returns `rumi_core::Error::NotImplemented`.
+
+use rumi_core::Error as CoreError;
+use rumi_core::units::{Param, Point2, Point3, Ratio, Vector2, Vector3};
+
+/// Why a curve or surface was rejected, or a parameter refused.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// Degree below 1.
+    #[error("degree {0} is below 1")]
+    Degree(usize),
+    /// Knot vector of the wrong length, decreasing, non-finite or with an empty domain.
+    #[error("knots: {0}")]
+    Knots(String),
+    /// Too few, ragged or non-finite control points.
+    #[error("control points: {0}")]
+    ControlPoints(String),
+    /// Weights of the wrong count or shape, not finite, or not strictly positive.
+    #[error("weights: {0}")]
+    Weights(String),
+    /// An evaluation parameter outside the domain.
+    #[error("parameter {param} outside [{first}, {last}]")]
+    OutOfDomain {
+        /// The offending parameter.
+        param: f64,
+        /// Domain start.
+        first: f64,
+        /// Domain end.
+        last: f64,
+    },
+}
+
+impl From<Error> for CoreError {
+    fn from(e: Error) -> Self {
+        CoreError::Failed {
+            what: "nurbs",
+            detail: e.to_string(),
+        }
+    }
+}
+
+fn not_implemented(what: &'static str) -> CoreError {
+    CoreError::NotImplemented { what }
+}
+
+/// Degree, knots and point count: `knots.len() == n + degree + 1`, `n >= degree + 1`, finite,
+/// non-decreasing, non-empty domain `knots[degree] < knots[n]`.
+fn check_knots(degree: usize, knots: &[Param], n: usize) -> Result<(), Error> {
+    if degree < 1 {
+        return Err(Error::Degree(degree));
+    }
+    if n < degree + 1 {
+        return Err(Error::ControlPoints(format!(
+            "{n} points, need at least {}",
+            degree + 1
+        )));
+    }
+    if knots.len() != n + degree + 1 {
+        return Err(Error::Knots(format!(
+            "{} knots, need {} for {n} points of degree {degree}",
+            knots.len(),
+            n + degree + 1
+        )));
+    }
+    if let Some(k) = knots.iter().find(|k| !k.value().is_finite()) {
+        return Err(Error::Knots(format!("non-finite knot {}", k.value())));
+    }
+    if let Some(i) = knots.windows(2).position(|w| w[1] < w[0]) {
+        return Err(Error::Knots(format!(
+            "decreasing at index {}: {} then {}",
+            i + 1,
+            knots[i].value(),
+            knots[i + 1].value()
+        )));
+    }
+    if knots[degree] >= knots[n] {
+        return Err(Error::Knots(format!(
+            "empty domain [{}, {}]",
+            knots[degree].value(),
+            knots[n].value()
+        )));
+    }
+    Ok(())
+}
+
+fn check_weight(w: Ratio) -> Result<(), Error> {
+    let v = w.value();
+    if v.is_finite() && v > 0.0 {
+        Ok(())
+    } else {
+        Err(Error::Weights(format!("{v} is not finite and positive")))
+    }
+}
+
+fn check_weights(weights: &Option<Vec<Ratio>>, n: usize) -> Result<(), Error> {
+    if let Some(ws) = weights {
+        if ws.len() != n {
+            return Err(Error::Weights(format!(
+                "{} weights for {n} points",
+                ws.len()
+            )));
+        }
+        ws.iter().try_for_each(|&w| check_weight(w))?;
+    }
+    Ok(())
+}
+
+fn check_finite(coords: &[f64]) -> Result<(), Error> {
+    match coords.iter().find(|c| !c.is_finite()) {
+        Some(c) => Err(Error::ControlPoints(format!("non-finite coordinate {c}"))),
+        None => Ok(()),
+    }
+}
+
+fn check_net(net: &[Vec<Point3>]) -> Result<(usize, usize), Error> {
+    let nv = net.first().map_or(0, Vec::len);
+    if net.iter().any(|row| row.len() != nv) {
+        return Err(Error::ControlPoints("net is not rectangular".into()));
+    }
+    for q in net.iter().flatten() {
+        check_finite(&[q.x.value(), q.y.value(), q.z.value()])?;
+    }
+    Ok((net.len(), nv))
+}
+
+/// A NURBS curve in the plane (a pcurve).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve2D {
+    degree: usize,
+    knots: Vec<Param>,
+    control_points: Vec<Point2>,
+    weights: Option<Vec<Ratio>>,
+}
+
+/// A NURBS curve in space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve3D {
+    degree: usize,
+    knots: Vec<Param>,
+    control_points: Vec<Point3>,
+    weights: Option<Vec<Ratio>>,
+}
+
+/// A tensor-product NURBS surface; `control_points[i][j]`, `i` along `u`, `j` along `v`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+    degrees: (usize, usize),
+    knots_u: Vec<Param>,
+    knots_v: Vec<Param>,
+    control_points: Vec<Vec<Point3>>,
+    weights: Option<Vec<Vec<Ratio>>>,
+}
+
+impl Curve2D {
+    /// Build a curve, checking the spec's preconditions.
+    pub fn new(
+        degree: usize,
+        knots: Vec<Param>,
+        control_points: Vec<Point2>,
+        weights: Option<Vec<Ratio>>,
+    ) -> Result<Self, Error> {
+        check_knots(degree, &knots, control_points.len())?;
+        for q in &control_points {
+            check_finite(&[q.x.value(), q.y.value()])?;
+        }
+        check_weights(&weights, control_points.len())?;
+        Ok(Self {
+            degree,
+            knots,
+            control_points,
+            weights,
+        })
+    }
+    /// The degree.
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+    /// The parameter domain `[knots[degree], knots[n + 1]]`.
+    pub fn domain(&self) -> (Param, Param) {
+        (
+            self.knots[self.degree],
+            self.knots[self.control_points.len()],
+        )
+    }
+    /// True when weights were given.
+    pub fn is_rational(&self) -> bool {
+        self.weights.is_some()
+    }
+    /// The point at `u`. Not implemented yet.
+    pub fn evaluate(&self, _u: Param) -> Result<Point2, CoreError> {
+        Err(not_implemented("rumi_nurbs::Curve2D::evaluate"))
+    }
+    /// Derivatives `0..=order` at `u`. Not implemented yet.
+    pub fn derivatives(&self, _u: Param, _order: usize) -> Result<Vec<Vector2>, CoreError> {
+        Err(not_implemented("rumi_nurbs::Curve2D::derivatives"))
+    }
+}
+
+impl Curve3D {
+    /// Build a curve, checking the spec's preconditions.
+    pub fn new(
+        degree: usize,
+        knots: Vec<Param>,
+        control_points: Vec<Point3>,
+        weights: Option<Vec<Ratio>>,
+    ) -> Result<Self, Error> {
+        check_knots(degree, &knots, control_points.len())?;
+        for q in &control_points {
+            check_finite(&[q.x.value(), q.y.value(), q.z.value()])?;
+        }
+        check_weights(&weights, control_points.len())?;
+        Ok(Self {
+            degree,
+            knots,
+            control_points,
+            weights,
+        })
+    }
+    /// The degree.
+    pub fn degree(&self) -> usize {
+        self.degree
+    }
+    /// The parameter domain `[knots[degree], knots[n + 1]]`.
+    pub fn domain(&self) -> (Param, Param) {
+        (
+            self.knots[self.degree],
+            self.knots[self.control_points.len()],
+        )
+    }
+    /// True when weights were given.
+    pub fn is_rational(&self) -> bool {
+        self.weights.is_some()
+    }
+    /// The point at `u`. Not implemented yet.
+    pub fn evaluate(&self, _u: Param) -> Result<Point3, CoreError> {
+        Err(not_implemented("rumi_nurbs::Curve3D::evaluate"))
+    }
+    /// Derivatives `0..=order` at `u`. Not implemented yet.
+    pub fn derivatives(&self, _u: Param, _order: usize) -> Result<Vec<Vector3>, CoreError> {
+        Err(not_implemented("rumi_nurbs::Curve3D::derivatives"))
+    }
+}
+
+impl Surface {
+    /// Build a surface, checking the spec's preconditions.
+    pub fn new(
+        degree_u: usize,
+        degree_v: usize,
+        knots_u: Vec<Param>,
+        knots_v: Vec<Param>,
+        control_points: Vec<Vec<Point3>>,
+        weights: Option<Vec<Vec<Ratio>>>,
+    ) -> Result<Self, Error> {
+        let (nu, nv) = check_net(&control_points)?;
+        check_knots(degree_u, &knots_u, nu)?;
+        check_knots(degree_v, &knots_v, nv)?;
+        if let Some(ws) = &weights {
+            if ws.len() != nu || ws.iter().any(|row| row.len() != nv) {
+                return Err(Error::Weights(format!("weight net is not {nu} x {nv}")));
+            }
+            ws.iter().flatten().try_for_each(|&w| check_weight(w))?;
+        }
+        Ok(Self {
+            degrees: (degree_u, degree_v),
+            knots_u,
+            knots_v,
+            control_points,
+            weights,
+        })
+    }
+    /// The degrees `(u, v)`.
+    pub fn degrees(&self) -> (usize, usize) {
+        self.degrees
+    }
+    /// The parameter domains `((u_min, u_max), (v_min, v_max))`.
+    pub fn domains(&self) -> ((Param, Param), (Param, Param)) {
+        let (du, dv) = self.degrees;
+        let nu = self.control_points.len();
+        let nv = self.control_points[0].len();
+        (
+            (self.knots_u[du], self.knots_u[nu]),
+            (self.knots_v[dv], self.knots_v[nv]),
+        )
+    }
+    /// True when weights were given.
+    pub fn is_rational(&self) -> bool {
+        self.weights.is_some()
+    }
+    /// The point at `(u, v)`. Not implemented yet.
+    pub fn evaluate(&self, _u: Param, _v: Param) -> Result<Point3, CoreError> {
+        Err(not_implemented("rumi_nurbs::Surface::evaluate"))
+    }
+    /// The prefix of `[S, S_u, S_v, S_uu, S_uv, S_vv]` for `order`. Not implemented yet.
+    pub fn partials(&self, _u: Param, _v: Param, _order: usize) -> Result<Vec<Vector3>, CoreError> {
+        Err(not_implemented("rumi_nurbs::Surface::partials"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::units::Length;
+
+    fn p(v: f64) -> Param {
+        Param::new(v)
+    }
+    fn pt(x: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        }
+    }
+    fn pt2(x: f64) -> Point2 {
+        Point2 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+        }
+    }
+    fn w(v: f64) -> Ratio {
+        Ratio::new(v)
+    }
+    fn clamped() -> Vec<Param> {
+        [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].map(p).to_vec()
+    }
+
+    #[test]
+    fn curve_rejects_a_decreasing_knot_vector() {
+        let knots = [0.0, 0.0, 0.0, 1.0, 0.5, 1.0].map(p).to_vec();
+        let pts = vec![pt(0.0), pt(1.0), pt(2.0)];
+        assert!(matches!(
+            Curve3D::new(2, knots, pts, None),
+            Err(Error::Knots(_))
+        ));
+    }
+
+    #[test]
+    fn curve_rejects_a_nonpositive_weight() {
+        let pts = vec![pt(0.0), pt(1.0), pt(2.0)];
+        let ws = vec![w(1.0), w(0.0), w(1.0)];
+        assert!(matches!(
+            Curve3D::new(2, clamped(), pts, Some(ws)),
+            Err(Error::Weights(_))
+        ));
+    }
+
+    #[test]
+    fn a_valid_curve_reports_degree_domain_and_flag() {
+        let c = Curve2D::new(2, clamped(), vec![pt2(0.0), pt2(1.0), pt2(2.0)], None).unwrap();
+        assert_eq!(c.degree(), 2);
+        assert_eq!(c.domain(), (p(0.0), p(1.0)));
+        assert!(!c.is_rational());
+    }
+
+    #[test]
+    fn constructors_reject_the_other_preconditions() {
+        let pts = || vec![pt(0.0), pt(1.0), pt(2.0)];
+        assert_eq!(
+            Curve3D::new(0, clamped(), pts(), None),
+            Err(Error::Degree(0))
+        );
+        assert!(matches!(
+            Curve3D::new(2, clamped()[1..].to_vec(), pts(), None),
+            Err(Error::Knots(_))
+        ));
+        let nan = [0.0, 0.0, 0.0, f64::NAN, 1.0, 1.0].map(p).to_vec();
+        assert!(matches!(
+            Curve3D::new(2, nan, pts(), None),
+            Err(Error::Knots(_))
+        ));
+        let flat = [1.0; 6].map(p).to_vec();
+        assert!(matches!(
+            Curve3D::new(2, flat, pts(), None),
+            Err(Error::Knots(_))
+        ));
+        let bad = vec![pt(0.0), pt(f64::INFINITY), pt(2.0)];
+        assert!(matches!(
+            Curve3D::new(2, clamped(), bad, None),
+            Err(Error::ControlPoints(_))
+        ));
+        assert!(matches!(
+            Curve3D::new(2, clamped(), pts(), Some(vec![w(1.0)])),
+            Err(Error::Weights(_))
+        ));
+        let inf = vec![w(1.0), w(f64::INFINITY), w(1.0)];
+        assert!(matches!(
+            Curve3D::new(2, clamped(), pts(), Some(inf)),
+            Err(Error::Weights(_))
+        ));
+    }
+
+    #[test]
+    fn surface_rejects_a_ragged_net_and_a_bad_weight() {
+        let ragged = vec![vec![pt(0.0), pt(1.0)], vec![pt(0.0)]];
+        let k = [0.0, 0.0, 1.0, 1.0].map(p).to_vec();
+        assert!(matches!(
+            Surface::new(1, 1, k.clone(), k.clone(), ragged, None),
+            Err(Error::ControlPoints(_))
+        ));
+        let net = vec![vec![pt(0.0), pt(1.0)], vec![pt(0.0), pt(1.0)]];
+        let ws = vec![vec![w(1.0), w(-1.0)], vec![w(1.0), w(1.0)]];
+        assert!(matches!(
+            Surface::new(1, 1, k.clone(), k.clone(), net.clone(), Some(ws)),
+            Err(Error::Weights(_))
+        ));
+        let s = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        assert_eq!(s.degrees(), (1, 1));
+        assert_eq!(s.domains(), ((p(0.0), p(1.0)), (p(0.0), p(1.0))));
+        assert!(!s.is_rational());
+    }
+
+    #[test]
+    fn evaluation_is_not_implemented() {
+        let c = Curve2D::new(2, clamped(), vec![pt2(0.0), pt2(1.0), pt2(2.0)], None).unwrap();
+        assert!(matches!(
+            c.evaluate(p(0.5)),
+            Err(CoreError::NotImplemented { .. })
+        ));
+    }
+
+    #[test]
+    fn errors_convert_to_the_core_failed_variant() {
+        let e: CoreError = Error::Degree(0).into();
+        assert!(matches!(e, CoreError::Failed { what: "nurbs", .. }));
+    }
+}
