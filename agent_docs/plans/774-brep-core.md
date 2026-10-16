@@ -158,7 +158,7 @@ No other open issue names B-rep, `rumi-brep`, ON_Brep, E1-06 or E3-02–E3-04 (s
 
 ## Milestones
 
-### M1: `rumi-nurbs` leftovers, the port spec, and a box and a cylinder as B-reps GitHub: `P774 M1: NURBS budget and B-rep skeleton`
+### M1: `rumi-nurbs` leftovers, the port spec, and a box and a cylinder as B-reps ✅ done 2026-10-16 GitHub: `P774 M1: NURBS budget and B-rep skeleton`
 
 Demo: `cargo test -p rumi-nurbs` green with `tests/budget.rs`; the approved E1-06 spec, ADR-0026 and ADR-0027 on their
 escalation; `cargo test -p rumi-validate --test brep` green: box and cylinder pass Euler–Poincaré and loop closure, the
@@ -228,6 +228,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: review M1 round 1, 2 blocking. CRs [#793] and [#794] are accepted, with fixes [#795] and [#796]; neither touches an invariant (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: backlog [#797] and [#798] into M1 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#799] and [#800] stay plain issues.
 - 2026-10-16 [#801] (user): go
+- 2026-10-16 headless: M1 accepted and ticked (row: milestone acceptance within the plan). Review M1 round 2 found 0 blocking and pulled nothing in. The user's go on [#801] accepted the demo and ADR-0003, and [#782] recorded the verdict; after round 2 only plan and ADR text changed. The full `scripts/check.sh` is green on d1a8f76, and the PR has no CI checks.
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
