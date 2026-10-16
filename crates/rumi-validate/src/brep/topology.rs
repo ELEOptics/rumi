@@ -192,33 +192,30 @@ pub(crate) fn referential(b: &Brep, report: &mut Report) -> bool {
         }
     }
     // Back-references: an edge's trims and a vertex's edges match the trims' and edges' fields.
-    for (i, e) in b.edges().iter().enumerate() {
-        let stored: BTreeSet<usize> = e.trims.iter().map(|t| t.index()).collect();
-        let actual: BTreeSet<usize> = (0..b.trims().len())
-            .filter(|&t| b.trims()[t].edge.is_some_and(|x| x.index() == i))
-            .collect();
-        if stored != actual {
-            fail(
-                report,
-                c,
-                Site::BrepEdge(i),
-                format!("lists trims {stored:?}, but trims {actual:?} use it"),
-            );
-        }
-    }
-    for (i, v) in b.vertices().iter().enumerate() {
-        let stored: BTreeSet<usize> = v.edges.iter().map(|e| e.index()).collect();
-        let actual: BTreeSet<usize> = (0..b.edges().len())
-            .filter(|&e| b.edges()[e].vertices.iter().any(|x| x.index() == i))
-            .collect();
-        if stored != actual {
-            fail(
-                report,
-                c,
-                Site::BrepVertex(i),
-                format!("lists edges {stored:?}, but edges {actual:?} end at it"),
-            );
-        }
+    let trim_edge: Vec<Option<usize>> = b
+        .trims()
+        .iter()
+        .map(|t| t.edge.map(|e| e.index()))
+        .collect();
+    let edge_trims: Vec<Vec<usize>> = b
+        .edges()
+        .iter()
+        .map(|e| e.trims.iter().map(|t| t.index()).collect())
+        .collect();
+    let edge_vertices: Vec<[usize; 2]> = b
+        .edges()
+        .iter()
+        .map(|e| e.vertices.map(|v| v.index()))
+        .collect();
+    let vertex_edges: Vec<Vec<usize>> = b
+        .vertices()
+        .iter()
+        .map(|v| v.edges.iter().map(|e| e.index()).collect())
+        .collect();
+    for (site, why) in
+        back_reference_violations(&trim_edge, &edge_trims, &edge_vertices, &vertex_edges)
+    {
+        fail(report, c, site, why);
     }
     // Stored kinds agree with the edge's trim count.
     for (i, t) in b.trims().iter().enumerate() {
@@ -295,6 +292,49 @@ pub(crate) fn euler_poincare(b: &Brep, report: &mut Report) {
             );
         }
     }
+}
+
+/// Back-reference violations over plain index tables: `trim_edge[t]` is trim `t`'s edge, `edge_trims[e]` and
+/// `vertex_edges[v]` the stored lists, `edge_vertices[e]` edge `e`'s end vertices. All ids must resolve.
+fn back_reference_violations(
+    trim_edge: &[Option<usize>],
+    edge_trims: &[Vec<usize>],
+    edge_vertices: &[[usize; 2]],
+    vertex_edges: &[Vec<usize>],
+) -> Vec<(Site, String)> {
+    let mut out = Vec::new();
+    // One pass over the trims, one over the edges; each set is then compared with the stored list.
+    let mut used_by: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); edge_trims.len()];
+    for (t, e) in trim_edge.iter().enumerate() {
+        if let Some(e) = *e {
+            used_by[e].insert(t);
+        }
+    }
+    for (i, (stored, actual)) in edge_trims.iter().zip(&used_by).enumerate() {
+        let stored: BTreeSet<usize> = stored.iter().copied().collect();
+        if stored != *actual {
+            out.push((
+                Site::BrepEdge(i),
+                format!("lists trims {stored:?}, but trims {actual:?} use it"),
+            ));
+        }
+    }
+    let mut ending_at: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); vertex_edges.len()];
+    for (e, vs) in edge_vertices.iter().enumerate() {
+        for &v in vs {
+            ending_at[v].insert(e);
+        }
+    }
+    for (i, (stored, actual)) in vertex_edges.iter().zip(&ending_at).enumerate() {
+        let stored: BTreeSet<usize> = stored.iter().copied().collect();
+        if stored != *actual {
+            out.push((
+                Site::BrepVertex(i),
+                format!("lists edges {stored:?}, but edges {actual:?} end at it"),
+            ));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -416,6 +456,43 @@ mod tests {
         assert_eq!(
             (v.check, &v.site),
             (Check::EulerPoincare, &Site::BrepShell(0))
+        );
+    }
+
+    // oracle: spec E1-06 Checkers, Referential (an edge's stored trims equal the trims that name it)
+    #[test]
+    fn referential_flags_an_edge_missing_a_trim() {
+        // Edge 0 is used by trims 0 and 1 but stores only trim 0; edge 1 stores a trim that names edge 0.
+        let trim_edge = [Some(0), Some(0), Some(1)];
+        let edge_trims = [vec![0], vec![2, 1]];
+        let edge_vertices = [[0, 1], [1, 2]];
+        let vertex_edges = [vec![0], vec![0, 1], vec![1]];
+        let v = back_reference_violations(&trim_edge, &edge_trims, &edge_vertices, &vertex_edges);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert_eq!(v[0].0, Site::BrepEdge(0));
+        assert_eq!(v[1].0, Site::BrepEdge(1));
+    }
+
+    // oracle: property the check is linear (spec E1-06: each checker is O(trims)); a quadratic scan of
+    // this size takes minutes in a debug build, a linear one milliseconds
+    #[test]
+    fn back_references_scale_linearly() {
+        let n = 100_000;
+        let trim_edge: Vec<Option<usize>> = (0..n).map(Some).collect();
+        let edge_trims: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+        let edge_vertices: Vec<[usize; 2]> = (0..n).map(|i| [i, (i + 1) % n]).collect();
+        let mut vertex_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (e, vs) in edge_vertices.iter().enumerate() {
+            vertex_edges[vs[0]].push(e);
+            vertex_edges[vs[1]].push(e);
+        }
+        let start = std::time::Instant::now();
+        let v = back_reference_violations(&trim_edge, &edge_trims, &edge_vertices, &vertex_edges);
+        assert!(v.is_empty(), "{v:?}");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
         );
     }
 }
