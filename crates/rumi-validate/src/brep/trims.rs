@@ -1,6 +1,6 @@
 //! The loop-closure and trim-sense checks of a [`Brep`] (spec E1-06, Checkers, `LoopClosure`, `TrimSense`).
 
-use rumi_brep::Brep;
+use rumi_brep::{Brep, TrimKind};
 
 use crate::{Check, Report, Site, Violation};
 
@@ -125,7 +125,8 @@ fn sense_violations(senses: &[Vec<bool>]) -> Vec<(usize, String)> {
     out
 }
 
-/// Each edge is used by exactly two trims of opposite sense (`CONVENTIONS.md` Orientation). Needs resolved
+/// Each edge is used by exactly two trims of opposite sense (`CONVENTIONS.md` Orientation), and each
+/// `Singular` trim has no edge and equal vertices. Needs resolved
 /// ids (run after `Referential`).
 pub(crate) fn trim_sense(b: &Brep, report: &mut Report) {
     report.ran.push(Check::TrimSense);
@@ -140,6 +141,20 @@ pub(crate) fn trim_sense(b: &Brep, report: &mut Report) {
             site: Site::BrepEdge(i),
             why: format!("edge {i} {why}"),
         });
+    }
+    // A singular trim collapses to a point: no edge, equal vertices.
+    for (i, t) in b.trims().iter().enumerate() {
+        if t.kind == TrimKind::Singular && (t.edge.is_some() || t.vertices[0] != t.vertices[1]) {
+            report.violations.push(Violation {
+                check: Check::TrimSense,
+                site: Site::BrepTrim(i),
+                why: format!(
+                    "singular trim {i} must have no edge and equal vertices, has vertices {} and {}",
+                    t.vertices[0].index(),
+                    t.vertices[1].index()
+                ),
+            });
+        }
     }
 }
 
@@ -158,5 +173,55 @@ mod tests {
         ]);
         let at: Vec<usize> = v.iter().map(|x| x.0).collect();
         assert_eq!(at, [1, 2, 3]);
+    }
+
+    // oracle: spec E1-06 Checkers, TrimSense (a `Singular` trim has no edge and equal vertices)
+    #[test]
+    fn singular_trim_with_two_vertices_fails() {
+        use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
+        use rumi_core::units::{Length, Param, Point2, Point3};
+        use rumi_nurbs::{Curve2D, Surface};
+
+        let pt = |x: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(0.),
+            z: Length::new(0.),
+        };
+        let p2 = |x: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(0.),
+        };
+        let dom = (Param::new(0.), Param::new(1.));
+        let mut b = BrepBuilder::new(NoChecker);
+        let (v0, v1) = (b.add_vertex(pt(0.)), b.add_vertex(pt(1.)));
+        let knots = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let pc = b.add_curve2d(Curve2D::new(1, knots, vec![p2(0.), p2(1.)], None).unwrap());
+        let input = |vertices| TrimInput {
+            edge: None,
+            vertices,
+            reversed: false,
+            kind: Some(TrimKind::Singular),
+            curve: pc,
+            domain: dom,
+        };
+        let trims = vec![b.add_trim(input([v0, v0])), b.add_trim(input([v0, v1]))];
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let k = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let patch = Surface::new(
+            1,
+            1,
+            k.clone(),
+            k,
+            vec![vec![pt(0.), pt(0.)], vec![pt(1.), pt(1.)]],
+            None::<Vec<Vec<rumi_core::units::Ratio>>>,
+        )
+        .unwrap();
+        let sf = b.add_surface(patch);
+        b.add_face(sf, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        let mut report = Report::default();
+        trim_sense(&brep, &mut report);
+        let sites: Vec<&Site> = report.violations().iter().map(|v| &v.site).collect();
+        assert_eq!(sites, [&Site::BrepTrim(1)], "{report}");
     }
 }
