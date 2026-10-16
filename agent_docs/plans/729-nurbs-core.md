@@ -169,6 +169,10 @@ Demo: the approved spec on its issue; `cargo test -p rumi-nurbs` runs `curves_ma
 | [#735] | Curves: `Curve2D` and `Curve3D` point, first and second derivative (A3.2, A4.2), moved from `b_spline/curve.rs` and `nurbs/curve.rs` with their tests, replacing the crate item's stubs; README key types; unskip O3. Knowledge: truck's homogeneous control points in `11-quirks.md` | as the basis item; one file because the NURBS curve is the B-spline curve in homogeneous coordinates; considered two modules (phos-core's split; the spec may keep it, then this item lists both) | `crates/rumi-nurbs/src/curve.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/tests/oracle.rs`, `crates/rumi-nurbs/README.md`, `agent_docs/knowledge/11-quirks.md` | `curves_match_truck`, `circle_is_exact` unskipped | [#734] |
 | [#743] | `crates/rumi-core/README.md` Key types name `Param`, `Point2`, `Vector2`, `Vector3` and `ParamTol` with its constants (CR [#742], stale doc from [#731]) | forced (each crate README lists its key types, CLAUDE.md Workflow); one item after both units and tolerance, because both change the same two README lines; considered one item per change (two edits of one paragraph) | `crates/rumi-core/README.md` | none (doc only) | [#731], [#732] |
 | [#746] | `agent_docs/specs/E1-05-nurbs-move.md:121`'s `KNOT_ROUND_OFF` row completed with the justification [#732] wrote in `tolerance.rs`, its `\|` escaped (CR [#744], stale doc from [#732]) | forced (the approved spec's row ends mid-cell; the user accepted the fix on [#745]); considered leaving it to the next spec edit (the table misrenders until then) | `agent_docs/specs/E1-05-nurbs-move.md` | none (doc only) | [#732] |
+| [#751] | `Curve2D::derivatives` and `Curve3D::derivatives` return `NotImplemented` for order above 2, `usize::MAX` included; doc comments and README say order <= 2 (CR [#748], review M2 round 1, finding 1) | forced (approved spec E1-05:68 and user decision 5); the private `curve::derivatives` stays uncapped because the moved order-3 tests call it; considered capping inside `curve::derivatives` (breaks the moved tests) | `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md` | `derivative_order_above_two_is_not_implemented`, `derivative_order_usize_max_is_not_implemented` (oracle: `spec` E1-05:68) | [#735] |
+| [#752] | `Error::OutOfDomain`'s `param`, `first`, `last` are `Param`, Display unchanged (CR [#750], review M2 round 1, finding 3) | forced (CLAUDE.md Invariants, ADR-0009: no bare `f64` in a public signature); considered a `Range<Param>` field (changes the variant's shape more than needed) | `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/src/basis.rs` | `out_of_domain_carries_params` (oracle: `spec` ADR-0009) | [#751] |
+| [#753] | The eight `b_spline.rs` tests the spec's Test plan moves, verbatim with `close`/named constants, and `value`/`derivative` (A2.4, A2.5) under `expect(dead_code)` (CR [#749], review M2 round 1, finding 2) | the spec's moved set kept whole, because it is approved and #735 already set the `expect(dead_code)` precedent; considered a CR amending the spec to drop them (a user decision for less coverage) | `crates/rumi-nurbs/src/basis.rs` | the eight moved tests (oracle per spec E1-05 Test plan) | [#752] |
+| [#754] | `tests/oracle.rs`'s module doc says only the surface tests are ignored until [#736] (review M2 round 1, finding 6) | forced (the doc contradicts the attributes since [#735]) | `crates/rumi-nurbs/tests/oracle.rs` (doc comment only) | none (doc only) | [#735] |
 
 ### M3: NURBS surfaces GitHub: `P729 M3: NURBS surfaces`
 
@@ -204,6 +208,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 [#741] (user): approve. The E1-05 spec goes `draft` to `approved`; O3/O4 oracles (truck-geometry 0.5 reference, closed-form circle and cylinder) and `truck-geometry = "0.5.0"` as a `rumi-nurbs` dev-dependency accepted as written.
 - 2026-10-15 headless: CR [#742] (stale `crates/rumi-core/README.md:10`, reported by the [#731] worker) accepted, not Core; becomes [#743] in M2 (row: milestone acceptance within the plan).
 - 2026-10-15 [#745] (user): accept. CR [#744] (the E1-05 spec's truncated `KNOT_ROUND_OFF` row, reported by the [#732] worker) accepted; becomes [#746] in M2.
+- 2026-10-15 headless: review M2 round 1: 3 blocking, filed as CRs [#748], [#749], [#750] and accepted (spec- and invariant-conforming), becoming [#751], [#753], [#752]; backlog finding 6 pulled in as [#754]; findings 4, 5 left as [#755], [#756] (row: milestone acceptance within the plan).
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -226,4 +231,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#744]: https://github.com/ELEOptics/rumi/issues/744
 [#745]: https://github.com/ELEOptics/rumi/issues/745
 [#746]: https://github.com/ELEOptics/rumi/issues/746
+[#748]: https://github.com/ELEOptics/rumi/issues/748
+[#749]: https://github.com/ELEOptics/rumi/issues/749
+[#750]: https://github.com/ELEOptics/rumi/issues/750
+[#751]: https://github.com/ELEOptics/rumi/issues/751
+[#752]: https://github.com/ELEOptics/rumi/issues/752
+[#753]: https://github.com/ELEOptics/rumi/issues/753
+[#754]: https://github.com/ELEOptics/rumi/issues/754
+[#755]: https://github.com/ELEOptics/rumi/issues/755
+[#756]: https://github.com/ELEOptics/rumi/issues/756
 [#94]: https://github.com/ELEOptics/rumi/issues/94
