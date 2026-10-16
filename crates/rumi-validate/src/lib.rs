@@ -44,7 +44,7 @@ pub enum Check {
     EulerPoincare,
     /// B-rep: consecutive trims of a loop meet in parameter space and in 3D.
     LoopClosure,
-    /// B-rep: every edge has two trims of opposite sense.
+    /// B-rep: every edge has two trims of opposite sense; each `Singular` trim has equal vertices (E1-06).
     TrimSense,
     /// B-rep: each edge's ends lie within tolerance of its vertices.
     VertexOnEdge,

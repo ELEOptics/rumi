@@ -37,7 +37,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
   v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
   `trim-sense` (same file): each edge has exactly two trims, one of each sense (`reversed`), a seam being twice in one
-  loop; a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`;
+  loop, and each `Singular` trim has equal vertices (E1-06); a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`;
   then `vertex-on-edge` (`src/brep/tolerance.rs`): each edge's curve at the two ends of its domain is within
   max(vertex, edge) `DistTol` of the vertices it names; then `pcurve-on-edge` (same file): each trim's pcurve, mapped
   through its surface, is within the edge's `DistTol` of the edge curve at `s_k = k/8`, `k = 0..=8`, through the
