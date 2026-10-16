@@ -257,8 +257,12 @@ pub(crate) fn derivative(
     span_index: usize,
     derivative_order: usize,
 ) -> Vec<f64> {
+    // At the last knot the last basis function takes its left limit: the last
+    // non-empty span counts as containing `knot_pt` (A2.5 as printed returns zeros).
+    let at_end = span_index == knots.len() - degree - 2 && knot_pt == knots[knots.len() - 1];
+
     // Local property of the basis fns. Zero outsize of the knots.
-    if knot_pt < knots[span_index] || knot_pt >= knots[span_index + degree + 1] {
+    if knot_pt < knots[span_index] || (!at_end && knot_pt >= knots[span_index + degree + 1]) {
         return vec![0.0; derivative_order + 1];
     }
 
@@ -266,7 +270,8 @@ pub(crate) fn derivative(
     let mut fn_vals = Vec::with_capacity(degree + 1);
     for j in 0..degree + 1 {
         fn_vals.push(vec![0.0; degree + 1]);
-        if knot_pt >= knots[span_index + j] && knot_pt < knots[span_index + j + 1] {
+        let (lo, hi) = (knots[span_index + j], knots[span_index + j + 1]);
+        if (knot_pt >= lo && knot_pt < hi) || (at_end && lo < hi && knot_pt == hi) {
             fn_vals[j][0] = 1.0;
         }
     }
@@ -683,6 +688,23 @@ mod tests {
                 assert!(close(d, t), "{} vs {}", d, t);
             }
         }
+    }
+
+    // oracle: closed-form Bernstein derivatives at u = 1, Piegl and Tiller eq. 1.9 and section 2.3
+    #[test]
+    fn derivative_at_last_knot_is_the_left_limit() {
+        let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        // The last basis function is B_2,2 = u^2: 1, 2u, 2 at u = 1.
+        let last = derivative(2, &knots, 1.0, 2, 2);
+        assert_eq!(last.len(), 3);
+        for (d, t) in last.iter().zip([1.0, 2.0, 2.0]) {
+            assert!(close(*d, t), "{d} vs {t}");
+        }
+        assert!(close(last[0], value(2, &knots, 1.0, 2)));
+        assert!(close(
+            derivative(2, &knots, 1.0, 1, 2)[0],
+            value(2, &knots, 1.0, 1)
+        ));
     }
 
     // oracle: paper Piegl and Tiller, A2.5 precondition n <= p (a degree-p polynomial's derivatives above p are 0)
