@@ -192,7 +192,9 @@ pub(crate) fn derivatives(
 )]
 pub(crate) fn value(degree: usize, knots: &[f64], knot_pt: f64, span_index: usize) -> f64 {
     // Special cases of indices
-    if (span_index == 0 && knot_pt == knots[0]) || (span_index == knots.len() - degree - 2) {
+    if (span_index == 0 && knot_pt == knots[0])
+        || (span_index == knots.len() - degree - 2 && knot_pt == knots[knots.len() - 1])
+    {
         return 1.0;
     }
     // Local property of the basis fns. Zero outsize of the knots
@@ -501,6 +503,14 @@ mod tests {
         let span_index = 4;
         let fn_val = value(degree, &knots, knot_pt, span_index);
         assert!(close(fn_val, 1.0 / 8.0), "{} vs {}", fn_val, 1.0 / 8.0);
+    }
+
+    // oracle: paper Piegl and Tiller, The NURBS Book, A2.4 and Ex. 2.3 local support
+    #[test]
+    fn last_basis_fn_is_zero_outside_its_support() {
+        // N_7,2 has support [4, 5]; it is 1 only at the last knot.
+        assert_eq!(value(2, &EX2_3_KNOTS, 2.5, 7), 0.0);
+        assert_eq!(value(2, &EX2_3_KNOTS, 5.0, 7), 1.0);
     }
 
     // oracle: paper Piegl and Tiller, The NURBS Book, Ex. 2.4
