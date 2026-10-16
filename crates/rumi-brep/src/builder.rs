@@ -239,7 +239,7 @@ impl BrepBuilder {
         Self {
             brep: Brep {
                 checker: Arc::new(checker),
-                ..Brep::default()
+                ..Brep::empty()
             },
             kinds: Vec::new(),
             ceiling: None,
@@ -871,7 +871,15 @@ mod tests {
         let plain = BrepBuilder::new(NoChecker).build().unwrap();
         assert_eq!(brep, plain, "the checker is outside equality");
         assert_eq!(format!("{brep:?}"), format!("{plain:?}"));
-        assert_eq!(Brep::default(), plain);
+        assert_eq!(Brep::empty(), plain);
+    }
+
+    #[test]
+    fn empty_is_the_brep_of_an_empty_build() {
+        // oracle: spec ADR-0026 Decision (`build()` is the only public way to a `Brep`; `empty()` is crate-private)
+        let built = BrepBuilder::new(NoChecker).build().unwrap();
+        assert_eq!(Brep::empty(), built);
+        assert!(Brep::empty().vertices().is_empty());
     }
 
     #[test]

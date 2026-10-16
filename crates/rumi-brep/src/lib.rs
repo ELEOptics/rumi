@@ -194,6 +194,12 @@ impl BrepChecker for NoChecker {
 /// The B-rep: one arena per entity kind, and the checker its builder was given.
 ///
 /// The stored checker is outside `PartialEq` and `Debug`: two `Brep`s with the same arenas are equal.
+///
+/// `BrepBuilder::build` is the only public way to a `Brep`; there is no `Default`.
+///
+/// ```compile_fail
+/// let _ = rumi_brep::Brep::default();
+/// ```
 #[derive(Clone)]
 pub struct Brep {
     pub(crate) vertices: Vec<Vertex>,
@@ -209,8 +215,9 @@ pub struct Brep {
     pub(crate) checker: Arc<dyn BrepChecker>,
 }
 
-impl Default for Brep {
-    fn default() -> Self {
+impl Brep {
+    /// An empty `Brep` holding `NoChecker`, for `BrepBuilder::new` to fill and for the tests.
+    pub(crate) fn empty() -> Self {
         Self {
             vertices: Vec::new(),
             edges: Vec::new(),
