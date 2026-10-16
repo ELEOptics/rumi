@@ -1,7 +1,7 @@
 # rumi-step
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
-reader, no STEP dependency (ADR-0028). The syntax layer and planar geometry exist so far; topology and the
+reader, no STEP dependency (ADR-0028). The syntax layer, planar geometry and topology exist so far; the
 analytic and B-spline entities land with the plan #834 items after them.
 
 ## Key types
@@ -22,9 +22,22 @@ analytic and B-spline entities land with the plan #834 items after them.
   plane; accepted when the 3D gap is within the edge tolerance at `PcurveOnEdge`'s samples and midpoints, else
   `Error::PcurveFit { face, edge, gap, spans }`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain). A circle on a plane is fitted, not `circle_arc_2d`.
-- Instance numbers are kept as written; references are not resolved here.
+- `topology::StepModel { solids }`, `StepSolid { brep, product, instance, occurrence }`, and
+  `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
+  `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
+  vertex's and edge's and the builder's ceiling; `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
+  and edge compose into `Face::reversed` and `Trim::reversed`; the outer loop is a `FACE_OUTER_BOUND`, a lone bound, or
+  the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
+  as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
+  `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
+  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids.
+  Planes and lines only so far (anything else is `Error::Unsupported`); poles, seams and `VERTEX_LOOP` come with
+  the analytic items.
+- Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
+  through its `pub(crate)` instance map).
 
 ## Test
 `cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`, ignored until #846)
-and reads the recorded `fixtures/step/<stem>.oracle.json`. Depends on `rumi-core`, `rumi-nurbs`, `thiserror`; `serde` and
-`serde_json` are dev-dependencies.
+and reads the recorded `fixtures/step/<stem>.oracle.json`. Depends on `rumi-brep`, `rumi-core`, `rumi-nurbs`,
+`rumi-predicates`, `thiserror`; `rumi-validate` (for `Check::BREP` in the tests), `serde` and `serde_json` are
+dev-dependencies.

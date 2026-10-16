@@ -1317,8 +1317,11 @@ dependencies = [
 name = "rumi-step"
 version = "0.1.0"
 dependencies = [
+ "rumi-brep",
  "rumi-core",
  "rumi-nurbs",
+ "rumi-predicates",
+ "rumi-validate",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

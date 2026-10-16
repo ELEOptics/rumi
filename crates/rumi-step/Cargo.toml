@@ -9,10 +9,13 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rumi-brep = { path = "../rumi-brep" }
 rumi-core = { path = "../rumi-core" }
 rumi-nurbs = { path = "../rumi-nurbs" }
+rumi-predicates = { path = "../rumi-predicates" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+rumi-validate = { path = "../rumi-validate" }
 serde = { workspace = true }
 serde_json = { workspace = true }

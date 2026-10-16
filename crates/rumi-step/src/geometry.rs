@@ -27,6 +27,11 @@ impl<'a> Geometry<'a> {
         Ok(Self { by_id, scale })
     }
 
+    /// The instances by number, for the topology layer (it reads entities `Geometry` does not map).
+    pub(crate) fn instances(&self) -> &HashMap<u64, &'a Instance> {
+        &self.by_id
+    }
+
     fn get(&self, id: u64, expected: &'static str) -> Result<(&'a Instance, &'a [P]), Error> {
         let inst = self
             .by_id

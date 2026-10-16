@@ -6,6 +6,9 @@
 pub mod geometry;
 pub mod part21;
 pub mod pcurve;
+pub mod topology;
+
+pub use topology::{StepModel, StepSolid, read};
 
 /// Why a file was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -63,6 +66,29 @@ pub enum Error {
         /// The spans of the last fit tried.
         spans: usize,
     },
+    /// Zero or several candidate outer loops on a face (spec E3-06, "Topology").
+    #[error("face #{face}: no single outer loop")]
+    OuterBound {
+        /// The face's instance number.
+        face: u64,
+    },
+    /// `V - E + F - R` of a shell is odd or above 2.
+    #[error("shell #{shell}: V {v} - E {e} + F {f} - R {r} gives no genus")]
+    Genus {
+        /// The shell's instance number.
+        shell: u64,
+        /// Distinct vertices.
+        v: usize,
+        /// Distinct edges.
+        e: usize,
+        /// Faces.
+        f: usize,
+        /// Inner loops.
+        r: usize,
+    },
+    /// `build()` refused (including `ToleranceAboveCeiling`: the part needs healing).
+    #[error("brep: {0}")]
+    Brep(#[from] rumi_brep::BrepError),
     /// A `rumi-nurbs` constructor refused.
     #[error("nurbs: {0}")]
     Nurbs(#[from] rumi_nurbs::Error),
