@@ -127,3 +127,9 @@
   `BSplineCurve` of the pre-multiplied points; passing plain `(x, y, z, w)` gives a wrong curve with no error. Its
   `subs` returns the projected point (divided by `w`) and `der`, `der2` the derivatives of the projected curve.
   `rumi-nurbs`'s tests against truck multiply by `w` first (`tests/oracle.rs`, `homogeneous4`).
+- 2026-10-15 (#762, CR #760) — truck-geometry 0.5 `NurbsSurface::uuder` and `vvder` are wrong for rational surfaces
+  of degree 3 in the differentiated direction. Minimal input: degrees (3, 1), one nonzero corner control point
+  z = -3.3164, all weights 0.5, so z = -3.3164 u^3 v and S_uu = -19.898 u at v = 1; at (0.9, 1) truck gives -8.954
+  (correct -17.908), at (1, 1) it gives -9.949 (correct -19.898), the same as its `uder`. Degree 2 is right, `uvder`,
+  `uder`, `vder` and `subs` are right. `rumi-nurbs`'s oracle compares S_uu and S_vv against a central difference of
+  `uder` and `vder` instead (`NURBS_FD_STEP`, `NURBS_FD_ORACLE`).

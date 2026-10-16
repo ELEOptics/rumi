@@ -110,6 +110,24 @@ pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
 /// nothing: file a CR.
 pub const NURBS_ORACLE: RelTol = RelTol(Ratio::new(1e-9));
 
+/// Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder`, which are
+/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-5 (a
+/// parameter distance, in the surface's own knot units). Spans of the oracle's surfaces are at least 0.05
+/// (knots `L * s / 20`, `L >= 1`), so a step never reaches a knot from a span centre. Truncation of the
+/// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`; with `f'''` up to about 1e4 (cubic
+/// pieces on spans of 0.05, coordinates to 10, weights in [0.5, 2]) and `f'` up to about 1e3 the first is
+/// about 2e-7 and the second about 1e-8. At the ends of the knot range the difference is one-sided, the
+/// second-order three-point form `(-3 f(a) + 4 f(a + h) - f(a + 2h)) / 2h` (truncation `h^2/3 * f'''`), so
+/// it never leaves the range.
+pub const NURBS_FD_STEP: ParamTol = ParamTol(Param::new(1e-5));
+
+/// The oracle comparison for a second partial taken as a difference of truck's first partials:
+/// `abs(a - b) <= NURBS_FD_ORACLE * max(1, abs(b))`. 1e-5 (dimensionless). The difference carries the
+/// truncation and round-off error of `NURBS_FD_STEP` (about 2e-7 at worst, on the same `max(1, |b|)`
+/// scale), so 1e-5 is more than an order above it. A wrong term in a second partial changes it by order
+/// 1e-2 or more, three decades above. Looser than `NURBS_ORACLE` because a difference is not exact.
+pub const NURBS_FD_ORACLE: RelTol = RelTol(Ratio::new(1e-5));
+
 /// The oracle comparison for geomdl values rounded to 3 decimals. 1e-3 (dimensionless). Rounding errs by
 /// up to 5e-4 per component; this is twice that. Same `max(1, abs(b))` scaling as `NURBS_ORACLE`.
 pub const ROUNDED_3DP: RelTol = RelTol(Ratio::new(1e-3));
@@ -132,6 +150,9 @@ mod tests {
         assert!(zero.value() > 0.0);
         assert!(zero < round_off);
         assert!(round_off.value() <= 1e-9);
+        assert!(NURBS_ORACLE < NURBS_FD_ORACLE);
+        assert!(NURBS_FD_ORACLE < ROUNDED_4DP);
+        assert!(NURBS_FD_STEP.param().value() > 0.0);
         assert!(NURBS_ORACLE < ROUNDED_4DP);
         assert!(ROUNDED_4DP < ROUNDED_3DP);
     }

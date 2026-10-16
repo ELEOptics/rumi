@@ -4,7 +4,7 @@
 //! ignore attribute.
 
 use proptest::prelude::*;
-use rumi_core::tolerance::NURBS_ORACLE;
+use rumi_core::tolerance::{NURBS_FD_ORACLE, NURBS_FD_STEP, NURBS_ORACLE};
 use rumi_core::units::{Length, Param, Point2, Point3 as RPoint3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 use truck_geometry::prelude::*;
@@ -12,6 +12,41 @@ use truck_geometry::prelude::*;
 /// `abs(a - b) <= NURBS_ORACLE * max(1, abs(b))` (spec E1-05, Tolerances).
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= NURBS_ORACLE.ratio().value() * b.abs().max(1.0)
+}
+
+/// The same bound for a second partial taken as a difference of truck's first partials.
+fn close_fd(a: f64, b: f64) -> bool {
+    (a - b).abs() <= NURBS_FD_ORACLE.ratio().value() * b.abs().max(1.0)
+}
+
+/// Which parameter a second pure partial differentiates.
+#[derive(Clone, Copy)]
+enum Dir {
+    U,
+    V,
+}
+
+/// `S_uu` or `S_vv` from truck's first partial `uder` or `vder`: truck-geometry 0.5's own `uuder` and
+/// `vvder` are wrong on rational surfaces of degree 3 in that direction (`11-quirks.md`). Central
+/// difference with step `NURBS_FD_STEP`; at either end of the knot range the one-sided three-point form,
+/// so no point leaves the range.
+fn truck_second_pure(s: &NurbsSurface<Vector4>, u: f64, v: f64, dir: Dir) -> Vector3 {
+    let h = NURBS_FD_STEP.param().value();
+    let (x, lo, hi) = match dir {
+        Dir::U => (u, s.uknot_vec()[0], *s.uknot_vec().last().unwrap()),
+        Dir::V => (v, s.vknot_vec()[0], *s.vknot_vec().last().unwrap()),
+    };
+    let first = |t: f64| match dir {
+        Dir::U => s.uder(t, v),
+        Dir::V => s.vder(u, t),
+    };
+    if x - h < lo {
+        (first(x) * -3.0 + first(x + h) * 4.0 - first(x + 2.0 * h)) / (2.0 * h)
+    } else if x + h > hi {
+        (first(x) * 3.0 - first(x - h) * 4.0 + first(x - 2.0 * h)) / (2.0 * h)
+    } else {
+        (first(x + h) - first(x - h)) / (2.0 * h)
+    }
 }
 
 fn pr(v: f64) -> Param {
@@ -194,9 +229,9 @@ proptest! {
                     truck.subs(u, v).to_vec(),
                     truck.uder(u, v),
                     truck.vder(u, v),
-                    truck.uuder(u, v),
+                    truck_second_pure(&truck, u, v, Dir::U),
                     truck.uvder(u, v),
-                    truck.vvder(u, v),
+                    truck_second_pure(&truck, u, v, Dir::V),
                 ];
                 let at = rumi.evaluate(pr(u), pr(v)).unwrap();
                 prop_assert!(
@@ -208,12 +243,47 @@ proptest! {
                 let got = rumi.partials(pr(u), pr(v), 2).unwrap();
                 prop_assert_eq!(got.len(), 6);
                 for k in 0..6 {
-                    prop_assert!(close(got[k].x.value(), want[k].x), "partial {k} x at ({u}, {v})");
-                    prop_assert!(close(got[k].y.value(), want[k].y), "partial {k} y at ({u}, {v})");
-                    prop_assert!(close(got[k].z.value(), want[k].z), "partial {k} z at ({u}, {v})");
+                    // S_uu and S_vv (3 and 5) are differences of truck's first partials
+                    let ok = if k == 3 || k == 5 { close_fd } else { close };
+                    prop_assert!(ok(got[k].x.value(), want[k].x), "partial {k} x at ({u}, {v})");
+                    prop_assert!(ok(got[k].y.value(), want[k].y), "partial {k} y at ({u}, {v})");
+                    prop_assert!(ok(got[k].z.value(), want[k].z), "partial {k} z at ({u}, {v})");
                 }
             }
         }
+    }
+}
+
+/// CR #760's minimal input: degrees (3, 1), one nonzero corner control point z = -3.3164, all weights 0.5.
+/// The weights are equal, so they cancel and z = -3.3164 u^3 v: S_uu = -19.898 u v at v = 1.
+fn cr760_surface() -> NurbsSurface<Vector4> {
+    let mut net = vec![vec![Vector4::new(0.0, 0.0, 0.0, 0.5); 2]; 4];
+    net[3][1] = Vector4::new(0.0, 0.0, 0.5 * -3.3164, 0.5);
+    NurbsSurface::new(BSplineSurface::new(
+        (
+            KnotVec::from(vec![0., 0., 0., 0., 1., 1., 1., 1.]),
+            KnotVec::from(vec![0., 0., 1., 1.]),
+        ),
+        net,
+    ))
+}
+
+#[test]
+fn truck_second_partials_by_difference_match_closed_form() {
+    // oracle: closed-form z = -3.3164 u^3, S_uu = 6 * -3.3164 u = -19.8984 u (CR #760); truck's own uuder gives -8.954 at 0.9
+    let s = cr760_surface();
+    for u in [0.9, 1.0] {
+        let got = truck_second_pure(&s, u, 1.0, Dir::U);
+        let want = 6.0 * -3.3164 * u;
+        assert!(
+            close_fd(got.z, want),
+            "S_uu z at u = {u}: {} vs {want}",
+            got.z
+        );
+        assert!(
+            close_fd(got.x, 0.0) && close_fd(got.y, 0.0),
+            "S_uu x, y at u = {u}"
+        );
     }
 }
 
