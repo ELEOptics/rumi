@@ -125,7 +125,11 @@ pub fn read(
         let [part] = inst.parts.as_slice() else {
             continue;
         };
-        if part.name != "MANIFOLD_SOLID_BREP" || built.contains(&inst.id) {
+        if !matches!(
+            part.name.as_str(),
+            "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS" | "FACETED_BREP"
+        ) || built.contains(&inst.id)
+        {
             continue;
         }
         let holder = file.instances.iter().find_map(|h| {
@@ -809,6 +813,29 @@ mod tests {
             matches!(&e, Error::Unsupported { entity, id } if entity == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" && *id == 900),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn unreached_brep_with_voids_is_unsupported() {
+        // oracle: spec E3-06 "never a partial model": a solid entity no product chain reaches is refused, not dropped.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        for solid in ["BREP_WITH_VOIDS('',#38,())", "FACETED_BREP('',#38)"] {
+            let extra = format!(
+                "{}#901 = {solid};\n#902 = SHAPE_REPRESENTATION('',(#901),$);\n{}",
+                &text[..at],
+                &text[at..]
+            );
+            let e = read(extra.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+            assert!(
+                matches!(&e, Error::Unsupported { id, .. } if *id == 901),
+                "{solid}: {e:?}"
+            );
+        }
     }
 
     #[test]
