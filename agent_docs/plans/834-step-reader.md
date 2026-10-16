@@ -1,0 +1,188 @@
+# Plan #834: STEP reader
+
+Status: draft
+Branch: `plan/834-step-reader` PR: #<pr> Depends on: plan [#774] Roadmap: `agent_docs/roadmap.md`, row P
+
+## Problem
+
+rumi has a B-rep (`rumi-brep`, plan [#774]) but nothing puts a real part into it: every STEP still goes through
+Gmsh's OCCT, and the in-house kernel and mesher (v2) cannot start until a STEP file reads into `rumi-brep`
+entities that pass the checkers. ADR-0004 (OCCT as oracle) is still `proposed`, there is no oracle process for
+`rumi-step`, and the parser question (ruststep ships no AP214 or AP242 module) is open. Plan [#774] left three
+hardening gaps the reader relies on ([#799], [#826], [#832]).
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | The OCCT oracle runs as a subprocess and summarises a STEP (ADR-0004's verdict); its summaries of the seven fixtures are recorded | given `fixtures/step/bar.step`, when `rumi_mesh_gmsh::step_import` runs it, then the summary has 1 solid with 6 faces, 12 edges, 0 degenerate edges, 0 free curves, and bbox (0,0,0)–(10,10,100) within `rumi_core::tolerance::ORACLE_BBOX`; and re-running it on each fixture reproduces `fixtures/step/<stem>.oracle.json` | `closed-form` `fixtures/step/bar.geo` (a 10 × 10 × 100 mm box at the origin) | `crates/rumi-mesh-gmsh/tests/step_import.rs::bar_summary_matches_its_geometry`, `::recorded_summaries_reproduce` |
+| O2 | A face in two shells, a shell in two solids, or a trim whose start vertex disagrees with its edge under `reversed` is rejected; the release-only hook test runs in the gate | given each broken B-rep, when built and validated, then `build()` returns `Mismatch` (ownership) or `Referential` fails naming the trim; `scripts/check.sh` runs `brep_hook` with `--release` | `spec` E1-06 (Referential: "the trim's start vertex is `edge.vertices[0]` when not reversed"; `BrepError::Mismatch` "not in exactly one owner"); [#826] | `builder::tests::face_in_two_shells_is_a_mismatch`, `::shell_in_two_solids_is_a_mismatch`, `brep::topology::tests::trim_start_vertex_under_reversed_fails_referential` |
+| O3 | The planar fixtures read into `rumi-brep` | given `bar.step`, `two_slab.step`, `cutters.step`, `overlap3.step`, when `rumi_step::read` reads each, then every solid's `Brep` passes `rumi_validate` (`Check::BREP`, a `Report` naming the fixture), and per solid (matched as the E3-06 spec says) face and edge counts equal the recorded oracle's and the bbox is within the spec's `rumi-core::tolerance` constant | `fixture` `fixtures/step/<stem>.oracle.json`, recorded by `step_import` (OCCT through Gmsh 4.15.2's `occ` kernel, O1), versions in the file | `crates/rumi-step/tests/fixtures.rs::planar_fixtures_match_the_oracle` |
+| O4 | The analytic fixtures read: cylinders, spheres, circles, seams, a vertex loop | as O3, on `triplet.step` and `sphere.step`; degenerate edges excluded on both sides and seams counted as spec E3-06 defines (that acceptance definition is approved on the spec's escalation, the user's) | as O3 | `crates/rumi-step/tests/fixtures.rs::analytic_fixtures_match_the_oracle` |
+| O5 | The Onshape AP242 export reads: B-spline curves and surfaces, a cone, no pcurves in the file, assembly placements, free sketch curves | as O4, on `Cooke Triplet Barrel Demo.step`; its free curves are reported in the model's free-curve count and excluded from the per-solid equality | as O3; free-curve count `fixture` the file's 40 `GEOMETRIC_CURVE_SET` items | `crates/rumi-step/tests/fixtures.rs::cooke_matches_the_oracle` |
+| O6 | An entity outside the coverage table is a typed error naming it, never a partial B-rep | given a minimal STEP with a `TOROIDAL_SURFACE` face, when read, then `Err(Error::Unsupported { entity: "TOROIDAL_SURFACE", id })` and no model | `spec` E3-06 coverage table | `crates/rumi-step/src/geometry.rs::tests::toroidal_surface_is_unsupported` |
+
+## Non-goals
+
+- Area, volume, centroid against the oracle: need E3-05's mass properties ("B-rep queries", next row).
+- `heal` and `tessellate` oracle operations: wait for "Surface mesher", their consumer.
+- A pythonocc env and a `rumi-geom-occt` crate: Gmsh's `occ` kernel is already pinned and reads these files (proposed; the user's choice at approval, Decisions).
+- Torus and other analytic surfaces no fixture uses (revolution, extrusion, offset): typed error (O6); added with the fixture that needs them.
+- Face names, colours (E3-09 v2) and STEP writing: no consumer switches to `rumi-brep` in P.
+- Reading the file's own `PCURVE`s: every pcurve is computed from its 3D edge (Constraints), one path for OCCT and Onshape files.
+- Healing (E3-10), the corpus and the 90% (E1-08, "Volume mesher"), E1-02's full licence audit.
+- Switching any consumer from the Gmsh path to `rumi-step`.
+- [#800] (`rumi-nurbs` budget test sizes): deferred to a row that changes `rumi-nurbs` evaluation; P adds constructors and inversion beside it, not evaluation.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#799] | absorb | M1, reuse: shell and solid ownership in `build()`, the trim start vertex in `Referential`; its face-to-loop half is already enforced by `build()` (`crates/rumi-brep/src/builder.rs:456`, `loop … is in two faces`) and unreachable otherwise (`Brep` fields are `pub(crate)`), cited when it closes |
+| [#826] | absorb | M1, reuse: `cargo test --release` line in `scripts/check.sh` |
+| [#832] | absorb | M2, in the E3-06 spec item, which edits E1-06 anyway (Surface row) |
+| [#800] | related | Non-goals |
+| [#87], [#81] | related | `ci.yml` is `workflow_dispatch` only; the oracle runs in the local gate like every Gmsh test |
+
+## Constraints and assumptions
+
+- Subprocess boundary and clean room: OCCT runs only inside Gmsh's Python wheel as a separate process; no OCCT,
+  Gmsh or truck-stepio internals are read beyond public docs (ADR-0002). truck and foxtrot stay reading references.
+- `rumi-step` is a data crate (README layer diagram), so it never depends on `rumi-validate` outside
+  `[dev-dependencies]` (CLAUDE.md Invariants). `read(bytes, tolerance: DistTol, checker: impl BrepChecker + Clone +
+  'static)` passes the checker to each `BrepBuilder::new` (ADR-0026); the tests pass `BrepChecks` and also call
+  `rumi_validate` on each `Brep`, so a failure is a `Report` naming the fixture, in every build profile. Entity
+  tolerances come from the importer's tolerance (default `IMPORT_BOOLEAN`, ADR-0027; adjustable, the user 2026-10-14).
+- The oracle's values are recorded once per fixture (`<stem>.oracle.json`, with the Gmsh and OCCT versions), so
+  `rumi-step`'s tests need no Gmsh; `rumi-mesh-gmsh`'s test re-derives them, so a pin change shows as a diff.
+- Analytic surfaces and circles become `rumi-nurbs` rational NURBS (as `tests/oracle.rs::unit_circle_data` builds
+  one) unless the E3-06 spec decides otherwise (a CR then re-plans M3). Their angle parametrisation differs from
+  the NURBS one, so STEP pcurves (OCCT writes them in angle space) do not carry over; the Cooke has none at all.
+  Every pcurve is computed: edge samples inverted onto the surface (Newton, Piegl and Tiller §6.1), fitted as a
+  `Curve2D` until `dist(surface(pcurve(t)), edge(e)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples and
+  between them (assumption; the spec confirms it).
+- Shell genus is not in STEP: the reader derives it from V − E + F − R per shell, so `EulerPoincare` checks
+  consistency, not a declared value; the oracle's counts are the independent check.
+- Gmsh's default OCC bbox is loose on B-splines (probe 2026-10-16: Cooke Lens 1 at r 12.43 against its 9.5 rim,
+  `roadmap.md` Facts), so the spec picks a bbox both sides compute tightly (e.g. `Geometry.OCCBoundsUseStl` on the
+  oracle side, trimmed-face sampling on rumi's) and its tolerance; `step_import` records both bboxes.
+- Probe 2026-10-16 (Gmsh 4.15.2 `occ.importShapes`, faces/edges per volume): bar 6/12; sphere 1/3 (a seam and two
+  degenerate edges); two_slab 2 × 6/12; cutters 3 × 6/12; triplet 14/21 + 3 × 4/8; Cooke 3/3, 3/3, 3/3, 3/4, 14/21.
+- Fixture schemas: six `AUTOMOTIVE_DESIGN` (AP214), the Cooke AP242. The Cooke has no `PCURVE`, 180 complex
+  instances, 8 `B_SPLINE_SURFACE_WITH_KNOTS`, one `CONICAL_SURFACE`, and places its solids through
+  `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and
+  `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`; two_slab, cutters, overlap3 and triplet use
+  `ITEM_DEFINED_TRANSFORMATION`; bar and sphere have no placement. The OCCT files carry `PCURVE`, `SEAM_CURVE`,
+  `AXIS2_PLACEMENT_2D`; the sphere is one face on a `VERTEX_LOOP`. These counts seed E1-03's taxonomy.
+- `rumi-nurbs` gains public API (constructors, inversion), additive only. phos-core keeps its own NURBS copy
+  until its plan switches call sites (roadmap Facts; drift from `e7b5cc4`); nothing it would read changes.
+
+## Decisions
+
+- Relies on: ADR-0002 (clean room), ADR-0003 (ON_Brep model; its "`rumi-step` on `ruststep`" clause is what E1-03
+  decides), ADR-0007, ADR-0009, ADR-0010 (`step_import` runs as a `rumi-jobs` run, tool `gmsh-step-import`, so
+  a manifest tells it from a `mesh_step` run), ADR-0011, ADR-0012, ADR-0026, ADR-0027.
+- ADR-0004: Decision edited (the user approves the edit with this plan) to what M1 tests: Gmsh 4.15.2's `occ`
+  kernel, through `step_import` in `rumi-mesh-gmsh`, is the reference for `rumi-step`; no v1 `CadBackend` (v1
+  shipped on the Gmsh path without one); `heal` and `tessellate` with their consumers. Accepted at M1's verdict:
+  the edit is the user's at approval, so the go is O1 green (milestone acceptance, the director's).
+- Writes: ADR-0028 (E1-03, STEP parser: depend on a crate, fork, or own Part 21 reader), `proposed`, decided by the
+  user on the E3-06 spec escalation; if it is not `ruststep` it supersedes ADR-0003's clause in part (the user's).
+  If it keeps a crate, the pin in `[workspace.dependencies]` (`ruststep = "*"` today, or a new crate) is part of that
+  answer. The kill criterion P / R5 is checked there: no path within the plan's items is that escalation's `stop`.
+- Oracle process (the user's, at approval): Gmsh's `occ` kernel (proposed) or a pinned pythonocc micromamba env with
+  a `rumi-geom-occt` client (+2 items: the env with `agent_docs/oracles/occt.md`'s protocol, and the client crate).
+- Core changes approved with this plan: `scripts/check.sh` ([#826]); `agent_docs/specs/E1-06-onbrep-port.md`
+  (TrimSense row [#832], Surface row from E3-06); `agent_docs/adr/0004-occt-subprocess-backend-and-oracle.md`
+  (Decision, verdict) and `agent_docs/adr/0028-step-parser.md` (new); `agent_docs/oracles/gmsh.md` (the
+  `step_import` protocol) and `agent_docs/oracles/occt.md` (points at it); `CLAUDE.md` (the subprocess-boundary line
+  names `tools/oracle-occt`, which will not exist) and `README.md` (layer diagram: `rumi-geom-occt`, "on ruststep");
+  `Cargo.toml` (`members` += `rumi-step`; the E1-03 pin if any); `rumi-core::tolerance` (`ORACLE_BBOX`, the two
+  inversion tolerances, the spec's bbox constant if it differs); `rumi-nurbs`'s public API (additive). A `CLAUDE.md`
+  edit is a `merge.sh` security trigger, so the plan PR is the user's to merge.
+
+## Milestones
+
+### M1: hardening and the oracle skeleton GitHub: `P834 M1: Hardening and the OCCT oracle`
+
+Demo: `cargo test -p rumi-mesh-gmsh --test step_import` green (bar: 1 solid, 6 faces, 12 edges, bbox 10 × 10 × 100;
+the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-validate` green with [#799]'s three tests;
+`scripts/check.sh` runs the release `brep_hook` test. ADR-0004 accepted with its Verdict. Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#799] reuse | `build()` rejects a face in two shells and a shell in two solids (`Mismatch`); `referential` flags a trim whose start vertex is not `edge.vertices[reversed as usize]` | one item because the issue's remaining gaps share one fixture set and the reader relies on both; considered two items by crate (same review, same fixtures, serial anyway) | `crates/rumi-brep/src/builder.rs`, `crates/rumi-validate/src/brep/topology.rs` | O2's three unit tests (oracle: `spec` E1-06) |  |
+| [#826] reuse | The full gate runs `cargo test --release -p rumi-validate --test brep_hook` after `cargo test --workspace` | one targeted line because a release build of the whole workspace doubles the gate's compile for one test; considered `cargo test --workspace --release` | `scripts/check.sh` (header comment too) | the gate itself; `scripts/test-scripts.sh` unchanged |  |
+| # | `step_import`: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run, StepSummary), Error>` runs embedded `step_import.py` (`occ.importShapes`; per volume: faces, edges, degenerate edges, default and tessellation bbox; free curves; Gmsh and OCCT versions) in a `rumi-jobs` run (tool `gmsh-step-import`, the pin) and parses `summary.json`; records the seven `fixtures/step/<stem>.oracle.json`; `ORACLE_BBOX` in `rumi-core::tolerance`; protocol section in `gmsh.md`; README key types. O1's first and last item | in `rumi-mesh-gmsh` because it already spawns the pinned Gmsh with its version check and run directory; considered a new `rumi-geom-occt` crate as ADR-0004 named (a second copy of the spawn, pin and run code for the same binary); recorded summaries because `rumi-step`'s tests then need no Gmsh and the values are reviewable in the PR; considered calling `step_import` live from `rumi-step`'s tests (seven Gmsh spawns per `--fast` run) | `crates/rumi-mesh-gmsh/src/step_import.rs`, `crates/rumi-mesh-gmsh/src/step_import.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (`mod`, re-export), `crates/rumi-mesh-gmsh/tests/step_import.rs`, `crates/rumi-mesh-gmsh/README.md`, `fixtures/step/*.oracle.json`, `crates/rumi-core/src/tolerance.rs`, `agent_docs/oracles/gmsh.md` | O1 (oracle: `closed-form` `bar.geo`; `metamorphic` a re-run reproduces the record) |  |
+| # | ADR-0004: title and Decision as tested (Decisions), Status accepted, Verdict (what M1 ran, the probe's counts); `agent_docs/oracles/occt.md` points at `gmsh.md`'s `step_import`; `CLAUDE.md`'s subprocess-boundary line and `README.md`'s layer diagram lose `tools/oracle-occt` and `rumi-geom-occt` | forced (`workflow.md`, Plans: a go accepts the ADR with its Decision as built; roadmap row P: the edit is approved with the plan; the owner docs must stay true, `workflow.md` Docs) | `agent_docs/adr/0004-occt-subprocess-backend-and-oracle.md`, `agent_docs/oracles/occt.md`, `CLAUDE.md`, `README.md` | none (ADR, docs) | step_import item |
+
+### M2: parser decided, planar fixtures read GitHub: `P834 M2: STEP parser and planar fixtures`
+
+Demo: ADR-0028 decided and the E3-06 spec approved on their escalation; `cargo test -p rumi-step --test fixtures
+planar` green: bar, two_slab, cutters and overlap3 pass `Check::BREP` and match the recorded oracle; a torus is a
+typed error. Proves: O3, O6
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | E1-03 [ADR] ADR-0028: the seven fixtures' entity taxonomy; `espr` over ruststep's AP214 EXPRESS (does it generate, does it parse the six AP214 files); ruststep 0.4.0 and the 2026 Part 21 crates (`step-p21`, `step-io`, `stepperoni`, `cadmpeg-codec-step`) each run on all seven files (outside the tree, timeboxed); size of an own Part 21 reader plus typed mapping for the subset; options with a recommendation, `proposed`; corrects `06-licenses.md`'s ruststep, foxtrot and truck rows from `10-solver-options.md`; `README.md`'s "on ruststep" if the choice differs; symlink and nav line | forced (CLAUDE.md Workflow: an `[ADR]` item is drafted `proposed` and decided before the code that rests on it; roadmap row P's E1-03 scope) | `agent_docs/adr/0028-step-parser.md`, `agent_docs/knowledge/06-licenses.md`, `README.md`, `dev_docs/adr/0028-step-parser.md` (symlink), `zensical.toml` | none (ADR) |  |
+| # | E3-06 [SPEC] \[HUMAN\]: `agent_docs/specs/E3-06-step-reader.md` from `TEMPLATE.md`: entity coverage table (the fixtures' AP214 and AP242 subset, both assembly chains), the `rumi-brep` mapping, units and placements, analytic surfaces as `rumi-nurbs` NURBS or own types, pcurves computed by inversion and their fit, genus derivation, per-solid matching and counting (seams, poles, degenerate edges), free curves, the bbox definition and its tolerance constant, typed errors, never a partial model; edits E1-06's Surface row and TrimSense row ([#832]). Ends in one escalation: approve the spec (with O4 and O5's counting definition) and decide ADR-0028 (with its pin, if any) | forced (ADR-0012; roadmap row P: the user approves it on the issue; the ADR rides the same escalation so the user is asked once, as plan [#774] did) | `agent_docs/specs/E3-06-step-reader.md`, `agent_docs/specs/E1-06-onbrep-port.md` | none (spec) | ADR-0028 item |
+| # | Analytic constructors in `rumi-nurbs`: rational circle arcs (any sweep up to 2π, Piegl and Tiller A7.1) as `Curve3D` and `Curve2D`; cylinder, cone and sphere patches from a frame, radius (and half-angle) over angle and height ranges (A8.1) | in `rumi-nurbs` because inversion's tests, the reader, the mesher and healing all build them; one item because the surfaces revolve the arc net; considered building nets inside `rumi-step` (a second copy later). It runs during the spec escalation: NURBS analytics are the plan's assumption, and own types would be a CR | `crates/rumi-nurbs/src/analytic.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md` | `analytic::tests::arc_points_lie_on_the_circle`, `::sphere_points_lie_on_the_sphere`, `::cone_points_lie_on_the_cone` (oracle: `closed-form`) |  |
+| # | Point inversion on a `rumi-nurbs` `Surface`: `Surface::invert(point, guess) -> Result<(Param, Param), Error>`, Newton with Piegl and Tiller §6.1's two stopping tests (point coincidence, zero cosine) as `rumi-core::tolerance` constants, clamped to the domain (wrapped on a closed direction) | in `rumi-nurbs` because the reader's pcurves and E3-05's closest point both need it; considered keeping it in `rumi-step` (E3-05 would move it) | `crates/rumi-nurbs/src/inversion.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md`, `crates/rumi-core/src/tolerance.rs` | `inversion::tests::plane_point_inverts_exactly`, `::cylinder_point_inverts_to_its_angle` (oracle: `closed-form` the plane's affine map and the arc's parametrisation; compared within the new constants) | analytic item |
+| # | `rumi-step` crate: `part21.rs` turns a file into instances (id, entity name or complex parts, parameters: integers, reals, strings, enums, refs, lists, `$`, `*`), through ADR-0028's choice (own reader, or the crate behind this one module); `members`; README; O3's test and its record reader, `#[ignore = "#<summary item>: …"]` | one module owns the parser so ADR-0028's choice changes one file; considered the crate's types throughout (couples every mapping file to a dependency the ADR may drop) | `Cargo.toml`, `Cargo.lock`, `crates/rumi-step/Cargo.toml`, `crates/rumi-step/README.md`, `crates/rumi-step/src/lib.rs`, `crates/rumi-step/src/part21.rs`, `crates/rumi-step/tests/fixtures.rs` | `part21::tests::bar_has_its_instance_count`, `::complex_instance_lists_its_parts` (oracle: `spec` ISO 10303-21 grammar; `fixture` `grep -c '^#'` of `bar.step`) | spec item |
+| # | Planar geometry: `PLANE`, `LINE`, `VECTOR`, `DIRECTION`, `CARTESIAN_POINT`, `AXIS2_PLACEMENT_3D`, length units → `rumi-nurbs` degree-1 surfaces and curves bounded by their vertices; anything outside the spec's coverage table is `Error::Unsupported { entity, id }` (O6) | a `match` on the entity name because the coverage table is per entity and the error must name what fell through; considered decoding through the parser crate's generated types if ADR-0028 picks one (the table, not the schema, bounds what is read) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/lib.rs` (`Error`) | O6, `geometry::tests::plane_frame_is_right_handed` (oracle: `spec` E3-06; `CONVENTIONS.md` frames) | part21 item |
+| # | Pcurves: sample the edge, invert onto the face's surface, fit a `Curve2D` whose trim map matches E1-06's, refine until the 3D gap is within the edge tolerance at and between E1-06's `PcurveOnEdge` samples; more than 64 spans is a stop and a CR | one routine for every surface because STEP pcurves do not carry over (Constraints); considered mapping each STEP pcurve (the Cooke has none, and angle-space pcurves are wrong on NURBS) | `crates/rumi-step/src/pcurve.rs` | `pcurve::tests::edge_on_plane_fits_one_segment`, `::arc_on_cylinder_meets_pcurve_on_edge` (oracle: `property` E1-06 `PcurveOnEdge`) | inversion item, geometry item |
+| # | Topology: `MANIFOLD_SOLID_BREP` → `CLOSED_SHELL` → `ADVANCED_FACE` (`same_sense`) → `FACE_BOUND`/`FACE_OUTER_BOUND` → `EDGE_LOOP` → `ORIENTED_EDGE` → `EDGE_CURVE` (`same_sense`) → `VERTEX_POINT`; `ITEM_DEFINED_TRANSFORMATION` placements; genus per shell; one `Brep` per solid; `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` | one item because the face, loop and edge `same_sense` flags compose into each trim's `reversed` and the shell is only checkable whole; considered faces and loops first with shells in a second item (the first item's `Brep` could not pass `Check::BREP`, so its test would assert less than the mapping does) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/lib.rs` | `topology::tests::bar_builds_one_solid` (oracle: `closed-form` `bar.geo`), `::two_slab_places_its_second_solid` (oracle: `fixture` `two_slab.py`'s z ranges) | pcurve item |
+| # | Summary: per-solid face and edge counts and bbox as the spec defines them, free-curve count, per-solid matching to the record; unskip O3 | separate from topology because the counts and bbox are the spec's comparison rules, not the model; considered methods on `Brep` (E3-05's bbox query belongs to "B-rep queries") | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-core/src/tolerance.rs` (the spec's bbox constant, if not `ORACLE_BBOX`), `crates/rumi-step/README.md` | O3 unskipped | topology item |
+
+### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
+
+Demo: `cargo test -p rumi-step --test fixtures analytic` green: the triplet (cylinders, spheres, seams, a genus-1
+barrel) and the sphere (a vertex loop) pass `Check::BREP` and match the recorded oracle. Proves: O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | Reader: `CIRCLE`, `CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (3D curve only), `VERTEX_LOOP` through M2's analytic constructors; seam trims at the u knot-range ends, pole `Singular` trims, a synthesised seam edge on the sphere. O4's first and last item | in the M2 modules because they map per entity; considered a separate `analytic.rs` in `rumi-step` (the same match arms split in two) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/fixtures.rs` | O4 | M2 |
+
+### M4: the Onshape export GitHub: `P834 M4: Onshape AP242 export`
+
+Demo: `cargo test -p rumi-step --test fixtures cooke` green: Barrel, Lens 1–3 and Image Plane pass `Check::BREP`
+and match the recorded oracle; 40 free curves reported. Proves: O5
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | `B_SPLINE_CURVE_WITH_KNOTS`, `B_SPLINE_SURFACE_WITH_KNOTS` and their rational complex instances, knot multiplicities expanded, and `CONICAL_SURFACE` → `rumi-nurbs`; O5's test, `#[ignore = "#<assembly item>: …"]` | in `geometry.rs` with the other entities; the cone here because the Cooke is its only fixture; considered a `bspline.rs` (one more file for two match arms and a knot expansion) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/tests/fixtures.rs` | `geometry::tests::rational_bspline_complex_instance_maps_weights` (oracle: `spec` ISO 10303-42 `rational_b_spline_surface`; `fixture` a Cooke instance) | M3 |
+| # | AP242 header accepted; placements through `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`; `GEOMETRIC_CURVE_SET` and its `TRIMMED_CURVE`s counted as free curves, never in a solid; unskip O5 | in `topology.rs` and `summary.rs` where solids, placements and counts are made; considered stripping free curves silently as the Gmsh path does (the spec reports them) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-step/README.md` | O5 unskipped | B-spline item |
+
+Size: 16 items in 4 milestones, over the 15-item guideline (`workflow.md`, Plans); roadmap row P says the planner
+splits milestones, not the row, and escalates when the plan outgrows the cap (the approval escalation carries it).
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| No parser path fits the plan (kill criterion P / R5) | M2 onward | ADR-0028 measures it first; the spec escalation's options include `stop` with the kill criterion's three asks |
+| Pcurve fitting by inversion fails at poles, seams or the cone apex | O4, O5 | the spec defines pole and seam handling; the pcurve item stops at 64 spans with a CR |
+| Edge counts differ by convention, not by error (degenerate edges, seams, closed edges) | O3–O5 | the record keeps degenerate edges separate; the spec defines both sides' counting before any test asserts, approved by the user |
+| OCCT's bbox is loose on B-splines | O5 | tight bbox on both sides, defined by the spec (Constraints) |
+| The sphere's STEP has no edge at all, and ON_Brep needs a seam edge with two trims | O4 | the reader synthesises the seam edge and pole trims; the spec says how they count |
+| `rumi-nurbs` public API churn while phos-core holds its own copy | phos-core's switch | additive only (constructors, `invert`); no existing signature changes (roadmap Facts) |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-16 headless: scoped row P as written: M1 the [#799] and [#826] leftovers with the `step_import` oracle skeleton and ADR-0004's verdict; M2 ADR-0028 (E1-03) and the E3-06 spec on one escalation, then the planar fixtures; M3 the analytic fixtures; M4 the Cooke (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-16 headless: issue buckets [#799], [#826], [#832] absorb; [#800], [#87], [#81] related (row: Choose, add or reorder rows).
+- 2026-10-16 headless: cut to Non-goals: torus and other unused surfaces, reading STEP pcurves, `heal` and `tessellate`, face names (row: Choose, add or reorder rows).
+- 2026-10-16 plan critic (fable), applied: [#799]'s face-to-loop half is already enforced by `build()` and unreachable, so O2 has three tests (finding 1); `read` takes the checker and `rumi-validate` is a dev-dependency (2); the pcurve fit is judged by 3D distance against the edge tolerance (3); inversion's two tolerances in `rumi-core::tolerance` (4); both assembly chains named, the Cooke's in M4 (5); `CLAUDE.md` and `README.md` in the ADR items and Core list (6); recorded oracle summaries instead of live Gmsh in `rumi-step`'s tests (7); O4 and O5's counting definition approved on the spec escalation (8); the analytic constructors and inversion run during that escalation (9); Non-goals label (10); `ORACLE_BBOX` instead of `PROBE` (11); the cone to M4 (12); arcs and surfaces one item, 16 items (13); a placement unit test and real alternatives in the topology and geometry cells (14, applied in part: one topology item kept, its reason restated); tool `gmsh-step-import` (15); a `rumi-nurbs` API risk row (16). Rejected: listing the release test in `CLAUDE.md`'s gate stages (6, part): "test" already covers it.
+- 2026-10-16 headless: no Approach cell contested: every critic alternative is applied or ruled out by its cell's reason.
+
+[#81]: https://github.com/ELEOptics/rumi/issues/81
+[#87]: https://github.com/ELEOptics/rumi/issues/87
+[#774]: https://github.com/ELEOptics/rumi/issues/774
+[#799]: https://github.com/ELEOptics/rumi/issues/799
+[#800]: https://github.com/ELEOptics/rumi/issues/800
+[#826]: https://github.com/ELEOptics/rumi/issues/826
+[#832]: https://github.com/ELEOptics/rumi/issues/832
