@@ -12,7 +12,7 @@ use rumi_nurbs::{Curve2D, Curve3D};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::Error;
-use crate::geometry::Geometry;
+use crate::geometry::{Geometry, cross};
 use crate::part21::{self, File, Instance, Param as P};
 use crate::pcurve::{self, Trim};
 
@@ -66,13 +66,13 @@ pub fn read(
         if part.name != "SHAPE_DEFINITION_REPRESENTATION" {
             continue;
         }
-        let rep = reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
+        let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
         if name_of(ix, rep)? != "ADVANCED_BREP_SHAPE_REPRESENTATION" {
             continue;
         }
         let product = product_name(
             ix,
-            reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
+            Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
         )?;
         let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
         let placed = placements.get(&rep).map(Vec::as_slice).unwrap_or(&[]);
@@ -172,17 +172,6 @@ fn bad(id: u64, entity: &'static str, detail: String) -> Error {
     Error::BadParameter { id, entity, detail }
 }
 
-fn reference(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<u64, Error> {
-    match params.get(at) {
-        Some(P::Ref(r)) => Ok(*r),
-        _ => Err(bad(
-            id,
-            entity,
-            format!("parameter {at} is not a reference"),
-        )),
-    }
-}
-
 fn references(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<Vec<u64>, Error> {
     match params.get(at) {
         Some(P::List(items)) => items
@@ -208,42 +197,14 @@ fn boolean(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<boo
     }
 }
 
-fn raw_point(ix: Ix, id: u64) -> Result<V, Error> {
-    let ps = entity(ix, id, "CARTESIAN_POINT")?;
-    match ps.get(1) {
-        Some(P::List(c)) if c.len() == 3 => {
-            let mut out = [0.0; 3];
-            for (o, p) in out.iter_mut().zip(c) {
-                *o = match p {
-                    P::Real(x) => *x,
-                    P::Int(i) => *i as f64,
-                    _ => {
-                        return Err(bad(
-                            id,
-                            "CARTESIAN_POINT",
-                            "coordinate is not a number".into(),
-                        ));
-                    }
-                };
-            }
-            Ok(out)
-        }
-        _ => Err(bad(
-            id,
-            "CARTESIAN_POINT",
-            "expected three coordinates".into(),
-        )),
-    }
-}
-
 fn product_name(ix: Ix, definition_shape: u64) -> Result<String, Error> {
     const PDS: &str = "PRODUCT_DEFINITION_SHAPE";
     let pds = entity(ix, definition_shape, PDS)?;
-    let pd = reference(definition_shape, PDS, pds, 2)?;
+    let pd = Geometry::reference(definition_shape, PDS, pds, 2)?;
     let pd_ps = entity(ix, pd, "PRODUCT_DEFINITION")?;
-    let pdf = reference(pd, "PRODUCT_DEFINITION", pd_ps, 2)?;
+    let pdf = Geometry::reference(pd, "PRODUCT_DEFINITION", pd_ps, 2)?;
     let pdf_ps = entity(ix, pdf, "PRODUCT_DEFINITION_FORMATION")?;
-    let product = reference(pdf, "PRODUCT_DEFINITION_FORMATION", pdf_ps, 2)?;
+    let product = Geometry::reference(pdf, "PRODUCT_DEFINITION_FORMATION", pdf_ps, 2)?;
     match entity(ix, product, "PRODUCT")?.get(1) {
         Some(P::Str(s)) => Ok(s.clone()),
         _ => Err(bad(product, "PRODUCT", "name is not a string".into())),
@@ -274,12 +235,7 @@ fn axes(g: &Geometry, frame: u64) -> Result<[V; 3], Error> {
     let f = g.frame(frame)?;
     let x = [f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()];
     let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-    let y = [
-        z[1] * x[2] - z[2] * x[1],
-        z[2] * x[0] - z[0] * x[2],
-        z[0] * x[1] - z[1] * x[0],
-    ];
-    Ok([x, y, z])
+    Ok([x, cross(z, x), z])
 }
 
 /// Per part representation, its placements under `NEXT_ASSEMBLY_USAGE_OCCURRENCE`s: `T = F2 * F1^-1` of
@@ -298,8 +254,8 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
         {
             usages.push((
                 inst.id,
-                reference(inst.id, NAUO, &part.params, 3)?,
-                reference(inst.id, NAUO, &part.params, 4)?,
+                Geometry::reference(inst.id, NAUO, &part.params, 3)?,
+                Geometry::reference(inst.id, NAUO, &part.params, 4)?,
             ));
         }
     }
@@ -318,9 +274,9 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
         if part.name != CDSR {
             continue;
         }
-        let relation = reference(inst.id, CDSR, &part.params, 0)?;
-        let pds = reference(inst.id, CDSR, &part.params, 1)?;
-        let nauo = reference(
+        let relation = Geometry::reference(inst.id, CDSR, &part.params, 0)?;
+        let pds = Geometry::reference(inst.id, CDSR, &part.params, 1)?;
+        let nauo = Geometry::reference(
             pds,
             "PRODUCT_DEFINITION_SHAPE",
             entity(ix, pds, "PRODUCT_DEFINITION_SHAPE")?,
@@ -344,13 +300,13 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
                     expected: n,
                 })
         };
-        let rep_1 = reference(
+        let rep_1 = Geometry::reference(
             relation,
             "REPRESENTATION_RELATIONSHIP",
             find("REPRESENTATION_RELATIONSHIP")?,
             2,
         )?;
-        let idt = reference(
+        let idt = Geometry::reference(
             relation,
             "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
             find("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")?,
@@ -358,8 +314,8 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
         )?;
         let ps = entity(ix, idt, "ITEM_DEFINED_TRANSFORMATION")?;
         let (f1, f2) = (
-            reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 2)?,
-            reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 3)?,
+            Geometry::reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 2)?,
+            Geometry::reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 3)?,
         );
         let (a1, a2) = (axes(g, f1)?, axes(g, f2)?);
         // rot = A2 * A1^T, the frames' axes as columns.
@@ -371,7 +327,12 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
         }
         let origin = |frame: u64| -> Result<V, Error> {
             let ps = entity(ix, frame, "AXIS2_PLACEMENT_3D")?;
-            raw_point(ix, reference(frame, "AXIS2_PLACEMENT_3D", ps, 1)?)
+            let point = Geometry::reference(frame, "AXIS2_PLACEMENT_3D", ps, 1)?;
+            Geometry::reals(
+                point,
+                "CARTESIAN_POINT",
+                entity(ix, point, "CARTESIAN_POINT")?.get(1),
+            )
         };
         let (o1, o2) = (origin(f1)?, origin(f2)?);
         let r1 = mul(&rot, o1);
@@ -470,7 +431,7 @@ fn solid(
 ) -> Result<Brep, Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
-    let shell = reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
+    let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
     let faces = references(shell, "CLOSED_SHELL", entity(ix, shell, "CLOSED_SHELL")?, 1)?;
     let mut s = Solid {
         g,
@@ -509,7 +470,9 @@ impl Solid<'_> {
             return Ok(*v);
         }
         let ps = entity(self.ix, id, "VERTEX_POINT")?;
-        let p = self.g.point(reference(id, "VERTEX_POINT", ps, 1)?)?;
+        let p = self
+            .g
+            .point(Geometry::reference(id, "VERTEX_POINT", ps, 1)?)?;
         let v = (self.b.add_vertex_tol(p, self.tol), p);
         self.vertices.insert(id, v);
         Ok(v)
@@ -519,14 +482,14 @@ impl Solid<'_> {
         if !self.edges.contains_key(&id) {
             const E: &str = "EDGE_CURVE";
             let ps = entity(self.ix, id, E)?;
-            let (a, pa) = self.vertex(reference(id, E, ps, 1)?)?;
-            let (z, pz) = self.vertex(reference(id, E, ps, 2)?)?;
+            let (a, pa) = self.vertex(Geometry::reference(id, E, ps, 1)?)?;
+            let (z, pz) = self.vertex(Geometry::reference(id, E, ps, 2)?)?;
             let same_sense = boolean(id, E, ps, 4)?;
-            let mut geom = reference(id, E, ps, 3)?;
+            let mut geom = Geometry::reference(id, E, ps, 3)?;
             if let Some(p) = self.ix.get(&geom).and_then(|i| i.parts.first())
                 && (p.name == "SURFACE_CURVE" || p.name == "SEAM_CURVE")
             {
-                geom = reference(geom, "SURFACE_CURVE", &p.params, 1)?;
+                geom = Geometry::reference(geom, "SURFACE_CURVE", &p.params, 1)?;
             }
             let (first, last, points) = if same_sense {
                 (a, z, [pa, pz])
@@ -560,14 +523,14 @@ impl Solid<'_> {
             _ => ("FACE_BOUND", false),
         };
         let ps = entity(self.ix, id, entity_name)?;
-        let lp = reference(id, entity_name, ps, 1)?;
+        let lp = Geometry::reference(id, entity_name, ps, 1)?;
         let bound_ori = boolean(id, entity_name, ps, 2)?;
         let lps = entity(self.ix, lp, "EDGE_LOOP")?;
         let mut trims = Vec::new();
         for oe in references(lp, "EDGE_LOOP", lps, 1)? {
             const OE: &str = "ORIENTED_EDGE";
             let ops = entity(self.ix, oe, OE)?;
-            let ec = reference(oe, OE, ops, 3)?;
+            let ec = Geometry::reference(oe, OE, ops, 3)?;
             let ori = boolean(oe, OE, ops, 4)?;
             trims.push(RawTrim {
                 edge: ec,
@@ -586,7 +549,7 @@ impl Solid<'_> {
     fn face(&mut self, id: u64) -> Result<rumi_brep::FaceId, Error> {
         const F: &str = "ADVANCED_FACE";
         let fps = entity(self.ix, id, F)?;
-        let sid = reference(id, F, fps, 2)?;
+        let sid = Geometry::reference(id, F, fps, 2)?;
         let same_sense = boolean(id, F, fps, 3)?;
         let mut bounds = Vec::new();
         for b in references(id, F, fps, 1)? {
@@ -594,7 +557,7 @@ impl Solid<'_> {
         }
         // The plane's uv box over every vertex of the face.
         let sps = entity(self.ix, sid, "PLANE")?;
-        let frame = self.g.frame(reference(sid, "PLANE", sps, 1)?)?;
+        let frame = self.g.frame(Geometry::reference(sid, "PLANE", sps, 1)?)?;
         let at = |p: Point3| [p.x, p.y, p.z].map(|c| c.value());
         let o = at(frame.origin);
         let x = [
@@ -607,11 +570,7 @@ impl Solid<'_> {
             frame.z_axis.y.value(),
             frame.z_axis.z.value(),
         ];
-        let y = [
-            z[1] * x[2] - z[2] * x[1],
-            z[2] * x[0] - z[0] * x[2],
-            z[0] * x[1] - z[1] * x[0],
-        ];
+        let y = cross(z, x);
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         for t in bounds.iter().flat_map(|b| &b.trims) {
@@ -847,6 +806,27 @@ mod tests {
         let e = read(nested.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(
             matches!(&e, Error::Unsupported { entity, id } if entity == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" && *id == 900),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn placement_with_a_bad_origin_is_reported() {
+        // oracle: spec E3-06 "Units and placements": a placement origin is three coordinates; two_slab's
+        // #12 is the origin of the AXIS2_PLACEMENT_3D #11 that ITEM_DEFINED_TRANSFORMATION #374 names.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let bad = text.replace(
+            "#12 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#12 = CARTESIAN_POINT('',(0.,0.));",
+        );
+        assert_ne!(bad, text);
+        let e = read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::BadParameter { id, entity, .. } if *id == 12 && *entity == "CARTESIAN_POINT"),
             "{e:?}"
         );
     }

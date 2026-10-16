@@ -43,7 +43,12 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    fn reference(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<u64, Error> {
+    pub(crate) fn reference(
+        id: u64,
+        entity: &'static str,
+        params: &[P],
+        at: usize,
+    ) -> Result<u64, Error> {
         match params.get(at) {
             Some(P::Ref(r)) => Ok(*r),
             _ => Err(Error::BadParameter {
@@ -54,7 +59,7 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    fn reals(id: u64, entity: &'static str, p: Option<&P>) -> Result<V, Error> {
+    pub(crate) fn reals(id: u64, entity: &'static str, p: Option<&P>) -> Result<V, Error> {
         let bad = |detail: &str| Error::BadParameter {
             id,
             entity,
@@ -264,7 +269,7 @@ fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: V, b: V) -> V {
+pub(crate) fn cross(a: V, b: V) -> V {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
