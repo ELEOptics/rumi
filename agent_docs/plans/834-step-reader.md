@@ -117,6 +117,7 @@ the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-valida
 | [#836] | `step_import`: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run, StepSummary), Error>` runs embedded `step_import.py` (`occ.importShapes`; per volume: faces, edges, degenerate edges, default and tessellation bbox; free curves; Gmsh and OCCT versions) in a `rumi-jobs` run (tool `gmsh-step-import`, the pin) and parses `summary.json`; records the seven `fixtures/step/<stem>.oracle.json`; `ORACLE_BBOX` in `rumi-core::tolerance`; protocol section in `gmsh.md`; README key types. O1's first and last item | in `rumi-mesh-gmsh` because it already spawns the pinned Gmsh with its version check and run directory; considered a new `rumi-geom-occt` crate as ADR-0004 named (a second copy of the spawn, pin and run code for the same binary); recorded summaries because `rumi-step`'s tests then need no Gmsh and the values are reviewable in the PR; considered calling `step_import` live from `rumi-step`'s tests (seven Gmsh spawns per `--fast` run) | `crates/rumi-mesh-gmsh/src/step_import.rs`, `crates/rumi-mesh-gmsh/src/step_import.py`, `crates/rumi-mesh-gmsh/src/lib.rs` (`mod`, re-export), `crates/rumi-mesh-gmsh/tests/step_import.rs`, `crates/rumi-mesh-gmsh/README.md`, `fixtures/step/*.oracle.json`, `crates/rumi-core/src/tolerance.rs`, `agent_docs/oracles/gmsh.md` | O1 (oracle: `closed-form` `bar.geo`; `metamorphic` a re-run reproduces the record) |  |
 | [#837] | ADR-0004: title and Decision as tested (Decisions), Status accepted, Verdict (what M1 ran, the probe's counts); `agent_docs/oracles/occt.md` points at `gmsh.md`'s `step_import`; `CLAUDE.md`'s subprocess-boundary line and `README.md`'s layer diagram lose `tools/oracle-occt` and `rumi-geom-occt` | forced (`workflow.md`, Plans: a go accepts the ADR with its Decision as built; roadmap row P: the edit is approved with the plan; the owner docs must stay true, `workflow.md` Docs) | `agent_docs/adr/0004-occt-subprocess-backend-and-oracle.md`, `agent_docs/oracles/occt.md`, `CLAUDE.md`, `README.md` | none (ADR, docs) | [#836] |
 | [#852] | `fixtures/README.md`'s `step/` table lists the seven `<stem>.oracle.json` records (from CR [#851], stale doc) | one row in the existing table because the README owns each fixture file and `gmsh.md` owns the re-record procedure; considered a regenerate block per record (a second copy of `gmsh.md`) | `fixtures/README.md` | none (doc) | [#836] |
+| [#854] | `agent_docs/testing/README.md` and `knowledge/10-solver-options.md` name Gmsh's `occ` kernel as the OCCT oracle, not `tools/oracle-occt` (from CR [#853], stale doc) | edit the stale lines in place because ADR-0004 owns the decision and these docs point at it; considered deleting the pythonocc row (it still records a measured option and its licence) | `agent_docs/testing/README.md`, `agent_docs/knowledge/10-solver-options.md` | none (doc) | [#837] |
 
 ### M2: parser decided, planar fixtures read GitHub: `P834 M2: STEP parser and planar fixtures`
 
@@ -180,6 +181,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 [#835] (user): gmsh
 - 2026-10-16 headless: published: plan approved on [#835] (`gmsh`: Gmsh's `occ` kernel is the oracle, 16 items); milestones P834 M1–M4, items [#836]–[#849] with [#799] and [#826] reused; [#832] absorbed into [#839] (row: Choose, add or reorder rows).
 - 2026-10-16 headless: CR [#851] accepted (stale doc `fixtures/README.md`, reported by the [#836] worker; not Core), fixed by [#852] in M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: CR [#853] accepted (stale doc `agent_docs/testing/README.md`, `knowledge/10-solver-options.md`, reported by the [#837] worker; not Core), fixed by [#854] in M1; `adr/0016-solver-sourcing.md:24` (pythonocc as the CAD oracle) is an ADR, reported to the user, not filed (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -189,7 +191,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#832]: https://github.com/ELEOptics/rumi/issues/832
 [#834]: https://github.com/ELEOptics/rumi/issues/834
 [#835]: https://github.com/ELEOptics/rumi/issues/835
-[#87]: https://github.com/ELEOptics/rumi/issues/87
 [#836]: https://github.com/ELEOptics/rumi/issues/836
 [#837]: https://github.com/ELEOptics/rumi/issues/837
 [#838]: https://github.com/ELEOptics/rumi/issues/838
@@ -204,6 +205,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#847]: https://github.com/ELEOptics/rumi/issues/847
 [#848]: https://github.com/ELEOptics/rumi/issues/848
 [#849]: https://github.com/ELEOptics/rumi/issues/849
+[#850]: https://github.com/ELEOptics/rumi/pull/850
 [#851]: https://github.com/ELEOptics/rumi/issues/851
 [#852]: https://github.com/ELEOptics/rumi/issues/852
-[#850]: https://github.com/ELEOptics/rumi/pull/850
+[#853]: https://github.com/ELEOptics/rumi/issues/853
+[#854]: https://github.com/ELEOptics/rumi/issues/854
+[#87]: https://github.com/ELEOptics/rumi/issues/87
