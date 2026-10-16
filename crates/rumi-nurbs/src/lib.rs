@@ -1,14 +1,19 @@
 //! NURBS curves and surfaces (spec E1-05, `CONVENTIONS.md` NURBS and surfaces).
 //!
 //! Constructors check degree, knots, control points and weights; a value that exists passes every
-//! check. Curves evaluate; surfaces return `rumi_core::Error::NotImplemented` until they are moved (#736).
+//! check. Curves and surfaces evaluate to second order; a higher order returns
+//! `rumi_core::Error::NotImplemented`.
 
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the surface evaluator uses the rest of it (#736)")
+    expect(
+        dead_code,
+        reason = "tested against the paper; no evaluator needs the rest of it"
+    )
 )]
 mod basis;
 mod curve;
+mod surface;
 
 use rumi_core::Error as CoreError;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector2, Vector3};
@@ -372,13 +377,59 @@ impl Surface {
     pub fn is_rational(&self) -> bool {
         self.weights.is_some()
     }
-    /// The point at `(u, v)`. Not implemented yet.
-    pub fn evaluate(&self, _u: Param, _v: Param) -> Result<Point3, CoreError> {
-        Err(not_implemented("rumi_nurbs::Surface::evaluate"))
+    /// The point at `(u, v)`.
+    pub fn evaluate(&self, u: Param, v: Param) -> Result<Point3, CoreError> {
+        let s = self.partial_rows(u, v, 0)?[0];
+        Ok(Point3 {
+            x: Length::new(s[0]),
+            y: Length::new(s[1]),
+            z: Length::new(s[2]),
+        })
     }
-    /// The prefix of `[S, S_u, S_v, S_uu, S_uv, S_vv]` for `order`. Not implemented yet.
-    pub fn partials(&self, _u: Param, _v: Param, _order: usize) -> Result<Vec<Vector3>, CoreError> {
-        Err(not_implemented("rumi_nurbs::Surface::partials"))
+    /// The prefix of `[S, S_u, S_v, S_uu, S_uv, S_vv]` for `order` (0, 1 or 2; above that
+    /// `NotImplemented`), `S` as a vector; components are mm per `Param^k` for a partial of total
+    /// order `k` (A3.6, A4.4).
+    pub fn partials(&self, u: Param, v: Param, order: usize) -> Result<Vec<Vector3>, CoreError> {
+        Ok(self
+            .partial_rows(u, v, order)?
+            .into_iter()
+            .map(|c| Vector3 {
+                x: Length::new(c[0]),
+                y: Length::new(c[1]),
+                z: Length::new(c[2]),
+            })
+            .collect())
+    }
+    fn partial_rows(&self, u: Param, v: Param, order: usize) -> Result<Vec<[f64; 3]>, CoreError> {
+        if order > MAX_DERIVATIVE_ORDER {
+            return Err(not_implemented("nurbs surface partials above order 2"));
+        }
+        let knots_u: Vec<f64> = self.knots_u.iter().map(|k| k.value()).collect();
+        let knots_v: Vec<f64> = self.knots_v.iter().map(|k| k.value()).collect();
+        let points: Vec<Vec<[f64; 3]>> = self
+            .control_points
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|q| [q.x.value(), q.y.value(), q.z.value()])
+                    .collect()
+            })
+            .collect();
+        let weights: Option<Vec<Vec<f64>>> = self.weights.as_ref().map(|ws| {
+            ws.iter()
+                .map(|r| r.iter().map(|w| w.value()).collect())
+                .collect()
+        });
+        Ok(surface::partials(
+            self.degrees,
+            &knots_u,
+            &knots_v,
+            &points,
+            weights.as_deref(),
+            u.value(),
+            v.value(),
+            order,
+        )?)
     }
 }
 

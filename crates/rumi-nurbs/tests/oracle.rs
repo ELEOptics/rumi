@@ -1,7 +1,5 @@
 // oracle: reference truck-geometry 0.5 NurbsCurve/NurbsSurface; closed-form circle and cylinder
-//! O3 and O4 acceptance tests (plan #729, spec E1-05 Test plan). The curve tests run (#735);
-//! the surface tests are ignored until surface evaluation lands (#736), which only removes their
-//! ignore attribute.
+//! O3 and O4 acceptance tests (plan #729, spec E1-05 Test plan).
 
 use proptest::prelude::*;
 use rumi_core::tolerance::{NURBS_FD_ORACLE, NURBS_FD_STEP, NURBS_ORACLE};
@@ -207,7 +205,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "#736: not evaluated yet"]
     fn surfaces_match_truck((d, (ku, kv), pts, ws) in surface_strategy()) {
         let rumi = Surface::new(
             d.0,
@@ -332,7 +329,6 @@ fn circle_is_exact() {
 }
 
 #[test]
-#[ignore = "#736: not evaluated yet"]
 fn cylinder_is_exact() {
     let (knots, pts, ws) = unit_circle_data();
     let height = 2.0;
