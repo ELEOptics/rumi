@@ -1,0 +1,75 @@
+//! Plan #834 O3: the planar fixtures read into `rumi-brep` and match the recorded oracle.
+//!
+//! oracle: fixture `fixtures/step/<stem>.oracle.json`, recorded by `step_import` (OCCT through Gmsh's `occ`
+//! kernel, versions in the file)
+
+use std::path::PathBuf;
+
+use rumi_step::part21;
+use serde::Deserialize;
+
+/// The fields of `<stem>.oracle.json` the comparison reads (`rumi-mesh-gmsh`'s `StepSummary` writes it).
+#[derive(Debug, Deserialize)]
+struct Record {
+    free_curves: usize,
+    volumes: Vec<Volume>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Volume {
+    faces: usize,
+    edges: usize,
+    degenerate_edges: usize,
+    bbox: Bbox,
+}
+
+#[derive(Debug, Deserialize)]
+struct Bbox {
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
+}
+
+fn record(stem: &str) -> Record {
+    let path = fixtures().join(format!("{stem}.oracle.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"))
+}
+
+#[test]
+fn records_read_and_are_consistent() {
+    for stem in ["bar", "two_slab", "cutters", "overlap3"] {
+        let r = record(stem);
+        assert_eq!(r.free_curves, 0, "{stem}");
+        assert!(!r.volumes.is_empty(), "{stem}");
+        for v in &r.volumes {
+            // Euler: a closed shell has at least a tetrahedron's faces and edges.
+            assert!(v.faces >= 4 && v.edges >= 6, "{stem}");
+            assert_eq!(v.degenerate_edges, 0, "{stem}");
+            for k in 0..3 {
+                assert!(v.bbox.min[k] < v.bbox.max[k], "{stem}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "#846: summary and oracle match"]
+fn planar_fixtures_match_the_oracle() {
+    for stem in ["bar", "two_slab", "cutters", "overlap3"] {
+        let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
+        let file = part21::parse(&bytes).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let solids = file
+            .instances
+            .iter()
+            .filter(|i| i.parts.iter().any(|p| p.name == "MANIFOLD_SOLID_BREP"))
+            .count();
+        let r = record(stem);
+        assert_eq!(solids, r.volumes.len(), "{stem}");
+        // #846 reads each solid through `rumi_step::read`, checks `Check::BREP`, and compares faces, edges
+        // and bbox per solid against `r.volumes`.
+    }
+}
