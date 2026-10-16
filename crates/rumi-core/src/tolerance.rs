@@ -111,7 +111,7 @@ pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
 pub const NURBS_ORACLE: RelTol = RelTol(Ratio::new(1e-9));
 
 /// Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder`, which are
-/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-6 (a
+/// wrong at degree 3 in the differentiated direction, rational or not (`11-quirks.md`, #766). 1e-6 (a
 /// parameter distance, in the surface's own knot units). Spans of the oracle's surfaces are at least 0.05
 /// (knots `L * s / 20`, `L >= 1`), so a step never reaches a knot from a span centre. Truncation of the
 /// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`. On a span of 0.05 with weights in

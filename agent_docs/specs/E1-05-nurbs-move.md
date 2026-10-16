@@ -121,7 +121,7 @@ compared to a distance; accessor `param() -> Param`, as `RelTol::ratio` returns 
 | `KNOT_ROUND_OFF` | `ParamTol` | 1e-12 | An evaluation parameter within this fraction of the knot scale, `max(\|first\|, \|last\|, last - first)` of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error. 1e-12 (fraction of the knot scale). |
 | `BASIS_ZERO` | `ParamTol` | `f64::EPSILON` (about 2.2e-16) | A basis value at or below this is zero in A2.2/A2.3's `saved` update. It replaces `relative_eq!(x, 0.0)`, which compares to `f64::EPSILON`; same value, so no behaviour change. Basis values are in [0, 1], so absolute equals relative. |
 | `NURBS_ORACLE` | `RelTol` | 1e-9 | Oracle comparison for truck, closed-form and book-example values: `abs(a - b) <= NURBS_ORACLE * max(1, abs(b))`. Both sides are f64 evaluations of the same function by different algorithms: rational second derivatives carry error about `cond * 1e-16`, with weights in [0.5, 2] and coordinates in [-10, 10] giving `cond` up to about 1e3 (see Test plan), so about 1e-13; 1e-9 is four decades above that. A wrong term in a derivative changes a value by order 1e-2 or more, five decades above. Also the epsilon of phos-core's `convex_unit_hemisphere_ders` (1e-9), unchanged. If the proptest finds a case between 1e-13 and 1e-9, widen nothing: file a CR. |
-| `NURBS_FD_STEP` | `ParamTol` | 1e-6 | Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder` in `surfaces_match_truck` (wrong on rational surfaces of degree 3 in the differentiated direction; CR [#760], `11-quirks.md`). Spans are at least 0.05, so a step never reaches a knot from a span centre. `f'''` reaches about 2.5e7 on a 0.05 span with weights in [0.5, 2] (CR [#763]; 1e4 was a wrong estimate) and `f'` about 1e3, so truncation `h^2/6 * f'''` is about 4e-6 and round-off `eps * f' / h` about 2e-7, both under `NURBS_FD_ORACLE`; at 1e-5 truncation was about 4e-4. At the ends of the knot range the three-point one-sided form is used, so no point leaves the range. |
+| `NURBS_FD_STEP` | `ParamTol` | 1e-6 | Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder` in `surfaces_match_truck` (wrong at degree 3 in the differentiated direction, rational or not; CR [#760], `11-quirks.md`, [#766]). Spans are at least 0.05, so a step never reaches a knot from a span centre. `f'''` reaches about 2.5e7 on a 0.05 span with weights in [0.5, 2] (CR [#763]; 1e4 was a wrong estimate) and `f'` about 1e3, so truncation `h^2/6 * f'''` is about 4e-6 and round-off `eps * f' / h` about 2e-7, both under `NURBS_FD_ORACLE`; at 1e-5 truncation was about 4e-4. At the ends of the knot range the three-point one-sided form is used, so no point leaves the range. |
 | `NURBS_FD_ORACLE` | `RelTol` | 1e-5 | Bound for that difference: `abs(a - b) <= NURBS_FD_ORACLE * max(1, abs(b))`. The difference's own error is about 4e-6 at worst, so this clears it; a wrong term in a second partial is order 1e-2 or more. Looser than `NURBS_ORACLE` because a difference is not exact. |
 | `ROUNDED_3DP` | `RelTol` | 1e-3 | geomdl values rounded to 3 decimals: error up to 5e-4 per component; twice that. Same `max(1, abs(b))` scaling, so a coordinate of 50 is allowed 5e-2 where phos-core allowed an absolute 1e-3; the truck proptest covers the same curves and surfaces at `NURBS_ORACLE`. A test whose data turns out to have more digits uses `NURBS_ORACLE` instead. |
 | `ROUNDED_4DP` | `RelTol` | 1e-4 | The same for values rounded to 4 decimals (`geomdl_compare_curve_pt` uses 1e-4). |
@@ -174,11 +174,14 @@ New tests (the plan's acceptance tests O3 and O4, `crates/rumi-nurbs/tests/oracl
 - `surfaces_match_truck`: the same generators for nets of 3x3 to 5x5, degrees 1-3 each way; the six partials against
   `subs`, `uder`, `vder`, `uuder`, `uvder`, `vvder`, at the span centres and the four corners. `S`, `S_u`, `S_v`,
   `S_uv` are compared directly at `NURBS_ORACLE`. `S_uu` and `S_vv` are compared at `NURBS_FD_ORACLE` with a central
-  difference (`NURBS_FD_STEP`) of truck's `uder` and `vder`, because truck's `uuder` and `vvder` are wrong on rational
-  surfaces of degree 3 in the differentiated direction (CR [#760], accepted on [#761]; `11-quirks.md`).
+  difference (`NURBS_FD_STEP`) of truck's `uder` and `vder`, because truck's `uuder` and `vvder` are wrong at
+  degree 3 in the differentiated direction, rational or not (CR [#760], accepted on [#761]; `11-quirks.md`, [#766]).
 - `truck_second_partials_by_difference_match_closed_form`: CR [#760]'s minimal input (degrees (3, 1), one nonzero
   corner control point z = -3.3164, all weights 0.5, so z = -3.3164 u^3 v); the difference at (0.9, 1) and (1, 1)
   matches `S_uu = 6 * -3.3164 * u` under `NURBS_FD_ORACLE`. Oracle: `closed-form`. Not ignored.
+- `fd_second_partial_matches_on_a_narrow_rational_span` ([#771], [#773]): CR [#763]'s shrunk case, degrees (1, 2), v knots
+  `[0, 0, 0, 0.05, 1, 1, 1]`; the difference at `NURBS_FD_STEP` matches truck's `vvder` (correct at degree 2) under
+  `NURBS_FD_ORACLE`. Oracle: `reference`. Not ignored.
 - `cylinder_is_exact`: the circle swept along a line (a 9 x 2 net, degrees 2 and 1); every point at the radius from
   the axis, `S_v` parallel to the axis, under `NURBS_ORACLE`.
 - Constructor tests (item [#733]): `curve_rejects_a_decreasing_knot_vector`, `curve_rejects_a_nonpositive_weight`,
@@ -231,3 +234,6 @@ the phos-core half of E3-01, a `rumi-validate` checker for NURBS.
 [#760]: https://github.com/ELEOptics/rumi/issues/760
 [#763]: https://github.com/ELEOptics/rumi/issues/763
 [#761]: https://github.com/ELEOptics/rumi/issues/761
+[#766]: https://github.com/ELEOptics/rumi/issues/766
+[#771]: https://github.com/ELEOptics/rumi/issues/771
+[#773]: https://github.com/ELEOptics/rumi/issues/773

@@ -25,7 +25,7 @@ enum Dir {
 }
 
 /// `S_uu` or `S_vv` from truck's first partial `uder` or `vder`: truck-geometry 0.5's own `uuder` and
-/// `vvder` are wrong on rational surfaces of degree 3 in that direction (`11-quirks.md`). Central
+/// `vvder` are wrong at degree 3 in that direction, rational or not (`11-quirks.md`, #766). Central
 /// difference with step `NURBS_FD_STEP`; at either end of the knot range the one-sided three-point form,
 /// so no point leaves the range.
 fn truck_second_pure(s: &NurbsSurface<Vector4>, u: f64, v: f64, dir: Dir) -> Vector3 {
