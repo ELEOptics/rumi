@@ -288,6 +288,29 @@ fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, 
     const CDSR: &str = "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION";
     let ix = g.instances();
     let mut out: HashMap<u64, Vec<(Placement, u64)>> = HashMap::new();
+    // A nested assembly is refused, not composed (spec E3-06, "Units and placements"): an NAUO whose
+    // relating product definition is another NAUO's related one.
+    const NAUO: &str = "NEXT_ASSEMBLY_USAGE_OCCURRENCE";
+    let mut usages = Vec::new();
+    for inst in &file.instances {
+        if let [part] = inst.parts.as_slice()
+            && part.name == NAUO
+        {
+            usages.push((
+                inst.id,
+                reference(inst.id, NAUO, &part.params, 3)?,
+                reference(inst.id, NAUO, &part.params, 4)?,
+            ));
+        }
+    }
+    for &(id, relating, _) in &usages {
+        if usages.iter().any(|&(_, _, related)| related == relating) {
+            return Err(Error::Unsupported {
+                entity: NAUO.into(),
+                id,
+            });
+        }
+    }
     for inst in &file.instances {
         let [part] = inst.parts.as_slice() else {
             continue;
@@ -804,6 +827,28 @@ mod tests {
             assert!(lo[k].abs() <= tol, "{lo:?}");
             assert!((hi[k] - [10.0, 10.0, 100.0][k]).abs() <= tol, "{hi:?}");
         }
+    }
+
+    #[test]
+    fn nested_assembly_is_unsupported() {
+        // oracle: spec E3-06 "Units and placements": a part under a sub-assembly is refused, not composed.
+        // two_slab's NAUO #376 relates #5 to #31; a third one relating #31 to #380 makes #31 a sub-assembly.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        let nested = format!(
+            "{}#900 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','','',#31,#380,$);\n{}",
+            &text[..at],
+            &text[at..]
+        );
+        let e = read(nested.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" && *id == 900),
+            "{e:?}"
+        );
     }
 
     #[test]
