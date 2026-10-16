@@ -14,6 +14,7 @@ mod analytic;
 )]
 mod basis;
 mod curve;
+mod inversion;
 mod surface;
 
 pub use analytic::{Frame, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch};
@@ -40,6 +41,9 @@ pub enum Error {
     /// An analytic constructor refused its input (radius, angle range, frame, height range).
     #[error("analytic shape: {0}")]
     Analytic(String),
+    /// Point inversion did not converge.
+    #[error("inversion: {0}")]
+    Inversion(String),
     /// An evaluation parameter outside the domain.
     #[error("parameter {} outside [{}, {}]", .param.value(), .first.value(), .last.value())]
     OutOfDomain {

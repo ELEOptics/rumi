@@ -121,6 +121,20 @@ pub const KNOT_ROUND_OFF: ParamTol = ParamTol(Param::new(1e-12));
 /// so behaviour is unchanged. Basis values are in [0, 1], so absolute equals relative.
 pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
 
+/// Point-inversion Newton on a surface (Piegl and Tiller §6.1, test 1 "point coincidence"): the iterate
+/// is on the point, and the step is converged, when the distance is at most this. 1e-9 mm. It is three
+/// decades under `COINCIDENT` (1e-6 mm), the edge tolerance a pcurve is fitted to, so inversion error
+/// never shows in that fit, and four decades above the round-off of a coordinate on a 1 m part (about
+/// 1e-13 mm), so the test is reachable in f64.
+pub const INVERT_POINT: DistTol = DistTol(Length::new(1e-9));
+
+/// Point-inversion Newton on a surface (Piegl and Tiller §6.1, test 2 "zero cosine"): the residual is
+/// perpendicular to both tangents, so the iterate is the closest point, when `|S_u . r| / (|S_u| |r|)`
+/// and the same for `S_v` are at most this. 1e-9 (dimensionless, a cosine). Newton converges
+/// quadratically, so a cosine of 1e-9 is reached one step after 1e-5 and sits six decades above the
+/// round-off of a unit cosine (about 1e-16 x the condition number of the tangent frame).
+pub const INVERT_COSINE: RelTol = RelTol(Ratio::new(1e-9));
+
 /// Oracle comparison for truck, closed-form and book-example values:
 /// `abs(a - b) <= NURBS_ORACLE * max(1, abs(b))`. 1e-9 (dimensionless). Both sides are f64 evaluations of
 /// the same function by different algorithms: rational second derivatives carry error about
@@ -196,6 +210,14 @@ mod tests {
         assert!(NURBS_FD_STEP.param().value() > 0.0);
         assert!(NURBS_ORACLE < ROUNDED_4DP);
         assert!(ROUNDED_4DP < ROUNDED_3DP);
+    }
+
+    #[test]
+    fn inversion_tolerances_are_tighter_than_coincident() {
+        assert!(INVERT_POINT.length().value() > 0.0);
+        assert!(INVERT_POINT < COINCIDENT);
+        assert!(INVERT_COSINE.ratio().value() > 0.0);
+        assert!(INVERT_COSINE.ratio().value() < 1.0);
     }
 
     #[test]

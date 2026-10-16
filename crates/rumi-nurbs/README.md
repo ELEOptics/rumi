@@ -17,6 +17,10 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 - `Frame`, `circle_arc_3d`, `circle_arc_2d`, `cylinder_patch`, `cone_patch`, `sphere_patch` (`src/analytic.rs`): exact rational
   arcs (A7.1) and revolved or ruled patches (A8.1) as `Curve3D`, `Curve2D` and `Surface`. Angles are radians as `Param`; the
   domain is the angle (or height) range given, exact at the knots only. Bad input is `Error::Analytic`.
+- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point, Newton with Piegl and Tiller §6.1's
+  two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in `rumi-core::tolerance`), Gauss-Newton where the Hessian is not
+  positive definite, backtracking, clamped to the domain and wrapped across the seam of a closed direction (the end edges
+  coincide). A pole or apex (singular Jacobian) or no convergence is `Error::Inversion`.
 
 ## Test
 `cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry
