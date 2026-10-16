@@ -168,6 +168,7 @@ Demo: the approved spec on its issue; `cargo test -p rumi-nurbs` runs `curves_ma
 | [#734] | B-spline basis functions and their derivatives, moved from `geometry/b_spline.rs` with its Ex. 2.3/2.4 tests; `approx` and inline epsilons replaced by the spec's constants | moved, not rewritten, because it is ELEO's tested code (ADR-0013) and the spec fixes the set; considered porting truck's basis (a second implementation to keep in step with phos-core's) | `crates/rumi-nurbs/src/basis.rs`, `crates/rumi-nurbs/src/lib.rs` | `basis_fn_gen_ex2_3`, `basis_derivative_gen_ex2_4` moved, plus `basis_is_a_partition_of_unity` (oracle: `paper` Piegl and Tiller Ex. 2.3, 2.4; `property` partition of unity) | [#733] |
 | [#735] | Curves: `Curve2D` and `Curve3D` point, first and second derivative (A3.2, A4.2), moved from `b_spline/curve.rs` and `nurbs/curve.rs` with their tests, replacing the crate item's stubs; README key types; unskip O3. Knowledge: truck's homogeneous control points in `11-quirks.md` | as the basis item; one file because the NURBS curve is the B-spline curve in homogeneous coordinates; considered two modules (phos-core's split; the spec may keep it, then this item lists both) | `crates/rumi-nurbs/src/curve.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/tests/oracle.rs`, `crates/rumi-nurbs/README.md`, `agent_docs/knowledge/11-quirks.md` | `curves_match_truck`, `circle_is_exact` unskipped | [#734] |
 | [#743] | `crates/rumi-core/README.md` Key types name `Param`, `Point2`, `Vector2`, `Vector3` and `ParamTol` with its constants (CR [#742], stale doc from [#731]) | forced (each crate README lists its key types, CLAUDE.md Workflow); one item after both units and tolerance, because both change the same two README lines; considered one item per change (two edits of one paragraph) | `crates/rumi-core/README.md` | none (doc only) | [#731], [#732] |
+| [#746] | `agent_docs/specs/E1-05-nurbs-move.md:121`'s `KNOT_ROUND_OFF` row completed with the justification [#732] wrote in `tolerance.rs`, its `\|` escaped (CR [#744], stale doc from [#732]) | forced (the approved spec's row ends mid-cell; the user accepted the fix on [#745]); considered leaving it to the next spec edit (the table misrenders until then) | `agent_docs/specs/E1-05-nurbs-move.md` | none (doc only) | [#732] |
 
 ### M3: NURBS surfaces GitHub: `P729 M3: NURBS surfaces`
 
@@ -202,6 +203,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: M1 accepted. Every acceptance test has a machine oracle (O1 and O2 are `spec`), and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
 - 2026-10-15 [#741] (user): approve. The E1-05 spec goes `draft` to `approved`; O3/O4 oracles (truck-geometry 0.5 reference, closed-form circle and cylinder) and `truck-geometry = "0.5.0"` as a `rumi-nurbs` dev-dependency accepted as written.
 - 2026-10-15 headless: CR [#742] (stale `crates/rumi-core/README.md:10`, reported by the [#731] worker) accepted, not Core; becomes [#743] in M2 (row: milestone acceptance within the plan).
+- 2026-10-15 [#745] (user): accept. CR [#744] (the E1-05 spec's truncated `KNOT_ROUND_OFF` row, reported by the [#732] worker) accepted; becomes [#746] in M2.
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -221,4 +223,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#741]: https://github.com/ELEOptics/rumi/issues/741
 [#742]: https://github.com/ELEOptics/rumi/issues/742
 [#743]: https://github.com/ELEOptics/rumi/issues/743
+[#744]: https://github.com/ELEOptics/rumi/issues/744
+[#745]: https://github.com/ELEOptics/rumi/issues/745
+[#746]: https://github.com/ELEOptics/rumi/issues/746
 [#94]: https://github.com/ELEOptics/rumi/issues/94
