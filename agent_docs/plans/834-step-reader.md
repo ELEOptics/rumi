@@ -220,6 +220,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 [#897] (user): accept
 - 2026-10-16 headless: CR [#879] accepted on [#896] (answer `approve`, outside its Options `accept` and `reject <reason>`; read as `accept`, since as a rejection its reason would be the word "approve"); work item [#899] added to M2 (`CLAUDE.md`, Core, approved by that answer) (row: not listed (one level up: user)).
 - 2026-10-16 headless: CR [#881] accepted on [#897]; work item [#898] (E3-06 amendment, approved spec, approved by that answer) added to M4, and [#849] reads the chain, After [#898] (row: not listed (one level up: user)).
+- 2026-10-16 headless: [#888]'s `topology::tests::cooke_is_unsupported_not_empty` pins the Cooke as `Unsupported` until the chain lands, so [#849] (M4) changes an existing assertion: that needs an ADR and the user's `tests-changed-approved` label (ADR-0011); noted on [#849] for M4's planning (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
