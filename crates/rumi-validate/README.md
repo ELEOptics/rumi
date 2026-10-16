@@ -35,9 +35,11 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2), then
   `loop-closure` (`src/brep/trims.rs`): for consecutive trims of each loop (the last back to the first) the end
   vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
-  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point. The
-  other `Check::BREP` checks are declared and not run yet. A `Brep` with no shell runs `referential`,
-  `euler-poincare` and `loop-closure` over nothing, and passes.
+  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
+  `trim-sense` (same file): each edge has exactly two trims, one of each sense (`reversed`), a seam being twice in one
+  loop; a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`.
+  The other `Check::BREP` checks are declared and not run yet. A `Brep` with no shell runs `referential`,
+  `euler-poincare`, `loop-closure` and `trim-sense` over nothing, and passes.
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass

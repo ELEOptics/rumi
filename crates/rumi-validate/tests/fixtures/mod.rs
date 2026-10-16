@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use rumi_brep::{Brep, BrepBuilder, LoopKind, TrimInput, VertexId};
+use rumi_core::tolerance::BREP_DEFAULT;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
@@ -18,6 +19,10 @@ pub enum Defect {
     MissingFace,
     /// The pcurve of one trim ends 0.1 away from where the next trim starts.
     OpenLoop,
+    /// The first trim's `reversed` is flipped, so its edge has two trims of one sense.
+    FlippedTrim,
+    /// The last vertex sits 10 x the edges' tolerance (`BREP_DEFAULT`) from where its edges end.
+    VertexMoved,
 }
 
 const DOM: (Param, Param) = (Param::new(0.0), Param::new(1.0));
@@ -97,8 +102,13 @@ pub fn unit_box(defect: Defect) -> Brep {
     let corner = |x: usize, y: usize, z: usize| x | (y << 1) | (z << 2);
     let verts: Vec<VertexId> = (0..8)
         .map(|i| {
+            let moved = if defect == Defect::VertexMoved && i == 7 {
+                10.0 * BREP_DEFAULT.length().value()
+            } else {
+                0.0
+            };
             b.add_vertex(p3(
-                (i & 1) as f64,
+                (i & 1) as f64 + moved,
                 ((i >> 1) & 1) as f64,
                 ((i >> 2) & 1) as f64,
             ))
@@ -117,6 +127,7 @@ pub fn unit_box(defect: Defect) -> Brep {
     let mut edges = HashMap::new();
     let mut face_ids = Vec::new();
     let mut open_done = false;
+    let mut flip_done = false;
     for (fi, (o, a, bb)) in faces.iter().enumerate() {
         if defect == Defect::MissingFace && fi == 1 {
             continue;
@@ -149,10 +160,11 @@ pub fn unit_box(defect: Defect) -> Brep {
                 p2(u1 as f64, v1 as f64)
             };
             let pc = b.add_curve2d(line2(p2(u0 as f64, v0 as f64), end));
+            let flip = defect == Defect::FlippedTrim && !std::mem::replace(&mut flip_done, true);
             trims.push(b.add_trim(TrimInput {
                 edge: Some(edge),
                 vertices: [verts[i0], verts[i1]],
-                reversed: first != i0,
+                reversed: (first != i0) != flip,
                 kind: None,
                 curve: pc,
                 domain: DOM,

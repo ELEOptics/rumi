@@ -439,7 +439,12 @@ mod tests {
         let report = b.validate();
         assert_eq!(
             report.ran(),
-            [Check::Referential, Check::EulerPoincare, Check::LoopClosure]
+            [
+                Check::Referential,
+                Check::EulerPoincare,
+                Check::LoopClosure,
+                Check::TrimSense
+            ]
         );
         assert!(report.is_pass(), "{report}");
     }
@@ -449,14 +454,32 @@ mod tests {
         let report = tetrahedron(3).validate();
         assert_eq!(
             report.ran(),
-            [Check::Referential, Check::EulerPoincare, Check::LoopClosure]
+            [
+                Check::Referential,
+                Check::EulerPoincare,
+                Check::LoopClosure,
+                Check::TrimSense
+            ]
         );
-        assert_eq!(report.violations().len(), 1, "{report}");
-        let v = &report.violations()[0];
-        assert_eq!(
-            (v.check, &v.site),
-            (Check::EulerPoincare, &Site::BrepShell(0))
-        );
+        let of = |c: Check| -> Vec<&Site> {
+            report
+                .violations()
+                .iter()
+                .filter(|v| v.check == c)
+                .map(|v| &v.site)
+                .collect()
+        };
+        assert_eq!(of(Check::EulerPoincare), [&Site::BrepShell(0)], "{report}");
+        // Three faces of the tetrahedron leave the three edges of the missing face with one trim each.
+        let edges: Vec<usize> = of(Check::TrimSense)
+            .iter()
+            .map(|s| match s {
+                Site::BrepEdge(i) => *i,
+                other => panic!("trim-sense violation at {other:?}"),
+            })
+            .collect();
+        assert_eq!(edges.len(), 3, "{report}");
+        assert_eq!(report.violations().len(), 4, "{report}");
     }
 
     // oracle: spec E1-06 Checkers, Referential (an edge's stored trims equal the trims that name it)

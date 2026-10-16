@@ -1,4 +1,4 @@
-//! The loop-closure check of a [`Brep`] (spec E1-06, Checkers, `LoopClosure`).
+//! The loop-closure and trim-sense checks of a [`Brep`] (spec E1-06, Checkers, `LoopClosure`, `TrimSense`).
 
 use rumi_brep::Brep;
 
@@ -107,5 +107,56 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
                 }
             }
         }
+    }
+}
+
+/// Edges whose trims are not exactly two of opposite sense, from each edge's trim senses (`reversed`): the
+/// edge index and why. A seam is one edge used twice in one loop, so the rule is the same. An edge left with
+/// one trim by a missing face fails here as well as in `EulerPoincare` (spec E1-06, Checkers).
+fn sense_violations(senses: &[Vec<bool>]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, s) in senses.iter().enumerate() {
+        if s.len() != 2 {
+            out.push((i, format!("is used by {} trims, not 2", s.len())));
+        } else if s[0] == s[1] {
+            out.push((i, "is used twice with the same sense".to_string()));
+        }
+    }
+    out
+}
+
+/// Each edge is used by exactly two trims of opposite sense (`CONVENTIONS.md` Orientation). Needs resolved
+/// ids (run after `Referential`).
+pub(crate) fn trim_sense(b: &Brep, report: &mut Report) {
+    report.ran.push(Check::TrimSense);
+    let senses: Vec<Vec<bool>> = b
+        .edges()
+        .iter()
+        .map(|e| e.trims.iter().map(|&t| b.trim(t).reversed).collect())
+        .collect();
+    for (i, why) in sense_violations(&senses) {
+        report.violations.push(Violation {
+            check: Check::TrimSense,
+            site: Site::BrepEdge(i),
+            why: format!("edge {i} {why}"),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // oracle: property, the spec's sense invariant (every edge has two trims of opposite sense)
+    #[test]
+    fn same_sense_twice_fails() {
+        let v = sense_violations(&[
+            vec![false, true],
+            vec![true, true],
+            vec![false],
+            vec![false, true, false],
+        ]);
+        let at: Vec<usize> = v.iter().map(|x| x.0).collect();
+        assert_eq!(at, [1, 2, 3]);
     }
 }
