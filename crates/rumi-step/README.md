@@ -33,11 +33,17 @@ analytic and B-spline entities land with the plan #834 items after them.
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids.
   Planes and lines only so far (anything else is `Error::Unsupported`); poles, seams and `VERTEX_LOOP` come with
   the analytic items.
+- `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error> { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }`
+  (`src/summary.rs`): the spec's comparison rule, not a `Brep` method. `edges` counts distinct edges of non-singular
+  trims; `bbox` (a `Point3` min and max) is the box of each edge curve sampled across its domain (exact for planar solids; the surface-interior
+  samples for curved faces come with the analytic items). `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s.
+  `ORACLE_BBOX_TESS` (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; unused so far.
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
 
 ## Test
-`cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`, ignored until #846)
+`cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
+`Check::BREP`, then faces, edges and bbox matched one to one per solid)
 and reads the recorded `fixtures/step/<stem>.oracle.json`. Depends on `rumi-brep`, `rumi-core`, `rumi-nurbs`,
 `rumi-predicates`, `thiserror`; `rumi-validate` (for `Check::BREP` in the tests), `serde` and `serde_json` are
 dev-dependencies.

@@ -5,7 +5,10 @@
 
 use std::path::PathBuf;
 
+use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX};
 use rumi_step::part21;
+use rumi_step::summary::{free_curve_sets, summarize};
+use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
 /// The fields of `<stem>.oracle.json` the comparison reads (`rumi-mesh-gmsh`'s `StepSummary` writes it).
@@ -27,6 +30,10 @@ struct Volume {
 struct Bbox {
     min: [f64; 3],
     max: [f64; 3],
+}
+
+fn xyz(p: rumi_core::units::Point3) -> [f64; 3] {
+    [p.x.value(), p.y.value(), p.z.value()]
 }
 
 fn fixtures() -> PathBuf {
@@ -57,19 +64,45 @@ fn records_read_and_are_consistent() {
 }
 
 #[test]
-#[ignore = "#846: summary and oracle match"]
 fn planar_fixtures_match_the_oracle() {
     for stem in ["bar", "two_slab", "cutters", "overlap3"] {
         let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
-        let file = part21::parse(&bytes).unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let solids = file
-            .instances
-            .iter()
-            .filter(|i| i.parts.iter().any(|p| p.name == "MANIFOLD_SOLID_BREP"))
-            .count();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let file = part21::parse(&bytes).unwrap();
+        for s in &model.solids {
+            let report = s.brep.validate();
+            assert!(report.is_pass(), "{stem}: {report}");
+        }
         let r = record(stem);
-        assert_eq!(solids, r.volumes.len(), "{stem}");
-        // #846 reads each solid through `rumi_step::read`, checks `Check::BREP`, and compares faces, edges
-        // and bbox per solid against `r.volumes`.
+        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        assert_eq!(summary.free_curves, 0, "{stem}");
+        assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+        // Perfect matching, greedy in file order: matching volumes are interchangeable within the tolerance.
+        let tol = ORACLE_BBOX.length().value();
+        let mut free: Vec<&Volume> = r.volumes.iter().collect();
+        for (k, s) in summary.solids.iter().enumerate() {
+            let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+            let at = free.iter().position(|v| {
+                v.faces == s.faces
+                    && v.edges - v.degenerate_edges == s.edges
+                    && (0..3).all(|a| {
+                        (lo[a] - v.bbox.min[a]).abs() <= tol && (hi[a] - v.bbox.max[a]).abs() <= tol
+                    })
+            });
+            let Some(at) = at else {
+                panic!(
+                    "{stem}: solid {k} {s:?} matches none of {free:?}\nsummary: {:#?}\nrecord: {:#?}\nunmatched oracle volumes so far: {free:?}",
+                    summary.solids, r.volumes
+                );
+            };
+            free.remove(at);
+        }
+        assert!(
+            free.is_empty(),
+            "{stem}: unmatched {free:?}\nsummary: {:#?}\nrecord: {:#?}",
+            summary.solids,
+            r.volumes
+        );
     }
 }

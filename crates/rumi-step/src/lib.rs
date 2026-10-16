@@ -6,6 +6,7 @@
 pub mod geometry;
 pub mod part21;
 pub mod pcurve;
+pub mod summary;
 pub mod topology;
 
 pub use topology::{StepModel, StepSolid, read};
