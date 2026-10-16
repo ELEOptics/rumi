@@ -141,6 +141,7 @@ typed error. Proves: O3, O6
 | [#844] | Pcurves: sample the edge, invert onto the face's surface, fit a `Curve2D` whose trim map matches E1-06's, refine until the 3D gap is within the edge tolerance at and between E1-06's `PcurveOnEdge` samples; more than 64 spans is a stop and a CR | one routine for every surface because STEP pcurves do not carry over (Constraints); considered mapping each STEP pcurve (the Cooke has none, and angle-space pcurves are wrong on NURBS) | `crates/rumi-step/src/pcurve.rs` | `pcurve::tests::edge_on_plane_fits_one_segment`, `::arc_on_cylinder_meets_pcurve_on_edge` (oracle: `property` E1-06 `PcurveOnEdge`) | [#841], [#843] |
 | [#845] | Topology: `MANIFOLD_SOLID_BREP` → `CLOSED_SHELL` → `ADVANCED_FACE` (`same_sense`) → `FACE_BOUND` (no fixture has a `FACE_OUTER_BOUND`: the outer loop is chosen by signed area through `rumi-predicates`) → `EDGE_LOOP` → `ORIENTED_EDGE` → `EDGE_CURVE` (`same_sense`) → `VERTEX_POINT`; `ITEM_DEFINED_TRANSFORMATION` placements; genus per shell; one `Brep` per solid; `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` | one item because the face, loop and edge `same_sense` flags compose into each trim's `reversed` and the shell is only checkable whole; considered faces and loops first with shells in a second item (the first item's `Brep` could not pass `Check::BREP`, so its test would assert less than the mapping does) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/lib.rs` | `topology::tests::bar_builds_one_solid` (oracle: `closed-form` `bar.geo`), `::two_slab_places_its_second_solid` (oracle: `fixture` `two_slab.py`'s z ranges) | [#844] |
 | [#846] | Summary: per-solid face and edge counts and bbox as the spec defines them, free-curve count, per-solid matching to the record; unskip O3 | separate from topology because the counts and bbox are the spec's comparison rules, not the model; considered methods on `Brep` (E3-05's bbox query belongs to "B-rep queries") | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-core/src/tolerance.rs` (the spec's `ORACLE_BBOX_TESS`, 1e-2 mm), `crates/rumi-step/README.md` | O3 unskipped | [#845] |
+| [#871] | `CLAUDE.md` Gotchas drops the stale ruststep pin clause and keeps "Verify every crate version and API before use" (from CR [#869], stale doc; the user accepted it on [#870]) | drop the clause and keep the verification rule because it still applies to every dependency; considered deleting the whole bullet (loses a live rule) | `CLAUDE.md` | none (doc) |  |
 
 ### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
 
@@ -198,6 +199,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: [#842]'s instance-count oracle reads `^#<n> *=` lines, not `grep -c '^#'`, the cell's shorthand: the Onshape file's list continuation lines start with `#` (7495 vs 7312 instances; `bar.step` 350 either way) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#869] (stale doc `CLAUDE.md:87`, the ruststep pin gotcha, reported by the [#842] worker) is Core, escalated on [#870]; it parks no item (row: not listed (one level up: user)).
 - 2026-10-16 [#870] (user): accept
+- 2026-10-16 headless: CR [#869] accepted on [#870]; work item [#871] added to M2 (`CLAUDE.md`, Core, approved by that answer) (row: not listed (one level up: user)).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -242,3 +244,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#87]: https://github.com/ELEOptics/rumi/issues/87
 [#869]: https://github.com/ELEOptics/rumi/issues/869
 [#870]: https://github.com/ELEOptics/rumi/issues/870
+[#871]: https://github.com/ELEOptics/rumi/issues/871
