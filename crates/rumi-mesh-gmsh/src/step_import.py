@@ -17,7 +17,8 @@ import gmsh
 with open("params.json", encoding="utf-8") as f:
     params = json.load(f)
 
-gmsh.initialize(["-noenv"])
+# argv[0] is the program name; readConfigFiles=False keeps ~/.gmsh-options out of the oracle.
+gmsh.initialize(["gmsh"], readConfigFiles=False)
 gmsh.option.setNumber("General.Terminal", 0)
 gmsh.model.occ.importShapes("input.step")
 gmsh.model.occ.synchronize()
