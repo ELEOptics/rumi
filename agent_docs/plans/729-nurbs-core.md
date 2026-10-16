@@ -1,6 +1,6 @@
 # Plan [#729]: NURBS core
 
-Status: approved 2026-10-15
+Status: done 2026-10-15
 Branch: `plan/729-nurbs-core` PR: [#737](https://github.com/ELEOptics/rumi/pull/737) Depends on: plan [#659] Roadmap: `agent_docs/roadmap.md`, row N
 
 ## Problem
@@ -227,6 +227,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#763] labelled `cr:accepted`. Its fix is [#771] in M3. It changes O4's step constant, which the PR's `tests-changed-approved` label already has to cover (ADR-0011).
 - 2026-10-15 headless: review M3 round 2: 0 blocking, all three carried CRs ([#760], [#763], [#764]) resolved, 2 backlog, nothing pulled in. The findings are filed as [#772] (truck's quirk text still says rational degree 3 only, in `tolerance.rs`, the E1-05 spec and `oracle.rs`) and [#773] (the E1-05 New tests list omits [#771]'s test) and left for the user, because both change E1-05, an approved spec, which is Core. M3 is ticked. There are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-15 headless: M3 accepted. Every acceptance test has a machine oracle: O4 is `reference` truck-geometry 0.5 (S_uu, S_vv by a central difference, CR [#760]) and `closed-form` the cylinder patch, approved on [#741] (row: milestone acceptance within the plan).
+- 2026-10-15 headless: `CLAUDE.md` commands re-verified on MacMini2: `core.hooksPath` is `.githooks`; `cargo-deny` 0.20.2 and `uv` 0.12.23 present; the Gmsh venv imports `gmsh` 4.15.2; `tools/oracle-calculix/.conda/bin/ccx` present; `rumi tools` lists `mesh`, `inspect` and the rest with their schemas; the `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` binaries and `docs/agent-guide.md` exist; `scripts/check.sh --fast` exists; the full `scripts/check.sh` runs through `scripts/push.sh` on this commit.
+- 2026-10-15 headless: plan done: M1, M2 and M3 accepted headless (machine oracles; the spec approved on [#741]); every work item `done`; Status done, roadmap row N done. Backlog left open: [#740], [#755], [#756], [#759], [#769], [#772], [#773].
+- 2026-10-15 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts). `merge.sh` is expected to refuse: the PR touches `Cargo.toml` and `Cargo.lock` (Decisions), so the user merges.
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
