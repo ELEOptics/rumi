@@ -7,6 +7,13 @@ use crate::units::{Length, Param, Ratio, Temperature};
 pub struct DistTol(Length);
 
 impl DistTol {
+    /// A tolerance from a runtime value: a user setting, a measured gap, or a derived quantity.
+    /// A fixed epsilon is not made here; it is a named constant in this module, with a unit, a kind
+    /// and a justification.
+    pub const fn new(length: Length) -> Self {
+        Self(length)
+    }
+
     /// The tolerance as a length.
     pub const fn length(self) -> Length {
         self.0
@@ -30,6 +37,13 @@ impl TempTol {
 pub struct ParamTol(Param);
 
 impl ParamTol {
+    /// A tolerance from a runtime value: a user setting, a measured gap, or a derived quantity
+    /// (e.g. an edge tolerance divided by a surface derivative). A fixed epsilon is not made here;
+    /// it is a named constant in this module, with a unit, a kind and a justification.
+    pub const fn new(param: Param) -> Self {
+        Self(param)
+    }
+
     /// The tolerance as a parameter-space quantity.
     pub const fn param(self) -> Param {
         self.0
@@ -152,6 +166,14 @@ pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dist_and_param_tol_round_trip() {
+        let x = Length::new(0.25);
+        assert_eq!(DistTol::new(x).length(), x);
+        let p = Param::new(0.125);
+        assert_eq!(ParamTol::new(p).param(), p);
+    }
 
     #[test]
     fn param_tol_is_dimensionless() {
