@@ -3,6 +3,15 @@
 //! Constructors check degree, knots, control points and weights; a value that exists passes every
 //! check. Evaluation is not implemented yet and returns `rumi_core::Error::NotImplemented`.
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the curve and surface evaluators use it (#735, #736)"
+    )
+)]
+mod basis;
+
 use rumi_core::Error as CoreError;
 use rumi_core::units::{Param, Point2, Point3, Ratio, Vector2, Vector3};
 
