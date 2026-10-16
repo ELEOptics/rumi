@@ -138,6 +138,17 @@ pub const ROUNDED_3DP: RelTol = RelTol(Ratio::new(1e-3));
 /// 5e-5 per component; this is twice that. Same scaling as `NURBS_ORACLE`.
 pub const ROUNDED_4DP: RelTol = RelTol(Ratio::new(1e-4));
 
+/// The tolerance of a B-rep entity (vertex, edge) built from programmatic geometry with none given
+/// (ADR-0027). 1e-6 mm, the decade of `COINCIDENT`. A NURBS evaluation carries about 1e-12 mm of float
+/// noise, so this sits six decades above it, and it is three decades below `IMPORT_BOOLEAN`, which
+/// imported entities take instead.
+pub const BREP_DEFAULT: DistTol = DistTol(Length::new(1e-6));
+
+/// The smallest tolerance a B-rep entity may carry (ADR-0027); construction rejects less. 1e-9 mm. Below
+/// it a check compares float noise (about 1e-12 mm per NURBS evaluation, with a few evaluations summed
+/// per check), not geometry. Three decades under `BREP_DEFAULT`.
+pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +193,15 @@ mod tests {
     fn facet_sag_is_between_probe_and_a_millimetre() {
         assert!(PROBE < FACET_SAG);
         assert!(FACET_SAG.length().value() < 1.0);
+    }
+
+    #[test]
+    fn brep_tolerance_floor_is_below_default() {
+        // ADR-0027: the floor is below the default, which is the decade of `COINCIDENT`, and the
+        // default is below the import tolerance a builder takes as its ceiling.
+        assert!(BREP_FLOOR < BREP_DEFAULT);
+        assert!(BREP_FLOOR.length().value() > 0.0);
+        assert_eq!(BREP_DEFAULT, COINCIDENT);
+        assert!(BREP_DEFAULT < IMPORT_BOOLEAN);
     }
 }
