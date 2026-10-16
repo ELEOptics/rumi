@@ -30,15 +30,16 @@ analytic and B-spline entities land with the plan #834 items after them.
   the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
-  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached solid, an ABSR `MAPPED_ITEM` or a nested
-  `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
+  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
+  solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Planes and lines only so far (anything else is `Error::Unsupported`); poles, seams and `VERTEX_LOOP` come with
   the analytic items.
-- `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error> { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }`
-  (`src/summary.rs`): the spec's comparison rule, not a `Brep` method. `edges` counts distinct edges of non-singular
-  trims; `bbox` (a `Point3` min and max) is the box of each edge curve sampled across its domain (exact for planar solids; the surface-interior
-  samples for curved faces come with the analytic items). `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s.
-  `ORACLE_BBOX_TESS` (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; unused so far.
+- `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
+  { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
+  a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of
+  each edge curve sampled across its domain (exact for planar solids; the surface-interior samples for curved faces come
+  with the analytic items). `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s. `ORACLE_BBOX_TESS`
+  (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; unused so far.
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
 

@@ -231,6 +231,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 [#906] (user): accept
 - 2026-10-16 headless: dispute [#906] applied: CR [#876] stays `cr:accepted`, still open after [#888]; work item [#907] added to M2 (widen the check to `BREP_WITH_VOIDS` and `FACETED_BREP`) (row: not listed (one level up: user)).
 - 2026-10-16 headless: review M2 round 3 (1 blocking; counts 5, 3, 1+1): CR [#908] (`Error::Unsupported`'s doc omits the new cases) accepted, fixed by [#909] (row: Split, CR triage, commit order, wave dispatch); backlog [#911] (README re-wrap) into M2 (row: milestone acceptance within the plan); backlog [#910] (E3-06 spec's `Unsupported` row, a Core amendment for the user) stays backlog.
+- 2026-10-16 headless: [#911] also re-wraps the `summary::summarize` bullet, because its check (`awk 'length>120'` prints nothing) is the oracle and its premise that the rest of the README was wrapped was wrong; wording unchanged (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
