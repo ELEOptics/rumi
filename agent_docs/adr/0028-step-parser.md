@@ -1,6 +1,6 @@
 # ADR-0028: STEP parser: depend on a crate, fork it, or write an own Part 21 reader
 
-Status: proposed
+Status: accepted (option 5; the user on [#868], 2026-10-16)
 Date: 2026-10-16
 
 Plan: [#834] (row P, "STEP reader"), milestone M2; roadmap item E1-03. Builds on ADR-0002 (clean room), ADR-0003 (its
@@ -87,7 +87,7 @@ the one item [#842] plus the three geometry items already planned.
 
 ## Decision
 
-Recommended: option 5. Write the Part 21 reader in `rumi-step` (`part21.rs`, one module, so a later switch to option 4
+Option 5, accepted by the user on [#868]. Write the Part 21 reader in `rumi-step` (`part21.rs`, one module, so a later switch to option 4
 or 3 changes one file), and map the coverage table's entities to `rumi-brep` by hand. No dependency is added;
 `ruststep = "*"` leaves `[workspace.dependencies]` in [#842]. ADR-0003's clause "`rumi-step` on `ruststep`" is
 superseded by this ADR in part when it is accepted (the ADR text is the user's to edit; this ADR does not touch it).
@@ -139,3 +139,4 @@ the plan's items. The escalation therefore needs no `stop` option.
 [#843]: https://github.com/ELEOptics/rumi/issues/843
 [#844]: https://github.com/ELEOptics/rumi/issues/844
 [#847]: https://github.com/ELEOptics/rumi/issues/847
+[#868]: https://github.com/ELEOptics/rumi/issues/868

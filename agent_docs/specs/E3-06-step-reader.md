@@ -1,6 +1,6 @@
 # E3-06 ([#839]): STEP reader: AP214 and AP242 B-reps into `rumi-brep`
 
-- Status: draft
+- Status: approved 2026-10-16 ([#868])
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -324,3 +324,4 @@ Gmsh path to `rumi-step`.
 [#834]: https://github.com/ELEOptics/rumi/issues/834
 [#839]: https://github.com/ELEOptics/rumi/issues/839
 [#848]: https://github.com/ELEOptics/rumi/issues/848
+[#868]: https://github.com/ELEOptics/rumi/issues/868
