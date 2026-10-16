@@ -185,7 +185,7 @@ box missing a face and the open loop fail. ADR-0003 verdict (the user). Proves: 
 | [#797] | Backlog (review M1 round 1, findings 3 and 7): `surface_scale` once per surface, not per trim; `build()` stops cloning the `trims` and `edges` arenas | one item because both are `build()` passes in one file; considered two items (same file, serial anyway) | `crates/rumi-brep/src/builder.rs` | `builder::tests::trims_on_one_surface_share_its_param_tol` (oracle: `spec` E1-06 Tolerances) |  |
 | [#798] | Backlog (review M1 round 1, finding 6): `within` scales `KNOT_ROUND_OFF` by the curve's knot scale, as E1-05 and `basis::span_index` do | relative because E1-05 defines it so; considered a fixed larger absolute slack (wrong at both small and large scales) | `crates/rumi-brep/src/builder.rs` | `builder::tests::domain_round_off_on_a_long_curve_builds` (oracle: `spec` E1-05 `KNOT_ROUND_OFF`) | [#797] |
 
-### M2: senses, tolerances and the debug hook GitHub: `P774 M2: Senses, tolerances and the debug hook`
+### M2: senses, tolerances and the debug hook ✅ done 2026-10-16 GitHub: `P774 M2: Senses, tolerances and the debug hook`
 
 Demo: `cargo test -p rumi-validate --test brep` all green: box and cylinder pass every B-rep check, the flipped sense
 and the vertex outside tolerance fail theirs; `cargo test -p rumi-validate --test brep_hook` shows a debug build
@@ -255,6 +255,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: review M2 round 2, 3 blocking; the 12 carried CRs are resolved. CRs [#823], [#824] and [#825] are accepted, with fixes [#829] and [#830]; none touches an invariant (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: backlog [#827] and [#828] into M2 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#826] (a release run of `brep_hook` in `scripts/check.sh`) stays a plain issue: `scripts/` is Core, so it needs the user's CR.
 - 2026-10-16 headless: review M2 round 3, 0 blocking; all 15 carried CRs are resolved. Backlog [#831] (findings 1 and 3) goes into M2, so M2 is not ticked yet. [#832] (E1-06's TrimSense row) stays a plain issue, because the approved spec is Core (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-16 headless: M2 accepted and ticked (row: milestone acceptance within the plan). Review M2 round 4 found 0 blocking and pulled nothing in; the per-round counts (blocking + pulled in) were 6+3, 3+2, 0+1 and 0+0. Every M2 acceptance test has a machine oracle: O3 `property`, approved with E1-06 on [#787], and O4 `spec`. The full `scripts/check.sh` is green on 347a225, and the PR has no CI checks.
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
