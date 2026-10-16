@@ -1,0 +1,14 @@
+[package]
+name = "rumi-brep"
+version = "0.1.0"
+description = "ON_Brep port: vertices, edges, trims, loops, faces in arenas, and the builder (spec E1-06)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { path = "../rumi-core" }
+rumi-nurbs = { path = "../rumi-nurbs" }
+thiserror = { workspace = true }

@@ -6,10 +6,14 @@
 
 use std::fmt;
 
+use rumi_brep::Brep;
 use rumi_mesh::VolumeMesh;
 
+/// The [`rumi_brep::BrepChecker`] that runs `Check::BREP` (ADR-0026); pass it to `BrepBuilder::new`.
+pub use brep::BrepChecks;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 
+mod brep;
 mod inspect;
 mod mesh;
 mod quality;
@@ -33,6 +37,19 @@ pub enum Check {
     Manifoldness,
     /// 2·χ(M) = χ(∂M), counted in integers (V − E + F − T of the tets against V − E + F of the skin).
     Euler,
+    /// B-rep: every id resolves, loops and faces agree on membership, edges' trims and vertices' edges match,
+    /// and stored trim kinds agree with the edge's trim count (spec E1-06, Checkers).
+    Referential,
+    /// B-rep: per shell, V − E + F − R = 2 (1 − genus), counted in integers (Mäntylä 1988, ch. 2).
+    EulerPoincare,
+    /// B-rep: consecutive trims of a loop meet in parameter space and in 3D.
+    LoopClosure,
+    /// B-rep: every edge has two trims of opposite sense; each `Singular` trim has equal vertices (E1-06).
+    TrimSense,
+    /// B-rep: each edge's ends lie within tolerance of its vertices.
+    VertexOnEdge,
+    /// B-rep: each pcurve through its surface lies on its edge within tolerance.
+    PcurveOnEdge,
 }
 
 impl Check {
@@ -45,6 +62,17 @@ impl Check {
         Check::Manifoldness,
         Check::Euler,
     ];
+
+    /// The B-rep checks, in the order a B-rep validation runs them. Not in [`Check::ALL`], which stays the
+    /// six mesh checks (ADR-0021).
+    pub const BREP: [Check; 6] = [
+        Check::Referential,
+        Check::EulerPoincare,
+        Check::LoopClosure,
+        Check::TrimSense,
+        Check::VertexOnEdge,
+        Check::PcurveOnEdge,
+    ];
 }
 
 impl fmt::Display for Check {
@@ -56,12 +84,20 @@ impl fmt::Display for Check {
             Check::Watertightness => "watertightness",
             Check::Manifoldness => "manifoldness",
             Check::Euler => "euler",
+            Check::Referential => "referential",
+            Check::EulerPoincare => "euler-poincare",
+            Check::LoopClosure => "loop-closure",
+            Check::TrimSense => "trim-sense",
+            Check::VertexOnEdge => "vertex-on-edge",
+            Check::PcurveOnEdge => "pcurve-on-edge",
         })
     }
 }
 
-/// Where a violation is: a node, a tet, or a boundary triangle by face tag and index within it.
+/// Where a violation is: a node, a tet, or a boundary triangle by face tag and index within it, or a B-rep
+/// entity by its index in its arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Site {
     /// The node at this index in `nodes`.
     Node(usize),
@@ -80,6 +116,20 @@ pub enum Site {
         /// The triangle's index within the face's list.
         triangle: usize,
     },
+    /// The B-rep vertex at this index.
+    BrepVertex(usize),
+    /// The B-rep edge at this index.
+    BrepEdge(usize),
+    /// The B-rep trim at this index.
+    BrepTrim(usize),
+    /// The B-rep loop at this index.
+    BrepLoop(usize),
+    /// The B-rep face at this index.
+    BrepFace(usize),
+    /// The B-rep shell at this index.
+    BrepShell(usize),
+    /// The B-rep as a whole.
+    Brep,
 }
 
 impl fmt::Display for Site {
@@ -91,6 +141,13 @@ impl fmt::Display for Site {
             Site::Triangle([a, b, c]) => write!(f, "triangle {a}-{b}-{c}"),
             Site::Mesh => f.write_str("mesh"),
             Site::Face { tag, triangle } => write!(f, "face {tag:?} triangle {triangle}"),
+            Site::BrepVertex(i) => write!(f, "brep vertex {i}"),
+            Site::BrepEdge(i) => write!(f, "brep edge {i}"),
+            Site::BrepTrim(i) => write!(f, "brep trim {i}"),
+            Site::BrepLoop(i) => write!(f, "brep loop {i}"),
+            Site::BrepFace(i) => write!(f, "brep face {i}"),
+            Site::BrepShell(i) => write!(f, "brep shell {i}"),
+            Site::Brep => f.write_str("brep"),
         }
     }
 }
@@ -204,6 +261,14 @@ impl Validate for VolumeMesh {
     /// not read as a pass.
     fn validate(&self) -> Report {
         mesh::validate(self)
+    }
+}
+
+impl Validate for Brep {
+    /// Runs the referential checks, then the rest of `Check::BREP` if the referential checks
+    /// passed (the others follow ids). A B-rep with no shell runs all of them, over nothing.
+    fn validate(&self) -> Report {
+        brep::validate(self)
     }
 }
 

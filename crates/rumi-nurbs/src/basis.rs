@@ -87,15 +87,16 @@ pub(crate) fn values(degree: usize, knots: &[f64], knot_pt: f64) -> Result<Vec<f
 }
 
 /// The derivatives of the non-zero basis functions up to `derivative_order` (clamped to `degree`;
-/// `None` is `degree`), A2.3. `out[k][j]` is the `k`th derivative of `N_{i-p+j,p}`.
+/// `None` is `degree`), A2.3, `span_index` the span of `knot_pt` the caller found with [`span_index`].
+/// `out[k][j]` is the `k`th derivative of `N_{i-p+j,p}`.
 pub(crate) fn derivatives(
     degree: usize,
     knots: &[f64],
     knot_pt: f64,
+    span_index: usize,
     derivative_order: Option<usize>,
 ) -> Result<Vec<Vec<f64>>, Error> {
     let max_derivative = derivative_order.unwrap_or(degree).min(degree);
-    let span_index = span_index(degree, knots, knot_pt)?;
 
     // The book's `ndu`, `left` and `right`, indexed as the book does.
     let mut diff_store = vec![vec![1.0; degree + 1]; degree + 1];
@@ -256,8 +257,12 @@ pub(crate) fn derivative(
     span_index: usize,
     derivative_order: usize,
 ) -> Vec<f64> {
+    // At the last knot the last basis function takes its left limit: the last
+    // non-empty span counts as containing `knot_pt` (A2.5 as printed returns zeros).
+    let at_end = span_index == knots.len() - degree - 2 && knot_pt == knots[knots.len() - 1];
+
     // Local property of the basis fns. Zero outsize of the knots.
-    if knot_pt < knots[span_index] || knot_pt >= knots[span_index + degree + 1] {
+    if knot_pt < knots[span_index] || (!at_end && knot_pt >= knots[span_index + degree + 1]) {
         return vec![0.0; derivative_order + 1];
     }
 
@@ -265,7 +270,8 @@ pub(crate) fn derivative(
     let mut fn_vals = Vec::with_capacity(degree + 1);
     for j in 0..degree + 1 {
         fn_vals.push(vec![0.0; degree + 1]);
-        if knot_pt >= knots[span_index + j] && knot_pt < knots[span_index + j + 1] {
+        let (lo, hi) = (knots[span_index + j], knots[span_index + j + 1]);
+        if (knot_pt >= lo && knot_pt < hi) || (at_end && lo < hi && knot_pt == hi) {
             fn_vals[j][0] = 1.0;
         }
     }
@@ -360,7 +366,14 @@ mod tests {
     #[test]
     fn basis_derivative_gen_ex2_4() {
         let degree = 2;
-        let d = derivatives(degree, &EX2_3_KNOTS, 5.0 / 2.0, None).unwrap();
+        let d = derivatives(
+            degree,
+            &EX2_3_KNOTS,
+            5.0 / 2.0,
+            span_index(degree, &EX2_3_KNOTS, 5.0 / 2.0).unwrap(),
+            None,
+        )
+        .unwrap();
         assert_eq!(d.len(), degree + 1);
         assert_eq!(d[0].len(), degree + 1);
         let want0 = [1.0 / 8.0, 6.0 / 8.0, 1.0 / 8.0];
@@ -415,7 +428,7 @@ mod tests {
             knots.extend(vec![1.0; degree + 1]);
             let v = values(degree, &knots, t).unwrap();
             prop_assert!(close(v.iter().sum::<f64>(), 1.0));
-            let d = derivatives(degree, &knots, t, Some(2)).unwrap();
+            let d = derivatives(degree, &knots, t, span_index(degree, &knots, t).unwrap(), Some(2)).unwrap();
             prop_assert!(close(d[0].iter().sum::<f64>(), 1.0));
             for (k, row) in d.iter().enumerate().skip(1) {
                 prop_assert!(close(row.iter().sum::<f64>(), 0.0), "k = {k}");
@@ -613,7 +626,7 @@ mod tests {
         let s = span_index(degree, &knots, knot_pt).unwrap();
         assert_eq!(s, span);
 
-        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
+        let ders = derivatives(degree, &knots, knot_pt, s, Some(derivative_order)).unwrap();
         let test = vec![
             vec![0.125, 0.75, 0.125],
             vec![-0.5, 0.0, 0.5],
@@ -664,8 +677,8 @@ mod tests {
             ],
         ];
 
-        let ders = derivatives(degree, &knots, knot_pt, Some(derivative_order)).unwrap();
         let s = span_index(degree, &knots, knot_pt).unwrap();
+        let ders = derivatives(degree, &knots, knot_pt, s, Some(derivative_order)).unwrap();
 
         assert_eq!(s, span);
         assert_eq!(ders.len(), test.len());
@@ -675,6 +688,23 @@ mod tests {
                 assert!(close(d, t), "{} vs {}", d, t);
             }
         }
+    }
+
+    // oracle: closed-form Bernstein derivatives at u = 1, Piegl and Tiller eq. 1.9 and section 2.3
+    #[test]
+    fn derivative_at_last_knot_is_the_left_limit() {
+        let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        // The last basis function is B_2,2 = u^2: 1, 2u, 2 at u = 1.
+        let last = derivative(2, &knots, 1.0, 2, 2);
+        assert_eq!(last.len(), 3);
+        for (d, t) in last.iter().zip([1.0, 2.0, 2.0]) {
+            assert!(close(*d, t), "{d} vs {t}");
+        }
+        assert!(close(last[0], value(2, &knots, 1.0, 2)));
+        assert!(close(
+            derivative(2, &knots, 1.0, 1, 2)[0],
+            value(2, &knots, 1.0, 1)
+        ));
     }
 
     // oracle: paper Piegl and Tiller, A2.5 precondition n <= p (a degree-p polynomial's derivatives above p are 0)

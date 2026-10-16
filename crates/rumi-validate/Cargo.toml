@@ -9,6 +9,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rumi-brep = { path = "../rumi-brep" }
 rumi-core = { path = "../rumi-core" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-predicates = { path = "../rumi-predicates" }
+
+[dev-dependencies]
+rumi-nurbs = { path = "../rumi-nurbs" }

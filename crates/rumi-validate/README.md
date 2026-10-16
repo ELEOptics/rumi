@@ -28,6 +28,22 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   histogram empty and the range `None`.
 
   A mesh with no tets runs no check.
+
+  Also implemented for `rumi_brep::Brep` (`src/brep/`, spec E1-06): `referential` (`src/brep/topology.rs`: every
+  id resolves; a loop and its face, a trim and its loop list each other; an edge's `trims` and a vertex's `edges`
+  match the trims' and edges' fields; stored trim kinds agree with the edge's trim count, `Slit` excepted), then
+  `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2), then
+  `loop-closure` (`src/brep/trims.rs`): for consecutive trims of each loop (the last back to the first) the end
+  vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
+  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
+  `trim-sense` (same file): each edge has exactly two trims, one of each sense (`reversed`), a seam being twice in one
+  loop, and each `Singular` trim has equal vertices (E1-06); a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`;
+  then `vertex-on-edge` (`src/brep/tolerance.rs`): each edge's curve at the two ends of its domain is within
+  max(vertex, edge) `DistTol` of the vertices it names; then `pcurve-on-edge` (same file): each trim's pcurve, mapped
+  through its surface, is within the edge's `DistTol` of the edge curve at `s_k = k/8`, `k = 0..=8`, through the
+  trim-to-edge map (reversed trims run the edge backwards); singular trims (no edge) are skipped. A `Brep` with no
+  shell runs all six checks over nothing, and passes.
+- `BrepChecks`: the `rumi_brep::BrepChecker` that runs `Check::BREP` and fails with the first violation (check, site, why); pass it to `BrepBuilder::new` (ADR-0026).
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
@@ -40,8 +56,11 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   0 for a sliver, 0 for a zero-volume tet. A tet with a zero-area face is left out. `Display` prints the
   report, the worst tets and the histogram.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
-  `Euler`), displayed lower-case (`orientation`); `Check::ALL` lists them in check order.
-- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`):
+  `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
+  `PcurveOnEdge`), displayed lower-case (`orientation`, `euler-poincare`); `Check::ALL` lists the six mesh
+  checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep checks.
+- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
+  `BrepShell` by arena index, `Brep`; `#[non_exhaustive]`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
 - `Dihedral`: an angle in radians (`radians()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.
 

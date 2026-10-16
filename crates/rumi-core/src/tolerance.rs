@@ -7,6 +7,13 @@ use crate::units::{Length, Param, Ratio, Temperature};
 pub struct DistTol(Length);
 
 impl DistTol {
+    /// A tolerance from a runtime value: a user setting, a measured gap, or a derived quantity.
+    /// A fixed epsilon is not made here; it is a named constant in this module, with a unit, a kind
+    /// and a justification.
+    pub const fn new(length: Length) -> Self {
+        Self(length)
+    }
+
     /// The tolerance as a length.
     pub const fn length(self) -> Length {
         self.0
@@ -30,6 +37,13 @@ impl TempTol {
 pub struct ParamTol(Param);
 
 impl ParamTol {
+    /// A tolerance from a runtime value: a user setting, a measured gap, or a derived quantity
+    /// (e.g. an edge tolerance divided by a surface derivative). A fixed epsilon is not made here;
+    /// it is a named constant in this module, with a unit, a kind and a justification.
+    pub const fn new(param: Param) -> Self {
+        Self(param)
+    }
+
     /// The tolerance as a parameter-space quantity.
     pub const fn param(self) -> Param {
         self.0
@@ -111,7 +125,7 @@ pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
 pub const NURBS_ORACLE: RelTol = RelTol(Ratio::new(1e-9));
 
 /// Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder`, which are
-/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-6 (a
+/// wrong at degree 3 in the differentiated direction, rational or not (`11-quirks.md`, #766). 1e-6 (a
 /// parameter distance, in the surface's own knot units). Spans of the oracle's surfaces are at least 0.05
 /// (knots `L * s / 20`, `L >= 1`), so a step never reaches a knot from a span centre. Truncation of the
 /// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`. On a span of 0.05 with weights in
@@ -138,9 +152,28 @@ pub const ROUNDED_3DP: RelTol = RelTol(Ratio::new(1e-3));
 /// 5e-5 per component; this is twice that. Same scaling as `NURBS_ORACLE`.
 pub const ROUNDED_4DP: RelTol = RelTol(Ratio::new(1e-4));
 
+/// The tolerance of a B-rep entity (vertex, edge) built from programmatic geometry with none given
+/// (ADR-0027). 1e-6 mm, the decade of `COINCIDENT`. A NURBS evaluation carries about 1e-12 mm of float
+/// noise, so this sits six decades above it, and it is three decades below `IMPORT_BOOLEAN`, which
+/// imported entities take instead.
+pub const BREP_DEFAULT: DistTol = DistTol(Length::new(1e-6));
+
+/// The smallest tolerance a B-rep entity may carry (ADR-0027); construction rejects less. 1e-9 mm. Below
+/// it a check compares float noise (about 1e-12 mm per NURBS evaluation, with a few evaluations summed
+/// per check), not geometry. Three decades under `BREP_DEFAULT`.
+pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dist_and_param_tol_round_trip() {
+        let x = Length::new(0.25);
+        assert_eq!(DistTol::new(x).length(), x);
+        let p = Param::new(0.125);
+        assert_eq!(ParamTol::new(p).param(), p);
+    }
 
     #[test]
     fn param_tol_is_dimensionless() {
@@ -182,5 +215,15 @@ mod tests {
     fn facet_sag_is_between_probe_and_a_millimetre() {
         assert!(PROBE < FACET_SAG);
         assert!(FACET_SAG.length().value() < 1.0);
+    }
+
+    #[test]
+    fn brep_tolerance_floor_is_below_default() {
+        // ADR-0027: the floor is below the default, which is the decade of `COINCIDENT`, and the
+        // default is below the import tolerance a builder takes as its ceiling.
+        assert!(BREP_FLOOR < BREP_DEFAULT);
+        assert!(BREP_FLOOR.length().value() > 0.0);
+        assert_eq!(BREP_DEFAULT, COINCIDENT);
+        assert!(BREP_DEFAULT < IMPORT_BOOLEAN);
     }
 }

@@ -1,0 +1,892 @@
+//! `BrepBuilder`: collects entities, then `build()` resolves every id and derives the back-references.
+
+use crate::*;
+use rumi_core::tolerance::{BREP_DEFAULT, BREP_FLOOR, IMPORT_BOOLEAN, KNOT_ROUND_OFF};
+use rumi_core::units::{Length, Vector3};
+use std::sync::Arc;
+
+/// Why `build()` refused.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum BrepError {
+    /// An id names no entity in its arena.
+    #[error("{entity} {id} is referenced but was never added")]
+    DanglingReference {
+        /// Arena the id points into, e.g. `"edge"`.
+        entity: &'static str,
+        /// The index.
+        id: u32,
+    },
+    /// A domain with `start >= end`, or outside its curve's domain.
+    #[error("{entity} {id} has an empty or out-of-range domain")]
+    DomainEmpty {
+        /// Entity kind.
+        entity: &'static str,
+        /// Its index.
+        id: u32,
+    },
+    /// A vertex or edge tolerance is below `BREP_FLOOR` (ADR-0027).
+    #[error("{entity} {id} has tolerance {} mm, below the floor", .value.length().value())]
+    ToleranceBelowFloor {
+        /// Entity kind, `"vertex"` or `"edge"`.
+        entity: &'static str,
+        /// Its index.
+        id: u32,
+        /// The tolerance given.
+        value: DistTol,
+    },
+    /// The vertex-to-edge-end gap exceeds the ceiling: the model needs healing, not a wider tolerance.
+    #[error(
+        "{entity} {id} needs tolerance {} mm, above the ceiling {} mm",
+        .needed.length().value(), .ceiling.length().value()
+    )]
+    ToleranceAboveCeiling {
+        /// Entity kind, `"vertex"` or `"edge"`.
+        entity: &'static str,
+        /// Its index.
+        id: u32,
+        /// The tolerance it has.
+        value: DistTol,
+        /// The tolerance the gap needs.
+        needed: DistTol,
+        /// The ceiling in force.
+        ceiling: DistTol,
+    },
+    /// An entity is not in exactly one owner, or an input disagrees with itself.
+    #[error("mismatch: {0}")]
+    Mismatch(String),
+}
+
+impl From<BrepError> for rumi_core::Error {
+    fn from(e: BrepError) -> Self {
+        rumi_core::Error::Failed {
+            what: "brep",
+            detail: e.to_string(),
+        }
+    }
+}
+
+/// A trim as the caller states it; `loop_` and, with `kind: None`, the kind are derived.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrimInput {
+    /// The edge; `None` for a singular trim.
+    pub edge: Option<EdgeId>,
+    /// Start and end vertex in loop travel direction.
+    pub vertices: [VertexId; 2],
+    /// The 3D edge runs opposite to the trim.
+    pub reversed: bool,
+    /// `None` derives `Boundary`, `Mated`, `Seam` or `Singular` at `build()`.
+    pub kind: Option<TrimKind>,
+    /// The pcurve.
+    pub curve: Curve2DId,
+    /// Sub-interval of the pcurve's domain.
+    pub domain: (Param, Param),
+}
+
+/// A tolerance `build()` raised to cover a vertex-to-edge-end gap (ADR-0027 propagation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Widened {
+    /// Entity kind, `"vertex"` or `"edge"`.
+    pub entity: &'static str,
+    /// Its index.
+    pub id: u32,
+    /// The tolerance it was given.
+    pub from: DistTol,
+    /// The tolerance it gets.
+    pub to: DistTol,
+}
+
+/// Collects entities; ids may be given before their targets are added, `build()` checks them.
+#[derive(Debug)]
+pub struct BrepBuilder {
+    brep: Brep,
+    kinds: Vec<Option<TrimKind>>,
+    ceiling: Option<DistTol>,
+}
+
+fn push<T>(v: &mut Vec<T>, x: T) -> u32 {
+    v.push(x);
+    u32::try_from(v.len() - 1).expect("arena index fits u32")
+}
+
+fn dangling(entity: &'static str, id: u32, len: usize) -> Result<(), BrepError> {
+    if (id as usize) < len {
+        Ok(())
+    } else {
+        Err(BrepError::DanglingReference { entity, id })
+    }
+}
+
+fn non_empty(entity: &'static str, id: u32, d: (Param, Param)) -> Result<(), BrepError> {
+    if d.0.value() < d.1.value() {
+        Ok(())
+    } else {
+        Err(BrepError::DomainEmpty { entity, id })
+    }
+}
+
+fn within(
+    entity: &'static str,
+    id: u32,
+    d: (Param, Param),
+    of: (Param, Param),
+) -> Result<(), BrepError> {
+    // A domain on a knot boundary may differ by round-off, relative to the knot scale (E1-05, as
+    // `rumi_nurbs::basis::span_index` applies it).
+    let (first, last) = (of.0.value(), of.1.value());
+    let slack = KNOT_ROUND_OFF.param().value() * first.abs().max(last.abs()).max(last - first);
+    if d.0.value() >= of.0.value() - slack && d.1.value() <= of.1.value() + slack {
+        Ok(())
+    } else {
+        Err(BrepError::DomainEmpty { entity, id })
+    }
+}
+
+/// A given tolerance must lie in `[BREP_FLOOR, ceiling]`. Above the ceiling, `needed` is the given value.
+fn in_range(
+    entity: &'static str,
+    id: u32,
+    value: DistTol,
+    ceiling: DistTol,
+) -> Result<(), BrepError> {
+    if value < BREP_FLOOR {
+        Err(BrepError::ToleranceBelowFloor { entity, id, value })
+    } else if value > ceiling {
+        Err(BrepError::ToleranceAboveCeiling {
+            entity,
+            id,
+            value,
+            needed: value,
+            ceiling,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn dist(a: Point3, b: Point3) -> f64 {
+    let d = |p: Length, q: Length| p.value() - q.value();
+    d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
+}
+
+/// The tolerances that must rise to cover each vertex-to-edge-end gap, edges first. An edge or
+/// vertex with an unresolved id or an unevaluable curve end contributes nothing; `build()` has
+/// rejected those before it calls this.
+fn widenings(b: &Brep) -> Vec<Widened> {
+    let mut edge_need = vec![0.0_f64; b.edges.len()];
+    let mut vertex_need = vec![0.0_f64; b.vertices.len()];
+    for (i, e) in b.edges.iter().enumerate() {
+        let (Some(c), [Some(v0), Some(v1)]) = (
+            b.curves3d.get(e.curve.index()),
+            e.vertices.map(|v| b.vertices.get(v.index())),
+        ) else {
+            continue;
+        };
+        let (Ok(p0), Ok(p1)) = (c.evaluate(e.domain.0), c.evaluate(e.domain.1)) else {
+            continue;
+        };
+        for (v, vid, p) in [(v0, e.vertices[0], p0), (v1, e.vertices[1], p1)] {
+            let gap = dist(v.point, p);
+            edge_need[i] = edge_need[i].max(gap);
+            vertex_need[vid.index()] = vertex_need[vid.index()].max(gap);
+        }
+    }
+    let mut out = Vec::new();
+    let mut push = |entity: &'static str, id: usize, from: DistTol, need: f64| {
+        if need > from.length().value() {
+            out.push(Widened {
+                entity,
+                id: u32::try_from(id).expect("arena index fits u32"),
+                from,
+                to: DistTol::new(Length::new(need)),
+            });
+        }
+    };
+    for (i, e) in b.edges.iter().enumerate() {
+        push("edge", i, e.tolerance, edge_need[i]);
+    }
+    for (i, v) in b.vertices.iter().enumerate() {
+        push("vertex", i, v.tolerance, vertex_need[i]);
+    }
+    out
+}
+
+/// The largest `|S_u|` and `|S_v|` (mm per unit parameter) over a 5 x 5 grid of the surface domain.
+fn surface_scale(s: &Surface) -> Result<[f64; 2], BrepError> {
+    const GRID: usize = 5;
+    let ((u0, u1), (v0, v1)) = s.domains();
+    let at = |a: Param, z: Param, i: usize| {
+        Param::new(a.value() + (z.value() - a.value()) * i as f64 / (GRID - 1) as f64)
+    };
+    let norm = |v: Vector3| v.x.value().hypot(v.y.value()).hypot(v.z.value());
+    let mut g = [0.0_f64; 2];
+    for i in 0..GRID {
+        for j in 0..GRID {
+            let p = s
+                .partials(at(u0, u1, i), at(v0, v1, j), 1)
+                .map_err(|e| BrepError::Mismatch(format!("surface partials: {e}")))?;
+            g[0] = g[0].max(norm(p[1]));
+            g[1] = g[1].max(norm(p[2]));
+        }
+    }
+    Ok(g)
+}
+
+impl BrepBuilder {
+    /// An empty builder with the default ceiling, `IMPORT_BOOLEAN`. `build()` stores `checker` on the `Brep`;
+    /// pass `NoChecker` for no checking.
+    pub fn new(checker: impl BrepChecker + 'static) -> Self {
+        Self {
+            brep: Brep {
+                checker: Arc::new(checker),
+                ..Brep::empty()
+            },
+            kinds: Vec::new(),
+            ceiling: None,
+        }
+    }
+
+    /// Set the tolerance ceiling (an importer raises it with its import tolerance).
+    pub fn with_ceiling(mut self, ceiling: DistTol) -> Self {
+        self.ceiling = Some(ceiling);
+        self
+    }
+
+    /// The ceiling in force.
+    pub fn ceiling(&self) -> DistTol {
+        self.ceiling.unwrap_or(IMPORT_BOOLEAN)
+    }
+
+    /// Add a 3D curve.
+    pub fn add_curve3d(&mut self, c: Curve3D) -> Curve3DId {
+        Curve3DId(push(&mut self.brep.curves3d, c))
+    }
+    /// Add a pcurve.
+    pub fn add_curve2d(&mut self, c: Curve2D) -> Curve2DId {
+        Curve2DId(push(&mut self.brep.curves2d, c))
+    }
+    /// Add a surface.
+    pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
+        SurfaceId(push(&mut self.brep.surfaces, s))
+    }
+    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved.
+    pub fn widened(&self) -> Vec<Widened> {
+        widenings(&self.brep)
+    }
+
+    /// Add a vertex with the programmatic default tolerance, `BREP_DEFAULT`.
+    pub fn add_vertex(&mut self, point: Point3) -> VertexId {
+        self.add_vertex_tol(point, BREP_DEFAULT)
+    }
+    /// Add a vertex with an explicit tolerance (an importer's import tolerance).
+    pub fn add_vertex_tol(&mut self, point: Point3, tolerance: DistTol) -> VertexId {
+        let v = Vertex {
+            point,
+            tolerance,
+            edges: Vec::new(),
+        };
+        VertexId(push(&mut self.brep.vertices, v))
+    }
+    /// Add an edge with the default tolerance, `BREP_DEFAULT`.
+    pub fn add_edge(
+        &mut self,
+        curve: Curve3DId,
+        domain: (Param, Param),
+        vertices: [VertexId; 2],
+    ) -> EdgeId {
+        self.add_edge_tol(curve, domain, vertices, BREP_DEFAULT)
+    }
+    /// Add an edge with an explicit tolerance (an importer's import tolerance).
+    pub fn add_edge_tol(
+        &mut self,
+        curve: Curve3DId,
+        domain: (Param, Param),
+        vertices: [VertexId; 2],
+        tolerance: DistTol,
+    ) -> EdgeId {
+        let e = Edge {
+            curve,
+            domain,
+            vertices,
+            trims: Vec::new(),
+            tolerance,
+        };
+        EdgeId(push(&mut self.brep.edges, e))
+    }
+    /// Add a trim.
+    pub fn add_trim(&mut self, t: TrimInput) -> TrimId {
+        self.kinds.push(t.kind);
+        let trim = Trim {
+            edge: t.edge,
+            vertices: t.vertices,
+            reversed: t.reversed,
+            kind: t.kind.unwrap_or(TrimKind::Boundary),
+            loop_: LoopId(u32::MAX),
+            curve: t.curve,
+            domain: t.domain,
+            tolerance: [KNOT_ROUND_OFF; 2],
+        };
+        TrimId(push(&mut self.brep.trims, trim))
+    }
+    /// Add a loop of trims in travel order.
+    pub fn add_loop(&mut self, kind: LoopKind, trims: Vec<TrimId>) -> LoopId {
+        let l = Loop {
+            trims,
+            kind,
+            face: FaceId(u32::MAX),
+        };
+        LoopId(push(&mut self.brep.loops, l))
+    }
+    /// Add a face; `loops` are outer first.
+    pub fn add_face(
+        &mut self,
+        surface: SurfaceId,
+        reversed: bool,
+        loops: Vec<LoopId>,
+        tag: Option<String>,
+    ) -> FaceId {
+        let f = Face {
+            surface,
+            reversed,
+            loops,
+            tag,
+        };
+        FaceId(push(&mut self.brep.faces, f))
+    }
+    /// Add a shell.
+    pub fn add_shell(&mut self, faces: Vec<FaceId>, genus: u32) -> ShellId {
+        ShellId(push(&mut self.brep.shells, Shell { faces, genus }))
+    }
+    /// Add a solid; the first shell is the outer one.
+    pub fn add_solid(&mut self, shells: Vec<ShellId>) -> SolidId {
+        SolidId(push(&mut self.brep.solids, Solid { shells }))
+    }
+
+    /// Resolve every id, derive the back-references and trim kinds, and return the B-rep.
+    pub fn build(self) -> Result<Brep, BrepError> {
+        let ceiling = self.ceiling();
+        let Self {
+            mut brep, kinds, ..
+        } = self;
+        let b = &brep;
+        for (i, e) in (0u32..).zip(&b.edges) {
+            dangling("curve3d", e.curve.0, b.curves3d.len())?;
+            for v in e.vertices {
+                dangling("vertex", v.0, b.vertices.len())?;
+            }
+            non_empty("edge", i, e.domain)?;
+            within("edge", i, e.domain, b.curve3d(e.curve).domain())?;
+        }
+        for (i, t) in (0u32..).zip(&b.trims) {
+            if let Some(e) = t.edge {
+                dangling("edge", e.0, b.edges.len())?;
+            } else if t.kind != TrimKind::Singular && kinds[i as usize].is_some() {
+                return Err(BrepError::Mismatch(format!(
+                    "trim {i} has no edge but is not singular"
+                )));
+            }
+            for v in t.vertices {
+                dangling("vertex", v.0, b.vertices.len())?;
+            }
+            dangling("curve2d", t.curve.0, b.curves2d.len())?;
+            non_empty("trim", i, t.domain)?;
+            within("trim", i, t.domain, b.curve2d(t.curve).domain())?;
+        }
+        for l in &b.loops {
+            for t in &l.trims {
+                dangling("trim", t.0, b.trims.len())?;
+            }
+        }
+        for f in &b.faces {
+            dangling("surface", f.surface.0, b.surfaces.len())?;
+            for l in &f.loops {
+                dangling("loop", l.0, b.loops.len())?;
+            }
+        }
+        for s in &b.shells {
+            for f in &s.faces {
+                dangling("face", f.0, b.faces.len())?;
+            }
+        }
+        for s in &b.solids {
+            for sh in &s.shells {
+                dangling("shell", sh.0, b.shells.len())?;
+            }
+        }
+
+        // Tolerances: the floor, then widening to the vertex-to-edge-end gaps within the ceiling.
+        for (i, v) in (0u32..).zip(&b.vertices) {
+            in_range("vertex", i, v.tolerance, ceiling)?;
+        }
+        for (i, e) in (0u32..).zip(&b.edges) {
+            in_range("edge", i, e.tolerance, ceiling)?;
+        }
+        let widened = widenings(b);
+        for w in &widened {
+            if w.to > ceiling {
+                return Err(BrepError::ToleranceAboveCeiling {
+                    entity: w.entity,
+                    id: w.id,
+                    value: w.from,
+                    needed: w.to,
+                    ceiling,
+                });
+            }
+        }
+        for w in &widened {
+            match w.entity {
+                "edge" => brep.edges[w.id as usize].tolerance = w.to,
+                _ => brep.vertices[w.id as usize].tolerance = w.to,
+            }
+        }
+
+        // Back-references: each trim in exactly one loop, each loop in exactly one face.
+        let mut trim_loop: Vec<Option<LoopId>> = vec![None; brep.trims.len()];
+        for (li, l) in (0u32..).zip(&brep.loops) {
+            for t in &l.trims {
+                if trim_loop[t.index()].replace(LoopId(li)).is_some() {
+                    return Err(BrepError::Mismatch(format!("trim {} is in two loops", t.0)));
+                }
+            }
+        }
+        let mut loop_face: Vec<Option<FaceId>> = vec![None; brep.loops.len()];
+        for (fi, f) in (0u32..).zip(&brep.faces) {
+            for l in &f.loops {
+                if loop_face[l.index()].replace(FaceId(fi)).is_some() {
+                    return Err(BrepError::Mismatch(format!("loop {} is in two faces", l.0)));
+                }
+            }
+        }
+        for (i, slot) in trim_loop.iter().enumerate() {
+            brep.trims[i].loop_ =
+                slot.ok_or_else(|| BrepError::Mismatch(format!("trim {i} is in no loop")))?;
+        }
+        for (i, slot) in loop_face.iter().enumerate() {
+            brep.loops[i].face =
+                slot.ok_or_else(|| BrepError::Mismatch(format!("loop {i} is in no face")))?;
+        }
+        for ti in 0..brep.trims.len() {
+            if let Some(e) = brep.trims[ti].edge {
+                brep.edges[e.index()].trims.push(TrimId(ti as u32));
+            }
+        }
+        for ei in 0..brep.edges.len() {
+            let [a, z] = brep.edges[ei].vertices;
+            brep.vertices[a.index()].edges.push(EdgeId(ei as u32));
+            if z != a {
+                brep.vertices[z.index()].edges.push(EdgeId(ei as u32));
+            }
+        }
+        // Trim ParamTol: the edge (a singular trim: its vertex) tolerance over the surface scale.
+        let mut scales: Vec<Option<[f64; 2]>> = vec![None; brep.surfaces.len()];
+        for i in 0..brep.trims.len() {
+            let t = &brep.trims[i];
+            let dist_tol = match t.edge {
+                Some(e) => brep.edges[e.index()].tolerance,
+                None => brep.vertices[t.vertices[0].index()].tolerance,
+            };
+            let face = &brep.faces[brep.loops[t.loop_.index()].face.index()];
+            let si = face.surface.index();
+            let g = match scales[si] {
+                Some(g) => g,
+                None => *scales[si].insert(surface_scale(brep.surface(face.surface))?),
+            };
+            let floor = KNOT_ROUND_OFF.param().value();
+            // A surface with no first derivative anywhere has no scale; take the floor.
+            let tol = g.map(|g| {
+                let p = if g > 0.0 {
+                    dist_tol.length().value() / g
+                } else {
+                    floor
+                };
+                ParamTol::new(Param::new(p.max(floor)))
+            });
+            brep.trims[i].tolerance = tol;
+        }
+        for (i, k) in kinds.iter().enumerate() {
+            if k.is_some() {
+                continue;
+            }
+            let t = &brep.trims[i];
+            brep.trims[i].kind = match t.edge {
+                None => TrimKind::Singular,
+                Some(e) => {
+                    let users = &brep.edges[e.index()].trims;
+                    match users.len() {
+                        1 => TrimKind::Boundary,
+                        _ if users.iter().all(|u| brep.trims[u.index()].loop_ == t.loop_) => {
+                            TrimKind::Seam
+                        }
+                        _ => TrimKind::Mated,
+                    }
+                }
+            };
+        }
+        brep.debug_check("build");
+        Ok(brep)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // oracle: spec E1-06 preconditions (every input id must name an entity already added)
+    use super::*;
+    use rumi_core::tolerance::{BREP_FLOOR, NURBS_ORACLE};
+    use rumi_core::units::{Length, Point2, Ratio};
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+    fn p2(x: f64, y: f64) -> Point2 {
+        Point2 {
+            x: Length::new(x),
+            y: Length::new(y),
+        }
+    }
+    fn line3() -> Curve3D {
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(1., 0., 0.)], None).unwrap()
+    }
+    fn line2() -> Curve2D {
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        Curve2D::new(1, k, vec![p2(0., 0.), p2(1., 0.)], None).unwrap()
+    }
+    fn plane() -> Surface {
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+            vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+        ];
+        Surface::new(1, 1, k.clone(), k, net, None::<Vec<Vec<Ratio>>>).unwrap()
+    }
+    const DOM: (Param, Param) = (Param::new(0.0), Param::new(1.0));
+
+    #[test]
+    fn one_face_one_loop_builds() {
+        let mut b = BrepBuilder::new(NoChecker);
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        let f = b.add_face(s, false, vec![l], Some("bottom".into()));
+        let brep = b.build().expect("builds");
+        assert_eq!(brep.faces().len(), 1);
+        assert_eq!(brep.trim(t).loop_, l);
+        assert_eq!(brep.loop_(l).face, f);
+        assert_eq!(brep.edge(e).trims, vec![t]);
+        assert_eq!(brep.vertex(v1).edges, vec![e]);
+        assert_eq!(brep.trim(t).kind, TrimKind::Boundary);
+    }
+
+    #[test]
+    fn domain_round_off_on_a_long_curve_builds() {
+        // oracle: spec E1-05 KNOT_ROUND_OFF, relative to the knot scale
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(250.0),
+            Param::new(250.0),
+        ];
+        let long = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(250., 0., 0.)], None).unwrap();
+        let mut b = BrepBuilder::new(NoChecker);
+        let c3 = b.add_curve3d(long);
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(250., 0., 0.));
+        let e = b.add_edge(
+            c3,
+            (Param::new(0.0), Param::new(250.0 * (1.0 + 1e-13))),
+            [v0, v1],
+        );
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        b.build().expect("round-off at the domain end is accepted");
+    }
+
+    #[test]
+    fn trim_on_a_missing_edge_is_an_error() {
+        let mut b = BrepBuilder::new(NoChecker);
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let t = b.add_trim(TrimInput {
+            edge: Some(EdgeId(7)),
+            vertices: [v0, v0],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        let err = b.build().unwrap_err();
+        assert_eq!(
+            err,
+            BrepError::DanglingReference {
+                entity: "edge",
+                id: 7
+            }
+        );
+        let core: rumi_core::Error = err.into();
+        assert!(matches!(
+            core,
+            rumi_core::Error::Failed { what: "brep", .. }
+        ));
+    }
+
+    /// One square-ish face: a line edge from `(0,0,0)` to `(1,0,0)`, its end vertex placed at `end`,
+    /// on a plane scaled to `scale_u` in u.
+    fn one_edge(
+        b: &mut BrepBuilder,
+        end: Point3,
+        scale_u: f64,
+        tols: Option<DistTol>,
+    ) -> (VertexId, VertexId, EdgeId, TrimId) {
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+            vec![p3(scale_u, 0., 0.), p3(scale_u, 1., 0.)],
+        ];
+        let s =
+            b.add_surface(Surface::new(1, 1, k.clone(), k, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let (v0, v1) = match tols {
+            Some(t) => (
+                b.add_vertex_tol(p3(0., 0., 0.), t),
+                b.add_vertex_tol(end, t),
+            ),
+            None => (b.add_vertex(p3(0., 0., 0.)), b.add_vertex(end)),
+        };
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        (v0, v1, e, t)
+    }
+
+    #[test]
+    fn vertex_gap_widens_edge_tolerance() {
+        // oracle: spec E1-06 Tolerances (widen to the gap, never tighten)
+        let gap = DistTol::new(Length::new(3e-6));
+        let mut b = BrepBuilder::new(NoChecker);
+        let (v0, v1, e, _) = one_edge(&mut b, p3(1. + 3e-6, 0., 0.), 1.0, None);
+        let w = b.widened();
+        let brep = b.build().expect("gap is under the ceiling");
+        let near = |a: DistTol, want: DistTol| {
+            (a.length().value() - want.length().value()).abs()
+                <= NURBS_ORACLE.ratio().value() * want.length().value()
+        };
+        assert!(near(brep.edge(e).tolerance, gap), "edge widened to the gap");
+        assert!(near(brep.vertex(v1).tolerance, gap), "far vertex widened");
+        assert_eq!(brep.vertex(v0).tolerance, BREP_DEFAULT, "near vertex kept");
+        let mut listed: Vec<_> = w.iter().map(|x| (x.entity, x.id)).collect();
+        listed.sort();
+        assert_eq!(listed, vec![("edge", e.0), ("vertex", v1.0)]);
+        assert!(w.iter().all(|x| x.from == BREP_DEFAULT && near(x.to, gap)));
+    }
+
+    #[test]
+    fn gap_above_ceiling_is_an_error() {
+        // oracle: spec E1-06 Tolerances (needed above the ceiling is an error, not a wider tolerance)
+        let mut b = BrepBuilder::new(NoChecker);
+        one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
+        let err = b.build().unwrap_err();
+        match err {
+            BrepError::ToleranceAboveCeiling {
+                entity,
+                needed,
+                ceiling,
+                ..
+            } => {
+                assert_eq!(entity, "edge");
+                assert!(needed > IMPORT_BOOLEAN);
+                assert_eq!(ceiling, IMPORT_BOOLEAN);
+            }
+            other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
+        }
+        // A raised ceiling admits the same gap.
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1e-2)));
+        one_edge(&mut b, p3(1. + 2e-3, 0., 0.), 1.0, None);
+        b.build().expect("under the raised ceiling");
+    }
+
+    #[test]
+    fn tolerance_below_floor_is_an_error() {
+        // oracle: spec E1-06 Tolerances (BREP_FLOOR)
+        let below = DistTol::new(Length::new(BREP_FLOOR.length().value() * 0.5));
+        let mut b = BrepBuilder::new(NoChecker);
+        one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(below));
+        assert_eq!(
+            b.build().unwrap_err(),
+            BrepError::ToleranceBelowFloor {
+                entity: "vertex",
+                id: 0,
+                value: below
+            }
+        );
+    }
+
+    #[test]
+    fn trim_param_tol_is_edge_tol_over_surface_scale() {
+        // oracle: closed-form, a plane scaled by 2 in u has |S_u| = 2 and |S_v| = 1
+        let mut b = BrepBuilder::new(NoChecker);
+        let (_, _, e, t) = one_edge(&mut b, p3(1., 0., 0.), 2.0, None);
+        let brep = b.build().unwrap();
+        let edge_tol = brep.edge(e).tolerance.length().value();
+        let [u, v] = brep.trim(t).tolerance;
+        let rel = NURBS_ORACLE.ratio().value();
+        assert!((u.param().value() - edge_tol / 2.0).abs() <= rel * edge_tol / 2.0);
+        assert!((v.param().value() - edge_tol).abs() <= rel * edge_tol);
+    }
+
+    #[test]
+    fn trims_on_one_surface_share_its_param_tol() {
+        // oracle: spec E1-06 Tolerances (g is a property of the surface, so equal edge tolerances give equal ParamTol)
+        let mut b = BrepBuilder::new(NoChecker);
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
+        let ea = b.add_edge(c3, DOM, [v0, v1]);
+        let eb = b.add_edge(c3, DOM, [v0, v1]);
+        let ta = b.add_trim(TrimInput {
+            edge: Some(ea),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let tb = b.add_trim(TrimInput {
+            edge: Some(eb),
+            vertices: [v1, v0],
+            reversed: true,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![ta, tb]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().unwrap();
+        assert_eq!(
+            brep.edge(ea).tolerance.length().value(),
+            brep.edge(eb).tolerance.length().value()
+        );
+        assert_eq!(brep.trim(ta).tolerance, brep.trim(tb).tolerance);
+    }
+
+    #[test]
+    fn explicit_tolerance_above_ceiling_is_an_error() {
+        // oracle: spec E1-06 Outputs (a tolerance outside [BREP_FLOOR, ceiling] is an error)
+        let above = DistTol::new(Length::new(2.0 * IMPORT_BOOLEAN.length().value()));
+        let mut b = BrepBuilder::new(NoChecker);
+        one_edge(&mut b, p3(1., 0., 0.), 1.0, Some(above));
+        assert_eq!(
+            b.build().unwrap_err(),
+            BrepError::ToleranceAboveCeiling {
+                entity: "vertex",
+                id: 0,
+                value: above,
+                needed: above,
+                ceiling: IMPORT_BOOLEAN
+            }
+        );
+    }
+
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl BrepChecker for Counting {
+        fn check(&self, _: &Brep) -> Result<(), CheckFailure> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn build_stores_the_checker() {
+        // oracle: spec ADR-0026 Decision (BrepBuilder::new takes the checker; the Brep holds it)
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let b = BrepBuilder::new(Counting(count.clone()));
+        let brep = b.build().expect("empty builds");
+        // CR #810: a debug build runs the checker once at the end of `build()`; a release build never does.
+        let at_build = usize::from(cfg!(debug_assertions));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), at_build);
+        brep.checker.check(&brep).expect("counting passes");
+        assert_eq!(
+            count.load(std::sync::atomic::Ordering::SeqCst),
+            at_build + 1
+        );
+        let plain = BrepBuilder::new(NoChecker).build().unwrap();
+        assert_eq!(brep, plain, "the checker is outside equality");
+        assert_eq!(format!("{brep:?}"), format!("{plain:?}"));
+        assert_eq!(Brep::empty(), plain);
+    }
+
+    #[test]
+    fn move_vertex_runs_the_checker_only_in_debug() {
+        // oracle: spec ADR-0026 (debug builds run the stored checker after a mutation; release builds never do)
+        use std::sync::atomic::Ordering::SeqCst;
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut b = BrepBuilder::new(Counting(count.clone()));
+        let v = b.add_vertex(p3(0., 0., 0.));
+        let mut brep = b.build().expect("one vertex builds");
+        let after_build = count.load(SeqCst);
+        brep.move_vertex(v, p3(1., 0., 0.));
+        assert_eq!(
+            count.load(SeqCst),
+            after_build + usize::from(cfg!(debug_assertions))
+        );
+    }
+}
