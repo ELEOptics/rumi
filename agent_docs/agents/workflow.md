@@ -51,8 +51,10 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    goes to you as `CR #<c>: accept / reject <reason>`. A review whose count (blocking plus items pulled in that
    round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
    `Review M<k> stuck: <table>`. Then you demo and say go.
-4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator takes the PR out of
-   draft and marks it ready for review. You review and merge it with a merge commit or a rebase. Never
+4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator first
+   catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge or a
+   roadmap-only conflict is resolved by rule; a code conflict gets one review round; a Core path or a resolution outside
+   the plan's files goes to you), then takes the PR out of draft and marks it ready for review. You review and merge it with a merge commit or a rebase. Never
    squash: that erases the issue-to-commit trail. Headless, when the base branch's roadmap (not the plan branch's)
    gives "Merge a plan PR that `director/merge.sh` accepts" to `director` in its Decision rights, the orchestrator
    merges instead, only through `director/merge.sh`.
@@ -83,19 +85,29 @@ Resume at any time with `/orchestrate`. State lives in the plan file and the iss
 
 Optional. The director runs `/plan` and `/orchestrate` with no one watching, and asks you only what the
 roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's prompt is
-`/<skill> headless (running copy: <path>)`, and the skill calls `director/` scripts from that `<path>`.
+`/<skill> headless [<target>] (running copy: <path>)` (the target is `plan #<n>` or `row <cell>`, none for `/roadmap`), and the skill calls `director/` scripts from that `<path>`.
 
 - **Turn it on**: add `Director: on <LocalHostName>` to `CLAUDE.md`, naming one Mac
-  (`scutil --get LocalHostName`), then commit it and push it to the default branch: the director reads the
+  (`scutil --get LocalHostName`); to name several, list them on the one line, space-separated
+  (`Director: on mac-a mac-b`: an older director reads that as a near-miss and stops, never runs), then commit it and push it to the default branch: the director reads the
   line there, so a plan branch that lacks it still runs. Every 5 minutes that Mac's director looks at GitHub and starts at most
   one run per repo: `/plan` for a draft plan or a `next` roadmap row, `/orchestrate` for an approved plan. It
   skips a repo while a plan is blocked on you, while a `claude` session is in the tree, or while the tree
   has uncommitted changes. With no open plan it routes from the default branch (a tree left on a merged plan
   branch switches back first).
+- **Several hosts** (the pin names two or more): a Mac works one plan at a time, and what it works it holds as a
+  `claim/<key>` branch on GitHub, pushed by the director (the key is the plan's `Roadmap row: <letter>`, else `plan-<n>`). Each
+  tick picks, in order: the open plan this Mac holds; a claim of this Mac's with no open plan (`/plan headless` runs again on that row);
+  an open plan nobody holds (claimed, then run); else, back on the default branch, the first `next` row nobody holds (claimed,
+  then planned). A plan or row another Mac holds is `skipped: claimed by <host>`, with no push. A Mac whose own plan is
+  blocked on you idles: it takes no second plan. A claim whose host left the pin is taken over (a lease on its sha: one Mac wins), and
+  any Mac's tick deletes a claim whose row is `done`, whose plan issue is closed, or whose `roadmap-<sha7>` is of an older HEAD. A one-host pin pushes no claim.
 - **Between plans**: no open plan and no `next` row runs `/roadmap headless`, which picks the next row itself
   and commits the roadmap; a low push names the pick with its Change log line, and the next tick plans it. A
   run that picks nothing is not repeated at the same HEAD (one low push): edit or push the roadmap to wake it.
   Roadmap `Status: done` makes no run: it logs `idle: roadmap done` and pushes once (low); set `Status: active` or run `/roadmap` to wake it.
+  With several hosts, a Mac holding no claim runs `/roadmap headless` while other hosts' plans are open and no row is left to claim, one Mac per HEAD
+  (`claim/roadmap-<sha7>`); the others are `skipped: roadmap claimed by <host>`.
 - **Background runs**: each run goes in the background, so one tick serves every repo. A repo whose run is
   still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac, set in
   `~/.config/cure/settings.env` ([Cap the director's runs](https://github.com/itrumper/cure/blob/main/dev_docs/operations.md#cap-the-directors-runs)
@@ -138,7 +150,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   one with its code instead, e.g. `decision: duplicate of #5 <code>`.
 - **Merge**: a finished plan merges headless only through `director/merge.sh` and only with the merge row
   (Flow step 4). A refusal (`security trigger: <paths>`, `skipped test: <file>`, or another reason) is a PR
-  comment and the "ready for review" push; the PR is yours. Interactive `/orchestrate` never merges.
+  comment and the "ready for review" push; the PR is yours. A ready PR whose head is behind its base runs `/orchestrate headless plan #<n>` once per (head, base), which catches up with `director/catchup.sh` in `itrumper/cure` before it can merge. Interactive `/orchestrate` never merges.
 - **Discuss first**: open `claude` in your own clone, not the director's tree (a session there makes the
   director skip the repo). Talk it through, then post the `decision:` comment.
 
@@ -149,6 +161,8 @@ flowchart LR
   R -- roadmap done, or<br>no pick at this HEAD --> W
   R -- ready PR --> P[push: ready<br>for review]
   R -- ready PR,<br>head CI failed,<br>first time --> H
+  R -- ready PR,<br>behind its base,<br>once per head --> H
+  R -- plan or row<br>another Mac holds --> W
   R -- no plan,<br>no next row --> Q[headless /roadmap:<br>pick a row,<br>push naming it]
   Q --> W
   R -- otherwise --> H[headless /plan<br>or /orchestrate]
