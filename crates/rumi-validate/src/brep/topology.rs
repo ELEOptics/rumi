@@ -1,0 +1,413 @@
+//! The referential and Euler–Poincaré checks of a [`Brep`] (spec E1-06, Checkers).
+
+use std::collections::BTreeSet;
+
+use rumi_brep::{Brep, TrimKind};
+
+use crate::{Check, Report, Site, Violation};
+
+fn fail(report: &mut Report, check: Check, site: Site, why: String) {
+    report.violations.push(Violation { check, site, why });
+}
+
+/// Referential integrity. Returns true when every id resolved, so the checks that follow may index.
+pub(crate) fn referential(b: &Brep, report: &mut Report) -> bool {
+    report.ran.push(Check::Referential);
+    let before = report.violations.len();
+    let c = Check::Referential;
+    let dangling = |report: &mut Report, site: Site, what: &str, id: usize, len: usize| {
+        let ok = id < len;
+        if !ok {
+            fail(
+                report,
+                c,
+                site,
+                format!("names {what} {id}, which does not exist"),
+            );
+        }
+        ok
+    };
+    let mut resolved = true;
+    for (i, e) in b.edges().iter().enumerate() {
+        resolved &= dangling(
+            report,
+            Site::BrepEdge(i),
+            "curve3d",
+            e.curve.index(),
+            b.curves3d().len(),
+        );
+        for v in e.vertices {
+            resolved &= dangling(
+                report,
+                Site::BrepEdge(i),
+                "vertex",
+                v.index(),
+                b.vertices().len(),
+            );
+        }
+        for t in &e.trims {
+            resolved &= dangling(
+                report,
+                Site::BrepEdge(i),
+                "trim",
+                t.index(),
+                b.trims().len(),
+            );
+        }
+    }
+    for (i, v) in b.vertices().iter().enumerate() {
+        for e in &v.edges {
+            resolved &= dangling(
+                report,
+                Site::BrepVertex(i),
+                "edge",
+                e.index(),
+                b.edges().len(),
+            );
+        }
+    }
+    for (i, t) in b.trims().iter().enumerate() {
+        if let Some(e) = t.edge {
+            resolved &= dangling(
+                report,
+                Site::BrepTrim(i),
+                "edge",
+                e.index(),
+                b.edges().len(),
+            );
+        }
+        for v in t.vertices {
+            resolved &= dangling(
+                report,
+                Site::BrepTrim(i),
+                "vertex",
+                v.index(),
+                b.vertices().len(),
+            );
+        }
+        resolved &= dangling(
+            report,
+            Site::BrepTrim(i),
+            "curve2d",
+            t.curve.index(),
+            b.curves2d().len(),
+        );
+        resolved &= dangling(
+            report,
+            Site::BrepTrim(i),
+            "loop",
+            t.loop_.index(),
+            b.loops().len(),
+        );
+    }
+    for (i, l) in b.loops().iter().enumerate() {
+        resolved &= dangling(
+            report,
+            Site::BrepLoop(i),
+            "face",
+            l.face.index(),
+            b.faces().len(),
+        );
+        for t in &l.trims {
+            resolved &= dangling(
+                report,
+                Site::BrepLoop(i),
+                "trim",
+                t.index(),
+                b.trims().len(),
+            );
+        }
+    }
+    for (i, f) in b.faces().iter().enumerate() {
+        resolved &= dangling(
+            report,
+            Site::BrepFace(i),
+            "surface",
+            f.surface.index(),
+            b.surfaces().len(),
+        );
+        for l in &f.loops {
+            resolved &= dangling(
+                report,
+                Site::BrepFace(i),
+                "loop",
+                l.index(),
+                b.loops().len(),
+            );
+        }
+    }
+    for (i, s) in b.shells().iter().enumerate() {
+        for f in &s.faces {
+            resolved &= dangling(
+                report,
+                Site::BrepShell(i),
+                "face",
+                f.index(),
+                b.faces().len(),
+            );
+        }
+    }
+    for s in b.solids() {
+        for sh in &s.shells {
+            resolved &= dangling(report, Site::Brep, "shell", sh.index(), b.shells().len());
+        }
+    }
+    if !resolved {
+        return false;
+    }
+
+    // Membership: loops and faces, trims and loops.
+    for (i, l) in b.loops().iter().enumerate() {
+        if !b.face(l.face).loops.iter().any(|x| x.index() == i) {
+            fail(
+                report,
+                c,
+                Site::BrepLoop(i),
+                format!("claims face {}, which does not list it", l.face.index()),
+            );
+        }
+        for t in &l.trims {
+            if b.trim(*t).loop_.index() != i {
+                fail(
+                    report,
+                    c,
+                    Site::BrepLoop(i),
+                    format!(
+                        "lists trim {}, which names loop {}",
+                        t.index(),
+                        b.trim(*t).loop_.index()
+                    ),
+                );
+            }
+        }
+    }
+    for (i, t) in b.trims().iter().enumerate() {
+        if !b.loop_(t.loop_).trims.iter().any(|x| x.index() == i) {
+            fail(
+                report,
+                c,
+                Site::BrepTrim(i),
+                format!("claims loop {}, which does not list it", t.loop_.index()),
+            );
+        }
+    }
+    // Back-references: an edge's trims and a vertex's edges match the trims' and edges' fields.
+    for (i, e) in b.edges().iter().enumerate() {
+        let stored: BTreeSet<usize> = e.trims.iter().map(|t| t.index()).collect();
+        let actual: BTreeSet<usize> = (0..b.trims().len())
+            .filter(|&t| b.trims()[t].edge.is_some_and(|x| x.index() == i))
+            .collect();
+        if stored != actual {
+            fail(
+                report,
+                c,
+                Site::BrepEdge(i),
+                format!("lists trims {stored:?}, but trims {actual:?} use it"),
+            );
+        }
+    }
+    for (i, v) in b.vertices().iter().enumerate() {
+        let stored: BTreeSet<usize> = v.edges.iter().map(|e| e.index()).collect();
+        let actual: BTreeSet<usize> = (0..b.edges().len())
+            .filter(|&e| b.edges()[e].vertices.iter().any(|x| x.index() == i))
+            .collect();
+        if stored != actual {
+            fail(
+                report,
+                c,
+                Site::BrepVertex(i),
+                format!("lists edges {stored:?}, but edges {actual:?} end at it"),
+            );
+        }
+    }
+    // Stored kinds agree with the edge's trim count.
+    for (i, t) in b.trims().iter().enumerate() {
+        let Some(e) = t.edge else {
+            if t.kind != TrimKind::Singular {
+                fail(
+                    report,
+                    c,
+                    Site::BrepTrim(i),
+                    "has no edge but is not singular".into(),
+                );
+            }
+            continue;
+        };
+        if t.kind == TrimKind::Slit {
+            continue;
+        }
+        let users = &b.edge(e).trims;
+        let same_loop = users.iter().all(|u| b.trim(*u).loop_ == t.loop_);
+        let expected = match users.len() {
+            1 => TrimKind::Boundary,
+            _ if same_loop => TrimKind::Seam,
+            _ => TrimKind::Mated,
+        };
+        if t.kind != expected {
+            fail(
+                report,
+                c,
+                Site::BrepTrim(i),
+                format!(
+                    "is {:?}, but its edge has {} trims, which makes it {expected:?}",
+                    t.kind,
+                    users.len()
+                ),
+            );
+        }
+    }
+    report.violations.len() == before
+}
+
+/// Euler–Poincaré per shell: V − E + F − R = 2 (1 − genus), V, E, F the distinct vertices, edges and faces
+/// reached from the shell's faces, R the inner loops (L − F), in integers. Every id must resolve.
+pub(crate) fn euler_poincare(b: &Brep, report: &mut Report) {
+    report.ran.push(Check::EulerPoincare);
+    for (si, shell) in b.shells().iter().enumerate() {
+        let faces: BTreeSet<usize> = shell.faces.iter().map(|f| f.index()).collect();
+        let (mut vs, mut es) = (BTreeSet::new(), BTreeSet::new());
+        let mut loops = 0usize;
+        for &f in &faces {
+            for &l in &b.faces()[f].loops {
+                loops += 1;
+                for &t in &b.loop_(l).trims {
+                    let t = b.trim(t);
+                    vs.extend(t.vertices.iter().map(|v| v.index()));
+                    es.extend(t.edge.map(|e| e.index()));
+                }
+            }
+        }
+        let rings = loops as i64 - faces.len() as i64;
+        let chi = vs.len() as i64 - es.len() as i64 + faces.len() as i64 - rings;
+        let want = 2 * (1 - i64::from(shell.genus));
+        if chi != want {
+            fail(
+                report,
+                Check::EulerPoincare,
+                Site::BrepShell(si),
+                format!(
+                    "has V {} - E {} + F {} - R {rings} = {chi}, but genus {} needs {want}",
+                    vs.len(),
+                    es.len(),
+                    faces.len(),
+                    shell.genus
+                ),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // oracle: property Euler-Poincare, Mantyla 1988 ch. 2 (a tetrahedron shell: V 4, E 6, F 4, R 0)
+    use rumi_brep::{BrepBuilder, LoopKind, TrimInput};
+    use rumi_core::units::{Length, Param, Point2, Point3};
+    use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+    use super::*;
+    use crate::Validate;
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn p2(x: f64, y: f64) -> Point2 {
+        Point2 {
+            x: Length::new(x),
+            y: Length::new(y),
+        }
+    }
+
+    fn knots() -> Vec<Param> {
+        [0., 0., 1., 1.].map(Param::new).to_vec()
+    }
+
+    /// A tetrahedron shell with `faces` of its four faces (each a triangle loop of three trims).
+    fn tetrahedron(faces: usize) -> rumi_brep::Brep {
+        let mut b = BrepBuilder::new();
+        let pts = [
+            p3(0., 0., 0.),
+            p3(1., 0., 0.),
+            p3(0., 1., 0.),
+            p3(0., 0., 1.),
+        ];
+        let verts: Vec<_> = pts.iter().map(|&p| b.add_vertex(p)).collect();
+        let dom = (Param::new(0.), Param::new(1.));
+        let patch = {
+            let net = vec![
+                vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+            ];
+            Surface::new(
+                1,
+                1,
+                knots(),
+                knots(),
+                net,
+                None::<Vec<Vec<rumi_core::units::Ratio>>>,
+            )
+            .unwrap()
+        };
+        let mut edges = std::collections::HashMap::new();
+        let mut ids = Vec::new();
+        // Faces as vertex cycles with outward-consistent travel: each edge is walked once each way.
+        let cycles = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+        for cyc in cycles.iter().take(faces) {
+            let s = b.add_surface(patch.clone());
+            let mut trims = Vec::new();
+            for k in 0..3 {
+                let (a, z) = (cyc[k], cyc[(k + 1) % 3]);
+                let key = (a.min(z), a.max(z));
+                let (edge, first) = *edges.entry(key).or_insert_with(|| {
+                    let c = b
+                        .add_curve3d(Curve3D::new(1, knots(), vec![pts[a], pts[z]], None).unwrap());
+                    (b.add_edge(c, dom, [verts[a], verts[z]]), a)
+                });
+                let pc = b.add_curve2d(
+                    Curve2D::new(1, knots(), vec![p2(0., 0.), p2(1., 0.)], None).unwrap(),
+                );
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(edge),
+                    vertices: [verts[a], verts[z]],
+                    reversed: first != a,
+                    kind: None,
+                    curve: pc,
+                    domain: dom,
+                }));
+            }
+            let l = b.add_loop(LoopKind::Outer, trims);
+            ids.push(b.add_face(s, false, vec![l], None));
+        }
+        let shell = b.add_shell(ids, 0);
+        b.add_solid(vec![shell]);
+        b.build().expect("the tetrahedron builds")
+    }
+
+    #[test]
+    fn euler_counts_a_tetrahedron_shell() {
+        let b = tetrahedron(4);
+        assert_eq!(
+            (b.vertices().len(), b.edges().len(), b.faces().len()),
+            (4, 6, 4)
+        );
+        let report = b.validate();
+        assert_eq!(report.ran(), [Check::Referential, Check::EulerPoincare]);
+        assert!(report.is_pass(), "{report}");
+    }
+
+    #[test]
+    fn missing_face_breaks_euler() {
+        let report = tetrahedron(3).validate();
+        assert_eq!(report.ran(), [Check::Referential, Check::EulerPoincare]);
+        assert_eq!(report.violations().len(), 1, "{report}");
+        let v = &report.violations()[0];
+        assert_eq!(
+            (v.check, &v.site),
+            (Check::EulerPoincare, &Site::BrepShell(0))
+        );
+    }
+}
