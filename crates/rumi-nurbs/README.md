@@ -1,0 +1,20 @@
+# rumi-nurbs
+
+NURBS curves (2D pcurves, 3D) and tensor-product surfaces, with the B-spline and rational evaluation moved
+from phos-core (spec `agent_docs/specs/E1-05-nurbs-move.md`, ADR-0013). Depends on `rumi-core` and
+`thiserror` only.
+
+Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, branch `main`).
+
+## Key types
+- `Curve2D`, `Curve3D`, `Surface`: built only through `new`, which checks degree, knots, control points and
+  weights (`CONVENTIONS.md`, NURBS and surfaces). A value that exists passes every check.
+- `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
+- `Curve2D::{evaluate, derivatives}`, same for `Curve3D`: point and derivatives `0..=order`, order at most 2, above that
+  `NotImplemented` (A3.2, A4.2), one routine in `src/curve.rs` for 2D, 3D, rational or not. A parameter outside the domain is an error.
+- `Surface::{evaluate, partials}`: the point and `[S, S_u, S_v, S_uu, S_uv, S_vv]` (prefix for order 0, 1, 2; above that
+  `NotImplemented`), one routine in `src/surface.rs` for rational or not (A3.6, A4.4). A parameter outside the domain is an error.
+
+## Test
+`cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry
+0.5 (dev-dependency) and the closed-form circle and cylinder.

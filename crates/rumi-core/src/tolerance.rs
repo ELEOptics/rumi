@@ -1,6 +1,6 @@
 //! Every tolerance rumi uses, typed by kind, each with a unit and a justification (`CONVENTIONS.md`).
 
-use crate::units::{Length, Ratio, Temperature};
+use crate::units::{Length, Param, Ratio, Temperature};
 
 /// A distance tolerance, in mm.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -20,6 +20,18 @@ pub struct TempTol(Temperature);
 impl TempTol {
     /// The tolerance as a temperature difference.
     pub const fn kelvin(self) -> Temperature {
+        self.0
+    }
+}
+
+/// A parameter-space tolerance: dimensionless, in the parameter space of a specific curve or surface.
+/// Never compare it to a distance.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct ParamTol(Param);
+
+impl ParamTol {
+    /// The tolerance as a parameter-space quantity.
+    pub const fn param(self) -> Param {
         self.0
     }
 }
@@ -78,9 +90,74 @@ pub const XCHECK_T: TempTol = TempTol(Temperature::new(1e-3));
 /// u by 1e-3 or more.
 pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
 
+/// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
+/// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
+/// 1e-12 (fraction of the knot scale). It is thousands of ULP at unit scale and far below any step a
+/// solver takes on purpose; phos-core's `KNOT_TOLERANCE`, unchanged.
+pub const KNOT_ROUND_OFF: ParamTol = ParamTol(Param::new(1e-12));
+
+/// A basis value at or below this is zero in the `saved` update of the basis algorithms (A2.2, A2.3).
+/// `f64::EPSILON`, about 2.2e-16. It replaces `relative_eq!(x, 0.0)`, which compares to `f64::EPSILON`,
+/// so behaviour is unchanged. Basis values are in [0, 1], so absolute equals relative.
+pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
+
+/// Oracle comparison for truck, closed-form and book-example values:
+/// `abs(a - b) <= NURBS_ORACLE * max(1, abs(b))`. 1e-9 (dimensionless). Both sides are f64 evaluations of
+/// the same function by different algorithms: rational second derivatives carry error about
+/// `cond * 1e-16`, with weights in [0.5, 2] and coordinates in [-10, 10] giving `cond` up to about 1e3,
+/// so about 1e-13; 1e-9 is four decades above that. A wrong term in a derivative changes a value by
+/// order 1e-2 or more, five decades above. If a proptest finds a case between 1e-13 and 1e-9, widen
+/// nothing: file a CR.
+pub const NURBS_ORACLE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// Step of the central difference that stands in for truck-geometry 0.5's `uuder` and `vvder`, which are
+/// wrong on rational surfaces of degree 3 in the differentiated direction (`11-quirks.md`). 1e-6 (a
+/// parameter distance, in the surface's own knot units). Spans of the oracle's surfaces are at least 0.05
+/// (knots `L * s / 20`, `L >= 1`), so a step never reaches a knot from a span centre. Truncation of the
+/// central difference is `h^2/6 * f'''` and round-off is `eps * f' / h`. On a span of 0.05 with weights in
+/// [0.5, 2] and coordinates to 10, `f'''` reaches about 2.5e7 (CR #763; 1e4 was a wrong estimate) and `f'`
+/// about 1e3. At 1e-6 the first is about 4e-6 and the second about 2e-7 (`eps` 2.2e-16 times 1e3 over
+/// 1e-6), both under `NURBS_FD_ORACLE` (1e-5); at 1e-5 the first was 4e-4 on the worst surfaces. At the ends of
+/// the knot range the difference is one-sided, the
+/// second-order three-point form `(-3 f(a) + 4 f(a + h) - f(a + 2h)) / 2h` (truncation `h^2/3 * f'''`), so
+/// it never leaves the range.
+pub const NURBS_FD_STEP: ParamTol = ParamTol(Param::new(1e-6));
+
+/// The oracle comparison for a second partial taken as a difference of truck's first partials:
+/// `abs(a - b) <= NURBS_FD_ORACLE * max(1, abs(b))`. 1e-5 (dimensionless). The difference carries the
+/// truncation and round-off error of `NURBS_FD_STEP` (about 4e-6 truncation plus 2e-7 round-off at worst, on the
+/// same `max(1, |b|)` scale), so 1e-5 clears it. A wrong term in a second partial changes it by order
+/// 1e-2 or more, three decades above. Looser than `NURBS_ORACLE` because a difference is not exact.
+pub const NURBS_FD_ORACLE: RelTol = RelTol(Ratio::new(1e-5));
+
+/// The oracle comparison for geomdl values rounded to 3 decimals. 1e-3 (dimensionless). Rounding errs by
+/// up to 5e-4 per component; this is twice that. Same `max(1, abs(b))` scaling as `NURBS_ORACLE`.
+pub const ROUNDED_3DP: RelTol = RelTol(Ratio::new(1e-3));
+
+/// The oracle comparison for values rounded to 4 decimals. 1e-4 (dimensionless). Rounding errs by up to
+/// 5e-5 per component; this is twice that. Same scaling as `NURBS_ORACLE`.
+pub const ROUNDED_4DP: RelTol = RelTol(Ratio::new(1e-4));
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn param_tol_is_dimensionless() {
+        // A `ParamTol` reads back as a `Param`, never a `Length`; the constants are ordered
+        // round-off above the basis zero, and both are far under any step taken on purpose.
+        let round_off: Param = KNOT_ROUND_OFF.param();
+        let zero: Param = BASIS_ZERO.param();
+        assert_eq!(zero.value(), f64::EPSILON);
+        assert!(zero.value() > 0.0);
+        assert!(zero < round_off);
+        assert!(round_off.value() <= 1e-9);
+        assert!(NURBS_ORACLE < NURBS_FD_ORACLE);
+        assert!(NURBS_FD_ORACLE < ROUNDED_4DP);
+        assert!(NURBS_FD_STEP.param().value() > 0.0);
+        assert!(NURBS_ORACLE < ROUNDED_4DP);
+        assert!(ROUNDED_4DP < ROUNDED_3DP);
+    }
 
     #[test]
     fn xcheck_tolerances_are_positive() {

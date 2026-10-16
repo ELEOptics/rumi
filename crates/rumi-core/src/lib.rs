@@ -122,6 +122,12 @@ pub mod units {
         "1 (dimensionless)"
     );
 
+    quantity!(
+        /// Curve or surface parameter, in the knot range (not normalised).
+        Param,
+        "1 (dimensionless)"
+    );
+
     /// mm per m.
     const MM_PER_M: f64 = 1000.0;
     /// 0 °C in K.
@@ -152,6 +158,30 @@ pub mod units {
     /// A point in a right-handed frame, coordinates in mm.
     #[derive(Debug, Clone, Copy, PartialEq, Default)]
     pub struct Point3 {
+        pub x: Length,
+        pub y: Length,
+        pub z: Length,
+    }
+
+    /// A point in a 2D frame (a pcurve point), coordinates in mm.
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct Point2 {
+        pub x: Length,
+        pub y: Length,
+    }
+
+    /// A 2D vector: a position vector, or a derivative whose components are mm per
+    /// `Param^k` for the order `k` the call fixed (a unit by contract, not by type).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct Vector2 {
+        pub x: Length,
+        pub y: Length,
+    }
+
+    /// A 3D vector: a position vector, or a derivative whose components are mm per
+    /// `Param^k` for the order `k` the call fixed (a unit by contract, not by type).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct Vector3 {
         pub x: Length,
         pub y: Length,
         pub z: Length,
@@ -189,6 +219,33 @@ pub mod units {
         }
 
         #[test]
+        fn parameter_round_trips() {
+            assert_eq!(Param::new(0.75).value(), 0.75);
+            assert_eq!(Param::default().value(), 0.0);
+        }
+
+        #[test]
+        fn point2_holds_mm() {
+            let p = Point2 {
+                x: Length::new(1.5),
+                y: Length::from_m(0.002),
+            };
+            assert_eq!(p.x.value(), 1.5);
+            assert_eq!(p.y.value(), 2.0);
+            let v = Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(2.0),
+                z: Length::new(3.0),
+            };
+            assert_eq!(v.z.value(), 3.0);
+            let w = Vector2 {
+                x: Length::new(4.0),
+                y: Length::new(5.0),
+            };
+            assert_eq!(w.y.value(), 5.0);
+        }
+
+        #[test]
         fn temperature_round_trips_through_celsius() {
             assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
             let t = Temperature::new(1000.0);
@@ -199,7 +256,7 @@ pub mod units {
 
 pub use units::{
     BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff, Length,
-    Point3, Ratio, SpecificHeat, Stress, Temperature,
+    Param, Point2, Point3, Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3,
 };
 
 #[cfg(test)]

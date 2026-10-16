@@ -72,6 +72,9 @@ x = 1'
 expect fail '11 py code change fails' -e 's|os.getcwd()|os.getpid()|'
 expect pass '12 py docstring and # lines in separate hunks pass' -e 's|More text.|Other text.|' -e 's|# trailing|# other|'
 expect fail '13 py line after docstring is not exempt' -e 's|^import os|import sys|'
+expect fail '14 py moving the closing triple quote over code fails' -e '6d' -e '/^import os/a\
+"""'
+expect fail '15 py text on the closing triple-quote line fails' -e 's|^"""$|End."""|'
 f=crates/a/src/lib.rs
 
 # 6: the same comment-only change, committed, in range mode `a..` (a..HEAD)

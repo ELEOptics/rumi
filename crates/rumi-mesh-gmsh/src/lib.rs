@@ -80,7 +80,7 @@ impl std::fmt::Display for Error {
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
-            Error::Names(e) => write!(f, "gmsh names.json: {e}"),
+            Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
             Error::RegionName { detail } => write!(f, "gmsh names.json: {detail}"),
             // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
