@@ -99,6 +99,7 @@ fn recorded_summaries_reproduce() {
         assert_eq!(got.free_curves, recorded.free_curves, "{stem}");
         assert_eq!(got.volumes.len(), recorded.volumes.len(), "{stem}");
         for (g, r) in got.volumes.iter().zip(&recorded.volumes) {
+            assert_eq!(g.tag, r.tag, "{stem}");
             assert_eq!(
                 (g.faces, g.edges, g.degenerate_edges),
                 (r.faces, r.edges, r.degenerate_edges),
