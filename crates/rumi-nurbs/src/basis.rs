@@ -296,7 +296,7 @@ pub(crate) fn derivative(
     // Compute the derivatives
     // The zeroth derivative is just the function value
     let mut derivatives = vec![fn_vals[0][degree]];
-    for k in 1..derivative_order + 1 {
+    for k in 1..derivative_order.min(degree) + 1 {
         let mut fn_column = fn_vals.iter().map(|v| v[degree - k]).collect::<Vec<_>>();
         // Compute table of width k
         for j in 1..k + 1 {
@@ -322,6 +322,8 @@ pub(crate) fn derivative(
         }
         derivatives.push(fn_column[0]);
     }
+    // Orders above the degree are zero (A2.5 requires `n <= p`).
+    derivatives.resize(derivative_order + 1, 0.0);
     derivatives
 }
 
@@ -673,5 +675,15 @@ mod tests {
                 assert!(close(d, t), "{} vs {}", d, t);
             }
         }
+    }
+
+    // oracle: paper Piegl and Tiller, A2.5 precondition n <= p (a degree-p polynomial's derivatives above p are 0)
+    #[test]
+    fn derivative_above_degree_is_zero() {
+        let at_degree = derivative(2, &EX2_3_KNOTS, 2.5, 4, 2);
+        let above = derivative(2, &EX2_3_KNOTS, 2.5, 4, 3);
+        assert_eq!(above.len(), 4);
+        assert_eq!(above[..3], at_degree[..]);
+        assert_eq!(above[3], 0.0);
     }
 }
