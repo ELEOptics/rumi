@@ -1,4 +1,4 @@
-# Plan #834: STEP reader
+# Plan [#834]: STEP reader
 
 Status: draft
 Branch: `plan/834-step-reader` PR: #<pr> Depends on: plan [#774] Roadmap: `agent_docs/roadmap.md`, row P
@@ -51,8 +51,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 - Subprocess boundary and clean room: OCCT runs only inside Gmsh's Python wheel as a separate process; no OCCT,
   Gmsh or truck-stepio internals are read beyond public docs (ADR-0002). truck and foxtrot stay reading references.
 - `rumi-step` is a data crate (README layer diagram), so it never depends on `rumi-validate` outside
-  `[dev-dependencies]` (CLAUDE.md Invariants). `read(bytes, tolerance: DistTol, checker: impl BrepChecker + Clone +
-  'static)` passes the checker to each `BrepBuilder::new` (ADR-0026); the tests pass `BrepChecks` and also call
+  `[dev-dependencies]` (CLAUDE.md Invariants). `read(bytes, tolerance: DistTol, checker: impl BrepChecker + Clone + 'static)` passes the checker to each `BrepBuilder::new` (ADR-0026); the tests pass `BrepChecks` and also call
   `rumi_validate` on each `Brep`, so a failure is a `Report` naming the fixture, in every build profile. Entity
   tolerances come from the importer's tolerance (default `IMPORT_BOOLEAN`, ADR-0027; adjustable, the user 2026-10-14).
 - The oracle's values are recorded once per fixture (`<stem>.oracle.json`, with the Gmsh and OCCT versions), so
@@ -120,8 +119,7 @@ the seven recorded summaries reproduce); `cargo test -p rumi-brep -p rumi-valida
 
 ### M2: parser decided, planar fixtures read GitHub: `P834 M2: STEP parser and planar fixtures`
 
-Demo: ADR-0028 decided and the E3-06 spec approved on their escalation; `cargo test -p rumi-step --test fixtures
-planar` green: bar, two_slab, cutters and overlap3 pass `Check::BREP` and match the recorded oracle; a torus is a
+Demo: ADR-0028 decided and the E3-06 spec approved on their escalation; `cargo test -p rumi-step --test fixtures planar` green: bar, two_slab, cutters and overlap3 pass `Check::BREP` and match the recorded oracle; a torus is a
 typed error. Proves: O3, O6
 
 | Issue | Work item | Approach | Files | Test | After |
@@ -178,11 +176,14 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: cut to Non-goals: torus and other unused surfaces, reading STEP pcurves, `heal` and `tessellate`, face names (row: Choose, add or reorder rows).
 - 2026-10-16 plan critic (fable), applied: [#799]'s face-to-loop half is already enforced by `build()` and unreachable, so O2 has three tests (finding 1); `read` takes the checker and `rumi-validate` is a dev-dependency (2); the pcurve fit is judged by 3D distance against the edge tolerance (3); inversion's two tolerances in `rumi-core::tolerance` (4); both assembly chains named, the Cooke's in M4 (5); `CLAUDE.md` and `README.md` in the ADR items and Core list (6); recorded oracle summaries instead of live Gmsh in `rumi-step`'s tests (7); O4 and O5's counting definition approved on the spec escalation (8); the analytic constructors and inversion run during that escalation (9); Non-goals label (10); `ORACLE_BBOX` instead of `PROBE` (11); the cone to M4 (12); arcs and surfaces one item, 16 items (13); a placement unit test and real alternatives in the topology and geometry cells (14, applied in part: one topology item kept, its reason restated); tool `gmsh-step-import` (15); a `rumi-nurbs` API risk row (16). Rejected: listing the release test in `CLAUDE.md`'s gate stages (6, part): "test" already covers it.
 - 2026-10-16 headless: no Approach cell contested: every critic alternative is applied or ruled out by its cell's reason.
+- 2026-10-16 [#835] (user): gmsh
 
-[#81]: https://github.com/ELEOptics/rumi/issues/81
-[#87]: https://github.com/ELEOptics/rumi/issues/87
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
 [#800]: https://github.com/ELEOptics/rumi/issues/800
+[#81]: https://github.com/ELEOptics/rumi/issues/81
 [#826]: https://github.com/ELEOptics/rumi/issues/826
 [#832]: https://github.com/ELEOptics/rumi/issues/832
+[#834]: https://github.com/ELEOptics/rumi/issues/834
+[#835]: https://github.com/ELEOptics/rumi/issues/835
+[#87]: https://github.com/ELEOptics/rumi/issues/87
