@@ -4,12 +4,8 @@
 //! As in `curve.rs`, a B-spline surface is the NURBS surface with every weight 1. Crate-private: the
 //! signatures take bare `f64` arrays, which ADR-0009 forbids in a public one.
 
+use crate::curve::binomial;
 use crate::{Error, basis};
-
-/// `n` choose `k` for `n <= 2`.
-fn binomial(n: usize, k: usize) -> f64 {
-    (1..=k).fold(1.0, |acc, i| acc * (n + 1 - i) as f64 / i as f64)
-}
 
 /// The partial derivatives `S_kl` with `k + l <= order`, in the order `[S, S_u, S_v, S_uu, S_uv, S_vv]`
 /// (`order` at most 2): by total order, then falling power of `u`. `points[i][j]` is along `u` by `v`.
@@ -65,7 +61,7 @@ pub(crate) fn partials(
     for (idx, &(k, l)) in slots.iter().enumerate() {
         let mut c = numerators[idx].0;
         let mut subtract = |i: usize, j: usize| {
-            let f = binomial(k, i) * binomial(l, j) * weight(i, j);
+            let f = binomial(k, i) as f64 * binomial(l, j) as f64 * weight(i, j);
             let s = out[slots.iter().position(|&s| s == (k - i, l - j)).unwrap()];
             for (cd, sd) in c.iter_mut().zip(s) {
                 *cd -= f * sd;

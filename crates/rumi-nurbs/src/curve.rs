@@ -87,7 +87,7 @@ pub(crate) fn derivative_control_points<const D: usize>(
 }
 
 /// `n` choose `k`, exact for the small `n` here (`n <= order`).
-fn binomial(n: usize, k: usize) -> usize {
+pub(crate) fn binomial(n: usize, k: usize) -> usize {
     (1..=k).fold(1, |acc, i| acc * (n + 1 - i) / i)
 }
 
@@ -96,6 +96,17 @@ mod tests {
     use super::*;
     use rumi_core::tolerance::{NURBS_ORACLE, ROUNDED_4DP, RelTol};
     use std::f64::consts::PI;
+
+    #[test]
+    fn binomial_matches_pascals_triangle() {
+        // oracle: closed-form Pascal's triangle
+        let rows: [&[usize]; 4] = [&[1], &[1, 1], &[1, 2, 1], &[1, 3, 3, 1]];
+        for (n, row) in rows.iter().enumerate() {
+            for (k, &want) in row.iter().enumerate() {
+                assert_eq!(binomial(n, k), want, "C({n},{k})");
+            }
+        }
+    }
 
     /// `abs(a - b) <= tol * max(1, abs(b))` per component (spec E1-05, Tolerances).
     fn close<const D: usize>(a: &[f64; D], b: &[f64; D], tol: RelTol) -> bool {
