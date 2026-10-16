@@ -176,7 +176,7 @@ Demo: the approved spec on its issue; `cargo test -p rumi-nurbs` runs `curves_ma
 | [#757] | `basis::value` (A2.4) returns 1 for the last basis function only at the last knot, not at any `u` (review M2 round 2, finding 1) | forced (A2.4's special case is `u == U[m]`; local support, Ex. 2.3); A2.4 is outside the spec's moved-unchanged list (E1-05:89); considered leaving it until `value` has a caller (a known wrong value in moved code) | `crates/rumi-nurbs/src/basis.rs` | `last_basis_fn_is_zero_outside_its_support` (oracle: `paper` A2.4, Ex. 2.3) | [#753] |
 | [#758] | `basis::derivative` (A2.5) with order above the degree zero-fills the higher orders instead of panicking (review M2 round 2, finding 2) | clamp to `derivative_order.min(degree)` because `basis::derivatives` and `curve.rs:73` already do; considered returning an error (a signature change for dead code) | `crates/rumi-nurbs/src/basis.rs` | `derivative_above_degree_is_zero` (oracle: `paper` A2.5 precondition `n <= p`) | [#757] |
 
-### M3: NURBS surfaces GitHub: `P729 M3: NURBS surfaces`
+### M3: NURBS surfaces ✅ done 2026-10-15 GitHub: `P729 M3: NURBS surfaces`
 
 Demo: `cargo test -p rumi-nurbs` all green, no ignored test; the README's key types list curves and surfaces. Proves: O4
 
@@ -225,6 +225,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: review M3 round 1: 2 blocking. Finding 1 is filed as CR [#763] (`NURBS_FD_STEP` makes O4 flaky). It changes an acceptance test's tolerance and an approved spec row, so it goes to the user (row: changing an oracle or acceptance test). Finding 2 is CR [#764] (the surface tests the spec moves are missing): accepted, because it adds what the approved spec requires, and it becomes [#765] (row: Split, CR triage). Backlog findings 3, 6 and 5 are pulled in as [#766], [#767] and [#768]; finding 4 is left as [#769] (row: milestone acceptance within the plan).
 - 2026-10-15 [#770] (user): accept. CR [#763] (`NURBS_FD_STEP` = 1e-5 makes O4's `surfaces_match_truck` flaky) accepted.
 - 2026-10-15 headless: CR [#763] labelled `cr:accepted`. Its fix is [#771] in M3. It changes O4's step constant, which the PR's `tests-changed-approved` label already has to cover (ADR-0011).
+- 2026-10-15 headless: review M3 round 2: 0 blocking, all three carried CRs ([#760], [#763], [#764]) resolved, 2 backlog, nothing pulled in. The findings are filed as [#772] (truck's quirk text still says rational degree 3 only, in `tolerance.rs`, the E1-05 spec and `oracle.rs`) and [#773] (the E1-05 New tests list omits [#771]'s test) and left for the user, because both change E1-05, an approved spec, which is Core. M3 is ticked. There are no CI checks (row: milestone acceptance within the plan).
+- 2026-10-15 headless: M3 accepted. Every acceptance test has a machine oracle: O4 is `reference` truck-geometry 0.5 (S_uu, S_vv by a central difference, CR [#760]) and `closed-form` the cylinder patch, approved on [#741] (row: milestone acceptance within the plan).
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -272,3 +274,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#769]: https://github.com/ELEOptics/rumi/issues/769
 [#770]: https://github.com/ELEOptics/rumi/issues/770
 [#771]: https://github.com/ELEOptics/rumi/issues/771
+[#772]: https://github.com/ELEOptics/rumi/issues/772
+[#773]: https://github.com/ELEOptics/rumi/issues/773
