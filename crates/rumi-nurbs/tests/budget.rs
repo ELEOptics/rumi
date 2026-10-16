@@ -73,7 +73,6 @@ fn curve_evaluation_allocates_independent_of_n() {
 }
 
 #[test]
-#[ignore = "#769: surface evaluation still copies the whole net per call"]
 fn surface_evaluation_allocates_independent_of_net() {
     // oracle: spec E1-05 budget; metamorphic: 8 x 8 vs 64 x 64 points allocate the same bytes
     let bytes = |n: usize| {

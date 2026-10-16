@@ -204,10 +204,10 @@ pub struct Curve3D(Raw<3>);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
     degrees: (usize, usize),
-    knots_u: Vec<Param>,
-    knots_v: Vec<Param>,
-    control_points: Vec<Vec<Point3>>,
-    weights: Option<Vec<Vec<Ratio>>>,
+    knots_u: Vec<f64>,
+    knots_v: Vec<f64>,
+    points: Vec<Vec<[f64; 3]>>,
+    weights: Option<Vec<Vec<f64>>>,
 }
 
 impl Curve2D {
@@ -329,12 +329,24 @@ impl Surface {
             }
             ws.iter().flatten().try_for_each(|&w| check_weight(w))?;
         }
+        // Unit-free copies, made once so evaluation allocates nothing in proportion to the net.
         Ok(Self {
             degrees: (degree_u, degree_v),
-            knots_u,
-            knots_v,
-            control_points,
-            weights,
+            knots_u: knots_u.iter().map(|k| k.value()).collect(),
+            knots_v: knots_v.iter().map(|k| k.value()).collect(),
+            points: control_points
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|q| [q.x.value(), q.y.value(), q.z.value()])
+                        .collect()
+                })
+                .collect(),
+            weights: weights.map(|ws| {
+                ws.iter()
+                    .map(|r| r.iter().map(|w| w.value()).collect())
+                    .collect()
+            }),
         })
     }
     /// The degrees `(u, v)`.
@@ -344,11 +356,11 @@ impl Surface {
     /// The parameter domains `((u_min, u_max), (v_min, v_max))`.
     pub fn domains(&self) -> ((Param, Param), (Param, Param)) {
         let (du, dv) = self.degrees;
-        let nu = self.control_points.len();
-        let nv = self.control_points[0].len();
+        let nu = self.points.len();
+        let nv = self.points[0].len();
         (
-            (self.knots_u[du], self.knots_u[nu]),
-            (self.knots_v[dv], self.knots_v[nv]),
+            (Param::new(self.knots_u[du]), Param::new(self.knots_u[nu])),
+            (Param::new(self.knots_v[dv]), Param::new(self.knots_v[nv])),
         )
     }
     /// True when weights were given.
@@ -382,28 +394,12 @@ impl Surface {
         if order > MAX_DERIVATIVE_ORDER {
             return Err(not_implemented("nurbs surface partials above order 2"));
         }
-        let knots_u: Vec<f64> = self.knots_u.iter().map(|k| k.value()).collect();
-        let knots_v: Vec<f64> = self.knots_v.iter().map(|k| k.value()).collect();
-        let points: Vec<Vec<[f64; 3]>> = self
-            .control_points
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|q| [q.x.value(), q.y.value(), q.z.value()])
-                    .collect()
-            })
-            .collect();
-        let weights: Option<Vec<Vec<f64>>> = self.weights.as_ref().map(|ws| {
-            ws.iter()
-                .map(|r| r.iter().map(|w| w.value()).collect())
-                .collect()
-        });
         Ok(surface::partials(
             self.degrees,
-            &knots_u,
-            &knots_v,
-            &points,
-            weights.as_deref(),
+            &self.knots_u,
+            &self.knots_v,
+            &self.points,
+            self.weights.as_deref(),
             u.value(),
             v.value(),
             order,
