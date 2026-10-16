@@ -1,4 +1,4 @@
-//! Planar geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `VECTOR`,
+//! Planar geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`,
 //! `AXIS2_PLACEMENT_3D`, `LINE` and `PLANE` become `rumi-nurbs` degree-1 curves and surfaces, in mm.
 //! Any other entity named is [`Error::Unsupported`].
 
@@ -102,29 +102,6 @@ impl<'a> Geometry<'a> {
             id,
             entity: "DIRECTION",
             detail: "zero or non-finite direction".into(),
-        })
-    }
-
-    /// A `VECTOR` as its direction times its magnitude, in mm.
-    pub fn vector(&self, id: u64) -> Result<Vector3, Error> {
-        let (_, ps) = self.get(id, "VECTOR")?;
-        let d = self.direction(Self::reference(id, "VECTOR", ps, 1)?)?;
-        let m = match ps.get(2) {
-            Some(P::Real(x)) => *x,
-            Some(P::Int(i)) => *i as f64,
-            _ => {
-                return Err(Error::BadParameter {
-                    id,
-                    entity: "VECTOR",
-                    detail: "magnitude is not a number".into(),
-                });
-            }
-        };
-        let k = m * self.scale;
-        Ok(Vector3 {
-            x: Length::new(d[0] * k),
-            y: Length::new(d[1] * k),
-            z: Length::new(d[2] * k),
         })
     }
 
@@ -307,6 +284,20 @@ mod tests {
              #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
         );
         parse(text.as_bytes()).unwrap()
+    }
+
+    // oracle: fixture bar.step edge #21 runs from vertex #22 (point #23) to vertex #24 (point #25); its
+    // LINE #27 is bounded by those two points, not by its VECTOR #29.
+    #[test]
+    fn line_is_bounded_by_its_edge_vertices() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+        let f = parse(&std::fs::read(&path).unwrap()).unwrap();
+        let g = Geometry::new(&f).unwrap();
+        let (a, b) = (g.point(23).unwrap(), g.point(25).unwrap());
+        let c = g.line(27, a, b).unwrap();
+        assert_eq!(c.evaluate(Param::new(0.0)).unwrap(), a);
+        assert_eq!(c.evaluate(Param::new(1.0)).unwrap(), b);
     }
 
     #[test]

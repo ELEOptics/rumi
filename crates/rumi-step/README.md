@@ -13,7 +13,7 @@ analytic and B-spline entities land with the plan #834 items after them.
   `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number or anything else outside the
   grammar is `Error::Parse { offset, detail }`.
 - `geometry::Geometry::new(&File)` indexes instances and reads the length unit (`SI_UNIT` metre with no, milli, centi
-  or kilo prefix; else `Error::Units`). `point`, `vector`, `frame` (right-handed: Z = `axis`, X =
+  or kilo prefix; else `Error::Units`). `point`, `frame` (right-handed: Z = `axis`, X =
   `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
