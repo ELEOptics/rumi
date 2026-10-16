@@ -214,6 +214,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: review M2 round 2: 0 blocking, all five carried CRs resolved; backlog findings 1 and 2 pulled in as [#757], [#758] (small, named, in `basis.rs`, which M2 changed), so M2 is not ticked until a later round says 0 blocking with nothing pulled in (row: milestone acceptance within the plan).
 - 2026-10-15 headless: review M2 round 3: 0 blocking, all five carried CRs resolved, 1 backlog, nothing pulled in. The backlog finding is filed as [#759] and not pulled in, because the fix it names makes only the order-0 entry of `basis::derivative` at the last knot consistent; orders 1..n need a left-limit design the finding does not give. M2 is ticked. The full `scripts/check.sh` is green on cfa45ca (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-15 headless: M2 accepted. Every acceptance test has a machine oracle: the spec is approved on [#741], and O3 is `reference` truck-geometry and `closed-form` circle (row: milestone acceptance within the plan).
+- 2026-10-15 [#761] (user): accept. CR [#760] (O4's truck-geometry 0.5 oracle is wrong for S_uu and S_vv on rational degree-3 surfaces) accepted.
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -248,4 +249,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#757]: https://github.com/ELEOptics/rumi/issues/757
 [#758]: https://github.com/ELEOptics/rumi/issues/758
 [#759]: https://github.com/ELEOptics/rumi/issues/759
+[#760]: https://github.com/ELEOptics/rumi/issues/760
+[#761]: https://github.com/ELEOptics/rumi/issues/761
 [#94]: https://github.com/ELEOptics/rumi/issues/94
