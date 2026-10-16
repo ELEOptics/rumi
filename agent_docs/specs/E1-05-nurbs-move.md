@@ -1,6 +1,6 @@
 # E1-05 ([#730]): NURBS move, phos-core to rumi-nurbs
 
-- Status: draft
+- Status: approved
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed. (A2.1-A2.3 basis, A3.1-A3.6 B-spline, A4.1-A4.4 rational), as implemented in ELEO's phos-core `tools/src/geometry/{b_spline.rs,b_spline/,nurbs/}` (moves under ADR-0013, no relicensing); oracle references truck-geometry 0.5.0 (Apache-2.0, `06-licenses.md:10`: read, port, depend) and the closed-form circle and cylinder (The NURBS Book, §7.3)
 - Crate: `rumi-nurbs`. Public entry points (all `rumi-core` types, ADR-0009):
   `Curve2D::new(degree: usize, knots: Vec<Param>, control_points: Vec<Point2>, weights: Option<Vec<Ratio>>) -> Result<Curve2D, Error>`,

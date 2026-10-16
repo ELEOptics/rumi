@@ -199,6 +199,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: backlog [#738], [#739] into M1 (review M1 round 1, findings 1 and 2; row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-15 headless: review M1 round 2: 0 blocking, 1 backlog, nothing pulled in. The backlog item is filed as [#740] and left for the user, because it changes E8-01, an approved spec, which is Core. M1 is ticked. The full `scripts/check.sh` is green on 36e1fc4 (through `scripts/push.sh`), and there are no CI checks (row: milestone acceptance within the plan).
 - 2026-10-15 headless: M1 accepted. Every acceptance test has a machine oracle (O1 and O2 are `spec`), and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-10-15 [#741] (user): approve. The E1-05 spec goes `draft` to `approved`; O3/O4 oracles (truck-geometry 0.5 reference, closed-form circle and cylinder) and `truck-geometry = "0.5.0"` as a `rumi-nurbs` dev-dependency accepted as written.
 
 [#287]: https://github.com/ELEOptics/rumi/issues/287
 [#659]: https://github.com/ELEOptics/rumi/issues/659
@@ -215,4 +216,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#738]: https://github.com/ELEOptics/rumi/issues/738
 [#739]: https://github.com/ELEOptics/rumi/issues/739
 [#740]: https://github.com/ELEOptics/rumi/issues/740
+[#741]: https://github.com/ELEOptics/rumi/issues/741
 [#94]: https://github.com/ELEOptics/rumi/issues/94
