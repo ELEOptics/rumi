@@ -3,6 +3,8 @@
 # --fast: per work item, only the crates the uncommitted change touches (seconds, not minutes),
 #         and the script tests when scripts/ changed.
 #         The orchestrator runs the full gate after each wave (agent_docs/agents/workflow.md).
+# The full gate also runs the release-only brep_hook test (release_build_skips_the_checker),
+#         which a debug `cargo test --workspace` compiles out.
 # The full gate builds the docs site (zensical.toml): needs network on a cold uvx cache.
 set -eu
 cd "$(dirname "$0")/.."
@@ -41,5 +43,6 @@ sh scripts/test-scripts.sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test --release -p rumi-validate --test brep_hook
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 [ ! -f zensical.toml ] || uvx zensical@0.0.67 build --strict
