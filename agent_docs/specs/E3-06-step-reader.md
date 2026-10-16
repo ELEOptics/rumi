@@ -1,0 +1,326 @@
+# E3-06 ([#839]): STEP reader: AP214 and AP242 B-reps into `rumi-brep`
+
+- Status: draft
+- Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
+  `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
+  (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
+  schema names; Piegl and Tiller, *The NURBS Book* 2nd ed., A7.1 (circular arcs), A8.1 (surfaces of revolution),
+  §6.1 (point inversion), A9.2 (global curve interpolation). The seven fixtures in `fixtures/step/` are the
+  evidence; no STEP library's source is read (ADR-0002; ADR-0028 chose an own Part 21 reader).
+- Crate: `rumi-step`. Public entry points are in "Outputs and postconditions".
+
+## Purpose
+
+Read a STEP file into one `rumi_brep::Brep` per solid, so that every solid passes `Check::BREP`, or refuse it with a
+typed error naming what fell outside the coverage table. The reader is the first thing that puts a real part
+into `rumi-brep`; the in-house surface mesher and healing start from its output. It reads the geometry and
+topology of the seven fixtures (six `AUTOMOTIVE_DESIGN` files written by OCCT and one AP242 file exported by
+Onshape) and nothing else. An entity it does not cover is an error, never a skip, and never a partial model.
+
+## Inputs and preconditions
+
+- `bytes: &[u8]`: a Part 21 file. Header `FILE_SCHEMA` must name `AUTOMOTIVE_DESIGN...` or
+  `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF...` (prefix match; any other schema is `UnsupportedSchema`).
+  Encodings per ADR-0028: apostrophe doubling, `\X\`, `\X2\`, `\S\`; no `ANCHOR` or `REFERENCE` section, no external
+  reference (an error naming the byte offset).
+- `tolerance: DistTol`: the importer's tolerance (default `rumi_core::tolerance::IMPORT_BOOLEAN`, adjustable by the
+  caller: the user 2026-10-14). It is every vertex's and edge's `DistTol` and the `BrepBuilder` ceiling (E1-06,
+  "Tolerances"). The file's own `UNCERTAINTY_MEASURE_WITH_UNIT` (1e-7 mm in the fixtures) is read and reported in
+  `StepModel::file_uncertainty`, never used as a tolerance: a CAD kernel's confusion value is not the part's
+  accuracy (`12-cad-healing.md`: the Cooke carries 1.2-1.6 um gaps).
+- `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
+  crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
+- Tolerances used by name: `IMPORT_BOOLEAN` (default), `COINCIDENT` (vertex-on-pole test, degenerate-edge length),
+  `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX` and the new
+  `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
+
+## Outputs and postconditions
+
+```
+rumi_step::read(bytes: &[u8], tolerance: DistTol, checker: impl BrepChecker + Clone + 'static)
+    -> Result<StepModel, Error>
+StepModel { solids: Vec<StepSolid>, free_curves: Vec<FreeCurveSet>, file_uncertainty: Option<DistTol>, length_unit: LengthUnit }
+StepSolid { brep: Brep, product: String, instance: u64 /* MANIFOLD_SOLID_BREP id */, occurrence: Option<u64> /* NAUO id */ }
+FreeCurveSet { id: u64, curves: usize }
+StepModel::summary(&self) -> Summary                                  // "Summary and the oracle comparison"
+```
+
+- One `StepSolid` per `MANIFOLD_SOLID_BREP` reached from a product, per assembly occurrence of that product, in the
+  order the file lists its `SHAPE_DEFINITION_REPRESENTATION`s (and, for a repeated part, its NAUOs). Each `Brep`
+  has one `Solid`, one `Shell` per `CLOSED_SHELL`, and passes `Check::BREP` built with the caller's checker.
+- `Error` (one enum, convertible to `rumi_core::Error::Failed { what: "step", .. }`):
+
+| Variant | Means |
+| -- | -- |
+| `Parse { offset, detail }` | not Part 21 within the subset above |
+| `UnsupportedSchema { schema }` | header schema outside the two prefixes |
+| `Unsupported { entity: String, id: u64 }` | an entity reached from a solid is not in the coverage table; `entity` is the file's spelling (a complex instance names its first geometry part); `id` its instance number |
+| `Dangling { id, expected }` | a reference to a missing or wrong-kind instance |
+| `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching) |
+| `Units { id, detail }` | a length or angle unit outside "Units and placements" |
+| `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
+| `LoopNotClosed { face, gap }` | a loop's pcurves do not close after unwrapping |
+| `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans or missed the edge tolerance |
+| `Genus { shell, v, e, f, r }` | `V - E + F - R` is odd or above 2 |
+| `Brep(BrepError)` | `build()` refused (including `ToleranceAboveCeiling`: the part needs healing, E3-10) |
+| `Nurbs(rumi_core::Error)` | a `rumi-nurbs` constructor refused |
+
+- Never a partial model: the first error ends the read, in file order of the solids (deterministic), and no
+  `StepModel` exists. A face that cannot be mapped is not dropped.
+- Entities not reachable from a solid or a free-curve set (products, units, presentation: `STYLED_ITEM`, `COLOUR_RGB`,
+  `CURVE_STYLE`, ...) are not read and not an error. Every reached entity not in the table is `Unsupported`.
+
+## Coverage table
+
+"Reached" means reached from a `MANIFOLD_SOLID_BREP` or a `GEOMETRIC_CURVE_SET`. Counts are in the seven fixtures
+(ADR-0028's taxonomy).
+
+| Entity | Fixtures | Mapping |
+| -- | -- | -- |
+| `CARTESIAN_POINT`, `DIRECTION`, `VECTOR`, `AXIS2_PLACEMENT_3D` | all | points in mm after the unit scale; a frame is (origin, `axis` Z, `ref_direction` X, Y = Z x X); `axis` absent is +Z, `ref_direction` absent is any perpendicular; zero or parallel directions are `BadParameter` |
+| `AXIS2_PLACEMENT_2D`, `PCURVE`, `DEFINITIONAL_REPRESENTATION`, `PARAMETRIC_REPRESENTATION_CONTEXT` | six OCCT files | read past, never used: every pcurve is computed ("Pcurves") |
+| `LINE` | all | a degree-1 `Curve3D` over the edge's two vertices |
+| `CIRCLE` | triplet 49, Cooke 16 | `circle_arc_3d` over the sweep between the edge's vertices in the circle's sense; a closed edge sweeps 2 pi; the edge's curve domain is the full knot range |
+| `B_SPLINE_CURVE_WITH_KNOTS` | Cooke 6 | `Curve3D::new`, knots expanded from (values, multiplicities); weights absent (non-rational); `B_SPLINE_CURVE_FORM` ignored |
+| `PLANE` | all but sphere | degree-1 bilinear `Surface` over the face's uv box ("Surface extent") |
+| `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1), `SPHERICAL_SURFACE` | triplet, sphere, Cooke | `cylinder_patch`, `cone_patch` (radius at the placement, `semi_angle`), `sphere_patch`: one full-revolution patch whose v range covers the face |
+| `B_SPLINE_SURFACE_WITH_KNOTS` | Cooke 8 | `Surface::new`, non-rational, knots expanded |
+| `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
+| `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
+| `VERTEX_LOOP` | sphere | only as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
+| `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT` | all | product name and the solids of a part |
+| `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, `REPRESENTATION_RELATIONSHIP` + `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (complex), `ITEM_DEFINED_TRANSFORMATION` | two_slab, cutters, overlap3, triplet (the OCCT chain) | "Units and placements" |
+| `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
+| `GEOMETRIC_REPRESENTATION_CONTEXT` complexes: `GLOBAL_UNIT_ASSIGNED_CONTEXT`, `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, `LENGTH_UNIT`, `PLANE_ANGLE_UNIT`, `SOLID_ANGLE_UNIT`, `SI_UNIT`, `NAMED_UNIT`, `UNCERTAINTY_MEASURE_WITH_UNIT` | all | "Units and placements" |
+| everything else reached, among them `TOROIDAL_SURFACE`, `ELLIPSE`, `SURFACE_OF_REVOLUTION`, `RATIONAL_B_SPLINE_SURFACE` and `RATIONAL_B_SPLINE_CURVE` (complex instances), `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
+
+Two things in the table differ from what plan [#834] assumed, both measured on the files: (1) no fixture has a
+rational B-spline complex instance (the Cooke's 180 complex instances are all contexts and units), so the table does
+not cover one and the plan item [#848]'s rational test has no fixture to stand on; (2) no fixture has a
+`FACE_OUTER_BOUND` (every face uses `FACE_BOUND`), and the Cooke has no `NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` or `ITEM_DEFINED_TRANSFORMATION`: its five solids are already placed
+(Lens 2 sits at z 14.8 to 18.0 in its own coordinates). The AP242 file needs no placement chain.
+
+## Units and placements
+
+- Length: the unit complex bound by `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each solid's
+  `ADVANCED_BREP_SHAPE_REPRESENTATION`. `SI_UNIT(.MILLI.,.METRE.)` scales by 1; `SI_UNIT($,.METRE.)` by 1000 (the Cooke is in
+  metres); `.CENTI.` by 10; `.KILO.` by 1e6. A `CONVERSION_BASED_UNIT` or any other prefix is `Units`. `StepModel::length_unit`
+  records the file's unit. All lengths in the model are mm.
+- Angle: `SI_UNIT($,.RADIAN.)` only; degrees are `Units` (`semi_angle` of the cone is read as radians). No fixture
+  uses degrees.
+- Placement (OCCT chain). For each `NEXT_ASSEMBLY_USAGE_OCCURRENCE` with `related_product_definition` P, the
+  `PRODUCT_DEFINITION_SHAPE` pointing at it is the `definition` of one `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`;
+  its `representation_relation` is the complex `REPRESENTATION_RELATIONSHIP(rep_1, rep_2)` + `..._WITH_TRANSFORMATION`
+  (an `ITEM_DEFINED_TRANSFORMATION(transform_item_1, transform_item_2)`). `rep_1` is P's own shape representation
+  and `rep_2` the assembly's. The rigid map from the part's coordinates to the assembly's takes the frame
+  `transform_item_1` to the frame `transform_item_2`: `T = F2 * F1^-1`, with `F` the 4x4 of a frame. `T` must be
+  a rotation and a translation (determinant +1 within `KNOT_ROUND_OFF`, else `BadParameter`). The reader applies `T`
+  to every point and frame before it builds the geometry (no transform API is needed in `rumi-nurbs`).
+  A part with no NAUO (`bar`, `sphere`, the Cooke) has `T = I`. A part under two NAUOs gives two `StepSolid`s.
+  A nested assembly (a NAUO whose relating product is itself a related product of another) is
+  `Unsupported { entity: "NEXT_ASSEMBLY_USAGE_OCCURRENCE", id }`: no fixture has one.
+- The oracle ordering of solids is not relied on ("Summary and the oracle comparison").
+
+## Topology: the `rumi-brep` mapping
+
+| STEP | `rumi-brep` |
+| -- | -- |
+| `VERTEX_POINT` | `Vertex` (tolerance = the importer's), one per instance |
+| `EDGE_CURVE(start, end, geometry, same_sense)` | `Edge`: the curve is built along the geometry's sense, so `vertices` are `[start, end]` when `same_sense`, else `[end, start]`; `domain` is the curve's full knot range; tolerance = the importer's. A closed edge (start = end) is one edge with `vertices[0] == vertices[1]` |
+| `ORIENTED_EDGE` | each `ORIENTED_EDGE` is one `Trim`. Let `o` be its `orientation` XOR (`FACE_BOUND.orientation` is false). The trim travels start to end of the `EDGE_CURVE` when `o`, else end to start; the 3D edge runs along the geometry. So `reversed = (o != same_sense)`, trim `vertices` in travel order. A `FACE_BOUND` with `orientation` false also reverses the order of its trims |
+| `EDGE_LOOP` / `VERTEX_LOOP` | `Loop` (kind `Outer` or `Inner`) |
+| `ADVANCED_FACE(bounds, surface, same_sense)` | `Face { reversed: !same_sense }`, loops outer first |
+| `CLOSED_SHELL` | `Shell { genus }` ("Genus") |
+| `MANIFOLD_SOLID_BREP` | `Solid { shells: [shell] }`, one `Brep` |
+
+- Outer loop. No fixture has a `FACE_OUTER_BOUND`, so the outer loop is decided from the loops. One bound: that
+  loop is `Outer`. Several: STEP orients the outer bound counter-clockwise and inner bounds clockwise in the face's
+  (u, v) when seen with the outward normal (E1-06, "Orientation rules"); the outer loop is the one whose pcurve polygon (16 samples per span, unwrapped) has
+  a positive signed area, taking the sign through `rumi-predicates` `orient2d` on the fan from the polygon's first
+  point (ADR-0007, no raw `f64` sign test). Exactly one positive loop is required; zero or several is `OuterBound`.
+  A `FACE_OUTER_BOUND` present overrides this and the rule is not applied. Trim kinds are `Auto`: `build()` derives
+  `Boundary`, `Mated` and `Seam`.
+- Edge sharing. Faces share `EDGE_CURVE` instances; the reader maps one `EDGE_CURVE` to one `Edge` and each use to a
+  trim. The seam of a cylinder is one `EDGE_CURVE` used twice by the same loop (a `SEAM_CURVE`); `build()` derives
+  `Seam` for it.
+
+### Poles, seams, the whole sphere
+
+The OCCT files omit degenerate edges: a pole needs an edge in no file (triplet's 39 `EDGE_CURVE`s equal the 21 + 3 x 6
+non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
+
+- Pole. A surface collapses along a boundary iso-curve when its five samples (ends, middle, quarters) are all
+  within `COINCIDENT` of one another: the sphere's two v-ends, the cone's apex end, a B-spline with a collapsed
+  control row. If, in a loop, the end vertex of trim `i` and the start vertex of trim `i+1` are one vertex lying at
+  such a pole (within the vertex's tolerance), and the two pcurve ends differ in the surface's parameter, the reader
+  inserts a `Singular` trim between them: no edge, both `vertices` the pole vertex, a degree-1 `Curve2D` along the
+  collapsed iso-curve from the end of trim `i` to the start of trim `i+1` (a spherical cap holding the pole has seam,
+  pole, seam reversed).
+- Seam side. A pcurve on a periodic direction is unwrapped along its loop so each trim starts where the last
+  ended (continuity, within the trims' `ParamTol`). A seam trim is at the u-end of the knot range the loop's
+  continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
+  increases v XOR `face.reversed`, else `u_first` (the CCW rule above).
+- The whole sphere. A `FACE_BOUND` whose loop is a `VERTEX_LOOP` on a `SPHERICAL_SURFACE` with the vertex at a pole is
+  the whole sphere. The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
+  the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
+  `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
+  F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
+
+## Pcurves
+
+STEP pcurves are not read: OCCT writes them in the angle parametrisation of its analytic surfaces, which is not the
+knot parametrisation of the `rumi-nurbs` patches (a rational quadratic arc is not uniform in angle), and the Cooke
+has none. One path serves every file. For each non-singular trim:
+
+1. Take `N0 = 8` parameters `s_k = k / N0` and the edge points `p_k = edge(e(s_k))`, `e(s)` the E1-06 trim-to-edge map
+   (reversed accounted for), so the pcurve is parametrised linearly in `s` over `trim.domain`.
+2. Invert each `p_k` onto the face's surface with `Surface::invert` (Piegl and Tiller §6.1). First guess: the best of a
+   4-per-span grid of the surface; later guesses: the previous inverted point. A periodic direction is
+   unwrapped as above.
+3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
+   a plane is `circle_arc_2d`), else global interpolation (A9.2, degree 3, uniform `s` parameters).
+4. Accept when `dist(surface(pcurve(t)), edge(e)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
+   (`N = 8`, `s = k/8`) and at the eight midpoints `s = (k + 1/2)/8`. Otherwise double `N0` (refit, reinvert) until it does.
+5. More than 64 knot spans is `PcurveFit` (the fit is not converging; this is a CR, not a loosened tolerance).
+
+Expected, not required: a circle edge built by `circle_arc_3d` on a cylinder patch built from the same frame and start
+angle has the same knot parametrisation, so its pcurve is a degree-1 segment. The test for it is the pcurve item's.
+
+## Surface extent
+
+A surface is built once per `SURFACE` instance and shared by its faces (one `SurfaceId`). The analytic constructors
+take the full revolution for the periodic direction; the other range is the smallest that contains every sample of
+every pcurve fitted on it (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
+length so a pcurve never sits on the patch edge by accident; cylinder and cone: the height range of the samples;
+sphere: `[-pi/2, pi/2]`). The extent is a modelling choice with no effect on the model's geometry: trims bound the face.
+
+## Genus
+
+STEP carries no genus. Per shell: V = distinct `Vertex`es reached from its trims, E = distinct `Edge`s (singular trims
+add none), F = faces, R = total inner loops. `genus = (2 - (V - E + F - R)) / 2`; an odd numerator or a negative
+result is `Genus`. `EulerPoincare` then checks consistency with the loops, not a declared value; the oracle's counts
+are the independent check on E and F.
+
+## Free curves
+
+A `GEOMETRIC_CURVE_SET` reached from a `SHAPE_REPRESENTATION` (Onshape's sketch curves) is a free-curve set: its
+`TRIMMED_CURVE` members are counted, not mapped. `StepModel::free_curves` has one `FreeCurveSet { id, curves }` per
+set; the Cooke has 40 sets of 279 `TRIMMED_CURVE`s in all. "Free curves: 40" below means 40 sets. They belong to no
+`StepSolid`, are excluded from every per-solid count and appear in `Summary::free_curves`. The oracle's own
+`free_curves` field is 0 on the Cooke (Gmsh drops them): the comparison for the Cooke's free curves is against the
+file (the count of `GEOMETRIC_CURVE_SET` instances, by `grep`), not the record.
+
+## Summary and the oracle comparison
+
+`Summary { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves: usize }`; `Summary` is the comparison rule
+and not a `Brep` method (E3-05's bbox query is a later row).
+
+Counting definition (the user approves this on the escalation):
+
+| Quantity | rumi side | Oracle side (`<stem>.oracle.json`, per volume) |
+| -- | -- | -- |
+| faces | distinct `Face`s of the solid | `faces` |
+| edges | distinct `Edge`s referenced by the solid's non-singular trims. A seam edge counts once, a closed circle edge once, the synthesised sphere seam once | `edges - degenerate_edges` |
+| degenerate edges | not counted. `Singular` trims have no edge and are not counted | excluded: `degenerate_edges` are the edges no longer than `COINCIDENT` (a pole) |
+| seams | once, as above | Gmsh's `edges` lists the OCCT edge once whatever its trim count |
+| free curves | `Summary::free_curves`, not in any solid | not compared to the record (the record has 0); compared to the file's `GEOMETRIC_CURVE_SET` count |
+
+Checked against the record: sphere `edges 3, degenerate 2` gives 1, and the reader has the one seam; triplet's lenses
+`8, 2` give 6; `bar` 6 and 12. Vertices, trims and loops are not compared (OCCT's counts of them are not recorded).
+
+Per-solid matching. The record's volume order is OCCT's, not the file's, so matching is a relation, not an index: a
+rumi solid and an oracle volume match when `faces` and `edges` are equal and the bounding boxes agree ("Bounding
+box"). Both lists must match one to one (a perfect matching; greedy in file order suffices because matching volumes
+are interchangeable within the tolerance). A failure prints both lists and the unmatched entries. The number of
+solids must be equal.
+
+### Bounding box
+
+Gmsh's default bbox is exact for planar and analytic solids (the records differ from the tessellation box by at most
+`1e-7`, its padding, except the sphere) but loose on B-splines (Cooke Lens 1 at r 12.43 against its 9.5 rim, z up to
+4.28 against 3.25). The tessellation box (`Geometry.OCCBoundsUseStl`) is a lower bound: an inscribed polyhedron, 5.95e-3
+mm inside the sphere, 3e-3 inside Lens 1's rim. So the comparison has two tiers, chosen per solid by whether it has
+a `B_SPLINE_SURFACE_WITH_KNOTS` face:
+
+- No B-spline face: `|rumi - bbox| <= ORACLE_BBOX` per coordinate (1e-6 mm; the record pads by 1e-7).
+- A B-spline face: `|rumi - tessellation_bbox| <= ORACLE_BBOX_TESS` per coordinate and `rumi <= bbox + ORACLE_BBOX`
+  (min) / `>= bbox - ORACLE_BBOX` (max), the loose box as a containing bound.
+
+`ORACLE_BBOX_TESS` is new in `rumi-core::tolerance`: 1e-2 mm, 1.7 times the largest measured gap between the two
+records on an analytic solid (the sphere, 5.95e-3), and above the Cooke's measured rim gap (3e-3). If a B-spline lens
+exceeds it, that item stops with a CR; the constant is not widened to pass.
+
+rumi's box is the box of a point set, computed from the model with no tessellation: (a) each edge curve at its knots
+and 16 samples per span (the quadrant knots of `circle_arc_3d` make a circle's axis extremes exact); (b) each non-planar
+face's surface at its knot grid and 16 samples per span in each direction, kept only when the (u, v) lies inside the
+face's loops (winding number over the fitted pcurves' polylines, 16 samples per span, signs through `orient2d`, a point on
+the boundary counts inside). Planar solids need (a) only, which is what the planar fixtures use. (b) is the highest-
+risk piece of this spec: it is needed for the whole sphere (the equator is interior) and the Cooke lenses (the apex of a
+B-spline cap is interior); the analytic fixtures' other extremes lie on edges.
+
+## Algorithm
+
+1. Parse (`part21.rs`): instances by id, complex instances as part lists, parameters typed. Header schema check.
+2. Index the product structure: parts, their `ADVANCED_BREP_SHAPE_REPRESENTATION`s, the NAUO placements, units.
+3. For each solid in file order: walk shell, faces, bounds, oriented edges; build vertices and edges (`geometry.rs`,
+   a `match` on the entity name; any name outside the table is `Unsupported`).
+4. For each face: build or reuse the surface; decide the outer loop; fit the pcurves (`pcurve.rs`); insert pole trims; add the
+   loops, trims and the face.
+5. Derive the genus per shell; `build()`.
+6. Collect the free-curve sets. Return the model.
+
+Degenerate cases: zero-length edge (a vertex coincident with its edge's other end, not closed): `BadParameter`;
+a circle with start = end vertex is a full circle; two consecutive oriented edges that do not meet at a vertex:
+`LoopNotClosed`; an `ORIENTED_EDGE` whose edge is missing: `Dangling`.
+
+## Conventions touched
+
+`CONVENTIONS.md`: right-handed frames, outward face normals (`Face.reversed` from `same_sense`); mm and rad
+internally; surface parameter domain is the knot range, not [0, 1]; face tags are `rumi-brep` face tags (none are made
+here: face names and colours are not read); VTK ordering does not apply. Exact predicates: the outer-loop and
+inside-face decisions go through `rumi-predicates`. No new convention.
+
+## Complexity and performance budget
+
+Parse and mapping are linear in instances. Pcurve fitting is the cost: 8 to 64 inversions per trim, each a few Newton
+steps. Budget: the Cooke (7312 instances, 5 solids, 26 faces) reads in under 2 s in a debug build; the other six
+files each under 0.5 s. No corpus budget (no corpus reaches the reader yet).
+
+## Test plan
+
+- Unit: `part21::tests::{bar_has_its_instance_count, complex_instance_lists_its_parts}`;
+  `geometry::tests::{plane_frame_is_right_handed, toroidal_surface_is_unsupported}`;
+  `pcurve::tests::{edge_on_plane_fits_one_segment, arc_on_cylinder_meets_pcurve_on_edge}`;
+  `topology::tests::{bar_builds_one_solid, two_slab_places_its_second_solid}`; a minimal-STEP test for each
+  `Error` variant that has a producer in the item that adds it; an `orientation`/`same_sense` table test
+  for `reversed` over the four combinations.
+- Property: every fixture's solids pass `Check::BREP` through `rumi_validate` in every build profile (the test calls
+  it, so a failure is a `Report` naming the fixture); `read` of a file with one face removed from its shell fails (never a partial model).
+- Metamorphic: the same file with its length unit rewritten from `.MILLI.` to `$` and its coordinates divided by 1000
+  reads to the same `Summary` within `ORACLE_BBOX`; reading with a larger tolerance never changes counts.
+- Oracle: `fixture` `fixtures/step/<stem>.oracle.json` (OCCT through Gmsh 4.15.2's `occ` kernel, `step_import`, plan
+  [#834] O1) for faces, edges and bbox, by the counting and matching above; `closed-form` `bar.geo` for the bar;
+  `fixture` the file's `GEOMETRIC_CURVE_SET` count for the Cooke's free curves.
+- Checkers run: `Check::BREP` on every solid of every fixture.
+- Corpus impact: none.
+- Acceptance tests: plan [#834] O3 (`planar_fixtures_match_the_oracle`), O4 (`analytic_fixtures_match_the_oracle`), O5
+  (`cooke_matches_the_oracle`), O6.
+
+## Out of scope
+
+Code; area, volume and centroid (E3-05); face names and colours (E3-09); healing (E3-10: a part whose gaps exceed the
+tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; rational B-splines, tori, ellipses, surfaces of
+revolution and extrusion, offsets, `BREP_WITH_VOIDS`, `OPEN_SHELL`, nested assemblies, degree units, other length
+units (each a typed error, added with the fixture that needs it); STEP writing; switching any consumer from the
+Gmsh path to `rumi-step`.
+
+## Escalation (answers the user gives on the issue)
+
+1. Approve this spec (Status draft to approved), with the counting definition of "Summary and the oracle comparison"
+   and the bounding-box tiers (O4 and O5's acceptance), and the E1-06 edits (Surface row, TrimSense and Referential rows).
+2. Decide ADR-0028 (`agent_docs/adr/0028-step-parser.md`): its option, and the pin if a crate is chosen.
+
+[#834]: https://github.com/ELEOptics/rumi/issues/834
+[#839]: https://github.com/ELEOptics/rumi/issues/839
+[#848]: https://github.com/ELEOptics/rumi/issues/848
