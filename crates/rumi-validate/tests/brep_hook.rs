@@ -11,7 +11,19 @@ use rumi_core::units::Length;
 use rumi_validate::BrepChecks;
 
 #[cfg(debug_assertions)]
+use std::any::Any;
+#[cfg(debug_assertions)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// The text of a caught panic payload (`String` from `panic!("{..}")`, `&str` from a literal).
+#[cfg(debug_assertions)]
+fn panic_text(payload: Box<dyn Any + Send>) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
 
 #[cfg(debug_assertions)]
 #[test]
@@ -30,11 +42,7 @@ fn debug_build_checks_after_mutation() {
     far.x = Length::new(p.x.value() + 10.0 * BREP_DEFAULT.length().value());
     let err = catch_unwind(AssertUnwindSafe(|| brep.move_vertex(id, far)))
         .expect_err("a mutation that fails a check panics in a debug build");
-    let msg = err
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
-        .unwrap_or_default();
+    let msg = panic_text(err);
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
 
@@ -44,11 +52,7 @@ fn debug_build_checks_after_build() {
     // oracle: spec E1-06 Operations that mutate (`build()` is a mutating operation).
     let err = catch_unwind(|| unit_box_with(Defect::OpenLoop, BrepChecks))
         .expect_err("a build that fails a check panics in a debug build");
-    let msg = err
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
-        .unwrap_or_default();
+    let msg = panic_text(err);
     assert!(msg.contains("loop-closure"), "panic message: {msg}");
 }
 
@@ -62,11 +66,7 @@ fn panic_message_follows_the_spec() {
     far.x = Length::new(far.x.value() + 10.0 * BREP_DEFAULT.length().value());
     let err = catch_unwind(AssertUnwindSafe(|| brep.move_vertex(id, far)))
         .expect_err("a mutation that fails a check panics in a debug build");
-    let msg = err
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
-        .unwrap_or_default();
+    let msg = panic_text(err);
     assert!(
         msg.contains("brep check loop-closure failed at "),
         "panic message: {msg}"
