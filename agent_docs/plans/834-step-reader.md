@@ -214,6 +214,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: [#846]'s `pub mod summary;` in `crates/rumi-step/src/lib.rs` (outside its Files) accepted in verification as forced, with no CR: one line, as CR [#873] decided for [#844] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M2 round 1 (5 blocking): CRs [#876] (partial model), [#877] (nested assembly), [#878] (duplicate helpers), [#880] (stale docs) accepted, fixed by [#888]–[#891]; CR [#879] (`CLAUDE.md:55` licences, Core) and CR [#881] (E3-06 lacks the AP242 SR→SRR→ABSR chain, M4) escalated to the user (row: Split, CR triage, commit order, wave dispatch; Core and approved spec: not listed (one level up: user)).
 - 2026-10-16 headless: backlog [#892], [#893], [#894], [#895] into M2; [#882], [#883], [#884], [#885], [#886], [#887] stay backlog (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 [#896] (user): approve
+- 2026-10-16 [#897] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -282,3 +284,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#893]: https://github.com/ELEOptics/rumi/issues/893
 [#894]: https://github.com/ELEOptics/rumi/issues/894
 [#895]: https://github.com/ELEOptics/rumi/issues/895
+[#896]: https://github.com/ELEOptics/rumi/issues/896
+[#897]: https://github.com/ELEOptics/rumi/issues/897
