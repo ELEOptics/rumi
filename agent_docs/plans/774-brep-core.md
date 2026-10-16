@@ -1,6 +1,6 @@
 # Plan [#774]: B-rep core
 
-Status: approved 2026-10-15
+Status: done 2026-10-16
 Branch: `plan/774-brep-core` PR: [#786](https://github.com/ELEOptics/rumi/pull/786) Depends on: plan [#729] Roadmap: `agent_docs/roadmap.md`, row O
 
 ## Problem
@@ -256,6 +256,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: backlog [#827] and [#828] into M2 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#826] (a release run of `brep_hook` in `scripts/check.sh`) stays a plain issue: `scripts/` is Core, so it needs the user's CR.
 - 2026-10-16 headless: review M2 round 3, 0 blocking; all 15 carried CRs are resolved. Backlog [#831] (findings 1 and 3) goes into M2, so M2 is not ticked yet. [#832] (E1-06's TrimSense row) stays a plain issue, because the approved spec is Core (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-16 headless: M2 accepted and ticked (row: milestone acceptance within the plan). Review M2 round 4 found 0 blocking and pulled nothing in; the per-round counts (blocking + pulled in) were 6+3, 3+2, 0+1 and 0+0. Every M2 acceptance test has a machine oracle: O3 `property`, approved with E1-06 on [#787], and O4 `spec`. The full `scripts/check.sh` is green on 347a225, and the PR has no CI checks.
+- 2026-10-16 headless: `CLAUDE.md` commands re-verified on the merged head: `scripts/check.sh` and `--fast` green; hooks path `.githooks`; `rumi tools` lists the tools; `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` build; `cargo-deny` 0.20.2; `uv` installed; Gmsh 4.15.2 in the venv (with the `PATH` export); `ccx` in `tools/oracle-calculix/.conda`.
+- 2026-10-16 headless: catch-up with `main` was clean (`workflow.md` only), gated green and pushed. Plan done; roadmap row O marked done.
+- 2026-10-16 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
