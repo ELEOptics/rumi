@@ -102,13 +102,8 @@ pub fn unit_box(defect: Defect) -> Brep {
     let corner = |x: usize, y: usize, z: usize| x | (y << 1) | (z << 2);
     let verts: Vec<VertexId> = (0..8)
         .map(|i| {
-            let moved = if defect == Defect::VertexMoved && i == 7 {
-                10.0 * BREP_DEFAULT.length().value()
-            } else {
-                0.0
-            };
             b.add_vertex(p3(
-                (i & 1) as f64 + moved,
+                (i & 1) as f64,
                 ((i >> 1) & 1) as f64,
                 ((i >> 2) & 1) as f64,
             ))
@@ -175,7 +170,15 @@ pub fn unit_box(defect: Defect) -> Brep {
     }
     let shell = b.add_shell(face_ids, 0);
     b.add_solid(vec![shell]);
-    b.build().expect("the box builds")
+    let mut brep = b.build().expect("the box builds");
+    if defect == Defect::VertexMoved {
+        // After build(), which would widen a gap made before it (E1-06, Operations that mutate).
+        let v = verts[7];
+        let mut p = brep.vertex(v).point;
+        p.x = Length::new(p.x.value() + 10.0 * BREP_DEFAULT.length().value());
+        brep.move_vertex(v, p);
+    }
+    brep
 }
 
 /// The seamed cylinder of radius 1 and height 1 on +Z: V 2, E 3, F 3. The side is one rational surface (u

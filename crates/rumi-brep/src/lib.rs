@@ -192,6 +192,14 @@ macro_rules! arena {
     };
 }
 
+impl Brep {
+    /// Sets a vertex's point. Every tolerance stays as it is: `build()` alone widens (E1-06), so a move
+    /// that opens a gap shows up to the checkers. No debug hook yet (it comes with every mutator).
+    pub fn move_vertex(&mut self, id: VertexId, point: Point3) {
+        self.vertices[id.index()].point = point;
+    }
+}
+
 arena! {
     vertices, vertex, VertexId, Vertex;
     edges, edge, EdgeId, Edge;
@@ -203,4 +211,51 @@ arena! {
     curves3d, curve3d, Curve3DId, Curve3D;
     curves2d, curve2d, Curve2DId, Curve2D;
     surfaces, surface, SurfaceId, Surface;
+}
+
+#[cfg(test)]
+mod tests {
+    // oracle: spec E1-06 Tolerances (propagation happens at `build()` only; mutators do not widen)
+    use super::*;
+    use rumi_core::tolerance::BREP_DEFAULT;
+    use rumi_core::units::Length;
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    #[test]
+    fn move_vertex_keeps_tolerances() {
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let line = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(1., 0., 0.)], None).unwrap();
+        let mut b = BrepBuilder::new();
+        let c = b.add_curve3d(line);
+        // The end vertex is 1e-5 mm off the edge end, so build() widens it and the edge.
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1. + 1e-5, 0., 0.));
+        b.add_edge(c, (Param::new(0.0), Param::new(1.0)), [v0, v1]);
+        let mut brep = b.build().expect("one edge builds");
+        let before = brep.clone();
+        assert!(
+            before.vertex(v1).tolerance > BREP_DEFAULT,
+            "the setup widened"
+        );
+        let moved = p3(1. + 1e-3, 0.5, 0.);
+        brep.move_vertex(v1, moved);
+        assert_eq!(brep.vertex(v1).point, moved);
+        assert_eq!(brep.vertex(v1).tolerance, before.vertex(v1).tolerance);
+        assert_eq!(brep.vertex(v0), before.vertex(v0));
+        for (a, e) in brep.edges().iter().zip(before.edges()) {
+            assert_eq!(a.tolerance, e.tolerance);
+        }
+    }
 }
