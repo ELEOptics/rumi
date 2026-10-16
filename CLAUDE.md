@@ -56,8 +56,8 @@ On top of `agent_docs/agents/workflow.md`:
   textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002). A file ported from
   permissive code keeps the original copyright and license notice in its header (ADR-0013). A port or binding
   of a restrictively licensed program counts as that program (weka and tritet are Triangle; ADR-0016).
-- **Subprocess boundary.** OCCT, Gmsh and CalculiX run only as separate processes exchanging files
-  (`tools/oracle-occt`, `tools/oracle-gmsh`, `tools/oracle-calculix`). Never a link dependency.
+- **Subprocess boundary.** OCCT (inside Gmsh's `occ` kernel), Gmsh and CalculiX run only as separate processes exchanging files
+  (`tools/oracle-gmsh`, `tools/oracle-calculix`). Never a link dependency.
 - **Tests are immutable.** Add tests freely. Changing an existing assertion, tolerance or expected value
   needs an ADR and the human's `tests-changed-approved` label on the PR. Every `#[ignore]` states why and
   names the issue that removes it: `#[ignore = "#<issue>: why"]`. A bare `#[ignore]` fails (ADR-0011).

@@ -34,7 +34,6 @@ subprocesses exchanging files.
  ────────────────────────────────────────────────────────────────────────────────
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (on `ruststep`)
- rumi-geom-occt   OCCT subprocess client (STEP, heal, tessellate)  [oracle + v1 backend]
  rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)
  ────────────────────────────────────────────────────────────────────────────────
  rumi-predicates  exact orient/insphere/incircle (+ interval filter)
@@ -47,15 +46,15 @@ subprocesses exchanging files.
 Rules (Core: changing them needs a change request):
 - phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
 - Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
-- Every solver and mesher is reachable through a trait (`Mesher`, `ThermalSolver`, `StructuralSolver`, `CadBackend`). Backends are swappable.
-- Subprocess backends (`rumi-geom-occt`, `rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
+- Every solver and mesher is reachable through a trait (`Mesher`, `ThermalSolver`, `StructuralSolver`). Backends are swappable.
+- Subprocess backends (`rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
 - The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
 
 ### Data flow for one STOP run
 
 ```
 STEP + materials + loads + BCs
-  → rumi-step (or rumi-geom-occt) → rumi-brep model, faces tagged
+  → rumi-step → rumi-brep model, faces tagged
   → rumi-mesh-surf → watertight surface mesh, face tags preserved
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
   → rumi-thermal   → nodal temperatures
@@ -106,11 +105,10 @@ agent_docs/adr/           decisions
 agent_docs/specs/         one spec per algorithm work item, approved before code (ADR-0012)
 agent_docs/knowledge/     everything learned; read before researching
 agent_docs/testing/       test harness, immutability, corpus and fixture policy
-agent_docs/oracles/       OCCT oracle protocol; Onshape manual procedure
+agent_docs/oracles/       oracle protocols (Gmsh, CalculiX); Onshape manual procedure
 crates/rumi-mcp/          tool table and the per-discipline stdio MCP servers (ADR-0008)
 crates/rumi-cli/          the `rumi` command line over the same tool table
 docs/agent-guide.md       how to run mesh, thermal and structural with `rumi` or the MCP servers
-tools/oracle-occt/        (planned) pythonocc scripts, subprocess only
 tools/oracle-gmsh/        Gmsh CLI wrapper, subprocess only
 tools/oracle-calculix/    CalculiX runner for the cross-check tests, subprocess only
 fixtures/                 (planned) STEP, meshes, optics files; corpus fetched by checksum
