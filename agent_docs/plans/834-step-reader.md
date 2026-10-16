@@ -203,6 +203,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#872] (the [#843] worker: `rumi-step` has no `rumi-core` or `rumi-nurbs` dependency) accepted, and [#843] re-scoped: its Files gain `crates/rumi-step/Cargo.toml` (two downward path dependencies, no `[workspace.dependencies]` change), `Cargo.lock` and the crate README (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#873] (the [#844] worker: `pcurve.rs` is never compiled without `pub mod pcurve;`, and E3-06's `Error::PcurveFit` has no variant) accepted, and [#844] re-scoped: its Files gain `crates/rumi-step/src/lib.rs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#874] (the [#845] worker: `rumi-step` has no `rumi-brep` or `rumi-predicates` dependency, and `Geometry`'s instance map is private) accepted, and [#845] re-scoped: its Files gain `crates/rumi-step/Cargo.toml` (two downward path dependencies, `rumi-validate` dev only, no `[workspace.dependencies]` change), `Cargo.lock`, the crate README and `geometry.rs` (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: [#846]'s `pub mod summary;` in `crates/rumi-step/src/lib.rs` (outside its Files) accepted in verification as forced, with no CR: one line, as CR [#873] decided for [#844] (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
