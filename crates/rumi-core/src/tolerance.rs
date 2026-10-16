@@ -81,6 +81,12 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 /// 1.253 um. It equals `PROBE` and is three decades above `COINCIDENT`.
 pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 
+/// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
+/// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
+/// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
+/// padding and equals `COINCIDENT`.
+pub const ORACLE_BBOX: DistTol = DistTol(Length::new(1e-6));
+
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
 /// sphere of radius R is L^2/(8R). 0.04 mm. The triplet's smallest optical radius is 25 mm; Gmsh at a
 /// 1 mm size target meshes edges up to about 1.7 mm (it overshoots the target; `11-quirks.md`), so
