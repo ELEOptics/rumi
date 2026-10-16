@@ -197,6 +197,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: applied [#868]: E3-06 approved with E1-06's amendments; ADR-0028 accepted (option 5, own Part 21 reader, no dependency), superseding in part ADR-0003's "`rumi-step` on `ruststep`"; plan edits 1–4: [#848] non-rational B-splines only (rational complex instances `Unsupported`), its test a Cooke `B_SPLINE_SURFACE_WITH_KNOTS` instance; [#849] loses its placements half and O5 its "assembly placements" (the AP214 chain stays in [#845]); [#845] picks the outer loop by signed area through `rumi-predicates`; [#846] adds `ORACLE_BBOX_TESS` = 1e-2 mm.
 - 2026-10-16 headless: [#842]'s instance-count oracle reads `^#<n> *=` lines, not `grep -c '^#'`, the cell's shorthand: the Onshape file's list continuation lines start with `#` (7495 vs 7312 instances; `bar.step` 350 either way) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#869] (stale doc `CLAUDE.md:87`, the ruststep pin gotcha, reported by the [#842] worker) is Core, escalated on [#870]; it parks no item (row: not listed (one level up: user)).
+- 2026-10-16 [#870] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
