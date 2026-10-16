@@ -9,6 +9,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rumi-core = { path = "../rumi-core" }
+rumi-nurbs = { path = "../rumi-nurbs" }
 thiserror = { workspace = true }
 
 [dev-dependencies]

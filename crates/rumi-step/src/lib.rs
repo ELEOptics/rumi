@@ -3,6 +3,7 @@
 //! [`part21`] is the one module that knows the file syntax (ADR-0028); everything above it sees
 //! instances and parameters only.
 
+pub mod geometry;
 pub mod part21;
 
 /// Why a file was refused.
@@ -17,4 +18,39 @@ pub enum Error {
         /// What was expected or found.
         detail: String,
     },
+    /// An entity outside the spec's coverage table was reached.
+    #[error("unsupported entity {entity} (#{id})")]
+    Unsupported {
+        /// The entity name as the file spells it.
+        entity: String,
+        /// Its instance number.
+        id: u64,
+    },
+    /// A reference to a missing or wrong-kind instance.
+    #[error("#{id} is missing or not a {expected}")]
+    Dangling {
+        /// The instance number referenced.
+        id: u64,
+        /// The entity kind expected there.
+        expected: &'static str,
+    },
+    /// A parameter outside its domain.
+    #[error("#{id} {entity}: {detail}")]
+    BadParameter {
+        /// The instance number.
+        id: u64,
+        /// The entity name.
+        entity: &'static str,
+        /// What is wrong.
+        detail: String,
+    },
+    /// A length unit outside the supported set.
+    #[error("units: {detail}")]
+    Units {
+        /// What is wrong.
+        detail: String,
+    },
+    /// A `rumi-nurbs` constructor refused.
+    #[error("nurbs: {0}")]
+    Nurbs(#[from] rumi_nurbs::Error),
 }
