@@ -227,6 +227,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-15 headless: CR [#792] accepted, fixed in [#781]. [#779]'s `topology.rs` unit tests assert `ran() == [Referential, EulerPoincare]`, and that list gains `LoopClosure`. No invariant is touched: the assertions exist only on this branch, and ADR-0011's gate, `check-immutable.sh`, measures against `main`. The change also adds a check to the list and weakens none (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: review M1 round 1, 2 blocking. CRs [#793] and [#794] are accepted, with fixes [#795] and [#796]; neither touches an invariant (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-15 headless: backlog [#797] and [#798] into M1 (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan). [#799] and [#800] stay plain issues.
+- 2026-10-16 [#801] (user): go
 
 [#252]: https://github.com/ELEOptics/rumi/issues/252
 [#472]: https://github.com/ELEOptics/rumi/issues/472
@@ -271,4 +272,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#798]: https://github.com/ELEOptics/rumi/issues/798
 [#799]: https://github.com/ELEOptics/rumi/issues/799
 [#800]: https://github.com/ELEOptics/rumi/issues/800
+[#801]: https://github.com/ELEOptics/rumi/issues/801
 [#94]: https://github.com/ELEOptics/rumi/issues/94
