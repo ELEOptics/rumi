@@ -166,6 +166,7 @@ barrel) and the sphere (a vertex loop) pass `Check::BREP` and match the recorded
 | -- | -- | -- | -- | -- | -- |
 | [#847] | Reader: `CIRCLE`, `CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (3D curve only), `VERTEX_LOOP` through M2's analytic constructors; seam trims at the u knot-range ends, pole `Singular` trims, a synthesised seam edge on the sphere. O4's first and last item | in the M2 modules because they map per entity; considered a separate `analytic.rs` in `rumi-step` (the same match arms split in two) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/fixtures.rs` | O4 | [#846], [#914] |
 | [#914] | `summarize` adds E3-06's bbox step (b): each non-planar face's surface at its knot grid and 16 samples per span in u and v, kept when inside the face's loops (winding over the pcurve polylines through `orient2d`); the whole sphere's box reaches its equator (from CR [#913]: the sphere's only edge is its seam, so box (a) is y 0..0) | the surface samples in `summarize` beside the edge samples because the spec defines one point set; the winding test now because the Cooke's trimmed B-spline caps (O5) need it; considered an unfiltered surface grid (exact for every O4 patch, wrong in M4) | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/README.md` | `summary::tests::whole_sphere_box_reaches_the_equator` (oracle: `closed-form` the sphere) |  |
+| [#917] | `crates/rumi-step/README.md`'s opening paragraph and `read` coverage sentence name the analytic entities read after [#847]; cone and B-splines still `Unsupported` (from CR [#916], stale doc) | edit the two passages in place because the README already has the sentences; considered a coverage table in the README (a second copy of the spec's) | `crates/rumi-step/README.md` | none (doc; `awk 'length>120'` prints nothing) | [#847] |
 
 ### M4: the Onshape export GitHub: `P834 M4: Onshape AP242 export`
 
@@ -236,6 +237,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: review M2 round 4 (0 blocking; counts 5, 3, 1+1, 0): backlog [#912] (`Error::Unsupported`'s doc omits not-yet-mapped entities and wrong-kind references) stays backlog, not pulled in, because half of it waits on [#910]'s Core decision and the other half goes away with M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: M2 accepted: O3 and O6 have machine oracles (`fixture` record match, `spec` E3-06) and `cargo test -p rumi-step --test fixtures planar` is green in the full gate; ADR-0028 and the E3-06 spec were decided by the user on their escalation (row: milestone acceptance within the plan).
 - 2026-10-16 headless: CR [#913] accepted: `summarize` lacks E3-06's bbox step (b), so the sphere's box can't match O4; item [#914] runs before [#847] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: CR [#916] (stale doc, the [#847] worker: the crate README says analytic entities come later) accepted; item [#917] (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -324,3 +326,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#912]: https://github.com/ELEOptics/rumi/issues/912
 [#913]: https://github.com/ELEOptics/rumi/issues/913
 [#914]: https://github.com/ELEOptics/rumi/issues/914
+[#915]: https://github.com/ELEOptics/rumi/issues/915
+[#916]: https://github.com/ELEOptics/rumi/issues/916
+[#917]: https://github.com/ELEOptics/rumi/issues/917
