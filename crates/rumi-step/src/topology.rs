@@ -65,6 +65,8 @@ pub fn read(
     let placements = placements(&g, &file)?;
     let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
+    // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
+    let mut built_absrs: HashSet<u64> = HashSet::new();
     for inst in &file.instances {
         let [part] = inst.parts.as_slice() else {
             continue;
@@ -92,6 +94,9 @@ pub fn read(
         // placements"); the ABSR id is the fallback.
         let own = placements.get(&rep);
         for rep in absrs {
+            if !built_absrs.insert(rep) {
+                continue;
+            }
             let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
             let placed = own
                 .or_else(|| placements.get(&rep))
@@ -2250,6 +2255,24 @@ END-ISO-10303-21;
                 assert!((got - want).abs() <= tol, "{}: {lo:?} {hi:?}", s.product);
             }
         }
+    }
+
+    #[test]
+    fn absr_reached_twice_is_built_once() {
+        // oracle: by construction, a minimal STEP with one ABSR holding one MANIFOLD_SOLID_BREP, reached by
+        // two SDRs (#3 directly, #200 through SHAPE_REPRESENTATION #900 -> SRR #901); both name one solid.
+        let text = seamless_cylinder_step();
+        let mut two = text.clone();
+        let end = two.rfind("ENDSEC;").unwrap();
+        two.insert_str(
+            end,
+            "#200 = SHAPE_DEFINITION_REPRESENTATION(#4,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#40),#27);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#10);\n",
+        );
+        assert_ne!(two, text);
+        let m = read(two.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 1);
     }
 
     #[test]
