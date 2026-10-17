@@ -714,15 +714,21 @@ impl Solid<'_> {
         };
         let vps = entity(self.ix, lp, "VERTEX_LOOP")?;
         let (given, at) = self.vertex(Geometry::reference(lp, "VERTEX_LOOP", vps, 1)?)?;
-        if q.lateral(at) > COINCIDENT.length().value() {
-            return Err(refused());
-        }
         let f = q.frame;
         let pole = |sign: f64| Point3 {
             x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
             y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
             z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
         };
+        let from = |p: Point3| {
+            ((at.x.value() - p.x.value()).powi(2)
+                + (at.y.value() - p.y.value()).powi(2)
+                + (at.z.value() - p.z.value()).powi(2))
+            .sqrt()
+        };
+        if from(pole(-1.0)).min(from(pole(1.0))) > COINCIDENT.length().value() {
+            return Err(refused());
+        }
         let given_is_north = q.coords(at)[1] > 0.0;
         let (south, north) = if given_is_north {
             (self.b.add_vertex_tol(pole(-1.0), self.tol), given)
@@ -1243,6 +1249,27 @@ mod tests {
         let e = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(
             matches!(&e, Error::Unsupported { entity, .. } if entity == "ADVANCED_BREP_SHAPE_REPRESENTATION"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn vertex_loop_at_the_centre_is_unsupported() {
+        // oracle: spec E3-06 coverage table, `VERTEX_LOOP` row: its vertex at a pole. The sphere fixture with
+        // the vertex moved to the centre lies on the frame's axis but not on the sphere.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(6.123233995737E-16,-1.499759782662E-31,-10.)",
+            "(0.,0.,0.)",
+        );
+        assert_ne!(moved, text, "the fixture's vertex line changed");
+        let e = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
             "{e:?}"
         );
     }
