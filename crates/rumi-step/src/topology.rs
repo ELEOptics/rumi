@@ -618,7 +618,7 @@ impl Solid<'_> {
                 };
                 (self.g.face_plane(id, r(0), r(1))?, (0.0, 0.0), (0.0, 0.0))
             }
-            _ => self.periodic_surface(id, &quadric, &bounds, &samples)?,
+            _ => self.periodic_surface(id, sid, &quadric, &bounds, &samples)?,
         };
         let sface = self.b.add_surface(surface.clone());
 
@@ -884,6 +884,7 @@ impl Solid<'_> {
     fn periodic_surface(
         &mut self,
         id: u64,
+        surface: u64,
         q: &Quadric,
         bounds: &[Bound],
         samples: &[Point3],
@@ -893,6 +894,21 @@ impl Solid<'_> {
         for t in bounds.iter().flat_map(|b| &b.trims) {
             if !seen.insert(t.edge) {
                 seam = Some(t.edge);
+            }
+        }
+        // No seam and a bound that is one closed edge: a whole turn with no seam to anchor u0 (CR #918;
+        // the seam synthesis is CR #919), so it is not read rather than read as u0 = 0.
+        if seam.is_none() {
+            for b in bounds {
+                if let [t] = b.trims.as_slice() {
+                    let e = self.edge(t.edge)?;
+                    if e.start == e.end {
+                        return Err(Error::Unsupported {
+                            entity: name_of(self.ix, surface)?.to_string(),
+                            id,
+                        });
+                    }
+                }
             }
         }
         // The seam's angle; at a pole the angle means nothing, so the end farther from the axis gives it.
@@ -1225,6 +1241,81 @@ mod tests {
         let e = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(
             matches!(&e, Error::Unsupported { entity, .. } if entity == "ADVANCED_BREP_SHAPE_REPRESENTATION"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn seamless_cylinder_is_unsupported() {
+        // oracle: spec E3-06 "never a partial model"; a minimal STEP (two planar caps, one cylinder
+        // face bounded by two closed circles, no SEAM_CURVE) is the form the Cooke fixture's cylinders take.
+        let step = r####"ISO-10303-21;
+HEADER;
+FILE_NAME('Open CASCADE Shape Model','2026-10-06T00:00:00',('Author'),(
+    'Open CASCADE'),'Open CASCADE STEP processor 7.8','Open CASCADE 7.8'
+  ,'Unknown');
+FILE_DESCRIPTION(('Open CASCADE Model'),'2;1');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);
+#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);
+#4 = PRODUCT_DEFINITION_SHAPE('','',#5);
+#5 = PRODUCT_DEFINITION('design','',#6,#9);
+#6 = PRODUCT_DEFINITION_FORMATION('','',#7);
+#7 = PRODUCT('cyl','cyl','',(#8));
+#8 = PRODUCT_CONTEXT('',#2,'mechanical');
+#9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
+#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#15),#27);
+#15 = MANIFOLD_SOLID_BREP('',#16);
+#16 = CLOSED_SHELL('',(#100,#110,#120));
+#40 = CARTESIAN_POINT('',(0.,0.,0.));
+#41 = CARTESIAN_POINT('',(0.,0.,5.));
+#42 = DIRECTION('',(0.,0.,1.));
+#43 = DIRECTION('',(1.,0.,0.));
+#44 = AXIS2_PLACEMENT_3D('',#40,#42,#43);
+#45 = AXIS2_PLACEMENT_3D('',#41,#42,#43);
+#50 = CARTESIAN_POINT('',(10.,0.,0.));
+#51 = CARTESIAN_POINT('',(10.,0.,5.));
+#52 = VERTEX_POINT('',#50);
+#53 = VERTEX_POINT('',#51);
+#60 = CIRCLE('',#44,10.);
+#61 = CIRCLE('',#45,10.);
+#62 = EDGE_CURVE('',#52,#52,#60,.T.);
+#63 = EDGE_CURVE('',#53,#53,#61,.T.);
+#70 = PLANE('',#44);
+#71 = PLANE('',#45);
+#72 = CYLINDRICAL_SURFACE('',#44,10.);
+#100 = ADVANCED_FACE('',(#101),#70,.F.);
+#101 = FACE_BOUND('',#102,.T.);
+#102 = EDGE_LOOP('',(#103));
+#103 = ORIENTED_EDGE('',*,*,#62,.F.);
+#110 = ADVANCED_FACE('',(#111),#71,.T.);
+#111 = FACE_BOUND('',#112,.T.);
+#112 = EDGE_LOOP('',(#113));
+#113 = ORIENTED_EDGE('',*,*,#63,.T.);
+#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);
+#121 = FACE_BOUND('',#122,.T.);
+#122 = EDGE_LOOP('',(#123));
+#123 = ORIENTED_EDGE('',*,*,#62,.T.);
+#124 = FACE_BOUND('',#125,.T.);
+#125 = EDGE_LOOP('',(#126));
+#126 = ORIENTED_EDGE('',*,*,#63,.F.);
+#27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) 
+GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) GLOBAL_UNIT_ASSIGNED_CONTEXT(
+(#28,#29,#30)) REPRESENTATION_CONTEXT('Context #1',
+  '3D Context with UNIT and UNCERTAINTY') );
+#28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#28,'distance_accuracy_value','confusion accuracy');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 120 } if entity == "CYLINDRICAL_SURFACE"),
             "{e:?}"
         );
     }

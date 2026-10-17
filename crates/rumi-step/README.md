@@ -36,6 +36,8 @@ else outside the spec's coverage table are `Error::Unsupported`.
   solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
+  A periodic face with no seam edge (a bound that is one closed circle) is `Error::Unsupported` naming its surface
+  until the seam synthesis lands (CR #919).
   Anything else (`CONICAL_SURFACE`, the B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
