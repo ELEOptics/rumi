@@ -2117,6 +2117,51 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn circle_rim_classifies_horizontal() {
+        // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": a full
+        // `circle_arc_3d` on a cylinder is a Horizontal run, and the seamless fixture's rims are not
+        // off-analytic. Pins the 0.125 and 0.5 sample fractions against `circle_arc_3d`'s knot layout.
+        let tol = IMPORT_BOOLEAN;
+        let text = seamless_cylinder_step();
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let q = g.quadric(72).unwrap();
+        let Shape::Cylinder(r) = q.shape else {
+            panic!("#72 is a cylinder");
+        };
+        let arc = circle_arc_3d(&q.frame, r, Param::new(0.0), Param::new(TAU)).unwrap();
+        for reversed in [false, true] {
+            let run = classify(&q, &arc, reversed, tol).unwrap();
+            assert!(matches!(run, Run::Horizontal { .. }), "reversed {reversed}");
+        }
+
+        let mut s = Solid {
+            g: &g,
+            ix: g.instances(),
+            b: BrepBuilder::new(BrepChecks),
+            tol,
+            vertices: HashMap::new(),
+            edges: HashMap::new(),
+            used_vertices: HashSet::new(),
+            used_edges: HashSet::new(),
+            inner_loops: 0,
+        };
+        // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
+        s.face(120).unwrap();
+        for b in [121, 124] {
+            let mut bound = s.bound(b).unwrap();
+            bound.trims.push(RawTrim {
+                edge: SYNTHESISED_SEAM,
+                forward: true,
+            });
+            assert!(
+                !s.synthesised_off_analytic(&q, &bound).unwrap(),
+                "bound #{b}"
+            );
+        }
+    }
+
+    #[test]
     fn seamless_cone_reads_with_a_synthesised_seam() {
         // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
         // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
