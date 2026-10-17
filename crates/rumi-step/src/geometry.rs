@@ -1,11 +1,13 @@
-//! Planar geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`,
-//! `AXIS2_PLACEMENT_3D`, `LINE` and `PLANE` become `rumi-nurbs` degree-1 curves and surfaces, in mm.
-//! Any other entity named is [`Error::Unsupported`].
+//! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
+//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE` and `SPHERICAL_SURFACE` become `rumi-nurbs` curves and
+//! surfaces, in mm. Any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
 
+use std::f64::consts::{FRAC_PI_2, TAU};
+
 use rumi_core::units::{Length, Param, Point3, Vector3};
-use rumi_nurbs::{Curve3D, Frame, Surface};
+use rumi_nurbs::{Curve3D, Frame, Surface, circle_arc_3d, cylinder_patch, sphere_patch};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -213,6 +215,226 @@ impl<'a> Geometry<'a> {
         let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
         Ok(Curve3D::new(1, ks, vec![a, b], None)?)
     }
+
+    /// The curve `id` of an edge from `a` to `b` along the curve's own sense: a `LINE` ([`Geometry::line`])
+    /// or a `CIRCLE`, the arc from `a` to `b` counter-clockwise about the circle's axis (a full circle when
+    /// `a` and `b` are within `COINCIDENT`). The arc's domain is its angle range, starting at the angle of
+    /// `a` in `[0, 2 pi)` from the circle's X axis. Any other entity is [`Error::Unsupported`].
+    pub fn curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
+        let inst = self.by_id.get(&id).ok_or(Error::Dangling {
+            id,
+            expected: "curve",
+        })?;
+        let name = inst.parts.first().map_or("", |p| p.name.as_str());
+        if name == "LINE" {
+            return self.line(id, a, b);
+        }
+        if name != "CIRCLE" {
+            return Err(Error::Unsupported {
+                entity: name.to_string(),
+                id,
+            });
+        }
+        let (_, ps) = self.get(id, "CIRCLE")?;
+        let radius = match ps.get(2) {
+            Some(P::Real(r)) => *r * self.scale,
+            Some(P::Int(r)) => *r as f64 * self.scale,
+            _ => {
+                return Err(Error::BadParameter {
+                    id,
+                    entity: "CIRCLE",
+                    detail: "radius is not a number".into(),
+                });
+            }
+        };
+        let frame = self.frame(Self::reference(id, "CIRCLE", ps, 1)?)?;
+        let q = Quadric::new(Shape::Plane, frame);
+        let start = q.angle(a);
+        let closed = dist(a, b) <= rumi_core::tolerance::COINCIDENT.length().value();
+        let sweep = if closed {
+            TAU
+        } else {
+            (q.angle(b) - start).rem_euclid(TAU)
+        };
+        let end = full_turn_floor(start, sweep);
+        circle_arc_3d(
+            &frame,
+            Length::new(radius),
+            Param::new(start),
+            Param::new(end),
+        )
+        .map_err(|e| Error::BadParameter {
+            id,
+            entity: "CIRCLE",
+            detail: e.to_string(),
+        })
+    }
+
+    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
+    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`].
+    pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
+        let inst = self.by_id.get(&id).ok_or(Error::Dangling {
+            id,
+            expected: "surface",
+        })?;
+        let name = inst.parts.first().map_or("", |p| p.name.as_str());
+        let kind: &'static str = match name {
+            "PLANE" => "PLANE",
+            "CYLINDRICAL_SURFACE" => "CYLINDRICAL_SURFACE",
+            "SPHERICAL_SURFACE" => "SPHERICAL_SURFACE",
+            _ => {
+                return Err(Error::Unsupported {
+                    entity: name.to_string(),
+                    id,
+                });
+            }
+        };
+        let (_, ps) = self.get(id, kind)?;
+        let frame = self.frame(Self::reference(id, kind, ps, 1)?)?;
+        let radius = || match ps.get(2) {
+            Some(P::Real(r)) if *r > 0.0 => Ok(Length::new(*r * self.scale)),
+            _ => Err(Error::BadParameter {
+                id,
+                entity: kind,
+                detail: "radius is not a positive number".into(),
+            }),
+        };
+        let shape = match kind {
+            "PLANE" => Shape::Plane,
+            "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
+            _ => Shape::Sphere(radius()?),
+        };
+        Ok(Quadric::new(shape, frame))
+    }
+}
+
+/// `start + sweep`, but never more than one turn past `start` after rounding (`rumi-nurbs` refuses an arc
+/// whose computed sweep exceeds 2 pi).
+pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
+    let end = start + sweep;
+    if end - start > TAU {
+        end.next_down()
+    } else {
+        end
+    }
+}
+
+/// What kind of analytic surface a [`Quadric`] is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Shape {
+    Plane,
+    Cylinder(Length),
+    Sphere(Length),
+}
+
+/// An analytic surface and its frame in mm.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Quadric {
+    pub shape: Shape,
+    pub frame: Frame,
+    o: V,
+    axes: [V; 3],
+}
+
+impl Quadric {
+    pub(crate) fn new(shape: Shape, frame: Frame) -> Self {
+        let v = |a: Vector3| [a.x.value(), a.y.value(), a.z.value()];
+        let (x, z) = (v(frame.x_axis), v(frame.z_axis));
+        let o = [
+            frame.origin.x.value(),
+            frame.origin.y.value(),
+            frame.origin.z.value(),
+        ];
+        Self {
+            shape,
+            frame,
+            o,
+            axes: [x, cross(z, x), z],
+        }
+    }
+
+    fn local(&self, p: Point3) -> V {
+        let d = [
+            p.x.value() - self.o[0],
+            p.y.value() - self.o[1],
+            p.z.value() - self.o[2],
+        ];
+        self.axes.map(|a| dot(d, a))
+    }
+
+    /// The angle of `p` about the frame's Z axis from its X axis, in `[0, 2 pi)`.
+    pub(crate) fn angle(&self, p: Point3) -> f64 {
+        let l = self.local(p);
+        l[1].atan2(l[0]).rem_euclid(TAU)
+    }
+
+    /// The frame's Y axis (Z x X), a unit vector.
+    pub(crate) fn y_axis(&self) -> V {
+        self.axes[1]
+    }
+
+    /// Distance of `p` from the frame's Z axis, in mm.
+    pub(crate) fn lateral(&self, p: Point3) -> f64 {
+        let l = self.local(p);
+        l[0].hypot(l[1])
+    }
+
+    /// The surface parameters `(u, v)` of `p` as the patches below take them: a plane's mm along X and Y; a
+    /// cylinder's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude.
+    pub(crate) fn coords(&self, p: Point3) -> [f64; 2] {
+        let l = self.local(p);
+        match self.shape {
+            Shape::Plane => [l[0], l[1]],
+            Shape::Cylinder(_) => [self.angle(p), l[2]],
+            Shape::Sphere(_) => [self.angle(p), l[2].atan2(l[0].hypot(l[1]))],
+        }
+    }
+
+    /// Mm of surface per unit of `v` (a cylinder's and a plane's `v` is already mm; a sphere's is radians).
+    pub(crate) fn v_scale(&self) -> f64 {
+        match self.shape {
+            Shape::Sphere(r) => r.value(),
+            _ => 1.0,
+        }
+    }
+
+    /// A cylinder or sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
+    /// range in radians). A plane is not built here ([`Geometry::face_plane`]).
+    pub(crate) fn patch(&self, u: (f64, f64), v: (f64, f64)) -> Result<Surface, Error> {
+        let (u, lo_hi) = ((Param::new(u.0), Param::new(u.1)), v);
+        Ok(match self.shape {
+            Shape::Cylinder(r) => cylinder_patch(
+                &self.frame,
+                r,
+                u,
+                (Length::new(lo_hi.0), Length::new(lo_hi.1)),
+            )?,
+            Shape::Sphere(r) => sphere_patch(
+                &self.frame,
+                r,
+                u,
+                (
+                    Param::new(lo_hi.0.max(-FRAC_PI_2)),
+                    Param::new(lo_hi.1.min(FRAC_PI_2)),
+                ),
+            )?,
+            Shape::Plane => {
+                return Err(Error::Unsupported {
+                    entity: "PLANE".into(),
+                    id: 0,
+                });
+            }
+        })
+    }
+}
+
+fn dist(a: Point3, b: Point3) -> f64 {
+    let d = [
+        a.x.value() - b.x.value(),
+        a.y.value() - b.y.value(),
+        a.z.value() - b.z.value(),
+    ];
+    dot(d, d).sqrt()
 }
 
 /// Millimetres per file length unit, from the first `LENGTH_UNIT` complex instance.

@@ -5,14 +5,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
 use rumi_brep::{Brep, BrepBuilder, BrepChecker, EdgeId, LoopKind, TrimInput, VertexId};
-use rumi_core::tolerance::DistTol;
-use rumi_core::units::{Length, Param, Point3};
-use rumi_nurbs::{Curve2D, Curve3D};
+use rumi_core::tolerance::{COINCIDENT, DistTol, KNOT_ROUND_OFF};
+use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
+use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::Error;
-use crate::geometry::{Geometry, cross};
+use crate::geometry::{Geometry, Quadric, Shape, cross, full_turn_floor};
 use crate::part21::{self, File, Instance, Param as P};
 use crate::pcurve::{self, Trim};
 
@@ -46,6 +48,8 @@ const POLYGON_SAMPLES: usize = 16;
 /// The plane's uv box is enlarged by this much so a pcurve never sits on the patch edge by accident
 /// (spec E3-06, "Surface extent"): 1 mm.
 const BOX_MARGIN: f64 = 1.0;
+/// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
+const EDGE_SAMPLES: usize = 16;
 
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
@@ -413,7 +417,27 @@ struct EdgeInfo {
     start: VertexId,
     end: VertexId,
     same_sense: bool,
+    /// The end points in the geometry's sense.
     points: [Point3; 2],
+}
+
+/// A trim ready for the builder: its pcurve and the points it runs between, in travel order.
+struct Built {
+    edge: Option<EdgeId>,
+    vertices: [VertexId; 2],
+    points: [Point3; 2],
+    reversed: bool,
+    pc: Curve2D,
+}
+
+/// How a trim runs on a cylinder or sphere (spec E3-06, "Poles, seams, the whole sphere").
+enum Run {
+    /// A full circle of constant `v`; `dir` is +1 when travel increases `u`, else -1.
+    Horizontal { v: f64, dir: f64 },
+    /// A seam: constant `u`, `v` from `v0` to `v1`.
+    Vertical { v0: f64, v1: f64 },
+    /// Neither: the generic pcurve fit.
+    Other,
 }
 
 struct Solid<'a> {
@@ -501,7 +525,7 @@ impl Solid<'_> {
             } else {
                 (z, a, [pz, pa])
             };
-            let curve = self.g.line(geom, points[0], points[1])?;
+            let curve = self.g.curve(geom, points[0], points[1])?;
             let cid = self.b.add_curve3d(curve.clone());
             let eid = self
                 .b
@@ -556,93 +580,70 @@ impl Solid<'_> {
         let fps = entity(self.ix, id, F)?;
         let sid = Geometry::reference(id, F, fps, 2)?;
         let same_sense = boolean(id, F, fps, 3)?;
+        let bound_ids = references(id, F, fps, 1)?;
+        let quadric = self.g.quadric(sid)?;
+        if let [b] = bound_ids.as_slice()
+            && self.loop_name(*b)? == "VERTEX_LOOP"
+        {
+            return self.whole_sphere(id, *b, &quadric, same_sense);
+        }
         let mut bounds = Vec::new();
-        for b in references(id, F, fps, 1)? {
+        for b in bound_ids {
             bounds.push(self.bound(b)?);
         }
-        // The plane's uv box over every vertex of the face.
-        let sps = entity(self.ix, sid, "PLANE")?;
-        let frame = self.g.frame(Geometry::reference(sid, "PLANE", sps, 1)?)?;
-        let at = |p: Point3| [p.x, p.y, p.z].map(|c| c.value());
-        let o = at(frame.origin);
-        let x = [
-            frame.x_axis.x.value(),
-            frame.x_axis.y.value(),
-            frame.x_axis.z.value(),
-        ];
-        let z = [
-            frame.z_axis.x.value(),
-            frame.z_axis.y.value(),
-            frame.z_axis.z.value(),
-        ];
-        let y = cross(z, x);
-        let mut lo = [f64::INFINITY; 2];
-        let mut hi = [f64::NEG_INFINITY; 2];
+        let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
-            for p in self.edge(t.edge)?.points {
-                let d = [at(p)[0] - o[0], at(p)[1] - o[1], at(p)[2] - o[2]];
-                for (k, axis) in [x, y].iter().enumerate() {
-                    let c = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
-                    lo[k] = lo[k].min(c);
-                    hi[k] = hi[k].max(c);
+            samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
+        }
+        let (surface, urange, vrange) = match quadric.shape {
+            Shape::Plane => {
+                // The plane's uv box over every sample of the face's edges.
+                let mut lo = [f64::INFINITY; 2];
+                let mut hi = [f64::NEG_INFINITY; 2];
+                for p in &samples {
+                    let c = quadric.coords(*p);
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(c[k]);
+                        hi[k] = hi[k].max(c[k]);
+                    }
                 }
+                if !lo[0].is_finite() {
+                    return Err(bad(id, F, "face has no edges".into()));
+                }
+                let r = |k: usize| {
+                    (
+                        Length::new(lo[k] - BOX_MARGIN),
+                        Length::new(hi[k] + BOX_MARGIN),
+                    )
+                };
+                (self.g.face_plane(id, r(0), r(1))?, (0.0, 0.0), (0.0, 0.0))
             }
-        }
-        if !lo[0].is_finite() {
-            return Err(bad(id, F, "face has no edges".into()));
-        }
-        let r = |k: usize| {
-            (
-                Length::new(lo[k] - BOX_MARGIN),
-                Length::new(hi[k] + BOX_MARGIN),
-            )
+            _ => self.periodic_surface(id, &quadric, &bounds, &samples)?,
         };
-        let surface = self.g.face_plane(id, r(0), r(1))?;
         let sface = self.b.add_surface(surface.clone());
 
         let mut loops = Vec::new();
         for bound in &bounds {
-            let mut ids = Vec::new();
-            let mut polygon: Vec<[f64; 2]> = Vec::new();
-            for t in &bound.trims {
-                let tol = self.tol.length();
-                let e = self.edge(t.edge)?;
-                let (eid, start, end, same_sense_e) = (e.id, e.start, e.end, e.same_sense);
-                let reversed = t.forward != same_sense_e;
-                let travel = if t.forward {
-                    [start, end]
-                } else {
-                    [end, start]
-                };
-                let pc = pcurve::fit(&Trim {
-                    surface: &surface,
-                    edge: &self.edges[&t.edge].curve,
-                    reversed,
-                    tolerance: tol,
-                    face: id,
-                    edge_id: t.edge,
-                })?;
-                sample(&pc, &mut polygon)?;
-                let domain = pc.domain();
-                let cid = self.b.add_curve2d(pc);
-                for v in travel {
-                    self.used_vertices.insert(v.index());
-                }
-                self.used_edges.insert(eid.index());
-                ids.push(self.b.add_trim(TrimInput {
-                    edge: Some(eid),
-                    vertices: travel,
-                    reversed,
-                    kind: None,
-                    curve: cid,
-                    domain,
-                }));
-            }
+            let built = if quadric.shape == Shape::Plane {
+                self.plane_trims(id, &surface, bound)?
+            } else {
+                self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
+            };
+            let (ids, polygon) = self.commit(built)?;
             loops.push((bound.declared_outer, signed_area(&polygon), ids));
         }
+        self.finish_face(id, sface, same_sense, loops)
+    }
 
-        // Outer loop: a declared FACE_OUTER_BOUND, the lone bound, else the one loop that runs
-        // counter-clockwise seen with the outward normal (clockwise in uv on a reversed face).
+    /// Outer loop: a declared FACE_OUTER_BOUND, the lone bound, else the one loop that runs
+    /// counter-clockwise seen with the outward normal (clockwise in uv on a reversed face).
+    fn finish_face(
+        &mut self,
+        id: u64,
+        sface: rumi_brep::SurfaceId,
+        same_sense: bool,
+        loops: Vec<(bool, f64, Vec<rumi_brep::TrimId>)>,
+    ) -> Result<rumi_brep::FaceId, Error> {
         let outer = {
             let declared: Vec<usize> = (0..loops.len()).filter(|&i| loops[i].0).collect();
             if !declared.is_empty() {
@@ -678,6 +679,462 @@ impl Solid<'_> {
         loop_ids.extend(inner);
         Ok(self.b.add_face(sface, !same_sense, loop_ids, None))
     }
+
+    /// The name of the loop a `FACE_BOUND` holds.
+    fn loop_name(&self, bound: u64) -> Result<&str, Error> {
+        let ps = match name_of(self.ix, bound)? {
+            "FACE_OUTER_BOUND" => entity(self.ix, bound, "FACE_OUTER_BOUND")?,
+            _ => entity(self.ix, bound, "FACE_BOUND")?,
+        };
+        name_of(self.ix, Geometry::reference(bound, "FACE_BOUND", ps, 1)?)
+    }
+
+    /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
+    /// "Poles, seams, the whole sphere"): the other pole's vertex, one seam edge from the south to the north
+    /// pole along the meridian at the frame's X axis, and a loop of the seam up, the north pole, the seam
+    /// down and the south pole. A `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
+    fn whole_sphere(
+        &mut self,
+        id: u64,
+        bound: u64,
+        q: &Quadric,
+        same_sense: bool,
+    ) -> Result<rumi_brep::FaceId, Error> {
+        let bps = match name_of(self.ix, bound)? {
+            "FACE_OUTER_BOUND" => entity(self.ix, bound, "FACE_OUTER_BOUND")?,
+            _ => entity(self.ix, bound, "FACE_BOUND")?,
+        };
+        let lp = Geometry::reference(bound, "FACE_BOUND", bps, 1)?;
+        let refused = || Error::Unsupported {
+            entity: "VERTEX_LOOP".into(),
+            id: lp,
+        };
+        let Shape::Sphere(r) = q.shape else {
+            return Err(refused());
+        };
+        let vps = entity(self.ix, lp, "VERTEX_LOOP")?;
+        let (given, at) = self.vertex(Geometry::reference(lp, "VERTEX_LOOP", vps, 1)?)?;
+        if q.lateral(at) > COINCIDENT.length().value() {
+            return Err(refused());
+        }
+        let f = q.frame;
+        let pole = |sign: f64| Point3 {
+            x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
+            y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
+            z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
+        };
+        let given_is_north = q.coords(at)[1] > 0.0;
+        let (south, north) = if given_is_north {
+            (self.b.add_vertex_tol(pole(-1.0), self.tol), given)
+        } else {
+            (given, self.b.add_vertex_tol(pole(1.0), self.tol))
+        };
+        // The meridian at X: a half circle about the frame's -Y axis, whose angle is the latitude.
+        let meridian = Frame {
+            origin: f.origin,
+            x_axis: f.x_axis,
+            z_axis: Vector3 {
+                x: Length::new(-q.y_axis()[0]),
+                y: Length::new(-q.y_axis()[1]),
+                z: Length::new(-q.y_axis()[2]),
+            },
+        };
+        let arc = circle_arc_3d(&meridian, r, Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2))?;
+        let cid = self.b.add_curve3d(arc.clone());
+        let seam = self
+            .b
+            .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
+        let turn = full_turn_floor(0.0, TAU);
+        let surface = q.patch((0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
+        let sface = self.b.add_surface(surface);
+        let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
+        let (s, n) = (pole(-1.0), pole(1.0));
+        let trim = |edge, vertices, points, reversed, from, to| -> Result<Built, Error> {
+            Ok(Built {
+                edge,
+                vertices,
+                points,
+                reversed,
+                pc: segment(from, to)?,
+            })
+        };
+        let built = vec![
+            trim(
+                Some(seam),
+                [south, north],
+                [s, n],
+                false,
+                [ua, -FRAC_PI_2],
+                [ua, FRAC_PI_2],
+            )?,
+            trim(
+                None,
+                [north, north],
+                [n, n],
+                false,
+                [ua, FRAC_PI_2],
+                [ub, FRAC_PI_2],
+            )?,
+            trim(
+                Some(seam),
+                [north, south],
+                [n, s],
+                true,
+                [ub, FRAC_PI_2],
+                [ub, -FRAC_PI_2],
+            )?,
+            trim(
+                None,
+                [south, south],
+                [s, s],
+                false,
+                [ub, -FRAC_PI_2],
+                [ua, -FRAC_PI_2],
+            )?,
+        ];
+        let (ids, polygon) = self.commit(built)?;
+        let _ = id;
+        self.finish_face(
+            id,
+            sface,
+            same_sense,
+            vec![(false, signed_area(&polygon), ids)],
+        )
+    }
+
+    /// Commit built trims to the builder: their pcurves, trims, and the vertices and edges they use. Also
+    /// the loop's uv polygon.
+    fn commit(
+        &mut self,
+        built: Vec<Built>,
+    ) -> Result<(Vec<rumi_brep::TrimId>, Vec<[f64; 2]>), Error> {
+        let mut ids = Vec::new();
+        let mut polygon = Vec::new();
+        for t in built {
+            sample(&t.pc, &mut polygon)?;
+            let domain = t.pc.domain();
+            let cid = self.b.add_curve2d(t.pc);
+            for v in t.vertices {
+                self.used_vertices.insert(v.index());
+            }
+            if let Some(e) = t.edge {
+                self.used_edges.insert(e.index());
+            }
+            ids.push(self.b.add_trim(TrimInput {
+                edge: t.edge,
+                vertices: t.vertices,
+                reversed: t.reversed,
+                kind: None,
+                curve: cid,
+                domain,
+            }));
+        }
+        Ok((ids, polygon))
+    }
+
+    /// The trim's travel: edge, vertices, whether it runs against the edge's curve, and its end points.
+    fn travel(&mut self, t: &RawTrim) -> Result<(EdgeId, [VertexId; 2], bool, [Point3; 2]), Error> {
+        let e = self.edge(t.edge)?;
+        let (from, to) = if e.same_sense {
+            (e.points[0], e.points[1])
+        } else {
+            (e.points[1], e.points[0])
+        };
+        let reversed = t.forward != e.same_sense;
+        Ok(if t.forward {
+            (e.id, [e.start, e.end], reversed, [from, to])
+        } else {
+            (e.id, [e.end, e.start], reversed, [to, from])
+        })
+    }
+
+    /// Pcurves of a planar face's trim, by inversion and fit.
+    fn plane_trims(
+        &mut self,
+        face: u64,
+        surface: &Surface,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let mut out = Vec::new();
+        for t in &bound.trims {
+            let (eid, vertices, reversed, points) = self.travel(t)?;
+            let pc = pcurve::fit(&Trim {
+                surface,
+                edge: &self.edges[&t.edge].curve,
+                reversed,
+                tolerance: self.tol.length(),
+                face,
+                edge_id: t.edge,
+            })?;
+            out.push(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
+    /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
+    /// `u` and `v` ranges.
+    #[allow(clippy::type_complexity)]
+    fn periodic_surface(
+        &mut self,
+        id: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+        samples: &[Point3],
+    ) -> Result<(Surface, (f64, f64), (f64, f64)), Error> {
+        let mut seen = HashSet::new();
+        let mut seam = None;
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            if !seen.insert(t.edge) {
+                seam = Some(t.edge);
+            }
+        }
+        // The seam's angle; at a pole the angle means nothing, so the end farther from the axis gives it.
+        let u0 = match seam {
+            Some(e) => {
+                let [a, z] = self.edge(e)?.points;
+                if q.lateral(a) >= q.lateral(z) {
+                    q.angle(a)
+                } else {
+                    q.angle(z)
+                }
+            }
+            None => 0.0,
+        };
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in samples {
+            let v = q.coords(*p)[1];
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+            return Err(bad(
+                id,
+                "ADVANCED_FACE",
+                "face spans no height or latitude".into(),
+            ));
+        }
+        let (lo, hi) = match q.shape {
+            Shape::Sphere(_) => (lo.max(-FRAC_PI_2), hi.min(FRAC_PI_2)),
+            _ => (lo, hi),
+        };
+        let urange = (u0, full_turn_floor(u0, TAU));
+        Ok((q.patch(urange, (lo, hi))?, urange, (lo, hi)))
+    }
+
+    /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
+    /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
+    /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
+    /// from the same angles as the patch share its knots, so a segment is exact. A loop with a trim that
+    /// is neither goes through the generic fit.
+    fn periodic_trims(
+        &mut self,
+        face: u64,
+        q: &Quadric,
+        surface: &Surface,
+        ((lo, hi), (v_lo, v_hi)): ((f64, f64), (f64, f64)),
+        bound: &Bound,
+        face_reversed: bool,
+    ) -> Result<Vec<Built>, Error> {
+        let mut trims = Vec::new();
+        for t in &bound.trims {
+            let (eid, vertices, reversed, points) = self.travel(t)?;
+            let run = classify(q, &self.edges[&t.edge].curve, reversed)?;
+            trims.push((t, eid, vertices, reversed, points, run));
+        }
+        let v = |x: f64| x.clamp(v_lo, v_hi);
+        if trims.iter().any(|t| matches!(t.5, Run::Other)) {
+            let mut fitted = Vec::new();
+            for (t, eid, vertices, reversed, points, _) in trims {
+                let pc = pcurve::fit(&Trim {
+                    surface,
+                    edge: &self.edges[&t.edge].curve,
+                    reversed,
+                    tolerance: self.tol.length(),
+                    face,
+                    edge_id: t.edge,
+                })?;
+                fitted.push(Built {
+                    edge: Some(eid),
+                    vertices,
+                    points,
+                    reversed,
+                    pc,
+                });
+            }
+            return Ok(fitted);
+        }
+        // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
+        // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
+        // only starts at `u_last` when its first trim rises XOR the face is reversed.
+        let n = trims.len();
+        let h = trims
+            .iter()
+            .position(|t| matches!(t.5, Run::Horizontal { .. }));
+        let first = h.unwrap_or(0);
+        let mut u = match trims.get(first).map(|t| &t.5) {
+            Some(Run::Horizontal { dir, .. }) if *dir > 0.0 => lo,
+            Some(Run::Horizontal { .. }) => hi,
+            Some(Run::Vertical { v0, v1 }) if (v1 > v0) != face_reversed => hi,
+            _ => lo,
+        };
+        let mut pcs = Vec::new();
+        for k in 0..n {
+            let (_, _, _, _, points, run) = &trims[(first + k) % n];
+            let (from, to) = match run {
+                Run::Horizontal { v: h, dir } => {
+                    let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
+                    if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
+                        return Err(bad(
+                            face,
+                            "ADVANCED_FACE",
+                            "a loop's circle does not start at the seam its seams give".into(),
+                        ));
+                    }
+                    ([near, v(*h)], [far, v(*h)])
+                }
+                Run::Vertical { v0, v1 } => ([u, v(*v0)], [u, v(*v1)]),
+                Run::Other => unreachable!("handled above"),
+            };
+            pcs.push(segment(from, to)?);
+            u = to[0];
+            if matches!(run, Run::Vertical { .. })
+                && matches!(q.shape, Shape::Sphere(_))
+                && q.lateral(points[1]) <= COINCIDENT.length().value()
+            {
+                u = if (u - lo).abs() <= KNOT_ROUND_OFF.param().value() {
+                    hi
+                } else {
+                    lo
+                };
+            }
+        }
+        let mut out: Vec<(usize, Built)> = Vec::new();
+        for (k, pc) in pcs.into_iter().enumerate() {
+            let (_, eid, vertices, reversed, points, _) = &trims[(first + k) % n];
+            out.push((
+                (first + k) % n,
+                Built {
+                    edge: Some(*eid),
+                    vertices: *vertices,
+                    points: *points,
+                    reversed: *reversed,
+                    pc,
+                },
+            ));
+        }
+        out.sort_by_key(|t| t.0);
+        let mut out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
+        if let Shape::Sphere(_) = q.shape {
+            let n = out.len();
+            let mut poles = Vec::new();
+            for i in 0..n {
+                let (a, b) = (&out[i], &out[(i + 1) % n]);
+                let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
+                let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
+                let pole = a.points[1];
+                if a.vertices[1] == b.vertices[0]
+                    && q.lateral(pole) <= COINCIDENT.length().value()
+                    && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
+                {
+                    let vp = FRAC_PI_2.copysign(q.coords(pole)[1]);
+                    poles.push((
+                        i + 1,
+                        Built {
+                            edge: None,
+                            vertices: [a.vertices[1]; 2],
+                            points: [pole, pole],
+                            reversed: false,
+                            pc: segment([end.x.value(), vp], [start.x.value(), vp])?,
+                        },
+                    ));
+                }
+            }
+            for (at, t) in poles.into_iter().rev() {
+                out.insert(at, t);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn nurbs(e: impl ToString) -> Error {
+    Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string()))
+}
+
+/// The edge curve at the trim fraction `s`, through the E1-06 trim-to-edge map.
+fn trim_point(curve: &Curve3D, reversed: bool, s: f64) -> Result<Point3, Error> {
+    let (c, d) = curve.domain();
+    let s = if reversed { 1.0 - s } else { s };
+    curve
+        .evaluate(Param::new(c.value() + s * (d.value() - c.value())))
+        .map_err(nurbs)
+}
+
+/// `EDGE_SAMPLES + 1` points along an edge curve, for the extent of a face's surface.
+fn sample_points(curve: &Curve3D) -> Result<Vec<Point3>, Error> {
+    (0..=EDGE_SAMPLES)
+        .map(|k| trim_point(curve, false, k as f64 / EDGE_SAMPLES as f64))
+        .collect()
+}
+
+/// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
+fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
+    let p = |a: [f64; 2]| Point2 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+    };
+    let knots = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+    Ok(Curve2D::new(1, knots, vec![p(from), p(to)], None)?)
+}
+
+/// `a - b` wrapped into `(-pi, pi]`.
+fn wrap(a: f64) -> f64 {
+    let w = a.rem_euclid(TAU);
+    if w > PI { w - TAU } else { w }
+}
+
+/// How a trim runs on a cylinder or sphere, from four samples along it.
+fn classify(q: &Quadric, curve: &Curve3D, reversed: bool) -> Result<Run, Error> {
+    let coincident = COINCIDENT.length().value();
+    let mut ps = Vec::new();
+    for s in [0.0, 0.125, 0.5, 1.0] {
+        ps.push(trim_point(curve, reversed, s)?);
+    }
+    let c: Vec<[f64; 2]> = ps.iter().map(|p| q.coords(*p)).collect();
+    let d = |a: Point3, b: Point3| {
+        ((a.x.value() - b.x.value()).powi(2)
+            + (a.y.value() - b.y.value()).powi(2)
+            + (a.z.value() - b.z.value()).powi(2))
+        .sqrt()
+    };
+    if d(ps[0], ps[3]) <= coincident
+        && c.iter()
+            .all(|x| (x[1] - c[0][1]).abs() * q.v_scale() <= coincident)
+    {
+        let dir = if wrap(c[1][0] - c[0][0]) > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        return Ok(Run::Horizontal { v: c[0][1], dir });
+    }
+    let far = (0..ps.len())
+        .max_by(|&i, &j| q.lateral(ps[i]).total_cmp(&q.lateral(ps[j])))
+        .unwrap_or(0);
+    if (0..ps.len()).all(|k| q.lateral(ps[k]) * wrap(c[k][0] - c[far][0]).abs() <= coincident) {
+        return Ok(Run::Vertical {
+            v0: c[0][1],
+            v1: c[3][1],
+        });
+    }
+    Ok(Run::Other)
 }
 
 /// Append `POLYGON_SAMPLES` points of `pc`, from its start up to but not including its end.

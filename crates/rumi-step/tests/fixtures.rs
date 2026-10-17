@@ -106,3 +106,44 @@ fn planar_fixtures_match_the_oracle() {
         );
     }
 }
+
+/// Plan #834 O4: the analytic fixtures (cylinders, spheres, circles, seams, a vertex loop) read and match.
+/// Degenerate edges are excluded on both sides and a seam counts once (spec E3-06, "Summary and the oracle
+/// comparison"); the box has no B-spline face, so the `ORACLE_BBOX` tier applies.
+#[test]
+fn analytic_fixtures_match_the_oracle() {
+    for stem in ["triplet", "sphere"] {
+        let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let file = part21::parse(&bytes).unwrap();
+        for s in &model.solids {
+            let report = s.brep.validate();
+            assert!(report.is_pass(), "{stem}: {report}");
+        }
+        let r = record(stem);
+        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        assert_eq!(summary.free_curves, 0, "{stem}");
+        assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+        let tol = ORACLE_BBOX.length().value();
+        let mut free: Vec<&Volume> = r.volumes.iter().collect();
+        for (k, s) in summary.solids.iter().enumerate() {
+            let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+            let at = free.iter().position(|v| {
+                v.faces == s.faces
+                    && v.edges - v.degenerate_edges == s.edges
+                    && (0..3).all(|a| {
+                        (lo[a] - v.bbox.min[a]).abs() <= tol && (hi[a] - v.bbox.max[a]).abs() <= tol
+                    })
+            });
+            let Some(at) = at else {
+                panic!(
+                    "{stem}: solid {k} {s:?} matches none of {free:?}\nsummary: {:#?}\nrecord: {:#?}",
+                    summary.solids, r.volumes
+                );
+            };
+            free.remove(at);
+        }
+        assert!(free.is_empty(), "{stem}: unmatched {free:?}");
+    }
+}
