@@ -201,6 +201,8 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | [#960] | An ABSR reached by two SDRs (one direct, one through SR → SRR) is built once with every placement that reaches it, whatever the file order (from CR [#958], review M4 round 2 finding 1) | a first pass collects per ABSR the representations that reach it; the build pass builds each ABSR once from their placements, because the placement belongs to the reaching representations, not the first SDR in file order; considered keying `placements()` by the ABSR (a second map for one relationship, as [#948] ruled out) | `crates/rumi-step/src/topology.rs` | `topology::tests::ap242_and_direct_sdr_keep_the_placement` (oracle: `fixture` two_slab.step rewritten as CR [#958] gives it, its placement from the original file) |  |
 | [#961] | The comment beside the Cooke's `healed` allowance says Lens 2 has 2 `EDGE_CURVE`s in the file (rumi counts 3 with its seam) and 4 in the OCCT volume (from CR [#959], review M4 round 2 finding 2) | reword the comment in place, because it is the only explanation beside the assertion; considered pointing at E3-06 only (the numbers would leave the code) | `crates/rumi-step/tests/fixtures.rs` | none (comment); `grep -n "has 2 EDGE_CURVEs"` prints the line (oracle: the fixture file) |  |
 | [#962] | `topology.rs`'s last two inline 3D distances (sphere-pole `from`, `classify`'s `d`) call `geometry::dist` (backlog, review M4 round 2 finding 3) | replace both closures, because they write out `dist`; considered leaving them ([#953] meant to remove every copy) | `crates/rumi-step/src/topology.rs` | none new (refactor); the sphere and `classify` tests stay green | [#960] |
+| [#963] | `read`'s `sdr_absrs` also returns the SDR's product reference, so the second pass loses its dead `let [part]` re-destructure; the placement comment says every reaching representation's placements and the ABSR's own are merged by NAUO, not "the fallback" (backlog, review M4 round 3 findings 1 and 2) | the closure returns `(rep, product_ref, absrs)`, because it already checks the SDR's shape and reads `part.params`; considered keeping the re-destructure (a branch that never runs) | `crates/rumi-step/src/topology.rs` | none new (refactor); the placement and build-once tests stay green | [#962] |
+| [#964] | `pcurve.rs` uses `geometry::dist`; its local `fn dist` and the test-module copy go (backlog, review M4 round 3 finding 3) | `use crate::geometry::dist`, because both copies have its body; considered leaving them ([#953] and [#962] were meant to remove every copy) | `crates/rumi-step/src/pcurve.rs` | none new (refactor); `dist_is_euclidean` and the `pcurve` tests stay green | [#963] |
 
 Size: 19 items in 4 milestones, over the 15-item guideline (`workflow.md`, Plans); roadmap row P says the planner
 splits milestones, not the row, and escalates when the plan outgrows the cap (the approval escalation carries it).
@@ -280,6 +282,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-17 [#956] (user): accept
 - 2026-10-17 headless: CR [#947] accepted on [#956]; fix item [#957] in M4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-17 headless: review M4 round 2 (2 blocking; counts 2+5, 2+1): CRs [#958] ([#949]'s build-once guard drops [#948]'s placement when two SDRs reach one ABSR) and [#959] (`fixtures.rs:178` still says 3 edges in the file, a comment only) accepted, fixed by [#960], [#961] (row: Split, CR triage, commit order, wave dispatch); backlog [#962] (two inline distances [#953] left) into M4 (row: milestone acceptance within the plan).
+- 2026-10-17 headless: review M4 round 3 (0 blocking; counts 2+5, 2+1, 0+2): CRs [#958] and [#959] fixed; backlog [#963] (round 3 findings 1 and 2: `read`'s placement comment and dead re-destructure) and [#964] (finding 3: `pcurve.rs`'s `dist` copies) into M4 (row: milestone acceptance within the plan); M4 is reviewed again after they land.
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -407,6 +410,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#960]: https://github.com/ELEOptics/rumi/issues/960
 [#961]: https://github.com/ELEOptics/rumi/issues/961
 [#962]: https://github.com/ELEOptics/rumi/issues/962
+[#963]: https://github.com/ELEOptics/rumi/issues/963
+[#964]: https://github.com/ELEOptics/rumi/issues/964
 [#949]: https://github.com/ELEOptics/rumi/issues/949
 [#950]: https://github.com/ELEOptics/rumi/issues/950
 [#951]: https://github.com/ELEOptics/rumi/issues/951
