@@ -261,6 +261,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#936] accepted on [#937]: work items [#938] (B-spline faces and edges reach `rumi-brep`) and [#939] (closed-in-u B-spline seam, its E3-06 amendment) added to M4; [#849] runs After them (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#940] accepted: [#939] gains `crates/rumi-step/src/pcurve.rs` (`pcurve::fit_from`, a uv start hint, so the closed-in-u seam loop's pcurves join at the corners), no new item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#941] accepted: work item [#942] (the closed-in-u seam survives the Cooke's inversion noise, `pcurve.rs` and `closed_seam_trims`) added to M4; [#849] runs After it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 [#944] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -375,3 +376,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#931]: https://github.com/ELEOptics/rumi/issues/931
 [#941]: https://github.com/ELEOptics/rumi/issues/941
 [#942]: https://github.com/ELEOptics/rumi/issues/942
+[#944]: https://github.com/ELEOptics/rumi/issues/944
