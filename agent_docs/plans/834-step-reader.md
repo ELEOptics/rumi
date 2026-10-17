@@ -198,6 +198,9 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | [#952] | `RawTrim` derives `Clone, Copy`; the `circle` and `rim` copy closures go (backlog, review M4 round 1 finding 7) | derive, because both closures only copy two fields; considered leaving them (a nit in this milestone's code) | `crates/rumi-step/src/topology.rs` | none new (refactor); the seam tests stay green | [#951] |
 | [#953] | `topology.rs`'s three inline 3D distances call `geometry::dist`, made `pub(crate)` (backlog, review M4 round 1 finding 8) | reuse the helper, because the formula is written out three times; considered a second helper in `topology.rs` | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | `geometry::tests::dist_is_euclidean` (oracle: `closed-form` the 3-4-5 triangle) | [#952] |
 | [#957] | E3-06's "Known healed split" says Lens 2 has 2 `EDGE_CURVE`s in the file (circles #99 and #100) and rumi counts 3 edges with its synthesised seam (from CR [#947], review M4 round 1 finding 2; the user accepted it on [#956]) | reword the one sentence in place, because the spec is the reader's contract; considered a separate amendment note (two texts for one fact) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text); `grep -c "EDGE_CURVE('',#12[12]"` on the Cooke file prints 2 (oracle: the fixture file) |  |
+| [#960] | An ABSR reached by two SDRs (one direct, one through SR → SRR) is built once with every placement that reaches it, whatever the file order (from CR [#958], review M4 round 2 finding 1) | a first pass collects per ABSR the representations that reach it; the build pass builds each ABSR once from their placements, because the placement belongs to the reaching representations, not the first SDR in file order; considered keying `placements()` by the ABSR (a second map for one relationship, as [#948] ruled out) | `crates/rumi-step/src/topology.rs` | `topology::tests::ap242_and_direct_sdr_keep_the_placement` (oracle: `fixture` two_slab.step rewritten as CR [#958] gives it, its placement from the original file) |  |
+| [#961] | The comment beside the Cooke's `healed` allowance says Lens 2 has 2 `EDGE_CURVE`s in the file (rumi counts 3 with its seam) and 4 in the OCCT volume (from CR [#959], review M4 round 2 finding 2) | reword the comment in place, because it is the only explanation beside the assertion; considered pointing at E3-06 only (the numbers would leave the code) | `crates/rumi-step/tests/fixtures.rs` | none (comment); `grep -n "has 2 EDGE_CURVEs"` prints the line (oracle: the fixture file) |  |
+| [#962] | `topology.rs`'s last two inline 3D distances (sphere-pole `from`, `classify`'s `d`) call `geometry::dist` (backlog, review M4 round 2 finding 3) | replace both closures, because they write out `dist`; considered leaving them ([#953] meant to remove every copy) | `crates/rumi-step/src/topology.rs` | none new (refactor); the sphere and `classify` tests stay green | [#960] |
 
 Size: 19 items in 4 milestones, over the 15-item guideline (`workflow.md`, Plans); roadmap row P says the planner
 splits milestones, not the row, and escalates when the plan outgrows the cap (the approval escalation carries it).
@@ -276,6 +279,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: backlog [#955] (the closed-in-u seam's second hint carries the first rim's v, reported by the [#951] worker) stays a plain issue: no fixture is closed in both directions (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-17 [#956] (user): accept
 - 2026-10-17 headless: CR [#947] accepted on [#956]; fix item [#957] in M4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-17 headless: review M4 round 2 (2 blocking; counts 2+5, 2+1): CRs [#958] ([#949]'s build-once guard drops [#948]'s placement when two SDRs reach one ABSR) and [#959] (`fixtures.rs:178` still says 3 edges in the file, a comment only) accepted, fixed by [#960], [#961] (row: Split, CR triage, commit order, wave dispatch); backlog [#962] (two inline distances [#953] left) into M4 (row: milestone acceptance within the plan).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -398,6 +402,11 @@ One bullet per entry (bare lines render as one paragraph).
 [#956]: https://github.com/ELEOptics/rumi/issues/956
 [#957]: https://github.com/ELEOptics/rumi/issues/957
 [#948]: https://github.com/ELEOptics/rumi/issues/948
+[#958]: https://github.com/ELEOptics/rumi/issues/958
+[#959]: https://github.com/ELEOptics/rumi/issues/959
+[#960]: https://github.com/ELEOptics/rumi/issues/960
+[#961]: https://github.com/ELEOptics/rumi/issues/961
+[#962]: https://github.com/ELEOptics/rumi/issues/962
 [#949]: https://github.com/ELEOptics/rumi/issues/949
 [#950]: https://github.com/ELEOptics/rumi/issues/950
 [#951]: https://github.com/ELEOptics/rumi/issues/951
