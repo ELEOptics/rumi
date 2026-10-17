@@ -464,6 +464,7 @@ struct Bound {
     trims: Vec<RawTrim>,
 }
 
+#[derive(Clone, Copy)]
 struct RawTrim {
     edge: u64,
     /// Travel from the `EDGE_CURVE`'s start to its end.
@@ -990,13 +991,9 @@ impl Solid<'_> {
             edge: SYNTHESISED_SEAM,
             forward,
         };
-        let circle = |t: &RawTrim| RawTrim {
-            edge: t.edge,
-            forward: t.forward,
-        };
         Ok(Some(Bound {
             declared_outer: false,
-            trims: vec![circle(ta), seam(ha < hb), circle(tb), seam(hb < ha)],
+            trims: vec![*ta, seam(ha < hb), *tb, seam(hb < ha)],
         }))
     }
 
@@ -1043,17 +1040,13 @@ impl Solid<'_> {
                 points: [pa, pb],
             },
         );
-        let rim = |t: &RawTrim| RawTrim {
-            edge: t.edge,
-            forward: t.forward,
-        };
         let seam = |forward| RawTrim {
             edge: SYNTHESISED_SEAM,
             forward,
         };
         Ok(Some(Bound {
             declared_outer: false,
-            trims: vec![rim(ta), seam(true), rim(tb), seam(false)],
+            trims: vec![*ta, seam(true), *tb, seam(false)],
         }))
     }
 
@@ -1620,6 +1613,18 @@ mod tests {
     use super::*;
     use rumi_core::tolerance::IMPORT_BOOLEAN;
     use rumi_validate::{BrepChecks, Check, Validate};
+
+    #[test]
+    fn raw_trim_copies_keep_edge_and_direction() {
+        // oracle: by construction, a copied trim is the trim.
+        let t = RawTrim {
+            edge: 42,
+            forward: false,
+        };
+        let u = t;
+        assert_eq!((t.edge, t.forward), (42, false));
+        assert_eq!((u.edge, u.forward), (42, false));
+    }
 
     fn read_fixture(stem: &str) -> StepModel {
         let path = format!(
