@@ -862,13 +862,7 @@ impl Solid<'_> {
             y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
             z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
         };
-        let from = |p: Point3| {
-            ((at.x.value() - p.x.value()).powi(2)
-                + (at.y.value() - p.y.value()).powi(2)
-                + (at.z.value() - p.z.value()).powi(2))
-            .sqrt()
-        };
-        if from(pole(-1.0)).min(from(pole(1.0))) > COINCIDENT.length().value() {
+        if dist(at, pole(-1.0)).min(dist(at, pole(1.0))) > COINCIDENT.length().value() {
             return Err(refused());
         }
         let given_is_north = q.coords(at)[1] > 0.0;
@@ -1545,13 +1539,7 @@ fn classify(q: &Quadric, curve: &Curve3D, reversed: bool, tol: DistTol) -> Resul
         ps.push(trim_point(curve, reversed, s)?);
     }
     let c: Vec<[f64; 2]> = ps.iter().map(|p| q.coords(*p)).collect();
-    let d = |a: Point3, b: Point3| {
-        ((a.x.value() - b.x.value()).powi(2)
-            + (a.y.value() - b.y.value()).powi(2)
-            + (a.z.value() - b.z.value()).powi(2))
-        .sqrt()
-    };
-    if d(ps[0], ps[3]) <= coincident
+    if dist(ps[0], ps[3]) <= coincident
         && c.iter()
             .all(|x| (x[1] - c[0][1]).abs() * q.v_scale() <= coincident)
     {
@@ -1685,6 +1673,27 @@ mod tests {
         assert_eq!(m.solids.len(), 5);
         assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
         assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
+    }
+
+    #[test]
+    fn vertex_loop_one_millimetre_from_the_pole_is_unsupported() {
+        // oracle: closed-form, the sphere fixture's south pole is (0, 0, -10); a vertex at (1, 0, -10) lies 1 mm
+        // from it, far beyond COINCIDENT, so the pole-distance check refuses it.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(6.123233995737E-16,-1.499759782662E-31,-10.)",
+            "(1.,0.,-10.)",
+        );
+        assert_ne!(moved, text, "the fixture's vertex line changed");
+        let e = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
+            "{e:?}"
+        );
     }
 
     #[test]
