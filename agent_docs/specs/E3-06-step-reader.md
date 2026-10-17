@@ -30,7 +30,9 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
   accuracy (`12-cad-healing.md`: the Cooke carries 1.2-1.6 um gaps).
 - `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
   crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
-- Tolerances used by name: `IMPORT_BOOLEAN` (default), `COINCIDENT` (vertex-on-pole test, degenerate-edge length),
+- Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
+  surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (vertex-on-pole test,
+  degenerate-edge length),
   `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX` and the new
   `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
 
@@ -88,7 +90,7 @@ StepModel::summary(&self) -> Summary                                  // "Summar
 | `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
 | `VERTEX_LOOP` | sphere | only as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
-| `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT` | all | product name and the solids of a part |
+| `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`, `PRODUCT` | all; the `..._WITH_SPECIFIED_SOURCE` spelling is the Cooke's 45 formations | product name and the solids of a part; the `..._WITH_SPECIFIED_SOURCE` formation is read exactly as `PRODUCT_DEFINITION_FORMATION` (its extra `make_or_buy` parameter is read past) |
 | `SHAPE_REPRESENTATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) in the AP242 solid chain: `SHAPE_DEFINITION_REPRESENTATION` → `SHAPE_REPRESENTATION` → plain SRR → `ADVANCED_BREP_SHAPE_REPRESENTATION` | Cooke (#44-#48, e.g. `SHAPE_REPRESENTATION_RELATIONSHIP('','',#3837,#44)`) | an SRR from an SDR's `SHAPE_REPRESENTATION` to an ABSR yields that ABSR's solids, named from the SDR's product |
 | `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, `REPRESENTATION_RELATIONSHIP` + `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (complex), `ITEM_DEFINED_TRANSFORMATION` | two_slab, cutters, overlap3, triplet (the OCCT chain) | "Units and placements" |
 | `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain, to a curve-set representation; to an ABSR see the row above) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
@@ -172,9 +174,26 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
   surface at the circles' common vertex angle, between the two circles' vertices, and one loop of four trims in place
   of the two bounds: the first circle, the seam, the second circle reversed, the seam back. The seam's angle gives
-  `u_first`. It counts once. Circles whose vertices differ in angle (within `COINCIDENT` of arc), or lie at one
+  `u_first`. It counts once. Circles whose vertices differ in angle (within the import tolerance of arc), or lie at one
   height, or any other seamless face (one closed circle, or a bound of several edges with no seam) is `Unsupported`
   with the `id` of the surface, not the face.
+- Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
+  path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
+  or neither) compare vertices and an edge's distance from its surface against the import tolerance `tolerance`
+  (default `IMPORT_BOOLEAN`), not `COINCIDENT`. A CAD kernel's edges lie off their surfaces by its own healing
+  tolerance, not by 1e-6 mm: the Cooke's edges lie up to 0.7 um off their cylinders, and Lens 2's circle vertices
+  (#121, #122) are 5e-6 mm of arc apart, which `COINCIDENT` (1e-6 mm) refuses as `Unsupported`. `COINCIDENT` stays
+  the pole test and the degenerate-edge length, where the question is a collapse and not a CAD gap.
+- Periodic B-spline rims (amendment 2 of [#943]). A rim of a cylinder or cone face that is a periodic
+  `B_SPLINE_CURVE_WITH_KNOTS` (the Cooke's curves #141 and #142, edges #99 and #100) is non-uniform in angle, so the
+  analytic constant-v pcurve is wrong by 2.49e-3 mm, above the 1e-3 mm tolerance. Such a rim takes the fitted-pcurve
+  path of "Pcurves" (the same path as the closed B-spline face's rims), never the analytic constant-v pcurve.
+  A `CIRCLE` rim still takes the analytic path.
+- Rim direction and closed ends (amendment 3 of [#943]). A full-circle rim starts and ends at one point, so which way
+  it runs cannot be read from its ends (`end_u > start_u` is noise there); the reader reads its direction a quarter
+  of the way along it. When fitting pcurves on a closed surface (closed in u without being periodic), u = lo and
+  u = hi are two ends of the knot range and are not treated as one place when unwrapping a trim to its predecessor
+  (the Cooke's face #242 does not refit without it).
 - The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u (its surface at the first and last knot
   of u coincide along v, within `COINCIDENT`, without being periodic) whose bounds are two closed edges, each one
   `EDGE_CURVE` from a vertex to itself, and no seam edge (the Cooke's ruled annulus, face #239) gets the same
@@ -241,6 +260,17 @@ Counting definition (the user approves this on the escalation):
 | degenerate edges | not counted. `Singular` trims have no edge and are not counted | excluded: `degenerate_edges` are the edges no longer than `COINCIDENT` (a pole) |
 | seams | once, as above | Gmsh's `edges` lists the OCCT edge once whatever its trim count |
 | free curves | `Summary::free_curves`, not in any solid | not compared to the record (the record has 0); compared to the file's `GEOMETRIC_CURVE_SET` count |
+
+Known healed split (CR [#943], option (a)). The Cooke's Lens 2 (`MANIFOLD_SOLID_BREP` #298, faces #248 to #250) has
+3 `EDGE_CURVE`s in the file: circles #99 and #100 and the seam the reader synthesises. The recorded oracle volume
+(`fixtures/step/Cooke Triplet Barrel Demo.oracle.json`: faces 3, edges 4, degenerate_edges 0) has 4: OCCT's healing
+splits a rim edge where the cylinder circle and the cap rim disagree by more than its tolerance (Lens 2 is the lens
+with the 1.253 um edge gap, `12-cad-healing.md`), and the extra edge is not derivable from the file. The record stays
+as recorded; the comparison of the Cooke tolerates exactly this one named difference and no other: the rumi solid
+whose `MANIFOLD_SOLID_BREP` is #298 matches the volume with faces 3 and edges 4 at rumi's 3 edges (oracle edges
+minus 1), with the bounding-box tiers unchanged. Every other volume of the Cooke, and every volume of every other
+fixture, matches on `edges` as recorded. A different count on Lens 2, or this allowance on any other solid or file,
+fails.
 
 Checked against the record: sphere `edges 3, degenerate 2` gives 1, and the reader has the one seam; triplet's lenses
 `8, 2` give 6; `bar` 6 and 12. Vertices, trims and loops are not compared (OCCT's counts of them are not recorded).
@@ -344,3 +374,4 @@ Gmsh path to `rumi-step`.
 [#839]: https://github.com/ELEOptics/rumi/issues/839
 [#848]: https://github.com/ELEOptics/rumi/issues/848
 [#868]: https://github.com/ELEOptics/rumi/issues/868
+[#943]: https://github.com/ELEOptics/rumi/issues/943
