@@ -1,6 +1,6 @@
 # Plan [#834]: STEP reader
 
-Status: approved 2026-10-16
+Status: done 2026-10-17
 Branch: `plan/834-step-reader` PR: [#850] Depends on: plan [#774] Roadmap: `agent_docs/roadmap.md`, row P
 
 ## Problem
@@ -285,6 +285,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-17 headless: review M4 round 3 (0 blocking; counts 2+5, 2+1, 0+2): CRs [#958] and [#959] fixed; backlog [#963] (round 3 findings 1 and 2: `read`'s placement comment and dead re-destructure) and [#964] (finding 3: `pcurve.rs`'s `dist` copies) into M4 (row: milestone acceptance within the plan); M4 is reviewed again after they land.
 - 2026-10-17 headless: review M4 round 4: 0 blocking, nothing pulled in (counts 2+5, 2+1, 0+2, 0+0); [#963] and [#964] done (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-17 headless: M4 accepted: O5 has a machine oracle (`fixture` the recorded Cooke oracle and its 40 `GEOMETRIC_CURVE_SET` items) and `cooke_matches_the_oracle` is unignored and green in the full gate (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-17 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green on the clean tree; `rumi tools` lists the tools; `rumi-mcp-mesh`, `-thermal`, `-structural` bins exist; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uvx`, the Gmsh venv and the CalculiX conda `ccx` present.
+- 2026-10-17 headless: plan done; roadmap row P marked done, with its Change log line.
+- 2026-10-17 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
