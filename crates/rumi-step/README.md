@@ -37,8 +37,10 @@ analytic and B-spline entities land with the plan #834 items after them.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of
-  each edge curve sampled across its domain (exact for planar solids; the surface-interior samples for curved faces come
-  with the analytic items). `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s. `ORACLE_BBOX_TESS`
+  the spec's two point sets: each edge curve sampled across its domain, and each non-planar face's surface on a
+  192-per-direction grid, kept where `(u, v)` is inside the face's loops (non-zero winding over the pcurve polylines,
+  signs through `orient3d` of lifted points; a boundary point is inside), so a whole sphere's box reaches its equator.
+  `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s. `ORACLE_BBOX_TESS`
   (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; unused so far.
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
