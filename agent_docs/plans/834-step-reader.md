@@ -254,6 +254,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: review M3 round 3 (0 blocking, nothing pulled in; counts 1, 0+1, 0); every O4 oracle is a machine one (`fixture`, `spec`), so M3 accepted (row: milestone acceptance within the plan).
 - 2026-10-16 headless: CR [#934] (the [#929] worker: `Geometry::quadric` has no cone, so `CONICAL_SURFACE` never reaches `topology.rs` and the Cooke's seamless cone face #255 is `Unsupported`) accepted, within the spec [#929] amended and CR [#919]'s accepted scope; work item [#935] added to M4, [#849] After it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: [#929] replaces `seamless_cylinder_is_unsupported` in place; it came from M3 [#923] on this unmerged branch, so `check-immutable.sh` (merge base with main) sees no changed assertion and ADR-0011's label is not needed, contrary to the item's note (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 [#937] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -359,5 +360,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#929]: https://github.com/ELEOptics/rumi/issues/929
 [#934]: https://github.com/ELEOptics/rumi/issues/934
 [#935]: https://github.com/ELEOptics/rumi/issues/935
+[#937]: https://github.com/ELEOptics/rumi/issues/937
 [#930]: https://github.com/ELEOptics/rumi/issues/930
 [#931]: https://github.com/ELEOptics/rumi/issues/931
