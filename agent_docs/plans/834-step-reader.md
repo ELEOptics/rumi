@@ -197,6 +197,7 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | [#951] | The closed-in-u seam's pcurve hints carry the rim's own v, not 0.0 (backlog, review M4 round 1 finding 5) | the rim's v, already in scope, because `unwrap_near` shifts every closed direction; considered hinting u only (`fit_from` takes a uv point) | `crates/rumi-step/src/topology.rs` | `topology::tests::closed_seam_hint_carries_the_rim_v` (oracle: by construction) | [#950] |
 | [#952] | `RawTrim` derives `Clone, Copy`; the `circle` and `rim` copy closures go (backlog, review M4 round 1 finding 7) | derive, because both closures only copy two fields; considered leaving them (a nit in this milestone's code) | `crates/rumi-step/src/topology.rs` | none new (refactor); the seam tests stay green | [#951] |
 | [#953] | `topology.rs`'s three inline 3D distances call `geometry::dist`, made `pub(crate)` (backlog, review M4 round 1 finding 8) | reuse the helper, because the formula is written out three times; considered a second helper in `topology.rs` | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | `geometry::tests::dist_is_euclidean` (oracle: `closed-form` the 3-4-5 triangle) | [#952] |
+| [#957] | E3-06's "Known healed split" says Lens 2 has 2 `EDGE_CURVE`s in the file (circles #99 and #100) and rumi counts 3 edges with its synthesised seam (from CR [#947], review M4 round 1 finding 2; the user accepted it on [#956]) | reword the one sentence in place, because the spec is the reader's contract; considered a separate amendment note (two texts for one fact) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text); `grep -c "EDGE_CURVE('',#12[12]"` on the Cooke file prints 2 (oracle: the fixture file) |  |
 
 Size: 19 items in 4 milestones, over the 15-item guideline (`workflow.md`, Plans); roadmap row P says the planner
 splits milestones, not the row, and escalates when the plan outgrows the cap (the approval escalation carries it).
@@ -274,6 +275,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: backlog [#949], [#950], [#951], [#952], [#953] into M4; [#954] (one seam-edge helper, not strictly smaller) stays backlog (row: milestone acceptance within the plan).
 - 2026-10-16 headless: backlog [#955] (the closed-in-u seam's second hint carries the first rim's v, reported by the [#951] worker) stays a plain issue: no fixture is closed in both directions (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-17 [#956] (user): accept
+- 2026-10-17 headless: CR [#947] accepted on [#956]; fix item [#957] in M4 (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -394,6 +396,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#946]: https://github.com/ELEOptics/rumi/issues/946
 [#947]: https://github.com/ELEOptics/rumi/issues/947
 [#956]: https://github.com/ELEOptics/rumi/issues/956
+[#957]: https://github.com/ELEOptics/rumi/issues/957
 [#948]: https://github.com/ELEOptics/rumi/issues/948
 [#949]: https://github.com/ELEOptics/rumi/issues/949
 [#950]: https://github.com/ELEOptics/rumi/issues/950
