@@ -175,8 +175,9 @@ fn cooke_matches_the_oracle() {
     let mut free: Vec<&Volume> = r.volumes.iter().collect();
     for (k, s) in summary.solids.iter().enumerate() {
         let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
-        // Known healed split (spec E3-06, CR #943): Lens 2 (MANIFOLD_SOLID_BREP #298) has 3 edges in the file and
-        // 4 in the recorded OCCT volume. This one difference is allowed, on this solid only.
+        // Known healed split (spec E3-06, CR #943): Lens 2 (MANIFOLD_SOLID_BREP #298) has 2 EDGE_CURVEs in the file
+        // (rumi counts 3 with its synthesised seam) and 4 in the recorded OCCT volume.
+        // This one difference is allowed, on this solid only.
         let healed = usize::from(model.solids[k].instance == 298);
         let at = free.iter().position(|v| {
             let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
