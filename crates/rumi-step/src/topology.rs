@@ -1007,11 +1007,13 @@ impl Solid<'_> {
                 Run::Horizontal { v: h, dir } => {
                     let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
                     if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
-                        return Err(bad(
+                        let (Shape::Cylinder(r) | Shape::Sphere(r)) = q.shape else {
+                            unreachable!("periodic_trims runs on a cylinder or sphere")
+                        };
+                        return Err(Error::LoopNotClosed {
                             face,
-                            "ADVANCED_FACE",
-                            "a loop's circle does not start at the seam its seams give".into(),
-                        ));
+                            gap: Length::new(r.value() * (u - near).abs()),
+                        });
                     }
                     ([near, v(*h)], [far, v(*h)])
                 }
@@ -1808,6 +1810,26 @@ END-ISO-10303-21;
         for k in 0..3 {
             assert!((a.0[k] - b.0[k]).abs() <= tol && (a.1[k] - b.1[k]).abs() <= tol);
         }
+    }
+
+    #[test]
+    fn loop_not_closed_is_reported() {
+        // oracle: spec E3-06 Errors, `LoopNotClosed`: the triplet's first cylinder face with its first
+        // circle reversed runs both circles the same way round, so the second does not start at the seam
+        // the seams give.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let bytes = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let e = read(bytes.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::LoopNotClosed { face: 115, gap } if gap.value() > 0.0),
+            "{e:?}"
+        );
     }
 
     #[test]

@@ -69,6 +69,15 @@ pub enum Error {
         /// The spans of the last fit tried.
         spans: usize,
     },
+    /// A periodic face's loop does not close after unwrapping: `read` returns it when a circle of a
+    /// cylinder or sphere loop does not start at the seam its seams give (spec E3-06, "Topology").
+    #[error("face #{face}: loop not closed, gap {} mm", .gap.value())]
+    LoopNotClosed {
+        /// The `ADVANCED_FACE` instance number.
+        face: u64,
+        /// The arc length at the surface's radius between where the circle starts and where the seams leave `u`.
+        gap: rumi_core::units::Length,
+    },
     /// Zero or several candidate outer loops on a face (spec E3-06, "Topology").
     #[error("face #{face}: no single outer loop")]
     OuterBound {
