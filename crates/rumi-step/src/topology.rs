@@ -69,13 +69,15 @@ pub fn read(
     let mut built_absrs: HashSet<u64> = HashSet::new();
     // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
     // to it). The placement belongs to those, not to the first SDR in file order.
-    let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, Vec<u64>)>, Error> {
+    let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, u64, Vec<u64>)>, Error> {
         let [part] = inst.parts.as_slice() else {
             return Ok(None);
         };
         if part.name != "SHAPE_DEFINITION_REPRESENTATION" {
             return Ok(None);
         }
+        let product_ref =
+            Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?;
         let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
         // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
         // `SHAPE_REPRESENTATION_RELATIONSHIP` joins to it (spec E3-06, coverage table). A sketch's
@@ -85,11 +87,11 @@ pub fn read(
             "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
             _ => return Ok(None),
         };
-        Ok(Some((rep, absrs)))
+        Ok(Some((rep, product_ref, absrs)))
     };
     let mut reaching: HashMap<u64, Vec<u64>> = HashMap::new();
     for inst in &file.instances {
-        if let Some((rep, absrs)) = sdr_absrs(inst)? {
+        if let Some((rep, _, absrs)) = sdr_absrs(inst)? {
             for absr in absrs {
                 let reps = reaching.entry(absr).or_default();
                 if !reps.contains(&rep) {
@@ -99,26 +101,21 @@ pub fn read(
         }
     }
     for inst in &file.instances {
-        let Some((_, absrs)) = sdr_absrs(inst)? else {
+        let Some((_, product_ref, absrs)) = sdr_absrs(inst)? else {
             continue;
         };
         if absrs.is_empty() {
             continue;
         }
-        let [part] = inst.parts.as_slice() else {
-            continue;
-        };
-        let product = product_name(
-            ix,
-            Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
-        )?;
+        let product = product_name(ix, product_ref)?;
         for rep in absrs {
             if !built_absrs.insert(rep) {
                 continue;
             }
             let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
             // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
-            // placements"); the ABSR id is the fallback. Every reaching representation contributes.
+            // placements"). The placements of every representation that reaches the ABSR, and of the ABSR id
+            // itself, are merged by NAUO.
             let mut placed: Vec<&(Placement, u64)> = Vec::new();
             for key in reaching[&rep].iter().chain(std::iter::once(&rep)) {
                 for p in placements.get(key).into_iter().flatten() {
@@ -1673,6 +1670,20 @@ mod tests {
         assert_eq!(m.solids.len(), 5);
         assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
         assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
+    }
+
+    #[test]
+    fn cooke_ap242_chain_names_every_solid_from_its_sdr_product() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step: the SDR's param-0 product names the solid, so no solid
+        // reached through SDR #3792 -> SRR #305 -> ABSR carries an empty product name; 'Lens 1' is one of them.
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert!(m.solids.iter().all(|s| !s.product.is_empty()));
+        assert_eq!(m.solids.iter().filter(|s| s.product == "Lens 1").count(), 1);
     }
 
     #[test]
