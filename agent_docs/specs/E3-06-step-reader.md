@@ -262,7 +262,8 @@ Counting definition (the user approves this on the escalation):
 | free curves | `Summary::free_curves`, not in any solid | not compared to the record (the record has 0); compared to the file's `GEOMETRIC_CURVE_SET` count |
 
 Known healed split (CR [#943], option (a)). The Cooke's Lens 2 (`MANIFOLD_SOLID_BREP` #298, faces #248 to #250) has
-3 `EDGE_CURVE`s in the file: circles #99 and #100 and the seam the reader synthesises. The recorded oracle volume
+2 `EDGE_CURVE`s in the file (circles #99 and #100); rumi counts 3 edges with the seam it synthesises, which is no
+`EDGE_CURVE`. The recorded oracle volume
 (`fixtures/step/Cooke Triplet Barrel Demo.oracle.json`: faces 3, edges 4, degenerate_edges 0) has 4: OCCT's healing
 splits a rim edge where the cylinder circle and the cap rim disagree by more than its tolerance (Lens 2 is the lens
 with the 1.253 um edge gap, `12-cad-healing.md`), and the extra edge is not derivable from the file. The record stays
