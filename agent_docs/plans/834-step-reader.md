@@ -272,6 +272,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#943] accepted on [#944] as option (a): work item [#945] (E3-06: Lens 2's healed split and amendments 1–4) added to M4; [#849] runs After it, and the oracle JSON stays as recorded (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M4 round 1 (2 blocking): CR [#946] (an AP242-chain part loses its assembly placement silently) accepted, fixed by [#948]; CR [#947] (E3-06's "Known healed split" says Lens 2 has 3 `EDGE_CURVE`s, the file has 2) is an approved-spec amendment, escalated to the user (row: Split, CR triage, commit order, wave dispatch; approved spec: not listed (one level up: user)).
 - 2026-10-16 headless: backlog [#949], [#950], [#951], [#952], [#953] into M4; [#954] (one seam-edge helper, not strictly smaller) stays backlog (row: milestone acceptance within the plan).
+- 2026-10-16 headless: backlog [#955] (the closed-in-u seam's second hint carries the first rim's v, reported by the [#951] worker) stays a plain issue: no fixture is closed in both directions (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -398,3 +399,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#952]: https://github.com/ELEOptics/rumi/issues/952
 [#953]: https://github.com/ELEOptics/rumi/issues/953
 [#954]: https://github.com/ELEOptics/rumi/issues/954
+[#955]: https://github.com/ELEOptics/rumi/issues/955
