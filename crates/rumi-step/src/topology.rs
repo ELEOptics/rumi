@@ -1091,6 +1091,8 @@ impl Solid<'_> {
             Ok(([p.x.value(), p.y.value()], [q.x.value(), q.y.value()]))
         };
         let fit = |this: &mut Self, t: &RawTrim, start: Option<[f64; 2]>| {
+            #[cfg(test)]
+            tests::SEAM_HINTS.with(|h| h.borrow_mut().push(start));
             let (eid, vertices, reversed, points) = this.travel(t)?;
             let pc = pcurve::fit_from(
                 &Trim {
@@ -1147,14 +1149,14 @@ impl Solid<'_> {
                 .value();
         let want = if quarter > su { lo } else { hi };
         if !near(su, want, sv)? {
-            a = fit(self, ra, Some([want, 0.0]))?;
+            a = fit(self, ra, Some([want, sv]))?;
         }
         let ([au, av], [a1, _]) = ends(&a.pc)?;
         if !near(au, want, av)? {
             return Err(refused(self));
         }
         let a1 = a1.clamp(lo, hi);
-        let b = fit(self, rb, Some([a1, 0.0]))?;
+        let b = fit(self, rb, Some([a1, av]))?;
         let ([bu, bv], [a2, _]) = ends(&b.pc)?;
         if !near(bu, a1, bv)? {
             return Err(refused(self));
@@ -2016,6 +2018,33 @@ END-ISO-10303-21;
               #136 = ORIENTED_EDGE('',*,*,#64,.F.);\n";
         s += tail;
         s
+    }
+
+    thread_local! {
+        /// The uv hints `closed_seam_trims` passed to `fit_from`, in call order.
+        pub(super) static SEAM_HINTS: std::cell::RefCell<Vec<Option<[f64; 2]>>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn closed_seam_hint_carries_the_rim_v() {
+        // oracle: by construction, the hint's v equals the rim's start v. The annulus wall's rims sit at
+        // v = 0 and v = 1 (the ruled surface's two rows); the cap's second face starts on the v = 1 rim.
+        SEAM_HINTS.with(|h| h.borrow_mut().clear());
+        read(
+            closed_bspline_annulus_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let hints = SEAM_HINTS.with(|h| h.borrow().clone());
+        let vs: Vec<f64> = hints.iter().flatten().map(|h| h[1]).collect();
+        assert!(!vs.is_empty(), "no hints recorded");
+        assert!(
+            vs.iter()
+                .any(|v| (v - 1.0).abs() <= KNOT_ROUND_OFF.param().value()),
+            "no hint carries a rim at v = 1: {vs:?}"
+        );
     }
 
     #[test]
