@@ -236,17 +236,7 @@ impl<'a> Geometry<'a> {
             });
         }
         let (_, ps) = self.get(id, "CIRCLE")?;
-        let radius = match ps.get(2) {
-            Some(P::Real(r)) => *r * self.scale,
-            Some(P::Int(r)) => *r as f64 * self.scale,
-            _ => {
-                return Err(Error::BadParameter {
-                    id,
-                    entity: "CIRCLE",
-                    detail: "radius is not a number".into(),
-                });
-            }
-        };
+        let radius = self.radius(id, "CIRCLE", ps.get(2))?;
         let frame = self.frame(Self::reference(id, "CIRCLE", ps, 1)?)?;
         let q = Quadric::new(Shape::Plane, frame);
         let start = q.angle(a);
@@ -257,17 +247,26 @@ impl<'a> Geometry<'a> {
             (q.angle(b) - start).rem_euclid(TAU)
         };
         let end = full_turn_floor(start, sweep);
-        circle_arc_3d(
-            &frame,
-            Length::new(radius),
-            Param::new(start),
-            Param::new(end),
-        )
-        .map_err(|e| Error::BadParameter {
-            id,
-            entity: "CIRCLE",
-            detail: e.to_string(),
+        circle_arc_3d(&frame, radius, Param::new(start), Param::new(end)).map_err(|e| {
+            Error::BadParameter {
+                id,
+                entity: "CIRCLE",
+                detail: e.to_string(),
+            }
         })
+    }
+
+    /// A positive radius parameter (`REAL` or `INTEGER`) in mm; anything else is [`Error::BadParameter`].
+    fn radius(&self, id: u64, entity: &'static str, p: Option<&P>) -> Result<Length, Error> {
+        match p {
+            Some(P::Real(r)) if *r > 0.0 => Ok(Length::new(*r * self.scale)),
+            Some(P::Int(r)) if *r > 0 => Ok(Length::new(*r as f64 * self.scale)),
+            _ => Err(Error::BadParameter {
+                id,
+                entity,
+                detail: "radius is not a positive number".into(),
+            }),
+        }
     }
 
     /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
@@ -291,14 +290,7 @@ impl<'a> Geometry<'a> {
         };
         let (_, ps) = self.get(id, kind)?;
         let frame = self.frame(Self::reference(id, kind, ps, 1)?)?;
-        let radius = || match ps.get(2) {
-            Some(P::Real(r)) if *r > 0.0 => Ok(Length::new(*r * self.scale)),
-            _ => Err(Error::BadParameter {
-                id,
-                entity: kind,
-                detail: "radius is not a positive number".into(),
-            }),
-        };
+        let radius = || self.radius(id, kind, ps.get(2));
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
@@ -571,5 +563,22 @@ mod tests {
         let su = [d[1].x.value(), d[1].y.value(), d[1].z.value()];
         let sv = [d[2].x.value(), d[2].y.value(), d[2].z.value()];
         assert_eq!(cross(su, sv), z);
+    }
+
+    // oracle: spec ISO 10303-21: an integer is a valid REAL literal's value, so radius `10` reads as 10 mm;
+    // zero stays BadParameter.
+    #[test]
+    fn integer_sphere_radius_reads() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=SPHERICAL_SURFACE('',#3,10);\n#5=CYLINDRICAL_SURFACE('',#3,0);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let q = g.quadric(4).unwrap();
+        assert!(matches!(q.shape, Shape::Sphere(r) if r == Length::new(10.0)));
+        assert!(matches!(
+            g.quadric(5).err(),
+            Some(Error::BadParameter { id: 5, .. })
+        ));
     }
 }
