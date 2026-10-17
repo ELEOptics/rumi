@@ -158,7 +158,7 @@ typed error. Proves: O3, O6
 | [#909] | The doc on `Error::Unsupported` names every case `read` returns it for: a coverage-table miss, an unreached solid, an ABSR `MAPPED_ITEM`, a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` (from CR [#908], review M2 round 3) | extend the one doc line in place because the variant doc is what phos-core reads; considered pointing it at `read`'s rustdoc (the variant doc would still be false on its own) | `crates/rumi-step/src/lib.rs` (doc comment) | none (doc) |  |
 | [#911] | `crates/rumi-step/README.md`'s `read` paragraph is re-wrapped at 120 characters (backlog, review M2 round 3) | re-wrap the one paragraph because only it is over; considered the whole README (a diff past the finding) | `crates/rumi-step/README.md` | none (doc; `awk 'length>120'` prints nothing) |  |
 
-### M3: analytic surfaces GitHub: `P834 M3: Analytic surfaces`
+### M3: analytic surfaces ✅ done 2026-10-16 GitHub: `P834 M3: Analytic surfaces`
 
 Demo: `cargo test -p rumi-step --test fixtures analytic` green: the triplet (cylinders, spheres, seams, a genus-1
 barrel) and the sphere (a vertex loop) pass `Check::BREP` and match the recorded oracle. Proves: O4
@@ -250,6 +250,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 [#928] (user): accept
 - 2026-10-16 headless: CR [#919] accepted on [#928]: work item [#929] (seam synthesis and its E3-06 amendment) added to M4, After [#848], [#898], and [#849] runs After it; [#929] changes [#923]'s `seamless_cylinder_is_unsupported` assertion, which needs an ADR and the user's `tests-changed-approved` label (ADR-0011), noted on [#929] for M4 (row: not listed (one level up: user)).
 - 2026-10-16 headless: review M3 round 2 (0 blocking; counts 1, 0+1): backlog [#930] (`LoopNotClosed`'s gap doc) into M3 (row: milestone acceptance within the plan); backlog [#931] (the seamless `Unsupported`'s id) absorbed by [#929], which already changes that assertion; [#932], [#933] stay plain issues (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M3 round 3 (0 blocking, nothing pulled in; counts 1, 0+1, 0); every O4 oracle is a machine one (`fixture`, `spec`), so M3 accepted (row: milestone acceptance within the plan).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
