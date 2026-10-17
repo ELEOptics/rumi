@@ -14,7 +14,7 @@ use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::Error;
-use crate::geometry::{Geometry, Quadric, Shape, cross, full_turn_floor};
+use crate::geometry::{Geometry, Quadric, Shape, cross, dist, full_turn_floor};
 use crate::part21::{self, File, Instance, Param as P};
 use crate::pcurve::{self, Trim};
 
@@ -1123,12 +1123,7 @@ impl Solid<'_> {
                     .map_err(nurbs)
             };
             let (p, q) = (at(x)?, at(y)?);
-            let d = [
-                p.x.value() - q.x.value(),
-                p.y.value() - q.y.value(),
-                p.z.value() - q.z.value(),
-            ];
-            Ok(d.iter().map(|d| d * d).sum::<f64>().sqrt() <= tol)
+            Ok(dist(p, q) <= tol)
         };
         // The first rim starts at the u end it runs away from, so it stays inside the knot range.
         let mut a = fit(self, ra, None)?;
@@ -1161,12 +1156,12 @@ impl Solid<'_> {
             .map_err(nurbs)?;
         let (pa, pb) = (a.points[0], b.points[0]);
         let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
-        let off = [
-            mid.x.value() - half(pa.x, pb.x),
-            mid.y.value() - half(pa.y, pb.y),
-            mid.z.value() - half(pa.z, pb.z),
-        ];
-        if off.iter().map(|d| d * d).sum::<f64>().sqrt() > self.tol.length().value() {
+        let centre = Point3 {
+            x: Length::new(half(pa.x, pb.x)),
+            y: Length::new(half(pa.y, pb.y)),
+            z: Length::new(half(pa.z, pb.z)),
+        };
+        if dist(mid, centre) > self.tol.length().value() {
             return Err(refused(self));
         }
         let seam = |this: &mut Self, t: &RawTrim, u: f64, from: f64, to: f64| {
@@ -1493,12 +1488,7 @@ fn closed_in_u(surface: &Surface) -> Result<bool, Error> {
     for f in [0.0, 0.5, 1.0] {
         let v = v0.value() + f * (v1.value() - v0.value());
         let (p, q) = (at(u0, v)?, at(u1, v)?);
-        let d = [
-            p.x.value() - q.x.value(),
-            p.y.value() - q.y.value(),
-            p.z.value() - q.z.value(),
-        ];
-        if d.iter().map(|x| x * x).sum::<f64>().sqrt() > COINCIDENT.length().value() {
+        if dist(p, q) > COINCIDENT.length().value() {
             return Ok(false);
         }
     }

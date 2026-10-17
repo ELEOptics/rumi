@@ -628,7 +628,7 @@ impl Quadric {
     }
 }
 
-fn dist(a: Point3, b: Point3) -> f64 {
+pub(crate) fn dist(a: Point3, b: Point3) -> f64 {
     let d = [
         a.x.value() - b.x.value(),
         a.y.value() - b.y.value(),
@@ -706,6 +706,17 @@ mod tests {
              #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
         );
         parse(text.as_bytes()).unwrap()
+    }
+
+    // oracle: closed-form the 3-4-5 right triangle has hypotenuse 5.
+    #[test]
+    fn dist_is_euclidean() {
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        assert_eq!(dist(p(0.0, 0.0, 0.0), p(3.0, 4.0, 0.0)), 5.0);
     }
 
     // oracle: fixture bar.step edge #21 runs from vertex #22 (point #23) to vertex #24 (point #25); its
