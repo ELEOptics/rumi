@@ -89,8 +89,9 @@ StepModel::summary(&self) -> Summary                                  // "Summar
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
 | `VERTEX_LOOP` | sphere | only as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
 | `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT` | all | product name and the solids of a part |
+| `SHAPE_REPRESENTATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) in the AP242 solid chain: `SHAPE_DEFINITION_REPRESENTATION` → `SHAPE_REPRESENTATION` → plain SRR → `ADVANCED_BREP_SHAPE_REPRESENTATION` | Cooke (#44-#48, e.g. `SHAPE_REPRESENTATION_RELATIONSHIP('','',#3837,#44)`) | an SRR from an SDR's `SHAPE_REPRESENTATION` to an ABSR yields that ABSR's solids, named from the SDR's product |
 | `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, `REPRESENTATION_RELATIONSHIP` + `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (complex), `ITEM_DEFINED_TRANSFORMATION` | two_slab, cutters, overlap3, triplet (the OCCT chain) | "Units and placements" |
-| `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
+| `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain, to a curve-set representation; to an ABSR see the row above) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
 | `GEOMETRIC_REPRESENTATION_CONTEXT` complexes: `GLOBAL_UNIT_ASSIGNED_CONTEXT`, `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, `LENGTH_UNIT`, `PLANE_ANGLE_UNIT`, `SOLID_ANGLE_UNIT`, `SI_UNIT`, `NAMED_UNIT`, `UNCERTAINTY_MEASURE_WITH_UNIT` | all | "Units and placements" |
 | everything else reached, among them `TOROIDAL_SURFACE`, `ELLIPSE`, `SURFACE_OF_REVOLUTION`, `RATIONAL_B_SPLINE_SURFACE` and `RATIONAL_B_SPLINE_CURVE` (complex instances), `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
 
@@ -263,6 +264,9 @@ B-spline cap is interior); the analytic fixtures' other extremes lie on edges.
 
 1. Parse (`part21.rs`): instances by id, complex instances as part lists, parameters typed. Header schema check.
 2. Index the product structure: parts, their `ADVANCED_BREP_SHAPE_REPRESENTATION`s, the NAUO placements, units.
+   An SDR may name an `ADVANCED_BREP_SHAPE_REPRESENTATION` directly, or a `SHAPE_REPRESENTATION` that a plain
+   `SHAPE_REPRESENTATION_RELATIONSHIP` joins to one (the Cooke's AP242 chain); the ABSR's solids are then the part's,
+   named from the SDR's product.
 3. For each solid in file order: walk shell, faces, bounds, oriented edges; build vertices and edges (`geometry.rs`,
    a `match` on the entity name; any name outside the table is `Unsupported`).
 4. For each face: build or reuse the surface; decide the outer loop; fit the pcurves (`pcurve.rs`); insert pole trims; add the
