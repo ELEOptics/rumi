@@ -4,6 +4,7 @@ use rumi_core::units::{Length, Param};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
 use crate::Error;
+use crate::geometry::dist;
 
 /// One trim to fit: the edge's curve laid on the face's surface.
 pub struct Trim<'a> {
@@ -34,15 +35,6 @@ type Uv = [f64; 2];
 
 fn nurbs(e: impl ToString) -> Error {
     Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string()))
-}
-
-fn dist(a: rumi_core::units::Point3, b: rumi_core::units::Point3) -> f64 {
-    let d = [
-        a.x.value() - b.x.value(),
-        a.y.value() - b.y.value(),
-        a.z.value() - b.z.value(),
-    ];
-    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// A surface with its domain and which directions close on themselves.
@@ -354,13 +346,10 @@ mod tests {
     fn ks(v: &[f64]) -> Vec<Param> {
         v.iter().map(|&k| Param::new(k)).collect()
     }
-    fn dist(a: Point3, b: Point3) -> f64 {
-        let d = [
-            a.x.value() - b.x.value(),
-            a.y.value() - b.y.value(),
-            a.z.value() - b.z.value(),
-        ];
-        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    /// `dist` here is `geometry::dist`: the Euclidean distance, a 3-4-12 box diagonal is 13 mm.
+    #[test]
+    fn dist_is_the_shared_euclidean_distance() {
+        assert_eq!(dist(p3(0.0, 0.0, 0.0), p3(3.0, 4.0, 12.0)), 13.0);
     }
 
     /// E1-06 `PcurveOnEdge` at `s = k/8` and the midpoints: the largest gap, and the pcurve domain.
