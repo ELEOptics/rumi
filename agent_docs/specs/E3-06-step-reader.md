@@ -167,6 +167,14 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
   `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
   F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
+- The seamless periodic face. A `CYLINDRICAL_SURFACE` (and a `CONICAL_SURFACE`) face whose bounds are two closed
+  circles, each one `EDGE_CURVE` from a vertex to itself, and no seam edge is the form OCCT exports for a cylinder
+  (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
+  surface at the circles' common vertex angle, between the two circles' vertices, and one loop of four trims in place
+  of the two bounds: the first circle, the seam, the second circle reversed, the seam back. The seam's angle gives
+  `u_first`. It counts once. Circles whose vertices differ in angle (within `COINCIDENT` of arc), or lie at one
+  height, or any other seamless face (one closed circle, or a bound of several edges with no seam) is `Unsupported`
+  with the `id` of the surface, not the face.
 
 ## Pcurves
 
@@ -222,7 +230,7 @@ Counting definition (the user approves this on the escalation):
 | Quantity | rumi side | Oracle side (`<stem>.oracle.json`, per volume) |
 | -- | -- | -- |
 | faces | distinct `Face`s of the solid | `faces` |
-| edges | distinct `Edge`s referenced by the solid's non-singular trims. A seam edge counts once, a closed circle edge once, the synthesised sphere seam once | `edges - degenerate_edges` |
+| edges | distinct `Edge`s referenced by the solid's non-singular trims. A seam edge counts once, a closed circle edge once, a synthesised seam (the sphere's, a seamless cylinder's) once | `edges - degenerate_edges` |
 | degenerate edges | not counted. `Singular` trims have no edge and are not counted | excluded: `degenerate_edges` are the edges no longer than `COINCIDENT` (a pole) |
 | seams | once, as above | Gmsh's `edges` lists the OCCT edge once whatever its trim count |
 | free curves | `Summary::free_curves`, not in any solid | not compared to the record (the record has 0); compared to the file's `GEOMETRIC_CURVE_SET` count |

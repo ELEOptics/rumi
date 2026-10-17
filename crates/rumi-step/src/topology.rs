@@ -399,6 +399,9 @@ fn place(file: &File, t: &Placement) -> File {
 
 // ---- one solid ----
 
+/// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
+const SYNTHESISED_SEAM: u64 = u64::MAX;
+
 /// A face bound as the file states it.
 struct Bound {
     declared_outer: bool,
@@ -590,6 +593,9 @@ impl Solid<'_> {
         let mut bounds = Vec::new();
         for b in bound_ids {
             bounds.push(self.bound(b)?);
+        }
+        if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
+            bounds = vec![bound];
         }
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
@@ -804,6 +810,81 @@ impl Solid<'_> {
         )
     }
 
+    /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
+    /// cylinder): the one bound that joins them with a synthesised seam `LINE` along the surface at the
+    /// circles' common vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "Poles, seams,
+    /// the whole sphere"). `None` when the face is not that form; circles whose vertices differ in angle, or
+    /// lie at one height, are [`Error::Unsupported`] naming the surface.
+    fn synthesise_seam(
+        &mut self,
+        sid: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+    ) -> Result<Option<Bound>, Error> {
+        let (Shape::Cylinder(_), [a, b]) = (q.shape, bounds) else {
+            return Ok(None);
+        };
+        let (Some(ta), Some(tb)) = (a.trims.first(), b.trims.first()) else {
+            return Ok(None);
+        };
+        if a.trims.len() != 1 || b.trims.len() != 1 || ta.edge == tb.edge {
+            return Ok(None);
+        }
+        let mut ends = Vec::new();
+        for t in [ta, tb] {
+            let e = self.edge(t.edge)?;
+            if e.start != e.end {
+                return Ok(None);
+            }
+            ends.push((e.start, e.points[0]));
+        }
+        let refused = || -> Result<Option<Bound>, Error> {
+            Err(Error::Unsupported {
+                entity: name_of(self.ix, sid)?.to_string(),
+                id: sid,
+            })
+        };
+        let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        let same_angle =
+            q.lateral(pa) * wrap(q.angle(pa) - q.angle(pb)).abs() <= COINCIDENT.length().value();
+        let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
+        if !same_angle || (ha - hb).abs() <= COINCIDENT.length().value() {
+            return refused();
+        }
+        let (low, high) = if ha < hb { (va, vb) } else { (vb, va) };
+        let (plow, phigh) = if ha < hb { (pa, pb) } else { (pb, pa) };
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let curve = Curve3D::new(1, ks, vec![plow, phigh], None)?;
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self
+            .b
+            .add_edge_tol(cid, curve.domain(), [low, high], self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: low,
+                end: high,
+                same_sense: true,
+                points: [plow, phigh],
+            },
+        );
+        let seam = |forward| RawTrim {
+            edge: SYNTHESISED_SEAM,
+            forward,
+        };
+        let circle = |t: &RawTrim| RawTrim {
+            edge: t.edge,
+            forward: t.forward,
+        };
+        Ok(Some(Bound {
+            declared_outer: false,
+            trims: vec![circle(ta), seam(ha < hb), circle(tb), seam(hb < ha)],
+        }))
+    }
+
     /// Commit built trims to the builder: their pcurves, trims, and the vertices and edges they use. Also
     /// the loop's uv polygon.
     fn commit(
@@ -898,8 +979,9 @@ impl Solid<'_> {
                 seam = Some(t.edge);
             }
         }
-        // No seam and a bound that is one closed edge: a whole turn with no seam to anchor u0 (CR #918;
-        // the seam synthesis is CR #919), so it is not read rather than read as u0 = 0.
+        // No seam and a bound that is one closed edge, after `synthesise_seam` took the two-circle form: a
+        // whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
+        // error names the surface (the entity), not the face.
         if seam.is_none() {
             for b in bounds {
                 if let [t] = b.trims.as_slice() {
@@ -907,7 +989,7 @@ impl Solid<'_> {
                     if e.start == e.end {
                         return Err(Error::Unsupported {
                             entity: name_of(self.ix, surface)?.to_string(),
-                            id,
+                            id: surface,
                         });
                     }
                 }
@@ -1270,8 +1352,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn seamless_cylinder_is_unsupported() {
+    /// A minimal STEP: two planar caps and a cylinder face bounded by two closed circles, no `SEAM_CURVE`:
+    /// the form the Cooke fixture's cylinders take.
+    fn seamless_cylinder_step() -> String {
         // oracle: spec E3-06 "never a partial model"; a minimal STEP (two planar caps, one cylinder
         // face bounded by two closed circles, no SEAM_CURVE) is the form the Cooke fixture's cylinders take.
         let step = r####"ISO-10303-21;
@@ -1338,9 +1421,33 @@ GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) GLOBAL_UNIT_ASSIGNED_CONTEXT(
 ENDSEC;
 END-ISO-10303-21;
 "####;
+        step.to_string()
+    }
+
+    #[test]
+    fn seamless_cylinder_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as amended, "Poles, seams, the whole sphere"; fixture: the Cooke record's
+        // 3 faces and 3 edges per lens (two circles and the one synthesised seam).
+        let m = read(
+            seamless_cylinder_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap();
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("seamless cylinder", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn seamless_face_with_one_bound_is_unsupported_naming_its_surface() {
+        // oracle: spec E3-06 Errors table: `id` is the entity's instance number, here the CYLINDRICAL_SURFACE #72
+        // and not its face #120. One closed circle is not the two-circle form the seam rule covers.
+        let step = seamless_cylinder_step().replace("(#121,#124),#72", "(#121),#72");
         let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(
-            matches!(&e, Error::Unsupported { entity, id: 120 } if entity == "CYLINDRICAL_SURFACE"),
+            matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
             "{e:?}"
         );
     }

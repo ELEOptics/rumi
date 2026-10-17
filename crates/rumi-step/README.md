@@ -3,8 +3,9 @@
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims and the synthesised sphere seam. `CONICAL_SURFACE`, the B-splines (both with #848) and anything
-else outside the spec's coverage table are `Error::Unsupported`.
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder.
+`CONICAL_SURFACE`, the B-splines (both with #848) and anything else
+outside the spec's coverage table are `Error::Unsupported`.
 
 ## Key types
 - `part21::parse(bytes) -> Result<File, Error>` (`src/part21.rs`, the one module that knows the file syntax, so
@@ -36,8 +37,8 @@ else outside the spec's coverage table are `Error::Unsupported`.
   solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
-  A periodic face with no seam edge (a bound that is one closed circle) is `Error::Unsupported` naming its surface
-  until the seam synthesis lands (CR #919).
+  A cylinder face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
+  common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
   Anything else (`CONICAL_SURFACE`, the B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
