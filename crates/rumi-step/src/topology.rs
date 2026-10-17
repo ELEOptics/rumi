@@ -88,9 +88,15 @@ pub fn read(
             ix,
             Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
         )?;
+        // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
+        // placements"); the ABSR id is the fallback.
+        let own = placements.get(&rep);
         for rep in absrs {
             let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
-            let placed = placements.get(&rep).map(Vec::as_slice).unwrap_or(&[]);
+            let placed = own
+                .or_else(|| placements.get(&rep))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
                 match name_of(ix, item)? {
                     "MANIFOLD_SOLID_BREP" => {}
@@ -2244,6 +2250,42 @@ END-ISO-10303-21;
                 assert!((got - want).abs() <= tol, "{}: {lo:?} {hi:?}", s.product);
             }
         }
+    }
+
+    #[test]
+    fn ap242_chain_part_keeps_its_placement() {
+        // oracle: fixture two_slab.step, part "metal" rewritten to the AP242 chain as CR #946 gives it
+        // (SDR -> SHAPE_REPRESENTATION #900 -> plain SRR #901 -> ABSR #36; the CDSR names #900); the expected
+        // occurrence and placed bbox come from reading the original file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let original = read_fixture("two_slab");
+        let want = &original.solids[0];
+        assert_eq!(want.product, "metal");
+        assert!(want.occurrence.is_some());
+        let mut rewritten = text
+            .replace(
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);",
+            )
+            .replace(
+                "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+                "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+            );
+        assert_ne!(rewritten, text);
+        let end = rewritten.rfind("ENDSEC;").unwrap();
+        rewritten.insert_str(
+            end,
+            "#900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);\n",
+        );
+        let m = read(rewritten.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
+        assert_eq!(got.occurrence, want.occurrence);
+        assert_eq!(bbox(&got.brep), bbox(&want.brep));
     }
 
     #[test]
