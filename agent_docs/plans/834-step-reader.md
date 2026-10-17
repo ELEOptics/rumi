@@ -244,6 +244,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#913] accepted: `summarize` lacks E3-06's bbox step (b), so the sphere's box can't match O4; item [#914] runs before [#847] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#916] (stale doc, the [#847] worker: the crate README says analytic entities come later) accepted; item [#917] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M3 round 1 (1 blocking): finding 1 (a seamless cylinder face, the Cooke's form, is a misleading `OuterBound`) split into CR [#918] (refuse it as `Unsupported`, accepted, item [#923]) and CR [#919] (synthesise its seam, an E3-06 amendment in M4: the user's); backlog [#924], [#925], [#926], [#927] into M3 (row: milestone acceptance within the plan); [#920], [#921], [#922] stay plain issues (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 [#928] (user): accept
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -345,3 +346,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#925]: https://github.com/ELEOptics/rumi/issues/925
 [#926]: https://github.com/ELEOptics/rumi/issues/926
 [#927]: https://github.com/ELEOptics/rumi/issues/927
+[#928]: https://github.com/ELEOptics/rumi/issues/928
