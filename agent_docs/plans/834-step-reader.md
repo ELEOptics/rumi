@@ -185,10 +185,10 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | [#848] | `B_SPLINE_CURVE_WITH_KNOTS`, `B_SPLINE_SURFACE_WITH_KNOTS` (non-rational; the rational complex instances are `Unsupported`, no fixture has one), knot multiplicities expanded, and `CONICAL_SURFACE` → `rumi-nurbs`; O5's test, `#[ignore = "#849: AP242 header and free curves"]` | in `geometry.rs` with the other entities; the cone here because the Cooke is its only fixture; considered a `bspline.rs` (one more file for two match arms and a knot expansion) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/tests/fixtures.rs` | `geometry::tests::bspline_surface_maps_a_cooke_instance` (oracle: `spec` ISO 10303-42 `b_spline_surface_with_knots`; `fixture` a non-rational Cooke `B_SPLINE_SURFACE_WITH_KNOTS` instance) | [#847] |
 | [#898] | E3-06 covers the AP242 solid chain SDR → `SHAPE_REPRESENTATION` → `SHAPE_REPRESENTATION_RELATIONSHIP` → ABSR: the ABSR's solids, named from the SDR's product; row 93 keeps plain SRR for free curves (from CR [#881], review M2 round 1; the user accepted it on [#897]) | amend the coverage table and procedure in place because the spec is the reader's contract; considered widening [#849] only (the code would outrun its approved spec) | `agent_docs/specs/E3-06-step-reader.md` | none (spec) |  |
 | [#929] | A seamless periodic face (cylinder; cone with [#848]) bounded by two closed circles reads with a synthesised seam `LINE` at the circles' common vertex angle; E3-06's "Poles, seams, the whole sphere" gains the rule, counted once; a seamless face still refused names the surface's id ([#931]) (from CR [#919], review M3 round 1; the user accepted it on [#928]) | in `topology.rs` beside `whole_sphere`'s seam, spec amended in the same item so the code never outruns it; considered a separate spec item as [#898] (one rule, one item, as the CR names) | `agent_docs/specs/E3-06-step-reader.md`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::seamless_cylinder_reads_with_a_synthesised_seam` (oracle: `spec` E3-06 as amended; `fixture` the Cooke record's 3 faces, 3 edges per lens) | [#848], [#898] |
-| [#935] | `CONICAL_SURFACE` as a periodic quadric (`Shape::Cone`, its surface through `Geometry::cone`), so the Cooke's seamless cone face [#255] reads with [#929]'s synthesised seam (from CR [#934], the [#929] worker) | a `Shape::Cone` in `geometry.rs` beside `Cylinder`, `topology.rs`'s cylinder-only matches widened to it, because the periodic-face path is the same for both; considered a separate cone face path (a second copy of the periodic trims) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::seamless_cone_reads_with_a_synthesised_seam` (oracle: `spec` E3-06 as [#929] amended it; `fixture` the Cooke record's 3 faces, 3 edges per seamless periodic face) | [#929] |
-| [#938] | B-spline faces and edges reach `rumi-brep`: `face()` falls back to `Geometry::bspline_surface`, `edge()` to `Geometry::bspline_curve`; the stale `geometry.rs` module doc fixed (from CR [#936], the [#849] worker; the user accepted it on [#937]) | fallbacks in `face()` and `edge()` after the quadric and analytic-curve paths, because `plane_trims`/`pcurve::fit` are already generic over `Surface`; considered a separate B-spline face path (a second copy of the trims) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | `topology::tests::bspline_cap_reads` (oracle: `fixture` Cooke face [#241], a single-bound bicubic cap) | [#848] |
-| [#939] | A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u, not periodic, with two closed-circle bounds and no seam edge reads with a synthesised seam iso-curve at the u ends; E3-06's "Poles, seams, the whole sphere" gains the rule (from CR [#936]; the user accepted it on [#937]) | in `topology.rs` beside `synthesise_seam`, spec amended in the same item so the code never outruns it; considered refusing the face as `Unsupported` (O5 then cannot pass) | `agent_docs/specs/E3-06-step-reader.md`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` (CR [#940]: `fit_from`, a uv start hint), `crates/rumi-step/README.md` | `topology::tests::closed_bspline_annulus_reads_with_a_synthesised_seam` (oracle: `spec` E3-06 as amended; `fixture` Cooke face [#239] and the recorded counts) | [#935], [#938] |
-| [#942] | The Cooke's closed-in-u B-spline annulus reads with its synthesised seam despite inversion noise: a pcurve coordinate inverted just outside the knot range snaps to its end when the surface point moves within the trim tolerance; `closed_seam_trims` compares u ends by surface distance against the import tolerance and clamps `a1`/`a2`; the loop closes when the first rim runs toward high u (from CR [#941], the [#849] worker) | snap in `pcurve.rs::invert_samples`, surface-distance compare in `topology.rs::closed_seam_trims`, because the brep checker never wraps a non-periodic surface and 12-digit file coordinates never invert exactly; considered loosening `KNOT_ROUND_OFF` (a parametric constant would hide a 3D error of unknown size) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::cooke_ruled_annulus_reads_with_a_synthesised_seam` (oracle: `fixture` Cooke face [#239] on surface [#231], 12-digit coordinates), `pcurve::tests::fit_snaps_an_end_just_outside_the_knot_range` (oracle: `spec` E3-06, pcurves in the knot range) | [#939] |
+| [#935] | `CONICAL_SURFACE` as a periodic quadric (`Shape::Cone`, its surface through `Geometry::cone`), so the Cooke's seamless cone face #255 reads with [#929]'s synthesised seam (from CR [#934], the [#929] worker) | a `Shape::Cone` in `geometry.rs` beside `Cylinder`, `topology.rs`'s cylinder-only matches widened to it, because the periodic-face path is the same for both; considered a separate cone face path (a second copy of the periodic trims) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::seamless_cone_reads_with_a_synthesised_seam` (oracle: `spec` E3-06 as [#929] amended it; `fixture` the Cooke record's 3 faces, 3 edges per seamless periodic face) | [#929] |
+| [#938] | B-spline faces and edges reach `rumi-brep`: `face()` falls back to `Geometry::bspline_surface`, `edge()` to `Geometry::bspline_curve`; the stale `geometry.rs` module doc fixed (from CR [#936], the [#849] worker; the user accepted it on [#937]) | fallbacks in `face()` and `edge()` after the quadric and analytic-curve paths, because `plane_trims`/`pcurve::fit` are already generic over `Surface`; considered a separate B-spline face path (a second copy of the trims) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | `topology::tests::bspline_cap_reads` (oracle: `fixture` Cooke face #241, a single-bound bicubic cap) | [#848] |
+| [#939] | A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u, not periodic, with two closed-circle bounds and no seam edge reads with a synthesised seam iso-curve at the u ends; E3-06's "Poles, seams, the whole sphere" gains the rule (from CR [#936]; the user accepted it on [#937]) | in `topology.rs` beside `synthesise_seam`, spec amended in the same item so the code never outruns it; considered refusing the face as `Unsupported` (O5 then cannot pass) | `agent_docs/specs/E3-06-step-reader.md`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` (CR [#940]: `fit_from`, a uv start hint), `crates/rumi-step/README.md` | `topology::tests::closed_bspline_annulus_reads_with_a_synthesised_seam` (oracle: `spec` E3-06 as amended; `fixture` Cooke face #239 and the recorded counts) | [#935], [#938] |
+| [#942] | The Cooke's closed-in-u B-spline annulus reads with its synthesised seam despite inversion noise: a pcurve coordinate inverted just outside the knot range snaps to its end when the surface point moves within the trim tolerance; `closed_seam_trims` compares u ends by surface distance against the import tolerance and clamps `a1`/`a2`; the loop closes when the first rim runs toward high u (from CR [#941], the [#849] worker) | snap in `pcurve.rs::invert_samples`, surface-distance compare in `topology.rs::closed_seam_trims`, because the brep checker never wraps a non-periodic surface and 12-digit file coordinates never invert exactly; considered loosening `KNOT_ROUND_OFF` (a parametric constant would hide a 3D error of unknown size) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::cooke_ruled_annulus_reads_with_a_synthesised_seam` (oracle: `fixture` Cooke face #239 on surface #231, 12-digit coordinates), `pcurve::tests::fit_snaps_an_end_just_outside_the_knot_range` (oracle: `spec` E3-06, pcurves in the knot range) | [#939] |
 | [#945] | E3-06 records the Cooke's Lens 2 as a known healed split (file 3 edges, recorded OCCT oracle 4, the oracle left as recorded; the Cooke comparison tolerates exactly that difference) and gains CR [#943]'s amendments 1–4: import-tolerance seam and `classify` compares, periodic B-spline rims on the fitted-pcurve path, the full-circle rim direction and closed-end fix, `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE` in the coverage table (from CR [#943], the [#849] worker; the user accepted it on [#944]) | amend the spec in place because it is the reader's contract and [#849] implements from it, as [#898] did; considered re-recording Lens 2 in the oracle (changes a recorded oracle; the user chose (a)) | `agent_docs/specs/E3-06-step-reader.md` | none (spec) |  |
 | [#849] | The AP242 SDR → SR → SRR → ABSR chain yields the ABSR's solids (E3-06 as [#898] amends it, CR [#881]); AP242 header accepted (the Cooke's solids are already placed: 0 `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, 0 `ITEM_DEFINED_TRANSFORMATION`); `GEOMETRIC_CURVE_SET` and its `TRIMMED_CURVE`s counted as free curves, never in a solid; unskip O5 | in `topology.rs` and `summary.rs` where solids and counts are made; considered stripping free curves silently as the Gmsh path does (the spec reports them) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs`, `crates/rumi-step/README.md` | O5 unskipped | [#848], [#898], [#929], [#935], [#938], [#939], [#942], [#945] |
 | [#948] | An AP242-chain part under a `NEXT_ASSEMBLY_USAGE_OCCURRENCE` keeps its placement: `read` looks `placed` up by the SDR's own representation, then the ABSR id (from CR [#946], review M4 round 1) | lookup before the `for rep in absrs` loop, because the CDSR names the SDR's representation in both chains; considered keying `placements()` by the ABSR too (a second map for one relationship) | `crates/rumi-step/src/topology.rs` | `topology::tests::ap242_chain_part_keeps_its_placement` (oracle: `fixture` two_slab.step, part "metal" rewritten to the AP242 chain) |  |
@@ -197,7 +197,7 @@ and match the recorded oracle; 40 free curves reported. Proves: O5
 | [#951] | The closed-in-u seam's pcurve hints carry the rim's own v, not 0.0 (backlog, review M4 round 1 finding 5) | the rim's v, already in scope, because `unwrap_near` shifts every closed direction; considered hinting u only (`fit_from` takes a uv point) | `crates/rumi-step/src/topology.rs` | `topology::tests::closed_seam_hint_carries_the_rim_v` (oracle: by construction) | [#950] |
 | [#952] | `RawTrim` derives `Clone, Copy`; the `circle` and `rim` copy closures go (backlog, review M4 round 1 finding 7) | derive, because both closures only copy two fields; considered leaving them (a nit in this milestone's code) | `crates/rumi-step/src/topology.rs` | none new (refactor); the seam tests stay green | [#951] |
 | [#953] | `topology.rs`'s three inline 3D distances call `geometry::dist`, made `pub(crate)` (backlog, review M4 round 1 finding 8) | reuse the helper, because the formula is written out three times; considered a second helper in `topology.rs` | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | `geometry::tests::dist_is_euclidean` (oracle: `closed-form` the 3-4-5 triangle) | [#952] |
-| [#957] | E3-06's "Known healed split" says Lens 2 has 2 `EDGE_CURVE`s in the file (circles [#99] and [#100]) and rumi counts 3 edges with its synthesised seam (from CR [#947], review M4 round 1 finding 2; the user accepted it on [#956]) | reword the one sentence in place, because the spec is the reader's contract; considered a separate amendment note (two texts for one fact) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text); `grep -c "EDGE_CURVE('',#12[12]"` on the Cooke file prints 2 (oracle: the fixture file) |  |
+| [#957] | E3-06's "Known healed split" says Lens 2 has 2 `EDGE_CURVE`s in the file (circles #99 and #100) and rumi counts 3 edges with its synthesised seam (from CR [#947], review M4 round 1 finding 2; the user accepted it on [#956]) | reword the one sentence in place, because the spec is the reader's contract; considered a separate amendment note (two texts for one fact) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text); `grep -c "EDGE_CURVE('',#12[12]"` on the Cooke file prints 2 (oracle: the fixture file) |  |
 | [#960] | An ABSR reached by two SDRs (one direct, one through SR → SRR) is built once with every placement that reaches it, whatever the file order (from CR [#958], review M4 round 2 finding 1) | a first pass collects per ABSR the representations that reach it; the build pass builds each ABSR once from their placements, because the placement belongs to the reaching representations, not the first SDR in file order; considered keying `placements()` by the ABSR (a second map for one relationship, as [#948] ruled out) | `crates/rumi-step/src/topology.rs` | `topology::tests::ap242_and_direct_sdr_keep_the_placement` (oracle: `fixture` two_slab.step rewritten as CR [#958] gives it, its placement from the original file) |  |
 | [#961] | The comment beside the Cooke's `healed` allowance says Lens 2 has 2 `EDGE_CURVE`s in the file (rumi counts 3 with its seam) and 4 in the OCCT volume (from CR [#959], review M4 round 2 finding 2) | reword the comment in place, because it is the only explanation beside the assertion; considered pointing at E3-06 only (the numbers would leave the code) | `crates/rumi-step/tests/fixtures.rs` | none (comment); `grep -n "has 2 EDGE_CURVEs"` prints the line (oracle: the fixture file) |  |
 | [#962] | `topology.rs`'s last two inline 3D distances (sphere-pole `from`, `classify`'s `d`) call `geometry::dist` (backlog, review M4 round 2 finding 3) | replace both closures, because they write out `dist`; considered leaving them ([#953] meant to remove every copy) | `crates/rumi-step/src/topology.rs` | none new (refactor); the sphere and `classify` tests stay green | [#960] |
@@ -237,7 +237,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: review M1 round 2: 0 blocking, nothing pulled in; backlog [#866] (`mesh.py` reads user option files; re-ids every mesh run) and [#867] (MCP error kind for `Error::Summary`, when `step_import` becomes a tool) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form` `bar.geo`, `metamorphic` record reproduction, `spec` E1-06) and are green in the full gate; ADR-0004's go is O1 green, as Decisions set at approval (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-16 [#868] (user): approve
-- 2026-10-16 headless: applied \[#868\]: E3-06 approved with E1-06's amendments; ADR-0028 accepted (option 5, own Part 21 reader, no dependency), superseding in part ADR-0003's "`rumi-step` on `ruststep`"; plan edits 1–4: [#848] non-rational B-splines only (rational complex instances `Unsupported`), its test a Cooke `B_SPLINE_SURFACE_WITH_KNOTS` instance; [#849] loses its placements half and O5 its "assembly placements" (the AP214 chain stays in [#845]); [#845] picks the outer loop by signed area through `rumi-predicates`; [#846] adds `ORACLE_BBOX_TESS` = 1e-2 mm.
+- 2026-10-16 headless: applied [#868]: E3-06 approved with E1-06's amendments; ADR-0028 accepted (option 5, own Part 21 reader, no dependency), superseding in part ADR-0003's "`rumi-step` on `ruststep`"; plan edits 1–4: [#848] non-rational B-splines only (rational complex instances `Unsupported`), its test a Cooke `B_SPLINE_SURFACE_WITH_KNOTS` instance; [#849] loses its placements half and O5 its "assembly placements" (the AP214 chain stays in [#845]); [#845] picks the outer loop by signed area through `rumi-predicates`; [#846] adds `ORACLE_BBOX_TESS` = 1e-2 mm.
 - 2026-10-16 headless: [#842]'s instance-count oracle reads `^#<n> *=` lines, not `grep -c '^#'`, the cell's shorthand: the Onshape file's list continuation lines start with `#` (7495 vs 7312 instances; `bar.step` 350 either way) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#869] (stale doc `CLAUDE.md:87`, the ruststep pin gotcha, reported by the [#842] worker) is Core, escalated on [#870]; it parks no item (row: not listed (one level up: user)).
 - 2026-10-16 [#870] (user): accept
@@ -268,7 +268,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: CR [#919] accepted on [#928]: work item [#929] (seam synthesis and its E3-06 amendment) added to M4, After [#848], [#898], and [#849] runs After it; [#929] changes [#923]'s `seamless_cylinder_is_unsupported` assertion, which needs an ADR and the user's `tests-changed-approved` label (ADR-0011), noted on [#929] for M4 (row: not listed (one level up: user)).
 - 2026-10-16 headless: review M3 round 2 (0 blocking; counts 1, 0+1): backlog [#930] (`LoopNotClosed`'s gap doc) into M3 (row: milestone acceptance within the plan); backlog [#931] (the seamless `Unsupported`'s id) absorbed by [#929], which already changes that assertion; [#932], [#933] stay plain issues (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: review M3 round 3 (0 blocking, nothing pulled in; counts 1, 0+1, 0); every O4 oracle is a machine one (`fixture`, `spec`), so M3 accepted (row: milestone acceptance within the plan).
-- 2026-10-16 headless: CR [#934] (the [#929] worker: `Geometry::quadric` has no cone, so `CONICAL_SURFACE` never reaches `topology.rs` and the Cooke's seamless cone face [#255] is `Unsupported`) accepted, within the spec [#929] amended and CR [#919]'s accepted scope; work item [#935] added to M4, [#849] After it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: CR [#934] (the [#929] worker: `Geometry::quadric` has no cone, so `CONICAL_SURFACE` never reaches `topology.rs` and the Cooke's seamless cone face #255 is `Unsupported`) accepted, within the spec [#929] amended and CR [#919]'s accepted scope; work item [#935] added to M4, [#849] After it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: [#929] replaces `seamless_cylinder_is_unsupported` in place; it came from M3 [#923] on this unmerged branch, so `check-immutable.sh` (merge base with main) sees no changed assertion and ADR-0011's label is not needed, contrary to the item's note (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 [#937] (user): accept
 - 2026-10-16 headless: CR [#936] accepted on [#937]: work items [#938] (B-spline faces and edges reach `rumi-brep`) and [#939] (closed-in-u B-spline seam, its E3-06 amendment) added to M4; [#849] runs After them (row: Split, CR triage, commit order, wave dispatch).
@@ -286,12 +286,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-17 headless: review M4 round 4: 0 blocking, nothing pulled in (counts 2+5, 2+1, 0+2, 0+0); [#963] and [#964] done (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-17 headless: M4 accepted: O5 has a machine oracle (`fixture` the recorded Cooke oracle and its 40 `GEOMETRIC_CURVE_SET` items) and `cooke_matches_the_oracle` is unignored and green in the full gate (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
-[#100]: https://github.com/ELEOptics/rumi/issues/100
-[#231]: https://github.com/ELEOptics/rumi/issues/231
-[#239]: https://github.com/ELEOptics/rumi/issues/239
-[#241]: https://github.com/ELEOptics/rumi/issues/241
-[#255]: https://github.com/ELEOptics/rumi/issues/255
-[#678]: https://github.com/ELEOptics/rumi/issues/678
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
 [#800]: https://github.com/ELEOptics/rumi/issues/800
@@ -332,9 +326,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#865]: https://github.com/ELEOptics/rumi/issues/865
 [#866]: https://github.com/ELEOptics/rumi/issues/866
 [#867]: https://github.com/ELEOptics/rumi/issues/867
-[#868]: https://github.com/ELEOptics/rumi/issues/868
-[#869]: https://github.com/ELEOptics/rumi/issues/869
 [#87]: https://github.com/ELEOptics/rumi/issues/87
+[#869]: https://github.com/ELEOptics/rumi/issues/869
 [#870]: https://github.com/ELEOptics/rumi/issues/870
 [#871]: https://github.com/ELEOptics/rumi/issues/871
 [#872]: https://github.com/ELEOptics/rumi/issues/872
@@ -372,6 +365,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#905]: https://github.com/ELEOptics/rumi/issues/905
 [#906]: https://github.com/ELEOptics/rumi/issues/906
 [#907]: https://github.com/ELEOptics/rumi/issues/907
+[#678]: https://github.com/ELEOptics/rumi/issues/678
 [#908]: https://github.com/ELEOptics/rumi/issues/908
 [#909]: https://github.com/ELEOptics/rumi/issues/909
 [#910]: https://github.com/ELEOptics/rumi/issues/910
@@ -379,6 +373,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#912]: https://github.com/ELEOptics/rumi/issues/912
 [#913]: https://github.com/ELEOptics/rumi/issues/913
 [#914]: https://github.com/ELEOptics/rumi/issues/914
+[#915]: https://github.com/ELEOptics/rumi/issues/915
 [#916]: https://github.com/ELEOptics/rumi/issues/916
 [#917]: https://github.com/ELEOptics/rumi/issues/917
 [#918]: https://github.com/ELEOptics/rumi/issues/918
@@ -393,34 +388,25 @@ One bullet per entry (bare lines render as one paragraph).
 [#927]: https://github.com/ELEOptics/rumi/issues/927
 [#928]: https://github.com/ELEOptics/rumi/issues/928
 [#929]: https://github.com/ELEOptics/rumi/issues/929
-[#930]: https://github.com/ELEOptics/rumi/issues/930
-[#931]: https://github.com/ELEOptics/rumi/issues/931
-[#932]: https://github.com/ELEOptics/rumi/issues/932
-[#933]: https://github.com/ELEOptics/rumi/issues/933
 [#934]: https://github.com/ELEOptics/rumi/issues/934
 [#935]: https://github.com/ELEOptics/rumi/issues/935
-[#936]: https://github.com/ELEOptics/rumi/issues/936
 [#937]: https://github.com/ELEOptics/rumi/issues/937
+[#936]: https://github.com/ELEOptics/rumi/issues/936
 [#938]: https://github.com/ELEOptics/rumi/issues/938
 [#939]: https://github.com/ELEOptics/rumi/issues/939
 [#940]: https://github.com/ELEOptics/rumi/issues/940
+[#930]: https://github.com/ELEOptics/rumi/issues/930
+[#931]: https://github.com/ELEOptics/rumi/issues/931
 [#941]: https://github.com/ELEOptics/rumi/issues/941
 [#942]: https://github.com/ELEOptics/rumi/issues/942
-[#943]: https://github.com/ELEOptics/rumi/issues/943
 [#944]: https://github.com/ELEOptics/rumi/issues/944
+[#943]: https://github.com/ELEOptics/rumi/issues/943
 [#945]: https://github.com/ELEOptics/rumi/issues/945
 [#946]: https://github.com/ELEOptics/rumi/issues/946
 [#947]: https://github.com/ELEOptics/rumi/issues/947
-[#948]: https://github.com/ELEOptics/rumi/issues/948
-[#949]: https://github.com/ELEOptics/rumi/issues/949
-[#950]: https://github.com/ELEOptics/rumi/issues/950
-[#951]: https://github.com/ELEOptics/rumi/issues/951
-[#952]: https://github.com/ELEOptics/rumi/issues/952
-[#953]: https://github.com/ELEOptics/rumi/issues/953
-[#954]: https://github.com/ELEOptics/rumi/issues/954
-[#955]: https://github.com/ELEOptics/rumi/issues/955
 [#956]: https://github.com/ELEOptics/rumi/issues/956
 [#957]: https://github.com/ELEOptics/rumi/issues/957
+[#948]: https://github.com/ELEOptics/rumi/issues/948
 [#958]: https://github.com/ELEOptics/rumi/issues/958
 [#959]: https://github.com/ELEOptics/rumi/issues/959
 [#960]: https://github.com/ELEOptics/rumi/issues/960
@@ -428,4 +414,10 @@ One bullet per entry (bare lines render as one paragraph).
 [#962]: https://github.com/ELEOptics/rumi/issues/962
 [#963]: https://github.com/ELEOptics/rumi/issues/963
 [#964]: https://github.com/ELEOptics/rumi/issues/964
-[#99]: https://github.com/ELEOptics/rumi/issues/99
+[#949]: https://github.com/ELEOptics/rumi/issues/949
+[#950]: https://github.com/ELEOptics/rumi/issues/950
+[#951]: https://github.com/ELEOptics/rumi/issues/951
+[#952]: https://github.com/ELEOptics/rumi/issues/952
+[#953]: https://github.com/ELEOptics/rumi/issues/953
+[#954]: https://github.com/ELEOptics/rumi/issues/954
+[#955]: https://github.com/ELEOptics/rumi/issues/955
