@@ -45,6 +45,11 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
   match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
+  The AP242 solid chain is read: an SDR's `SHAPE_REPRESENTATION` joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+  to an `ADVANCED_BREP_SHAPE_REPRESENTATION` yields that ABSR's solids, named from the SDR's product (also through
+  `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a sketch's curve-set representation yields none. Seam synthesis
+  and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
+  pcurve path.
   Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
@@ -52,8 +57,9 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   the spec's two point sets: each edge curve sampled across its domain, and each non-planar face's surface on a
   192-per-direction grid, kept where `(u, v)` is inside the face's loops (non-zero winding over the pcurve polylines,
   signs through `orient3d` of lifted points; a boundary point is inside), so a whole sphere's box reaches its equator.
-  `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s. `ORACLE_BBOX_TESS`
-  (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; unused so far.
+  `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s (the Cooke's 40, reported, never in a solid). `ORACLE_BBOX_TESS`
+  (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; the Cooke comparison uses it.
+  The Cooke's Lens 2 (#298) has 3 edges against the recorded 4: a known healed split the comparison allows (spec E3-06).
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
 

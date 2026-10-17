@@ -63,6 +63,7 @@ pub fn read(
     let g = Geometry::new(&file)?;
     let ix = g.instances();
     let placements = placements(&g, &file)?;
+    let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
     for inst in &file.instances {
         let [part] = inst.parts.as_slice() else {
@@ -72,54 +73,64 @@ pub fn read(
             continue;
         }
         let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
-        if name_of(ix, rep)? != "ADVANCED_BREP_SHAPE_REPRESENTATION" {
+        // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
+        // `SHAPE_REPRESENTATION_RELATIONSHIP` joins to it (spec E3-06, coverage table). A sketch's
+        // `SHAPE_REPRESENTATION` joins to a curve-set representation instead: free curves, never a solid.
+        let absrs: Vec<u64> = match name_of(ix, rep)? {
+            "ADVANCED_BREP_SHAPE_REPRESENTATION" => vec![rep],
+            "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
+            _ => continue,
+        };
+        if absrs.is_empty() {
             continue;
         }
         let product = product_name(
             ix,
             Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
         )?;
-        let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
-        let placed = placements.get(&rep).map(Vec::as_slice).unwrap_or(&[]);
-        for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
-            match name_of(ix, item)? {
-                "MANIFOLD_SOLID_BREP" => {}
-                n @ ("BREP_WITH_VOIDS" | "FACETED_BREP") => {
-                    return Err(Error::Unsupported {
-                        entity: n.into(),
-                        id: item,
-                    });
-                }
-                "MAPPED_ITEM" => {
-                    return Err(Error::Unsupported {
-                        entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
-                        id: item,
-                    });
-                }
-                _ => continue,
-            }
-            let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                let brep = match tr {
-                    Some(t) if !t.is_identity() => {
-                        let moved = place(&file, t);
-                        let g = Geometry::new(&moved)?;
-                        solid(&g, item, tolerance, checker.clone())?
+        for rep in absrs {
+            let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
+            let placed = placements.get(&rep).map(Vec::as_slice).unwrap_or(&[]);
+            for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
+                match name_of(ix, item)? {
+                    "MANIFOLD_SOLID_BREP" => {}
+                    n @ ("BREP_WITH_VOIDS" | "FACETED_BREP") => {
+                        return Err(Error::Unsupported {
+                            entity: n.into(),
+                            id: item,
+                        });
                     }
-                    _ => solid(&g, item, tolerance, checker.clone())?,
+                    "MAPPED_ITEM" => {
+                        return Err(Error::Unsupported {
+                            entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
+                            id: item,
+                        });
+                    }
+                    _ => continue,
+                }
+                let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
+                    let brep = match tr {
+                        Some(t) if !t.is_identity() => {
+                            let moved = place(&file, t);
+                            let g = Geometry::new(&moved)?;
+                            solid(&g, item, tolerance, checker.clone())?
+                        }
+                        _ => solid(&g, item, tolerance, checker.clone())?,
+                    };
+                    solids.push(StepSolid {
+                        brep,
+                        product: product.clone(),
+                        instance: item,
+                        occurrence,
+                    });
+                    Ok(())
                 };
-                solids.push(StepSolid {
-                    brep,
-                    product: product.clone(),
-                    instance: item,
-                    occurrence,
-                });
-                Ok(())
-            };
-            if placed.is_empty() {
-                build(None, None)?;
-            }
-            for (t, nauo) in placed {
-                build(Some(t), Some(*nauo))?;
+                if placed.is_empty() {
+                    build(None, None)?;
+                }
+                for (t, nauo) in placed {
+                    build(Some(t), Some(*nauo))?;
+                }
             }
         }
     }
@@ -151,6 +162,33 @@ pub fn read(
         });
     }
     Ok(StepModel { solids })
+}
+
+/// Per `SHAPE_REPRESENTATION`, the `ADVANCED_BREP_SHAPE_REPRESENTATION`s a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+/// joins it to (the Cooke's AP242 solid chain, spec E3-06). A relationship to any other representation is a
+/// sketch's free curves and is left to `summary::free_curve_sets`.
+fn joined_representations(file: &File) -> Result<HashMap<u64, Vec<u64>>, Error> {
+    const SRR: &str = "SHAPE_REPRESENTATION_RELATIONSHIP";
+    let name: HashMap<u64, &str> = file
+        .instances
+        .iter()
+        .filter_map(|i| Some((i.id, i.parts.first()?.name.as_str())))
+        .collect();
+    let mut out: HashMap<u64, Vec<u64>> = HashMap::new();
+    for inst in &file.instances {
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
+        if part.name != SRR {
+            continue;
+        }
+        let rep_1 = Geometry::reference(inst.id, SRR, &part.params, 2)?;
+        let rep_2 = Geometry::reference(inst.id, SRR, &part.params, 3)?;
+        if name.get(&rep_2) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION") {
+            out.entry(rep_1).or_default().push(rep_2);
+        }
+    }
+    Ok(out)
 }
 
 // ---- instance access ----
@@ -212,8 +250,15 @@ fn product_name(ix: Ix, definition_shape: u64) -> Result<String, Error> {
     let pd = Geometry::reference(definition_shape, PDS, pds, 2)?;
     let pd_ps = entity(ix, pd, "PRODUCT_DEFINITION")?;
     let pdf = Geometry::reference(pd, "PRODUCT_DEFINITION", pd_ps, 2)?;
-    let pdf_ps = entity(ix, pdf, "PRODUCT_DEFINITION_FORMATION")?;
-    let product = Geometry::reference(pdf, "PRODUCT_DEFINITION_FORMATION", pdf_ps, 2)?;
+    // The AP242 export writes the subtype with a `make_or_buy` source after the same three attributes.
+    let pdf_kind = match name_of(ix, pdf)? {
+        "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE" => {
+            "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
+        }
+        _ => "PRODUCT_DEFINITION_FORMATION",
+    };
+    let pdf_ps = entity(ix, pdf, pdf_kind)?;
+    let product = Geometry::reference(pdf, pdf_kind, pdf_ps, 2)?;
     match entity(ix, product, "PRODUCT")?.get(1) {
         Some(P::Str(s)) => Ok(s.clone()),
         _ => Err(bad(product, "PRODUCT", "name is not a string".into())),
@@ -635,6 +680,10 @@ impl Solid<'_> {
         for bound in &bounds {
             let built = if quadric.shape == Shape::Plane {
                 self.plane_trims(id, &surface, bound)?
+            } else if self.synthesised_off_analytic(&quadric, bound)? {
+                // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle, so the analytic
+                // segments would miss them: fit them as the closed B-spline annulus's are.
+                self.closed_seam_trims(id, sid, &surface, bound)?
             } else {
                 self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
             };
@@ -642,6 +691,24 @@ impl Solid<'_> {
             loops.push((bound.declared_outer, signed_area(&polygon), ids));
         }
         self.finish_face(id, sface, same_sense, loops)
+    }
+
+    /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
+    /// the quadric, so [`classify`] cannot give it an analytic pcurve.
+    fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
+        if !bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+            return Ok(false);
+        }
+        for t in &bound.trims {
+            let (_, _, reversed, _) = self.travel(t)?;
+            if matches!(
+                classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?,
+                Run::Other
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A `B_SPLINE_SURFACE_WITH_KNOTS` face: the surface as the file gives it, each bound fitted to it as a
@@ -880,8 +947,10 @@ impl Solid<'_> {
             })
         };
         let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        // The import tolerance, not `COINCIDENT`: the Cooke's two vertices sit 5 nm of arc apart (12-digit
+        // coordinates, 0.7 um off the cylinder), and the seam joins them within the edge tolerance anyway.
         let same_angle =
-            q.lateral(pa) * wrap(q.angle(pa) - q.angle(pb)).abs() <= COINCIDENT.length().value();
+            q.lateral(pa) * wrap(q.angle(pa) - q.angle(pb)).abs() <= self.tol.length().value();
         let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
         if !same_angle || (ha - hb).abs() <= COINCIDENT.length().value() {
             return refused();
@@ -1034,9 +1103,13 @@ impl Solid<'_> {
         // Two u values at height `v` are one end when they agree to `KNOT_ROUND_OFF` or the surface points
         // lie within the import tolerance (inversion of 12-digit file coordinates is about 1e-10 off).
         let tol = self.tol.length().value();
+        // Not across the closed surface: u at `lo` and at `hi` are one point in 3D and two ends in the pcurve.
         let near = |x: f64, y: f64, v: f64| -> Result<bool, Error> {
             if (x - y).abs() <= round {
                 return Ok(true);
+            }
+            if (x - y).abs() >= 0.5 * (hi - lo) {
+                return Ok(false);
             }
             let at = |u: f64| {
                 surface
@@ -1053,8 +1126,15 @@ impl Solid<'_> {
         };
         // The first rim starts at the u end it runs away from, so it stays inside the knot range.
         let mut a = fit(self, ra, None)?;
-        let ([su, sv], [eu, _]) = ends(&a.pc)?;
-        let want = if eu > su { lo } else { hi };
+        // The direction is read a quarter along the rim: a full circle's two ends are one u end up to noise.
+        let ([su, sv], _) = ends(&a.pc)?;
+        let (c, d) = a.pc.domain();
+        let quarter =
+            a.pc.evaluate(Param::new(c.value() + 0.25 * (d.value() - c.value())))
+                .map_err(nurbs)?
+                .x
+                .value();
+        let want = if quarter > su { lo } else { hi };
         if !near(su, want, sv)? {
             a = fit(self, ra, Some([want, 0.0]))?;
         }
@@ -1258,7 +1338,7 @@ impl Solid<'_> {
         let mut trims = Vec::new();
         for t in &bound.trims {
             let (eid, vertices, reversed, points) = self.travel(t)?;
-            let run = classify(q, &self.edges[&t.edge].curve, reversed)?;
+            let run = classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?;
             trims.push((t, eid, vertices, reversed, points, run));
         }
         let v = |x: f64| x.clamp(v_lo, v_hi);
@@ -1436,8 +1516,9 @@ fn wrap(a: f64) -> f64 {
 }
 
 /// How a trim runs on a cylinder or sphere, from four samples along it.
-fn classify(q: &Quadric, curve: &Curve3D, reversed: bool) -> Result<Run, Error> {
-    let coincident = COINCIDENT.length().value();
+fn classify(q: &Quadric, curve: &Curve3D, reversed: bool, tol: DistTol) -> Result<Run, Error> {
+    // The import tolerance, not `COINCIDENT`: the Cooke's edges lie up to 0.7 um off their cylinders.
+    let coincident = tol.length().value();
     let mut ps = Vec::new();
     for s in [0.0, 0.125, 0.5, 1.0] {
         ps.push(trim_point(curve, reversed, s)?);
@@ -1458,7 +1539,17 @@ fn classify(q: &Quadric, curve: &Curve3D, reversed: bool) -> Result<Run, Error> 
         } else {
             -1.0
         };
-        return Ok(Run::Horizontal { v: c[0][1], dir });
+        // The pcurve is a segment, uniform in angle: an edge that is not (a fitted B-spline circle) is `Other`.
+        let uniform = [0.125, 0.5]
+            .iter()
+            .zip(&ps[1..3])
+            .zip(&c[1..3])
+            .all(|((s, p), x)| {
+                q.lateral(*p) * wrap(x[0] - c[0][0] - dir * s * TAU).abs() <= coincident
+            });
+        if uniform {
+            return Ok(Run::Horizontal { v: c[0][1], dir });
+        }
     }
     let far = (0..ps.len())
         .max_by(|&i, &j| q.lateral(ps[i]).total_cmp(&q.lateral(ps[j])))
@@ -1549,19 +1640,18 @@ mod tests {
     }
 
     #[test]
-    fn cooke_is_unsupported_not_empty() {
-        // oracle: spec E3-06 "never a partial model"; the Cooke's ABSRs #44-#48 are reached only
-        // through SHAPE_REPRESENTATION_RELATIONSHIP, so no solid is built from them.
+    fn cooke_ap242_chain_yields_the_five_named_solids() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step: SDR #3792 -> SHAPE_REPRESENTATION #3837 ('Lens 1')
+        // -> SRR #305 -> ABSR #44; five ABSRs #44-#48 hold one solid each (spec E3-06 coverage table).
         let path = format!(
             "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
             env!("CARGO_MANIFEST_DIR")
         );
         let bytes = std::fs::read(path).unwrap();
-        let e = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_err();
-        assert!(
-            matches!(&e, Error::Unsupported { entity, .. } if entity == "ADVANCED_BREP_SHAPE_REPRESENTATION"),
-            "{e:?}"
-        );
+        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 5);
+        assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
+        assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
     }
 
     #[test]

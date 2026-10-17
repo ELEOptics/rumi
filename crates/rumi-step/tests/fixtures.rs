@@ -154,7 +154,6 @@ fn analytic_fixtures_match_the_oracle() {
 /// box of spec E3-06 "Bounding box": rumi's box is within `ORACLE_BBOX_TESS` of the tessellation box and inside
 /// the loose box by `ORACLE_BBOX`. Applied to every volume: the planar ones satisfy both tiers.
 #[test]
-#[ignore = "#849: AP242 header and free curves"]
 fn cooke_matches_the_oracle() {
     let stem = "Cooke Triplet Barrel Demo";
     let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
@@ -176,10 +175,13 @@ fn cooke_matches_the_oracle() {
     let mut free: Vec<&Volume> = r.volumes.iter().collect();
     for (k, s) in summary.solids.iter().enumerate() {
         let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+        // Known healed split (spec E3-06, CR #943): Lens 2 (MANIFOLD_SOLID_BREP #298) has 3 edges in the file and
+        // 4 in the recorded OCCT volume. This one difference is allowed, on this solid only.
+        let healed = usize::from(model.solids[k].instance == 298);
         let at = free.iter().position(|v| {
             let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
             v.faces == s.faces
-                && v.edges - v.degenerate_edges == s.edges
+                && v.edges - v.degenerate_edges == s.edges + healed
                 && (0..3).all(|a| {
                     (lo[a] - t.min[a]).abs() <= tess
                         && (hi[a] - t.max[a]).abs() <= tess
