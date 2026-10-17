@@ -1031,22 +1031,44 @@ impl Solid<'_> {
                 pc,
             })
         };
+        // Two u values at height `v` are one end when they agree to `KNOT_ROUND_OFF` or the surface points
+        // lie within the import tolerance (inversion of 12-digit file coordinates is about 1e-10 off).
+        let tol = self.tol.length().value();
+        let near = |x: f64, y: f64, v: f64| -> Result<bool, Error> {
+            if (x - y).abs() <= round {
+                return Ok(true);
+            }
+            let at = |u: f64| {
+                surface
+                    .evaluate(Param::new(u.clamp(lo, hi)), Param::new(v))
+                    .map_err(nurbs)
+            };
+            let (p, q) = (at(x)?, at(y)?);
+            let d = [
+                p.x.value() - q.x.value(),
+                p.y.value() - q.y.value(),
+                p.z.value() - q.z.value(),
+            ];
+            Ok(d.iter().map(|d| d * d).sum::<f64>().sqrt() <= tol)
+        };
         // The first rim starts at the u end it runs away from, so it stays inside the knot range.
         let mut a = fit(self, ra, None)?;
-        let ([su, _], [eu, _]) = ends(&a.pc)?;
+        let ([su, sv], [eu, _]) = ends(&a.pc)?;
         let want = if eu > su { lo } else { hi };
-        if (su - want).abs() > round {
+        if !near(su, want, sv)? {
             a = fit(self, ra, Some([want, 0.0]))?;
         }
         let ([au, av], [a1, _]) = ends(&a.pc)?;
-        if (au - want).abs() > round {
+        if !near(au, want, av)? {
             return Err(refused(self));
         }
+        let a1 = a1.clamp(lo, hi);
         let b = fit(self, rb, Some([a1, 0.0]))?;
         let ([bu, bv], [a2, _]) = ends(&b.pc)?;
-        if (bu - a1).abs() > round {
+        if !near(bu, a1, bv)? {
             return Err(refused(self));
         }
+        let a2 = a2.clamp(lo, hi);
         // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
         let mid = surface
             .evaluate(Param::new(a1), Param::new(0.5 * (av + bv)))
@@ -1909,6 +1931,72 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("closed bspline annulus", b);
         assert_eq!((b.faces().len(), b.edges().len()), (4, 5));
+    }
+
+    /// A minimal STEP holding the Cooke's solid "Lens 1" (shell #265: faces #239, #240, #241): the shell's
+    /// entities copied from the fixture with their 12-digit coordinates, in the fixture's metres.
+    fn cooke_lens_1_step() -> String {
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let data = &text[text.find("DATA;").unwrap() + 5..];
+        let mut ents = std::collections::BTreeMap::new();
+        for stmt in data.split(';') {
+            let flat: String = stmt.split_whitespace().collect();
+            if let Some((id, body)) = flat.split_once('=')
+                && let Some(id) = id.strip_prefix('#').and_then(|n| n.parse::<u32>().ok())
+            {
+                ents.insert(id, body.to_string());
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo = vec![265_u32];
+        while let Some(id) = todo.pop() {
+            if seen.insert(id) {
+                let body = &ents[&id];
+                for r in body.split('#').skip(1) {
+                    let n: String = r.chars().take_while(char::is_ascii_digit).collect();
+                    todo.push(n.parse().unwrap());
+                }
+            }
+        }
+        let mut s = String::from(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'),'2;1');\nFILE_NAME('Lens 1','2026-10-09T00:00:00',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n\
+             #1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);\n\
+             #2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');\n\
+             #3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);\n#4 = PRODUCT_DEFINITION_SHAPE('','',#5);\n\
+             #5 = PRODUCT_DEFINITION('design','',#6,#9);\n#6 = PRODUCT_DEFINITION_FORMATION('','',#7);\n\
+             #7 = PRODUCT('Lens 1','Lens 1','',(#8));\n#8 = PRODUCT_CONTEXT('',#2,'mechanical');\n\
+             #9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');\n\
+             #10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#295),#27);\n\
+             #27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) \
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#28,#29,#30)) REPRESENTATION_CONTEXT('Lens 1','3D') );\n\
+             #28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) );\n\
+             #29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n\
+             #30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n\
+             #31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.E-5),#28,'distance_accuracy_value','x');\n\
+             #295 = MANIFOLD_SOLID_BREP('Lens 1',#265);\n",
+        );
+        for id in seen {
+            s += &format!("#{id} = {};\n", ents[&id]);
+        }
+        s + "ENDSEC;\nEND-ISO-10303-21;\n"
+    }
+
+    #[test]
+    fn cooke_ruled_annulus_reads_with_a_synthesised_seam() {
+        // oracle: fixture Cooke face #239 on surface #231 (a ruled annulus over knot range 0..1, closed in u,
+        // each rim one closed edge), its entities copied with their 12-digit coordinates. Faces #239, #240
+        // and #241; vertices 2, edges 2 rims plus the one synthesised seam; V - E + F = 2 - 3 + 3 = 2.
+        let m = read(cooke_lens_1_step().as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("Lens 1", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
     }
 
     #[test]

@@ -140,16 +140,33 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
             .map_err(Error::Nurbs)?;
         let uv = [u.value(), v.value()];
-        out.push(match (out.last(), start) {
+        let uv = match (out.last(), start) {
             (Some(&prev), _) => face.unwrap_near(uv, prev),
             (None, Some(hint)) => face.unwrap_near(uv, hint),
             (None, None) => uv,
-        });
+        };
+        out.push(face.snap_into(uv, trim.tolerance.value())?);
     }
     Ok(out)
 }
 
 impl Face<'_> {
+    /// `uv` clamped into the domain when it lies outside and the surface point moves by no more than
+    /// `tol` (inversion of 12-digit file coordinates lands about 1e-10 outside a knot range, and a pcurve
+    /// must lie inside it); a coordinate unwrapped by whole periods moves the point's parameter, not the
+    /// point, but is far outside, so stays.
+    fn snap_into(&self, uv: Uv, tol: f64) -> Result<Uv, Error> {
+        let c = [
+            uv[0].clamp(self.lo[0], self.hi[0]),
+            uv[1].clamp(self.lo[1], self.hi[1]),
+        ];
+        if c == uv {
+            return Ok(uv);
+        }
+        let moved = dist(self.eval(uv)?, self.eval(c)?);
+        Ok(if moved <= tol { c } else { uv })
+    }
+
     /// `uv` wrapped or clamped into the domain (a guess must lie inside it).
     fn fit_into(&self, uv: Uv) -> Uv {
         let mut q = uv;
@@ -460,6 +477,67 @@ mod tests {
                     worst_gap(&t, &c) <= TOL,
                     "arc {a0}..{a1} reversed {reversed}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn fit_snaps_an_end_just_outside_the_knot_range() {
+        // oracle: spec E3-06, pcurves lie in the surface's knot range. A cylinder over u in [0, 2 pi]
+        // (closed in u); the arc ends 1e-10 rad before the seam, as inversion of 12-digit file coordinates
+        // lands (the Cooke's surface #231 inverts to u = -8.16e-11).
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let out = 1e-10;
+        // Each arc with the u its trim starts at, by direction: the hint keeps the run inside the range.
+        for (a0, a1, starts) in [
+            (-out, 1.0, [0.0, 1.0]),
+            (tau - 1.0, tau + out, [tau - 1.0, tau]),
+        ] {
+            let edge =
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a0), Param::new(a1)).unwrap();
+            for (reversed, start) in [false, true].into_iter().zip(starts) {
+                let t = Trim {
+                    surface: &surf,
+                    edge: &edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit_from(&t, Some([start, 0.0])).unwrap();
+                let (a, b) = c.domain();
+                for end in [a, b] {
+                    let q = c.evaluate(end).unwrap();
+                    assert!(
+                        (0.0..=tau).contains(&q.x.value()),
+                        "arc {a0}..{a1} reversed {reversed}: u = {:e}",
+                        q.x.value()
+                    );
+                }
             }
         }
     }

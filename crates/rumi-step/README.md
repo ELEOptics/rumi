@@ -24,7 +24,9 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   `Surface::invert` at 8 samples (doubled to 64) and a cubic interpolation, or one segment for a straight edge on a
   plane; accepted when the 3D gap is within the edge tolerance at `PcurveOnEdge`'s samples and midpoints, else
   `Error::PcurveFit { face, edge, gap, spans }`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
-  unwrapped (values may leave the domain). A circle on a plane is fitted, not `circle_arc_2d`.
+  unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
+  than the edge tolerance when clamped is snapped to the range end (inversion noise).
+  A circle on a plane is fitted, not `circle_arc_2d`.
 - `topology::StepModel { solids }`, `StepSolid { brep, product, instance, occurrence }`, and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
@@ -41,7 +43,8 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
   A non-rational `B_SPLINE_SURFACE_WITH_KNOTS` face reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
-  bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends.
+  bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
+  match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
   Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
