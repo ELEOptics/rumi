@@ -75,7 +75,9 @@ pub enum Error {
     LoopNotClosed {
         /// The `ADVANCED_FACE` instance number.
         face: u64,
-        /// The arc length at the surface's radius between where the circle starts and where the seams leave `u`.
+        /// The full turn at the surface's radius, `r * (hi - lo)` over the surface's `u` range: the cursor `u`
+        /// only ever holds an end of that range, so this is not a measured distance. Both ends are the same 3D
+        /// point; the fault is the circle's direction.
         gap: rumi_core::units::Length,
     },
     /// Zero or several candidate outer loops on a face (spec E3-06, "Topology").

@@ -1856,6 +1856,30 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn loop_not_closed_gap_is_the_full_turn() {
+        // oracle: spec E3-06 Errors, `LoopNotClosed`: the same faulted triplet face (cylinder radius 14.5 mm,
+        // `#104`); the cursor `u` only holds an end of the knot range, so the gap is one full turn, 2 pi r.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let bytes = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let e = read(bytes.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        let Error::LoopNotClosed { gap, .. } = &e else {
+            panic!("{e:?}");
+        };
+        let turn = 14.5 * std::f64::consts::TAU;
+        assert!(
+            (gap.value() - turn).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
+            "gap {} mm, full turn {turn} mm",
+            gap.value()
+        );
+    }
+
+    #[test]
     fn outer_bound_is_reported() {
         // oracle: closed-form, a face with two FACE_OUTER_BOUNDs has no single outer loop (spec E3-06, "Topology").
         let e = read_frame(Frame {
