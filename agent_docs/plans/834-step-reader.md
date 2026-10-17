@@ -167,6 +167,11 @@ barrel) and the sphere (a vertex loop) pass `Check::BREP` and match the recorded
 | [#847] | Reader: `CIRCLE`, `CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (3D curve only), `VERTEX_LOOP` through M2's analytic constructors; seam trims at the u knot-range ends, pole `Singular` trims, a synthesised seam edge on the sphere. O4's first and last item | in the M2 modules because they map per entity; considered a separate `analytic.rs` in `rumi-step` (the same match arms split in two) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/fixtures.rs` | O4 | [#846], [#914] |
 | [#914] | `summarize` adds E3-06's bbox step (b): each non-planar face's surface at its knot grid and 16 samples per span in u and v, kept when inside the face's loops (winding over the pcurve polylines through `orient2d`); the whole sphere's box reaches its equator (from CR [#913]: the sphere's only edge is its seam, so box (a) is y 0..0) | the surface samples in `summarize` beside the edge samples because the spec defines one point set; the winding test now because the Cooke's trimmed B-spline caps (O5) need it; considered an unfiltered surface grid (exact for every O4 patch, wrong in M4) | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/README.md` | `summary::tests::whole_sphere_box_reaches_the_equator` (oracle: `closed-form` the sphere) |  |
 | [#917] | `crates/rumi-step/README.md`'s opening paragraph and `read` coverage sentence name the analytic entities read after [#847]; cone and B-splines still `Unsupported` (from CR [#916], stale doc) | edit the two passages in place because the README already has the sentences; considered a coverage table in the README (a second copy of the spec's) | `crates/rumi-step/README.md` | none (doc; `awk 'length>120'` prints nothing) | [#847] |
+| [#923] | A periodic face with no seam edge (two closed-circle bounds) is `Unsupported` naming the face, not `OuterBound`; the README's coverage sentence says so (from CR [#918], review M3 round 1) | detect it where `periodic_surface` finds no seam because u0 = 0 is assumed there; considered catching `OuterBound` afterwards (renames real bound errors) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::seamless_cylinder_is_unsupported` (oracle: `spec` E3-06 "never a partial model") |  |
+| [#924] | An inconsistent seam loop is E3-06's `Error::LoopNotClosed { face, gap }`, not `BadParameter` (backlog, review M3 round 1) | add the variant the approved spec names because the spec is the reader's contract; considered amending the spec (Core, loses the gap) | `crates/rumi-step/src/lib.rs`, `crates/rumi-step/src/topology.rs` | `topology::tests::loop_not_closed_is_reported` (oracle: `spec` E3-06 Errors) | [#923] |
+| [#925] | `SPHERICAL_SURFACE` and `CYLINDRICAL_SURFACE` read a positive integer radius, as `CIRCLE` does (backlog, review M3 round 1) | one radius parser shared by `curve` and `quadric` because both read the same form; considered a second `P::Int` arm | `crates/rumi-step/src/geometry.rs` | `geometry::tests::integer_sphere_radius_reads` (oracle: `spec` ISO 10303-21) |  |
+| [#926] | A `VERTEX_LOOP` vertex not at a pole is `Unsupported` (backlog, review M3 round 1) | one distance check beside the `lateral` one because the spec says "at a pole"; considered snapping it (a silent repair) | `crates/rumi-step/src/topology.rs` | `topology::tests::vertex_loop_at_the_centre_is_unsupported` (oracle: `spec` E3-06 coverage table) | [#924] |
+| [#927] | Nits: a dead `let _ = id;`, `wrap`'s doc, `loop_name` returns the loop, `Quadric::patch`'s Plane arm names its instance (backlog, review M3 round 1) | one item because each is a line or two in files M3 changed; considered one item each | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | none new (refactor) | [#925], [#926] |
 
 ### M4: the Onshape export GitHub: `P834 M4: Onshape AP242 export`
 
@@ -238,6 +243,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-16 headless: M2 accepted: O3 and O6 have machine oracles (`fixture` record match, `spec` E3-06) and `cargo test -p rumi-step --test fixtures planar` is green in the full gate; ADR-0028 and the E3-06 spec were decided by the user on their escalation (row: milestone acceptance within the plan).
 - 2026-10-16 headless: CR [#913] accepted: `summarize` lacks E3-06's bbox step (b), so the sphere's box can't match O4; item [#914] runs before [#847] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-16 headless: CR [#916] (stale doc, the [#847] worker: the crate README says analytic entities come later) accepted; item [#917] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-16 headless: review M3 round 1 (1 blocking): finding 1 (a seamless cylinder face, the Cooke's form, is a misleading `OuterBound`) split into CR [#918] (refuse it as `Unsupported`, accepted, item [#923]) and CR [#919] (synthesise its seam, an E3-06 amendment in M4: the user's); backlog [#924], [#925], [#926], [#927] into M3 (row: milestone acceptance within the plan); [#920], [#921], [#922] stay plain issues (row: Split, CR triage, commit order, wave dispatch).
 
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#799]: https://github.com/ELEOptics/rumi/issues/799
@@ -329,3 +335,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#915]: https://github.com/ELEOptics/rumi/issues/915
 [#916]: https://github.com/ELEOptics/rumi/issues/916
 [#917]: https://github.com/ELEOptics/rumi/issues/917
+[#918]: https://github.com/ELEOptics/rumi/issues/918
+[#919]: https://github.com/ELEOptics/rumi/issues/919
+[#920]: https://github.com/ELEOptics/rumi/issues/920
+[#921]: https://github.com/ELEOptics/rumi/issues/921
+[#922]: https://github.com/ELEOptics/rumi/issues/922
+[#923]: https://github.com/ELEOptics/rumi/issues/923
+[#924]: https://github.com/ELEOptics/rumi/issues/924
+[#925]: https://github.com/ELEOptics/rumi/issues/925
+[#926]: https://github.com/ELEOptics/rumi/issues/926
+[#927]: https://github.com/ELEOptics/rumi/issues/927
