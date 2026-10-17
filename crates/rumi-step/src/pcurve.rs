@@ -124,8 +124,9 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
         .map_err(nurbs)
 }
 
-/// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim.
-fn invert_samples(trim: &Trim, face: &Face, n: usize) -> Result<Vec<Uv>, Error> {
+/// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim; the first is shifted
+/// by whole periods of a closed direction to lie within half a period of `start` when given.
+fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
     let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
@@ -139,9 +140,10 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize) -> Result<Vec<Uv>, Error> 
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
             .map_err(Error::Nurbs)?;
         let uv = [u.value(), v.value()];
-        out.push(match out.last() {
-            Some(&prev) => face.unwrap_near(uv, prev),
-            None => uv,
+        out.push(match (out.last(), start) {
+            (Some(&prev), _) => face.unwrap_near(uv, prev),
+            (None, Some(hint)) => face.unwrap_near(uv, hint),
+            (None, None) => uv,
         });
     }
     Ok(out)
@@ -281,12 +283,19 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<f64, Error> {
 /// samples (doubled until accepted) and interpolated by a cubic. More than 64 spans, or a
 /// surface the edge does not lie on, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
+    fit_from(trim, None)
+}
+
+/// [`fit`] with a uv hint for where the pcurve starts: its first point is shifted by whole periods of a
+/// closed direction to lie within half a period of `start` (so a loop of trims is one run of consecutive
+/// pcurves, not each from the grid guess's period). `None` is [`fit`].
+pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> {
     let face = Face::new(trim.surface)?;
     let plane = trim.surface.degrees() == (1, 1) && !trim.surface.is_rational();
     let mut worst = f64::INFINITY;
     let mut n = N0;
     if plane && trim.edge.degree() == 1 {
-        let ends = invert_samples(trim, &face, 1)?;
+        let ends = invert_samples(trim, &face, 1, start)?;
         let c = polyline(&ends)?;
         worst = gap(trim, &face, &c)?;
         if worst <= trim.tolerance.value() {
@@ -294,7 +303,7 @@ pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
         }
     }
     while n <= MAX_SPANS {
-        let c = interpolate(&invert_samples(trim, &face, n)?)?;
+        let c = interpolate(&invert_samples(trim, &face, n, start)?)?;
         worst = gap(trim, &face, &c)?;
         if worst <= trim.tolerance.value() {
             return Ok(c);

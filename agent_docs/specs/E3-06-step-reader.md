@@ -175,6 +175,13 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   `u_first`. It counts once. Circles whose vertices differ in angle (within `COINCIDENT` of arc), or lie at one
   height, or any other seamless face (one closed circle, or a bound of several edges with no seam) is `Unsupported`
   with the `id` of the surface, not the face.
+- The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u (its surface at the first and last knot
+  of u coincide along v, within `COINCIDENT`, without being periodic) whose bounds are two closed edges, each one
+  `EDGE_CURVE` from a vertex to itself, and no seam edge (the Cooke's ruled annulus, face #239) gets the same
+  synthesised seam: one `LINE` `Edge` between the two rims' vertices, and one loop of four trims in place of the
+  two bounds: the first rim, the seam, the second rim, the seam back. The first rim's pcurve starts at the u end it
+  runs away from; the second is fitted from the u end the seam reached. The seam counts once. A rim not starting at a
+  u end, or a surface not straight along the seam, is `Unsupported` with the `id` of the surface.
 
 ## Pcurves
 

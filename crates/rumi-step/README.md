@@ -3,7 +3,7 @@
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder or cone.
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges (non-rational). Rational B-splines
 and anything else outside the spec's coverage table are `Error::Unsupported`.
 
@@ -40,7 +40,8 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
   common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
   A non-rational `B_SPLINE_SURFACE_WITH_KNOTS` face reads on its own surface, its bounds fitted as a plane's are; a
-  `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u is not yet read.
+  `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
+  bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends.
   Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not

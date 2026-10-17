@@ -658,10 +658,18 @@ impl Solid<'_> {
         for b in bound_ids {
             bounds.push(self.bound(b)?);
         }
+        let seamed = self.synthesise_closed_seam(&surface, &bounds)?;
+        if let Some(bound) = seamed {
+            bounds = vec![bound];
+        }
         let sface = self.b.add_surface(surface.clone());
         let mut loops = Vec::new();
         for bound in &bounds {
-            let built = self.plane_trims(id, &surface, bound)?;
+            let built = if bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+                self.closed_seam_trims(id, sid, &surface, bound)?
+            } else {
+                self.plane_trims(id, &surface, bound)?
+            };
             let (ids, polygon) = self.commit(built)?;
             loops.push((bound.declared_outer, signed_area(&polygon), ids));
         }
@@ -910,6 +918,162 @@ impl Solid<'_> {
             declared_outer: false,
             trims: vec![circle(ta), seam(ha < hb), circle(tb), seam(hb < ha)],
         }))
+    }
+
+    /// A B-spline face closed in u whose bounds are two closed edges and no seam edge (the Cooke's ruled
+    /// annulus): the one bound that joins them with a synthesised seam along the surface at the u ends, as
+    /// the first rim, seam, the second rim, seam back (spec E3-06, "Poles, seams, the whole sphere"). `None`
+    /// when the face is not that form.
+    fn synthesise_closed_seam(
+        &mut self,
+        surface: &Surface,
+        bounds: &[Bound],
+    ) -> Result<Option<Bound>, Error> {
+        let [a, b] = bounds else {
+            return Ok(None);
+        };
+        let ([ta], [tb]) = (a.trims.as_slice(), b.trims.as_slice()) else {
+            return Ok(None);
+        };
+        if ta.edge == tb.edge || !closed_in_u(surface)? {
+            return Ok(None);
+        }
+        let mut ends = Vec::new();
+        for t in [ta, tb] {
+            let e = self.edge(t.edge)?;
+            if e.start != e.end {
+                return Ok(None);
+            }
+            ends.push((e.start, e.points[0]));
+        }
+        let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let curve = Curve3D::new(1, ks, vec![pa, pb], None)?;
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self.b.add_edge_tol(cid, curve.domain(), [va, vb], self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: va,
+                end: vb,
+                same_sense: true,
+                points: [pa, pb],
+            },
+        );
+        let rim = |t: &RawTrim| RawTrim {
+            edge: t.edge,
+            forward: t.forward,
+        };
+        let seam = |forward| RawTrim {
+            edge: SYNTHESISED_SEAM,
+            forward,
+        };
+        Ok(Some(Bound {
+            declared_outer: false,
+            trims: vec![rim(ta), seam(true), rim(tb), seam(false)],
+        }))
+    }
+
+    /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the u end it runs
+    /// away from, the seam at the u end it reaches, the second rim fitted from there (it runs back), and
+    /// the seam at the end it reaches. A rim not starting at a u end, or a seam the surface does not
+    /// run straight along, is [`Error::Unsupported`] naming the surface.
+    fn closed_seam_trims(
+        &mut self,
+        face: u64,
+        sid: u64,
+        surface: &Surface,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let [ra, sf, rb, sb] = bound.trims.as_slice() else {
+            unreachable!("synthesise_closed_seam makes four trims")
+        };
+        let ((lo, hi), _) = surface.domains();
+        let (lo, hi) = (lo.value(), hi.value());
+        let round = KNOT_ROUND_OFF.param().value();
+        let refused = |this: &Self| -> Error {
+            Error::Unsupported {
+                entity: name_of(this.ix, sid)
+                    .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                    .to_string(),
+                id: sid,
+            }
+        };
+        let ends = |pc: &Curve2D| -> Result<([f64; 2], [f64; 2]), Error> {
+            let (c, d) = pc.domain();
+            let (p, q) = (
+                pc.evaluate(c).map_err(nurbs)?,
+                pc.evaluate(d).map_err(nurbs)?,
+            );
+            Ok(([p.x.value(), p.y.value()], [q.x.value(), q.y.value()]))
+        };
+        let fit = |this: &mut Self, t: &RawTrim, start: Option<[f64; 2]>| {
+            let (eid, vertices, reversed, points) = this.travel(t)?;
+            let pc = pcurve::fit_from(
+                &Trim {
+                    surface,
+                    edge: &this.edges[&t.edge].curve,
+                    reversed,
+                    tolerance: this.tol.length(),
+                    face,
+                    edge_id: t.edge,
+                },
+                start,
+            )?;
+            Ok::<_, Error>(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc,
+            })
+        };
+        // The first rim starts at the u end it runs away from, so it stays inside the knot range.
+        let mut a = fit(self, ra, None)?;
+        let ([su, _], [eu, _]) = ends(&a.pc)?;
+        let want = if eu > su { lo } else { hi };
+        if (su - want).abs() > round {
+            a = fit(self, ra, Some([want, 0.0]))?;
+        }
+        let ([au, av], [a1, _]) = ends(&a.pc)?;
+        if (au - want).abs() > round {
+            return Err(refused(self));
+        }
+        let b = fit(self, rb, Some([a1, 0.0]))?;
+        let ([bu, bv], [a2, _]) = ends(&b.pc)?;
+        if (bu - a1).abs() > round {
+            return Err(refused(self));
+        }
+        // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
+        let mid = surface
+            .evaluate(Param::new(a1), Param::new(0.5 * (av + bv)))
+            .map_err(nurbs)?;
+        let (pa, pb) = (a.points[0], b.points[0]);
+        let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
+        let off = [
+            mid.x.value() - half(pa.x, pb.x),
+            mid.y.value() - half(pa.y, pb.y),
+            mid.z.value() - half(pa.z, pb.z),
+        ];
+        if off.iter().map(|d| d * d).sum::<f64>().sqrt() > self.tol.length().value() {
+            return Err(refused(self));
+        }
+        let seam = |this: &mut Self, t: &RawTrim, u: f64, from: f64, to: f64| {
+            let (eid, vertices, reversed, points) = this.travel(t)?;
+            Ok::<_, Error>(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc: segment([u, from], [u, to])?,
+            })
+        };
+        let down = seam(self, sf, a1, av, bv)?;
+        let back = seam(self, sb, a2, bv, av)?;
+        Ok(vec![a, down, b, back])
     }
 
     /// Commit built trims to the builder: their pcurves, trims, and the vertices and edges they use. Also
@@ -1212,6 +1376,25 @@ fn sample_points(curve: &Curve3D) -> Result<Vec<Point3>, Error> {
     (0..=EDGE_SAMPLES)
         .map(|k| trim_point(curve, false, k as f64 / EDGE_SAMPLES as f64))
         .collect()
+}
+
+/// True when the surface's first and last u ends coincide along v (a closed, not necessarily periodic, form).
+fn closed_in_u(surface: &Surface) -> Result<bool, Error> {
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let at = |u: Param, v: f64| surface.evaluate(u, Param::new(v)).map_err(nurbs);
+    for f in [0.0, 0.5, 1.0] {
+        let v = v0.value() + f * (v1.value() - v0.value());
+        let (p, q) = (at(u0, v)?, at(u1, v)?);
+        let d = [
+            p.x.value() - q.x.value(),
+            p.y.value() - q.y.value(),
+            p.z.value() - q.z.value(),
+        ];
+        if d.iter().map(|x| x * x).sum::<f64>().sqrt() > COINCIDENT.length().value() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
@@ -1630,6 +1813,102 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("bspline_cap", b);
         assert_eq!((b.faces().len(), b.edges().len()), (6, 12));
+    }
+
+    /// The control points of a closed cubic B-spline rim of radius `r` at height `z`: two Bezier halves
+    /// of a circle, `P0 == P6`, as points `#base+1..#base+7` and the curve `#base`.
+    fn rim(base: u32, r: f64, z: f64) -> String {
+        let k = 4.0 * r / 3.0;
+        let pts = [
+            (r, 0.0),
+            (r, k),
+            (-r, k),
+            (-r, 0.0),
+            (-r, -k),
+            (r, -k),
+            (r, 0.0),
+        ];
+        let mut s = String::new();
+        for (i, (x, y)) in pts.iter().enumerate() {
+            s += &format!(
+                "#{} = CARTESIAN_POINT('',({x:?},{y:?},{z:?}));\n",
+                base + 1 + i as u32
+            );
+        }
+        let refs: Vec<String> = (1..=7).map(|i| format!("#{}", base + i)).collect();
+        s += &format!(
+            "#{base} = B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.T.,.F.,(4,3,4),(0.,0.5,1.),.UNSPECIFIED.);\n",
+            refs.join(",")
+        );
+        s
+    }
+
+    /// A ruled `B_SPLINE_SURFACE_WITH_KNOTS` (3 x 1) closed in u between the rims `#a` (v = 0) and `#b` (v = 1).
+    fn ruled(id: u32, a: u32, b: u32) -> String {
+        let rows: Vec<String> = (1..=7)
+            .map(|i| format!("(#{},#{})", a + i, b + i))
+            .collect();
+        format!(
+            "#{id} = B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.RULED_SURF.,.T.,.F.,.F.,(4,3,4),(2,2),(0.,0.5,1.),(0.,1.),.UNSPECIFIED.);\n",
+            rows.join(",")
+        )
+    }
+
+    /// A solid disc of radius 10 and height 5 whose top is a flat ring (r 5 to 10) round a disc, and whose
+    /// wall and ring are `B_SPLINE_SURFACE_WITH_KNOTS` faces closed in u with two closed rims and no seam edge:
+    /// the form of the Cooke's face #239.
+    fn closed_bspline_annulus_step() -> String {
+        // oracle: fixture Cooke face #239 on surface #231 (a ruled annulus over knot range 0..1, each rim one
+        // closed edge); the counts are by construction: V 3 (one per rim), E 5 (three rims and one synthesised
+        // seam for each of the two faces), F 4, so V - E + F = 2.
+        let base = seamless_cylinder_step();
+        let head = base.split("#40 = ").next().unwrap();
+        let tail = &base[base.find("#27 = ").unwrap()..];
+        let mut s = head.replace("(#100,#110,#120)", "(#100,#110,#120,#130)");
+        s += "#40 = CARTESIAN_POINT('',(0.,0.,0.));\n#41 = CARTESIAN_POINT('',(0.,0.,5.));\n\
+              #42 = DIRECTION('',(0.,0.,1.));\n#43 = DIRECTION('',(1.,0.,0.));\n\
+              #44 = AXIS2_PLACEMENT_3D('',#40,#42,#43);\n#45 = AXIS2_PLACEMENT_3D('',#41,#42,#43);\n\
+              #50 = CARTESIAN_POINT('',(10.,0.,0.));\n#51 = CARTESIAN_POINT('',(10.,0.,5.));\n\
+              #55 = CARTESIAN_POINT('',(5.,0.,5.));\n\
+              #52 = VERTEX_POINT('',#50);\n#53 = VERTEX_POINT('',#51);\n#54 = VERTEX_POINT('',#55);\n\
+              #62 = EDGE_CURVE('',#52,#52,#200,.T.);\n#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+              #64 = EDGE_CURVE('',#54,#54,#220,.T.);\n\
+              #70 = PLANE('',#44);\n#71 = PLANE('',#45);\n";
+        s += &rim(200, 10.0, 0.0);
+        s += &rim(210, 10.0, 5.0);
+        s += &rim(220, 5.0, 5.0);
+        s += &ruled(230, 200, 210);
+        s += &ruled(231, 220, 210);
+        s += "#100 = ADVANCED_FACE('',(#101),#70,.F.);\n#101 = FACE_BOUND('',#102,.T.);\n\
+              #102 = EDGE_LOOP('',(#103));\n#103 = ORIENTED_EDGE('',*,*,#62,.F.);\n\
+              #110 = ADVANCED_FACE('',(#111),#71,.T.);\n#111 = FACE_BOUND('',#112,.T.);\n\
+              #112 = EDGE_LOOP('',(#113));\n#113 = ORIENTED_EDGE('',*,*,#64,.T.);\n\
+              #120 = ADVANCED_FACE('',(#121,#124),#230,.T.);\n#121 = FACE_BOUND('',#122,.T.);\n\
+              #122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+              #124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n\
+              #126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+              #130 = ADVANCED_FACE('',(#131,#134),#231,.F.);\n#131 = FACE_BOUND('',#132,.T.);\n\
+              #132 = EDGE_LOOP('',(#133));\n#133 = ORIENTED_EDGE('',*,*,#63,.T.);\n\
+              #134 = FACE_BOUND('',#135,.T.);\n#135 = EDGE_LOOP('',(#136));\n\
+              #136 = ORIENTED_EDGE('',*,*,#64,.F.);\n";
+        s += tail;
+        s
+    }
+
+    #[test]
+    fn closed_bspline_annulus_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as amended, "Poles, seams, the whole sphere"; fixture: Cooke face #239, a ruled
+        // annulus closed in u with two closed rims and no seam edge. The seam counts once per face.
+        let m = read(
+            closed_bspline_annulus_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("closed bspline annulus", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (4, 5));
     }
 
     #[test]
