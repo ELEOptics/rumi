@@ -1,8 +1,10 @@
 # rumi-step
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
-reader, no STEP dependency (ADR-0028). The syntax layer, planar geometry and topology exist so far; the
-analytic and B-spline entities land with the plan #834 items after them.
+reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
+`CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
+`Singular` trims and the synthesised sphere seam. `CONICAL_SURFACE`, the B-splines (both with #848) and anything
+else outside the spec's coverage table are `Error::Unsupported`.
 
 ## Key types
 - `part21::parse(bytes) -> Result<File, Error>` (`src/part21.rs`, the one module that knows the file syntax, so
@@ -32,8 +34,9 @@ analytic and B-spline entities land with the plan #834 items after them.
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
-  Planes and lines only so far (anything else is `Error::Unsupported`); poles, seams and `VERTEX_LOOP` come with
-  the analytic items.
+  Covered: planes, cylinders, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
+  Anything else (`CONICAL_SURFACE`, the B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of
