@@ -583,9 +583,9 @@ impl Solid<'_> {
         let bound_ids = references(id, F, fps, 1)?;
         let quadric = self.g.quadric(sid)?;
         if let [b] = bound_ids.as_slice()
-            && self.loop_name(*b)? == "VERTEX_LOOP"
+            && let (lp, "VERTEX_LOOP") = self.loop_name(*b)?
         {
-            return self.whole_sphere(id, *b, &quadric, same_sense);
+            return self.whole_sphere(id, sid, lp, &quadric, same_sense);
         }
         let mut bounds = Vec::new();
         for b in bound_ids {
@@ -680,13 +680,14 @@ impl Solid<'_> {
         Ok(self.b.add_face(sface, !same_sense, loop_ids, None))
     }
 
-    /// The name of the loop a `FACE_BOUND` holds.
-    fn loop_name(&self, bound: u64) -> Result<&str, Error> {
+    /// The loop a `FACE_BOUND` holds, with its entity name.
+    fn loop_name(&self, bound: u64) -> Result<(u64, &str), Error> {
         let ps = match name_of(self.ix, bound)? {
             "FACE_OUTER_BOUND" => entity(self.ix, bound, "FACE_OUTER_BOUND")?,
             _ => entity(self.ix, bound, "FACE_BOUND")?,
         };
-        name_of(self.ix, Geometry::reference(bound, "FACE_BOUND", ps, 1)?)
+        let lp = Geometry::reference(bound, "FACE_BOUND", ps, 1)?;
+        Ok((lp, name_of(self.ix, lp)?))
     }
 
     /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
@@ -696,15 +697,11 @@ impl Solid<'_> {
     fn whole_sphere(
         &mut self,
         id: u64,
-        bound: u64,
+        sid: u64,
+        lp: u64,
         q: &Quadric,
         same_sense: bool,
     ) -> Result<rumi_brep::FaceId, Error> {
-        let bps = match name_of(self.ix, bound)? {
-            "FACE_OUTER_BOUND" => entity(self.ix, bound, "FACE_OUTER_BOUND")?,
-            _ => entity(self.ix, bound, "FACE_BOUND")?,
-        };
-        let lp = Geometry::reference(bound, "FACE_BOUND", bps, 1)?;
         let refused = || Error::Unsupported {
             entity: "VERTEX_LOOP".into(),
             id: lp,
@@ -751,7 +748,7 @@ impl Solid<'_> {
             .b
             .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
         let turn = full_turn_floor(0.0, TAU);
-        let surface = q.patch((0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
+        let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
         let sface = self.b.add_surface(surface);
         let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
         let (s, n) = (pole(-1.0), pole(1.0));
@@ -799,7 +796,6 @@ impl Solid<'_> {
             )?,
         ];
         let (ids, polygon) = self.commit(built)?;
-        let _ = id;
         self.finish_face(
             id,
             sface,
@@ -947,7 +943,7 @@ impl Solid<'_> {
             _ => (lo, hi),
         };
         let urange = (u0, full_turn_floor(u0, TAU));
-        Ok((q.patch(urange, (lo, hi))?, urange, (lo, hi)))
+        Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
     }
 
     /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
@@ -1118,7 +1114,7 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
     Ok(Curve2D::new(1, knots, vec![p(from), p(to)], None)?)
 }
 
-/// `a - b` wrapped into `(-pi, pi]`.
+/// The angle `a` (radians) wrapped into `(-pi, pi]`.
 fn wrap(a: f64) -> f64 {
     let w = a.rem_euclid(TAU);
     if w > PI { w - TAU } else { w }

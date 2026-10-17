@@ -391,8 +391,14 @@ impl Quadric {
     }
 
     /// A cylinder or sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
-    /// range in radians). A plane is not built here ([`Geometry::face_plane`]).
-    pub(crate) fn patch(&self, u: (f64, f64), v: (f64, f64)) -> Result<Surface, Error> {
+    /// range in radians). A plane is not built here ([`Geometry::face_plane`]); `surface` is the STEP
+    /// surface instance, named in the error for a plane.
+    pub(crate) fn patch(
+        &self,
+        surface: u64,
+        u: (f64, f64),
+        v: (f64, f64),
+    ) -> Result<Surface, Error> {
         let (u, lo_hi) = ((Param::new(u.0), Param::new(u.1)), v);
         Ok(match self.shape {
             Shape::Cylinder(r) => cylinder_patch(
@@ -413,7 +419,7 @@ impl Quadric {
             Shape::Plane => {
                 return Err(Error::Unsupported {
                     entity: "PLANE".into(),
-                    id: 0,
+                    id: surface,
                 });
             }
         })
@@ -580,5 +586,22 @@ mod tests {
             g.quadric(5).err(),
             Some(Error::BadParameter { id: 5, .. })
         ));
+    }
+
+    #[test]
+    fn plane_patch_names_its_surface_instance() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=PLANE('',#3);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let q = g.quadric(4).unwrap();
+        assert_eq!(
+            q.patch(4, (0.0, 1.0), (0.0, 1.0)).err(),
+            Some(Error::Unsupported {
+                entity: "PLANE".into(),
+                id: 4
+            })
+        );
     }
 }
