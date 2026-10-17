@@ -1,7 +1,8 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
 //! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
-//! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and
-//! surfaces, in mm. Any other entity named is [`Error::Unsupported`].
+//! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
+//! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]); a rational one
+//! and any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
 
@@ -232,6 +233,13 @@ impl<'a> Geometry<'a> {
         if name == "LINE" {
             return self.line(id, a, b);
         }
+        if inst
+            .parts
+            .iter()
+            .any(|p| p.name == "B_SPLINE_CURVE_WITH_KNOTS")
+        {
+            return self.bspline_curve(id);
+        }
         if name != "CIRCLE" {
             return Err(Error::Unsupported {
                 entity: name.to_string(),
@@ -274,6 +282,15 @@ impl<'a> Geometry<'a> {
         let points = self.point_list(id, E, ps.get(2))?;
         let knots = Self::knots(id, E, ps.get(6), ps.get(7))?;
         Curve3D::new(degree, knots, points, None).map_err(|e| bad(e.to_string()))
+    }
+
+    /// Whether `id` is a `B_SPLINE_SURFACE_WITH_KNOTS` (simple or complex), read by [`Geometry::bspline_surface`].
+    pub(crate) fn is_bspline_surface(&self, id: u64) -> bool {
+        self.by_id.get(&id).is_some_and(|i| {
+            i.parts
+                .iter()
+                .any(|p| p.name == "B_SPLINE_SURFACE_WITH_KNOTS")
+        })
     }
 
     /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` as a non-rational `Surface` in mm, knots expanded from their
