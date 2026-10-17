@@ -1,5 +1,6 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
-//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE` and `SPHERICAL_SURFACE` become `rumi-nurbs` curves and
+//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
+//! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and
 //! surfaces, in mm. Any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
@@ -7,7 +8,9 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use rumi_core::units::{Length, Param, Point3, Vector3};
-use rumi_nurbs::{Curve3D, Frame, Surface, circle_arc_3d, cylinder_patch, sphere_patch};
+use rumi_nurbs::{
+    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch,
+};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -251,6 +254,176 @@ impl<'a> Geometry<'a> {
             Error::BadParameter {
                 id,
                 entity: "CIRCLE",
+                detail: e.to_string(),
+            }
+        })
+    }
+
+    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` as a non-rational `Curve3D` in mm, knots expanded from their
+    /// multiplicities. A rational complex instance is [`Error::Unsupported`]; a malformed list is
+    /// [`Error::BadParameter`].
+    pub fn bspline_curve(&self, id: u64) -> Result<Curve3D, Error> {
+        const E: &str = "B_SPLINE_CURVE_WITH_KNOTS";
+        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_CURVE")?;
+        let bad = |detail: String| Error::BadParameter {
+            id,
+            entity: E,
+            detail,
+        };
+        let degree = Self::degree(id, E, ps.get(1))?;
+        let points = self.point_list(id, E, ps.get(2))?;
+        let knots = Self::knots(id, E, ps.get(6), ps.get(7))?;
+        Curve3D::new(degree, knots, points, None).map_err(|e| bad(e.to_string()))
+    }
+
+    /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` as a non-rational `Surface` in mm, knots expanded from their
+    /// multiplicities; the control net is indexed `[u][v]` as STEP lists it. A rational complex instance is
+    /// [`Error::Unsupported`]; a malformed list is [`Error::BadParameter`].
+    pub fn bspline_surface(&self, id: u64) -> Result<Surface, Error> {
+        const E: &str = "B_SPLINE_SURFACE_WITH_KNOTS";
+        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_SURFACE")?;
+        let bad = |detail: String| Error::BadParameter {
+            id,
+            entity: E,
+            detail,
+        };
+        let (du, dv) = (
+            Self::degree(id, E, ps.get(1))?,
+            Self::degree(id, E, ps.get(2))?,
+        );
+        let Some(P::List(rows)) = ps.get(3) else {
+            return Err(bad("control points are not a list".into()));
+        };
+        let net = rows
+            .iter()
+            .map(|r| self.point_list(id, E, Some(r)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ku = Self::knots(id, E, ps.get(8), ps.get(10))?;
+        let kv = Self::knots(id, E, ps.get(9), ps.get(11))?;
+        Surface::new(du, dv, ku, kv, net, None).map_err(|e| bad(e.to_string()))
+    }
+
+    /// The parameters of the simple instance `id` named `entity`. A complex instance with a `rational`
+    /// part is [`Error::Unsupported`] naming that part.
+    fn bspline_params(
+        &self,
+        id: u64,
+        entity: &'static str,
+        rational: &'static str,
+    ) -> Result<&'a [P], Error> {
+        let inst = self.by_id.get(&id).ok_or(Error::Dangling {
+            id,
+            expected: entity,
+        })?;
+        if inst.parts.iter().any(|p| p.name == rational) {
+            return Err(Error::Unsupported {
+                entity: rational.into(),
+                id,
+            });
+        }
+        self.get(id, entity).map(|(_, ps)| ps)
+    }
+
+    fn degree(id: u64, entity: &'static str, p: Option<&P>) -> Result<usize, Error> {
+        match p {
+            Some(P::Int(d)) if *d >= 1 => Ok(*d as usize),
+            _ => Err(Error::BadParameter {
+                id,
+                entity,
+                detail: "degree is not a positive integer".into(),
+            }),
+        }
+    }
+
+    /// A list of `CARTESIAN_POINT` references as points in mm.
+    fn point_list(
+        &self,
+        id: u64,
+        entity: &'static str,
+        p: Option<&P>,
+    ) -> Result<Vec<Point3>, Error> {
+        let Some(P::List(items)) = p else {
+            return Err(Error::BadParameter {
+                id,
+                entity,
+                detail: "control points are not a list".into(),
+            });
+        };
+        items
+            .iter()
+            .map(|q| match q {
+                P::Ref(r) => self.point(*r),
+                _ => Err(Error::BadParameter {
+                    id,
+                    entity,
+                    detail: "control point is not a reference".into(),
+                }),
+            })
+            .collect()
+    }
+
+    /// The knot vector with each value repeated by its multiplicity.
+    fn knots(
+        id: u64,
+        entity: &'static str,
+        mults: Option<&P>,
+        values: Option<&P>,
+    ) -> Result<Vec<Param>, Error> {
+        let bad = |detail: &str| Error::BadParameter {
+            id,
+            entity,
+            detail: detail.into(),
+        };
+        let (Some(P::List(ms)), Some(P::List(vs))) = (mults, values) else {
+            return Err(bad("knots or multiplicities are not lists"));
+        };
+        if ms.len() != vs.len() {
+            return Err(bad("knots and multiplicities differ in length"));
+        }
+        let mut out = Vec::new();
+        for (m, v) in ms.iter().zip(vs) {
+            let P::Int(m) = m else {
+                return Err(bad("multiplicity is not an integer"));
+            };
+            let v = match v {
+                P::Real(x) => *x,
+                P::Int(i) => *i as f64,
+                _ => return Err(bad("knot is not a number")),
+            };
+            let m = usize::try_from(*m).map_err(|_| bad("negative multiplicity"))?;
+            out.extend(std::iter::repeat_n(Param::new(v), m));
+        }
+        Ok(out)
+    }
+
+    /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
+    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A non-positive
+    /// radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    pub fn cone(
+        &self,
+        id: u64,
+        angle: (Param, Param),
+        height: (Length, Length),
+    ) -> Result<Surface, Error> {
+        const E: &str = "CONICAL_SURFACE";
+        let (_, ps) = self.get(id, E)?;
+        let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
+        let radius = self.radius(id, E, ps.get(2))?;
+        let half = match ps.get(3) {
+            Some(P::Real(a)) => *a,
+            Some(P::Int(a)) => *a as f64,
+            _ => {
+                return Err(Error::BadParameter {
+                    id,
+                    entity: E,
+                    detail: "semi_angle is not a number".into(),
+                });
+            }
+        };
+        cone_patch(&frame, radius, Param::new(half), angle, height).map_err(|e| {
+            Error::BadParameter {
+                id,
+                entity: E,
                 detail: e.to_string(),
             }
         })
@@ -602,6 +775,100 @@ mod tests {
                 entity: "PLANE".into(),
                 id: 4
             })
+        );
+    }
+
+    // oracle: spec ISO 10303-42 `b_spline_surface_with_knots` (convex-hull property); fixture Cooke #231: degrees
+    // (3, 1), a 66 x 2 net (column 0 is the points #4433, #4435, ... #4563), u knots 35 values of multiplicity 2
+    // (domain 0 to 1), v knots (0, 1) of multiplicity 2. At v = 0 the surface is the degree-3 curve through
+    // column 0, so its z lies between that column's smallest and largest control-point z.
+    #[test]
+    fn bspline_surface_maps_a_cooke_instance() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+        let f = parse(&std::fs::read(&path).unwrap()).unwrap();
+        let g = Geometry::new(&f).unwrap();
+        let s = g.bspline_surface(231).unwrap();
+        assert_eq!(s.degrees(), (3, 1));
+        assert!(!s.is_rational());
+        let ((u0, u1), (v0, v1)) = s.domains();
+        assert_eq!(
+            (u0.value(), u1.value(), v0.value(), v1.value()),
+            (0.0, 1.0, 0.0, 1.0)
+        );
+        let zs: Vec<f64> = (0..66)
+            .map(|k| g.point(4433 + 2 * k).unwrap().z.value())
+            .collect();
+        let (lo, hi) = zs
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), z| {
+                (l.min(*z), h.max(*z))
+            });
+        let p = s.evaluate(Param::new(0.5), Param::new(0.0)).unwrap();
+        assert!(
+            lo <= p.z.value() && p.z.value() <= hi,
+            "{p:?} outside {lo}..{hi}"
+        );
+    }
+
+    // oracle: spec ISO 10303-42 `conical_surface`: radius at the placement, growing by tan(semi_angle) per mm.
+    #[test]
+    fn cone_radius_grows_with_height() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,0.7853981633974483);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g
+            .cone(
+                4,
+                (Param::new(0.0), Param::new(TAU)),
+                (Length::new(0.0), Length::new(3.0)),
+            )
+            .unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(3.0)).unwrap();
+        assert!(
+            (p.x.value().hypot(p.y.value()) - 5.0).abs()
+                < rumi_core::tolerance::COINCIDENT.length().value()
+                && (p.z.value() - 3.0).abs() < rumi_core::tolerance::COINCIDENT.length().value(),
+            "{p:?}"
+        );
+    }
+
+    // oracle: spec E3-06 coverage table: rational complex instances are Unsupported.
+    #[test]
+    fn rational_bspline_is_unsupported() {
+        let f = file(
+            "#2=(BOUNDED_SURFACE() B_SPLINE_SURFACE(1,1,((),()),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS((2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) \
+             RATIONAL_B_SPLINE_SURFACE(((1.,1.),(1.,1.))) SURFACE());",
+        );
+        let g = Geometry::new(&f).unwrap();
+        assert_eq!(
+            g.bspline_surface(2).err(),
+            Some(Error::Unsupported {
+                entity: "RATIONAL_B_SPLINE_SURFACE".into(),
+                id: 2
+            })
+        );
+    }
+
+    // oracle: spec ISO 10303-42 `b_spline_curve_with_knots`: multiplicities (4, 4) over (0, 1) is a Bezier.
+    #[test]
+    fn bspline_curve_expands_multiplicities() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,0.,0.));\n#5=CARTESIAN_POINT('',(3.,0.,0.));\n\
+             #6=B_SPLINE_CURVE_WITH_KNOTS('',3,(#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let c = g.bspline_curve(6).unwrap();
+        assert_eq!(c.degree(), 3);
+        assert_eq!(c.domain().1.value(), 1.0);
+        let p = c.evaluate(Param::new(1.0)).unwrap();
+        assert!(
+            (p.x.value() - 3.0).abs() < rumi_core::tolerance::COINCIDENT.length().value(),
+            "{p:?}"
         );
     }
 }

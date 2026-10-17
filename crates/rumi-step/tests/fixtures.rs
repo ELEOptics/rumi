@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX, ORACLE_BBOX_TESS};
 use rumi_step::part21;
 use rumi_step::summary::{free_curve_sets, summarize};
 use rumi_validate::{BrepChecks, Validate};
@@ -24,6 +24,8 @@ struct Volume {
     edges: usize,
     degenerate_edges: usize,
     bbox: Bbox,
+    #[serde(default)]
+    tessellation_bbox: Option<Bbox>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,4 +148,52 @@ fn analytic_fixtures_match_the_oracle() {
         }
         assert!(free.is_empty(), "{stem}: unmatched {free:?}");
     }
+}
+
+/// Plan #834 O5: the Onshape AP242 export (B-spline caps, a cone, free curves) reads and matches. The two-tier
+/// box of spec E3-06 "Bounding box": rumi's box is within `ORACLE_BBOX_TESS` of the tessellation box and inside
+/// the loose box by `ORACLE_BBOX`. Applied to every volume: the planar ones satisfy both tiers.
+#[test]
+#[ignore = "#849: AP242 header and free curves"]
+fn cooke_matches_the_oracle() {
+    let stem = "Cooke Triplet Barrel Demo";
+    let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    let file = part21::parse(&bytes).unwrap();
+    for s in &model.solids {
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "{stem}: {report}");
+    }
+    let r = record(stem);
+    let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+    assert_eq!(summary.free_curves, 40, "{stem}");
+    assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+    let (tess, loose) = (
+        ORACLE_BBOX_TESS.length().value(),
+        ORACLE_BBOX.length().value(),
+    );
+    let mut free: Vec<&Volume> = r.volumes.iter().collect();
+    for (k, s) in summary.solids.iter().enumerate() {
+        let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+        let at = free.iter().position(|v| {
+            let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
+            v.faces == s.faces
+                && v.edges - v.degenerate_edges == s.edges
+                && (0..3).all(|a| {
+                    (lo[a] - t.min[a]).abs() <= tess
+                        && (hi[a] - t.max[a]).abs() <= tess
+                        && lo[a] >= v.bbox.min[a] - loose
+                        && hi[a] <= v.bbox.max[a] + loose
+                })
+        });
+        let Some(at) = at else {
+            panic!(
+                "{stem}: solid {k} {s:?} matches none of {free:?}\nsummary: {:#?}",
+                summary.solids
+            );
+        };
+        free.remove(at);
+    }
+    assert!(free.is_empty(), "{stem}: unmatched {free:?}");
 }
