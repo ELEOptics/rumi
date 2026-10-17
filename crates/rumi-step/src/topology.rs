@@ -67,12 +67,14 @@ pub fn read(
     let mut solids = Vec::new();
     // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
     let mut built_absrs: HashSet<u64> = HashSet::new();
-    for inst in &file.instances {
+    // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
+    // to it). The placement belongs to those, not to the first SDR in file order.
+    let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, Vec<u64>)>, Error> {
         let [part] = inst.parts.as_slice() else {
-            continue;
+            return Ok(None);
         };
         if part.name != "SHAPE_DEFINITION_REPRESENTATION" {
-            continue;
+            return Ok(None);
         }
         let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
         // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
@@ -81,27 +83,50 @@ pub fn read(
         let absrs: Vec<u64> = match name_of(ix, rep)? {
             "ADVANCED_BREP_SHAPE_REPRESENTATION" => vec![rep],
             "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
-            _ => continue,
+            _ => return Ok(None),
+        };
+        Ok(Some((rep, absrs)))
+    };
+    let mut reaching: HashMap<u64, Vec<u64>> = HashMap::new();
+    for inst in &file.instances {
+        if let Some((rep, absrs)) = sdr_absrs(inst)? {
+            for absr in absrs {
+                let reps = reaching.entry(absr).or_default();
+                if !reps.contains(&rep) {
+                    reps.push(rep);
+                }
+            }
+        }
+    }
+    for inst in &file.instances {
+        let Some((_, absrs)) = sdr_absrs(inst)? else {
+            continue;
         };
         if absrs.is_empty() {
             continue;
         }
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
         let product = product_name(
             ix,
             Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?,
         )?;
-        // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
-        // placements"); the ABSR id is the fallback.
-        let own = placements.get(&rep);
         for rep in absrs {
             if !built_absrs.insert(rep) {
                 continue;
             }
             let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
-            let placed = own
-                .or_else(|| placements.get(&rep))
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
+            // placements"); the ABSR id is the fallback. Every reaching representation contributes.
+            let mut placed: Vec<&(Placement, u64)> = Vec::new();
+            for key in reaching[&rep].iter().chain(std::iter::once(&rep)) {
+                for p in placements.get(key).into_iter().flatten() {
+                    if !placed.iter().any(|q| q.1 == p.1) {
+                        placed.push(p);
+                    }
+                }
+            }
             for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
                 match name_of(ix, item)? {
                     "MANIFOLD_SOLID_BREP" => {}
@@ -139,7 +164,7 @@ pub fn read(
                 if placed.is_empty() {
                     build(None, None)?;
                 }
-                for (t, nauo) in placed {
+                for (t, nauo) in placed.iter().copied() {
                     build(Some(t), Some(*nauo))?;
                 }
             }
@@ -2378,6 +2403,39 @@ END-ISO-10303-21;
         let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
         assert_eq!(got.occurrence, want.occurrence);
         assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn ap242_and_direct_sdr_keep_the_placement() {
+        // oracle: fixture two_slab.step, part "metal" rewritten as CR #958 gives it: the CDSR names #900, a
+        // second SDR #9200 reaches #900 -> SRR #901 -> ABSR #36, and the direct SDR #29 -> #36 is kept; the
+        // expected occurrence and placed bbox come from reading the original file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let original = read_fixture("two_slab");
+        let want = &original.solids[0];
+        assert_eq!(want.product, "metal");
+        assert!(want.occurrence.is_some());
+        let mut rewritten = text.replace(
+            "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+            "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+        );
+        assert_ne!(rewritten, text);
+        let end = rewritten.rfind("ENDSEC;").unwrap();
+        rewritten.insert_str(
+            end,
+            "#9200 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);\n",
+        );
+        let m = read(rewritten.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let metal: Vec<_> = m.solids.iter().filter(|s| s.product == "metal").collect();
+        assert_eq!(metal.len(), 1);
+        assert_eq!(metal[0].occurrence, want.occurrence);
+        assert_eq!(bbox(&metal[0].brep), bbox(&want.brep));
     }
 
     #[test]
