@@ -821,7 +821,7 @@ impl Solid<'_> {
         q: &Quadric,
         bounds: &[Bound],
     ) -> Result<Option<Bound>, Error> {
-        let (Shape::Cylinder(_), [a, b]) = (q.shape, bounds) else {
+        let (Shape::Cylinder(_) | Shape::Cone(..), [a, b]) = (q.shape, bounds) else {
             return Ok(None);
         };
         let (Some(ta), Some(tb)) = (a.trims.first(), b.trims.first()) else {
@@ -1091,7 +1091,8 @@ impl Solid<'_> {
                 Run::Horizontal { v: h, dir } => {
                     let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
                     if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
-                        let (Shape::Cylinder(r) | Shape::Sphere(r)) = q.shape else {
+                        let (Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r)) = q.shape
+                        else {
                             unreachable!("periodic_trims runs on a cylinder or sphere")
                         };
                         return Err(Error::LoopNotClosed {
@@ -1437,6 +1438,28 @@ END-ISO-10303-21;
         assert_eq!(m.solids.len(), 1);
         let b = &m.solids[0].brep;
         passes("seamless cylinder", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn seamless_cone_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
+        // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
+        // height, so the semi-angle is atan(0.2).
+        let step = seamless_cylinder_step()
+            .replace(
+                "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                "#51 = CARTESIAN_POINT('',(11.,0.,5.));",
+            )
+            .replace("#61 = CIRCLE('',#45,10.);", "#61 = CIRCLE('',#45,11.);")
+            .replace(
+                "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                "#72 = CONICAL_SURFACE('',#44,10.,0.19739555984988078);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("seamless cone", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
     }
 

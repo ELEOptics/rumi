@@ -2,9 +2,9 @@
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
-`CYLINDRICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder.
-`CONICAL_SURFACE`, the B-splines (both with #848) and anything else
+`CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder or cone.
+The B-splines (with #848) and anything else
 outside the spec's coverage table are `Error::Unsupported`.
 
 ## Key types
@@ -35,11 +35,11 @@ outside the spec's coverage table are `Error::Unsupported`.
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
-  Covered: planes, cylinders, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  Covered: planes, cylinders, cones, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
-  A cylinder face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
+  A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
   common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
-  Anything else (`CONICAL_SURFACE`, the B-splines, any other entity) is `Error::Unsupported`.
+  Anything else (the B-splines, any other entity) is `Error::Unsupported`.
 - `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of

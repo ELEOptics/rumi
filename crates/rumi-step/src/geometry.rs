@@ -409,24 +409,25 @@ impl<'a> Geometry<'a> {
         let (_, ps) = self.get(id, E)?;
         let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
         let radius = self.radius(id, E, ps.get(2))?;
-        let half = match ps.get(3) {
-            Some(P::Real(a)) => *a,
-            Some(P::Int(a)) => *a as f64,
-            _ => {
-                return Err(Error::BadParameter {
-                    id,
-                    entity: E,
-                    detail: "semi_angle is not a number".into(),
-                });
-            }
-        };
-        cone_patch(&frame, radius, Param::new(half), angle, height).map_err(|e| {
-            Error::BadParameter {
-                id,
-                entity: E,
-                detail: e.to_string(),
-            }
+        let half = Self::semi_angle(id, ps.get(3))?;
+        cone_patch(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
+            id,
+            entity: E,
+            detail: e.to_string(),
         })
+    }
+
+    /// The `semi_angle` parameter of a `CONICAL_SURFACE` (`REAL` or `INTEGER`, radians).
+    fn semi_angle(id: u64, p: Option<&P>) -> Result<Param, Error> {
+        match p {
+            Some(P::Real(a)) => Ok(Param::new(*a)),
+            Some(P::Int(a)) => Ok(Param::new(*a as f64)),
+            _ => Err(Error::BadParameter {
+                id,
+                entity: "CONICAL_SURFACE",
+                detail: "semi_angle is not a number".into(),
+            }),
+        }
     }
 
     /// A positive radius parameter (`REAL` or `INTEGER`) in mm; anything else is [`Error::BadParameter`].
@@ -442,7 +443,7 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
+    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
     /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
@@ -453,6 +454,7 @@ impl<'a> Geometry<'a> {
         let kind: &'static str = match name {
             "PLANE" => "PLANE",
             "CYLINDRICAL_SURFACE" => "CYLINDRICAL_SURFACE",
+            "CONICAL_SURFACE" => "CONICAL_SURFACE",
             "SPHERICAL_SURFACE" => "SPHERICAL_SURFACE",
             _ => {
                 return Err(Error::Unsupported {
@@ -467,6 +469,7 @@ impl<'a> Geometry<'a> {
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
+            "CONICAL_SURFACE" => Shape::Cone(radius()?, Self::semi_angle(id, ps.get(3))?),
             _ => Shape::Sphere(radius()?),
         };
         Ok(Quadric::new(shape, frame))
@@ -489,6 +492,8 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
 pub(crate) enum Shape {
     Plane,
     Cylinder(Length),
+    /// Radius at the placement and semi-angle (radians).
+    Cone(Length, Param),
     Sphere(Length),
 }
 
@@ -545,12 +550,12 @@ impl Quadric {
     }
 
     /// The surface parameters `(u, v)` of `p` as the patches below take them: a plane's mm along X and Y; a
-    /// cylinder's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude.
+    /// cylinder's or cone's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude.
     pub(crate) fn coords(&self, p: Point3) -> [f64; 2] {
         let l = self.local(p);
         match self.shape {
             Shape::Plane => [l[0], l[1]],
-            Shape::Cylinder(_) => [self.angle(p), l[2]],
+            Shape::Cylinder(_) | Shape::Cone(..) => [self.angle(p), l[2]],
             Shape::Sphere(_) => [self.angle(p), l[2].atan2(l[0].hypot(l[1]))],
         }
     }
@@ -577,6 +582,13 @@ impl Quadric {
             Shape::Cylinder(r) => cylinder_patch(
                 &self.frame,
                 r,
+                u,
+                (Length::new(lo_hi.0), Length::new(lo_hi.1)),
+            )?,
+            Shape::Cone(r, half) => cone_patch(
+                &self.frame,
+                r,
+                half,
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
