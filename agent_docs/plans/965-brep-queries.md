@@ -139,6 +139,12 @@ each query's value next to its closed form. Proves: O3
 | [#972] | `query::point_on_face` | beside `bbox` because it reuses its winding test and loop polygons; considered a 3D distance to the face's tessellation (no tessellation in Q) | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::point_on_face_inside_outside_and_on_the_boundary` (`closed-form`) | [#971] |
 | [#973] | `query::{closest_point, face_normal, edge_tangent}` | Newton by the existing `Surface::invert` because it is the inversion `pcurve::fit` already trusts; considered a dense-grid nearest sample (not exact, `INVERT_POINT` unreachable) | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::closest_point_on_a_sphere_is_radial`, `::closest_point_outside_the_trim_is_on_an_edge`, `::normal_is_outward_on_a_reversed_face` (`closed-form`) | [#972] |
 | [#974] | Unskip O3 | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/queries.rs` | O3 | all above |
+| [#997] | CR [#994] (review M2 finding 1): `face_normal` is `Failed` at a pole, when `min(\|S_u\|, \|S_v\|) <= INVERT_COSINE * max(\|S_u\|, \|S_v\|)` too | a relative tangent-length test because the sine test passes on a round-off tangent at the sphere's pole; considered an absolute length floor (an inline epsilon, a unit-dependent cut) | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md`, `agent_docs/specs/E3-05-brep-queries.md` (line 62) | `query::tests::face_normal_at_a_pole_is_failed` (`closed-form`) | none |
+| [#998] | CR [#995] (review M2 finding 2): `point_on_face`'s tolerance is the largest edge tolerance, `BREP_DEFAULT` only with no edge | `reduce` then `unwrap_or` because the docs and spec already say this; considered rewording the docs to the code (a floor no caller asked for) | `crates/rumi-brep/src/query.rs` | `query::tests::point_on_face_uses_the_edge_tolerance_below_the_default` (`closed-form`) | none |
+| [#999] | Review M2 finding 4: the spec's `edge_tangent_of_a_circle_is_closed_form` | test only, because the spec's Test plan names it; considered leaving O3's triplet check as the only cover (no closed form per `t`) | `crates/rumi-brep/src/query.rs` (tests) | `query::tests::edge_tangent_of_a_circle_is_closed_form` (`closed-form`) | none |
+| [#1000] | Review M2 finding 5: `closest_point`'s `uv` wrapped by whole periods into the surface domain | wrapped on return because O3 composes `closest_point` with `face_normal`; considered widening `face_normal`'s domain check (the spec says outside is `Failed`) | `crates/rumi-brep/src/query.rs` | `query::tests::closest_point_uv_is_in_the_domain_after_a_period_shift` (`closed-form`) | none |
+| [#1001] | Review M2 finding 7: the edge Newton keeps its sample when it ends farther | the spec's "then keep the sample"; considered adding the `INVERT_COSINE` stop too (not needed for the fallback) | `crates/rumi-brep/src/query.rs` | `query::tests::edge_newton_never_ends_farther_than_its_sample` (`closed-form`) | none |
+| [#1002] | Review M2 finding 8: query errors say `"brep <query>"` | `what` passed down because the spec names the query; considered mapping at the call sites (two `map_err` per query) | `crates/rumi-brep/src/query.rs` | `query::tests::query_errors_name_their_query` | none |
 
 ### M3: Mass properties against OCCT and Onshape GitHub: `P965 M3: Mass properties against OCCT and Onshape`
 
@@ -207,6 +213,13 @@ One bullet per entry (bare lines render as one paragraph).
   (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-18 [#992] (user): approve
 - 2026-10-18 [#993] (user): retry
+- 2026-10-18 headless: review M2 round 1 (3 blocking): accepted CR [#994] (a pole's noise normal) as item [#997], with spec
+  E3-05:62's pole test, as it delivers the "a pole is Failed" the user approved on [#992]; accepted CR [#995] as item [#998],
+  the code to its docs (row: Split, CR triage, commit order, wave dispatch). CR [#996] (the 50 ms budget) changes approved
+  E3-05 text either way: escalated to the user.
+- 2026-10-18 headless: backlog [#999], [#1000], [#1001] and [#1002] into M2 (row: milestone acceptance within the plan);
+  [#1003]-[#1007] stay plain backlog issues (a test-harness question, a spec choice, a no-test refactor, an acceptance
+  test change, an unmeasured threshold).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -266,3 +279,17 @@ One bullet per entry (bare lines render as one paragraph).
 [#991]: https://github.com/ELEOptics/rumi/issues/991
 [#992]: https://github.com/ELEOptics/rumi/issues/992
 [#993]: https://github.com/ELEOptics/rumi/issues/993
+[#994]: https://github.com/ELEOptics/rumi/issues/994
+[#995]: https://github.com/ELEOptics/rumi/issues/995
+[#996]: https://github.com/ELEOptics/rumi/issues/996
+[#997]: https://github.com/ELEOptics/rumi/issues/997
+[#998]: https://github.com/ELEOptics/rumi/issues/998
+[#999]: https://github.com/ELEOptics/rumi/issues/999
+[#1000]: https://github.com/ELEOptics/rumi/issues/1000
+[#1001]: https://github.com/ELEOptics/rumi/issues/1001
+[#1002]: https://github.com/ELEOptics/rumi/issues/1002
+[#1003]: https://github.com/ELEOptics/rumi/issues/1003
+[#1004]: https://github.com/ELEOptics/rumi/issues/1004
+[#1005]: https://github.com/ELEOptics/rumi/issues/1005
+[#1006]: https://github.com/ELEOptics/rumi/issues/1006
+[#1007]: https://github.com/ELEOptics/rumi/issues/1007
