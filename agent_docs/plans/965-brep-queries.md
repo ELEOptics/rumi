@@ -121,6 +121,7 @@ the rotated sphere's box printed as ±10; `cargo test -p rumi-step --test fixtur
 | [#968] | `spans()` on `Curve2D`, `Curve3D` and `Surface`: the distinct knots as `Param` ([#915]) | an accessor because the knots are private (`lib.rs:207-221`) and the box, the inside test and the quadrature all sample per span; considered exposing the full knot vectors (multiplicities no caller needs, a wider API to keep) | `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md` | `tests::spans_are_the_distinct_knots` (`closed-form` a 4-span circle's quadrant knots) | none |
 | [#920] reuse | `rumi_brep::query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` as amended ([#921], [#922]); `summary.rs` calls it and maps its error to `BadParameter` with the solid's instance | in `rumi-brep` now because the algorithm uses nothing STEP-specific and E3-05 names `bbox` a `rumi-brep` query, so M2 does not move it; considered fixing it in `summary.rs` (a move and an error rework in M2, the same code reviewed twice) | `crates/rumi-brep/src/query.rs` (new), `crates/rumi-step/src/summary.rs`, `crates/rumi-brep/{Cargo.toml,src/lib.rs,README.md}`, `Cargo.lock`, `crates/rumi-step/README.md` | `query::tests::rotated_sphere_box_reaches_the_axes`, `::pcurve_beyond_the_period_is_sampled` (`closed-form`); `summary::tests::whole_sphere_box_reaches_the_equator` stays | [#910], [#968] |
 | [#887] reuse | `read` collects `FreeCurveSet { id, curves }`; `StepModel::summary(&self)`; `summarize` and `free_curve_sets` leave the public API; `fixtures.rs` and the O2 test call `model.summary()` | the spec's own shape because E3-06 names it; considered keeping `summarize` with an `Option` (two ways to ask one thing) | `crates/rumi-step/src/topology.rs` (the `StepModel` it returns), `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs` (call sites only), `crates/rumi-step/README.md` | `topology::tests::cooke_free_curve_sets_are_in_the_model` (`fixture` the file: 40 sets, 279 `TRIMMED_CURVE`s, spec E3-06 "Free curves") | [#920] |
+| [#982] | CR [#981]: E3-06's box paragraph after the tolerance tiers keeps only its risk note (step 2 is needed for the sphere's equator and the Cooke lenses' apex; planar solids need step 1), citing the numbered list; the `circle_arc_3d` quadrant-knot and `orient2d` claims go | the paragraph trimmed, not rewritten, because the numbered list is the definition the user approved on [#966]; considered deleting it (loses the risk note) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text) | none |
 | [#969] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | O2 | all above |
 
 ### M2: E3-05 queries GitHub: `P965 M2: E3-05 queries`
@@ -187,6 +188,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-18 headless: read [#966]'s `accept` as its recommended `approve` (the Core changes, OCCT's masses in a sibling
   `<stem>.mass.json`, 17 items), not `label` or `split`; published: milestones P965 M1-M3, work items [#967]-[#979],
   [#866], [#910], [#920] and [#887] reused; row Q active (row: Choose, add or reorder rows).
+- 2026-10-18 headless: accepted CR [#981] (stale doc `E3-06-step-reader.md:312`, from [#920]'s worker) as item [#982]:
+  it completes the box text approved with this plan on [#966] (row: Split, CR triage, commit order, wave dispatch).
 
 [#800]: https://github.com/ELEOptics/rumi/issues/800
 [#834]: https://github.com/ELEOptics/rumi/issues/834
@@ -231,3 +234,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#978]: https://github.com/ELEOptics/rumi/issues/978
 [#979]: https://github.com/ELEOptics/rumi/issues/979
 [#980]: https://github.com/ELEOptics/rumi/issues/980
+[#981]: https://github.com/ELEOptics/rumi/issues/981
+[#982]: https://github.com/ELEOptics/rumi/issues/982
