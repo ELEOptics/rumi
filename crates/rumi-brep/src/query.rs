@@ -866,6 +866,44 @@ mod tests {
         assert_box(bbox(&b, s).unwrap(), 10.0);
     }
 
+    #[test]
+    fn edge_tangent_of_a_circle_is_closed_form() {
+        // closed-form: a circle of radius r about Z has tangent (-sin a, cos a, 0) at polar angle a
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let r = 7.5;
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let (t0, t1) = (0.25, 2.0);
+        let c3 = b.add_curve3d(circle_arc_3d(&frame, Length::new(r), p(t0), p(t1)).unwrap());
+        let v0 = b.add_vertex(pt3(r * t0.cos(), r * t0.sin(), 0.));
+        let v1 = b.add_vertex(pt3(r * t1.cos(), r * t1.sin(), 0.));
+        let edge = b.add_edge(c3, (p(t0), p(t1)), [v0, v1]);
+        let brep = b.build().unwrap();
+        let tol = rumi_core::tolerance::NURBS_ORACLE.ratio().value();
+        for t in [t0, 0.7, 1.0, 1.5, t1] {
+            // The arc is a rational quadratic, so `t` is not the angle: read the angle off the point.
+            let c = brep
+                .curve3d(brep.edge(edge).curve)
+                .derivatives(p(t), 0)
+                .unwrap();
+            let a = xyz_v(&c[0])[1].atan2(xyz_v(&c[0])[0]);
+            let got = edge_tangent(&brep, edge, p(t)).unwrap();
+            for (g, want) in [(got.x, -a.sin()), (got.y, a.cos()), (got.z, 0.0)] {
+                assert!((g.value() - want).abs() <= tol, "t = {t}: {got:?}");
+            }
+        }
+        for t in [t0 - 0.01, t1 + 0.01] {
+            assert!(
+                matches!(edge_tangent(&brep, edge, p(t)), Err(Error::Failed { .. })),
+                "t = {t}"
+            );
+        }
+    }
+
     /// A planar quad face: the square [0, 10]^2 in z = 0, its pcurves the unit square counter-clockwise.
     fn quad() -> (Brep, FaceId) {
         quad_with(false)
