@@ -308,9 +308,10 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
                 .curve2d(trim.curve)
                 .evaluate(Param::new(tp))
                 .map_err(|err| fail(format!("pcurve: {err}")))?;
+            let uv = region.wrap([uv.x.value(), uv.y.value()], [u0.value(), v0.value()]);
             offer(ClosestPoint {
                 point: pt(q),
-                uv: (Param::new(uv.x.value()), Param::new(uv.y.value())),
+                uv: (Param::new(uv[0]), Param::new(uv[1])),
                 distance: Length::new(dist(q)),
                 on_edge: Some((eid, Param::new(t))),
             });
@@ -533,6 +534,17 @@ struct Region {
 }
 
 impl Region {
+    /// `uv` moved by whole periods into the surface domain, in each closed direction.
+    fn wrap(&self, uv: [f64; 2], lo: [f64; 2]) -> [f64; 2] {
+        let mut out = uv;
+        for k in 0..2 {
+            if let Some(p) = self.period[k] {
+                out[k] = lo[k] + (uv[k] - lo[k]).rem_euclid(p);
+            }
+        }
+        out
+    }
+
     fn new(brep: &Brep, f: &Face) -> Result<Self, Error> {
         let mut polygons = Vec::new();
         for l in &f.loops {
@@ -1012,6 +1024,21 @@ mod tests {
         }
         assert!((c.distance.value() - (n - 10.0)).abs() <= tol, "{c:?}");
         assert!(c.on_edge.is_none(), "{c:?}");
+    }
+
+    #[test]
+    fn closest_point_uv_is_in_the_domain_after_a_period_shift() {
+        // closed-form: the sphere's nearest point is radial, and its uv must be a valid face_normal input
+        let (b, s) = whole_sphere(10.0, 0.3, -TAU);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        let (px, py, pz) = (20.0 * 0.3_f64.cos(), 20.0 * 0.3_f64.sin(), 2.0);
+        let c = closest_point(&b, f, pt3(px, py, pz)).unwrap();
+        let n = face_normal(&b, f, c.uv.0, c.uv.1).unwrap();
+        let r = (px * px + py * py + pz * pz).sqrt();
+        let tol = ORACLE_BBOX.length().value();
+        for (g, p) in [(n.x.value(), px), (n.y.value(), py), (n.z.value(), pz)] {
+            assert!((g - p / r).abs() <= tol, "{n:?}");
+        }
     }
 
     #[test]
