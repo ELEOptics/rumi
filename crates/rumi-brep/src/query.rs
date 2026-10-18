@@ -51,7 +51,10 @@ pub fn bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error> {
         face_points(brep, f, &mut acc)?;
     }
     if acc.lo[0] > acc.hi[0] {
-        return Err(failed("solid has no edge or curved face to bound".into()));
+        return Err(failed(
+            "brep bbox",
+            "solid has no edge or curved face to bound".into(),
+        ));
     }
     let pt = |a: [f64; 3]| Point3 {
         x: Length::new(a[0]),
@@ -79,7 +82,7 @@ pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, E
         detail,
     };
     let surface = brep.surface(f.surface);
-    let region = Region::new(brep, f)?;
+    let region = Region::new(brep, f, "brep point_on_face")?;
     let tol = f
         .loops
         .iter()
@@ -171,7 +174,7 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     };
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
-    let region = Region::new(brep, f)?;
+    let region = Region::new(brep, f, "brep closest_point")?;
     let target = xyz(point);
     let dist = |q: [f64; 3]| {
         (0..3)
@@ -422,11 +425,8 @@ pub fn edge_tangent(brep: &Brep, edge: EdgeId, t: Param) -> Result<Vector3, Erro
     })
 }
 
-fn failed(detail: String) -> Error {
-    Error::Failed {
-        what: "brep bbox",
-        detail,
-    }
+fn failed(what: &'static str, detail: String) -> Error {
+    Error::Failed { what, detail }
 }
 
 /// The running box.
@@ -512,7 +512,7 @@ fn edge_points(brep: &Brep, id: EdgeId, acc: &mut Acc) -> Result<(), Error> {
         curve
             .evaluate(Param::new(t))
             .map(xyz)
-            .map_err(|err| failed(format!("edge curve: {err}")))
+            .map_err(|err| failed("brep bbox", format!("edge curve: {err}")))
     };
     let mut best = Extremes::<1>::new();
     for t in subdivide(&knots) {
@@ -571,7 +571,7 @@ impl Region {
         out
     }
 
-    fn new(brep: &Brep, f: &Face) -> Result<Self, Error> {
+    fn new(brep: &Brep, f: &Face, what: &'static str) -> Result<Self, Error> {
         let mut polygons = Vec::new();
         for l in &f.loops {
             let mut points = Vec::new();
@@ -590,7 +590,7 @@ impl Region {
                 for u in subdivide(&knots) {
                     let q = c
                         .evaluate(Param::new(u))
-                        .map_err(|e| failed(format!("pcurve: {e}")))?;
+                        .map_err(|e| failed(what, format!("pcurve: {e}")))?;
                     points.push([q.x.value(), q.y.value()]);
                 }
             }
@@ -606,7 +606,7 @@ impl Region {
         }
         Ok(Self {
             polygons,
-            period: surface_periods(brep, f)?,
+            period: surface_periods(brep, f, what)?,
         })
     }
 
@@ -643,13 +643,13 @@ impl Region {
 }
 
 /// The period of each surface direction in which the surface closes on itself, else `None`.
-fn surface_periods(brep: &Brep, f: &Face) -> Result<[Option<f64>; 2], Error> {
+fn surface_periods(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>; 2], Error> {
     let s = brep.surface(f.surface);
     let ((u0, u1), (v0, v1)) = s.domains();
     let at = |u: f64, v: f64| {
         s.evaluate(Param::new(u), Param::new(v))
             .map(xyz)
-            .map_err(|e| failed(format!("surface: {e}")))
+            .map_err(|e| failed(what, format!("surface: {e}")))
     };
     let tol = COINCIDENT.length().value();
     let closed = |a: [f64; 3], b: [f64; 3]| (0..3).all(|c| (a[c] - b[c]).abs() <= tol);
@@ -669,7 +669,7 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
     if surface.degrees() == (1, 1) && !surface.is_rational() {
         return Ok(());
     }
-    let region = Region::new(brep, f)?;
+    let region = Region::new(brep, f, "brep bbox")?;
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
     let grid = |s: &[Param], a: Param, z: Param| {
@@ -688,7 +688,7 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
             let p = surface
                 .evaluate(Param::new(u), Param::new(v))
                 .map(xyz)
-                .map_err(|e| failed(format!("surface: {e}")))?;
+                .map_err(|e| failed("brep bbox", format!("surface: {e}")))?;
             acc.add(p);
             best.offer(p, [u, v]);
         }
@@ -721,7 +721,7 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
                 surface
                     .evaluate(Param::new(q[0]), Param::new(q[1]))
                     .map(xyz)
-                    .map_err(|e| failed(format!("surface: {e}")))
+                    .map_err(|e| failed("brep bbox", format!("surface: {e}")))
             };
             let (before, after) = (at(uv)?, at(next)?);
             uv = next;
@@ -1011,6 +1011,21 @@ mod tests {
         let sh = b.add_shell(vec![f], 0);
         b.add_solid(vec![sh]);
         (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn query_errors_name_their_query() {
+        // oracle: spec E3-05 errors are `Failed { what: "brep <query>" }`
+        // A trim domain past its pcurve's cannot be built; set it on the built Brep so the pcurve fails.
+        let (mut b, f) = quad();
+        b.trims[0].domain = (Param::new(0.), Param::new(2.));
+        let what = |e: Option<Error>| match e {
+            Some(Error::Failed { what, .. }) => what,
+            other => panic!("expected Failed, got {other:?}"),
+        };
+        let p = pt3(5., 5., 0.);
+        assert_eq!(what(point_on_face(&b, f, p).err()), "brep point_on_face");
+        assert_eq!(what(closest_point(&b, f, p).err()), "brep closest_point");
     }
 
     #[test]
