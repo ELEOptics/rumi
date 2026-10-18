@@ -1,6 +1,7 @@
 # E1-06 ([#776]): ON_Brep port: the B-rep model, its checks and their tolerances
 
-- Status: approved 2026-10-15 (#787)
+- Status: approved 2026-10-15 (#787); amended by E3-06 ([#839]): the Surface row, and the TrimSense and Referential rows ([#832]),
+  approved with that spec
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and
@@ -39,6 +40,7 @@ ON_Brep's `m_c3i`, `m_c2i`, `m_si`, so a surface shared by two faces is stored o
 | Trim | `edge: Option<EdgeId>` (`None` only for `Singular`), `vertices: [VertexId; 2]` (in loop travel direction), `reversed: bool` (the 3D edge runs opposite to the trim; `m_bRev3d`), `kind: TrimKind`, `loop_: LoopId`, `curve: Curve2DId`, `domain: (Param, Param)` (sub-interval of the pcurve's domain), `tolerance: [ParamTol; 2]` (u, v) | `ON_BrepTrim` (`m_ei`, `m_vi`, `m_bRev3d`, `m_type`, `m_li`, `m_c2i`, `m_tolerance[2]`) |
 | Loop | `trims: Vec<TrimId>` (in travel order, cyclic), `kind: LoopKind`, `face: FaceId` | `ON_BrepLoop` (`m_ti`, `m_type`, `m_fi`) |
 | Face | `surface: SurfaceId`, `reversed: bool` (`m_bRev`: the face normal is the surface normal negated), `loops: Vec<LoopId>` (outer first), `tag: Option<String>` (opaque, `CONVENTIONS.md` Meshes) | `ON_BrepFace` (`m_si`, `m_bRev`, `m_li`) |
+| Surface | `rumi_nurbs::Surface` in the `surfaces` arena; every surface kind is a NURBS surface, rational where it must be (plane: degree 1; cylinder, cone, sphere: rational quadratic in the revolved direction, `rumi_nurbs::{cylinder_patch, cone_patch, sphere_patch}`), so the B-rep stores no analytic-surface type and a pcurve is always a `Curve2D` over the surface's knot range. A STEP `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `SPHERICAL_SURFACE` becomes one patch covering the face's parameter range (E3-06). | none: ON_Brep's `ON_Surface` is virtual, with `ON_NurbsSurface`, `ON_PlaneSurface`, `ON_RevSurface`; this port keeps only the NURBS one |
 | Shell | `faces: Vec<FaceId>`, `genus: u32` (declared, default 0; checked by Euler–Poincaré) | none: ON_Brep has regions with face sides |
 | Solid | `shells: Vec<ShellId>` (first is outer, the rest voids) | none (`03-kernel-strategy.md` scopes solids) |
 
@@ -139,10 +141,10 @@ files pin `ALL` to the six mesh checks, ADR-0021); `Check::BREP: [Check; 6]` lis
 
 | Check | Holds when | Tolerance | Oracle |
 | -- | -- | -- | -- |
-| `Referential` | every id resolves; a loop's trims are in one face and each trim's `loop_` names it; an edge's `trims` and a vertex's `edges` match the trims' and edges' fields; stored kinds agree with trim counts | none | `spec` this table |
+| `Referential` | every id resolves; a loop's trims are in one face and each trim's `loop_` names it; an edge's `trims` and a vertex's `edges` match the trims' and edges' fields; stored kinds agree with trim counts; a `Singular` trim has no edge and a non-`Singular` trim has one | none | `spec` this table |
 | `EulerPoincare` | per shell: `V - E + F - R = 2 (1 - genus)`, V, E, F distinct vertices, edges, faces reached from the shell's faces, `R` the inner loops (`L - F`), integer arithmetic | none (integers) | `property` Mäntylä ch. 2 on programmatic fixtures |
 | `LoopClosure` | for consecutive trims `i`, `i+1` (cyclic, the last back to the first): the end vertex of `i` is the start vertex of `i+1`; the parameter-space gap between the pcurve end of `i` and start of `i+1` has `abs(du) <= tol_u` and `abs(dv) <= tol_v` (the larger of the two trims' `ParamTol`); and the 3D gap from the edge curve's end (accounting for `reversed`) to the vertex point is `<= max(vertex.tolerance, edge.tolerance)` | trim `ParamTol` (u, v); vertex and edge `DistTol` | `property` loop closure within the entity tolerances (ON_Brep loop and trim invariants) |
-| `TrimSense` | every non-singular edge has exactly two trims in a closed shell, with opposite `reversed`; a `Seam` has both in one loop; a `Singular` trim has no edge and equal vertices | none (flags) | `property` opposite senses on shared edges (`CONVENTIONS.md` Orientation) |
+| `TrimSense` | every non-singular edge has exactly two trims in a closed shell, with opposite `reversed`; a `Seam` has both in one loop; a `Singular` trim has equal vertices (an edged `Singular` trim fails `Referential` first, and `validate` then skips `TrimSense`: [#832]) | none (flags) | `property` opposite senses on shared edges (`CONVENTIONS.md` Orientation) |
 | `VertexOnEdge` | each edge's end point (at `domain` ends) is within `max(vertex.tolerance, edge.tolerance)` of the vertex it names | vertex and edge `DistTol` | `property` vertex-on-edge within tolerance |
 | `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`PCURVE_SAMPLES`, a `rumi-validate::brep` constant, not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
 
@@ -218,7 +220,7 @@ demo with the code.
 
 ## Out of scope
 
-Analytic surface types; a loop-orientation (winding) checker; queries (bbox, closest point, normals, mass
+Analytic surface types as B-rep entities (surfaces are NURBS, "Entity set and fields", Surface); a loop-orientation (winding) checker; queries (bbox, closest point, normals, mass
 properties; E3-05); STEP import and the OCCT oracle; healing (E3-10); booleans, fillets, offsets, surface-surface
 intersection; `ON_Brep` caches, user data, `crvonsrf`/`ptonsrf` trims, regions and face sides; any consumer switching
 to `rumi-brep`; curve-curve distance minimisation.
@@ -235,3 +237,5 @@ to `rumi-brep`; curve-curve distance minimisation.
 [#776]: https://github.com/ELEOptics/rumi/issues/776
 [#777]: https://github.com/ELEOptics/rumi/issues/777
 [#779]: https://github.com/ELEOptics/rumi/issues/779
+[#832]: https://github.com/ELEOptics/rumi/issues/832
+[#839]: https://github.com/ELEOptics/rumi/issues/839

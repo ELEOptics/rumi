@@ -1,0 +1,21 @@
+[package]
+name = "rumi-step"
+version = "0.1.0"
+description = "STEP (AP214, AP242) B-rep reader into rumi-brep (spec E3-06; own Part 21 reader, ADR-0028)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { path = "../rumi-brep" }
+rumi-core = { path = "../rumi-core" }
+rumi-nurbs = { path = "../rumi-nurbs" }
+rumi-predicates = { path = "../rumi-predicates" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-validate = { path = "../rumi-validate" }
+serde = { workspace = true }
+serde_json = { workspace = true }

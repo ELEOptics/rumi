@@ -1,6 +1,6 @@
 # ADR-0003: B-rep kernel: port the ON_Brep data model; NURBS in rumi-nurbs
 
-Status: accepted
+Status: accepted; superseded in part by ADR-0028 (its clause "`rumi-step` on `ruststep`")
 Date: 2026-09-24
 
 Proposed until a walking skeleton tested the premise; accepted 2026-10-16 on the user's go at plan #774's M1 demo

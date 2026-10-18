@@ -11,8 +11,8 @@ Last verified: 2026-09-24
 | Rhino.Compute | Commercial, per core-hour, runs on own infra | Exposes all Rhino geometry as web API; historically Windows-only (Rhino 9 Linux question open as of Mar 2026); mesher takes edge-length/aspect params, no sizing field. McNeel refuses standalone geometry-library licensing. | Rejected for v1 (all-public, Linux-first). Could be a second oracle later. |
 | Parasolid / ACIS | Commercial ISV | What SolidWorks/NX/Onshape run on; expensive, slow to negotiate | No |
 | C3D | Commercial, C++ API | More accessible pricing | Fallback only |
-| foxtrot (Formlabs) | Apache-2.0 | Rust STEP viewer with triangulation | Reading reference for STEP→triangles |
-| ruststep (ricosjp) | MIT/Apache | STEP Part 21 parser + EXPRESS codegen in Rust | Base for `rumi-step` pending E1-03 |
+| foxtrot (Formlabs) | MIT OR Apache-2.0 | Rust STEP viewer with triangulation | Reading reference for STEP→triangles |
+| ruststep (ricosjp) | Apache-2.0 | STEP Part 21 parser + EXPRESS codegen in Rust | Not used: `rumi-step` has its own Part 21 reader (ADR-0028) |
 | Onshape | SaaS (human has access) | Parasolid; STEP export; tessellation endpoints | Manual oracle only (human decision) |
 
 ## Why porting ON_Brep beats extending truck

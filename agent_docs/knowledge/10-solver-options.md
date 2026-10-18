@@ -253,7 +253,7 @@ Same sources and dates as above. The OCCT rows come from OCCT 8.0.1's user guide
 | foxtrot | STEP viewer: parser generated from EXPRESS, triangulation by its `cdt` crate. README: "a proof-of-concept demo, not an industrial-strength CAD kernel… a handful of surfaces that it fails to triangulate"; "No one at Formlabs is paid to maintain this" | MIT OR Apache-2.0 (README; repo LICENSE-MIT and LICENSE-APACHE, https://github.com/Formlabs/foxtrot). 06-licenses.md says Apache-2.0 only | read, port | last push 2022-09-06; 341 stars | **Reading reference** (as ADR-0003 says) for STEP→surface→triangles |
 | step-p21 0.1.1, step-io 0.2.4, stepperoni 0.1.0, cadmpeg-codec-step 0.5.5 | New Part 21 parsers; cadmpeg-codec-step claims AP203, AP214 and AP242 read and write | Apache-2.0; MIT OR Apache-2.0; MIT OR Apache-2.0; Apache-2.0 (crates.io) | yes | all first released 2026; 255–1113 downloads | Watch. None has a track record; E1-03 may compare one against ruststep on the same fixtures |
 | OCCT 8.0.1 | C++ CAD kernel. STEP reader: AP214 CC2, AP203 "and some parts of AP242"; AP242 tessellated entities with `read.step.tessellated`; names, colours and assemblies through XDE (`STEPCAFControl_Reader`); ShapeFix shape healing runs after translation by default, tuned by `read.precision.mode`, `read.precision.val` (default 0.0001 mm), `read.maxprecision.val` (https://occt3d.com/dev/doc/overview/html/occt_user_guides__step.html). BRepMesh_IncrementalMesh: linear and angular deflection, relative mode, InParallel, MinSize, InternalVerticesMode, ControlSurfaceDeflection; one `Poly_Triangulation` per `TopoDS_Face`, edges discretised once and shared by the adjacent faces through `Poly_PolygonOnTriangulation` (https://occt3d.com/dev/doc/overview/html/occt_user_guides__mesh.html) | LGPL-2.1 with the Open CASCADE exception 1.0 (https://raw.githubusercontent.com/Open-Cascade-SAS/OCCT/master/LICENSE_LGPL_21.txt and OCCT_LGPL_EXCEPTION.txt) | subprocess only (ADR-0004); docs readable, source not | release V8.0.1 on 2026-07-30; pushed 2026-09-05; 2918 stars | **Keep as oracle and v1 backend** (ADR-0004). Per-face triangulations with shared edge polygons give exactly the face-tagged, watertight surface mesh the oracle protocol needs |
-| pythonocc-core 8.0.1 | SWIG Python wrapper of OCCT 8.0.1; conda-forge; release notes: faster `ShapeTesselator` with parallel face processing, mesh face export (https://github.com/tpaviot/pythonocc-core/releases) | LGPL-3.0 (GitHub licence detection, https://github.com/tpaviot/pythonocc-core) | subprocess only | release 8.0.1 on 2026-09-23; 1975 stars, 297 open issues | **Keep** as the `tools/oracle-occt` runtime (ADR-0004); pin 8.0.1 when E3-08 builds it |
+| pythonocc-core 8.0.1 | SWIG Python wrapper of OCCT 8.0.1; conda-forge; release notes: faster `ShapeTesselator` with parallel face processing, mesh face export (https://github.com/tpaviot/pythonocc-core/releases) | LGPL-3.0 (GitHub licence detection, https://github.com/tpaviot/pythonocc-core) | subprocess only | release 8.0.1 on 2026-09-23; 1975 stars, 297 open issues | **Not built**: ADR-0004 (accepted) uses Gmsh 4.15.2's OCCT 7.8.1 as the oracle; revisit only if a consumer needs `heal` or `tessellate` beyond Gmsh |
 | opencascade 0.3.0, occt-sys 7.8.1 | Rust bindings that statically build OCCT | LGPL-2.1 (crates.io; https://github.com/bschwind/opencascade-rs) | **no** | release 2026-08-24/22 | Excluded: links OCCT (ADR-0004 says never linked) |
 | cadrum 0.8.20, occt-wasm 4.0.0 | Rust CAD on statically linked OCCT; OCCT compiled to WebAssembly | MIT; MIT OR Apache-2.0 (crates.io) | **no** | 2026 releases | Excluded: the label is permissive, but both bundle OCCT (LGPL-2.1) |
 
@@ -261,10 +261,9 @@ Same sources and dates as above. The OCCT rows come from OCCT 8.0.1's user guide
 - ADR-0003's "STEP import is our own (`rumi-step` on `ruststep`)" rests on a crate that calls itself
   experimental, has not released in two years and ships no AP242 schema. Treat ruststep as unproven until
   E1-03 runs; plan for an in-house Part 21 reader as the fallback.
-- OCCT via pythonocc (subprocess) does everything the oracle needs: AP203/214 and partial AP242 import,
+- OCCT through Gmsh's `occ` kernel (subprocess, ADR-0004) gives the oracle what it needs; pythonocc is not built. It does: AP203/214 and partial AP242 import,
   default ShapeFix healing, deflection-controlled per-face tessellation with shared edge nodes, so face ids
-  survive into the mesh. Today rumi reaches OCCT only inside Gmsh; `tools/oracle-occt` does not exist yet
-  (E3-08).
+  survive into the mesh. rumi reaches OCCT only inside Gmsh; `tools/oracle-occt` does not exist.
 - 06-licenses.md has three rows this section corrects: ruststep is Apache-2.0 only, foxtrot is MIT OR
   Apache-2.0, MMG is LGPL-3.0-or-later. Netgen (LGPL-2.1) and pythonocc-core (LGPL-3.0) are not in it.
 
@@ -279,7 +278,7 @@ support ADR-0005, ADR-0003 and ADR-0004 as written, with one caveat on ruststep.
 | FEM | `rumi-fem` Tet4/Tet10, `rumi-thermal`, `rumi-structural` (ADR-0006) | — | MFEM, fenris | CalculiX (E6-06, #37); Elmer as fallback |
 | Surface mesh | `rumi-mesh-surf` (ADR-0005) | spade (2D CDT), robust (predicates) | foxtrot, truck-meshalgo, ogeom-mesh; Shewchuk's papers | Gmsh 4.15.2 |
 | Tet mesh | `rumi-mesh-tet` (ADR-0005) | — (delaunay 0.8 as a test oracle at most) | Si 2015, HXT papers, Shewchuk | Gmsh 4.15.2; MMG if slivers resist |
-| STEP, B-rep | `rumi-step`, `rumi-brep` (ADR-0003) | ruststep only if E1-03 passes | openNURBS, truck, foxtrot | OCCT 8.0.1 through pythonocc-core 8.0.1 (ADR-0004) |
+| STEP, B-rep | `rumi-step`, `rumi-brep` (ADR-0003) | ruststep only if E1-03 passes | openNURBS, truck, foxtrot | OCCT 7.8.1 through Gmsh 4.15.2's `occ` kernel (ADR-0004) |
 
 Risks: faer's and spade's bus factor of one (mitigation: each stays behind a rumi function); ruststep's
 maturity (mitigation: E1-03 decides, in-house Part 21 fallback); nested dissection and AMG for large 3D

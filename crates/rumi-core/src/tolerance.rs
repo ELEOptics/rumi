@@ -81,6 +81,20 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 /// 1.253 um. It equals `PROBE` and is three decades above `COINCIDENT`.
 pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 
+/// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
+/// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
+/// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
+/// padding and equals `COINCIDENT`.
+pub const ORACLE_BBOX: DistTol = DistTol(Length::new(1e-6));
+
+/// The oracle comparison for a solid's bounding box against `step_import`'s tessellation box
+/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline face: two boxes
+/// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
+/// polyhedron's, so it sits inside the true box: 5.95e-3 mm on the sphere, the largest gap measured between
+/// the two records on an analytic solid, and 3e-3 mm on the Cooke's lens rim. This is 1.7 times the larger
+/// and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
+
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
 /// sphere of radius R is L^2/(8R). 0.04 mm. The triplet's smallest optical radius is 25 mm; Gmsh at a
 /// 1 mm size target meshes edges up to about 1.7 mm (it overshoots the target; `11-quirks.md`), so
@@ -114,6 +128,20 @@ pub const KNOT_ROUND_OFF: ParamTol = ParamTol(Param::new(1e-12));
 /// `f64::EPSILON`, about 2.2e-16. It replaces `relative_eq!(x, 0.0)`, which compares to `f64::EPSILON`,
 /// so behaviour is unchanged. Basis values are in [0, 1], so absolute equals relative.
 pub const BASIS_ZERO: ParamTol = ParamTol(Param::new(f64::EPSILON));
+
+/// Point-inversion Newton on a surface (Piegl and Tiller §6.1, test 1 "point coincidence"): the iterate
+/// is on the point, and the step is converged, when the distance is at most this. 1e-9 mm. It is three
+/// decades under `COINCIDENT` (1e-6 mm), the edge tolerance a pcurve is fitted to, so inversion error
+/// never shows in that fit, and four decades above the round-off of a coordinate on a 1 m part (about
+/// 1e-13 mm), so the test is reachable in f64.
+pub const INVERT_POINT: DistTol = DistTol(Length::new(1e-9));
+
+/// Point-inversion Newton on a surface (Piegl and Tiller §6.1, test 2 "zero cosine"): the residual is
+/// perpendicular to both tangents, so the iterate is the closest point, when `|S_u . r| / (|S_u| |r|)`
+/// and the same for `S_v` are at most this. 1e-9 (dimensionless, a cosine). Newton converges
+/// quadratically, so a cosine of 1e-9 is reached one step after 1e-5 and sits six decades above the
+/// round-off of a unit cosine (about 1e-16 x the condition number of the tangent frame).
+pub const INVERT_COSINE: RelTol = RelTol(Ratio::new(1e-9));
 
 /// Oracle comparison for truck, closed-form and book-example values:
 /// `abs(a - b) <= NURBS_ORACLE * max(1, abs(b))`. 1e-9 (dimensionless). Both sides are f64 evaluations of
@@ -176,6 +204,13 @@ mod tests {
     }
 
     #[test]
+    fn oracle_bbox_tess_is_above_the_measured_gaps() {
+        // oracle: fixture the sphere's tessellation gap, 5.95e-3 mm (`fixtures/step/sphere.oracle.json`)
+        assert!(ORACLE_BBOX < ORACLE_BBOX_TESS);
+        assert!(ORACLE_BBOX_TESS.length().value() > 5.95e-3);
+    }
+
+    #[test]
     fn param_tol_is_dimensionless() {
         // A `ParamTol` reads back as a `Param`, never a `Length`; the constants are ordered
         // round-off above the basis zero, and both are far under any step taken on purpose.
@@ -190,6 +225,14 @@ mod tests {
         assert!(NURBS_FD_STEP.param().value() > 0.0);
         assert!(NURBS_ORACLE < ROUNDED_4DP);
         assert!(ROUNDED_4DP < ROUNDED_3DP);
+    }
+
+    #[test]
+    fn inversion_tolerances_are_tighter_than_coincident() {
+        assert!(INVERT_POINT.length().value() > 0.0);
+        assert!(INVERT_POINT < COINCIDENT);
+        assert!(INVERT_COSINE.ratio().value() > 0.0);
+        assert!(INVERT_COSINE.ratio().value() < 1.0);
     }
 
     #[test]

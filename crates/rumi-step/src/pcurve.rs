@@ -1,0 +1,573 @@
+//! Pcurves computed by inversion and fit (spec E3-06, "Pcurves").
+
+use rumi_core::units::{Length, Param};
+use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+use crate::Error;
+use crate::geometry::dist;
+
+/// One trim to fit: the edge's curve laid on the face's surface.
+pub struct Trim<'a> {
+    /// The face's surface.
+    pub surface: &'a Surface,
+    /// The edge's 3D curve.
+    pub edge: &'a Curve3D,
+    /// True when the trim runs opposite to the edge (E1-06, trim-to-edge map).
+    pub reversed: bool,
+    /// The edge's distance tolerance.
+    pub tolerance: Length,
+    /// The face's instance number, for errors.
+    pub face: u64,
+    /// The edge's instance number, for errors.
+    pub edge_id: u64,
+}
+
+/// Samples of the first fit; doubled until the fit is accepted (spec step 1).
+const N0: usize = 8;
+/// Most spans a fit may use before it is `PcurveFit` (spec step 5).
+const MAX_SPANS: usize = 64;
+/// E1-06 `PcurveOnEdge`'s sample count `N`, here also the midpoints' (spec step 4).
+const CHECK_SAMPLES: usize = 8;
+/// First-guess grid points per direction over the surface's domain.
+const GUESS_GRID: usize = 16;
+
+type Uv = [f64; 2];
+
+fn nurbs(e: impl ToString) -> Error {
+    Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string()))
+}
+
+/// A surface with its domain and which directions close on themselves.
+struct Face<'a> {
+    surface: &'a Surface,
+    lo: Uv,
+    hi: Uv,
+    closed: [bool; 2],
+}
+
+impl<'a> Face<'a> {
+    fn new(surface: &'a Surface) -> Result<Self, Error> {
+        let ((u0, u1), (v0, v1)) = surface.domains();
+        let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
+        let at = |u: f64, v: f64| {
+            surface
+                .evaluate(Param::new(u), Param::new(v))
+                .map_err(nurbs)
+        };
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let mut closed = [true; 2];
+        for f in [0.0, 0.5, 1.0] {
+            let (um, vm) = (lo[0] + f * (hi[0] - lo[0]), lo[1] + f * (hi[1] - lo[1]));
+            closed[0] &= dist(at(lo[0], vm)?, at(hi[0], vm)?) <= coincident;
+            closed[1] &= dist(at(um, lo[1])?, at(um, hi[1])?) <= coincident;
+        }
+        Ok(Self {
+            surface,
+            lo,
+            hi,
+            closed,
+        })
+    }
+
+    /// The surface at `uv`, wrapped into the domain in a closed direction (a pcurve is unwrapped).
+    fn eval(&self, uv: Uv) -> Result<rumi_core::units::Point3, Error> {
+        let q = self.fit_into(uv);
+        self.surface
+            .evaluate(Param::new(q[0]), Param::new(q[1]))
+            .map_err(nurbs)
+    }
+
+    /// The best of a regular grid over the domain to `p`.
+    fn grid_guess(&self, p: rumi_core::units::Point3) -> Result<Uv, Error> {
+        let mut best = (f64::INFINITY, self.lo);
+        for i in 0..=GUESS_GRID {
+            for j in 0..=GUESS_GRID {
+                let f = |k: usize, n: usize| {
+                    self.lo[k] + (n as f64 / GUESS_GRID as f64) * (self.hi[k] - self.lo[k])
+                };
+                let uv = [f(0, i), f(1, j)];
+                let d = dist(self.eval(uv)?, p);
+                if d < best.0 {
+                    best = (d, uv);
+                }
+            }
+        }
+        Ok(best.1)
+    }
+
+    /// Shifts `uv` by whole periods of a closed direction to lie within half a period of `prev`.
+    fn unwrap_near(&self, mut uv: Uv, prev: Uv) -> Uv {
+        for k in 0..2 {
+            if self.closed[k] {
+                let w = self.hi[k] - self.lo[k];
+                uv[k] += w * ((prev[k] - uv[k]) / w).round();
+            }
+        }
+        uv
+    }
+}
+
+/// The edge point at the trim fraction `s`, through the E1-06 trim-to-edge map.
+fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
+    let (c, d) = trim.edge.domain();
+    let s = if trim.reversed { 1.0 - s } else { s };
+    trim.edge
+        .evaluate(Param::new(c.value() + s * (d.value() - c.value())))
+        .map_err(nurbs)
+}
+
+/// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim; the first is shifted
+/// by whole periods of a closed direction to lie within half a period of `start` when given.
+fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
+    let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
+    for k in 0..=n {
+        let p = edge_at(trim, k as f64 / n as f64)?;
+        let guess = match out.last() {
+            Some(&prev) => prev,
+            None => face.grid_guess(p)?,
+        };
+        let g = face.fit_into(guess);
+        let (u, v) = face
+            .surface
+            .invert(p, (Param::new(g[0]), Param::new(g[1])))
+            .map_err(Error::Nurbs)?;
+        let uv = [u.value(), v.value()];
+        let uv = match (out.last(), start) {
+            (Some(&prev), _) => face.unwrap_near(uv, prev),
+            (None, Some(hint)) => face.unwrap_near(uv, hint),
+            (None, None) => uv,
+        };
+        out.push(face.snap_into(uv, trim.tolerance.value())?);
+    }
+    Ok(out)
+}
+
+impl Face<'_> {
+    /// `uv` clamped into the domain when it lies outside and the surface point moves by no more than
+    /// `tol` (inversion of 12-digit file coordinates lands about 1e-10 outside a knot range, and a pcurve
+    /// must lie inside it); a coordinate unwrapped by whole periods moves the point's parameter, not the
+    /// point, but is far outside, so stays.
+    fn snap_into(&self, uv: Uv, tol: f64) -> Result<Uv, Error> {
+        let c = [
+            uv[0].clamp(self.lo[0], self.hi[0]),
+            uv[1].clamp(self.lo[1], self.hi[1]),
+        ];
+        if c == uv {
+            return Ok(uv);
+        }
+        let moved = dist(self.eval(uv)?, self.eval(c)?);
+        Ok(if moved <= tol { c } else { uv })
+    }
+
+    /// `uv` wrapped or clamped into the domain (a guess must lie inside it).
+    fn fit_into(&self, uv: Uv) -> Uv {
+        let mut q = uv;
+        for (k, x) in q.iter_mut().enumerate() {
+            let w = self.hi[k] - self.lo[k];
+            *x = if self.closed[k] {
+                self.lo[k] + (*x - self.lo[k]).rem_euclid(w)
+            } else {
+                x.clamp(self.lo[k], self.hi[k])
+            };
+        }
+        q
+    }
+}
+
+fn point2(p: Uv) -> rumi_core::units::Point2 {
+    rumi_core::units::Point2 {
+        x: Length::new(p[0]),
+        y: Length::new(p[1]),
+    }
+}
+
+/// Degree-1 curve through `pts` at uniform parameters on `[0, 1]`.
+fn polyline(pts: &[Uv]) -> Result<Curve2D, Error> {
+    let n = pts.len() - 1;
+    let mut knots = vec![0.0];
+    knots.extend((0..=n).map(|k| k as f64 / n as f64));
+    knots.push(1.0);
+    let knots = knots.into_iter().map(Param::new).collect();
+    Ok(Curve2D::new(
+        1,
+        knots,
+        pts.iter().map(|&p| point2(p)).collect(),
+        None,
+    )?)
+}
+
+/// Cubic basis functions `N_{i,3}(t)` over `knots` by Cox-de Boor, for every `i`.
+fn basis(knots: &[f64], t: f64, count: usize) -> Vec<f64> {
+    // Degree 0 with the last non-empty span closed on the right, so t = 1 is covered.
+    let last = knots.len() - 5;
+    let mut b: Vec<f64> = (0..knots.len() - 1)
+        .map(|i| {
+            let inside = knots[i] <= t && t < knots[i + 1];
+            let end = t >= knots[knots.len() - 1] && i == last;
+            f64::from(u8::from(inside || end))
+        })
+        .collect();
+    for p in 1..=3 {
+        for i in 0..knots.len() - 1 - p {
+            let term = |num: f64, den: f64, v: f64| if den > 0.0 { num / den * v } else { 0.0 };
+            b[i] = term(t - knots[i], knots[i + p] - knots[i], b[i])
+                + term(
+                    knots[i + p + 1] - t,
+                    knots[i + p + 1] - knots[i + 1],
+                    b[i + 1],
+                );
+        }
+    }
+    b.truncate(count);
+    b
+}
+
+/// Global cubic interpolation through `pts` at uniform parameters on `[0, 1]` (Piegl and Tiller A9.2,
+/// averaged knots), the system solved by Gaussian elimination with partial pivoting.
+fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
+    let n = pts.len(); // control points
+    let spans = n - 1;
+    let ubar: Vec<f64> = (0..n).map(|k| k as f64 / spans as f64).collect();
+    let mut knots = vec![0.0; 4];
+    knots.extend((1..=spans - 3).map(|j| (ubar[j] + ubar[j + 1] + ubar[j + 2]) / 3.0));
+    knots.extend([1.0; 4]);
+    let mut a: Vec<Vec<f64>> = ubar
+        .iter()
+        .zip(pts)
+        .map(|(&t, q)| {
+            let mut row = basis(&knots, t, n);
+            row.extend(q.iter().copied());
+            row
+        })
+        .collect();
+    for c in 0..n {
+        let piv = (c..n)
+            .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
+            .unwrap_or(c);
+        a.swap(c, piv);
+        if a[c][c].abs() < rumi_core::tolerance::BASIS_ZERO.param().value() {
+            return Err(nurbs("singular interpolation matrix"));
+        }
+        let pivot_row = a[c].clone();
+        for (r, row) in a.iter_mut().enumerate() {
+            if r != c {
+                let f = row[c] / pivot_row[c];
+                for (x, p) in row.iter_mut().zip(&pivot_row).skip(c) {
+                    *x -= f * p;
+                }
+            }
+        }
+    }
+    let ctrl = (0..n)
+        .map(|i| point2([a[i][n] / a[i][i], a[i][n + 1] / a[i][i]]))
+        .collect();
+    Ok(Curve2D::new(
+        3,
+        knots.into_iter().map(Param::new).collect(),
+        ctrl,
+        None,
+    )?)
+}
+
+/// The largest 3D gap at the `PcurveOnEdge` samples and their midpoints.
+fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<f64, Error> {
+    let (a, b) = c.domain();
+    let mut worst: f64 = 0.0;
+    for k in 0..2 * CHECK_SAMPLES + 1 {
+        let s = k as f64 / (2 * CHECK_SAMPLES) as f64;
+        let q = c
+            .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
+            .map_err(nurbs)?;
+        worst = worst.max(dist(
+            face.eval([q.x.value(), q.y.value()])?,
+            edge_at(trim, s)?,
+        ));
+    }
+    Ok(worst)
+}
+
+/// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
+/// `dist(surface(pcurve(s)), edge(e(s))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
+/// their midpoints. A plane with a straight edge is one segment; any other trim is inverted at `N0 = 8`
+/// samples (doubled until accepted) and interpolated by a cubic. More than 64 spans, or a
+/// surface the edge does not lie on, is [`Error::PcurveFit`].
+pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
+    fit_from(trim, None)
+}
+
+/// [`fit`] with a uv hint for where the pcurve starts: its first point is shifted by whole periods of a
+/// closed direction to lie within half a period of `start` (so a loop of trims is one run of consecutive
+/// pcurves, not each from the grid guess's period). `None` is [`fit`].
+pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> {
+    let face = Face::new(trim.surface)?;
+    let plane = trim.surface.degrees() == (1, 1) && !trim.surface.is_rational();
+    let mut worst = f64::INFINITY;
+    let mut n = N0;
+    if plane && trim.edge.degree() == 1 {
+        let ends = invert_samples(trim, &face, 1, start)?;
+        let c = polyline(&ends)?;
+        worst = gap(trim, &face, &c)?;
+        if worst <= trim.tolerance.value() {
+            return Ok(c);
+        }
+    }
+    while n <= MAX_SPANS {
+        let c = interpolate(&invert_samples(trim, &face, n, start)?)?;
+        worst = gap(trim, &face, &c)?;
+        if worst <= trim.tolerance.value() {
+            return Ok(c);
+        }
+        n *= 2;
+    }
+    Err(Error::PcurveFit {
+        face: trim.face,
+        edge: trim.edge_id,
+        gap: Length::new(worst),
+        spans: MAX_SPANS,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::units::{Point2, Point3, Vector3};
+    use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
+
+    /// The edge tolerance of a fresh edge.
+    const TOL: f64 = rumi_core::tolerance::BREP_DEFAULT.length().value();
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+    fn ks(v: &[f64]) -> Vec<Param> {
+        v.iter().map(|&k| Param::new(k)).collect()
+    }
+    /// `dist` here is `geometry::dist`: the Euclidean distance, a 3-4-12 box diagonal is 13 mm.
+    #[test]
+    fn dist_is_the_shared_euclidean_distance() {
+        assert_eq!(dist(p3(0.0, 0.0, 0.0), p3(3.0, 4.0, 12.0)), 13.0);
+    }
+
+    /// E1-06 `PcurveOnEdge` at `s = k/8` and the midpoints: the largest gap, and the pcurve domain.
+    fn worst_gap(t: &Trim, c: &Curve2D) -> f64 {
+        let (a, b) = c.domain();
+        let (e0, e1) = t.edge.domain();
+        let ((u0, u1), (v0, v1)) = t.surface.domains();
+        let wrap = |x: f64, lo: f64, hi: f64| lo + (x - lo).rem_euclid(hi - lo);
+        let mut worst: f64 = 0.0;
+        for k in 0..=16 {
+            let s = f64::from(k) / 16.0;
+            let q: Point2 = c
+                .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
+                .unwrap();
+            let es = if t.reversed { 1.0 - s } else { s };
+            let on_edge = t
+                .edge
+                .evaluate(Param::new(e0.value() + es * (e1.value() - e0.value())))
+                .unwrap();
+            let on_surface = t
+                .surface
+                .evaluate(
+                    Param::new(wrap(q.x.value(), u0.value(), u1.value())),
+                    Param::new(wrap(q.y.value(), v0.value(), v1.value())),
+                )
+                .unwrap();
+            worst = worst.max(dist(on_surface, on_edge));
+        }
+        worst
+    }
+
+    #[test]
+    fn edge_on_plane_fits_one_segment() {
+        // The plane z = 2 over [0, 10]^2, uv = xy; the edge a line from (1, 2, 2) to (7, 5, 2).
+        let net = vec![
+            vec![p3(0.0, 0.0, 2.0), p3(0.0, 10.0, 2.0)],
+            vec![p3(10.0, 0.0, 2.0), p3(10.0, 10.0, 2.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 10.0, 10.0]);
+        let plane = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(1.0, 2.0, 2.0), p3(7.0, 5.0, 2.0)],
+            None,
+        )
+        .unwrap();
+        for reversed in [false, true] {
+            let t = Trim {
+                surface: &plane,
+                edge: &edge,
+                reversed,
+                tolerance: Length::new(TOL),
+                face: 1,
+                edge_id: 2,
+            };
+            let c = fit(&t).unwrap();
+            assert_eq!(c.degree(), 1);
+            // One segment: two control points, so the domain ends are the only knots.
+            assert!(worst_gap(&t, &c) <= TOL);
+            let (a, b) = c.domain();
+            let start = c.evaluate(a).unwrap();
+            let end = c.evaluate(b).unwrap();
+            let (sx, ex) = if reversed { (7.0, 1.0) } else { (1.0, 7.0) };
+            assert!((start.x.value() - sx).abs() <= TOL && (end.x.value() - ex).abs() <= TOL);
+        }
+    }
+
+    #[test]
+    fn arc_on_cylinder_meets_pcurve_on_edge() {
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        // One arc inside the angle range, one across the seam at angle 2 pi.
+        for (a0, a1) in [
+            (0.5, 3.0),
+            (1.5 * std::f64::consts::PI, 2.5 * std::f64::consts::PI),
+        ] {
+            let edge =
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a0), Param::new(a1)).unwrap();
+            for reversed in [false, true] {
+                let t = Trim {
+                    surface: &surf,
+                    edge: &edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit(&t).unwrap();
+                assert!(
+                    worst_gap(&t, &c) <= TOL,
+                    "arc {a0}..{a1} reversed {reversed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fit_snaps_an_end_just_outside_the_knot_range() {
+        // oracle: spec E3-06, pcurves lie in the surface's knot range. A cylinder over u in [0, 2 pi]
+        // (closed in u); the arc ends 1e-10 rad before the seam, as inversion of 12-digit file coordinates
+        // lands (the Cooke's surface #231 inverts to u = -8.16e-11).
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let out = 1e-10;
+        // Each arc with the u its trim starts at, by direction: the hint keeps the run inside the range.
+        for (a0, a1, starts) in [
+            (-out, 1.0, [0.0, 1.0]),
+            (tau - 1.0, tau + out, [tau - 1.0, tau]),
+        ] {
+            let edge =
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a0), Param::new(a1)).unwrap();
+            for (reversed, start) in [false, true].into_iter().zip(starts) {
+                let t = Trim {
+                    surface: &surf,
+                    edge: &edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit_from(&t, Some([start, 0.0])).unwrap();
+                let (a, b) = c.domain();
+                for end in [a, b] {
+                    let q = c.evaluate(end).unwrap();
+                    assert!(
+                        (0.0..=tau).contains(&q.x.value()),
+                        "arc {a0}..{a1} reversed {reversed}: u = {:e}",
+                        q.x.value()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unreachable_tolerance_is_pcurve_fit() {
+        // An edge 1 mm off the surface can never meet the tolerance.
+        let net = vec![
+            vec![p3(0.0, 0.0, 0.0), p3(0.0, 10.0, 0.0)],
+            vec![p3(10.0, 0.0, 0.0), p3(10.0, 10.0, 0.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 10.0, 10.0]);
+        let plane = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(1.0, 2.0, 1.0), p3(7.0, 5.0, 1.0)],
+            None,
+        )
+        .unwrap();
+        let t = Trim {
+            surface: &plane,
+            edge: &edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        match fit(&t) {
+            Err(Error::PcurveFit {
+                face: 1,
+                edge: 2,
+                gap,
+                spans,
+            }) => {
+                assert!(
+                    (gap.value() - 1.0).abs() < rumi_core::tolerance::COINCIDENT.length().value()
+                );
+                assert_eq!(spans, 64);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

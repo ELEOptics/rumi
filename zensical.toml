@@ -17,5 +17,6 @@ nav = [
     { "ADR-0025 Heal map" = "adr/0025-heal-map.md" },
     { "ADR-0026 B-rep debug checks" = "adr/0026-brep-debug-checks.md" },
     { "ADR-0027 B-rep tolerances" = "adr/0027-brep-tolerances.md" },
+    { "ADR-0028 STEP parser" = "adr/0028-step-parser.md" },
   ] },
 ]

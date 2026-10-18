@@ -52,12 +52,12 @@ On top of `agent_docs/agents/workflow.md`:
 ## Invariants
 - **Clean room.** Never read, fetch, vendor or paraphrase GPL, AGPL or LGPL source (Gmsh, TetGen,
   CalculiX, Code_Aster, OpenCASCADE source, Netgen, deal.II, FEniCS). Permissive sources are allowed:
-  openNURBS (MIT), truck (Apache-2.0), foxtrot (Apache-2.0), ruststep (MIT/Apache), MFEM (BSD-3), papers,
+  openNURBS (MIT), truck (Apache-2.0), foxtrot (MIT OR Apache-2.0), ruststep (Apache-2.0), MFEM (BSD-3), papers,
   textbooks. Stuck and want to "see how X does it"? Stop and ask the human (ADR-0002). A file ported from
   permissive code keeps the original copyright and license notice in its header (ADR-0013). A port or binding
   of a restrictively licensed program counts as that program (weka and tritet are Triangle; ADR-0016).
-- **Subprocess boundary.** OCCT, Gmsh and CalculiX run only as separate processes exchanging files
-  (`tools/oracle-occt`, `tools/oracle-gmsh`, `tools/oracle-calculix`). Never a link dependency.
+- **Subprocess boundary.** OCCT (inside Gmsh's `occ` kernel), Gmsh and CalculiX run only as separate processes exchanging files
+  (`tools/oracle-gmsh`, `tools/oracle-calculix`). Never a link dependency.
 - **Tests are immutable.** Add tests freely. Changing an existing assertion, tolerance or expected value
   needs an ADR and the human's `tests-changed-approved` label on the PR. Every `#[ignore]` states why and
   names the issue that removes it: `#[ignore = "#<issue>: why"]`. A bare `#[ignore]` fails (ADR-0011).
@@ -84,6 +84,5 @@ oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/
 `.githooks/`, and every public API phos-core or phos consumes (a breaking change needs a follow-up in that repo).
 
 ## Gotchas
-- `ruststep` is `"*"` in `Cargo.toml`: pin it in the first item that uses it. Verify every
-  crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
+- Verify every crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
 - Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).

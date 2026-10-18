@@ -50,6 +50,26 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
    unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.
 
+## step_import
+
+What Gmsh's `occ` kernel (OCCT) reads from a STEP file: the reference `rumi-step` is tested against (plan #834,
+ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run, StepSummary), Error>`, in a
+`rumi-jobs` run (tool `gmsh-step-import`, version = the pin) apart from the `gmsh` mesh runs.
+1. The same version check as the mesh protocol, step 1.
+2. The client writes `input.step`, `params.json` (`{"degenerate_mm": <rumi_core::tolerance::COINCIDENT>}`) and
+   `step_import.py` (`crates/rumi-mesh-gmsh/src/step_import.py`, embedded in the client).
+3. It runs `python3 -I step_import.py` there. The script runs `occ.importShapes` and `synchronize`, then writes
+   `summary.json`: `gmsh_version`, `occt_version` (from `General.BuildInfo`), `free_curves` (curves with no
+   adjacent surface) and `volumes`, ascending by tag, each with `tag`, `faces` (the faces bounding it), `edges`
+   (the distinct edges of those faces), `degenerate_edges` (those with `occ.getMass` at most `degenerate_mm`,
+   a sphere's poles), `bbox` (`getBoundingBox`, which Gmsh pads by 1e-7 mm and which is loose on B-splines)
+   and `tessellation_bbox` (the same with `Geometry.OCCBoundsUseStl` on). Boxes are `{"min": [x, y, z], "max": [x, y, z]}`, mm.
+4. The client parses it into `StepSummary`. The seven `fixtures/step/<stem>.oracle.json` are `summary.json` as
+   recorded; `rumi-step`'s tests read them and need no Gmsh, and `rumi-mesh-gmsh`'s `tests/step_import.rs` re-runs
+   each fixture and compares (counts exactly, boxes within `rumi_core::tolerance::ORACLE_BBOX`), so a pin
+   change shows as a diff. Re-record with the venv's `bin` on `PATH`: run `step_import` on the fixture and
+   copy the run's `summary.json` over its `.oracle.json`.
+
 ## Face-map errors
 
 Each is an error whose message names the face (or both faces), except a map that is not JSON or not an

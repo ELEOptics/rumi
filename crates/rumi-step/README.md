@@ -1,0 +1,71 @@
+# rumi-step
+
+STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
+reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
+`CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
+A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges (non-rational). Rational B-splines
+and anything else outside the spec's coverage table are `Error::Unsupported`.
+
+## Key types
+- `part21::parse(bytes) -> Result<File, Error>` (`src/part21.rs`, the one module that knows the file syntax, so
+  ADR-0028's choice changes one file): `File { header, instances }`, `Instance { id, parts }` (a complex instance has
+  several `Part { name, params }`), `Param` (`Int`, `Real`, `Str`, `Enum`, `Ref`, `List`, `Typed`, `Null` for `$`,
+  `Star` for `*`).
+- Subset: one `HEADER` and one `DATA` section, `/* */` comments, string encodings apostrophe doubling, `\\`, `\X\`,
+  `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number, parameter lists nested past
+  64 levels (`MAX_NESTING`) or anything else outside the grammar is `Error::Parse { offset, detail }`.
+- `geometry::Geometry::new(&File)` indexes instances and reads the length unit (`SI_UNIT` metre with no, milli, centi
+  or kilo prefix; else `Error::Units`). `point`, `frame` (right-handed: Z = `axis`, X =
+  `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
+  (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
+  `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
+- `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, computed by
+  `Surface::invert` at 8 samples (doubled to 64) and a cubic interpolation, or one segment for a straight edge on a
+  plane; accepted when the 3D gap is within the edge tolerance at `PcurveOnEdge`'s samples and midpoints, else
+  `Error::PcurveFit { face, edge, gap, spans }`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
+  unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
+  than the edge tolerance when clamped is snapped to the range end (inversion noise).
+  A circle on a plane is fitted, not `circle_arc_2d`.
+- `topology::StepModel { solids }`, `StepSolid { brep, product, instance, occurrence }`, and
+  `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
+  `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
+  vertex's and edge's and the builder's ceiling; `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
+  and edge compose into `Face::reversed` and `Trim::reversed`; the outer loop is a `FACE_OUTER_BOUND`, a lone bound, or
+  the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
+  as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
+  `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
+  rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
+  solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
+  Covered: planes, cylinders, cones, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
+  A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
+  common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
+  A non-rational `B_SPLINE_SURFACE_WITH_KNOTS` face reads on its own surface, its bounds fitted as a plane's are; a
+  `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
+  bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
+  match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
+  The AP242 solid chain is read: an SDR's `SHAPE_REPRESENTATION` joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+  to an `ADVANCED_BREP_SHAPE_REPRESENTATION` yields that ABSR's solids, named from the SDR's product (also through
+  `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a sketch's curve-set representation yields none. Seam synthesis
+  and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
+  pcurve path.
+  Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
+- `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
+  { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
+  a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of
+  the spec's two point sets: each edge curve sampled across its domain, and each non-planar face's surface on a
+  192-per-direction grid, kept where `(u, v)` is inside the face's loops (non-zero winding over the pcurve polylines,
+  signs through `orient3d` of lifted points; a boundary point is inside), so a whole sphere's box reaches its equator.
+  `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s (the Cooke's 40, reported, never in a solid). `ORACLE_BBOX_TESS`
+  (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; the Cooke comparison uses it.
+  The Cooke's Lens 2 (#298) has 3 edges against the recorded 4: a known healed split the comparison allows (spec E3-06).
+- Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
+  through its `pub(crate)` instance map).
+
+## Test
+`cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
+`Check::BREP`, then faces, edges and bbox matched one to one per solid)
+and reads the recorded `fixtures/step/<stem>.oracle.json`. Depends on `rumi-brep`, `rumi-core`, `rumi-nurbs`,
+`rumi-predicates`, `thiserror`; `rumi-validate` (for `Check::BREP` in the tests), `serde` and `serde_json` are
+dev-dependencies.

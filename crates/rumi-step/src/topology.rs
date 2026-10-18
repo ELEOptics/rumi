@@ -1,0 +1,2988 @@
+//! Topology (spec E3-06, "Topology: the `rumi-brep` mapping"): `MANIFOLD_SOLID_BREP` down to
+//! `VERTEX_POINT`, the product and placement chain above it, and `rumi_step::read`.
+//!
+//! Faces and their loops are collected first and the shell last, because the shell is only checkable whole.
+
+use std::collections::{HashMap, HashSet};
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use rumi_brep::{Brep, BrepBuilder, BrepChecker, EdgeId, LoopKind, TrimInput, VertexId};
+use rumi_core::tolerance::{COINCIDENT, DistTol, KNOT_ROUND_OFF};
+use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
+use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
+use rumi_predicates::{Orientation, orient3d};
+
+use crate::Error;
+use crate::geometry::{Geometry, Quadric, Shape, cross, dist, full_turn_floor};
+use crate::part21::{self, File, Instance, Param as P};
+use crate::pcurve::{self, Trim};
+
+/// The solids of a file.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct StepModel {
+    /// One per `MANIFOLD_SOLID_BREP` per placement, in the file's order.
+    pub solids: Vec<StepSolid>,
+}
+
+/// One solid.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct StepSolid {
+    /// Its B-rep: one solid, one shell, passing `Check::BREP` under the caller's checker.
+    pub brep: Brep,
+    /// The product's name.
+    pub product: String,
+    /// The `MANIFOLD_SOLID_BREP` instance number.
+    pub instance: u64,
+    /// The `NEXT_ASSEMBLY_USAGE_OCCURRENCE` that placed it, if any.
+    pub occurrence: Option<u64>,
+}
+
+type Ix<'a> = &'a HashMap<u64, &'a Instance>;
+type V = [f64; 3];
+
+/// Samples per trim for the loop polygon (spec E3-06, "Topology": 16 per span; a pcurve here is one span).
+const POLYGON_SAMPLES: usize = 16;
+/// The plane's uv box is enlarged by this much so a pcurve never sits on the patch edge by accident
+/// (spec E3-06, "Surface extent"): 1 mm.
+const BOX_MARGIN: f64 = 1.0;
+/// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
+const EDGE_SAMPLES: usize = 16;
+
+/// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
+/// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
+/// An unreached solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
+pub fn read(
+    bytes: &[u8],
+    tolerance: DistTol,
+    checker: impl BrepChecker + Clone + 'static,
+) -> Result<StepModel, Error> {
+    let file = part21::parse(bytes)?;
+    let g = Geometry::new(&file)?;
+    let ix = g.instances();
+    let placements = placements(&g, &file)?;
+    let joined = joined_representations(&file)?;
+    let mut solids = Vec::new();
+    // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
+    let mut built_absrs: HashSet<u64> = HashSet::new();
+    // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
+    // to it). The placement belongs to those, not to the first SDR in file order.
+    let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, u64, Vec<u64>)>, Error> {
+        let [part] = inst.parts.as_slice() else {
+            return Ok(None);
+        };
+        if part.name != "SHAPE_DEFINITION_REPRESENTATION" {
+            return Ok(None);
+        }
+        let product_ref =
+            Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?;
+        let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
+        // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
+        // `SHAPE_REPRESENTATION_RELATIONSHIP` joins to it (spec E3-06, coverage table). A sketch's
+        // `SHAPE_REPRESENTATION` joins to a curve-set representation instead: free curves, never a solid.
+        let absrs: Vec<u64> = match name_of(ix, rep)? {
+            "ADVANCED_BREP_SHAPE_REPRESENTATION" => vec![rep],
+            "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
+            _ => return Ok(None),
+        };
+        Ok(Some((rep, product_ref, absrs)))
+    };
+    let mut reaching: HashMap<u64, Vec<u64>> = HashMap::new();
+    for inst in &file.instances {
+        if let Some((rep, _, absrs)) = sdr_absrs(inst)? {
+            for absr in absrs {
+                let reps = reaching.entry(absr).or_default();
+                if !reps.contains(&rep) {
+                    reps.push(rep);
+                }
+            }
+        }
+    }
+    for inst in &file.instances {
+        let Some((_, product_ref, absrs)) = sdr_absrs(inst)? else {
+            continue;
+        };
+        if absrs.is_empty() {
+            continue;
+        }
+        let product = product_name(ix, product_ref)?;
+        for rep in absrs {
+            if !built_absrs.insert(rep) {
+                continue;
+            }
+            let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
+            // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
+            // placements"). The placements of every representation that reaches the ABSR, and of the ABSR id
+            // itself, are merged by NAUO.
+            let mut placed: Vec<&(Placement, u64)> = Vec::new();
+            for key in reaching[&rep].iter().chain(std::iter::once(&rep)) {
+                for p in placements.get(key).into_iter().flatten() {
+                    if !placed.iter().any(|q| q.1 == p.1) {
+                        placed.push(p);
+                    }
+                }
+            }
+            for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
+                match name_of(ix, item)? {
+                    "MANIFOLD_SOLID_BREP" => {}
+                    n @ ("BREP_WITH_VOIDS" | "FACETED_BREP") => {
+                        return Err(Error::Unsupported {
+                            entity: n.into(),
+                            id: item,
+                        });
+                    }
+                    "MAPPED_ITEM" => {
+                        return Err(Error::Unsupported {
+                            entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
+                            id: item,
+                        });
+                    }
+                    _ => continue,
+                }
+                let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
+                    let brep = match tr {
+                        Some(t) if !t.is_identity() => {
+                            let moved = place(&file, t);
+                            let g = Geometry::new(&moved)?;
+                            solid(&g, item, tolerance, checker.clone())?
+                        }
+                        _ => solid(&g, item, tolerance, checker.clone())?,
+                    };
+                    solids.push(StepSolid {
+                        brep,
+                        product: product.clone(),
+                        instance: item,
+                        occurrence,
+                    });
+                    Ok(())
+                };
+                if placed.is_empty() {
+                    build(None, None)?;
+                }
+                for (t, nauo) in placed.iter().copied() {
+                    build(Some(t), Some(*nauo))?;
+                }
+            }
+        }
+    }
+    // Never a partial model (spec E3-06): a solid that no product chain reached is refused, not skipped.
+    let built: HashSet<u64> = solids.iter().map(|s: &StepSolid| s.instance).collect();
+    for inst in &file.instances {
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
+        if !matches!(
+            part.name.as_str(),
+            "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS" | "FACETED_BREP"
+        ) || built.contains(&inst.id)
+        {
+            continue;
+        }
+        let holder = file.instances.iter().find_map(|h| {
+            let [hp] = h.parts.as_slice() else {
+                return None;
+            };
+            hp.params
+                .iter()
+                .any(|p| matches!(p, P::List(l) if l.iter().any(|x| matches!(x, P::Ref(r) if *r == inst.id))))
+                .then(|| hp.name.clone())
+        });
+        return Err(Error::Unsupported {
+            entity: holder.unwrap_or_else(|| part.name.clone()),
+            id: inst.id,
+        });
+    }
+    Ok(StepModel { solids })
+}
+
+/// Per `SHAPE_REPRESENTATION`, the `ADVANCED_BREP_SHAPE_REPRESENTATION`s a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+/// joins it to (the Cooke's AP242 solid chain, spec E3-06). A relationship to any other representation is a
+/// sketch's free curves and is left to `summary::free_curve_sets`.
+fn joined_representations(file: &File) -> Result<HashMap<u64, Vec<u64>>, Error> {
+    const SRR: &str = "SHAPE_REPRESENTATION_RELATIONSHIP";
+    let name: HashMap<u64, &str> = file
+        .instances
+        .iter()
+        .filter_map(|i| Some((i.id, i.parts.first()?.name.as_str())))
+        .collect();
+    let mut out: HashMap<u64, Vec<u64>> = HashMap::new();
+    for inst in &file.instances {
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
+        if part.name != SRR {
+            continue;
+        }
+        let rep_1 = Geometry::reference(inst.id, SRR, &part.params, 2)?;
+        let rep_2 = Geometry::reference(inst.id, SRR, &part.params, 3)?;
+        if name.get(&rep_2) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION") {
+            out.entry(rep_1).or_default().push(rep_2);
+        }
+    }
+    Ok(out)
+}
+
+// ---- instance access ----
+
+fn name_of<'a>(ix: Ix<'a>, id: u64) -> Result<&'a str, Error> {
+    ix.get(&id)
+        .and_then(|i| i.parts.first())
+        .map(|p| p.name.as_str())
+        .ok_or(Error::Dangling {
+            id,
+            expected: "instance",
+        })
+}
+
+/// The parameters of a simple instance of kind `expected`.
+fn entity<'a>(ix: Ix<'a>, id: u64, expected: &'static str) -> Result<&'a [P], Error> {
+    match ix.get(&id).map(|i| i.parts.as_slice()) {
+        Some([part]) if part.name == expected => Ok(&part.params),
+        Some([part, ..]) => Err(Error::Unsupported {
+            entity: part.name.clone(),
+            id,
+        }),
+        _ => Err(Error::Dangling { id, expected }),
+    }
+}
+
+fn bad(id: u64, entity: &'static str, detail: String) -> Error {
+    Error::BadParameter { id, entity, detail }
+}
+
+fn references(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<Vec<u64>, Error> {
+    match params.get(at) {
+        Some(P::List(items)) => items
+            .iter()
+            .map(|p| match p {
+                P::Ref(r) => Ok(*r),
+                _ => Err(bad(
+                    id,
+                    entity,
+                    format!("parameter {at} holds a non-reference"),
+                )),
+            })
+            .collect(),
+        _ => Err(bad(id, entity, format!("parameter {at} is not a list"))),
+    }
+}
+
+fn boolean(id: u64, entity: &'static str, params: &[P], at: usize) -> Result<bool, Error> {
+    match params.get(at) {
+        Some(P::Enum(e)) if e == "T" => Ok(true),
+        Some(P::Enum(e)) if e == "F" => Ok(false),
+        _ => Err(bad(id, entity, format!("parameter {at} is not .T. or .F."))),
+    }
+}
+
+fn product_name(ix: Ix, definition_shape: u64) -> Result<String, Error> {
+    const PDS: &str = "PRODUCT_DEFINITION_SHAPE";
+    let pds = entity(ix, definition_shape, PDS)?;
+    let pd = Geometry::reference(definition_shape, PDS, pds, 2)?;
+    let pd_ps = entity(ix, pd, "PRODUCT_DEFINITION")?;
+    let pdf = Geometry::reference(pd, "PRODUCT_DEFINITION", pd_ps, 2)?;
+    // The AP242 export writes the subtype with a `make_or_buy` source after the same three attributes.
+    let pdf_kind = match name_of(ix, pdf)? {
+        "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE" => {
+            "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"
+        }
+        _ => "PRODUCT_DEFINITION_FORMATION",
+    };
+    let pdf_ps = entity(ix, pdf, pdf_kind)?;
+    let product = Geometry::reference(pdf, pdf_kind, pdf_ps, 2)?;
+    match entity(ix, product, "PRODUCT")?.get(1) {
+        Some(P::Str(s)) => Ok(s.clone()),
+        _ => Err(bad(product, "PRODUCT", "name is not a string".into())),
+    }
+}
+
+// ---- placements ----
+
+/// A rigid map in the file's own length unit: `p -> rot * p + shift`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Placement {
+    rot: [V; 3],
+    shift: V,
+}
+
+impl Placement {
+    fn is_identity(&self) -> bool {
+        self.rot == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] && self.shift == [0.0; 3]
+    }
+}
+
+fn mul(m: &[V; 3], v: V) -> V {
+    [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+
+/// The axes of a frame as columns `[x, y, z]`, right-handed.
+fn axes(g: &Geometry, frame: u64) -> Result<[V; 3], Error> {
+    let f = g.frame(frame)?;
+    let x = [f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()];
+    let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
+    Ok([x, cross(z, x), z])
+}
+
+/// Per part representation, its placements under `NEXT_ASSEMBLY_USAGE_OCCURRENCE`s: `T = F2 * F1^-1` of
+/// the `ITEM_DEFINED_TRANSFORMATION` (spec E3-06, "Units and placements"), with the NAUO's number.
+fn placements(g: &Geometry, file: &File) -> Result<HashMap<u64, Vec<(Placement, u64)>>, Error> {
+    const CDSR: &str = "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION";
+    let ix = g.instances();
+    let mut out: HashMap<u64, Vec<(Placement, u64)>> = HashMap::new();
+    // A nested assembly is refused, not composed (spec E3-06, "Units and placements"): an NAUO whose
+    // relating product definition is another NAUO's related one.
+    const NAUO: &str = "NEXT_ASSEMBLY_USAGE_OCCURRENCE";
+    let mut usages = Vec::new();
+    for inst in &file.instances {
+        if let [part] = inst.parts.as_slice()
+            && part.name == NAUO
+        {
+            usages.push((
+                inst.id,
+                Geometry::reference(inst.id, NAUO, &part.params, 3)?,
+                Geometry::reference(inst.id, NAUO, &part.params, 4)?,
+            ));
+        }
+    }
+    for &(id, relating, _) in &usages {
+        if usages.iter().any(|&(_, _, related)| related == relating) {
+            return Err(Error::Unsupported {
+                entity: NAUO.into(),
+                id,
+            });
+        }
+    }
+    for inst in &file.instances {
+        let [part] = inst.parts.as_slice() else {
+            continue;
+        };
+        if part.name != CDSR {
+            continue;
+        }
+        let relation = Geometry::reference(inst.id, CDSR, &part.params, 0)?;
+        let pds = Geometry::reference(inst.id, CDSR, &part.params, 1)?;
+        let nauo = Geometry::reference(
+            pds,
+            "PRODUCT_DEFINITION_SHAPE",
+            entity(ix, pds, "PRODUCT_DEFINITION_SHAPE")?,
+            2,
+        )?;
+        entity(ix, nauo, "NEXT_ASSEMBLY_USAGE_OCCURRENCE")?;
+        let parts = &ix
+            .get(&relation)
+            .ok_or(Error::Dangling {
+                id: relation,
+                expected: "REPRESENTATION_RELATIONSHIP",
+            })?
+            .parts;
+        let find = |n: &'static str| {
+            parts
+                .iter()
+                .find(|p| p.name == n)
+                .map(|p| p.params.as_slice())
+                .ok_or(Error::Dangling {
+                    id: relation,
+                    expected: n,
+                })
+        };
+        let rep_1 = Geometry::reference(
+            relation,
+            "REPRESENTATION_RELATIONSHIP",
+            find("REPRESENTATION_RELATIONSHIP")?,
+            2,
+        )?;
+        let idt = Geometry::reference(
+            relation,
+            "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
+            find("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")?,
+            0,
+        )?;
+        let ps = entity(ix, idt, "ITEM_DEFINED_TRANSFORMATION")?;
+        let (f1, f2) = (
+            Geometry::reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 2)?,
+            Geometry::reference(idt, "ITEM_DEFINED_TRANSFORMATION", ps, 3)?,
+        );
+        let (a1, a2) = (axes(g, f1)?, axes(g, f2)?);
+        // rot = A2 * A1^T, the frames' axes as columns.
+        let mut rot = [[0.0; 3]; 3];
+        for (r, row) in rot.iter_mut().enumerate() {
+            for (c, x) in row.iter_mut().enumerate() {
+                *x = (0..3).map(|k| a2[k][r] * a1[k][c]).sum();
+            }
+        }
+        let origin = |frame: u64| -> Result<V, Error> {
+            let ps = entity(ix, frame, "AXIS2_PLACEMENT_3D")?;
+            let point = Geometry::reference(frame, "AXIS2_PLACEMENT_3D", ps, 1)?;
+            Geometry::reals(
+                point,
+                "CARTESIAN_POINT",
+                entity(ix, point, "CARTESIAN_POINT")?.get(1),
+            )
+        };
+        let (o1, o2) = (origin(f1)?, origin(f2)?);
+        let r1 = mul(&rot, o1);
+        let shift = [o2[0] - r1[0], o2[1] - r1[1], o2[2] - r1[2]];
+        let det = rot[0][0] * (rot[1][1] * rot[2][2] - rot[1][2] * rot[2][1])
+            - rot[0][1] * (rot[1][0] * rot[2][2] - rot[1][2] * rot[2][0])
+            + rot[0][2] * (rot[1][0] * rot[2][1] - rot[1][1] * rot[2][0]);
+        if (det - 1.0).abs() > rumi_core::tolerance::KNOT_ROUND_OFF.param().value() {
+            return Err(bad(
+                idt,
+                "ITEM_DEFINED_TRANSFORMATION",
+                format!("determinant {det}, not a rigid map"),
+            ));
+        }
+        let t = Placement { rot, shift };
+        out.entry(rep_1).or_default().push((t, nauo));
+    }
+    Ok(out)
+}
+
+/// A copy of `file` with every 3D point and direction carried through `t`: the geometry layer then builds
+/// placed geometry with no transform API in `rumi-nurbs`.
+fn place(file: &File, t: &Placement) -> File {
+    let mut out = file.clone();
+    for inst in &mut out.instances {
+        let [part] = inst.parts.as_mut_slice() else {
+            continue;
+        };
+        let is_point = part.name == "CARTESIAN_POINT";
+        if !is_point && part.name != "DIRECTION" {
+            continue;
+        }
+        let Some(P::List(c)) = part.params.get_mut(1) else {
+            continue;
+        };
+        let num = |p: &P| match p {
+            P::Real(x) => Some(*x),
+            P::Int(i) => Some(*i as f64),
+            _ => None,
+        };
+        let v: Vec<f64> = c.iter().filter_map(num).collect();
+        let [x, y, z] = v.as_slice() else {
+            continue;
+        };
+        let mut w = mul(&t.rot, [*x, *y, *z]);
+        if is_point {
+            for (a, b) in w.iter_mut().zip(t.shift) {
+                *a += b;
+            }
+        }
+        *c = w.iter().map(|x| P::Real(*x)).collect();
+    }
+    out
+}
+
+// ---- one solid ----
+
+/// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
+const SYNTHESISED_SEAM: u64 = u64::MAX;
+
+/// A face bound as the file states it.
+struct Bound {
+    declared_outer: bool,
+    trims: Vec<RawTrim>,
+}
+
+#[derive(Clone, Copy)]
+struct RawTrim {
+    edge: u64,
+    /// Travel from the `EDGE_CURVE`'s start to its end.
+    forward: bool,
+}
+
+struct EdgeInfo {
+    id: EdgeId,
+    curve: Curve3D,
+    start: VertexId,
+    end: VertexId,
+    same_sense: bool,
+    /// The end points in the geometry's sense.
+    points: [Point3; 2],
+}
+
+/// A trim ready for the builder: its pcurve and the points it runs between, in travel order.
+struct Built {
+    edge: Option<EdgeId>,
+    vertices: [VertexId; 2],
+    points: [Point3; 2],
+    reversed: bool,
+    pc: Curve2D,
+}
+
+/// How a trim runs on a cylinder or sphere (spec E3-06, "Poles, seams, the whole sphere").
+enum Run {
+    /// A full circle of constant `v`; `dir` is +1 when travel increases `u`, else -1.
+    Horizontal { v: f64, dir: f64 },
+    /// A seam: constant `u`, `v` from `v0` to `v1`.
+    Vertical { v0: f64, v1: f64 },
+    /// Neither: the generic pcurve fit.
+    Other,
+}
+
+struct Solid<'a> {
+    g: &'a Geometry<'a>,
+    ix: Ix<'a>,
+    b: BrepBuilder,
+    tol: DistTol,
+    vertices: HashMap<u64, (VertexId, Point3)>,
+    edges: HashMap<u64, EdgeInfo>,
+    used_vertices: HashSet<usize>,
+    used_edges: HashSet<usize>,
+    inner_loops: usize,
+}
+
+fn solid(
+    g: &Geometry,
+    id: u64,
+    tol: DistTol,
+    checker: impl BrepChecker + 'static,
+) -> Result<Brep, Error> {
+    let ix = g.instances();
+    let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
+    let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
+    let faces = references(shell, "CLOSED_SHELL", entity(ix, shell, "CLOSED_SHELL")?, 1)?;
+    let mut s = Solid {
+        g,
+        ix,
+        b: BrepBuilder::new(checker).with_ceiling(tol),
+        tol,
+        vertices: HashMap::new(),
+        edges: HashMap::new(),
+        used_vertices: HashSet::new(),
+        used_edges: HashSet::new(),
+        inner_loops: 0,
+    };
+    let mut ids = Vec::with_capacity(faces.len());
+    for f in &faces {
+        ids.push(s.face(*f)?);
+    }
+    let (v, e, f, r) = (
+        s.used_vertices.len(),
+        s.used_edges.len(),
+        ids.len(),
+        s.inner_loops,
+    );
+    let chi = v as i64 - e as i64 + f as i64 - r as i64;
+    let genus = (2 - chi) / 2;
+    if chi % 2 != 0 || !(0..).contains(&genus) {
+        return Err(Error::Genus { shell, v, e, f, r });
+    }
+    let sh = s.b.add_shell(ids, genus as u32);
+    s.b.add_solid(vec![sh]);
+    Ok(s.b.build()?)
+}
+
+impl Solid<'_> {
+    fn vertex(&mut self, id: u64) -> Result<(VertexId, Point3), Error> {
+        if let Some(v) = self.vertices.get(&id) {
+            return Ok(*v);
+        }
+        let ps = entity(self.ix, id, "VERTEX_POINT")?;
+        let p = self
+            .g
+            .point(Geometry::reference(id, "VERTEX_POINT", ps, 1)?)?;
+        let v = (self.b.add_vertex_tol(p, self.tol), p);
+        self.vertices.insert(id, v);
+        Ok(v)
+    }
+
+    fn edge(&mut self, id: u64) -> Result<&EdgeInfo, Error> {
+        if !self.edges.contains_key(&id) {
+            const E: &str = "EDGE_CURVE";
+            let ps = entity(self.ix, id, E)?;
+            let (a, pa) = self.vertex(Geometry::reference(id, E, ps, 1)?)?;
+            let (z, pz) = self.vertex(Geometry::reference(id, E, ps, 2)?)?;
+            let same_sense = boolean(id, E, ps, 4)?;
+            let mut geom = Geometry::reference(id, E, ps, 3)?;
+            if let Some(p) = self.ix.get(&geom).and_then(|i| i.parts.first())
+                && (p.name == "SURFACE_CURVE" || p.name == "SEAM_CURVE")
+            {
+                geom = Geometry::reference(geom, "SURFACE_CURVE", &p.params, 1)?;
+            }
+            let (first, last, points) = if same_sense {
+                (a, z, [pa, pz])
+            } else {
+                (z, a, [pz, pa])
+            };
+            let curve = self.g.curve(geom, points[0], points[1])?;
+            let cid = self.b.add_curve3d(curve.clone());
+            let eid = self
+                .b
+                .add_edge_tol(cid, curve.domain(), [first, last], self.tol);
+            self.edges.insert(
+                id,
+                EdgeInfo {
+                    id: eid,
+                    curve,
+                    start: a,
+                    end: z,
+                    same_sense,
+                    points,
+                },
+            );
+        }
+        Ok(&self.edges[&id])
+    }
+
+    fn bound(&mut self, id: u64) -> Result<Bound, Error> {
+        let name = name_of(self.ix, id)?;
+        let (entity_name, declared_outer) = match name {
+            "FACE_OUTER_BOUND" => ("FACE_OUTER_BOUND", true),
+            _ => ("FACE_BOUND", false),
+        };
+        let ps = entity(self.ix, id, entity_name)?;
+        let lp = Geometry::reference(id, entity_name, ps, 1)?;
+        let bound_ori = boolean(id, entity_name, ps, 2)?;
+        let lps = entity(self.ix, lp, "EDGE_LOOP")?;
+        let mut trims = Vec::new();
+        for oe in references(lp, "EDGE_LOOP", lps, 1)? {
+            const OE: &str = "ORIENTED_EDGE";
+            let ops = entity(self.ix, oe, OE)?;
+            let ec = Geometry::reference(oe, OE, ops, 3)?;
+            let ori = boolean(oe, OE, ops, 4)?;
+            trims.push(RawTrim {
+                edge: ec,
+                forward: ori == bound_ori,
+            });
+        }
+        if !bound_ori {
+            trims.reverse();
+        }
+        Ok(Bound {
+            declared_outer,
+            trims,
+        })
+    }
+
+    fn face(&mut self, id: u64) -> Result<rumi_brep::FaceId, Error> {
+        const F: &str = "ADVANCED_FACE";
+        let fps = entity(self.ix, id, F)?;
+        let sid = Geometry::reference(id, F, fps, 2)?;
+        let same_sense = boolean(id, F, fps, 3)?;
+        let bound_ids = references(id, F, fps, 1)?;
+        if self.g.is_bspline_surface(sid) {
+            return self.bspline_face(id, sid, same_sense, bound_ids);
+        }
+        let quadric = self.g.quadric(sid)?;
+        if let [b] = bound_ids.as_slice()
+            && let (lp, "VERTEX_LOOP") = self.loop_name(*b)?
+        {
+            return self.whole_sphere(id, sid, lp, &quadric, same_sense);
+        }
+        let mut bounds = Vec::new();
+        for b in bound_ids {
+            bounds.push(self.bound(b)?);
+        }
+        if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
+            bounds = vec![bound];
+        }
+        let mut samples = Vec::new();
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
+        }
+        let (surface, urange, vrange) = match quadric.shape {
+            Shape::Plane => {
+                // The plane's uv box over every sample of the face's edges.
+                let mut lo = [f64::INFINITY; 2];
+                let mut hi = [f64::NEG_INFINITY; 2];
+                for p in &samples {
+                    let c = quadric.coords(*p);
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(c[k]);
+                        hi[k] = hi[k].max(c[k]);
+                    }
+                }
+                if !lo[0].is_finite() {
+                    return Err(bad(id, F, "face has no edges".into()));
+                }
+                let r = |k: usize| {
+                    (
+                        Length::new(lo[k] - BOX_MARGIN),
+                        Length::new(hi[k] + BOX_MARGIN),
+                    )
+                };
+                (self.g.face_plane(id, r(0), r(1))?, (0.0, 0.0), (0.0, 0.0))
+            }
+            _ => self.periodic_surface(id, sid, &quadric, &bounds, &samples)?,
+        };
+        let sface = self.b.add_surface(surface.clone());
+
+        let mut loops = Vec::new();
+        for bound in &bounds {
+            let built = if quadric.shape == Shape::Plane {
+                self.plane_trims(id, &surface, bound)?
+            } else if self.synthesised_off_analytic(&quadric, bound)? {
+                // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle, so the analytic
+                // segments would miss them: fit them as the closed B-spline annulus's are.
+                self.closed_seam_trims(id, sid, &surface, bound)?
+            } else {
+                self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
+            };
+            let (ids, polygon) = self.commit(built)?;
+            loops.push((bound.declared_outer, signed_area(&polygon), ids));
+        }
+        self.finish_face(id, sface, same_sense, loops)
+    }
+
+    /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
+    /// the quadric, so [`classify`] cannot give it an analytic pcurve.
+    fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
+        if !bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+            return Ok(false);
+        }
+        for t in &bound.trims {
+            let (_, _, reversed, _) = self.travel(t)?;
+            if matches!(
+                classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?,
+                Run::Other
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// A `B_SPLINE_SURFACE_WITH_KNOTS` face: the surface as the file gives it, each bound fitted to it as a
+    /// plane's is (`plane_trims` and `pcurve::fit` are generic over `Surface`).
+    fn bspline_face(
+        &mut self,
+        id: u64,
+        sid: u64,
+        same_sense: bool,
+        bound_ids: Vec<u64>,
+    ) -> Result<rumi_brep::FaceId, Error> {
+        let surface = self.g.bspline_surface(sid)?;
+        let mut bounds = Vec::new();
+        for b in bound_ids {
+            bounds.push(self.bound(b)?);
+        }
+        let seamed = self.synthesise_closed_seam(&surface, &bounds)?;
+        if let Some(bound) = seamed {
+            bounds = vec![bound];
+        }
+        let sface = self.b.add_surface(surface.clone());
+        let mut loops = Vec::new();
+        for bound in &bounds {
+            let built = if bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+                self.closed_seam_trims(id, sid, &surface, bound)?
+            } else {
+                self.plane_trims(id, &surface, bound)?
+            };
+            let (ids, polygon) = self.commit(built)?;
+            loops.push((bound.declared_outer, signed_area(&polygon), ids));
+        }
+        self.finish_face(id, sface, same_sense, loops)
+    }
+
+    /// Outer loop: a declared FACE_OUTER_BOUND, the lone bound, else the one loop that runs
+    /// counter-clockwise seen with the outward normal (clockwise in uv on a reversed face).
+    fn finish_face(
+        &mut self,
+        id: u64,
+        sface: rumi_brep::SurfaceId,
+        same_sense: bool,
+        loops: Vec<(bool, f64, Vec<rumi_brep::TrimId>)>,
+    ) -> Result<rumi_brep::FaceId, Error> {
+        let outer = {
+            let declared: Vec<usize> = (0..loops.len()).filter(|&i| loops[i].0).collect();
+            if !declared.is_empty() {
+                declared
+            } else if loops.len() == 1 {
+                vec![0]
+            } else {
+                (0..loops.len())
+                    .filter(|&i| {
+                        if same_sense {
+                            loops[i].1 > 0.0
+                        } else {
+                            loops[i].1 < 0.0
+                        }
+                    })
+                    .collect()
+            }
+        };
+        let [outer] = outer.as_slice() else {
+            return Err(Error::OuterBound { face: id });
+        };
+        let outer = *outer;
+        let mut loop_ids = Vec::new();
+        let mut inner = Vec::new();
+        for (i, (_, _, trims)) in loops.into_iter().enumerate() {
+            if i == outer {
+                loop_ids.push(self.b.add_loop(LoopKind::Outer, trims));
+            } else {
+                self.inner_loops += 1;
+                inner.push(self.b.add_loop(LoopKind::Inner, trims));
+            }
+        }
+        loop_ids.extend(inner);
+        Ok(self.b.add_face(sface, !same_sense, loop_ids, None))
+    }
+
+    /// The loop a `FACE_BOUND` holds, with its entity name.
+    fn loop_name(&self, bound: u64) -> Result<(u64, &str), Error> {
+        let ps = match name_of(self.ix, bound)? {
+            "FACE_OUTER_BOUND" => entity(self.ix, bound, "FACE_OUTER_BOUND")?,
+            _ => entity(self.ix, bound, "FACE_BOUND")?,
+        };
+        let lp = Geometry::reference(bound, "FACE_BOUND", ps, 1)?;
+        Ok((lp, name_of(self.ix, lp)?))
+    }
+
+    /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
+    /// "Poles, seams, the whole sphere"): the other pole's vertex, one seam edge from the south to the north
+    /// pole along the meridian at the frame's X axis, and a loop of the seam up, the north pole, the seam
+    /// down and the south pole. A `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
+    fn whole_sphere(
+        &mut self,
+        id: u64,
+        sid: u64,
+        lp: u64,
+        q: &Quadric,
+        same_sense: bool,
+    ) -> Result<rumi_brep::FaceId, Error> {
+        let refused = || Error::Unsupported {
+            entity: "VERTEX_LOOP".into(),
+            id: lp,
+        };
+        let Shape::Sphere(r) = q.shape else {
+            return Err(refused());
+        };
+        let vps = entity(self.ix, lp, "VERTEX_LOOP")?;
+        let (given, at) = self.vertex(Geometry::reference(lp, "VERTEX_LOOP", vps, 1)?)?;
+        let f = q.frame;
+        let pole = |sign: f64| Point3 {
+            x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
+            y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
+            z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
+        };
+        if dist(at, pole(-1.0)).min(dist(at, pole(1.0))) > COINCIDENT.length().value() {
+            return Err(refused());
+        }
+        let given_is_north = q.coords(at)[1] > 0.0;
+        let (south, north) = if given_is_north {
+            (self.b.add_vertex_tol(pole(-1.0), self.tol), given)
+        } else {
+            (given, self.b.add_vertex_tol(pole(1.0), self.tol))
+        };
+        // The meridian at X: a half circle about the frame's -Y axis, whose angle is the latitude.
+        let meridian = Frame {
+            origin: f.origin,
+            x_axis: f.x_axis,
+            z_axis: Vector3 {
+                x: Length::new(-q.y_axis()[0]),
+                y: Length::new(-q.y_axis()[1]),
+                z: Length::new(-q.y_axis()[2]),
+            },
+        };
+        let arc = circle_arc_3d(&meridian, r, Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2))?;
+        let cid = self.b.add_curve3d(arc.clone());
+        let seam = self
+            .b
+            .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
+        let turn = full_turn_floor(0.0, TAU);
+        let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
+        let sface = self.b.add_surface(surface);
+        let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
+        let (s, n) = (pole(-1.0), pole(1.0));
+        let trim = |edge, vertices, points, reversed, from, to| -> Result<Built, Error> {
+            Ok(Built {
+                edge,
+                vertices,
+                points,
+                reversed,
+                pc: segment(from, to)?,
+            })
+        };
+        let built = vec![
+            trim(
+                Some(seam),
+                [south, north],
+                [s, n],
+                false,
+                [ua, -FRAC_PI_2],
+                [ua, FRAC_PI_2],
+            )?,
+            trim(
+                None,
+                [north, north],
+                [n, n],
+                false,
+                [ua, FRAC_PI_2],
+                [ub, FRAC_PI_2],
+            )?,
+            trim(
+                Some(seam),
+                [north, south],
+                [n, s],
+                true,
+                [ub, FRAC_PI_2],
+                [ub, -FRAC_PI_2],
+            )?,
+            trim(
+                None,
+                [south, south],
+                [s, s],
+                false,
+                [ub, -FRAC_PI_2],
+                [ua, -FRAC_PI_2],
+            )?,
+        ];
+        let (ids, polygon) = self.commit(built)?;
+        self.finish_face(
+            id,
+            sface,
+            same_sense,
+            vec![(false, signed_area(&polygon), ids)],
+        )
+    }
+
+    /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
+    /// cylinder): the one bound that joins them with a synthesised seam `LINE` along the surface at the
+    /// circles' common vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "Poles, seams,
+    /// the whole sphere"). `None` when the face is not that form; circles whose vertices differ in angle, or
+    /// lie at one height, are [`Error::Unsupported`] naming the surface.
+    fn synthesise_seam(
+        &mut self,
+        sid: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+    ) -> Result<Option<Bound>, Error> {
+        let (Shape::Cylinder(_) | Shape::Cone(..), [a, b]) = (q.shape, bounds) else {
+            return Ok(None);
+        };
+        let (Some(ta), Some(tb)) = (a.trims.first(), b.trims.first()) else {
+            return Ok(None);
+        };
+        if a.trims.len() != 1 || b.trims.len() != 1 || ta.edge == tb.edge {
+            return Ok(None);
+        }
+        let mut ends = Vec::new();
+        for t in [ta, tb] {
+            let e = self.edge(t.edge)?;
+            if e.start != e.end {
+                return Ok(None);
+            }
+            ends.push((e.start, e.points[0]));
+        }
+        let refused = || -> Result<Option<Bound>, Error> {
+            Err(Error::Unsupported {
+                entity: name_of(self.ix, sid)?.to_string(),
+                id: sid,
+            })
+        };
+        let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        // The import tolerance, not `COINCIDENT`: the Cooke's two vertices sit 5 nm of arc apart (12-digit
+        // coordinates, 0.7 um off the cylinder), and the seam joins them within the edge tolerance anyway.
+        let same_angle =
+            q.lateral(pa) * wrap(q.angle(pa) - q.angle(pb)).abs() <= self.tol.length().value();
+        let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
+        if !same_angle || (ha - hb).abs() <= COINCIDENT.length().value() {
+            return refused();
+        }
+        let (low, high) = if ha < hb { (va, vb) } else { (vb, va) };
+        let (plow, phigh) = if ha < hb { (pa, pb) } else { (pb, pa) };
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let curve = Curve3D::new(1, ks, vec![plow, phigh], None)?;
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self
+            .b
+            .add_edge_tol(cid, curve.domain(), [low, high], self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: low,
+                end: high,
+                same_sense: true,
+                points: [plow, phigh],
+            },
+        );
+        let seam = |forward| RawTrim {
+            edge: SYNTHESISED_SEAM,
+            forward,
+        };
+        Ok(Some(Bound {
+            declared_outer: false,
+            trims: vec![*ta, seam(ha < hb), *tb, seam(hb < ha)],
+        }))
+    }
+
+    /// A B-spline face closed in u whose bounds are two closed edges and no seam edge (the Cooke's ruled
+    /// annulus): the one bound that joins them with a synthesised seam along the surface at the u ends, as
+    /// the first rim, seam, the second rim, seam back (spec E3-06, "Poles, seams, the whole sphere"). `None`
+    /// when the face is not that form.
+    fn synthesise_closed_seam(
+        &mut self,
+        surface: &Surface,
+        bounds: &[Bound],
+    ) -> Result<Option<Bound>, Error> {
+        let [a, b] = bounds else {
+            return Ok(None);
+        };
+        let ([ta], [tb]) = (a.trims.as_slice(), b.trims.as_slice()) else {
+            return Ok(None);
+        };
+        if ta.edge == tb.edge || !closed_in_u(surface)? {
+            return Ok(None);
+        }
+        let mut ends = Vec::new();
+        for t in [ta, tb] {
+            let e = self.edge(t.edge)?;
+            if e.start != e.end {
+                return Ok(None);
+            }
+            ends.push((e.start, e.points[0]));
+        }
+        let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let curve = Curve3D::new(1, ks, vec![pa, pb], None)?;
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self.b.add_edge_tol(cid, curve.domain(), [va, vb], self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: va,
+                end: vb,
+                same_sense: true,
+                points: [pa, pb],
+            },
+        );
+        let seam = |forward| RawTrim {
+            edge: SYNTHESISED_SEAM,
+            forward,
+        };
+        Ok(Some(Bound {
+            declared_outer: false,
+            trims: vec![*ta, seam(true), *tb, seam(false)],
+        }))
+    }
+
+    /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the u end it runs
+    /// away from, the seam at the u end it reaches, the second rim fitted from there (it runs back), and
+    /// the seam at the end it reaches. A rim not starting at a u end, or a seam the surface does not
+    /// run straight along, is [`Error::Unsupported`] naming the surface.
+    fn closed_seam_trims(
+        &mut self,
+        face: u64,
+        sid: u64,
+        surface: &Surface,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let [ra, sf, rb, sb] = bound.trims.as_slice() else {
+            unreachable!("synthesise_closed_seam makes four trims")
+        };
+        let ((lo, hi), _) = surface.domains();
+        let (lo, hi) = (lo.value(), hi.value());
+        let round = KNOT_ROUND_OFF.param().value();
+        let refused = |this: &Self| -> Error {
+            Error::Unsupported {
+                entity: name_of(this.ix, sid)
+                    .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                    .to_string(),
+                id: sid,
+            }
+        };
+        let ends = |pc: &Curve2D| -> Result<([f64; 2], [f64; 2]), Error> {
+            let (c, d) = pc.domain();
+            let (p, q) = (
+                pc.evaluate(c).map_err(nurbs)?,
+                pc.evaluate(d).map_err(nurbs)?,
+            );
+            Ok(([p.x.value(), p.y.value()], [q.x.value(), q.y.value()]))
+        };
+        let fit = |this: &mut Self, t: &RawTrim, start: Option<[f64; 2]>| {
+            #[cfg(test)]
+            tests::SEAM_HINTS.with(|h| h.borrow_mut().push(start));
+            let (eid, vertices, reversed, points) = this.travel(t)?;
+            let pc = pcurve::fit_from(
+                &Trim {
+                    surface,
+                    edge: &this.edges[&t.edge].curve,
+                    reversed,
+                    tolerance: this.tol.length(),
+                    face,
+                    edge_id: t.edge,
+                },
+                start,
+            )?;
+            Ok::<_, Error>(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc,
+            })
+        };
+        // Two u values at height `v` are one end when they agree to `KNOT_ROUND_OFF` or the surface points
+        // lie within the import tolerance (inversion of 12-digit file coordinates is about 1e-10 off).
+        let tol = self.tol.length().value();
+        // Not across the closed surface: u at `lo` and at `hi` are one point in 3D and two ends in the pcurve.
+        let near = |x: f64, y: f64, v: f64| -> Result<bool, Error> {
+            if (x - y).abs() <= round {
+                return Ok(true);
+            }
+            if (x - y).abs() >= 0.5 * (hi - lo) {
+                return Ok(false);
+            }
+            let at = |u: f64| {
+                surface
+                    .evaluate(Param::new(u.clamp(lo, hi)), Param::new(v))
+                    .map_err(nurbs)
+            };
+            let (p, q) = (at(x)?, at(y)?);
+            Ok(dist(p, q) <= tol)
+        };
+        // The first rim starts at the u end it runs away from, so it stays inside the knot range.
+        let mut a = fit(self, ra, None)?;
+        // The direction is read a quarter along the rim: a full circle's two ends are one u end up to noise.
+        let ([su, sv], _) = ends(&a.pc)?;
+        let (c, d) = a.pc.domain();
+        let quarter =
+            a.pc.evaluate(Param::new(c.value() + 0.25 * (d.value() - c.value())))
+                .map_err(nurbs)?
+                .x
+                .value();
+        let want = if quarter > su { lo } else { hi };
+        if !near(su, want, sv)? {
+            a = fit(self, ra, Some([want, sv]))?;
+        }
+        let ([au, av], [a1, _]) = ends(&a.pc)?;
+        if !near(au, want, av)? {
+            return Err(refused(self));
+        }
+        let a1 = a1.clamp(lo, hi);
+        let b = fit(self, rb, Some([a1, av]))?;
+        let ([bu, bv], [a2, _]) = ends(&b.pc)?;
+        if !near(bu, a1, bv)? {
+            return Err(refused(self));
+        }
+        let a2 = a2.clamp(lo, hi);
+        // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
+        let mid = surface
+            .evaluate(Param::new(a1), Param::new(0.5 * (av + bv)))
+            .map_err(nurbs)?;
+        let (pa, pb) = (a.points[0], b.points[0]);
+        let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
+        let centre = Point3 {
+            x: Length::new(half(pa.x, pb.x)),
+            y: Length::new(half(pa.y, pb.y)),
+            z: Length::new(half(pa.z, pb.z)),
+        };
+        if dist(mid, centre) > self.tol.length().value() {
+            return Err(refused(self));
+        }
+        let seam = |this: &mut Self, t: &RawTrim, u: f64, from: f64, to: f64| {
+            let (eid, vertices, reversed, points) = this.travel(t)?;
+            Ok::<_, Error>(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc: segment([u, from], [u, to])?,
+            })
+        };
+        let down = seam(self, sf, a1, av, bv)?;
+        let back = seam(self, sb, a2, bv, av)?;
+        Ok(vec![a, down, b, back])
+    }
+
+    /// Commit built trims to the builder: their pcurves, trims, and the vertices and edges they use. Also
+    /// the loop's uv polygon.
+    fn commit(
+        &mut self,
+        built: Vec<Built>,
+    ) -> Result<(Vec<rumi_brep::TrimId>, Vec<[f64; 2]>), Error> {
+        let mut ids = Vec::new();
+        let mut polygon = Vec::new();
+        for t in built {
+            sample(&t.pc, &mut polygon)?;
+            let domain = t.pc.domain();
+            let cid = self.b.add_curve2d(t.pc);
+            for v in t.vertices {
+                self.used_vertices.insert(v.index());
+            }
+            if let Some(e) = t.edge {
+                self.used_edges.insert(e.index());
+            }
+            ids.push(self.b.add_trim(TrimInput {
+                edge: t.edge,
+                vertices: t.vertices,
+                reversed: t.reversed,
+                kind: None,
+                curve: cid,
+                domain,
+            }));
+        }
+        Ok((ids, polygon))
+    }
+
+    /// The trim's travel: edge, vertices, whether it runs against the edge's curve, and its end points.
+    fn travel(&mut self, t: &RawTrim) -> Result<(EdgeId, [VertexId; 2], bool, [Point3; 2]), Error> {
+        let e = self.edge(t.edge)?;
+        let (from, to) = if e.same_sense {
+            (e.points[0], e.points[1])
+        } else {
+            (e.points[1], e.points[0])
+        };
+        let reversed = t.forward != e.same_sense;
+        Ok(if t.forward {
+            (e.id, [e.start, e.end], reversed, [from, to])
+        } else {
+            (e.id, [e.end, e.start], reversed, [to, from])
+        })
+    }
+
+    /// Pcurves of a planar face's trim, by inversion and fit.
+    fn plane_trims(
+        &mut self,
+        face: u64,
+        surface: &Surface,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let mut out = Vec::new();
+        for t in &bound.trims {
+            let (eid, vertices, reversed, points) = self.travel(t)?;
+            let pc = pcurve::fit(&Trim {
+                surface,
+                edge: &self.edges[&t.edge].curve,
+                reversed,
+                tolerance: self.tol.length(),
+                face,
+                edge_id: t.edge,
+            })?;
+            out.push(Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
+    /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
+    /// `u` and `v` ranges.
+    #[allow(clippy::type_complexity)]
+    fn periodic_surface(
+        &mut self,
+        id: u64,
+        surface: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+        samples: &[Point3],
+    ) -> Result<(Surface, (f64, f64), (f64, f64)), Error> {
+        let mut seen = HashSet::new();
+        let mut seam = None;
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            if !seen.insert(t.edge) {
+                seam = Some(t.edge);
+            }
+        }
+        // No seam and a bound that is one closed edge, after `synthesise_seam` took the two-circle form: a
+        // whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
+        // error names the surface (the entity), not the face.
+        if seam.is_none() {
+            for b in bounds {
+                if let [t] = b.trims.as_slice() {
+                    let e = self.edge(t.edge)?;
+                    if e.start == e.end {
+                        return Err(Error::Unsupported {
+                            entity: name_of(self.ix, surface)?.to_string(),
+                            id: surface,
+                        });
+                    }
+                }
+            }
+        }
+        // The seam's angle; at a pole the angle means nothing, so the end farther from the axis gives it.
+        let u0 = match seam {
+            Some(e) => {
+                let [a, z] = self.edge(e)?.points;
+                if q.lateral(a) >= q.lateral(z) {
+                    q.angle(a)
+                } else {
+                    q.angle(z)
+                }
+            }
+            None => 0.0,
+        };
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in samples {
+            let v = q.coords(*p)[1];
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+            return Err(bad(
+                id,
+                "ADVANCED_FACE",
+                "face spans no height or latitude".into(),
+            ));
+        }
+        let (lo, hi) = match q.shape {
+            Shape::Sphere(_) => (lo.max(-FRAC_PI_2), hi.min(FRAC_PI_2)),
+            _ => (lo, hi),
+        };
+        let urange = (u0, full_turn_floor(u0, TAU));
+        Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
+    }
+
+    /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
+    /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
+    /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
+    /// from the same angles as the patch share its knots, so a segment is exact. A loop with a trim that
+    /// is neither goes through the generic fit.
+    fn periodic_trims(
+        &mut self,
+        face: u64,
+        q: &Quadric,
+        surface: &Surface,
+        ((lo, hi), (v_lo, v_hi)): ((f64, f64), (f64, f64)),
+        bound: &Bound,
+        face_reversed: bool,
+    ) -> Result<Vec<Built>, Error> {
+        let mut trims = Vec::new();
+        for t in &bound.trims {
+            let (eid, vertices, reversed, points) = self.travel(t)?;
+            let run = classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?;
+            trims.push((t, eid, vertices, reversed, points, run));
+        }
+        let v = |x: f64| x.clamp(v_lo, v_hi);
+        if trims.iter().any(|t| matches!(t.5, Run::Other)) {
+            let mut fitted = Vec::new();
+            for (t, eid, vertices, reversed, points, _) in trims {
+                let pc = pcurve::fit(&Trim {
+                    surface,
+                    edge: &self.edges[&t.edge].curve,
+                    reversed,
+                    tolerance: self.tol.length(),
+                    face,
+                    edge_id: t.edge,
+                })?;
+                fitted.push(Built {
+                    edge: Some(eid),
+                    vertices,
+                    points,
+                    reversed,
+                    pc,
+                });
+            }
+            return Ok(fitted);
+        }
+        // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
+        // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
+        // only starts at `u_last` when its first trim rises XOR the face is reversed.
+        let n = trims.len();
+        let h = trims
+            .iter()
+            .position(|t| matches!(t.5, Run::Horizontal { .. }));
+        let first = h.unwrap_or(0);
+        let mut u = match trims.get(first).map(|t| &t.5) {
+            Some(Run::Horizontal { dir, .. }) if *dir > 0.0 => lo,
+            Some(Run::Horizontal { .. }) => hi,
+            Some(Run::Vertical { v0, v1 }) if (v1 > v0) != face_reversed => hi,
+            _ => lo,
+        };
+        let mut pcs = Vec::new();
+        for k in 0..n {
+            let (_, _, _, _, points, run) = &trims[(first + k) % n];
+            let (from, to) = match run {
+                Run::Horizontal { v: h, dir } => {
+                    let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
+                    if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
+                        let (Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r)) = q.shape
+                        else {
+                            unreachable!("periodic_trims runs on a cylinder or sphere")
+                        };
+                        return Err(Error::LoopNotClosed {
+                            face,
+                            gap: Length::new(r.value() * (u - near).abs()),
+                        });
+                    }
+                    ([near, v(*h)], [far, v(*h)])
+                }
+                Run::Vertical { v0, v1 } => ([u, v(*v0)], [u, v(*v1)]),
+                Run::Other => unreachable!("handled above"),
+            };
+            pcs.push(segment(from, to)?);
+            u = to[0];
+            if matches!(run, Run::Vertical { .. })
+                && matches!(q.shape, Shape::Sphere(_))
+                && q.lateral(points[1]) <= COINCIDENT.length().value()
+            {
+                u = if (u - lo).abs() <= KNOT_ROUND_OFF.param().value() {
+                    hi
+                } else {
+                    lo
+                };
+            }
+        }
+        let mut out: Vec<(usize, Built)> = Vec::new();
+        for (k, pc) in pcs.into_iter().enumerate() {
+            let (_, eid, vertices, reversed, points, _) = &trims[(first + k) % n];
+            out.push((
+                (first + k) % n,
+                Built {
+                    edge: Some(*eid),
+                    vertices: *vertices,
+                    points: *points,
+                    reversed: *reversed,
+                    pc,
+                },
+            ));
+        }
+        out.sort_by_key(|t| t.0);
+        let mut out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
+        if let Shape::Sphere(_) = q.shape {
+            let n = out.len();
+            let mut poles = Vec::new();
+            for i in 0..n {
+                let (a, b) = (&out[i], &out[(i + 1) % n]);
+                let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
+                let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
+                let pole = a.points[1];
+                if a.vertices[1] == b.vertices[0]
+                    && q.lateral(pole) <= COINCIDENT.length().value()
+                    && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
+                {
+                    let vp = FRAC_PI_2.copysign(q.coords(pole)[1]);
+                    poles.push((
+                        i + 1,
+                        Built {
+                            edge: None,
+                            vertices: [a.vertices[1]; 2],
+                            points: [pole, pole],
+                            reversed: false,
+                            pc: segment([end.x.value(), vp], [start.x.value(), vp])?,
+                        },
+                    ));
+                }
+            }
+            for (at, t) in poles.into_iter().rev() {
+                out.insert(at, t);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn nurbs(e: impl ToString) -> Error {
+    Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string()))
+}
+
+/// The edge curve at the trim fraction `s`, through the E1-06 trim-to-edge map.
+fn trim_point(curve: &Curve3D, reversed: bool, s: f64) -> Result<Point3, Error> {
+    let (c, d) = curve.domain();
+    let s = if reversed { 1.0 - s } else { s };
+    curve
+        .evaluate(Param::new(c.value() + s * (d.value() - c.value())))
+        .map_err(nurbs)
+}
+
+/// `EDGE_SAMPLES + 1` points along an edge curve, for the extent of a face's surface.
+fn sample_points(curve: &Curve3D) -> Result<Vec<Point3>, Error> {
+    (0..=EDGE_SAMPLES)
+        .map(|k| trim_point(curve, false, k as f64 / EDGE_SAMPLES as f64))
+        .collect()
+}
+
+/// True when the surface's first and last u ends coincide along v (a closed, not necessarily periodic, form).
+fn closed_in_u(surface: &Surface) -> Result<bool, Error> {
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let at = |u: Param, v: f64| surface.evaluate(u, Param::new(v)).map_err(nurbs);
+    for f in [0.0, 0.5, 1.0] {
+        let v = v0.value() + f * (v1.value() - v0.value());
+        let (p, q) = (at(u0, v)?, at(u1, v)?);
+        if dist(p, q) > COINCIDENT.length().value() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
+fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
+    let p = |a: [f64; 2]| Point2 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+    };
+    let knots = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+    Ok(Curve2D::new(1, knots, vec![p(from), p(to)], None)?)
+}
+
+/// The angle `a` (radians) wrapped into `(-pi, pi]`.
+fn wrap(a: f64) -> f64 {
+    let w = a.rem_euclid(TAU);
+    if w > PI { w - TAU } else { w }
+}
+
+/// How a trim runs on a cylinder or sphere, from four samples along it.
+fn classify(q: &Quadric, curve: &Curve3D, reversed: bool, tol: DistTol) -> Result<Run, Error> {
+    // The import tolerance, not `COINCIDENT`: the Cooke's edges lie up to 0.7 um off their cylinders.
+    let coincident = tol.length().value();
+    let mut ps = Vec::new();
+    for s in [0.0, 0.125, 0.5, 1.0] {
+        ps.push(trim_point(curve, reversed, s)?);
+    }
+    let c: Vec<[f64; 2]> = ps.iter().map(|p| q.coords(*p)).collect();
+    if dist(ps[0], ps[3]) <= coincident
+        && c.iter()
+            .all(|x| (x[1] - c[0][1]).abs() * q.v_scale() <= coincident)
+    {
+        let dir = if wrap(c[1][0] - c[0][0]) > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        // The pcurve is a segment, uniform in angle: an edge that is not (a fitted B-spline circle) is `Other`.
+        let uniform = [0.125, 0.5]
+            .iter()
+            .zip(&ps[1..3])
+            .zip(&c[1..3])
+            .all(|((s, p), x)| {
+                q.lateral(*p) * wrap(x[0] - c[0][0] - dir * s * TAU).abs() <= coincident
+            });
+        if uniform {
+            return Ok(Run::Horizontal { v: c[0][1], dir });
+        }
+    }
+    let far = (0..ps.len())
+        .max_by(|&i, &j| q.lateral(ps[i]).total_cmp(&q.lateral(ps[j])))
+        .unwrap_or(0);
+    if (0..ps.len()).all(|k| q.lateral(ps[k]) * wrap(c[k][0] - c[far][0]).abs() <= coincident) {
+        return Ok(Run::Vertical {
+            v0: c[0][1],
+            v1: c[3][1],
+        });
+    }
+    Ok(Run::Other)
+}
+
+/// Append `POLYGON_SAMPLES` points of `pc`, from its start up to but not including its end.
+fn sample(pc: &Curve2D, out: &mut Vec<[f64; 2]>) -> Result<(), Error> {
+    let (a, b) = pc.domain();
+    for k in 0..POLYGON_SAMPLES {
+        let t = a.value() + (b.value() - a.value()) * k as f64 / POLYGON_SAMPLES as f64;
+        let q = pc
+            .evaluate(Param::new(t))
+            .map_err(|e| Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string())))?;
+        out.push([q.x.value(), q.y.value()]);
+    }
+    Ok(())
+}
+
+/// The signed area of a polygon, positive counter-clockwise. Each fan triangle from the first point takes
+/// its sign from the exact `orient3d` of the lifted points (ADR-0007) and its size from the cross product.
+fn signed_area(poly: &[[f64; 2]]) -> f64 {
+    let lift = |p: [f64; 2], z: f64| Point3 {
+        x: Length::new(p[0]),
+        y: Length::new(p[1]),
+        z: Length::new(z),
+    };
+    let Some(&p0) = poly.first() else {
+        return 0.0;
+    };
+    poly.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let size =
+                ((a[0] - p0[0]) * (b[1] - p0[1]) - (a[1] - p0[1]) * (b[0] - p0[0])).abs() / 2.0;
+            // A point above the plane lies on the positive side exactly when p0, a, b run counter-clockwise.
+            match orient3d(lift(p0, 0.0), lift(a, 0.0), lift(b, 0.0), lift(p0, 1.0)) {
+                Orientation::Positive => size,
+                Orientation::Negative => -size,
+                Orientation::Zero => 0.0,
+            }
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::tolerance::IMPORT_BOOLEAN;
+    use rumi_validate::{BrepChecks, Check, Validate};
+
+    #[test]
+    fn raw_trim_copies_keep_edge_and_direction() {
+        // oracle: by construction, a copied trim is the trim.
+        let t = RawTrim {
+            edge: 42,
+            forward: false,
+        };
+        let u = t;
+        assert_eq!((t.edge, t.forward), (42, false));
+        assert_eq!((u.edge, u.forward), (42, false));
+    }
+
+    fn read_fixture(stem: &str) -> StepModel {
+        let path = format!(
+            "{}/../../fixtures/step/{stem}.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+    }
+
+    /// The z range of a solid's vertices, and its x and y ranges.
+    fn bbox(b: &Brep) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in b.vertices() {
+            let p = [v.point.x.value(), v.point.y.value(), v.point.z.value()];
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    fn passes(stem: &str, b: &Brep) {
+        let r = b.validate();
+        assert!(r.is_pass(), "{stem}: {r}");
+        for c in Check::BREP {
+            assert!(r.ran().contains(&c), "{stem}: {c:?} did not run");
+        }
+    }
+
+    #[test]
+    fn cooke_ap242_chain_yields_the_five_named_solids() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step: SDR #3792 -> SHAPE_REPRESENTATION #3837 ('Lens 1')
+        // -> SRR #305 -> ABSR #44; five ABSRs #44-#48 hold one solid each (spec E3-06 coverage table).
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 5);
+        assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
+        assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
+    }
+
+    #[test]
+    fn cooke_ap242_chain_names_every_solid_from_its_sdr_product() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step: the SDR's param-0 product names the solid, so no solid
+        // reached through SDR #3792 -> SRR #305 -> ABSR carries an empty product name; 'Lens 1' is one of them.
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert!(m.solids.iter().all(|s| !s.product.is_empty()));
+        assert_eq!(m.solids.iter().filter(|s| s.product == "Lens 1").count(), 1);
+    }
+
+    #[test]
+    fn vertex_loop_one_millimetre_from_the_pole_is_unsupported() {
+        // oracle: closed-form, the sphere fixture's south pole is (0, 0, -10); a vertex at (1, 0, -10) lies 1 mm
+        // from it, far beyond COINCIDENT, so the pole-distance check refuses it.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(6.123233995737E-16,-1.499759782662E-31,-10.)",
+            "(1.,0.,-10.)",
+        );
+        assert_ne!(moved, text, "the fixture's vertex line changed");
+        let e = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn vertex_loop_at_the_centre_is_unsupported() {
+        // oracle: spec E3-06 coverage table, `VERTEX_LOOP` row: its vertex at a pole. The sphere fixture with
+        // the vertex moved to the centre lies on the frame's axis but not on the sphere.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(6.123233995737E-16,-1.499759782662E-31,-10.)",
+            "(0.,0.,0.)",
+        );
+        assert_ne!(moved, text, "the fixture's vertex line changed");
+        let e = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
+            "{e:?}"
+        );
+    }
+
+    /// A minimal STEP: two planar caps and a cylinder face bounded by two closed circles, no `SEAM_CURVE`:
+    /// the form the Cooke fixture's cylinders take.
+    fn seamless_cylinder_step() -> String {
+        // oracle: spec E3-06 "never a partial model"; a minimal STEP (two planar caps, one cylinder
+        // face bounded by two closed circles, no SEAM_CURVE) is the form the Cooke fixture's cylinders take.
+        let step = r####"ISO-10303-21;
+HEADER;
+FILE_NAME('Open CASCADE Shape Model','2026-10-06T00:00:00',('Author'),(
+    'Open CASCADE'),'Open CASCADE STEP processor 7.8','Open CASCADE 7.8'
+  ,'Unknown');
+FILE_DESCRIPTION(('Open CASCADE Model'),'2;1');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);
+#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);
+#4 = PRODUCT_DEFINITION_SHAPE('','',#5);
+#5 = PRODUCT_DEFINITION('design','',#6,#9);
+#6 = PRODUCT_DEFINITION_FORMATION('','',#7);
+#7 = PRODUCT('cyl','cyl','',(#8));
+#8 = PRODUCT_CONTEXT('',#2,'mechanical');
+#9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
+#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#15),#27);
+#15 = MANIFOLD_SOLID_BREP('',#16);
+#16 = CLOSED_SHELL('',(#100,#110,#120));
+#40 = CARTESIAN_POINT('',(0.,0.,0.));
+#41 = CARTESIAN_POINT('',(0.,0.,5.));
+#42 = DIRECTION('',(0.,0.,1.));
+#43 = DIRECTION('',(1.,0.,0.));
+#44 = AXIS2_PLACEMENT_3D('',#40,#42,#43);
+#45 = AXIS2_PLACEMENT_3D('',#41,#42,#43);
+#50 = CARTESIAN_POINT('',(10.,0.,0.));
+#51 = CARTESIAN_POINT('',(10.,0.,5.));
+#52 = VERTEX_POINT('',#50);
+#53 = VERTEX_POINT('',#51);
+#60 = CIRCLE('',#44,10.);
+#61 = CIRCLE('',#45,10.);
+#62 = EDGE_CURVE('',#52,#52,#60,.T.);
+#63 = EDGE_CURVE('',#53,#53,#61,.T.);
+#70 = PLANE('',#44);
+#71 = PLANE('',#45);
+#72 = CYLINDRICAL_SURFACE('',#44,10.);
+#100 = ADVANCED_FACE('',(#101),#70,.F.);
+#101 = FACE_BOUND('',#102,.T.);
+#102 = EDGE_LOOP('',(#103));
+#103 = ORIENTED_EDGE('',*,*,#62,.F.);
+#110 = ADVANCED_FACE('',(#111),#71,.T.);
+#111 = FACE_BOUND('',#112,.T.);
+#112 = EDGE_LOOP('',(#113));
+#113 = ORIENTED_EDGE('',*,*,#63,.T.);
+#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);
+#121 = FACE_BOUND('',#122,.T.);
+#122 = EDGE_LOOP('',(#123));
+#123 = ORIENTED_EDGE('',*,*,#62,.T.);
+#124 = FACE_BOUND('',#125,.T.);
+#125 = EDGE_LOOP('',(#126));
+#126 = ORIENTED_EDGE('',*,*,#63,.F.);
+#27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) 
+GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) GLOBAL_UNIT_ASSIGNED_CONTEXT(
+(#28,#29,#30)) REPRESENTATION_CONTEXT('Context #1',
+  '3D Context with UNIT and UNCERTAINTY') );
+#28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#28,'distance_accuracy_value','confusion accuracy');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        step.to_string()
+    }
+
+    /// A 10 mm cube whose top face is a single-bound bicubic `B_SPLINE_SURFACE_WITH_KNOTS` (a flat
+    /// net) with `B_SPLINE_CURVE_WITH_KNOTS` edges: the form of a Cooke cap (face #241).
+    fn bspline_cap_step() -> String {
+        // oracle: fixture Cooke Triplet Barrel Demo face #241, a single-bound bicubic cap; the net is the
+        // plane z = 10 so the cube's faces, edges and vertices are known by construction (6, 12, 8).
+        let step = r####"ISO-10303-21;
+HEADER;
+FILE_NAME('cap','2026-10-16T00:00:00',('Author'),('Org'),'rumi','rumi','Unknown');
+FILE_DESCRIPTION(('cap'),'2;1');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);
+#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);
+#4 = PRODUCT_DEFINITION_SHAPE('','',#5);
+#5 = PRODUCT_DEFINITION('design','',#6,#9);
+#6 = PRODUCT_DEFINITION_FORMATION('','',#7);
+#7 = PRODUCT('cap','cap','',(#8));
+#8 = PRODUCT_CONTEXT('',#2,'mechanical');
+#9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
+#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#15),#900);
+#15 = MANIFOLD_SOLID_BREP('',#16);
+#16 = CLOSED_SHELL('',(#163,#172,#181,#190,#199,#208));
+#21 = CARTESIAN_POINT('',(0.,0.,10.));
+#31 = VERTEX_POINT('',#21);
+#22 = CARTESIAN_POINT('',(10.,0.,10.));
+#32 = VERTEX_POINT('',#22);
+#23 = CARTESIAN_POINT('',(10.,10.,10.));
+#33 = VERTEX_POINT('',#23);
+#24 = CARTESIAN_POINT('',(0.,10.,10.));
+#34 = VERTEX_POINT('',#24);
+#25 = CARTESIAN_POINT('',(0.,0.,0.));
+#35 = VERTEX_POINT('',#25);
+#26 = CARTESIAN_POINT('',(10.,0.,0.));
+#36 = VERTEX_POINT('',#26);
+#27 = CARTESIAN_POINT('',(10.,10.,0.));
+#37 = VERTEX_POINT('',#27);
+#28 = CARTESIAN_POINT('',(0.,10.,0.));
+#38 = VERTEX_POINT('',#28);
+#40 = DIRECTION('',(1.,0.,0.));
+#41 = DIRECTION('',(0.,1.,0.));
+#42 = DIRECTION('',(0.,0.,1.));
+#43 = DIRECTION('',(-1.,0.,0.));
+#44 = DIRECTION('',(0.,-1.,0.));
+#45 = DIRECTION('',(0.,0.,-1.));
+#50 = VECTOR('',#40,1.);
+#102 = CARTESIAN_POINT('',(0,0,10));
+#103 = CARTESIAN_POINT('',(3.33333333333,0,10));
+#104 = CARTESIAN_POINT('',(6.66666666667,0,10));
+#105 = CARTESIAN_POINT('',(10,0,10));
+#100 = B_SPLINE_CURVE_WITH_KNOTS('',3,(#102,#103,#104,#105),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);
+#101 = EDGE_CURVE('',#31,#32,#100,.T.);
+#108 = CARTESIAN_POINT('',(10,0,10));
+#109 = CARTESIAN_POINT('',(10,3.33333333333,10));
+#110 = CARTESIAN_POINT('',(10,6.66666666667,10));
+#111 = CARTESIAN_POINT('',(10,10,10));
+#106 = B_SPLINE_CURVE_WITH_KNOTS('',3,(#108,#109,#110,#111),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);
+#107 = EDGE_CURVE('',#32,#33,#106,.T.);
+#114 = CARTESIAN_POINT('',(10,10,10));
+#115 = CARTESIAN_POINT('',(6.66666666667,10,10));
+#116 = CARTESIAN_POINT('',(3.33333333333,10,10));
+#117 = CARTESIAN_POINT('',(0,10,10));
+#112 = B_SPLINE_CURVE_WITH_KNOTS('',3,(#114,#115,#116,#117),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);
+#113 = EDGE_CURVE('',#33,#34,#112,.T.);
+#120 = CARTESIAN_POINT('',(0,10,10));
+#121 = CARTESIAN_POINT('',(0,6.66666666667,10));
+#122 = CARTESIAN_POINT('',(0,3.33333333333,10));
+#123 = CARTESIAN_POINT('',(0,0,10));
+#118 = B_SPLINE_CURVE_WITH_KNOTS('',3,(#120,#121,#122,#123),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);
+#119 = EDGE_CURVE('',#34,#31,#118,.T.);
+#124 = LINE('',#21,#50);
+#125 = EDGE_CURVE('',#31,#35,#124,.T.);
+#126 = LINE('',#22,#50);
+#127 = EDGE_CURVE('',#32,#36,#126,.T.);
+#128 = LINE('',#23,#50);
+#129 = EDGE_CURVE('',#33,#37,#128,.T.);
+#130 = LINE('',#24,#50);
+#131 = EDGE_CURVE('',#34,#38,#130,.T.);
+#132 = LINE('',#25,#50);
+#133 = EDGE_CURVE('',#35,#36,#132,.T.);
+#134 = LINE('',#26,#50);
+#135 = EDGE_CURVE('',#36,#37,#134,.T.);
+#136 = LINE('',#27,#50);
+#137 = EDGE_CURVE('',#37,#38,#136,.T.);
+#138 = LINE('',#28,#50);
+#139 = EDGE_CURVE('',#38,#35,#138,.T.);
+#140 = ORIENTED_EDGE('',*,*,#101,.T.);
+#141 = ORIENTED_EDGE('',*,*,#107,.T.);
+#142 = ORIENTED_EDGE('',*,*,#113,.T.);
+#143 = ORIENTED_EDGE('',*,*,#119,.T.);
+#144 = EDGE_LOOP('',(#140,#141,#142,#143));
+#145 = FACE_OUTER_BOUND('',#144,.T.);
+#146 = CARTESIAN_POINT('',(0,0,10.));
+#147 = CARTESIAN_POINT('',(0,3.33333333333,10.));
+#148 = CARTESIAN_POINT('',(0,6.66666666667,10.));
+#149 = CARTESIAN_POINT('',(0,10,10.));
+#150 = CARTESIAN_POINT('',(3.33333333333,0,10.));
+#151 = CARTESIAN_POINT('',(3.33333333333,3.33333333333,10.));
+#152 = CARTESIAN_POINT('',(3.33333333333,6.66666666667,10.));
+#153 = CARTESIAN_POINT('',(3.33333333333,10,10.));
+#154 = CARTESIAN_POINT('',(6.66666666667,0,10.));
+#155 = CARTESIAN_POINT('',(6.66666666667,3.33333333333,10.));
+#156 = CARTESIAN_POINT('',(6.66666666667,6.66666666667,10.));
+#157 = CARTESIAN_POINT('',(6.66666666667,10,10.));
+#158 = CARTESIAN_POINT('',(10,0,10.));
+#159 = CARTESIAN_POINT('',(10,3.33333333333,10.));
+#160 = CARTESIAN_POINT('',(10,6.66666666667,10.));
+#161 = CARTESIAN_POINT('',(10,10,10.));
+#162 = B_SPLINE_SURFACE_WITH_KNOTS('',3,3,((#146,#147,#148,#149),(#150,#151,#152,#153),(#154,#155,#156,#157),(#158,#159,#160,#161)),.UNSPECIFIED.,.F.,.F.,.F.,(4,4),(4,4),(0.,1.),(0.,1.),.UNSPECIFIED.);
+#163 = ADVANCED_FACE('',(#145),#162,.T.);
+#164 = ORIENTED_EDGE('',*,*,#139,.F.);
+#165 = ORIENTED_EDGE('',*,*,#137,.F.);
+#166 = ORIENTED_EDGE('',*,*,#135,.F.);
+#167 = ORIENTED_EDGE('',*,*,#133,.F.);
+#168 = EDGE_LOOP('',(#164,#165,#166,#167));
+#169 = FACE_OUTER_BOUND('',#168,.T.);
+#170 = AXIS2_PLACEMENT_3D('',#25,#45,#40);
+#171 = PLANE('',#170);
+#172 = ADVANCED_FACE('',(#169),#171,.T.);
+#173 = ORIENTED_EDGE('',*,*,#133,.T.);
+#174 = ORIENTED_EDGE('',*,*,#127,.F.);
+#175 = ORIENTED_EDGE('',*,*,#101,.F.);
+#176 = ORIENTED_EDGE('',*,*,#125,.T.);
+#177 = EDGE_LOOP('',(#173,#174,#175,#176));
+#178 = FACE_OUTER_BOUND('',#177,.T.);
+#179 = AXIS2_PLACEMENT_3D('',#25,#44,#40);
+#180 = PLANE('',#179);
+#181 = ADVANCED_FACE('',(#178),#180,.T.);
+#182 = ORIENTED_EDGE('',*,*,#135,.T.);
+#183 = ORIENTED_EDGE('',*,*,#129,.F.);
+#184 = ORIENTED_EDGE('',*,*,#107,.F.);
+#185 = ORIENTED_EDGE('',*,*,#127,.T.);
+#186 = EDGE_LOOP('',(#182,#183,#184,#185));
+#187 = FACE_OUTER_BOUND('',#186,.T.);
+#188 = AXIS2_PLACEMENT_3D('',#26,#40,#41);
+#189 = PLANE('',#188);
+#190 = ADVANCED_FACE('',(#187),#189,.T.);
+#191 = ORIENTED_EDGE('',*,*,#137,.T.);
+#192 = ORIENTED_EDGE('',*,*,#131,.F.);
+#193 = ORIENTED_EDGE('',*,*,#113,.F.);
+#194 = ORIENTED_EDGE('',*,*,#129,.T.);
+#195 = EDGE_LOOP('',(#191,#192,#193,#194));
+#196 = FACE_OUTER_BOUND('',#195,.T.);
+#197 = AXIS2_PLACEMENT_3D('',#27,#41,#40);
+#198 = PLANE('',#197);
+#199 = ADVANCED_FACE('',(#196),#198,.T.);
+#200 = ORIENTED_EDGE('',*,*,#139,.T.);
+#201 = ORIENTED_EDGE('',*,*,#125,.F.);
+#202 = ORIENTED_EDGE('',*,*,#119,.F.);
+#203 = ORIENTED_EDGE('',*,*,#131,.T.);
+#204 = EDGE_LOOP('',(#200,#201,#202,#203));
+#205 = FACE_OUTER_BOUND('',#204,.T.);
+#206 = AXIS2_PLACEMENT_3D('',#28,#43,#41);
+#207 = PLANE('',#206);
+#208 = ADVANCED_FACE('',(#205),#207,.T.);
+#900 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) 
+GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) GLOBAL_UNIT_ASSIGNED_CONTEXT(
+(#901,#902,#903)) REPRESENTATION_CONTEXT('Context #1',
+  '3D Context with UNIT and UNCERTAINTY') );
+#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#902 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#903 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#904 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#901,'distance_accuracy_value','confusion accuracy');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        step.to_string()
+    }
+
+    #[test]
+    fn bspline_cap_reads() {
+        let m = read(bspline_cap_step().as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("bspline_cap", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (6, 12));
+    }
+
+    /// The control points of a closed cubic B-spline rim of radius `r` at height `z`: two Bezier halves
+    /// of a circle, `P0 == P6`, as points `#base+1..#base+7` and the curve `#base`.
+    fn rim(base: u32, r: f64, z: f64) -> String {
+        let k = 4.0 * r / 3.0;
+        let pts = [
+            (r, 0.0),
+            (r, k),
+            (-r, k),
+            (-r, 0.0),
+            (-r, -k),
+            (r, -k),
+            (r, 0.0),
+        ];
+        let mut s = String::new();
+        for (i, (x, y)) in pts.iter().enumerate() {
+            s += &format!(
+                "#{} = CARTESIAN_POINT('',({x:?},{y:?},{z:?}));\n",
+                base + 1 + i as u32
+            );
+        }
+        let refs: Vec<String> = (1..=7).map(|i| format!("#{}", base + i)).collect();
+        s += &format!(
+            "#{base} = B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.T.,.F.,(4,3,4),(0.,0.5,1.),.UNSPECIFIED.);\n",
+            refs.join(",")
+        );
+        s
+    }
+
+    /// A ruled `B_SPLINE_SURFACE_WITH_KNOTS` (3 x 1) closed in u between the rims `#a` (v = 0) and `#b` (v = 1).
+    fn ruled(id: u32, a: u32, b: u32) -> String {
+        let rows: Vec<String> = (1..=7)
+            .map(|i| format!("(#{},#{})", a + i, b + i))
+            .collect();
+        format!(
+            "#{id} = B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.RULED_SURF.,.T.,.F.,.F.,(4,3,4),(2,2),(0.,0.5,1.),(0.,1.),.UNSPECIFIED.);\n",
+            rows.join(",")
+        )
+    }
+
+    /// A solid disc of radius 10 and height 5 whose top is a flat ring (r 5 to 10) round a disc, and whose
+    /// wall and ring are `B_SPLINE_SURFACE_WITH_KNOTS` faces closed in u with two closed rims and no seam edge:
+    /// the form of the Cooke's face #239.
+    fn closed_bspline_annulus_step() -> String {
+        // oracle: fixture Cooke face #239 on surface #231 (a ruled annulus over knot range 0..1, each rim one
+        // closed edge); the counts are by construction: V 3 (one per rim), E 5 (three rims and one synthesised
+        // seam for each of the two faces), F 4, so V - E + F = 2.
+        let base = seamless_cylinder_step();
+        let head = base.split("#40 = ").next().unwrap();
+        let tail = &base[base.find("#27 = ").unwrap()..];
+        let mut s = head.replace("(#100,#110,#120)", "(#100,#110,#120,#130)");
+        s += "#40 = CARTESIAN_POINT('',(0.,0.,0.));\n#41 = CARTESIAN_POINT('',(0.,0.,5.));\n\
+              #42 = DIRECTION('',(0.,0.,1.));\n#43 = DIRECTION('',(1.,0.,0.));\n\
+              #44 = AXIS2_PLACEMENT_3D('',#40,#42,#43);\n#45 = AXIS2_PLACEMENT_3D('',#41,#42,#43);\n\
+              #50 = CARTESIAN_POINT('',(10.,0.,0.));\n#51 = CARTESIAN_POINT('',(10.,0.,5.));\n\
+              #55 = CARTESIAN_POINT('',(5.,0.,5.));\n\
+              #52 = VERTEX_POINT('',#50);\n#53 = VERTEX_POINT('',#51);\n#54 = VERTEX_POINT('',#55);\n\
+              #62 = EDGE_CURVE('',#52,#52,#200,.T.);\n#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+              #64 = EDGE_CURVE('',#54,#54,#220,.T.);\n\
+              #70 = PLANE('',#44);\n#71 = PLANE('',#45);\n";
+        s += &rim(200, 10.0, 0.0);
+        s += &rim(210, 10.0, 5.0);
+        s += &rim(220, 5.0, 5.0);
+        s += &ruled(230, 200, 210);
+        s += &ruled(231, 220, 210);
+        s += "#100 = ADVANCED_FACE('',(#101),#70,.F.);\n#101 = FACE_BOUND('',#102,.T.);\n\
+              #102 = EDGE_LOOP('',(#103));\n#103 = ORIENTED_EDGE('',*,*,#62,.F.);\n\
+              #110 = ADVANCED_FACE('',(#111),#71,.T.);\n#111 = FACE_BOUND('',#112,.T.);\n\
+              #112 = EDGE_LOOP('',(#113));\n#113 = ORIENTED_EDGE('',*,*,#64,.T.);\n\
+              #120 = ADVANCED_FACE('',(#121,#124),#230,.T.);\n#121 = FACE_BOUND('',#122,.T.);\n\
+              #122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+              #124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n\
+              #126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+              #130 = ADVANCED_FACE('',(#131,#134),#231,.F.);\n#131 = FACE_BOUND('',#132,.T.);\n\
+              #132 = EDGE_LOOP('',(#133));\n#133 = ORIENTED_EDGE('',*,*,#63,.T.);\n\
+              #134 = FACE_BOUND('',#135,.T.);\n#135 = EDGE_LOOP('',(#136));\n\
+              #136 = ORIENTED_EDGE('',*,*,#64,.F.);\n";
+        s += tail;
+        s
+    }
+
+    thread_local! {
+        /// The uv hints `closed_seam_trims` passed to `fit_from`, in call order.
+        pub(super) static SEAM_HINTS: std::cell::RefCell<Vec<Option<[f64; 2]>>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn closed_seam_hint_carries_the_rim_v() {
+        // oracle: by construction, the hint's v equals the rim's start v. The annulus wall's rims sit at
+        // v = 0 and v = 1 (the ruled surface's two rows); the cap's second face starts on the v = 1 rim.
+        SEAM_HINTS.with(|h| h.borrow_mut().clear());
+        read(
+            closed_bspline_annulus_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let hints = SEAM_HINTS.with(|h| h.borrow().clone());
+        let vs: Vec<f64> = hints.iter().flatten().map(|h| h[1]).collect();
+        assert!(!vs.is_empty(), "no hints recorded");
+        assert!(
+            vs.iter()
+                .any(|v| (v - 1.0).abs() <= KNOT_ROUND_OFF.param().value()),
+            "no hint carries a rim at v = 1: {vs:?}"
+        );
+    }
+
+    #[test]
+    fn closed_bspline_annulus_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as amended, "Poles, seams, the whole sphere"; fixture: Cooke face #239, a ruled
+        // annulus closed in u with two closed rims and no seam edge. The seam counts once per face.
+        let m = read(
+            closed_bspline_annulus_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("closed bspline annulus", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (4, 5));
+    }
+
+    /// A minimal STEP holding the Cooke's solid "Lens 1" (shell #265: faces #239, #240, #241): the shell's
+    /// entities copied from the fixture with their 12-digit coordinates, in the fixture's metres.
+    fn cooke_lens_1_step() -> String {
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let data = &text[text.find("DATA;").unwrap() + 5..];
+        let mut ents = std::collections::BTreeMap::new();
+        for stmt in data.split(';') {
+            let flat: String = stmt.split_whitespace().collect();
+            if let Some((id, body)) = flat.split_once('=')
+                && let Some(id) = id.strip_prefix('#').and_then(|n| n.parse::<u32>().ok())
+            {
+                ents.insert(id, body.to_string());
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut todo = vec![265_u32];
+        while let Some(id) = todo.pop() {
+            if seen.insert(id) {
+                let body = &ents[&id];
+                for r in body.split('#').skip(1) {
+                    let n: String = r.chars().take_while(char::is_ascii_digit).collect();
+                    todo.push(n.parse().unwrap());
+                }
+            }
+        }
+        let mut s = String::from(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'),'2;1');\nFILE_NAME('Lens 1','2026-10-09T00:00:00',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n\
+             #1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);\n\
+             #2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');\n\
+             #3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);\n#4 = PRODUCT_DEFINITION_SHAPE('','',#5);\n\
+             #5 = PRODUCT_DEFINITION('design','',#6,#9);\n#6 = PRODUCT_DEFINITION_FORMATION('','',#7);\n\
+             #7 = PRODUCT('Lens 1','Lens 1','',(#8));\n#8 = PRODUCT_CONTEXT('',#2,'mechanical');\n\
+             #9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');\n\
+             #10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#295),#27);\n\
+             #27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) \
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#28,#29,#30)) REPRESENTATION_CONTEXT('Lens 1','3D') );\n\
+             #28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) );\n\
+             #29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n\
+             #30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n\
+             #31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.E-5),#28,'distance_accuracy_value','x');\n\
+             #295 = MANIFOLD_SOLID_BREP('Lens 1',#265);\n",
+        );
+        for id in seen {
+            s += &format!("#{id} = {};\n", ents[&id]);
+        }
+        s + "ENDSEC;\nEND-ISO-10303-21;\n"
+    }
+
+    #[test]
+    fn cooke_ruled_annulus_reads_with_a_synthesised_seam() {
+        // oracle: fixture Cooke face #239 on surface #231 (a ruled annulus over knot range 0..1, closed in u,
+        // each rim one closed edge), its entities copied with their 12-digit coordinates. Faces #239, #240
+        // and #241; vertices 2, edges 2 rims plus the one synthesised seam; V - E + F = 2 - 3 + 3 = 2.
+        let m = read(cooke_lens_1_step().as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("Lens 1", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn seamless_cylinder_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as amended, "Poles, seams, the whole sphere"; fixture: the Cooke record's
+        // 3 faces and 3 edges per lens (two circles and the one synthesised seam).
+        let m = read(
+            seamless_cylinder_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap();
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("seamless cylinder", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn circle_rim_classifies_horizontal() {
+        // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": a full
+        // `circle_arc_3d` on a cylinder is a Horizontal run, and the seamless fixture's rims are not
+        // off-analytic. Pins the 0.125 and 0.5 sample fractions against `circle_arc_3d`'s knot layout.
+        let tol = IMPORT_BOOLEAN;
+        let text = seamless_cylinder_step();
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let q = g.quadric(72).unwrap();
+        let Shape::Cylinder(r) = q.shape else {
+            panic!("#72 is a cylinder");
+        };
+        let arc = circle_arc_3d(&q.frame, r, Param::new(0.0), Param::new(TAU)).unwrap();
+        for reversed in [false, true] {
+            let run = classify(&q, &arc, reversed, tol).unwrap();
+            assert!(matches!(run, Run::Horizontal { .. }), "reversed {reversed}");
+        }
+
+        let mut s = Solid {
+            g: &g,
+            ix: g.instances(),
+            b: BrepBuilder::new(BrepChecks),
+            tol,
+            vertices: HashMap::new(),
+            edges: HashMap::new(),
+            used_vertices: HashSet::new(),
+            used_edges: HashSet::new(),
+            inner_loops: 0,
+        };
+        // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
+        s.face(120).unwrap();
+        for b in [121, 124] {
+            let mut bound = s.bound(b).unwrap();
+            bound.trims.push(RawTrim {
+                edge: SYNTHESISED_SEAM,
+                forward: true,
+            });
+            assert!(
+                !s.synthesised_off_analytic(&q, &bound).unwrap(),
+                "bound #{b}"
+            );
+        }
+    }
+
+    #[test]
+    fn seamless_cone_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
+        // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
+        // height, so the semi-angle is atan(0.2).
+        let step = seamless_cylinder_step()
+            .replace(
+                "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                "#51 = CARTESIAN_POINT('',(11.,0.,5.));",
+            )
+            .replace("#61 = CIRCLE('',#45,10.);", "#61 = CIRCLE('',#45,11.);")
+            .replace(
+                "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                "#72 = CONICAL_SURFACE('',#44,10.,0.19739555984988078);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("seamless cone", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn seamless_face_with_one_bound_is_unsupported_naming_its_surface() {
+        // oracle: spec E3-06 Errors table: `id` is the entity's instance number, here the CYLINDRICAL_SURFACE #72
+        // and not its face #120. One closed circle is not the two-circle form the seam rule covers.
+        let step = seamless_cylinder_step().replace("(#121,#124),#72", "(#121),#72");
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn bar_builds_one_solid() {
+        // oracle: closed-form fixtures/step/bar.geo, a 10 x 10 x 100 mm box at the origin.
+        let m = read_fixture("bar");
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("bar", b);
+        assert_eq!(
+            (b.faces().len(), b.edges().len(), b.vertices().len()),
+            (6, 12, 8)
+        );
+        assert_eq!(b.solids().len(), 1);
+        assert_eq!(b.shells()[0].genus, 0);
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        let (lo, hi) = bbox(b);
+        for k in 0..3 {
+            assert!(lo[k].abs() <= tol, "{lo:?}");
+            assert!((hi[k] - [10.0, 10.0, 100.0][k]).abs() <= tol, "{hi:?}");
+        }
+    }
+
+    #[test]
+    fn nested_assembly_is_unsupported() {
+        // oracle: spec E3-06 "Units and placements": a part under a sub-assembly is refused, not composed.
+        // two_slab's NAUO #376 relates #5 to #31; a third one relating #31 to #380 makes #31 a sub-assembly.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        let nested = format!(
+            "{}#900 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','','',#31,#380,$);\n{}",
+            &text[..at],
+            &text[at..]
+        );
+        let e = read(nested.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" && *id == 900),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn unreached_brep_with_voids_is_unsupported() {
+        // oracle: spec E3-06 "never a partial model": a solid entity no product chain reaches is refused, not dropped.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        for solid in ["BREP_WITH_VOIDS('',#38,())", "FACETED_BREP('',#38)"] {
+            let extra = format!(
+                "{}#901 = {solid};\n#902 = SHAPE_REPRESENTATION('',(#901),$);\n{}",
+                &text[..at],
+                &text[at..]
+            );
+            let e = read(extra.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+            assert!(
+                matches!(&e, Error::Unsupported { id, .. } if *id == 901),
+                "{solid}: {e:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn placement_with_a_bad_origin_is_reported() {
+        // oracle: spec E3-06 "Units and placements": a placement origin is three coordinates; two_slab's
+        // #12 is the origin of the AXIS2_PLACEMENT_3D #11 that ITEM_DEFINED_TRANSFORMATION #374 names.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let bad = text.replace(
+            "#12 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#12 = CARTESIAN_POINT('',(0.,0.));",
+        );
+        assert_ne!(bad, text);
+        let e = read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::BadParameter { id, entity, .. } if *id == 12 && *entity == "CARTESIAN_POINT"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn two_slab_places_its_second_solid() {
+        // oracle: fixture fixtures/step/two_slab.py: metal z 0..30, glass z 30..50, both 10 x 10 in x and y.
+        let m = read_fixture("two_slab");
+        let names: Vec<_> = m.solids.iter().map(|s| s.product.as_str()).collect();
+        assert_eq!(names, ["metal", "glass"]);
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        for (s, (z0, z1)) in m.solids.iter().zip([(0.0, 30.0), (30.0, 50.0)]) {
+            passes(&s.product, &s.brep);
+            assert!(s.occurrence.is_some());
+            let (lo, hi) = bbox(&s.brep);
+            for (got, want) in [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]
+                .into_iter()
+                .zip([0.0, 0.0, z0, 10.0, 10.0, z1])
+            {
+                assert!((got - want).abs() <= tol, "{}: {lo:?} {hi:?}", s.product);
+            }
+        }
+    }
+
+    #[test]
+    fn absr_reached_twice_is_built_once() {
+        // oracle: by construction, a minimal STEP with one ABSR holding one MANIFOLD_SOLID_BREP, reached by
+        // two SDRs (#3 directly, #200 through SHAPE_REPRESENTATION #900 -> SRR #901); both name one solid.
+        let text = seamless_cylinder_step();
+        let mut two = text.clone();
+        let end = two.rfind("ENDSEC;").unwrap();
+        two.insert_str(
+            end,
+            "#200 = SHAPE_DEFINITION_REPRESENTATION(#4,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#40),#27);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#10);\n",
+        );
+        assert_ne!(two, text);
+        let m = read(two.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), 1);
+    }
+
+    #[test]
+    fn ap242_chain_part_keeps_its_placement() {
+        // oracle: fixture two_slab.step, part "metal" rewritten to the AP242 chain as CR #946 gives it
+        // (SDR -> SHAPE_REPRESENTATION #900 -> plain SRR #901 -> ABSR #36; the CDSR names #900); the expected
+        // occurrence and placed bbox come from reading the original file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let original = read_fixture("two_slab");
+        let want = &original.solids[0];
+        assert_eq!(want.product, "metal");
+        assert!(want.occurrence.is_some());
+        let mut rewritten = text
+            .replace(
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);",
+            )
+            .replace(
+                "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+                "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+            );
+        assert_ne!(rewritten, text);
+        let end = rewritten.rfind("ENDSEC;").unwrap();
+        rewritten.insert_str(
+            end,
+            "#900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);\n",
+        );
+        let m = read(rewritten.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
+        assert_eq!(got.occurrence, want.occurrence);
+        assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn ap242_and_direct_sdr_keep_the_placement() {
+        // oracle: fixture two_slab.step, part "metal" rewritten as CR #958 gives it: the CDSR names #900, a
+        // second SDR #9200 reaches #900 -> SRR #901 -> ABSR #36, and the direct SDR #29 -> #36 is kept; the
+        // expected occurrence and placed bbox come from reading the original file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let original = read_fixture("two_slab");
+        let want = &original.solids[0];
+        assert_eq!(want.product, "metal");
+        assert!(want.occurrence.is_some());
+        let mut rewritten = text.replace(
+            "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+            "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+        );
+        assert_ne!(rewritten, text);
+        let end = rewritten.rfind("ENDSEC;").unwrap();
+        rewritten.insert_str(
+            end,
+            "#9200 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);\n",
+        );
+        let m = read(rewritten.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let metal: Vec<_> = m.solids.iter().filter(|s| s.product == "metal").collect();
+        assert_eq!(metal.len(), 1);
+        assert_eq!(metal[0].occurrence, want.occurrence);
+        assert_eq!(bbox(&metal[0].brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn every_planar_fixture_passes_check_brep() {
+        for stem in ["bar", "two_slab", "cutters", "overlap3"] {
+            let m = read_fixture(stem);
+            assert!(!m.solids.is_empty(), "{stem}");
+            for s in &m.solids {
+                passes(stem, &s.brep);
+            }
+        }
+    }
+
+    /// What a frame file gets wrong, if anything.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fault {
+        None,
+        /// Both bounds of the top face are `FACE_OUTER_BOUND`.
+        TwoOuter,
+        /// The shell leaves out one face.
+        DropFace,
+        /// The shell names an instance that does not exist.
+        MissingFace,
+        /// One vertex point has two coordinates.
+        ShortPoint,
+        /// The length unit is micrometres, which the reader does not support.
+        MicroUnit,
+    }
+
+    /// The options of [`frame`].
+    #[derive(Clone, Copy)]
+    struct Frame {
+        /// Every `ADVANCED_FACE` is `.F.` and every plane axis is flipped.
+        face_flip: bool,
+        /// Every bound is `.F.`, its loop listed backwards.
+        bound_flip: bool,
+        /// Every `EDGE_CURVE` is `.F.`, its line running from end to start.
+        edge_flip: bool,
+        /// Coordinates in metres, not millimetres.
+        metres: bool,
+        fault: Fault,
+    }
+
+    const PLAIN: Frame = Frame {
+        face_flip: false,
+        bound_flip: false,
+        edge_flip: false,
+        metres: false,
+        fault: Fault::None,
+    };
+
+    fn sub(a: V, b: V) -> V {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    /// A 30 x 30 x 10 mm frame with a 10 x 10 hole through it (0..30, hole 10..20), as minimal STEP.
+    fn frame(o: Frame) -> String {
+        let k = if o.metres { 1e-3 } else { 1.0 };
+        let mut lines: Vec<String> = Vec::new();
+        let mut next = 0u64;
+        let mut add = |lines: &mut Vec<String>, body: String| -> u64 {
+            next += 1;
+            lines.push(format!("#{next}={body};"));
+            next
+        };
+        let unit = if o.fault == Fault::MicroUnit {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MICRO.,.METRE.))"
+        } else if o.metres {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.))"
+        } else {
+            "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))"
+        };
+        add(&mut lines, unit.into());
+        let pt = |lines: &mut Vec<String>,
+                  add: &mut dyn FnMut(&mut Vec<String>, String) -> u64,
+                  p: V| {
+            add(
+                lines,
+                format!(
+                    "CARTESIAN_POINT('',({:?},{:?},{:?}))",
+                    p[0] * k,
+                    p[1] * k,
+                    p[2] * k
+                ),
+            )
+        };
+        let dir = |lines: &mut Vec<String>,
+                   add: &mut dyn FnMut(&mut Vec<String>, String) -> u64,
+                   d: V| {
+            add(
+                lines,
+                format!("DIRECTION('',({:?},{:?},{:?}))", d[0], d[1], d[2]),
+            )
+        };
+        // Vertices 0..8 are the outer corners (bottom ring, top ring), 8..16 the hole's.
+        let ring = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
+        let hole = [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0]];
+        let mut corner: Vec<V> = Vec::new();
+        for r in [&ring, &hole] {
+            for z in [0.0, 10.0] {
+                for c in r {
+                    corner.push([c[0], c[1], z]);
+                }
+            }
+        }
+        let mut vertex = Vec::new();
+        for (i, c) in corner.iter().enumerate() {
+            let p = if i == 0 && o.fault == Fault::ShortPoint {
+                add(&mut lines, "CARTESIAN_POINT('',(0.,0.))".into())
+            } else {
+                pt(&mut lines, &mut add, *c)
+            };
+            vertex.push(add(&mut lines, format!("VERTEX_POINT('',#{p})")));
+        }
+        let at = |ringno: usize, z: usize, i: usize| ringno * 8 + z * 4 + i % 4;
+        // Faces: (outward normal, loops as vertex cycles).
+        let mut faces: Vec<(V, Vec<Vec<usize>>)> = Vec::new();
+        for (z, n) in [(0, [0.0, 0.0, -1.0]), (1, [0.0, 0.0, 1.0])] {
+            faces.push((
+                n,
+                vec![
+                    (0..4).map(|i| at(0, z, i)).collect(),
+                    (0..4).map(|i| at(1, z, i)).collect(),
+                ],
+            ));
+        }
+        let side =
+            |r: usize, i: usize| vec![at(r, 0, i), at(r, 0, i + 1), at(r, 1, i + 1), at(r, 1, i)];
+        for (i, n) in [
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            faces.push((n, vec![side(0, i)]));
+        }
+        for (i, n) in [
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            faces.push((n, vec![side(1, i)]));
+        }
+        // Edges by vertex pair, start the lower index.
+        let mut edge: std::collections::BTreeMap<(usize, usize), u64> = Default::default();
+        let mut face_ids = Vec::new();
+        for (n, loops) in &faces {
+            let mut bounds = Vec::new();
+            for (li, cyc) in loops.iter().enumerate() {
+                // Counter-clockwise about the outward normal for the outer loop, clockwise for a hole.
+                let mut cyc = cyc.clone();
+                let mut turn = 0.0;
+                for i in 0..cyc.len() {
+                    let (a, b, c) = (
+                        corner[cyc[i]],
+                        corner[cyc[(i + 1) % cyc.len()]],
+                        corner[cyc[(i + 2) % cyc.len()]],
+                    );
+                    let w = cross(sub(b, a), sub(c, b));
+                    turn += w[0] * n[0] + w[1] * n[1] + w[2] * n[2];
+                }
+                if (turn > 0.0) != (li == 0) {
+                    cyc.reverse();
+                }
+                let mut oriented = Vec::new();
+                for i in 0..cyc.len() {
+                    let (a, b) = (cyc[i], cyc[(i + 1) % cyc.len()]);
+                    let key = (a.min(b), a.max(b));
+                    let ec = *edge.entry(key).or_insert_with(|| {
+                        let (s, e) = (corner[key.0], corner[key.1]);
+                        let (from, to) = if o.edge_flip { (e, s) } else { (s, e) };
+                        let p = pt(&mut lines, &mut add, from);
+                        let d = dir(&mut lines, &mut add, unit_vector(sub(to, from)));
+                        let v = add(&mut lines, format!("VECTOR('',#{d},1.)"));
+                        let l = add(&mut lines, format!("LINE('',#{p},#{v})"));
+                        let sense = if o.edge_flip { ".F." } else { ".T." };
+                        add(
+                            &mut lines,
+                            format!(
+                                "EDGE_CURVE('',#{},#{},#{l},{sense})",
+                                vertex[key.0], vertex[key.1]
+                            ),
+                        )
+                    });
+                    let forward = a == key.0;
+                    oriented.push((ec, forward));
+                }
+                if o.bound_flip {
+                    oriented.reverse();
+                }
+                let oes: Vec<String> = oriented
+                    .iter()
+                    .map(|&(ec, forward)| {
+                        let flag = if forward != o.bound_flip {
+                            ".T."
+                        } else {
+                            ".F."
+                        };
+                        let id = add(&mut lines, format!("ORIENTED_EDGE('',*,*,#{ec},{flag})"));
+                        format!("#{id}")
+                    })
+                    .collect();
+                let lp = add(&mut lines, format!("EDGE_LOOP('',({}))", oes.join(",")));
+                let outer = li == 0 || (o.fault == Fault::TwoOuter && n[2] == 1.0);
+                let name = if outer {
+                    "FACE_OUTER_BOUND"
+                } else {
+                    "FACE_BOUND"
+                };
+                let ori = if o.bound_flip { ".F." } else { ".T." };
+                bounds.push(format!(
+                    "#{}",
+                    add(&mut lines, format!("{name}('',#{lp},{ori})"))
+                ));
+            }
+            let first = corner[loops[0][0]];
+            let origin = pt(&mut lines, &mut add, first);
+            let axis = if o.face_flip {
+                [-n[0], -n[1], -n[2]]
+            } else {
+                *n
+            };
+            let axis = dir(&mut lines, &mut add, axis);
+            let ref_d = {
+                let a = loops[0][0];
+                let b = loops[0][1];
+                dir(&mut lines, &mut add, unit_vector(sub(corner[b], corner[a])))
+            };
+            let frame = add(
+                &mut lines,
+                format!("AXIS2_PLACEMENT_3D('',#{origin},#{axis},#{ref_d})"),
+            );
+            let plane = add(&mut lines, format!("PLANE('',#{frame})"));
+            let sense = if o.face_flip { ".F." } else { ".T." };
+            face_ids.push(add(
+                &mut lines,
+                format!("ADVANCED_FACE('',({}),#{plane},{sense})", bounds.join(",")),
+            ));
+        }
+        let mut listed: Vec<String> = face_ids.iter().map(|f| format!("#{f}")).collect();
+        match o.fault {
+            Fault::DropFace => {
+                listed.pop();
+            }
+            Fault::MissingFace => listed[0] = "#9999".into(),
+            _ => {}
+        }
+        let shell = add(
+            &mut lines,
+            format!("CLOSED_SHELL('',({}))", listed.join(",")),
+        );
+        let solid = add(&mut lines, format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+        let context = add(
+            &mut lines,
+            "PRODUCT_DEFINITION_CONTEXT('part definition',$,'design')".into(),
+        );
+        let pc = add(&mut lines, "PRODUCT_CONTEXT('',$,'mechanical')".into());
+        let product = add(&mut lines, format!("PRODUCT('frame','frame','',(#{pc}))"));
+        let pdf = add(
+            &mut lines,
+            format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"),
+        );
+        let pd = add(
+            &mut lines,
+            format!("PRODUCT_DEFINITION('design','',#{pdf},#{context})"),
+        );
+        let pds = add(&mut lines, format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+        let rep = add(
+            &mut lines,
+            format!("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{solid}),$)"),
+        );
+        add(
+            &mut lines,
+            format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"),
+        );
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('frame','',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
+            lines.join("\n")
+        )
+    }
+
+    fn unit_vector(v: V) -> V {
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / n, v[1] / n, v[2] / n]
+    }
+
+    fn read_frame(o: Frame) -> Result<StepModel, Error> {
+        read(frame(o).as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+    }
+
+    /// The frame's closed-form answers: genus 1, 10 faces, 24 edges, 0..30 x 0..30 x 0..10 mm, and the
+    /// 30 x 30 loop outer on the top and bottom faces.
+    fn assert_frame(name: &str, m: &StepModel) {
+        assert_eq!(m.solids.len(), 1, "{name}");
+        let b = &m.solids[0].brep;
+        passes(name, b);
+        assert_eq!(b.shells()[0].genus, 1, "{name}");
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 24), "{name}");
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        let (lo, hi) = bbox(b);
+        for k in 0..3 {
+            assert!(lo[k].abs() <= tol, "{name}: {lo:?}");
+            assert!(
+                (hi[k] - [30.0, 30.0, 10.0][k]).abs() <= tol,
+                "{name}: {hi:?}"
+            );
+        }
+        let mut two_loop_faces = 0;
+        for f in b.faces().iter().filter(|f| f.loops.len() == 2) {
+            two_loop_faces += 1;
+            let outer = b.loop_(f.loops[0]);
+            assert_eq!(outer.kind, LoopKind::Outer, "{name}");
+            let xs: Vec<f64> = outer
+                .trims
+                .iter()
+                .map(|&t| b.vertex(b.trim(t).vertices[0]).point.x.value())
+                .collect();
+            let width = xs.iter().cloned().fold(f64::MIN, f64::max)
+                - xs.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(
+                (width - 30.0).abs() <= tol,
+                "{name}: outer loop {width} wide"
+            );
+        }
+        assert_eq!(two_loop_faces, 2, "{name}");
+    }
+
+    #[test]
+    fn frame_same_sense_combinations_agree() {
+        // oracle: closed-form, the 30 x 30 x 10 mm frame with a 10 x 10 hole: genus 1 (V 16 - E 24 + F 10 - R 2 = 0).
+        let cases = [
+            ("plain", PLAIN),
+            (
+                "face .F.",
+                Frame {
+                    face_flip: true,
+                    ..PLAIN
+                },
+            ),
+            (
+                "bound .F.",
+                Frame {
+                    bound_flip: true,
+                    ..PLAIN
+                },
+            ),
+            (
+                "edge .F.",
+                Frame {
+                    edge_flip: true,
+                    ..PLAIN
+                },
+            ),
+        ];
+        for (name, o) in cases {
+            let m = read_frame(o).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_frame(name, &m);
+        }
+    }
+
+    #[test]
+    fn frame_in_metres_matches_mm() {
+        // oracle: closed-form, the same frame spelt in metres reads to the same millimetre model.
+        let mm = read_frame(PLAIN).unwrap();
+        let m = read_frame(Frame {
+            metres: true,
+            ..PLAIN
+        })
+        .unwrap();
+        assert_frame("metres", &m);
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        let (a, b) = (bbox(&mm.solids[0].brep), bbox(&m.solids[0].brep));
+        for k in 0..3 {
+            assert!((a.0[k] - b.0[k]).abs() <= tol && (a.1[k] - b.1[k]).abs() <= tol);
+        }
+    }
+
+    #[test]
+    fn loop_not_closed_is_reported() {
+        // oracle: spec E3-06 Errors, `LoopNotClosed`: the triplet's first cylinder face with its first
+        // circle reversed runs both circles the same way round, so the second does not start at the seam
+        // the seams give.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let bytes = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let e = read(bytes.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::LoopNotClosed { face: 115, gap } if gap.value() > 0.0),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn loop_not_closed_gap_is_the_full_turn() {
+        // oracle: spec E3-06 Errors, `LoopNotClosed`: the same faulted triplet face (cylinder radius 14.5 mm,
+        // `#104`); the cursor `u` only holds an end of the knot range, so the gap is one full turn, 2 pi r.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let bytes = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let e = read(bytes.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        let Error::LoopNotClosed { gap, .. } = &e else {
+            panic!("{e:?}");
+        };
+        let turn = 14.5 * std::f64::consts::TAU;
+        assert!(
+            (gap.value() - turn).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
+            "gap {} mm, full turn {turn} mm",
+            gap.value()
+        );
+    }
+
+    #[test]
+    fn outer_bound_is_reported() {
+        // oracle: closed-form, a face with two FACE_OUTER_BOUNDs has no single outer loop (spec E3-06, "Topology").
+        let e = read_frame(Frame {
+            fault: Fault::TwoOuter,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(matches!(e, Error::OuterBound { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn genus_is_reported() {
+        // oracle: closed-form, nine of the frame's ten faces give V 16 - E 24 + F 9 - R 2 = -1, odd.
+        let e = read_frame(Frame {
+            fault: Fault::DropFace,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Genus {
+                    v: 16,
+                    e: 24,
+                    f: 9,
+                    r: 2,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn dangling_is_reported() {
+        // oracle: closed-form, the shell names #9999, which the file does not hold.
+        let e = read_frame(Frame {
+            fault: Fault::MissingFace,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Dangling {
+                    id: 9999,
+                    expected: "ADVANCED_FACE"
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn bad_parameter_is_reported() {
+        // oracle: closed-form, a point has three coordinates.
+        let e = read_frame(Frame {
+            fault: Fault::ShortPoint,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::BadParameter {
+                    entity: "CARTESIAN_POINT",
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn units_is_reported() {
+        // oracle: closed-form, micrometres are not milli, centi, kilo or none (spec E3-06, "Units").
+        let e = read_frame(Frame {
+            fault: Fault::MicroUnit,
+            ..PLAIN
+        })
+        .unwrap_err();
+        assert!(matches!(e, Error::Units { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn brep_is_reported() {
+        // oracle: closed-form, a tolerance a thousandth of BREP_FLOOR is below BREP_FLOOR, which build() refuses (spec E3-06, "Errors").
+        let below_floor = DistTol::new(Length::new(
+            rumi_core::tolerance::BREP_FLOOR.length().value() / 1000.0,
+        ));
+        let e = read(frame(PLAIN).as_bytes(), below_floor, BrepChecks).unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Brep(rumi_brep::BrepError::ToleranceBelowFloor { .. })
+            ),
+            "{e:?}"
+        );
+    }
+}

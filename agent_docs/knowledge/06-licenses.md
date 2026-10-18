@@ -7,9 +7,9 @@ rumi is ELEO-proprietary (ADR-0013): ported permissive code keeps its original n
 | Project | License (believed) | Allowed use |
 |---|---|---|
 | openNURBS, rhino3dm, RhinoCommon APIs | MIT | Read, port |
-| truck | Apache-2.0 | Read, port, depend |
-| foxtrot (Formlabs) | Apache-2.0 | Read, port |
-| ruststep | MIT/Apache-2.0 | Depend |
+| truck | Apache-2.0 | Read, port, depend (truck-stepio: reading reference only, ADR-0028) |
+| foxtrot (Formlabs) | MIT OR Apache-2.0 | Read, port |
+| ruststep | Apache-2.0 | Do not depend: no AP214 or AP242 schema, shipped AP203 tables fail the fixtures (ADR-0028) |
 | robust (georust) | MIT/Apache-2.0 | Depend |
 | spade | MIT/Apache-2.0 | Depend |
 | faer, nalgebra | MIT/Apache-2.0 | Depend |

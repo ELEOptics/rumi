@@ -4,6 +4,7 @@
 //! check. Curves and surfaces evaluate to second order; a higher order returns
 //! `rumi_core::Error::NotImplemented`.
 
+mod analytic;
 #[cfg_attr(
     not(test),
     expect(
@@ -13,7 +14,10 @@
 )]
 mod basis;
 mod curve;
+mod inversion;
 mod surface;
+
+pub use analytic::{Frame, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch};
 
 use rumi_core::Error as CoreError;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector2, Vector3};
@@ -34,6 +38,12 @@ pub enum Error {
     /// Weights of the wrong count or shape, not finite, or not strictly positive.
     #[error("weights: {0}")]
     Weights(String),
+    /// An analytic constructor refused its input (radius, angle range, frame, height range).
+    #[error("analytic shape: {0}")]
+    Analytic(String),
+    /// Point inversion did not converge.
+    #[error("inversion: {0}")]
+    Inversion(String),
     /// An evaluation parameter outside the domain.
     #[error("parameter {} outside [{}, {}]", .param.value(), .first.value(), .last.value())]
     OutOfDomain {
