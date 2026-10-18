@@ -309,13 +309,9 @@ a `B_SPLINE_SURFACE_WITH_KNOTS` face:
 records on an analytic solid (the sphere, 5.95e-3), and above the Cooke's measured rim gap (3e-3). If a B-spline lens
 exceeds it, that item stops with a CR; the constant is not widened to pass.
 
-rumi's box is the box of a point set, computed from the model with no tessellation: (a) each edge curve at its knots
-and 16 samples per span (the quadrant knots of `circle_arc_3d` make a circle's axis extremes exact); (b) each non-planar
-face's surface at its knot grid and 16 samples per span in each direction, kept only when the (u, v) lies inside the
-face's loops (winding number over the fitted pcurves' polylines, 16 samples per span, signs through `orient2d`, a point on
-the boundary counts inside). Planar solids need (a) only, which is what the planar fixtures use. (b) is the highest-
-risk piece of this spec: it is needed for the whole sphere (the equator is interior) and the Cooke lenses (the apex of a
-B-spline cap is interior); the analytic fixtures' other extremes lie on edges.
+The risk is step 2: it is the highest-risk piece of this spec. It is needed for the whole sphere (the equator is
+interior, on no edge) and the Cooke lenses (the apex of a B-spline cap is interior); planar solids need step 1 only,
+which is what the planar fixtures use.
 
 ## Algorithm
 
