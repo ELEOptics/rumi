@@ -289,8 +289,8 @@ refinement below, never the tessellation's:
 
 1. Edges: sample each edge at its knots and 16 points per span (`spans()`).
 2. Faces: sample the surface on the knot grid at 16 points per span in each direction. Keep a sample when it is inside
-   the face's loops: each pcurve polygon uses 16 points per span, shifted by whole periods into the surface's
-   parameter domain; a per-loop uv box rejects points outside it before the winding test; the winding signs are
+   the face's loops: each pcurve polygon uses 16 points per span, and each loop is tested at every whole period
+   its uv box reaches; a per-loop uv box rejects points outside it before the winding test; the winding signs are
    `orient3d` (`rumi-predicates`) on the points lifted to 3D (ADR-0007).
 3. Refine each axis's min and max by Newton from the best sample: on an edge, `dx/dt = 0`; on a face,
    `dx/du = dx/dv = 0`, the result kept only when it lies inside the loops. A refinement that fails keeps the sample.
