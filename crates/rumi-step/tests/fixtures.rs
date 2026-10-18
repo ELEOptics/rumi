@@ -6,8 +6,6 @@
 use std::path::PathBuf;
 
 use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX, ORACLE_BBOX_TESS};
-use rumi_step::part21;
-use rumi_step::summary::{free_curve_sets, summarize};
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
@@ -71,13 +69,12 @@ fn planar_fixtures_match_the_oracle() {
         let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
         let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let file = part21::parse(&bytes).unwrap();
         for s in &model.solids {
             let report = s.brep.validate();
             assert!(report.is_pass(), "{stem}: {report}");
         }
         let r = record(stem);
-        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        let summary = model.summary().unwrap();
         assert_eq!(summary.free_curves, 0, "{stem}");
         assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
         // Perfect matching, greedy in file order: matching volumes are interchangeable within the tolerance.
@@ -118,13 +115,12 @@ fn analytic_fixtures_match_the_oracle() {
         let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
         let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let file = part21::parse(&bytes).unwrap();
         for s in &model.solids {
             let report = s.brep.validate();
             assert!(report.is_pass(), "{stem}: {report}");
         }
         let r = record(stem);
-        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        let summary = model.summary().unwrap();
         assert_eq!(summary.free_curves, 0, "{stem}");
         assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
         let tol = ORACLE_BBOX.length().value();
@@ -165,8 +161,7 @@ fn rotated_sphere_box_is_exact() {
         .replace(line, &format!("DIRECTION('',({c:?},{s:?},0.));"))
         .into_bytes();
     let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
-    let file = part21::parse(&bytes).unwrap();
-    let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+    let summary = model.summary().unwrap();
     assert_eq!(summary.solids.len(), 1);
     let (lo, hi) = (xyz(summary.solids[0].bbox.0), xyz(summary.solids[0].bbox.1));
     println!("rotated sphere box: {lo:?} {hi:?}");
@@ -188,13 +183,12 @@ fn cooke_matches_the_oracle() {
     let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
     let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
         .unwrap_or_else(|e| panic!("{stem}: {e}"));
-    let file = part21::parse(&bytes).unwrap();
     for s in &model.solids {
         let report = s.brep.validate();
         assert!(report.is_pass(), "{stem}: {report}");
     }
     let r = record(stem);
-    let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+    let summary = model.summary().unwrap();
     assert_eq!(summary.free_curves, 40, "{stem}");
     assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
     let (tess, loose) = (

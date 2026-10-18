@@ -6,7 +6,6 @@ use rumi_brep::EdgeId;
 use rumi_core::units::Point3;
 
 use crate::Error;
-use crate::part21::File;
 use crate::topology::StepModel;
 
 /// One solid's comparison data.
@@ -29,46 +28,41 @@ pub struct Summary {
     pub free_curves: usize,
 }
 
-/// Summarise a model; `free_curves` is [`free_curve_sets`] of its file.
-///
-/// The box is `rumi_brep::query::bbox` (spec E3-06, "Bounding box"): a whole sphere's box reaches its
-/// equator, which no edge does, and a frame rotated about its axis changes nothing.
-pub fn summarize(model: &StepModel, free_curves: usize) -> Result<Summary, Error> {
-    let solids = model
-        .solids
-        .iter()
-        .map(|s| {
-            let b = &s.brep;
-            let edges: HashSet<EdgeId> = b.trims().iter().filter_map(|t| t.edge).collect();
-            let solid = b.solid_ids().next().ok_or_else(|| Error::BadParameter {
-                id: s.instance,
-                entity: "MANIFOLD_SOLID_BREP",
-                detail: "no solid".into(),
-            })?;
-            let bbox = rumi_brep::query::bbox(b, solid).map_err(|err| Error::BadParameter {
-                id: s.instance,
-                entity: "MANIFOLD_SOLID_BREP",
-                detail: err.to_string(),
-            })?;
-            Ok(SolidSummary {
-                faces: b.faces().len(),
-                edges: edges.len(),
-                bbox,
+impl StepModel {
+    /// The comparison data of this model (spec E3-06, "Summary and the oracle comparison");
+    /// `free_curves` counts [`StepModel::free_curves`].
+    ///
+    /// The box is `rumi_brep::query::bbox` ("Bounding box"): a whole sphere's box reaches its
+    /// equator, which no edge does, and a frame rotated about its axis changes nothing.
+    pub fn summary(&self) -> Result<Summary, Error> {
+        let solids = self
+            .solids
+            .iter()
+            .map(|s| {
+                let b = &s.brep;
+                let edges: HashSet<EdgeId> = b.trims().iter().filter_map(|t| t.edge).collect();
+                let solid = b.solid_ids().next().ok_or_else(|| Error::BadParameter {
+                    id: s.instance,
+                    entity: "MANIFOLD_SOLID_BREP",
+                    detail: "no solid".into(),
+                })?;
+                let bbox = rumi_brep::query::bbox(b, solid).map_err(|err| Error::BadParameter {
+                    id: s.instance,
+                    entity: "MANIFOLD_SOLID_BREP",
+                    detail: err.to_string(),
+                })?;
+                Ok(SolidSummary {
+                    faces: b.faces().len(),
+                    edges: edges.len(),
+                    bbox,
+                })
             })
+            .collect::<Result<_, Error>>()?;
+        Ok(Summary {
+            solids,
+            free_curves: self.free_curves.len(),
         })
-        .collect::<Result<_, Error>>()?;
-    Ok(Summary {
-        solids,
-        free_curves,
-    })
-}
-
-/// `GEOMETRIC_CURVE_SET` instances in the file (spec E3-06, "Free curves"): not in any solid.
-pub fn free_curve_sets(file: &File) -> usize {
-    file.instances
-        .iter()
-        .filter(|i| i.parts.iter().any(|p| p.name == "GEOMETRIC_CURVE_SET"))
-        .count()
+    }
 }
 
 #[cfg(test)]
@@ -184,13 +178,14 @@ mod tests {
                 instance: 1,
                 occurrence: None,
             }],
+            free_curves: Vec::new(),
         }
     }
 
     #[test]
     fn whole_sphere_box_reaches_the_equator() {
         // oracle: closed-form a sphere of radius 10 about the origin spans [-10, 10] on every axis
-        let s = summarize(&whole_sphere(10.0), 0).unwrap();
+        let s = whole_sphere(10.0).summary().unwrap();
         let (lo, hi) = s.solids[0].bbox;
         let tol = ORACLE_BBOX.length().value();
         for (got, want) in [

@@ -9,7 +9,7 @@ pub mod pcurve;
 pub mod summary;
 pub mod topology;
 
-pub use topology::{StepModel, StepSolid, read};
+pub use topology::{FreeCurveSet, StepModel, StepSolid, read};
 
 /// Why a file was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

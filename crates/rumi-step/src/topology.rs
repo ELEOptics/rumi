@@ -24,6 +24,44 @@ use crate::pcurve::{self, Trim};
 pub struct StepModel {
     /// One per `MANIFOLD_SOLID_BREP` per placement, in the file's order.
     pub solids: Vec<StepSolid>,
+    /// One per `GEOMETRIC_CURVE_SET` (a sketch's free curves, spec E3-06 "Free curves"): in no solid.
+    pub free_curves: Vec<FreeCurveSet>,
+}
+
+/// A `GEOMETRIC_CURVE_SET`: its `TRIMMED_CURVE` members are counted, not mapped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FreeCurveSet {
+    /// The `GEOMETRIC_CURVE_SET` instance number.
+    pub id: u64,
+    /// Its `TRIMMED_CURVE` members.
+    pub curves: usize,
+}
+
+/// The file's `GEOMETRIC_CURVE_SET`s, in file order.
+fn free_curve_sets(file: &File) -> Vec<FreeCurveSet> {
+    let name: HashMap<u64, &str> = file
+        .instances
+        .iter()
+        .filter_map(|i| Some((i.id, i.parts.first()?.name.as_str())))
+        .collect();
+    file.instances
+        .iter()
+        .filter_map(|i| {
+            let part = i.parts.iter().find(|p| p.name == "GEOMETRIC_CURVE_SET")?;
+            let curves = part
+                .params
+                .iter()
+                .filter_map(|p| match p {
+                    P::List(l) => Some(l),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|x| matches!(x, P::Ref(r) if name.get(r) == Some(&"TRIMMED_CURVE")))
+                .count();
+            Some(FreeCurveSet { id: i.id, curves })
+        })
+        .collect()
 }
 
 /// One solid.
@@ -194,12 +232,15 @@ pub fn read(
             id: inst.id,
         });
     }
-    Ok(StepModel { solids })
+    Ok(StepModel {
+        solids,
+        free_curves: free_curve_sets(&file),
+    })
 }
 
 /// Per `SHAPE_REPRESENTATION`, the `ADVANCED_BREP_SHAPE_REPRESENTATION`s a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
 /// joins it to (the Cooke's AP242 solid chain, spec E3-06). A relationship to any other representation is a
-/// sketch's free curves and is left to `summary::free_curve_sets`.
+/// sketch's free curves and is left to `StepModel::free_curves`.
 fn joined_representations(file: &File) -> Result<HashMap<u64, Vec<u64>>, Error> {
     const SRR: &str = "SHAPE_REPRESENTATION_RELATIONSHIP";
     let name: HashMap<u64, &str> = file
@@ -1624,6 +1665,15 @@ mod tests {
         let u = t;
         assert_eq!((t.edge, t.forward), (42, false));
         assert_eq!((u.edge, u.forward), (42, false));
+    }
+
+    #[test]
+    fn cooke_free_curve_sets_are_in_the_model() {
+        // fixture: the Cooke file has 40 GEOMETRIC_CURVE_SETs of 279 TRIMMED_CURVEs (spec E3-06, "Free curves").
+        let m = read_fixture("Cooke Triplet Barrel Demo");
+        assert_eq!(m.free_curves.len(), 40);
+        assert_eq!(m.free_curves.iter().map(|c| c.curves).sum::<usize>(), 279);
+        assert_eq!(m.free_curves[0].id, 3747);
     }
 
     fn read_fixture(stem: &str) -> StepModel {
