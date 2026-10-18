@@ -183,6 +183,7 @@ One bullet per entry (bare lines render as one paragraph).
   tabulated Gauss–Legendre nodes (22); O2 targets `#26 =` (24). Findings 11, 15–18 and 23 confirm the draft;
   18's same-commit rule is moot with the sibling file.
 - 2026-10-18 headless: no Approach cell contested: every critic alternative is applied or ruled out by its cell's reason.
+- 2026-10-18 [#966] (user): accept
 
 [#800]: https://github.com/ELEOptics/rumi/issues/800
 [#834]: https://github.com/ELEOptics/rumi/issues/834
@@ -212,3 +213,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#954]: https://github.com/ELEOptics/rumi/issues/954
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#965]: https://github.com/ELEOptics/rumi/issues/965
+[#966]: https://github.com/ELEOptics/rumi/issues/966
