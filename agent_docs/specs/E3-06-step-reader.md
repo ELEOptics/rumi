@@ -44,7 +44,7 @@ rumi_step::read(bytes: &[u8], tolerance: DistTol, checker: impl BrepChecker + Cl
 StepModel { solids: Vec<StepSolid>, free_curves: Vec<FreeCurveSet> }
 StepSolid { brep: Brep, product: String, instance: u64 /* MANIFOLD_SOLID_BREP id */, occurrence: Option<u64> /* NAUO id */ }
 FreeCurveSet { id: u64, curves: usize }
-StepModel::summary(&self) -> Summary                                  // "Summary and the oracle comparison"
+StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary and the oracle comparison"
 ```
 
 - One `StepSolid` per `MANIFOLD_SOLID_BREP` reached from a product, per assembly occurrence of that product, in the
