@@ -222,3 +222,192 @@ fn cooke_matches_the_oracle() {
     }
     assert!(free.is_empty(), "{stem}: unmatched {free:?}");
 }
+
+// Plan #965 O4 and O5: mass properties against OCCT and Onshape.
+//
+// `rumi_brep::mass` and the `MASS_*` tolerance constants are not built yet (#977), and `<stem>.mass.json` and
+// `<stem>.props.json` are recorded by #976 and #978. The stand-ins below have the signatures and the provisional
+// values of spec E3-05 (section 4 and "Tolerances"); #979 deletes them, calls `rumi_brep::mass::properties` and the
+// `rumi_core::tolerance` constants, and unskips both tests.
+
+const MASS_OCCT_REL: f64 = 1e-6;
+const MASS_OCCT_BSPLINE_REL: f64 = 1e-4;
+const MASS_ONSHAPE_REL: f64 = 1e-5;
+
+/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm).
+#[derive(Debug, Clone, Copy)]
+struct Mass {
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+fn mass_of(_: &rumi_brep::Brep, _: rumi_brep::SolidId) -> Mass {
+    unimplemented!("#977: rumi_brep::mass::properties")
+}
+
+/// `<stem>.mass.json`, recorded by `step_import` (#976): one entry per OCCT volume, in `.oracle.json`'s order.
+#[derive(Debug, Deserialize)]
+struct MassRecord {
+    volumes: Vec<MassVolume>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MassVolume {
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+/// `<stem>.props.json` entry (`agent_docs/oracles/onshape-manual.md` step 4).
+#[derive(Debug, Deserialize)]
+struct Props {
+    volume_mm3: f64,
+    area_mm2: f64,
+    centroid_mm: [f64; 3],
+}
+
+const STEMS: [&str; 7] = [
+    "bar",
+    "two_slab",
+    "cutters",
+    "overlap3",
+    "triplet",
+    "sphere",
+    "Cooke Triplet Barrel Demo",
+];
+
+/// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
+fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
+    let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
+    near(got.area, want.area)
+        && near(got.volume, want.volume)
+        && (0..3).all(|a| near(got.centroid[a], want.centroid[a]))
+}
+
+/// The table of the demo: rumi, OCCT, Onshape, one block per fixture solid (printed under `--nocapture`).
+fn print_row(stem: &str, product: &str, source: &str, got: &Mass, want: &Mass) {
+    println!(
+        "{stem} / {product} [{source}]\n  area     rumi {:.9} want {:.9}\n  volume   rumi {:.9} want {:.9}\n  centroid rumi {:?} want {:?}",
+        got.area, want.area, got.volume, want.volume, got.centroid, want.centroid
+    );
+}
+
+fn read_solids(stem: &str) -> rumi_step::StepModel {
+    let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
+    rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+}
+
+/// Plan #965 O4: each solid's area, volume and centroid match one OCCT volume, one to one, and the bar and the sphere
+/// also match their closed forms.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/<stem>.mass.json`, ADR-0004); closed-form
+/// `bar.geo` (4200 mm^2, 10000 mm^3, (5, 5, 50)) and `sphere.py` (R = 10 mm: 400 pi, 4000 pi / 3, the origin)
+#[test]
+#[ignore = "#979: rumi_brep::mass (#977) and the mass records (#976) are not built yet"]
+fn mass_properties_match_the_oracle() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.mass.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let record: MassRecord =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        assert_eq!(model.solids.len(), record.volumes.len(), "{stem}");
+        let rel = if stem.starts_with("Cooke") {
+            MASS_OCCT_BSPLINE_REL
+        } else {
+            MASS_OCCT_REL
+        };
+        let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
+        for (k, s) in model.solids.iter().enumerate() {
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            let at = free.iter().position(|v| {
+                let want = Mass {
+                    area: v.area,
+                    volume: v.volume,
+                    centroid: v.centroid,
+                };
+                mass_within(&got, &want, rel)
+            });
+            let nearest = free.first().map(|v| Mass {
+                area: v.area,
+                volume: v.volume,
+                centroid: v.centroid,
+            });
+            print_row(
+                stem,
+                &s.product,
+                "OCCT",
+                &got,
+                &at.map_or(nearest, |i| {
+                    Some(Mass {
+                        area: free[i].area,
+                        volume: free[i].volume,
+                        centroid: free[i].centroid,
+                    })
+                })
+                .unwrap_or(got),
+            );
+            let Some(at) = at else {
+                panic!("{stem}: solid {k} {got:?} matches none of {free:?}");
+            };
+            free.remove(at);
+        }
+        assert!(free.is_empty(), "{stem}: unmatched {free:?}");
+        if stem == "bar" || stem == "sphere" {
+            let want = if stem == "bar" {
+                Mass {
+                    area: 4200.0,
+                    volume: 10000.0,
+                    centroid: [5.0, 5.0, 50.0],
+                }
+            } else {
+                Mass {
+                    area: 400.0 * std::f64::consts::PI,
+                    volume: 4000.0 * std::f64::consts::PI / 3.0,
+                    centroid: [0.0; 3],
+                }
+            };
+            let s = &model.solids[0];
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            assert!(
+                mass_within(&got, &want, MASS_OCCT_REL),
+                "{stem}: {got:?} vs closed form {want:?}"
+            );
+        }
+    }
+}
+
+/// Plan #965 O5: the same match against the user's Onshape mass properties, keyed by STEP product name.
+///
+/// oracle: fixture `fixtures/step/<stem>.props.json`, the user's Onshape mass properties (E3-11)
+#[test]
+#[ignore = "#979: rumi_brep::mass (#977) and the Onshape records (#978) are not built yet"]
+fn mass_properties_match_onshape() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.props.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let props: std::collections::BTreeMap<String, Props> =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        for s in &model.solids {
+            let p = props
+                .get(&s.product)
+                .unwrap_or_else(|| panic!("{stem}: no Onshape entry for product {:?}", s.product));
+            let want = Mass {
+                area: p.area_mm2,
+                volume: p.volume_mm3,
+                centroid: p.centroid_mm,
+            };
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            print_row(stem, &s.product, "Onshape", &got, &want);
+            assert!(
+                mass_within(&got, &want, MASS_ONSHAPE_REL),
+                "{stem} / {}: {got:?} vs Onshape {want:?}",
+                s.product
+            );
+        }
+    }
+}
