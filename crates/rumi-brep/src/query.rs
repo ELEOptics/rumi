@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use rumi_core::Error;
 use rumi_core::tolerance::{BREP_DEFAULT, COINCIDENT, INVERT_COSINE, INVERT_POINT};
 use rumi_core::units::{Length, Param, Point3, Vector3};
+use rumi_nurbs::Curve3D;
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::{Brep, EdgeId, Face, FaceId, SolidId};
@@ -252,49 +253,13 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             let e = brep.edge(eid);
             let curve = brep.curve3d(e.curve);
             let (a, z) = (e.domain.0.value(), e.domain.1.value());
-            let mut knots = vec![a];
-            knots.extend(
-                curve
-                    .spans()
-                    .iter()
-                    .map(|k| k.value())
-                    .filter(|k| *k > a && *k < z),
-            );
-            knots.push(z);
+            let t = nearest_on_edge(curve, (a, z), target)?;
             let cat = |t: f64| {
                 curve
                     .evaluate(Param::new(t))
                     .map(xyz)
                     .map_err(|err| fail(format!("edge curve: {err}")))
             };
-            let mut t = a;
-            let mut dmin = f64::INFINITY;
-            for s in subdivide(&knots) {
-                let d = dist(cat(s)?);
-                if d < dmin {
-                    (t, dmin) = (s, d);
-                }
-            }
-            for _ in 0..NEWTON_STEPS {
-                let Ok(d) = curve.derivatives(Param::new(t), 2) else {
-                    break;
-                };
-                let (c, d1, d2) = (cat(t)?, xyz_v(&d[1]), xyz_v(&d[2]));
-                let r: Vec<f64> = (0..3).map(|k| c[k] - target[k]).collect();
-                let g: f64 = (0..3).map(|k| r[k] * d1[k]).sum();
-                let h: f64 = (0..3).map(|k| d1[k] * d1[k] + r[k] * d2[k]).sum();
-                if h <= 0.0 {
-                    break;
-                }
-                let next = (t - g / h).clamp(a, z);
-                let step = (next - t).abs();
-                t = next;
-                if step * d1.iter().map(|x| x * x).sum::<f64>().sqrt()
-                    <= INVERT_POINT.length().value()
-                {
-                    break;
-                }
-            }
             let q = cat(t)?;
             // The trim's pcurve parameter at the edge parameter `t`.
             let s = (t - a) / (z - a);
@@ -318,6 +283,67 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
         }
     }
     best.ok_or_else(|| fail("the face has no point to measure".to_string()))
+}
+
+/// The edge parameter nearest `target`: the best sample, refined by at most `NEWTON_STEPS` Newton steps,
+/// and the sample itself when Newton ends farther than it.
+fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Result<f64, Error> {
+    let dist = |c: [f64; 3]| {
+        (0..3)
+            .map(|k| (c[k] - target[k]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let mut knots = vec![a];
+    knots.extend(
+        curve
+            .spans()
+            .iter()
+            .map(|k| k.value())
+            .filter(|k| *k > a && *k < z),
+    );
+    knots.push(z);
+    let cat = |t: f64| {
+        curve
+            .evaluate(Param::new(t))
+            .map(xyz)
+            .map_err(|err| Error::Failed {
+                what: "brep closest_point",
+                detail: format!("edge curve: {err}"),
+            })
+    };
+    let mut t = a;
+    let mut dmin = f64::INFINITY;
+    for s in subdivide(&knots) {
+        let d = dist(cat(s)?);
+        if d < dmin {
+            (t, dmin) = (s, d);
+        }
+    }
+    let sample_t = t;
+    for _ in 0..NEWTON_STEPS {
+        let Ok(d) = curve.derivatives(Param::new(t), 2) else {
+            break;
+        };
+        let (c, d1, d2) = (cat(t)?, xyz_v(&d[1]), xyz_v(&d[2]));
+        let r: Vec<f64> = (0..3).map(|k| c[k] - target[k]).collect();
+        let g: f64 = (0..3).map(|k| r[k] * d1[k]).sum();
+        let h: f64 = (0..3).map(|k| d1[k] * d1[k] + r[k] * d2[k]).sum();
+        if h <= 0.0 {
+            break;
+        }
+        let next = (t - g / h).clamp(a, z);
+        let step = (next - t).abs();
+        t = next;
+        if step * d1.iter().map(|x| x * x).sum::<f64>().sqrt() <= INVERT_POINT.length().value() {
+            break;
+        }
+    }
+    // Newton ended farther than its sample: keep the sample.
+    if dist(cat(t)?) > dmin {
+        t = sample_t;
+    }
+    Ok(t)
 }
 
 /// The unit outward normal at `(u, v)` (spec E3-05, "face_normal"): `S_u x S_v`, negated when the face is
@@ -1008,6 +1034,63 @@ mod tests {
             "1e-7 mm off the plane exceeds the 1e-8 edge tolerance"
         );
         assert!(on(1e-9), "1e-9 mm off the plane is within it");
+    }
+
+    #[test]
+    fn edge_newton_never_ends_farther_than_its_sample() {
+        // oracle: property the result is never farther than the best sample. Query points at (almost) the centre of curvature of a quartic Bezier edge, where the
+        // distance function is flat along the edge and an undamped Newton step overshoots far away. The
+        // result is never farther than the nearest of the per-span samples.
+        // The guard returns the sample's own `t`, and `d` is the same formula at that `t`, so the comparison
+        // is exact: no tolerance.
+        let p = Param::new;
+        let mut seed = 12345_u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / f64::from(1_u32 << 31) * 20.0 - 10.0
+        };
+        let mut worst = 0.0_f64;
+        for _ in 0..300 {
+            let cps: Vec<Point3> = (0..5).map(|_| pt3(rnd(), rnd(), rnd())).collect();
+            let curve = Curve3D::new(
+                4,
+                [0., 0., 0., 0., 0., 1., 1., 1., 1., 1.].map(p).to_vec(),
+                cps,
+                None,
+            )
+            .unwrap();
+            for _ in 0..20 {
+                let t0 = (rnd() + 10.0) / 20.0;
+                let ds = curve.derivatives(p(t0), 2).unwrap();
+                let (c, d1, d2) = (xyz_v(&ds[0]), xyz_v(&ds[1]), xyz_v(&ds[2]));
+                let n1: f64 = d1.iter().map(|x| x * x).sum();
+                let proj: f64 = (0..3).map(|k| d2[k] * d1[k]).sum::<f64>() / n1;
+                let perp: Vec<f64> = (0..3).map(|k| d2[k] - proj * d1[k]).collect();
+                let np: f64 = perp.iter().map(|x| x * x).sum();
+                let target: [f64; 3] = std::array::from_fn(|k| {
+                    c[k] + perp[k] * n1 / np * (1.0 + rnd() * 0.02) + rnd() * 0.05
+                });
+                let d = |t: f64| {
+                    let c = xyz(curve.evaluate(p(t)).unwrap());
+                    (0..3)
+                        .map(|k| (c[k] - target[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt()
+                };
+                let t = nearest_on_edge(&curve, (0.0, 1.0), target).unwrap();
+                let sample = subdivide(&[0.0, 1.0])
+                    .into_iter()
+                    .map(d)
+                    .fold(f64::INFINITY, f64::min);
+                worst = worst.max(d(t) - sample);
+            }
+        }
+        assert!(
+            worst <= 0.0,
+            "Newton ended {worst} mm farther than its sample"
+        );
     }
 
     #[test]
