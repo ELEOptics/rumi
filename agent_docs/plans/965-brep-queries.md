@@ -107,7 +107,7 @@ Core changes approved with this plan:
 
 ## Milestones
 
-### M1: Hardening: option isolation and an exact box GitHub: `P965 M1: Hardening: option isolation and an exact box`
+### M1: Hardening: option isolation and an exact box ✅ done 2026-10-18 GitHub: `P965 M1: Hardening: option isolation and an exact box`
 
 Demo: `cargo test -p rumi-mesh-gmsh --test mesh_step_isolation` and `cargo test -p rumi-step --test fixtures` green;
 the rotated sphere's box printed as ±10; `cargo test -p rumi-step --test fixtures analytic` time before and after
@@ -122,7 +122,7 @@ the rotated sphere's box printed as ±10; `cargo test -p rumi-step --test fixtur
 | [#920] reuse | `rumi_brep::query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` as amended ([#921], [#922]); `summary.rs` calls it and maps its error to `BadParameter` with the solid's instance | in `rumi-brep` now because the algorithm uses nothing STEP-specific and E3-05 names `bbox` a `rumi-brep` query, so M2 does not move it; considered fixing it in `summary.rs` (a move and an error rework in M2, the same code reviewed twice) | `crates/rumi-brep/src/query.rs` (new), `crates/rumi-step/src/summary.rs`, `crates/rumi-brep/{Cargo.toml,src/lib.rs,README.md}`, `Cargo.lock`, `crates/rumi-step/README.md` | `query::tests::rotated_sphere_box_reaches_the_axes`, `::pcurve_beyond_the_period_is_sampled` (`closed-form`); `summary::tests::whole_sphere_box_reaches_the_equator` stays | [#910], [#968] |
 | [#887] reuse | `read` collects `FreeCurveSet { id, curves }`; `StepModel::summary(&self)`; `summarize` and `free_curve_sets` leave the public API; `fixtures.rs` and the O2 test call `model.summary()` | the spec's own shape because E3-06 names it; considered keeping `summarize` with an `Option` (two ways to ask one thing) | `crates/rumi-step/src/topology.rs` (the `StepModel` it returns), `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs` (call sites only), `crates/rumi-step/README.md` | `topology::tests::cooke_free_curve_sets_are_in_the_model` (`fixture` the file: 40 sets, 279 `TRIMMED_CURVE`s, spec E3-06 "Free curves") | [#920] |
 | [#982] | CR [#981]: E3-06's box paragraph after the tolerance tiers keeps only its risk note (step 2 is needed for the sphere's equator and the Cooke lenses' apex; planar solids need step 1), citing the numbered list; the `circle_arc_3d` quadrant-knot and `orient2d` claims go | the paragraph trimmed, not rewritten, because the numbered list is the definition the user approved on [#966]; considered deleting it (loses the risk note) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text) | none |
-| [#990] | CR [#983]: E3-06's signature block reads `StepModel::summary(&self) -> Result<Summary, Error>`, as `summary.rs:347` and the README ship | the one line fixed because [#887] made it a `Result` for the box's error, as [#920]'s cell asks; considered dropping the `Result` (loses the solid's instance on a box failure) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text) | none |
+| [#990] | CR [#983]: E3-06's signature block reads `StepModel::summary(&self) -> Result<Summary, Error>`, as `summary.rs:37` and the README ship | the one line fixed because [#887] made it a `Result` for the box's error, as [#920]'s cell asks; considered dropping the `Result` (loses the solid's instance on a box failure) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text) | none |
 | [#984] | Review M1 finding 4: E3-06 "Bounding box" step 2 says each loop is tested at every whole period its uv box reaches, as `query.rs` does | reworded to the code because eb1ce91 ruled out shifting polygons (a loop across the seam); considered shifting polygons in the code (the failure eb1ce91 avoided) | `agent_docs/specs/E3-06-step-reader.md` | none (spec text) | none |
 | [#985] | Review M1 finding 3: `subdivide`'s doc names `SAMPLES_PER_SPAN`, not a `parts` parameter | the comment fixed, not the code, because the constant is the spec's 16 per span; considered a `parts` parameter (a knob no caller needs) | `crates/rumi-brep/src/query.rs` (doc only) | none (doc comment) | none |
 | [#969] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | O2 | all above |
@@ -200,6 +200,11 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-18 headless: [#986] (review M1 round 1 finding 7, a nit refactor) closed not done: `check-tests-touched.sh`
   refuses a source change with no test and the refactor has no behaviour to test, as [#678] in plan [#659]; the row is
   removed (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-18 headless: review M1 round 2: 0 blocking, nothing pulled in; backlog [#991] (this plan's [#990] cell cited
+  `summary.rs:347`, fixed to `:37` in this commit) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-18 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form` `bar.geo`, `closed-form` `sphere.py`)
+  and are green in the full gate; no `proposed` ADR exercised; `fixtures analytic` 4.69 s at 3a9df3d, 0.19 s now ([#921])
+  (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -256,3 +261,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#988]: https://github.com/ELEOptics/rumi/issues/988
 [#989]: https://github.com/ELEOptics/rumi/issues/989
 [#990]: https://github.com/ELEOptics/rumi/issues/990
+[#991]: https://github.com/ELEOptics/rumi/issues/991
