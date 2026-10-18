@@ -22,6 +22,11 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 - `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
   knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
   none) and the same loop winding test as `bbox`; a point on a loop is on the face.
+- `query::closest_point(&Brep, FaceId, Point3) -> Result<ClosestPoint, Error>`, `query::face_normal(&Brep, FaceId, Param, Param) -> Result<Vector3, Error>`
+  and `query::edge_tangent(&Brep, EdgeId, Param) -> Result<Vector3, Error>` (spec E3-05): `closest_point` is the nearer of an
+  interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
+  loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
+  pole; `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
