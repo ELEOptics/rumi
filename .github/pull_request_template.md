@@ -34,6 +34,12 @@ ADRs written, CRs decided, anything surprising. Review commit by commit: one iss
 Closes #<plan issue>
 Closes #<work item>
 
+<!-- Accepted CRs, added by the orchestrator as it accepts them. Delete the heading if none. -->
+
+### Change requests
+
+Closes #<cr>
+
 <!-- Existing issues the plan absorbs or supersedes. Delete the heading if none. -->
 
 ### Existing issues
