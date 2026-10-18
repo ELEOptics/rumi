@@ -242,6 +242,7 @@ One bullet per entry (bare lines render as one paragraph).
   `Volume` do not exist yet; its change discarded, [#976] now runs `After` [#977], and [#977]'s Files gain
   `crates/rumi-core/src/lib.rs` for the two units, as approved spec E3-05:167-170 directs (row: Split, CR triage, commit
   order, wave dispatch).
+- 2026-10-18 [#1019] (user): accept
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -325,3 +326,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1015]: https://github.com/ELEOptics/rumi/issues/1015
 [#1016]: https://github.com/ELEOptics/rumi/issues/1016
 [#1017]: https://github.com/ELEOptics/rumi/issues/1017
+[#1019]: https://github.com/ELEOptics/rumi/issues/1019
