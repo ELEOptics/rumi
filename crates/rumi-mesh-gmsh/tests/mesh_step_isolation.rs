@@ -10,7 +10,6 @@ use rumi_core::tolerance::ORACLE_BBOX;
 use rumi_mesh_gmsh::mesh_step;
 
 #[test]
-#[ignore = "#967: red until #866 makes mesh.py ignore the option files"]
 fn user_option_files_do_not_change_the_mesh() {
     let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-step-isolation-home");
     let _ = std::fs::remove_dir_all(&home);

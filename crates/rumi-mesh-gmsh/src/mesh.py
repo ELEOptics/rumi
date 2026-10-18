@@ -186,7 +186,7 @@ def heal(occ):
             gmsh.model.setEntityName(3, tag, raw)
 
 
-gmsh.initialize()
+gmsh.initialize(["gmsh"], readConfigFiles=False)
 try:
     gmsh.option.setNumber("General.Terminal", 0)
     gmsh.option.setNumber("Mesh.MeshSizeMax", params["mesh_size_mm"])
