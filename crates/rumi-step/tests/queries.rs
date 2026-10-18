@@ -2,43 +2,14 @@
 //!
 //! oracle: closed-form `fixtures/step/bar.geo` (a 10 x 10 x 100 mm box at the origin), `sphere.py` (R = 10 mm about
 //! the origin) and `triplet.py` (lens 1's seat circle: radius 11 mm about Z at z = -0.091 + sag(60, 11))
-//!
-//! The four queries below `bbox` are not built yet (#972, #973). `point_on_face`, `closest_point`, `face_normal` and
-//! `edge_tangent` here are local stand-ins with the signatures of spec E3-05; #974 deletes them and calls
-//! `rumi_brep::query` so the test unskips against the real functions.
 
 use std::path::PathBuf;
 
+use rumi_brep::query::{closest_point, edge_tangent, face_normal, point_on_face};
 use rumi_brep::{Brep, EdgeId, FaceId, query};
-use rumi_core::Error;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX};
 use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_validate::BrepChecks;
-
-/// Spec E3-05 `ClosestPoint`.
-#[allow(dead_code)]
-struct ClosestPoint {
-    point: Point3,
-    uv: (Param, Param),
-    distance: Length,
-    on_edge: Option<(EdgeId, Param)>,
-}
-
-fn point_on_face(_: &Brep, _: FaceId, _: Point3) -> Result<bool, Error> {
-    unimplemented!("#972: query::point_on_face")
-}
-
-fn closest_point(_: &Brep, _: FaceId, _: Point3) -> Result<ClosestPoint, Error> {
-    unimplemented!("#973: query::closest_point")
-}
-
-fn face_normal(_: &Brep, _: FaceId, _: Param, _: Param) -> Result<Vector3, Error> {
-    unimplemented!("#973: query::face_normal")
-}
-
-fn edge_tangent(_: &Brep, _: EdgeId, _: Param) -> Result<Vector3, Error> {
-    unimplemented!("#973: query::edge_tangent")
-}
 
 fn read(stem: &str) -> rumi_step::StepModel {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -81,7 +52,6 @@ fn edges(brep: &Brep) -> Vec<EdgeId> {
 }
 
 #[test]
-#[ignore = "#974: red until #972 and #973 build the queries"]
 fn queries_match_the_fixture_geometry() {
     let tol = ORACLE_BBOX.length().value();
 
