@@ -95,7 +95,7 @@ fn xyz(p: Point3) -> [f64; 3] {
     [p.x.value(), p.y.value(), p.z.value()]
 }
 
-/// `parts` equal steps across each consecutive pair of `knots`, ends included.
+/// `SAMPLES_PER_SPAN` equal steps across each consecutive pair of `knots`, the last knot included.
 fn subdivide(knots: &[f64]) -> Vec<f64> {
     let mut out = Vec::new();
     for w in knots.windows(2) {
