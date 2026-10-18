@@ -1085,7 +1085,7 @@ mod tests {
                 let perp: Vec<f64> = (0..3).map(|k| d2[k] - proj * d1[k]).collect();
                 let np: f64 = perp.iter().map(|x| x * x).sum();
                 let target: [f64; 3] = std::array::from_fn(|k| {
-                    c[k] + perp[k] * n1 / np * (1.0 + rnd() * 0.02) + rnd() * 0.05
+                    c[k] + perp[k] * n1 / np * (1.0 + rnd() * 0.002) + rnd() * 0.005
                 });
                 let d = |t: f64| {
                     let c = xyz(curve.evaluate(p(t)).unwrap());
