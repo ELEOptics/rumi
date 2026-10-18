@@ -145,7 +145,7 @@ each query's value next to its closed form. Proves: O3
 | [#1000] | Review M2 finding 5: `closest_point`'s `uv` wrapped by whole periods into the surface domain | wrapped on return because O3 composes `closest_point` with `face_normal`; considered widening `face_normal`'s domain check (the spec says outside is `Failed`) | `crates/rumi-brep/src/query.rs` | `query::tests::closest_point_uv_is_in_the_domain_after_a_period_shift` (`closed-form`) | none |
 | [#1001] | Review M2 finding 7: the edge Newton keeps its sample when it ends farther | the spec's "then keep the sample"; considered adding the `INVERT_COSINE` stop too (not needed for the fallback) | `crates/rumi-brep/src/query.rs` | `query::tests::edge_newton_never_ends_farther_than_its_sample` (`closed-form`) | none |
 | [#1002] | Review M2 finding 8: query errors say `"brep <query>"` | `what` passed down because the spec names the query; considered mapping at the call sites (two `map_err` per query) | `crates/rumi-brep/src/query.rs` | `query::tests::query_errors_name_their_query` | none |
-| [#1009] | CR [#996] (review M2 finding 3): E3-05's budget for `point_on_face` and `closest_point` records the measured debug cost on the Cooke (about 310 ms and 250 ms) and points to [#987] for a faster sweep | the budget reworded to the measurement because the user chose it on [#1008] and the sweep is the spec's Algorithm; considered a coarser start grid or a prepared-face API now (spec and API changes the user deferred to [#987]) | `agent_docs/specs/E3-05-brep-queries.md` (the budget bullet) | none (spec text) | none |
+| [#1009] | CR [#996] (review M2 finding 3): E3-05's budget for `point_on_face` and `closest_point` records the measured debug cost on the Cooke (about 250 ms and 310 ms) and points to [#987] for a faster sweep | the budget reworded to the measurement because the user chose it on [#1008] and the sweep is the spec's Algorithm; considered a coarser start grid or a prepared-face API now (spec and API changes the user deferred to [#987]) | `agent_docs/specs/E3-05-brep-queries.md` (the budget bullet) | none (spec text) | none |
 
 ### M3: Mass properties against OCCT and Onshape GitHub: `P965 M3: Mass properties against OCCT and Onshape`
 
@@ -224,6 +224,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-18 [#1008] (user): accept
 - 2026-10-18 headless: CR [#996] accepted through [#1008] as item [#1009] (E3-05's budget records the measured cost; the
   faster sweep goes with [#987]).
+- 2026-10-18 headless: [#1009]'s cell had the two timings swapped: `point_on_face` is about 250 ms and
+  `closest_point` about 310 ms, as CR [#996] measured (row: Split, CR triage, commit order, wave dispatch).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
