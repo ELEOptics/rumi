@@ -150,6 +150,35 @@ fn analytic_fixtures_match_the_oracle() {
     }
 }
 
+/// Plan #965 O2: a sphere whose frame is rotated 0.3 rad about Z still has a box of +-10 mm on every axis.
+/// The frame's X axis is `#14` and `#26` in `sphere.step`; the rotation is made in memory.
+///
+/// oracle: closed-form `fixtures/step/sphere.py`: a sphere of radius 10 mm about the origin
+#[test]
+#[ignore = "#967: red until #920 computes the box by Newton on the NURBS"]
+fn rotated_sphere_box_is_exact() {
+    let text = std::fs::read_to_string(fixtures().join("sphere.step")).unwrap();
+    let line = "DIRECTION('',(1.,0.,-0.));";
+    assert_eq!(text.matches(line).count(), 2, "#14 and #26");
+    let (s, c) = 0.3_f64.sin_cos();
+    let bytes = text
+        .replace(line, &format!("DIRECTION('',({c:?},{s:?},0.));"))
+        .into_bytes();
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    let file = part21::parse(&bytes).unwrap();
+    let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+    assert_eq!(summary.solids.len(), 1);
+    let (lo, hi) = (xyz(summary.solids[0].bbox.0), xyz(summary.solids[0].bbox.1));
+    println!("rotated sphere box: {lo:?} {hi:?}");
+    let tol = ORACLE_BBOX.length().value();
+    for a in 0..3 {
+        assert!(
+            (lo[a] + 10.0).abs() <= tol && (hi[a] - 10.0).abs() <= tol,
+            "box {lo:?} {hi:?}"
+        );
+    }
+}
+
 /// Plan #834 O5: the Onshape AP242 export (B-spline caps, a cone, free curves) reads and matches. The two-tier
 /// box of spec E3-06 "Bounding box": rumi's box is within `ORACLE_BBOX_TESS` of the tessellation box and inside
 /// the loose box by `ORACLE_BBOX`. Applied to every volume: the planar ones satisfy both tiers.
