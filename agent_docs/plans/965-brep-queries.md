@@ -1,0 +1,214 @@
+# Plan [#965]: B-rep queries
+
+Status: draft
+Branch: `plan/965-brep-queries` PR: none yet (draft) Depends on: plan [#834] Roadmap: `agent_docs/roadmap.md`, row Q
+
+## Problem
+
+`rumi-step` reads every fixture into `rumi-brep` (plan [#834]), but nothing can ask a `Brep` a question: there is no
+box, point-on-face, closest point, normal, tangent or mass-properties query. The surface mesher (E4-05) and R5's area
+and volume comparison need them. The one query that exists, the box inside `rumi_step::summary::summarize`, misses a
+quadric's extreme when the frame is rotated ([#920]), samples 37k points per curved face ([#921]) and makes its caller
+parse the file twice ([#887]). Plan [#834] also left a fail-open bug on the v1 mesh path: `mesh.py` reads the user's
+Gmsh option files ([#866]).
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | `mesh_step` ignores the user's Gmsh option files | given a `HOME` holding `.gmshrc` and `.gmsh-options` with `Geometry.OCCScaling = 2;`, when `mesh_step` meshes `bar.step`, then the mesh's node extents are 10 x 10 x 100 mm at the origin within `ORACLE_BBOX` | `closed-form` `fixtures/step/bar.geo` | `crates/rumi-mesh-gmsh/tests/mesh_step_isolation.rs::user_option_files_do_not_change_the_mesh` |
+| O2 | The summary's box is exact on a rotated-frame quadric, from one parse | given `sphere.step` with the line `#26 = DIRECTION('',(1.,0.,-0.));` (the sphere frame's X axis; `#14` has the same text) rotated 0.3 rad about Z in memory, when it is read and `model.summary()` runs, then the box is ±10 mm on every axis within `ORACLE_BBOX`; the seven fixtures still match their records (the existing `fixtures.rs` tests), each summarised from its one `StepModel` | `closed-form` a sphere of radius 10 about the origin (`fixtures/step/sphere.py`) | `crates/rumi-step/tests/fixtures.rs::rotated_sphere_box_is_exact` |
+| O3 | `rumi-brep` answers the E3-05 queries on real parts | given `sphere.step`, `bar.step` and `triplet.step` read by `rumi-step`, when the queries run, then: the closest point to (20, 5, 3) on the sphere is its radial projection and the outward normal there is radial; a point at the centre of a bar face is on that face, and the same point 1 mm off it is not; a triplet seat circle's edge tangent is the circle's closed-form tangent; `bbox` is ±10 on the sphere and 0..10, 0..10, 0..100 on the bar. The E3-05 spec is approved | `closed-form` the fixtures' generating scripts (`bar.geo`, `sphere.py`, `triplet.py`); `user` the E3-05 spec (ADR-0012) | `crates/rumi-step/tests/queries.rs::queries_match_the_fixture_geometry` |
+| O4 | Area, volume and centroid of every fixture solid match OCCT | given each `fixtures/step/*.step` and its recorded `<stem>.mass.json` (per volume: `area`, `volume`, `centroid`), when `rumi-brep`'s mass properties run on each `rumi-step` solid, then each solid matches one oracle volume one to one within the new `rumi-core::tolerance` constants; bar and sphere also match their closed forms | `reference` OCCT through Gmsh's `occ` kernel (`occ.getMass`, `occ.getCenterOfMass`, recorded by `step_import`, ADR-0004) | `crates/rumi-step/tests/fixtures.rs::mass_properties_match_the_oracle` |
+| O5 | The same match against Onshape | as O4, against `fixtures/step/<stem>.props.json` (keyed by STEP product name) | `fixture` Onshape mass properties the user posts on the plan issue (`agent_docs/oracles/onshape-manual.md` step 4, E3-11) | `crates/rumi-step/tests/fixtures.rs::mass_properties_match_onshape` |
+
+## Non-goals
+
+- A consumer switching to `rumi-brep`: the Gmsh path stays v1's (row Q).
+- `tessellate`, the tessellation goldens and E3-10 healing: "Surface mesher" (roadmap, 2026-10-16).
+- [#883]'s error half (`UnsupportedSchema`, the zero-length-edge `BadParameter`, `Units { id }`): the row takes its
+  fields only; the issue stays open for the next `rumi-step` hardening plan.
+- The `rumi-step` reader hardening issues ([#875], [#882], [#884], [#885], [#886], [#902], [#932], [#955]) and the nits
+  [#933], [#954]: Q edits `topology.rs` only where `read` returns the `StepModel`, not the lines they name; next plan
+  that rewrites those paths, or a row reading other CAD exports (roadmap, 2026-10-18).
+- Rational B-splines and the torus: `Unsupported` until a fixture needs them (Facts for later rows).
+- Curvature, ray-face intersection, face-face distance: no consumer before the surface mesher; its plan adds them.
+- A pinned test of [#921]'s cost: the demo measures it (`cargo test -p rumi-step --test fixtures analytic`, before and
+  after), no timing assertion (flaky in debug).
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#866] | absorb | M1, reused as its item |
+| [#910] | absorb | M1, reused as the Core text item |
+| [#858] | absorb | M1, in [#910]'s item (the same Core approval) |
+| [#912] | absorb | M1, in [#910]'s item: the docs say what `entity()` does (a wrong-kind reference is `Unsupported`, a missing one `Dangling`) |
+| [#920] | absorb | M1, reused as the box item |
+| [#915] | absorb | M1: the knot accessor item and [#920]'s knot grid; the spec's `orient3d` wording in [#910]'s |
+| [#921] | absorb | M1, in [#920]'s item (per-span grid, per-loop uv box) |
+| [#922] | absorb | M1, in [#920]'s item (polygons shifted by whole periods, 16 samples per pcurve span) |
+| [#887] | absorb | M1, reused as the `StepModel::summary` item |
+| [#883] | related | its fields half is delivered ([#887]'s item adds `free_curves` and `summary`; [#910]'s strikes `file_uncertainty` and `length_unit`); its error half stays open |
+| [#859] | related | a shared driver spawn "when a third driver arrives"; Q adds none |
+| [#867] | related | waits for `step_import` as an MCP tool |
+| [#875], [#882], [#884], [#885], [#886], [#902], [#932], [#955] | related | Non-goals |
+| [#933], [#954] | related | Non-goals |
+| [#800] | related | `rumi-nurbs` budget test; Q's accessor does not touch it |
+
+## Constraints and assumptions
+
+- Clean room (ADR-0002): mass properties from papers (Sommariva and Vianello, Gauss–Green cubature) and Piegl and
+  Tiller; Gauss–Legendre nodes tabulated from Abramowitz and Stegun 25.4; no OCCT, Gmsh or Onshape source.
+- Every inside/outside decision goes through `rumi-predicates` (ADR-0007): `rumi-brep` gains a path dependency on
+  `rumi-predicates` (downward: it depends on `rumi-core` and `robust` only; no `[workspace.dependencies]` change).
+- `rumi-brep` holds only NURBS: an analytic frame is gone after `read`, so the box's extremes are refined by Newton on
+  the NURBS (`∂x/∂u = ∂x/∂v = 0`), not computed from the STEP frame.
+- No crate outside rumi uses `rumi_step::summary` or `StepVolume` (`grep` of phos-core and phos, 2026-10-18), so
+  replacing `summarize(model, free_curves)` with `StepModel::summary(&self)` breaks no consumer.
+- `mesh.py` is hashed into the mesh run id: [#866] re-ids every mesh run; no test pins one (checked 2026-10-18).
+- `scripts/check-immutable.sh:125-126` flags every modified non-`.md` file under `fixtures/`, so the masses go in a new
+  sibling `<stem>.mass.json` (added, not modified) and no `.oracle.json` changes. The row says "a new field of
+  `oracle.json`": the user decides at approval (`label` keeps the row's form and needs `tests-changed-approved`).
+- Onshape: the user imports the seven STEP files and posts, on the plan issue, per part (by product name) volume
+  (mm³), surface area (mm²) and centre of mass (mm) to 6 significant digits; asked at plan approval, needed by M3's
+  transcription item. If they are not there when it is reached, the orchestrator escalates then.
+- Size: P ran 66 items against 16 planned (PR [#850]); expect review and CR items on top of these 17.
+
+## Decisions
+
+Relies on ADR-0002, ADR-0004 (oracle), ADR-0007, ADR-0009, ADR-0011, ADR-0012 (specs), ADR-0026, ADR-0027, ADR-0028.
+Writes no ADR: E3-05's algorithm choices (Newton extremes, Gauss–Green quadrature) are the spec's, approved by the user
+(ADR-0012).
+
+Core changes approved with this plan:
+
+- `agent_docs/specs/E3-06-step-reader.md` (approved spec): the `Unsupported` row ([#910]) and `Dangling` row ([#912]);
+  `StepModel` keeps `free_curves` and `summary`, `file_uncertainty` and `length_unit` struck ([#883]: no consumer; the
+  length scale is applied at read); the box definition: knot grid, periods, uv prefilter, `orient3d` on lifted points,
+  Newton extremes, computed by `rumi_brep::query::bbox` ([#915], [#920], [#921], [#922]).
+- `agent_docs/adr/0016-solver-sourcing.md:24`: one correcting line naming Gmsh's `occ` kernel as the CAD oracle
+  (ADR-0004, [#837]), superseding nothing ([#858]). An edit to an accepted ADR: the user's.
+- `agent_docs/oracles/gmsh.md`: `mesh.py` initialises without option files; `step_import` also writes `mass.json`.
+- `agent_docs/oracles/onshape-manual.md` step 4: `fixtures/step/<stem>.props.json`,
+  `{"<product name>": {"volume_mm3": v, "area_mm2": a, "centroid_mm": [x, y, z]}}`, transcribed by an agent from the
+  user's comment, read with the `serde_json` dev-dependency `rumi-step` has, instead of `fixtures/<name>.props.toml`
+  (a `toml` dependency for one file kind).
+- New `rumi-core::tolerance` constants: the OCCT and the Onshape mass-property comparisons (and the box's Newton stop
+  if `INVERT_POINT` does not serve). Their provisional values and reasons are in the E3-05 spec, approved on its
+  escalation; the mass item replaces each reason with its measured residual and updates the spec (ADR-0012).
+- Public API: additive `rumi_nurbs::{Curve2D, Curve3D, Surface}::spans`, `rumi_brep::query`, `rumi_brep::mass`;
+  changed `rumi_step::StepModel` (`free_curves`, `summary`; `summarize` and `free_curve_sets` leave the public API),
+  `rumi_mesh_gmsh::step_import` (also returns the masses).
+- `crates/rumi-brep/Cargo.toml` and `Cargo.lock` (dependency manifests: `merge.sh` refuses them, so the user merges).
+- The new spec `agent_docs/specs/E3-05-brep-queries.md`, approved at its own escalation.
+
+## Milestones
+
+### M1: Hardening: option isolation and an exact box GitHub: `P965 M1: Hardening: option isolation and an exact box`
+
+Demo: `cargo test -p rumi-mesh-gmsh --test mesh_step_isolation` and `cargo test -p rumi-step --test fixtures` green;
+the rotated sphere's box printed as ±10; `cargo test -p rumi-step --test fixtures analytic` time before and after
+(about 4.6 s before, [#921]). Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O1 and O2 acceptance tests, skipped (`#[ignore = "#<this>: ..."]`); O2 calls today's `summarize(&model, free_curve_sets(&file))` so it compiles | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-mesh-gmsh/tests/mesh_step_isolation.rs` (new, one test per binary: it sets `HOME`), `crates/rumi-step/tests/fixtures.rs` | the two O tests |  |
+| [#866] reuse | `mesh.py` calls `gmsh.initialize(["gmsh"], readConfigFiles=False)`; unskips O1 (the hook needs a test touched with a `src` change) | the one-line fix `step_import.py` already has ([#863]) because the option files are read at initialise; considered resetting each option after `initialize` (an open list, fails open on the next option) | `crates/rumi-mesh-gmsh/src/mesh.py`, `crates/rumi-mesh-gmsh/tests/mesh_step_isolation.rs`, `agent_docs/oracles/gmsh.md` | O1: red (20 x 20 x 200), then green | first |
+| [#910] reuse | Core text (approved with this plan): E3-06's `Unsupported` row's three cases ([#910]) and `Dangling` row (a wrong-kind reference is `Unsupported`, as `topology.rs:240-247` does, [#912]); `StepModel { solids, free_curves: Vec<FreeCurveSet> }` with `summary(&self)`, `file_uncertainty` and `length_unit` struck ([#883]); "Bounding box": (a) edges at their knots and 16 samples per span, (b) faces on the knot grid at 16 per span, pcurve polygons at 16 per span shifted by whole periods into the domain, a per-loop uv box before the winding test, signs by `orient3d` on lifted points; then each axis's min and max refined by Newton from the best sample (edge: `dx/dt = 0`; face: `∂x/∂u = ∂x/∂v = 0`, kept when inside the loops), computed by `rumi_brep::query::bbox`; ADR-0016:24 ([#858]); the `Error::Unsupported` and `Dangling` docs; `onshape-manual.md` step 4's file and schema | one item because the user approves all of it at once with this plan and the code after it rests on it; considered one item per issue (five commits, same approval, the spec edited three times) | `agent_docs/specs/E3-06-step-reader.md`, `agent_docs/adr/0016-solver-sourcing.md`, `agent_docs/oracles/onshape-manual.md`, `crates/rumi-step/src/lib.rs` (doc only) | none (Core text, doc comments) | first |
+| # | `spans()` on `Curve2D`, `Curve3D` and `Surface`: the distinct knots as `Param` ([#915]) | an accessor because the knots are private (`lib.rs:207-221`) and the box, the inside test and the quadrature all sample per span; considered exposing the full knot vectors (multiplicities no caller needs, a wider API to keep) | `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md` | `tests::spans_are_the_distinct_knots` (`closed-form` a 4-span circle's quadrant knots) |  |
+| [#920] reuse | `rumi_brep::query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` as amended ([#921], [#922]); `summary.rs` calls it and maps its error to `BadParameter` with the solid's instance | in `rumi-brep` now because the algorithm uses nothing STEP-specific and E3-05 names `bbox` a `rumi-brep` query, so M2 does not move it; considered fixing it in `summary.rs` (a move and an error rework in M2, the same code reviewed twice) | `crates/rumi-brep/src/query.rs` (new), `crates/rumi-step/src/summary.rs`, `crates/rumi-brep/{Cargo.toml,src/lib.rs,README.md}`, `Cargo.lock`, `crates/rumi-step/README.md` | `query::tests::rotated_sphere_box_reaches_the_axes`, `::pcurve_beyond_the_period_is_sampled` (`closed-form`); `summary::tests::whole_sphere_box_reaches_the_equator` stays | [#910], spans |
+| [#887] reuse | `read` collects `FreeCurveSet { id, curves }`; `StepModel::summary(&self)`; `summarize` and `free_curve_sets` leave the public API; `fixtures.rs` and the O2 test call `model.summary()` | the spec's own shape because E3-06 names it; considered keeping `summarize` with an `Option` (two ways to ask one thing) | `crates/rumi-step/src/topology.rs` (the `StepModel` it returns), `crates/rumi-step/src/summary.rs`, `crates/rumi-step/tests/fixtures.rs` (call sites only), `crates/rumi-step/README.md` | `topology::tests::cooke_free_curve_sets_are_in_the_model` (`fixture` the file: 40 sets, 279 `TRIMMED_CURVE`s, spec E3-06 "Free curves") | [#920] |
+| # | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) |  | O2 | all above |
+
+### M2: E3-05 queries GitHub: `P965 M2: E3-05 queries`
+
+Demo: the E3-05 spec approved on its issue; `cargo test -p rumi-step --test queries -- --nocapture` green, printing
+each query's value next to its closed form. Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | E3-05 [SPEC] \[HUMAN\]: `agent_docs/specs/E3-05-brep-queries.md` from `TEMPLATE.md`: `bbox` (as built in M1), `point_on_face` (invert, distance within the face's tolerance, winding inside the loops by `rumi-predicates`), `closest_point` (Newton by `Surface::invert` from the nearest grid sample; outside the loops, the nearest point on the face's edges by 1D Newton), `face_normal` (`S_u × S_v` normalised, flipped by `Face.reversed`; a pole is an error), `edge_tangent`, `mass_properties` (area `∫∫ \|S_u × S_v\|`, volume `1/3 ∮ x·n`, first moments `1/2 ∮ x² n_x` and so on, each trimmed-face integral turned into a pcurve boundary integral by Gauss–Green, Gauss–Legendre per pcurve span and along `u`; the order rule: n points exact to degree 2n-1 on polynomial integrands, a stated provisional n for rational patches), provisional tolerance values tied to the oracles' precision (OCCT GProp, Onshape's 6 digits), signatures with `rumi-core` newtypes and errors. Ends in one escalation: approve the spec | forced (ADR-0012; roadmap row Q: the user approves it on the issue) | `agent_docs/specs/E3-05-brep-queries.md` | none (spec) | M1 done |
+| # | O3 acceptance test, skipped | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/queries.rs` (new) | O3 | E3-05 spec |
+| # | `query::point_on_face` | beside `bbox` because it reuses its winding test and loop polygons; considered a 3D distance to the face's tessellation (no tessellation in Q) | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::point_on_face_inside_outside_and_on_the_boundary` (`closed-form`) | O3 test |
+| # | `query::{closest_point, face_normal, edge_tangent}` | Newton by the existing `Surface::invert` because it is the inversion `pcurve::fit` already trusts; considered a dense-grid nearest sample (not exact, `INVERT_POINT` unreachable) | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::closest_point_on_a_sphere_is_radial`, `::closest_point_outside_the_trim_is_on_an_edge`, `::normal_is_outward_on_a_reversed_face` (`closed-form`) | previous |
+| # | Unskip O3 | forced (`workflow.md`, TDD) |  | O3 | all above |
+
+### M3: Mass properties against OCCT and Onshape GitHub: `P965 M3: Mass properties against OCCT and Onshape`
+
+Demo: `cargo test -p rumi-step --test fixtures mass -- --nocapture` green, a table per fixture solid of rumi, OCCT and
+Onshape area, volume and centroid; the Cooke's B-spline lenses are the rows to watch (kill criterion Q / R5).
+Proves: O4, O5
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | O4 and O5 acceptance tests, skipped | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/fixtures.rs` | O4, O5 | M2 done |
+| # | `step_import.py` also writes `mass.json`: per volume tag, `area` (sum of `occ.getMass(2, f)` over its faces), `volume` (`occ.getMass(3, tag)`), `centroid` (`occ.getCenterOfMass(3, tag)`); `step_import` returns them; recorded as `fixtures/step/<stem>.mass.json` for the seven | a sibling file because a modified `.oracle.json` trips `check-immutable.sh:125-126` and the records stay untouched; from Gmsh's `occ` kernel because it is R5's oracle (ADR-0004) and already pinned; considered Gmsh's tessellation (a second approximation, not OCCT's GProp) | `crates/rumi-mesh-gmsh/src/step_import.py`, `crates/rumi-mesh-gmsh/src/step_import.rs`, `crates/rumi-mesh-gmsh/README.md`, `agent_docs/oracles/gmsh.md`, `fixtures/step/*.mass.json`, `fixtures/README.md` | `tests/step_import.rs::bar_mass_properties_match_its_geometry` (`closed-form` 4200 mm², 10000 mm³, (5, 5, 50)), `::recorded_masses_reproduce` (`metamorphic`) | O4 tests |
+| # | `rumi_brep::mass::properties(&Brep, SolidId) -> MassProperties { area, volume, centroid }` by Gauss–Green over each face's pcurves, tabulated Gauss–Legendre nodes for the spec's orders; the new tolerance constants with their measured residuals; the spec's provisional values replaced | Gauss–Green because it integrates on the exact surface over the trimmed domain with no tessellation (Sommariva and Vianello); considered triangulating the uv domain (boundary error from the polygon) and the `gauss-quad` crate (a new dependency, the user's, for a table of a few orders) | `crates/rumi-brep/src/mass.rs` (new), `crates/rumi-core/src/tolerance.rs`, `crates/rumi-brep/{src/lib.rs,README.md}`, `agent_docs/specs/E3-05-brep-queries.md` | `mass::tests::legendre_nodes_match_the_table` (`paper` Abramowitz and Stegun 25.4), `::box_and_cylinder_match_closed_form` (`closed-form`) | O4 tests |
+| # | `fixtures/step/<stem>.props.json` for the seven, transcribed from the user's Onshape comment on the plan issue (`onshape-manual.md` step 4 schema; the product name is the key, the nearest centroid where a fixture's product names repeat) | an agent transcribes because then only the orchestrator commits on the branch; considered the user committing the files (races `scripts/push.sh` and the director's dirty-tree skip) | `fixtures/step/*.props.json`, `fixtures/README.md` | O5 (its oracle; the comment linked in `fixtures/README.md`) | O4 tests |
+| # | Unskip O4 and O5 | forced (`workflow.md`, TDD) |  | O4, O5 | all above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| The Cooke's B-spline lenses miss OCCT's area or volume beyond the constant | O4 fails; kill criterion Q / R5 | the mass item measures bar, sphere and triplet first; one quadrature refinement by CR, then the kill criterion's ask (analytic fixtures only, widen the constant, or continue) |
+| Newton box extremes converge outside the face or to a saddle | a box short of the true extreme | keep the best inside sample when Newton leaves the loops; the B-spline tier's `ORACLE_BBOX_TESS` still bounds it; the rotated sphere test |
+| The Onshape comment has not been posted when M3's transcription item is reached | M3 waits on the user | asked at plan approval; the orchestrator escalates once at that item; M3's other items run first |
+| Onshape's displayed digits limit the comparison | O5's constant is loose | 6 significant digits asked; the constant's reason cites the digits recorded |
+| Review and CR load (P: 66 items against 16) | the plan runs long | milestones kept small; split by milestone, not row, if it outgrows the cap |
+| `rumi-nurbs` API churn with phos-core's copy (Facts for later rows) | a later merge conflict | `spans` is additive; no existing signature changes |
+| `Cargo.toml` and `Cargo.lock` change | `merge.sh` refuses the PR (security trigger) | expected: the user merges, as for E and L |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-18 headless: scoped row Q as written: M1 the verified bugs plan [#834] left ([#866], [#920] with [#915], [#921],
+  [#922], [#887]) and the Core corrections ([#910], [#912], [#858], [#883]'s fields); M2 the E3-05 spec and the
+  geometric queries; M3 mass properties against OCCT and Onshape (row: Choose, add or reorder rows (`/roadmap next`),
+  milestone acceptance within the plan).
+- 2026-10-18 headless: issue buckets as the Existing issues table; the `rumi-step` hardening issues deferred "to the
+  next plan listing the file each names" stay related: Q lists `topology.rs` only for the `StepModel` it returns (row:
+  Choose, add or reorder rows).
+- 2026-10-18 plan critic (fable), applied: the masses in a sibling `<stem>.mass.json`, since a modified `.oracle.json`
+  turns the gate red until the user labels the PR (finding 1; the user decides at approval); [#866]'s item unskips O1 so
+  its commit touches a test (2); the spec sets provisional constants and the mass item measures them (3, 13);
+  `Curve2D::spans` (4); the box built in `rumi_brep::query` in M1, not moved in M2 (5, 20); the Onshape numbers asked at
+  plan approval, posted as a comment and transcribed by an item (6, 19); O3's box against closed forms, not the summary
+  (7); `.props.json` keyed by product name (8); [#912] settled as the code does it (9); [#921]'s cost a demo measure
+  (10); READMEs in Files (12); the `Cargo.toml` merge risk (14); [#910]'s cell given its own alternative (21);
+  tabulated Gauss–Legendre nodes (22); O2 targets `#26 =` (24). Findings 11, 15–18 and 23 confirm the draft;
+  18's same-commit rule is moot with the sibling file.
+- 2026-10-18 headless: no Approach cell contested: every critic alternative is applied or ruled out by its cell's reason.
+
+[#800]: https://github.com/ELEOptics/rumi/issues/800
+[#834]: https://github.com/ELEOptics/rumi/issues/834
+[#837]: https://github.com/ELEOptics/rumi/issues/837
+[#850]: https://github.com/ELEOptics/rumi/issues/850
+[#858]: https://github.com/ELEOptics/rumi/issues/858
+[#859]: https://github.com/ELEOptics/rumi/issues/859
+[#863]: https://github.com/ELEOptics/rumi/issues/863
+[#866]: https://github.com/ELEOptics/rumi/issues/866
+[#867]: https://github.com/ELEOptics/rumi/issues/867
+[#875]: https://github.com/ELEOptics/rumi/issues/875
+[#882]: https://github.com/ELEOptics/rumi/issues/882
+[#883]: https://github.com/ELEOptics/rumi/issues/883
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#885]: https://github.com/ELEOptics/rumi/issues/885
+[#886]: https://github.com/ELEOptics/rumi/issues/886
+[#887]: https://github.com/ELEOptics/rumi/issues/887
+[#902]: https://github.com/ELEOptics/rumi/issues/902
+[#910]: https://github.com/ELEOptics/rumi/issues/910
+[#912]: https://github.com/ELEOptics/rumi/issues/912
+[#915]: https://github.com/ELEOptics/rumi/issues/915
+[#920]: https://github.com/ELEOptics/rumi/issues/920
+[#921]: https://github.com/ELEOptics/rumi/issues/921
+[#922]: https://github.com/ELEOptics/rumi/issues/922
+[#932]: https://github.com/ELEOptics/rumi/issues/932
+[#933]: https://github.com/ELEOptics/rumi/issues/933
+[#954]: https://github.com/ELEOptics/rumi/issues/954
+[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#965]: https://github.com/ELEOptics/rumi/issues/965
