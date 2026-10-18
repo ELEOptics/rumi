@@ -127,7 +127,7 @@ the rotated sphere's box printed as ±10; `cargo test -p rumi-step --test fixtur
 | [#985] | Review M1 finding 3: `subdivide`'s doc names `SAMPLES_PER_SPAN`, not a `parts` parameter | the comment fixed, not the code, because the constant is the spec's 16 per span; considered a `parts` parameter (a knob no caller needs) | `crates/rumi-brep/src/query.rs` (doc only) | none (doc comment) | none |
 | [#969] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | O2 | all above |
 
-### M2: E3-05 queries GitHub: `P965 M2: E3-05 queries`
+### M2: E3-05 queries ✅ done 2026-10-18 GitHub: `P965 M2: E3-05 queries`
 
 Demo: the E3-05 spec approved on its issue; `cargo test -p rumi-step --test queries -- --nocapture` green, printing
 each query's value next to its closed form. Proves: O3
@@ -235,6 +235,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-18 headless: rejected CR [#1016] ([#1014]'s worker: the classifier denied disabling the guard for the red run);
   [#1014] re-scoped to the jitter only, its red evidence the reviewer's mutation run on [#1010], since asking for the denied
   edit would work around the classifier (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-18 headless: review M2 round 3: 0 blocking, nothing pulled in; M2 ticked. O3's oracle includes `user` (the E3-05
+  spec), so the demo goes to the user as a go/no-go escalation (row: milestone acceptance within the plan).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
