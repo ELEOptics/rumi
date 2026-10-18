@@ -205,6 +205,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-18 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form` `bar.geo`, `closed-form` `sphere.py`)
   and are green in the full gate; no `proposed` ADR exercised; `fixtures analytic` 4.69 s at 3a9df3d, 0.19 s now ([#921])
   (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-18 [#992] (user): approve
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -262,3 +263,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#989]: https://github.com/ELEOptics/rumi/issues/989
 [#990]: https://github.com/ELEOptics/rumi/issues/990
 [#991]: https://github.com/ELEOptics/rumi/issues/991
+[#992]: https://github.com/ELEOptics/rumi/issues/992

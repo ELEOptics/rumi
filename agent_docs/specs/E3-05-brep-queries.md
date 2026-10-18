@@ -1,6 +1,6 @@
 # E3-05 ([#970]): B-rep queries
 
-- Status: draft
+- Status: approved 2026-10-18 ([#992])
 - Source: Piegl and Tiller, *The NURBS Book* 2nd ed., §6.1 (point inversion; the Newton `Surface::invert` already
   implements) and §2.5 (surface partials); Sommariva and Vianello, "Gauss-Green cubature and moment computation over
   arbitrary geometries", J. Comput. Appl. Math. 231 (2009) (trimmed-domain integrals as boundary integrals); Abramowitz
@@ -233,3 +233,4 @@ or a bare face (a solid only, since the volume needs a closed shell); parallel e
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#970]: https://github.com/ELEOptics/rumi/issues/970
 [#977]: https://github.com/ELEOptics/rumi/issues/977
+[#992]: https://github.com/ELEOptics/rumi/issues/992
