@@ -54,7 +54,7 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
   and no grid sample is inside the loops.
 - `closest_point`: the point of the trimmed face nearest the query, its `(u, v)` when interior (the pcurve point's
   `(u, v)` when on an edge), the distance, and `on_edge: Some((edge, t))` when the nearest point is on a loop (then
-  `uv` is that trim's `(u, v)` at `t`). Interior when the unconstrained nearest point is inside the loops.
+  `uv` is that trim's `(u, v)` at `t`, moved by whole periods into the surface domain in each closed direction). Interior when the unconstrained nearest point is inside the loops.
   The result is the nearest of the candidates found (Algorithm 3): a local minimum from the best start, not a proven
   global one. A surface that folds back on itself under the face, or two disjoint nearest regions, can return the
   second nearest; the spec accepts that for the fixtures and the mesher's use (a query point near a face).

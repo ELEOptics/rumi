@@ -150,7 +150,8 @@ pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, E
 pub struct ClosestPoint {
     /// The point.
     pub point: Point3,
-    /// Its surface parameters (the trim's pcurve point when on an edge).
+    /// Its surface parameters. On an edge, the trim's `(u, v)` at the edge parameter, moved by whole periods
+    /// into the surface domain in each closed direction.
     pub uv: (Param, Param),
     /// Distance from the query point.
     pub distance: Length,
@@ -1137,6 +1138,40 @@ mod tests {
         for (g, p) in [(n.x.value(), px), (n.y.value(), py), (n.z.value(), pz)] {
             assert!((g - p / r).abs() <= tol, "{n:?}");
         }
+    }
+
+    #[test]
+    fn closest_point_edge_uv_is_the_pcurve_point_moved_by_whole_periods() {
+        // closed-form: the pcurves sit one period below the domain, so the on-edge uv is the trim's pcurve
+        // point at t plus a whole number of periods in u (TAU) and nothing in v
+        let (b, s) = whole_sphere(10.0, 0.3, -TAU);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        let (px, py, pz) = (20.0 * 0.3_f64.cos(), 20.0 * 0.3_f64.sin(), 2.0);
+        let c = closest_point(&b, f, pt3(px, py, pz)).unwrap();
+        let (eid, t) = c.on_edge.expect("the nearest point is on the seam");
+        let (u, v) = (c.uv.0.value(), c.uv.1.value());
+        assert!((0.0..=TAU).contains(&u), "{c:?}");
+        let e = b.edge(eid);
+        let s = (t.value() - e.domain.0.value()) / (e.domain.1.value() - e.domain.0.value());
+        let tol = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        let whole_periods = b
+            .loop_(b.face(f).loops[0])
+            .trims
+            .iter()
+            .map(|id| b.trim(*id))
+            .filter(|tr| tr.edge == Some(eid))
+            .any(|tr| {
+                let (ta, tz) = (tr.domain.0.value(), tr.domain.1.value());
+                let tp = if tr.reversed {
+                    tz - s * (tz - ta)
+                } else {
+                    ta + s * (tz - ta)
+                };
+                let raw = b.curve2d(tr.curve).evaluate(Param::new(tp)).unwrap();
+                let k = (u - raw.x.value()) / TAU;
+                (k - k.round()).abs() * TAU <= tol && (v - raw.y.value()).abs() <= tol
+            });
+        assert!(whole_periods, "{c:?}");
     }
 
     #[test]
