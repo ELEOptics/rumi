@@ -237,6 +237,7 @@ One bullet per entry (bare lines render as one paragraph).
   edit would work around the classifier (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-18 headless: review M2 round 3: 0 blocking, nothing pulled in; M2 ticked. O3's oracle includes `user` (the E3-05
   spec), so the demo goes to the user as a go/no-go escalation (row: milestone acceptance within the plan).
+- 2026-10-18 [#1017] (user): go
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -319,3 +320,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1014]: https://github.com/ELEOptics/rumi/issues/1014
 [#1015]: https://github.com/ELEOptics/rumi/issues/1015
 [#1016]: https://github.com/ELEOptics/rumi/issues/1016
+[#1017]: https://github.com/ELEOptics/rumi/issues/1017
