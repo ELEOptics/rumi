@@ -190,8 +190,12 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
 ## Complexity and performance budget
 
 - `point_on_face`, `closest_point`: one sample sweep of the face (16 per span, in each direction) plus a Newton of a
-  few evaluations, plus the winding test over the loop polygons: linear in samples and polygon points. Budget on the
-  fixtures: each query under 50 ms in a debug build.
+  few evaluations, plus the winding test over the loop polygons: linear in samples and polygon points. Measured
+  cost, not a budget: the full 16-per-span sweep is slow on the largest Cooke faces. Worst on "Cooke Triplet Barrel
+  Demo.step" in a debug build, over its 26 faces (M2 round 1 review): about 310 ms for `closest_point` (309.5 ms, a
+  25 x 17-span face) and about 250 ms for `point_on_face` (249.1 ms). The Algorithm's 16-per-span sweep is
+  unchanged. A faster sweep (a per-span uv-box prefilter or a coarser start grid) is decided under [#987], in a
+  later plan.
 - `mass::properties`: evaluations are `sum over trims of (pieces x n_t x spans_u x n_u)`. A bicubic Cooke lens
   patch (`p = q = 3`, `d = 3`): `n_t = 27`, `n_u = 5`, tens of `u` spans: about `10^5` partials per face. Budget:
   all seven fixtures' solids under 30 s in a debug build; the triplet and the Cooke are the cost. Provisional, to be
@@ -233,4 +237,5 @@ or a bare face (a solid only, since the volume needs a closed shell); parallel e
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#970]: https://github.com/ELEOptics/rumi/issues/970
 [#977]: https://github.com/ELEOptics/rumi/issues/977
+[#987]: https://github.com/ELEOptics/rumi/issues/987
 [#992]: https://github.com/ELEOptics/rumi/issues/992
