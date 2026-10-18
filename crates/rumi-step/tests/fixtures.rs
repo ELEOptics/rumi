@@ -151,7 +151,6 @@ fn analytic_fixtures_match_the_oracle() {
 ///
 /// oracle: closed-form `fixtures/step/sphere.py`: a sphere of radius 10 mm about the origin
 #[test]
-#[ignore = "#967: red until #920 computes the box by Newton on the NURBS"]
 fn rotated_sphere_box_is_exact() {
     let text = std::fs::read_to_string(fixtures().join("sphere.step")).unwrap();
     let line = "DIRECTION('',(1.,0.,-0.));";
