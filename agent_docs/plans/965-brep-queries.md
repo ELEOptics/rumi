@@ -232,6 +232,9 @@ One bullet per entry (bare lines render as one paragraph).
   [#1014], and CR [#1011] (the on-edge `uv` docs) as item [#1015], with spec E3-05:55-56 stating the `uv` that [#1000]
   returns so that O3 can compose the queries the user approved on [#992], as [#994] did (row: Split, CR triage, commit order,
   wave dispatch). [#1012] and [#1013] stay plain backlog issues (no-test refactors, as [#986]).
+- 2026-10-18 headless: rejected CR [#1016] ([#1014]'s worker: the classifier denied disabling the guard for the red run);
+  [#1014] re-scoped to the jitter only, its red evidence the reviewer's mutation run on [#1010], since asking for the denied
+  edit would work around the classifier (row: Split, CR triage, commit order, wave dispatch).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -313,3 +316,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1013]: https://github.com/ELEOptics/rumi/issues/1013
 [#1014]: https://github.com/ELEOptics/rumi/issues/1014
 [#1015]: https://github.com/ELEOptics/rumi/issues/1015
+[#1016]: https://github.com/ELEOptics/rumi/issues/1016
