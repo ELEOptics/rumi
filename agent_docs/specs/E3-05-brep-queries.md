@@ -60,7 +60,7 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
   second nearest; the spec accepts that for the fixtures and the mesher's use (a query point near a face).
 - `face_normal`: the unit outward normal at `(u, v)` (a `Vector3` whose components are dimensionless by contract,
   as `Vector3` documents for derivatives). At a pole or apex (`|S_u x S_v| <= INVERT_COSINE * |S_u| |S_v|`, the sine of
-  the tangents' angle) it is `Failed`, never a guessed direction. `(u, v)` outside the surface domain is `Failed`.
+  the tangents' angle, or `min(|S_u|, |S_v|) <= INVERT_COSINE * max(|S_u|, |S_v|)`, one tangent collapsing) it is `Failed`, never a guessed direction. `(u, v)` outside the surface domain is `Failed`.
 - `edge_tangent`: the unit tangent `C'(t) / |C'(t)|` in the direction of increasing `t` of the edge's curve, `t` in the
   edge's `domain`. A zero derivative is `Failed`. (A trim's travel direction is the edge's or its reverse by
   `Trim.reversed`; the caller flips.)

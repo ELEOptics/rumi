@@ -26,7 +26,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   and `query::edge_tangent(&Brep, EdgeId, Param) -> Result<Vector3, Error>` (spec E3-05): `closest_point` is the nearer of an
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
-  pole; `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+  pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`

@@ -323,7 +323,8 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
 ///
 /// # Errors
 /// `Failed` when `(u, v)` is outside the surface domain, the surface cannot be evaluated, or at a pole or
-/// apex (`|S_u x S_v| <= INVERT_COSINE * |S_u| |S_v|`).
+/// apex: when `|S_u x S_v| <= INVERT_COSINE * |S_u| |S_v|` (parallel tangents) or when
+/// `min(|S_u|, |S_v|) <= INVERT_COSINE * max(|S_u|, |S_v|)` (one tangent collapses, as at a sphere's pole).
 pub fn face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vector3, Error> {
     let fail = |detail: String| Error::Failed {
         what: "brep face_normal",
@@ -348,9 +349,11 @@ pub fn face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vect
     ];
     let len = |x: [f64; 3]| x.iter().map(|c| c * c).sum::<f64>().sqrt();
     let l = len(n);
-    if l <= INVERT_COSINE.ratio().value() * len(a) * len(b) || l == 0.0 {
+    let (la, lb) = (len(a), len(b));
+    let c = INVERT_COSINE.ratio().value();
+    if l <= c * la * lb || l == 0.0 || la.min(lb) <= c * la.max(lb) {
         return Err(fail(
-            "the tangents are parallel (a pole or apex)".to_string(),
+            "the tangents are parallel or one vanishes (a pole or apex)".to_string(),
         ));
     }
     let sign = if f.reversed { -1.0 } else { 1.0 };
@@ -982,6 +985,19 @@ mod tests {
                 "{n:?}"
             );
             assert!((n.z.value() - want).abs() <= tol, "{reversed} {n:?}");
+        }
+    }
+
+    #[test]
+    fn face_normal_at_a_pole_is_failed() {
+        // oracle: closed-form the sphere's S_u = 0 at v = +-pi/2, so the normal is undefined there
+        let (b, s) = whole_sphere(10.0, 0.3, 0.0);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        for v in [FRAC_PI_2, -FRAC_PI_2] {
+            for u in [0.0, 1.0, 2.5, 5.0] {
+                let r = face_normal(&b, f, Param::new(u), Param::new(v));
+                assert!(matches!(r, Err(Error::Failed { .. })), "u={u} v={v}: {r:?}");
+            }
         }
     }
 }
