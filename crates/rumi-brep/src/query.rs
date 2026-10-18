@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use rumi_core::Error;
-use rumi_core::tolerance::{COINCIDENT, INVERT_POINT};
+use rumi_core::tolerance::{BREP_DEFAULT, COINCIDENT, INVERT_POINT};
 use rumi_core::units::{Length, Param, Point3};
 use rumi_predicates::{Orientation, orient3d};
 
-use crate::{Brep, EdgeId, Face, SolidId};
+use crate::{Brep, EdgeId, Face, FaceId, SolidId};
 
 /// Samples per knot span, on an edge, a surface direction and a pcurve (spec E3-06, "Bounding box").
 const SAMPLES_PER_SPAN: usize = 16;
@@ -58,6 +58,86 @@ pub fn bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error> {
         z: Length::new(a[2]),
     };
     Ok((pt(acc.lo), pt(acc.hi)))
+}
+
+/// Whether `point` is on the face (spec E3-05, "point_on_face").
+///
+/// The point is inverted onto the surface by `Surface::invert` from the nearest sample of the knot grid
+/// (16 points per span in each direction); it is on the face when that surface point is within the face
+/// tolerance (the largest `Edge.tolerance` on the face's loops, `BREP_DEFAULT` for a face with no edge) and
+/// its `(u, v)` is inside the loops (the winding test of [`bbox`]; a point on a loop is inside). At a pole
+/// inversion fails; the start then answers if it is itself within the tolerance.
+///
+/// # Errors
+/// `Failed` when a curve or surface cannot be evaluated, or inversion does not converge and no grid sample
+/// is inside the loops.
+pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, Error> {
+    let f = brep.face(face);
+    let fail = |detail: String| Error::Failed {
+        what: "brep point_on_face",
+        detail,
+    };
+    let surface = brep.surface(f.surface);
+    let region = Region::new(brep, f)?;
+    let tol = f
+        .loops
+        .iter()
+        .flat_map(|l| brep.loop_(*l).trims.iter())
+        .filter_map(|t| brep.trim(*t).edge)
+        .map(|e| brep.edge(e).tolerance.length().value())
+        .fold(BREP_DEFAULT.length().value(), f64::max);
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (su, sv) = surface.spans();
+    let grid = |s: &[Param], a: Param, z: Param| {
+        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
+        if k.len() < 2 {
+            k = vec![a.value(), z.value()];
+        }
+        subdivide(&k)
+    };
+    let target = xyz(point);
+    let dist = |q: [f64; 3]| {
+        (0..3)
+            .map(|c| (q[c] - target[c]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let at = |u: f64, v: f64| {
+        surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map(xyz)
+            .map_err(|e| fail(format!("surface: {e}")))
+    };
+    let (gu, gv) = (grid(&su, u0, u1), grid(&sv, v0, v1));
+    let mut start = ([gu[0], gv[0]], f64::INFINITY);
+    let mut any_inside = false;
+    for &u in &gu {
+        for &v in &gv {
+            let d = dist(at(u, v)?);
+            if d < start.1 {
+                start = ([u, v], d);
+            }
+        }
+    }
+    let uv = match surface.invert(point, (Param::new(start.0[0]), Param::new(start.0[1]))) {
+        Ok((u, v)) => [u.value(), v.value()],
+        Err(e) => {
+            if start.1 <= tol {
+                return Ok(region.contains(start.0));
+            }
+            for &u in &gu {
+                for &v in &gv {
+                    any_inside |= region.contains([u, v]);
+                }
+            }
+            return if any_inside {
+                Ok(false)
+            } else {
+                Err(fail(format!("inversion: {e}")))
+            };
+        }
+    };
+    Ok(dist(at(uv[0], uv[1])?) <= tol && region.contains(uv))
 }
 
 fn failed(detail: String) -> Error {
@@ -404,7 +484,7 @@ mod tests {
     use crate::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
     use rumi_core::tolerance::ORACLE_BBOX;
     use rumi_core::units::{Length, Param, Point2, Vector3};
-    use rumi_nurbs::{Curve2D, Frame, circle_arc_3d, sphere_patch};
+    use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     fn pt3(x: f64, y: f64, z: f64) -> Point3 {
@@ -529,5 +609,78 @@ mod tests {
         // oracle: closed-form the same sphere with every pcurve one period past the surface's domain
         let (b, s) = whole_sphere(10.0, 0.3, TAU);
         assert_box(bbox(&b, s).unwrap(), 10.0);
+    }
+
+    /// A planar quad face: the square [0, 10]^2 in z = 0, its pcurves the unit square counter-clockwise.
+    fn quad() -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let surf = b.add_surface(
+            Surface::new(
+                1,
+                1,
+                [0., 0., 1., 1.].map(p).to_vec(),
+                [0., 0., 1., 1.].map(p).to_vec(),
+                vec![
+                    vec![pt3(0., 0., 0.), pt3(0., 10., 0.)],
+                    vec![pt3(10., 0., 0.), pt3(10., 10., 0.)],
+                ],
+                None,
+            )
+            .unwrap(),
+        );
+        let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let vs: Vec<_> = corners
+            .iter()
+            .map(|c| b.add_vertex(pt3(c[0] * 10., c[1] * 10., 0.)))
+            .collect();
+        let mut trims = Vec::new();
+        for i in 0..4 {
+            let (a, z) = (corners[i], corners[(i + 1) % 4]);
+            let c3 = b.add_curve3d(
+                Curve3D::new(
+                    1,
+                    [0., 0., 1., 1.].map(p).to_vec(),
+                    vec![
+                        pt3(a[0] * 10., a[1] * 10., 0.),
+                        pt3(z[0] * 10., z[1] * 10., 0.),
+                    ],
+                    None,
+                )
+                .unwrap(),
+            );
+            let e = b.add_edge(c3, (p(0.), p(1.)), [vs[i], vs[(i + 1) % 4]]);
+            let q = |v: [f64; 2]| Point2 {
+                x: Length::new(v[0]),
+                y: Length::new(v[1]),
+            };
+            let c2 = b.add_curve2d(
+                Curve2D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![q(a), q(z)], None).unwrap(),
+            );
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[(i + 1) % 4]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: (p(0.), p(1.)),
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(surf, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn point_on_face_inside_outside_and_on_the_boundary() {
+        // oracle: closed-form the square [0, 10]^2 in z = 0
+        let (b, f) = quad();
+        let on = |x, y, z| point_on_face(&b, f, pt3(x, y, z)).unwrap();
+        assert!(on(5., 5., 0.), "inside");
+        assert!(!on(5., 5., 1.), "1 mm off the plane");
+        assert!(!on(15., 5., 0.), "outside the loop");
+        assert!(on(10., 5., 0.), "on the loop");
     }
 }

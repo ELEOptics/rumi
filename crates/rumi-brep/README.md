@@ -19,6 +19,9 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
   box reaches, signs by `orient3d` on lifted points), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
   lists the solids.
+- `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
+  knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
+  none) and the same loop winding test as `bbox`; a point on a loop is on the face.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
