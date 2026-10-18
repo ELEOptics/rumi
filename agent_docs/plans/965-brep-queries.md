@@ -146,6 +146,8 @@ each query's value next to its closed form. Proves: O3
 | [#1001] | Review M2 finding 7: the edge Newton keeps its sample when it ends farther | the spec's "then keep the sample"; considered adding the `INVERT_COSINE` stop too (not needed for the fallback) | `crates/rumi-brep/src/query.rs` | `query::tests::edge_newton_never_ends_farther_than_its_sample` (`closed-form`) | none |
 | [#1002] | Review M2 finding 8: query errors say `"brep <query>"` | `what` passed down because the spec names the query; considered mapping at the call sites (two `map_err` per query) | `crates/rumi-brep/src/query.rs` | `query::tests::query_errors_name_their_query` | none |
 | [#1009] | CR [#996] (review M2 finding 3): E3-05's budget for `point_on_face` and `closest_point` records the measured debug cost on the Cooke (about 250 ms and 310 ms) and points to [#987] for a faster sweep | the budget reworded to the measurement because the user chose it on [#1008] and the sweep is the spec's Algorithm; considered a coarser start grid or a prepared-face API now (spec and API changes the user deferred to [#987]) | `agent_docs/specs/E3-05-brep-queries.md` (the budget bullet) | none (spec text) | none |
+| [#1014] | CR [#1010] (review M2 round 2 finding 1): `edge_newton_never_ends_farther_than_its_sample` fails with the guard disabled | the target jitter narrowed to the reviewer's `* 0.002` and `* 0.005` because at the wider jitter Newton never overshoots; considered a hand-built curve (no known overshoot by hand) | `crates/rumi-brep/src/query.rs` (the test) | `query::tests::edge_newton_never_ends_farther_than_its_sample` (`property`) | none |
+| [#1015] | CR [#1011] (review M2 round 2 finding 2): `ClosestPoint.uv` on an edge is the trim's `(u, v)` at `t` moved by whole periods into the domain, in the rustdoc and spec E3-05:55-56 | the docs to the code because O3 composes `closest_point` with `face_normal`, whose domain the spec fixes; considered returning the raw pcurve value (undoes [#1000]) | `crates/rumi-brep/src/query.rs`, `agent_docs/specs/E3-05-brep-queries.md` (lines 55-56) | `query::tests::closest_point_edge_uv_is_the_pcurve_point_moved_by_whole_periods` (`closed-form`) | none |
 
 ### M3: Mass properties against OCCT and Onshape GitHub: `P965 M3: Mass properties against OCCT and Onshape`
 
@@ -226,6 +228,10 @@ One bullet per entry (bare lines render as one paragraph).
   faster sweep goes with [#987]).
 - 2026-10-18 headless: [#1009]'s cell had the two timings swapped: `point_on_face` is about 250 ms and
   `closest_point` about 310 ms, as CR [#996] measured (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-18 headless: review M2 round 2 (2 blocking): accepted CR [#1010] (#1001's test passes without its guard) as item
+  [#1014], and CR [#1011] (the on-edge `uv` docs) as item [#1015], with spec E3-05:55-56 stating the `uv` that [#1000]
+  returns so that O3 can compose the queries the user approved on [#992], as [#994] did (row: Split, CR triage, commit order,
+  wave dispatch). [#1012] and [#1013] stay plain backlog issues (no-test refactors, as [#986]).
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -301,3 +307,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#1005]: https://github.com/ELEOptics/rumi/issues/1005
 [#1006]: https://github.com/ELEOptics/rumi/issues/1006
 [#1007]: https://github.com/ELEOptics/rumi/issues/1007
+[#1010]: https://github.com/ELEOptics/rumi/issues/1010
+[#1011]: https://github.com/ELEOptics/rumi/issues/1011
+[#1012]: https://github.com/ELEOptics/rumi/issues/1012
+[#1013]: https://github.com/ELEOptics/rumi/issues/1013
+[#1014]: https://github.com/ELEOptics/rumi/issues/1014
+[#1015]: https://github.com/ELEOptics/rumi/issues/1015
