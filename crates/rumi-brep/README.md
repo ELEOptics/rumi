@@ -2,7 +2,7 @@
 
 The B-rep model of spec E1-06 (ON_Brep port, ADR-0026, ADR-0027): vertices, edges, trims (ON_Brep's coedges),
 loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` curves and surfaces. Depends on
-`rumi-core`, `rumi-nurbs` and `thiserror`.
+`rumi-core`, `rumi-nurbs`, `rumi-predicates` and `thiserror`.
 
 ## Key types
 - `Brep`: the arenas, read by slice (`vertices()`, ...) or id (`vertex(id)`, ...). Built only through `BrepBuilder`. `move_vertex(id, point)` sets a vertex's point and leaves every tolerance (no widening) and, in a debug build, runs the stored checker and panics naming the failed check (release builds do not). The `BrepChecker` the builder was given is kept out of `PartialEq` and `Debug`; there is no `Default`.
@@ -14,6 +14,11 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   (`Boundary`, `Mated`, `Seam`, `Singular`).
 - `BrepError`: `DanglingReference { entity, id }`, `DomainEmpty`, `Mismatch`; converts to
   `rumi_core::Error::Failed { what: "brep", .. }`.
+- `query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` (`src/query.rs`, spec E3-06 "Bounding box"): the box of
+  the edges and non-planar faces sampled at 16 points per knot span (`spans()`), a face sample kept when its `(u, v)` is
+  inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
+  box reaches, signs by `orient3d` on lifted points), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
+  lists the solids.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`

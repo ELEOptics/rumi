@@ -11,4 +11,5 @@ rust-version.workspace = true
 [dependencies]
 rumi-core = { path = "../rumi-core" }
 rumi-nurbs = { path = "../rumi-nurbs" }
+rumi-predicates = { path = "../rumi-predicates" }
 thiserror = { workspace = true }

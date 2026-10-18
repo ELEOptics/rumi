@@ -1199,6 +1199,7 @@ version = "0.1.0"
 dependencies = [
  "rumi-core",
  "rumi-nurbs",
+ "rumi-predicates",
  "thiserror 2.0.21",
 ]
 
