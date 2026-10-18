@@ -1,0 +1,235 @@
+# E3-05 ([#970]): B-rep queries
+
+- Status: draft
+- Source: Piegl and Tiller, *The NURBS Book* 2nd ed., §6.1 (point inversion; the Newton `Surface::invert` already
+  implements) and §2.5 (surface partials); Sommariva and Vianello, "Gauss-Green cubature and moment computation over
+  arbitrary geometries", J. Comput. Appl. Math. 231 (2009) (trimmed-domain integrals as boundary integrals); Abramowitz
+  and Stegun, *Handbook of Mathematical Functions*, 25.4 (Gauss-Legendre nodes and weights); the divergence theorem
+  (any calculus text). OCCT's GProp is the oracle, read only through its output (`mass.json`, plan [#965] O4); no OCCT,
+  Gmsh or CalculiX source is read (ADR-0002).
+- Crate: `rumi-brep`. Public entry points (all `rumi-core` types, ADR-0009; a new `Area` and `Volume`, see
+  "Core changes this spec asks for"):
+  - `query::bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error>` (built, [#920])
+  - `query::point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, Error>`
+  - `query::closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<ClosestPoint, Error>`
+  - `query::face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vector3, Error>`
+  - `query::edge_tangent(brep: &Brep, edge: EdgeId, t: Param) -> Result<Vector3, Error>`
+  - `mass::properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error>`
+  - `ClosestPoint { point: Point3, uv: (Param, Param), distance: Length, on_edge: Option<(EdgeId, Param)> }`
+  - `MassProperties { area: Area, volume: Volume, centroid: Point3, closure: Ratio }`
+  - `Error` is `rumi_core::Error`: `Failed { what: "brep <query>", detail }` for a numerical failure, as `bbox` does;
+    the tangent and normal degeneracies are `Failed` too. `NotImplemented` is not returned.
+
+## Purpose
+
+Let a caller ask a `Brep` the questions the surface mesher (E4-05) and the area and volume comparison against OCCT and
+Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no tessellation. Every query takes the
+`Brep` and an id; none mutates it.
+
+## Inputs and preconditions
+
+- A `Brep` that passes `Check::BREP` (a debug build of `rumi-step` already runs it). Loops are closed in `(u, v)`
+  after shifting by whole periods of a closed surface, as `bbox` does. Each loop's trims run in travel order with the
+  face material on the left in `(u, v)`: the outer loop counter-clockwise, an inner loop clockwise, whatever the
+  face's `reversed` flag says (`reversed` flips only the 3D normal). `mass::properties` checks this and refuses
+  otherwise (below).
+- `Face.reversed` negates the normal `S_u x S_v`; every face normal in this spec is the outward normal after that flip.
+  A solid's faces all have normals pointing out of the material, so a void shell needs no special case.
+- Tolerances used by name, none new for the geometric queries:
+  - `INVERT_POINT`, `INVERT_COSINE`: the Newton stops of `Surface::invert`, reused for the edge Newton.
+  - `KNOT_ROUND_OFF`: a parameter at a knot within this is the knot, for the crossing search of mass properties.
+  - The face tolerance for `point_on_face` is `max` of the `Edge.tolerance` of every edge on the face's loops. A `Face`
+    carries none, and the edges are what the face meets its neighbours with (Jackson-style local tolerance,
+    `CONVENTIONS.md`, Tolerances). A face with no edge (a whole sphere before it is trimmed) uses `BREP_DEFAULT`.
+- Samples per knot span: 16, in every direction, on every edge, surface and pcurve (`bbox`'s `SAMPLES_PER_SPAN`,
+  shared, not duplicated).
+
+## Outputs and postconditions
+
+- `bbox`: the axis-aligned box of the solid, `(min, max)`, as E3-06 "Bounding box" defines and [#920] built. Not
+  restated here; this spec does not change it. `Failed` when a curve or surface cannot be evaluated or the solid has
+  nothing to bound.
+- `point_on_face`: `true` when the point is within the face tolerance of the surface and the nearest surface point's
+  `(u, v)` is inside the loops (a point on a loop counts inside, as in `bbox`). `Failed` when inversion does not converge
+  and no grid sample is inside the loops.
+- `closest_point`: the point of the trimmed face nearest the query, its `(u, v)` when interior (the pcurve point's
+  `(u, v)` when on an edge), the distance, and `on_edge: Some((edge, t))` when the nearest point is on a loop (then
+  `uv` is that trim's `(u, v)` at `t`). Interior when the unconstrained nearest point is inside the loops.
+  The result is the nearest of the candidates found (Algorithm 3): a local minimum from the best start, not a proven
+  global one. A surface that folds back on itself under the face, or two disjoint nearest regions, can return the
+  second nearest; the spec accepts that for the fixtures and the mesher's use (a query point near a face).
+- `face_normal`: the unit outward normal at `(u, v)` (a `Vector3` whose components are dimensionless by contract,
+  as `Vector3` documents for derivatives). At a pole or apex (`|S_u x S_v| <= INVERT_COSINE * |S_u| |S_v|`, the sine of
+  the tangents' angle) it is `Failed`, never a guessed direction. `(u, v)` outside the surface domain is `Failed`.
+- `edge_tangent`: the unit tangent `C'(t) / |C'(t)|` in the direction of increasing `t` of the edge's curve, `t` in the
+  edge's `domain`. A zero derivative is `Failed`. (A trim's travel direction is the edge's or its reverse by
+  `Trim.reversed`; the caller flips.)
+- `mass::properties`: `area` (sum of face areas), `volume`, `centroid` of the solid (all shells, voids subtracted by
+  their outward-from-material normals), and `closure`: `|sum over faces of the vector area| / area`, which is zero for a
+  closed shell. It is reported, not enforced (a consumer decides; the M3 tests assert it small). `Failed` when the loops
+  of a face do not enclose a positive `(u, v)` area, which is the orientation precondition above, or when
+  `volume <= 0`.
+
+## Algorithm
+
+### 1. point_on_face
+
+1. Build the face's loop polygons and `Region` as `bbox` does (16 points per pcurve span, periods).
+2. The start: the surface sample (knot grid, 16 per span) nearest the point.
+3. `Surface::invert(point, start)` gives `(u, v)`; the distance `|S(u, v) - point|` must be `<=` the face tolerance.
+4. Inside the loops by `Region::contains`: non-zero winding number over the loop polygons, each orientation test an
+   exact `orient3d` of points lifted to 3D (ADR-0007; there is no `orient2d`). The point must pass both 3 and 4.
+
+Degenerate: a point exactly on a loop is inside (`contains` says so for a point on a segment); a pole is a Jacobian
+singularity and `invert` reports `Error::Inversion`, which is mapped to `Failed` unless the start is itself within the
+tolerance of the point (then `true` if the start is inside), so a query at the apex still answers.
+
+### 2. face_normal and edge_tangent
+
+`partials(u, v, 1)` gives `S_u` and `S_v`; `n = S_u x S_v / |S_u x S_v|`, negated if `Face.reversed`. The cross product
+and norm are plain floating point: they are a value, not a topological decision, and the pole test is a relative
+threshold, not a sign. An edge: `Curve3D::derivatives(t, 1)[1]` normalised.
+
+### 3. closest_point
+
+1. Interior candidate: the grid sample nearest the point among samples inside the loops (so a fold-over outside the trim
+   does not mislead), then `Surface::invert` from it. Accept when the result is inside the loops.
+2. Boundary candidate: for every trim of every loop, sample its edge at 16 points per span, take the nearest, and run
+   1D Newton on `g(t) = (C(t) - P) . C'(t) = 0` with `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain`
+   (stop on `INVERT_POINT` of the step or `INVERT_COSINE` between `C'` and the residual, at most 30 steps, then keep the
+   sample). Nearest over all edges.
+3. The answer is the nearer of 1 and 2. When 1 is rejected as outside the loops, 2 is the answer (the nearest point of
+   a trimmed face to an outside point is on its boundary or interior; 1's rejection makes the boundary the better
+   bet, and taking the nearer of both candidates when both exist covers a convex or mildly curved face). Interior
+   Newton that fails to converge (a pole) falls back to the best sample, as `bbox` does.
+
+### 4. mass::properties
+
+For one face with parameter domain `D` (its loops in `(u, v)`) and `sigma = -1` if `reversed`, else `+1`, with
+`N = S_u x S_v`, the integrands are:
+
+| Quantity | Integrand `f(u, v)` over `D` |
+| -- | -- |
+| area | `norm(N)` |
+| volume | `(1/3) sigma S . N` |
+| first moment `M_x` | `(1/2) sigma S_x^2 N_x` (`M_y`, `M_z` likewise) |
+| vector area (closure) | `sigma N` |
+
+The volume is `(1/3) closed-integral x . n dA` and the moment `M_x = integral x dV = (1/2) closed-integral x^2 n_x dA`
+(divergence theorem on `F = x/3` and `F = (x^2/2, 0, 0)`); `n dA = sigma N du dv`. The centroid is `M / V`.
+
+1. **Gauss-Green.** For `f` over `D`, `integral_D f du dv = closed-integral_(boundary of D) F dv`, with
+   `F(u, v) = integral from u0 to u of f(s, v) ds` (Green's theorem with `P = 0`, `Q = F`; Sommariva and Vianello). `u0` is
+   the start of the surface's `u` domain, so a seam trim at `u = u0` contributes zero and a pole's `Singular` trim has
+   `dv = 0`; neither needs special treatment. The boundary integral runs over every trim of every loop in travel
+   order; the outer loop counter-clockwise and the inner clockwise give the signed total directly. A loop is shifted
+   as a whole by the whole number of periods that brings its first point into the domain, as `bbox`'s `Region` does.
+   A loop still outside the domain is `Failed`.
+2. **Inner integral** `F(u, v)`: Gauss-Legendre on each surface `u` knot span (`Surface::spans()`) from `u0` up to `u`,
+   the last span cut at `u`.
+3. **Outer integral**: for each trim, the pcurve domain is cut at the pcurve's knots (`Curve2D::spans()`) and at every
+   parameter where the pcurve crosses a surface `u` or `v` knot line (`F` is only `C^(p-1)` across a knot line, so a
+   rule over such a crossing loses its order). A crossing is found from the 16-point-per-span polyline by bisection to
+   `KNOT_ROUND_OFF`. On each piece, Gauss-Legendre of `F(u(t), v(t)) v'(t)`.
+4. **Order rule.** n Gauss-Legendre points integrate a polynomial of degree `<= 2n - 1` exactly (A&S 25.4). For a
+   non-rational surface of degrees `(p, q)` and a non-rational pcurve of degree `d`:
+   - volume and moment integrands have degree `3p - 1` in `u` and `3q - 1` in `v`; so `n_u = ceil(3p / 2)`.
+   - `F` then has degree `3p` in `u`, `3q - 1` in `v`; composed with the pcurve and multiplied by `v'(t)` (degree
+     `d - 1`) the outer integrand has degree `d (3p + 3q) - 1`; so `n_t = ceil(d (3p + 3q) / 2)`.
+   - Area has `|N|`, a square root, which is not polynomial and not exact at any order. A rational surface or pcurve
+     (weights) makes every integrand rational, also not exact. For both, **provisional**: the polynomial `n` above for
+     the numerator degrees (rational: those of the homogeneous control net, counted as `p` and `q`) plus 8 points.
+     The mass item (plan [#965] M3, [#977]) measures bar, sphere and triplet against closed forms and OCCT and replaces the 8
+     with the measured need; one refinement by CR, then plan [#965]'s kill criterion Q / R5.
+   - The rule per interval takes the next tabulated order at or above `n` from A&S 25.4: 2 to 10, 12, 16, 20, 24, 32,
+     40, 48, 64. Above 64 the interval is split into `ceil(n / 32)` equal parts, each at the next tabulated order at or
+     above `n / parts`. Nodes and weights are tabulated constants in `mass.rs` to 17 significant digits, checked in
+     a test against the A&S table (the plan's test `legendre_nodes_match_the_table`); the `gauss-quad` crate is not
+     added (a dependency is the user's decision, and a few orders are a table).
+5. **Sum** over all faces of all shells of the solid. `closure` is `|sum of vector areas| / area`.
+
+Degenerate cases: a face on a sphere, cone or revolution whose loop runs along a pole (`Singular` trim): contributes
+nothing, see 1; a face whose loops enclose zero `(u, v)` area (a sliver) is `Failed` rather than a silent zero, but only
+when the signed boundary area of its loops is `<= 0`; a closed periodic face with no boundary beyond its seam trims
+integrates by the seam rule of 1; a `NotImplemented` surface kind does not occur (every surface in a `Brep` is NURBS).
+
+## Conventions touched
+
+`CONVENTIONS.md`: right-handed frames, outward face normals (the normal is `S_u x S_v`, flipped by `reversed`); mm
+internally (area mm^2, volume mm^3); the surface parameter domain is the knot range, not `[0, 1]` (so the seam
+reference `u0` is the domain start); degree, not order; derivative order explicit (`partials(.., 1)`). No new
+convention.
+
+## Core changes this spec asks for
+
+Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`):
+
+1. `rumi-core` units: `Area` (mm^2) and `Volume` (mm^3), `quantity!` shape. ADR-0009 forbids a bare `f64` in a public
+   signature, and `Length` is the wrong dimension. Plan [#965]'s item [#977] lists `rumi-core/src/tolerance.rs` but not
+   `crates/rumi-core/src/lib.rs` where `units` lives; the orchestrator adds that file to [#977]'s Files if the spec is
+   approved.
+
+2. `rumi-core::tolerance`, three new constants, introduced by [#977] with these **provisional** values and reasons, each
+   replaced by its measured residual in that item (which updates this section, ADR-0012):
+
+   - `MASS_OCCT_REL` (`RelTol`): `|rumi - occt| <= MASS_OCCT_REL * max(1, |occt|)` for area, volume, and each centroid
+     coordinate (mm), for an analytic solid. Provisional `1e-6`: both sides are quadrature of an exact surface, and
+     the Gmsh record carries 16 digits, so the difference is the two quadratures' truncations. No measurement yet; this
+     is a guess three decades above the record's rounding, to be measured.
+   - `MASS_OCCT_BSPLINE_REL` (`RelTol`): the same for a solid with a B-spline face. Provisional `1e-4`: OCCT's default
+     GProp quadrature on a B-spline face is not documented to better than this by its manual, and the Cooke lenses are
+     the case plan [#965]'s kill criterion Q / R5 watches. A guess to be measured; if a lens exceeds it, that is a finding,
+     not a reason to widen it (as `ORACLE_BBOX_TESS`).
+   - `MASS_ONSHAPE_REL` (`RelTol`): the same against Onshape's mass properties for the seven fixtures. Provisional
+     `1e-5`: Onshape shows 6 significant digits, so a value is off by up to half a unit of the sixth place,
+     `5e-6` relative when the leading digit is 1; `1e-5` is twice that. A centroid coordinate is compared as
+     `|d| <= MASS_ONSHAPE_REL * max(|c|, 1 mm)`.
+
+   The geometric queries reuse existing constants (`INVERT_POINT`, `INVERT_COSINE`, `KNOT_ROUND_OFF`, `BREP_DEFAULT`).
+
+## Complexity and performance budget
+
+- `point_on_face`, `closest_point`: one sample sweep of the face (16 per span, in each direction) plus a Newton of a
+  few evaluations, plus the winding test over the loop polygons: linear in samples and polygon points. Budget on the
+  fixtures: each query under 50 ms in a debug build.
+- `mass::properties`: evaluations are `sum over trims of (pieces x n_t x spans_u x n_u)`. A bicubic Cooke lens
+  patch (`p = q = 3`, `d = 3`): `n_t = 27`, `n_u = 5`, tens of `u` spans: about `10^5` partials per face. Budget:
+  all seven fixtures' solids under 30 s in a debug build; the triplet and the Cooke are the cost. Provisional, to be
+  measured by [#977] and corrected here.
+- `bbox`: as E3-06 and [#921] recorded.
+
+## Test plan
+
+- Unit (`query::tests`, `mass::tests`; all `closed-form`):
+  - `point_on_face_inside_outside_and_on_the_boundary`: a planar quad face, a point inside, 1 mm off the face plane,
+    outside the loop and on the loop.
+  - `closest_point_on_a_sphere_is_radial`: the radial projection; the distance is `|P| - R`.
+  - `closest_point_outside_the_trim_is_on_an_edge`: a trimmed cylinder or plane, the point's projection outside the
+    loops, the answer on the nearest edge with `on_edge` set.
+  - `normal_is_outward_on_a_reversed_face`: the same surface with `reversed` true and false, normals opposite.
+  - `edge_tangent_of_a_circle_is_closed_form`; a pole is `Failed`.
+  - `legendre_nodes_match_the_table` (`paper` A&S 25.4); `box_and_cylinder_match_closed_form` (area, volume, centroid
+    of a box and a cylinder to `MASS_OCCT_REL` as provisioned).
+- Property (named generators from `rumi-validate::gen`): none; the queries take a built `Brep`, and no generator
+  produces a trimmed NURBS face yet.
+- Metamorphic: a solid translated by `d` has the same area and volume and a centroid moved by `d`; a uniform scale `s`
+  scales area by `s^2`, volume by `s^3`. Added with [#977].
+- Oracle: O3 (`crates/rumi-step/tests/queries.rs`): on `sphere.step`, the closest point to (20, 5, 3) is its radial
+  projection and the normal there is radial; on `bar.step`, a point at a face's centre is on the face and 1 mm off it
+  is not; a `triplet.step` seat circle's tangent is the circle's closed form; `bbox` is +-10 on the sphere and
+  0..10, 0..10, 0..100 on the bar (fixtures' `sphere.py`, `bar.geo`, `triplet.py`). O4 (OCCT `mass.json`) and O5
+  (Onshape `props.json`) in `fixtures.rs`, plan [#965] M3.
+- Checkers run: `Check::BREP` on every `Brep` a test builds.
+- Corpus impact: none for the geometric queries. `mass::properties` adds an O4/O5 row per fixture solid.
+
+## Out of scope
+
+Curvature, ray-face intersection and face-face distance (plan [#965] Non-goals); `tessellate` (the surface mesher,
+E4-05); a global-minimum guarantee for `closest_point`; moments of inertia; a `mass::properties` for a free curve set
+or a bare face (a solid only, since the volume needs a closed shell); parallel evaluation.
+
+[#920]: https://github.com/ELEOptics/rumi/issues/920
+[#921]: https://github.com/ELEOptics/rumi/issues/921
+[#965]: https://github.com/ELEOptics/rumi/issues/965
+[#970]: https://github.com/ELEOptics/rumi/issues/970
+[#977]: https://github.com/ELEOptics/rumi/issues/977
