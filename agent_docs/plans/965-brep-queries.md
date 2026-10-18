@@ -206,6 +206,7 @@ One bullet per entry (bare lines render as one paragraph).
   and are green in the full gate; no `proposed` ADR exercised; `fixtures analytic` 4.69 s at 3a9df3d, 0.19 s now ([#921])
   (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-18 [#992] (user): approve
+- 2026-10-18 [#993] (user): retry
 
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
@@ -264,3 +265,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#990]: https://github.com/ELEOptics/rumi/issues/990
 [#991]: https://github.com/ELEOptics/rumi/issues/991
 [#992]: https://github.com/ELEOptics/rumi/issues/992
+[#993]: https://github.com/ELEOptics/rumi/issues/993
