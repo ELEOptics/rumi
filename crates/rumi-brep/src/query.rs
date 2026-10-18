@@ -85,7 +85,8 @@ pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, E
         .flat_map(|l| brep.loop_(*l).trims.iter())
         .filter_map(|t| brep.trim(*t).edge)
         .map(|e| brep.edge(e).tolerance.length().value())
-        .fold(BREP_DEFAULT.length().value(), f64::max);
+        .reduce(f64::max)
+        .unwrap_or(BREP_DEFAULT.length().value());
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
     let grid = |s: &[Param], a: Param, z: Param| {
@@ -736,7 +737,7 @@ fn winding(poly: &[[f64; 2]], p: [f64; 2]) -> Option<i32> {
 mod tests {
     use super::*;
     use crate::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
-    use rumi_core::tolerance::ORACLE_BBOX;
+    use rumi_core::tolerance::{DistTol, ORACLE_BBOX};
     use rumi_core::units::{Length, Param, Point2, Vector3};
     use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -871,6 +872,11 @@ mod tests {
     }
 
     fn quad_with(reversed: bool) -> (Brep, FaceId) {
+        quad_tol(reversed, BREP_DEFAULT)
+    }
+
+    /// The quad with every vertex and edge at tolerance `tol`.
+    fn quad_tol(reversed: bool, tol: DistTol) -> (Brep, FaceId) {
         let mut b = BrepBuilder::new(NoChecker);
         let p = Param::new;
         let surf = b.add_surface(
@@ -890,7 +896,7 @@ mod tests {
         let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
         let vs: Vec<_> = corners
             .iter()
-            .map(|c| b.add_vertex(pt3(c[0] * 10., c[1] * 10., 0.)))
+            .map(|c| b.add_vertex_tol(pt3(c[0] * 10., c[1] * 10., 0.), tol))
             .collect();
         let mut trims = Vec::new();
         for i in 0..4 {
@@ -907,7 +913,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            let e = b.add_edge(c3, (p(0.), p(1.)), [vs[i], vs[(i + 1) % 4]]);
+            let e = b.add_edge_tol(c3, (p(0.), p(1.)), [vs[i], vs[(i + 1) % 4]], tol);
             let q = |v: [f64; 2]| Point2 {
                 x: Length::new(v[0]),
                 y: Length::new(v[1]),
@@ -940,6 +946,18 @@ mod tests {
         assert!(!on(5., 5., 1.), "1 mm off the plane");
         assert!(!on(15., 5., 0.), "outside the loop");
         assert!(on(10., 5., 0.), "on the loop");
+    }
+
+    #[test]
+    fn point_on_face_uses_the_edge_tolerance_below_the_default() {
+        // oracle: closed-form the square [0, 10]^2 in z = 0 with every edge at 1e-8 mm, below BREP_DEFAULT
+        let (b, f) = quad_tol(false, DistTol::new(Length::new(1e-8)));
+        let on = |z| point_on_face(&b, f, pt3(5., 5., z)).unwrap();
+        assert!(
+            !on(1e-7),
+            "1e-7 mm off the plane exceeds the 1e-8 edge tolerance"
+        );
+        assert!(on(1e-9), "1e-9 mm off the plane is within it");
     }
 
     #[test]
