@@ -118,8 +118,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   answer and reopened, a plan PR is ready for review, a run stopped partway and left its tree dirty
   (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output; under `MIN_FREE_GB` the title ends `, disk full (<n> GB free)`), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
   `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is), the account's usage
-  reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
-  (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`). Low: an answer was applied, a run failed, a plan issue
+  reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch, and again when the hold moves to the other window; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
+  (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`), or a fresh executable took over 3 s to start (`<host>: Gatekeeper stall: a fresh executable took over 3 s`, once per stretch; runs are `skipped: gatekeeper stall`). Low: an answer was applied, a run failed, a plan issue
   has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
@@ -213,8 +213,11 @@ flowchart TD
 
 - Acceptance tests: the first item of each milestone writes them skipped, citing the issue
   (`#[ignore = "#14"]`, `it.skip`). The last item unskips them. A milestone with a skipped acceptance test is not done.
+  Unskip with an Edit whose old text is the exact skip guard, never a line-range delete (`sed '4,7d'`): the auto-mode
+  classifier refuses a deletion it can't read.
 - Enforced by `scripts/check-tests-touched.sh` (pre-commit hook). Source
-  paths are in `scripts/workflow.env`. Never `--no-verify`.
+  paths are in `scripts/workflow.env`. A change that only removes source lines, and no inline test, passes.
+  Never `--no-verify`.
 
 ### Oracles
 
