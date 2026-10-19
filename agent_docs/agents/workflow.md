@@ -120,7 +120,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is), the account's usage
   reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch, and again when the hold moves to the other window; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
   (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`), or a fresh executable took over 3 s to start (`<host>: Gatekeeper stall: a fresh executable took over 3 s`, once per stretch; runs are `skipped: gatekeeper stall`). Low: an answer was applied, a run failed, a plan issue
-  has no open PR (stale), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
+  has no open PR (stale; a blocked one waits on its escalation instead, and routes /plan once answered), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
   (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
   `repos.txt` isn't `owner/name [tree=own] [path]` (`bad repos.txt line`, one push per line, logged as
@@ -136,7 +136,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   fields, plots, a before and after), Context leads with an image or graphic of it, one per option where they
   differ, captioned and hosted as in Writing for review; a demo request leads with the go/no-go image.
   Text-only only when nothing can be drawn, and Context says so. The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
-  plan is approved, `/plan` publishes a draft plan issue (body starts `Status: draft`) to hang it on.
+  plan is approved, `/plan` publishes a draft plan issue (body starts `Status: draft`) to hang it on. The line stays until the plan branch is pushed and its draft PR open, so a publish stopped by a red gate resumes in /plan.
   Between plans (a row drop is yours) the escalation has no plan issue: `/roadmap` writes `Waiting on: #<e>`
   in `roadmap.md`, the director skips the repo until #<e> has an answer, and the run that applies it clears
   the line.
