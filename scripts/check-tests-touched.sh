@@ -11,7 +11,7 @@
 #                    blank lines and ends at the first line that ends in `"""` (old blob for removed lines, new blob for added).
 #                    Only the lines strictly between the delimiter lines are exempt, so moving the closing `"""` over code
 #                    fails; the cost is a false fail on text edited in a closing `..."""` line (accepted, #719).
-# A file passes when each of its hunks is exempt; any other hunk (code, or code mixed with comments) fails as before.
+# A file passes when each of its hunks is exempt (a binary file never is); any other hunk (code, or code mixed with comments) fails as before.
 # The comment-only exemption is line-based: a `//` line inside a multi-line string literal passes
 # (#285, accepted: no such string exists, and tracking open strings is not worth the parser).
 set -eu
@@ -56,6 +56,8 @@ testmod_line() {
 }
 # exits 0 when every hunk of $1 is exempt (see the header)
 only_exempt_lines() {
+  # a binary file (numstat `-`) has no hunks to read, so it is never exempt
+  changed --numstat -- "$1" | awk -F '\t' '$1 == "-" { f = 1 } END { exit !f }' && return 1
   new=$(blob "$1" 2>/dev/null | testmod_line || true)
   old=$(oldblob "$1" 2>/dev/null | testmod_line || true)
   tn=${new% *}; te=${new#* }; to=${old% *}; oe=${old#* }

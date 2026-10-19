@@ -217,6 +217,8 @@ flowchart TD
   classifier refuses a deletion it can't read.
 - Enforced by `scripts/check-tests-touched.sh` (pre-commit hook). Source
   paths are in `scripts/workflow.env`. A change that only removes source lines, and no inline test, passes.
+  So does a source change whose every hunk is a comment (`//`, or `#` in `.py`), a `.py` module docstring line, or
+  inside the file's first column-0 `#[cfg(test)]` `mod x {` block (the script's header has the exact rules).
   Never `--no-verify`.
 
 ### Oracles
