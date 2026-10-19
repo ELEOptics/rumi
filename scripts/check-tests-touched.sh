@@ -106,6 +106,11 @@ done
 src=$(printf '%s\n' "$files" | grep -E "$SRC_RE" | grep -vE "$TEST_RE" || true)
 [ -z "$src" ] && exit 0
 
+# a diff that adds no line (numstat `-` is binary: counts as adding) and removes no inline-test line passes:
+# a removal can't add untested behaviour, and the remaining tests still run in the gate
+if ! changed --numstat -- $src | awk -F '\t' '$1 != 0 { f = 1 } END { exit !f }' \
+  && { [ -z "$INLINE_RE" ] || ! changed -- $src | grep -qE "^-.*($INLINE_RE)"; }; then exit 0; fi
+
 # a test file changed
 printf '%s\n' "$files" | grep -qE "$TEST_RE" && exit 0
 # or a source diff adds an inline test (Rust #[cfg(test)], ...)
