@@ -1,7 +1,7 @@
 # Plan #1066: Immutable-test gate
 
-Status: approved 2026-10-24
-Branch: `plan/1066-immutable-test-gate` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row S
+Status: done 2026-10-24
+Branch: `plan/1066-immutable-test-gate` PR: #1069 Depends on: none Roadmap: `agent_docs/roadmap.md`, row S
 
 ## Problem
 
@@ -139,3 +139,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: review M1 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 3/1/0 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: O3 measured with the script's own `git grep` and awk (cut from `scripts/check-immutable.sh` at 6e663e7): this plan's branch (64add66..6e663e7) 475 names at both ends, 0 lost, deletes no test; [#980] (3a9df3d..9dccf01) 470 to 504 names, 0 lost, deletes no test; `b09ff85`..`48c2d5d` 471 to 474, 1 lost: `displacement_is_one_triple_per_node_in_node_order`. False positives: 0. The extractor reads 475 names from 475 `#[test]` lines at 6e663e7.
 - 2026-10-24 headless: M1 accepted: every acceptance test has a machine oracle (O1, O2: script tests green; O3: measurement above), and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-24 headless: `CLAUDE.md` commands re-verified: `scripts/setup.sh`, the Gmsh venv `PATH`, `scripts/check.sh` (full, green on every push), `scripts/check.sh --fast`, `rumi tools` (lists `mesh`, `inspect`, ...), and the `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural` binaries all exist and run; no command changed.
+- 2026-10-24 headless: plan done; roadmap row S marked done (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-24 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
