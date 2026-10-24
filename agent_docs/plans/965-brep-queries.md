@@ -1,6 +1,6 @@
 # Plan [#965]: B-rep queries
 
-Status: approved 2026-10-18
+Status: done 2026-10-24
 Branch: `plan/965-brep-queries` PR: [#980] Depends on: plan [#834] Roadmap: `agent_docs/roadmap.md`, row Q
 
 ## Problem
@@ -285,6 +285,14 @@ One bullet per entry (bare lines render as one paragraph).
   oracles and are green in the full gate; ADR-0029 and ADR-0030 were decided by the user ([#1019], [#1042]), none `proposed`
   (row: milestone acceptance within the plan).
 - 2026-10-24 [#1065] (user): merge
+- 2026-10-24 headless: catch-up of `main` as [#1065] decided: CLAUDE.md and .gitignore set to main's first (ab8ab85), so the
+  merge (8f538bd) conflicted only on the roadmap, resolved by `catchup.sh`'s rule; the Onshape bullet back with "mode 600"
+  (553b71c). Review M3 round 4: 0 blocking; backlog [#1075] (cure's `catchup.sh` link sort) and [#1076] (main's `[#1066]`
+  link) stay plain issues (row: milestone acceptance within the plan).
+- 2026-10-24 headless: `CLAUDE.md` commands re-verified after the catch-up: `scripts/setup.sh`, `check.sh`, `push.sh`, the
+  oracle READMEs, `docs/agent-guide.md` exist; `rumi tools` lists the tools; the bins `rumi`, `rumi-mcp-mesh`,
+  `rumi-mcp-thermal`, `rumi-mcp-structural` build; the full gate is run by `scripts/push.sh`. Status done; roadmap row Q done.
+- 2026-10-24 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -329,6 +337,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
 [#1064]: https://github.com/ELEOptics/rumi/issues/1064
 [#1065]: https://github.com/ELEOptics/rumi/issues/1065
+[#1075]: https://github.com/ELEOptics/rumi/issues/1075
+[#1076]: https://github.com/ELEOptics/rumi/issues/1076
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
