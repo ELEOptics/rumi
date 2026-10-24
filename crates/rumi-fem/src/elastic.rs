@@ -288,9 +288,16 @@ pub fn solve_elastic(
             }
         }
     }
-    Ok(u.chunks_exact(3)
-        .map(|c| [c[0], c[1], c[2]].map(Length::from_m))
-        .collect())
+    Ok(per_node(u))
+}
+
+/// Groups the displacement vector `u` (m, three DOFs per node in DOF order) into one `[x, y, z]` per node.
+fn per_node(u: Vec<f64>) -> Vec<[Length; 3]> {
+    u.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| c.map(Length::from_m))
+        .collect()
 }
 
 /// Per-tet stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
@@ -395,6 +402,13 @@ mod tests {
     use rumi_core::Point3;
     use rumi_predicates::{Orientation, orient3d};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn per_node_groups_three_dofs_in_order() {
+        let nodes = per_node(vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+        let m: Vec<[f64; 3]> = nodes.iter().map(|n| n.map(Length::m)).collect();
+        assert_eq!(m, vec![[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]);
+    }
 
     const N: usize = 2;
     /// Cube side, in mm.
