@@ -20,7 +20,7 @@ fn channel_in(text: &str) -> Option<String> {
         let (key, value) = l.split_once('=')?;
         // A TOML comment runs from `#` to the end of the line; a channel never contains `#`.
         let value = value.split_once('#').map_or(value, |(v, _)| v);
-        (key.trim() == "channel").then(|| value.trim().trim_matches('"').to_string())
+        (key.trim() == "channel").then(|| value.trim().trim_matches(['"', '\'']).to_string())
     })
 }
 
@@ -67,5 +67,11 @@ fn rustc_and_clippy_are_the_pinned_release() {
 #[test]
 fn channel_ignores_a_trailing_comment() {
     let text = "[toolchain]\nchannel = \"1.99.1\" # note\n";
+    assert_eq!(channel_in(text).as_deref(), Some("1.99.1"));
+}
+
+#[test]
+fn channel_reads_a_literal_string() {
+    let text = "[toolchain]\nchannel = '1.99.1'\n";
     assert_eq!(channel_in(text).as_deref(), Some("1.99.1"));
 }
