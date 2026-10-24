@@ -471,7 +471,7 @@ fn one_to_one(keys: &[&str], products: &[&str]) -> Result<(), String> {
     let mut p = products.to_vec();
     k.sort_unstable();
     p.sort_unstable();
-    if k == p {
+    if k == p && !k.windows(2).any(|w| w[0] == w[1]) {
         return Ok(());
     }
     Err(format!("Onshape keys {k:?} vs solid products {p:?}"))
@@ -505,6 +505,11 @@ fn onshape_records_match_the_solids_one_to_one() {
         assert!(
             one_to_one(&keys[1..], &products).is_err(),
             "{stem}: missing"
+        );
+        // A product that repeats, with a record key repeating as often, still fails.
+        assert!(
+            one_to_one(&["a", "a"], &["a", "a"]).is_err(),
+            "{stem}: repeated on both sides"
         );
     }
 }
