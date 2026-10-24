@@ -24,7 +24,8 @@ assertion line under `crates/` (any removed assertion counts, not only a modifie
 `Path::Variant` or a path constant such as `tolerance::COINCIDENT`, while a snake_case call such as
 `scratch("x")` is not a literal; `.gitattributes` sets `*.rs diff=rust` so a hunk is one function;
 helper-call reads are not seen), or modifies or deletes an expected file under `fixtures/`
-(`.md` files excepted), unless the same line is added elsewhere (a move) or the PR links an accepted ADR and
+(`.md` files excepted), or a removed `#[test]` function (by name: a rename counts, a move to another file
+does not), unless the same line is added elsewhere (a move) or the PR links an accepted ADR and
 carries the `tests-changed-approved` label set by the human. It also fails on a bare `#[ignore]`: every
 ignore states why and names the issue that removes it, `#[ignore = "#<issue>: why"]`. Acceptance tests
 start that way and are unskipped by their milestone's last work item (`agent_docs/agents/workflow.md`).

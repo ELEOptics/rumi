@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
 # oracle: spec ADR-0011, #1063 and roadmap row S: scripts/check-immutable.sh exits 1, naming `<file>:<line> removed test <name>`, when a `#[test] fn` under crates/ is deleted or renamed (whatever sits between `#[test]` and `fn`, whole files included, a same-named test in another file not excusing it) even when its only check is a helper call; exits 0 when the test moves to another file under crates/, when the tests-changed-approved label is present, and, without calling gh, when the tree is unchanged or the base has no test.
 set -u
-if [ -z "${INCLUDE_IGNORED:-}" ]; then
-  echo "skip: #1066: unskipped by M1's last item"
-  exit 77
-fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
