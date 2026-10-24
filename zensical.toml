@@ -19,5 +19,6 @@ nav = [
     { "ADR-0027 B-rep tolerances" = "adr/0027-brep-tolerances.md" },
     { "ADR-0028 STEP parser" = "adr/0028-step-parser.md" },
     { "ADR-0029 Mass OCCT B-spline tolerance" = "adr/0029-mass-occt-bspline-tolerance.md" },
+    { "ADR-0030 Mass Onshape B-spline routing" = "adr/0030-mass-onshape-bspline-routing.md" },
   ] },
 ]

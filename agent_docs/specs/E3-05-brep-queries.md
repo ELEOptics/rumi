@@ -198,11 +198,12 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
      Gmsh surface mesh extrapolated as h^2 gives 606.712 mm^3, rumi 606.715, OCCT 607.140). The user widened it from
      the provisional `1e-4` on #1019, over this spec's first "a finding, not a reason to widen it"; ADR-0029 records
      it.
-   - `MASS_ONSHAPE_REL` (`RelTol`): the same against Onshape's mass properties for the seven fixtures. Provisional
-     `1e-5`: Onshape shows 6 significant digits, so a value is off by up to half a unit of the sixth place,
-     `5e-6` relative when the leading digit is 1; `1e-5` is twice that. A centroid coordinate is compared as
-     `|d| <= MASS_ONSHAPE_REL * max(|c|, 1 mm)`. Still provisional after [#977]: Onshape's values
-     (`props.json`, [#978]) were not recorded yet; [#979], which compares them, replaces it with the measured residual.
+   - `MASS_ONSHAPE_REL` (`RelTol`): the same against Onshape's mass properties, for the analytic fixtures. `1e-10`,
+     measured by [#978]'s values (from the Onshape API at full precision, not 6 displayed digits): the worst residual
+     on `bar`, `two_slab`, `cutters`, `overlap3` and `sphere` is `1.2e-15`, and `1e-10` carries `MASS_OCCT_REL`'s
+     margin. A centroid coordinate is compared as `|d| <= MASS_ONSHAPE_REL * max(|c|, 1 mm)`. A solid with a B-spline
+     face or a fitted pcurve (`triplet`, the Cooke lenses) is compared against Onshape at `MASS_OCCT_BSPLINE_REL`
+     (worst residual `1.7e-3`, Lens 1 centroid z); ADR-0030 records it. [#979] makes the constant and the test match.
 
    The geometric queries reuse existing constants (`INVERT_POINT`, `INVERT_COSINE`, `KNOT_ROUND_OFF`, `BREP_DEFAULT`).
 
