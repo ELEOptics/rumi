@@ -4,11 +4,13 @@
 //! oracle: closed-form `fixtures/step/bar.geo`: a 10 x 10 x 100 mm box at the origin has 1 solid, 6 faces,
 //! 12 edges, none degenerate, no free curves
 //! oracle: metamorphic a re-run of each fixture reproduces its recorded `<stem>.oracle.json`
+//! oracle: closed-form the same box has area 2 (100 + 1000 + 1000) = 4200 mm^2, volume 10000 mm^3, centroid (5, 5, 50)
+//! oracle: metamorphic a re-run of each fixture reproduces its recorded `<stem>.mass.json`
 
 use std::path::{Path, PathBuf};
 
 use rumi_core::Length;
-use rumi_core::tolerance::ORACLE_BBOX;
+use rumi_core::tolerance::{NURBS_ORACLE, ORACLE_BBOX};
 use rumi_mesh_gmsh::{GMSH_VERSION, StepBbox, StepSummary, step_import};
 
 const STEMS: [&str; 7] = [
@@ -123,4 +125,65 @@ fn recorded_summaries_reproduce() {
             }
         }
     }
+}
+
+fn rel_close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= NURBS_ORACLE.ratio().value() * b.abs().max(1.0)
+}
+
+#[test]
+fn bar_mass_properties_match_its_geometry() {
+    let s = run("bar_mass_properties_match_its_geometry", "bar");
+    let m = s.volumes[0].mass.expect("mass of the bar");
+    assert!(rel_close(m.area.value(), 4200.0), "area {}", m.area.value());
+    assert!(
+        rel_close(m.volume.value(), 10000.0),
+        "volume {}",
+        m.volume.value()
+    );
+    assert_bbox(
+        &StepBbox {
+            min: m.centroid,
+            max: m.centroid,
+        },
+        [5.0, 5.0, 50.0],
+        [5.0, 5.0, 50.0],
+        "centroid",
+    );
+}
+
+#[test]
+fn recorded_masses_reproduce() {
+    for stem in STEMS {
+        let path = fixtures().join(format!("{stem}.mass.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let oracle =
+            std::fs::read_to_string(fixtures().join(format!("{stem}.oracle.json"))).unwrap();
+        let recorded = StepSummary::from_json(&oracle)
+            .and_then(|s| s.with_masses_json(&text))
+            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let got = run("recorded_masses_reproduce", stem);
+        assert_eq!(got.volumes.len(), recorded.volumes.len(), "{stem}");
+        for (g, r) in got.volumes.iter().zip(&recorded.volumes) {
+            let (g, r) = (g.mass.expect("mass"), r.mass.expect("recorded mass"));
+            assert!(rel_close(g.area.value(), r.area.value()), "{stem} area");
+            assert!(
+                rel_close(g.volume.value(), r.volume.value()),
+                "{stem} volume"
+            );
+            let (gc, rc) = (g.centroid, r.centroid);
+            assert_bbox(
+                &StepBbox { min: gc, max: gc },
+                [rc.x.value(), rc.y.value(), rc.z.value()],
+                [rc.x.value(), rc.y.value(), rc.z.value()],
+                &format!("{stem} centroid"),
+            );
+        }
+    }
+}
+
+#[test]
+fn step_mass_is_nameable_from_the_crate_root() {
+    let _: Option<rumi_mesh_gmsh::StepMass> = None;
 }

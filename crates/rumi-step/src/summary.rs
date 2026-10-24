@@ -3,12 +3,9 @@
 use std::collections::HashSet;
 
 use rumi_brep::EdgeId;
-use rumi_brep::{Brep, Face};
-use rumi_core::units::{Length, Param, Point3};
-use rumi_predicates::{Orientation, orient3d};
+use rumi_core::units::Point3;
 
 use crate::Error;
-use crate::part21::File;
 use crate::topology::StepModel;
 
 /// One solid's comparison data.
@@ -31,164 +28,41 @@ pub struct Summary {
     pub free_curves: usize,
 }
 
-/// Samples per edge for the box (spec E3-06, "Bounding box": 16 per span; a planar edge is one span).
-const EDGE_SAMPLES: usize = 16;
-
-/// Surface samples per direction for the box's step (b): 16 per span, over the whole domain. The analytic
-/// patches have 1 to 4 equal spans, and 192 = 16 * 12 divides evenly for each, so every knot is a sample.
-const SURFACE_DIVISIONS: usize = 192;
-
-/// Samples per trim for the inside test's polylines (spec E3-06: 16 per span; a pcurve here is one span).
-const PCURVE_SAMPLES: usize = 16;
-
-/// Summarise a model; `free_curves` is [`free_curve_sets`] of its file.
-///
-/// The box is the box of two point sets (spec E3-06, "Bounding box"): (a) each edge curve sampled across its
-/// domain, and (b) each non-planar face's surface (anything but a non-rational degree-(1,1) patch) on a
-/// grid of 192 divisions per direction, a sample kept only when its `(u, v)` lies inside the face's
-/// loops: a non-zero winding number over the loops' pcurve polylines, each orientation an exact `orient3d`
-/// of lifted points (there is no `orient2d`), a point on a boundary counting inside. A whole sphere's box
-/// therefore reaches its equator, which no edge does.
-pub fn summarize(model: &StepModel, free_curves: usize) -> Result<Summary, Error> {
-    let solids = model
-        .solids
-        .iter()
-        .map(|s| {
-            let b = &s.brep;
-            let edges: HashSet<EdgeId> = b.trims().iter().filter_map(|t| t.edge).collect();
-            let mut lo = [f64::INFINITY; 3];
-            let mut hi = [f64::NEG_INFINITY; 3];
-            for id in &edges {
-                let e = b.edge(*id);
-                let (a, z) = (e.domain.0.value(), e.domain.1.value());
-                for k in 0..=EDGE_SAMPLES {
-                    let u = a + (z - a) * k as f64 / EDGE_SAMPLES as f64;
-                    let p = b.curve3d(e.curve).evaluate(Param::new(u)).map_err(|err| {
-                        Error::BadParameter {
-                            id: s.instance,
-                            entity: "MANIFOLD_SOLID_BREP",
-                            detail: format!("edge curve: {err}"),
-                        }
-                    })?;
-                    let p = [p.x.value(), p.y.value(), p.z.value()];
-                    for c in 0..3 {
-                        lo[c] = lo[c].min(p[c]);
-                        hi[c] = hi[c].max(p[c]);
-                    }
-                }
-            }
-            for f in b.faces() {
-                surface_samples(b, f, &mut lo, &mut hi).map_err(|detail| Error::BadParameter {
+impl StepModel {
+    /// The comparison data of this model (spec E3-06, "Summary and the oracle comparison");
+    /// `free_curves` counts [`StepModel::free_curves`].
+    ///
+    /// The box is `rumi_brep::query::bbox` ("Bounding box"): a whole sphere's box reaches its
+    /// equator, which no edge does, and a frame rotated about its axis changes nothing.
+    pub fn summary(&self) -> Result<Summary, Error> {
+        let solids = self
+            .solids
+            .iter()
+            .map(|s| {
+                let b = &s.brep;
+                let edges: HashSet<EdgeId> = b.trims().iter().filter_map(|t| t.edge).collect();
+                let solid = b.solid_ids().next().ok_or_else(|| Error::BadParameter {
                     id: s.instance,
                     entity: "MANIFOLD_SOLID_BREP",
-                    detail,
+                    detail: "no solid".into(),
                 })?;
-            }
-            let pt = |a: [f64; 3]| Point3 {
-                x: Length::new(a[0]),
-                y: Length::new(a[1]),
-                z: Length::new(a[2]),
-            };
-            Ok(SolidSummary {
-                faces: b.faces().len(),
-                edges: edges.len(),
-                bbox: (pt(lo), pt(hi)),
+                let bbox = rumi_brep::query::bbox(b, solid).map_err(|err| Error::BadParameter {
+                    id: s.instance,
+                    entity: "MANIFOLD_SOLID_BREP",
+                    detail: err.to_string(),
+                })?;
+                Ok(SolidSummary {
+                    faces: b.faces().len(),
+                    edges: edges.len(),
+                    bbox,
+                })
             })
+            .collect::<Result<_, Error>>()?;
+        Ok(Summary {
+            solids,
+            free_curves: self.free_curves.len(),
         })
-        .collect::<Result<_, Error>>()?;
-    Ok(Summary {
-        solids,
-        free_curves,
-    })
-}
-
-/// Grow `lo` and `hi` by the samples of a non-planar face's surface that lie inside its loops (step (b)).
-fn surface_samples(b: &Brep, f: &Face, lo: &mut [f64; 3], hi: &mut [f64; 3]) -> Result<(), String> {
-    let surface = b.surface(f.surface);
-    if surface.degrees() == (1, 1) && !surface.is_rational() {
-        return Ok(());
     }
-    let mut polygons: Vec<Vec<[f64; 2]>> = Vec::new();
-    for l in &f.loops {
-        let mut poly = Vec::new();
-        for t in &b.loop_(*l).trims {
-            let t = b.trim(*t);
-            let (a, z) = (t.domain.0.value(), t.domain.1.value());
-            let c = b.curve2d(t.curve);
-            for k in 0..=PCURVE_SAMPLES {
-                let u = a + (z - a) * k as f64 / PCURVE_SAMPLES as f64;
-                let q = c
-                    .evaluate(Param::new(u))
-                    .map_err(|e| format!("pcurve: {e}"))?;
-                poly.push([q.x.value(), q.y.value()]);
-            }
-        }
-        polygons.push(poly);
-    }
-    let ((u0, u1), (v0, v1)) = surface.domains();
-    let at = |a: Param, z: Param, i: usize| {
-        Param::new(a.value() + (z.value() - a.value()) * i as f64 / SURFACE_DIVISIONS as f64)
-    };
-    for i in 0..=SURFACE_DIVISIONS {
-        for j in 0..=SURFACE_DIVISIONS {
-            let (u, v) = (at(u0, u1, i), at(v0, v1, j));
-            if winding(&polygons, [u.value(), v.value()]) == 0 {
-                continue;
-            }
-            let p = surface
-                .evaluate(u, v)
-                .map_err(|e| format!("surface: {e}"))?;
-            let p = [p.x.value(), p.y.value(), p.z.value()];
-            for c in 0..3 {
-                lo[c] = lo[c].min(p[c]);
-                hi[c] = hi[c].max(p[c]);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The winding number of the closed polygons about `p`; a point on a segment counts as inside (1).
-fn winding(polygons: &[Vec<[f64; 2]>], p: [f64; 2]) -> i32 {
-    let lift = |q: [f64; 2], z: f64| Point3 {
-        x: Length::new(q[0]),
-        y: Length::new(q[1]),
-        z: Length::new(z),
-    };
-    // Counter-clockwise a, b, p is positive: p above the plane of a, b, p lifted.
-    let side =
-        |a: [f64; 2], b: [f64; 2]| orient3d(lift(a, 0.0), lift(b, 0.0), lift(p, 0.0), lift(p, 1.0));
-    let mut w = 0;
-    for poly in polygons {
-        for s in poly.windows(2) {
-            let (a, b) = (s[0], s[1]);
-            let o = side(a, b);
-            if o == Orientation::Zero
-                && p[0] >= a[0].min(b[0])
-                && p[0] <= a[0].max(b[0])
-                && p[1] >= a[1].min(b[1])
-                && p[1] <= a[1].max(b[1])
-            {
-                return 1;
-            }
-            if a[1] <= p[1] {
-                if b[1] > p[1] && o == Orientation::Positive {
-                    w += 1;
-                }
-            } else if b[1] <= p[1] && o == Orientation::Negative {
-                w -= 1;
-            }
-        }
-    }
-    w
-}
-
-/// `GEOMETRIC_CURVE_SET` instances in the file (spec E3-06, "Free curves"): not in any solid.
-pub fn free_curve_sets(file: &File) -> usize {
-    file.instances
-        .iter()
-        .filter(|i| i.parts.iter().any(|p| p.name == "GEOMETRIC_CURVE_SET"))
-        .count()
 }
 
 #[cfg(test)]
@@ -196,7 +70,7 @@ mod tests {
     use super::*;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
     use rumi_core::tolerance::ORACLE_BBOX;
-    use rumi_core::units::{Point2, Vector3};
+    use rumi_core::units::{Length, Param, Point2, Vector3};
     use rumi_nurbs::{Curve2D, Frame, circle_arc_3d, sphere_patch};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -304,13 +178,14 @@ mod tests {
                 instance: 1,
                 occurrence: None,
             }],
+            free_curves: Vec::new(),
         }
     }
 
     #[test]
     fn whole_sphere_box_reaches_the_equator() {
         // oracle: closed-form a sphere of radius 10 about the origin spans [-10, 10] on every axis
-        let s = summarize(&whole_sphere(10.0), 0).unwrap();
+        let s = whole_sphere(10.0).summary().unwrap();
         let (lo, hi) = s.solids[0].bbox;
         let tol = ORACLE_BBOX.length().value();
         for (got, want) in [

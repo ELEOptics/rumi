@@ -27,7 +27,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
   A circle on a plane is fitted, not `circle_arc_2d`.
-- `topology::StepModel { solids }`, `StepSolid { brep, product, instance, occurrence }`, and
+- `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence }`, and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
   vertex's and edge's and the builder's ceiling; `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
@@ -51,13 +51,11 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
   Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
-- `summary::summarize(&StepModel, free_curves) -> Result<Summary, Error>
+- `StepModel::summary(&self) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
-  a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is the box of
-  the spec's two point sets: each edge curve sampled across its domain, and each non-planar face's surface on a
-  192-per-direction grid, kept where `(u, v)` is inside the face's loops (non-zero winding over the pcurve polylines,
-  signs through `orient3d` of lifted points; a boundary point is inside), so a whole sphere's box reaches its equator.
-  `free_curve_sets(&File)` counts `GEOMETRIC_CURVE_SET`s (the Cooke's 40, reported, never in a solid). `ORACLE_BBOX_TESS`
+  a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is `rumi_brep::query::bbox` (knot-grid samples of edges and non-planar faces kept
+  inside the loops, Newton extremes), so a whole sphere's box reaches its equator whatever its frame's rotation.
+  `free_curves` is the number of `StepModel::free_curves` sets (one parse, no second pass over the file). `ORACLE_BBOX_TESS`
   (`rumi-core::tolerance`) is the looser tessellation-box tolerance for B-spline solids; the Cooke comparison uses it.
   The Cooke's Lens 2 (#298) has 3 edges against the recorded 4: a known healed split the comparison allows (spec E3-06).
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them

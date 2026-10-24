@@ -117,6 +117,16 @@ pub mod units {
         "J/(kg·K)"
     );
     quantity!(
+        /// Surface area, stored in mm².
+        Area,
+        "mm²"
+    );
+    quantity!(
+        /// Volume, stored in mm³.
+        Volume,
+        "mm³"
+    );
+    quantity!(
         /// Dimensionless ratio, e.g. Poisson's ratio.
         Ratio,
         "1 (dimensionless)"
@@ -199,6 +209,12 @@ pub mod units {
         }
 
         #[test]
+        fn area_and_volume_store_mm_squared_and_cubed() {
+            assert_eq!(Area::new(4200.0).value(), 4200.0);
+            assert_eq!(Volume::new(1e4).value(), 1e4);
+        }
+
+        #[test]
         fn heat_flow_stores_watts() {
             assert_eq!(HeatFlow::new(2.5).value(), 2.5);
         }
@@ -255,8 +271,9 @@ pub mod units {
 }
 
 pub use units::{
-    BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff, Length,
-    Param, Point2, Point3, Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3,
+    Area, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff,
+    Length, Param, Point2, Point3, Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3,
+    Volume,
 };
 
 #[cfg(test)]

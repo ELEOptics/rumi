@@ -2,7 +2,7 @@
 
 The B-rep model of spec E1-06 (ON_Brep port, ADR-0026, ADR-0027): vertices, edges, trims (ON_Brep's coedges),
 loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` curves and surfaces. Depends on
-`rumi-core`, `rumi-nurbs` and `thiserror`.
+`rumi-core`, `rumi-nurbs`, `rumi-predicates` and `thiserror`.
 
 ## Key types
 - `Brep`: the arenas, read by slice (`vertices()`, ...) or id (`vertex(id)`, ...). Built only through `BrepBuilder`. `move_vertex(id, point)` sets a vertex's point and leaves every tolerance (no widening) and, in a debug build, runs the stored checker and panics naming the failed check (release builds do not). The `BrepChecker` the builder was given is kept out of `PartialEq` and `Debug`; there is no `Default`.
@@ -14,6 +14,29 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   (`Boundary`, `Mated`, `Seam`, `Singular`).
 - `BrepError`: `DanglingReference { entity, id }`, `DomainEmpty`, `Mismatch`; converts to
   `rumi_core::Error::Failed { what: "brep", .. }`.
+- `query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` (`src/query.rs`, spec E3-06 "Bounding box"): the box of
+  the edges and non-planar faces sampled at 16 points per knot span (`spans()`), a face sample kept when its `(u, v)` is
+  inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
+  box reaches, signs by `orient3d` on lifted points), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
+  lists the solids.
+- `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
+  knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
+  none) and the same loop winding test as `bbox`; a point on a loop is on the face.
+- `query::closest_point(&Brep, FaceId, Point3) -> Result<ClosestPoint, Error>`, `query::face_normal(&Brep, FaceId, Param, Param) -> Result<Vector3, Error>`
+  and `query::edge_tangent(&Brep, EdgeId, Param) -> Result<Vector3, Error>` (spec E3-05): `closest_point` is the nearer of an
+  interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
+  loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
+  pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+- `mass::properties(&Brep, SolidId) -> Result<MassProperties, rumi_core::Error>` (`src/mass.rs`, spec E3-05 Algorithm 4):
+  `MassProperties { area: Area, volume: Volume, centroid: Point3, closure: Ratio }` of a solid (every face of every shell,
+  voids subtracted by their outward-from-material normals) by Gauss-Green: each face integral becomes
+  `closed-integral F dv` over the face's pcurves, `F` the integrand integrated along `u` over the surface's knot spans,
+  on the exact surface with no tessellation. Gauss-Legendre rules are tabulated in `mass.rs` (A&S 25.4, orders 2 to 10,
+  12, 16, 20, 24, 32, 40, 48, 64) at the polynomial order plus 8 points; pcurves are cut at their own knots and at every
+  crossing of a surface knot line. `closure` is `|sum of vector areas| / area` (zero for a closed shell; reported, not
+  enforced). `Failed { what: "brep mass" }` when a face's loops enclose no positive `(u, v)` area (loops counter-clockwise
+  on a face that is not reversed, clockwise on a reversed one, as `CONVENTIONS.md`), a loop leaves the surface domain by
+  more than its trim's parameter tolerance, or the volume is not positive.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`

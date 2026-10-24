@@ -9,7 +9,7 @@ pub mod pcurve;
 pub mod summary;
 pub mod topology;
 
-pub use topology::{StepModel, StepSolid, read};
+pub use topology::{FreeCurveSet, StepModel, StepSolid, read};
 
 /// Why a file was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -33,7 +33,8 @@ pub enum Error {
         /// Its instance number.
         id: u64,
     },
-    /// A reference to a missing or wrong-kind instance.
+    /// A reference to a missing instance. A reference to an instance of the wrong kind is
+    /// [`Error::Unsupported`], naming that instance.
     #[error("#{id} is missing or not a {expected}")]
     Dangling {
         /// The instance number referenced.

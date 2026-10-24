@@ -1,0 +1,1219 @@
+//! B-rep queries (spec E3-05, E3-06 "Bounding box").
+
+use std::collections::BTreeSet;
+
+use rumi_core::Error;
+use rumi_core::tolerance::{BREP_DEFAULT, COINCIDENT, INVERT_COSINE, INVERT_POINT};
+use rumi_core::units::{Length, Param, Point3, Vector3};
+use rumi_nurbs::Curve3D;
+use rumi_predicates::{Orientation, orient3d};
+
+use crate::{Brep, EdgeId, Face, FaceId, SolidId};
+
+/// Samples per knot span, on an edge, a surface direction and a pcurve (spec E3-06, "Bounding box").
+const SAMPLES_PER_SPAN: usize = 16;
+
+/// Newton iterations before a refinement is given up and the sample kept.
+const NEWTON_STEPS: usize = 30;
+
+/// The axis-aligned box of a solid, `(min, max)` (spec E3-06, "Bounding box").
+///
+/// The box of a point set, computed from the model with no tessellation: each edge sampled at its knots
+/// and 16 points per span; each non-planar face (anything but a non-rational degree-(1,1) patch) on its
+/// knot grid at 16 points per span in each direction, a sample kept only when its `(u, v)` is inside the
+/// face's loops. Inside is a non-zero winding number over the loops' pcurve polygons (16 points per span),
+/// each orientation an exact `orient3d` of points lifted to 3D (there is no `orient2d`); a point on a
+/// boundary counts inside. A loop is tested at every whole period of a closed surface that its uv box
+/// reaches, so a pcurve outside the domain, or across a seam, still counts. Each axis's extremes are then
+/// refined by Newton from the best sample (`dx/dt = 0` on an edge, `dx/du = dx/dv = 0` on a face, the result
+/// kept only when it lies inside the domain and the loops); a refinement that fails keeps the sample.
+///
+/// # Errors
+/// `Failed` when a curve or surface cannot be evaluated.
+pub fn bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error> {
+    let faces: Vec<&Face> = brep
+        .solid(solid)
+        .shells
+        .iter()
+        .flat_map(|s| brep.shell(*s).faces.iter().map(|f| brep.face(*f)))
+        .collect();
+    let edges: BTreeSet<EdgeId> = faces
+        .iter()
+        .flat_map(|f| f.loops.iter())
+        .flat_map(|l| brep.loop_(*l).trims.iter())
+        .filter_map(|t| brep.trim(*t).edge)
+        .collect();
+    let mut acc = Acc::default();
+    for e in edges {
+        edge_points(brep, e, &mut acc)?;
+    }
+    for f in faces {
+        face_points(brep, f, &mut acc)?;
+    }
+    if acc.lo[0] > acc.hi[0] {
+        return Err(failed(
+            "brep bbox",
+            "solid has no edge or curved face to bound".into(),
+        ));
+    }
+    let pt = |a: [f64; 3]| Point3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    };
+    Ok((pt(acc.lo), pt(acc.hi)))
+}
+
+/// Whether `point` is on the face (spec E3-05, "point_on_face").
+///
+/// The point is inverted onto the surface by `Surface::invert` from the nearest sample of the knot grid
+/// (16 points per span in each direction); it is on the face when that surface point is within the face
+/// tolerance (the largest `Edge.tolerance` on the face's loops, `BREP_DEFAULT` for a face with no edge) and
+/// its `(u, v)` is inside the loops (the winding test of [`bbox`]; a point on a loop is inside). At a pole
+/// inversion fails; the start then answers if it is itself within the tolerance.
+///
+/// # Errors
+/// `Failed` when a curve or surface cannot be evaluated, or inversion does not converge and no grid sample
+/// is inside the loops.
+pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, Error> {
+    let f = brep.face(face);
+    let fail = |detail: String| Error::Failed {
+        what: "brep point_on_face",
+        detail,
+    };
+    let surface = brep.surface(f.surface);
+    let region = Region::new(brep, f, "brep point_on_face")?;
+    let tol = f
+        .loops
+        .iter()
+        .flat_map(|l| brep.loop_(*l).trims.iter())
+        .filter_map(|t| brep.trim(*t).edge)
+        .map(|e| brep.edge(e).tolerance.length().value())
+        .reduce(f64::max)
+        .unwrap_or(BREP_DEFAULT.length().value());
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (su, sv) = surface.spans();
+    let grid = |s: &[Param], a: Param, z: Param| {
+        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
+        if k.len() < 2 {
+            k = vec![a.value(), z.value()];
+        }
+        subdivide(&k)
+    };
+    let target = xyz(point);
+    let dist = |q: [f64; 3]| {
+        (0..3)
+            .map(|c| (q[c] - target[c]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let at = |u: f64, v: f64| {
+        surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map(xyz)
+            .map_err(|e| fail(format!("surface: {e}")))
+    };
+    let (gu, gv) = (grid(&su, u0, u1), grid(&sv, v0, v1));
+    let mut start = ([gu[0], gv[0]], f64::INFINITY);
+    let mut any_inside = false;
+    for &u in &gu {
+        for &v in &gv {
+            let d = dist(at(u, v)?);
+            if d < start.1 {
+                start = ([u, v], d);
+            }
+        }
+    }
+    let uv = match surface.invert(point, (Param::new(start.0[0]), Param::new(start.0[1]))) {
+        Ok((u, v)) => [u.value(), v.value()],
+        Err(e) => {
+            if start.1 <= tol {
+                return Ok(region.contains(start.0));
+            }
+            for &u in &gu {
+                for &v in &gv {
+                    any_inside |= region.contains([u, v]);
+                }
+            }
+            return if any_inside {
+                Ok(false)
+            } else {
+                Err(fail(format!("inversion: {e}")))
+            };
+        }
+    };
+    Ok(dist(at(uv[0], uv[1])?) <= tol && region.contains(uv))
+}
+
+/// The nearest point of a face to a query point (spec E3-05, "closest_point").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClosestPoint {
+    /// The point.
+    pub point: Point3,
+    /// Its surface parameters. On an edge, the trim's `(u, v)` at the edge parameter, moved by whole periods
+    /// into the surface domain in each closed direction.
+    pub uv: (Param, Param),
+    /// Distance from the query point.
+    pub distance: Length,
+    /// The edge and its curve parameter when the point is on a loop.
+    pub on_edge: Option<(EdgeId, Param)>,
+}
+
+/// The nearest point of the trimmed face to `point` (spec E3-05, "closest_point").
+///
+/// Interior candidate: the knot-grid sample (16 per span) nearest the point among those inside the loops,
+/// then `Surface::invert` from it, kept when inside the loops. Boundary candidate: every edge of every loop
+/// sampled at 16 per span, the nearest sample refined by 1D Newton on `(C(t) - P) . C'(t) = 0`. The nearer
+/// wins; a local minimum from the best start, not a proven global one.
+///
+/// # Errors
+/// `Failed` when a curve or surface cannot be evaluated, or the face has no candidate at all.
+pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<ClosestPoint, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "brep closest_point",
+        detail,
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let region = Region::new(brep, f, "brep closest_point")?;
+    let target = xyz(point);
+    let dist = |q: [f64; 3]| {
+        (0..3)
+            .map(|c| (q[c] - target[c]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let pt = |q: [f64; 3]| Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(q[2]),
+    };
+    let mut best: Option<ClosestPoint> = None;
+    let mut offer = |c: ClosestPoint| {
+        // An edge candidate wins a tie: an interior point clamped onto a loop is the edge's point.
+        let slack = if c.on_edge.is_some() {
+            INVERT_POINT.length().value()
+        } else {
+            0.0
+        };
+        if best.is_none_or(|b| c.distance.value() < b.distance.value() + slack) {
+            best = Some(c);
+        }
+    };
+
+    // Interior candidate.
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (su, sv) = surface.spans();
+    let grid = |s: &[Param], a: Param, z: Param| {
+        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
+        if k.len() < 2 {
+            k = vec![a.value(), z.value()];
+        }
+        subdivide(&k)
+    };
+    let at = |u: f64, v: f64| {
+        surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map(xyz)
+            .map_err(|e| fail(format!("surface: {e}")))
+    };
+    let mut start: Option<([f64; 2], f64)> = None;
+    for &u in &grid(&su, u0, u1) {
+        for &v in &grid(&sv, v0, v1) {
+            let d = dist(at(u, v)?);
+            if start.is_none_or(|s| d < s.1) && region.contains([u, v]) {
+                start = Some(([u, v], d));
+            }
+        }
+    }
+    if let Some((s, d)) = start {
+        let uv = match surface.invert(point, (Param::new(s[0]), Param::new(s[1]))) {
+            Ok((u, v)) => Some([u.value(), v.value()]),
+            // A pole: keep the sample.
+            Err(_) => None,
+        };
+        let (uv, q, d) = match uv {
+            Some(uv) => {
+                let q = at(uv[0], uv[1])?;
+                (uv, q, dist(q))
+            }
+            None => (s, at(s[0], s[1])?, d),
+        };
+        if region.contains(uv) {
+            offer(ClosestPoint {
+                point: pt(q),
+                uv: (Param::new(uv[0]), Param::new(uv[1])),
+                distance: Length::new(d),
+                on_edge: None,
+            });
+        }
+    }
+
+    // Boundary candidates.
+    for l in &f.loops {
+        for t in &brep.loop_(*l).trims {
+            let trim = brep.trim(*t);
+            let Some(eid) = trim.edge else { continue };
+            let e = brep.edge(eid);
+            let curve = brep.curve3d(e.curve);
+            let (a, z) = (e.domain.0.value(), e.domain.1.value());
+            let t = nearest_on_edge(curve, (a, z), target)?;
+            let cat = |t: f64| {
+                curve
+                    .evaluate(Param::new(t))
+                    .map(xyz)
+                    .map_err(|err| fail(format!("edge curve: {err}")))
+            };
+            let q = cat(t)?;
+            // The trim's pcurve parameter at the edge parameter `t`.
+            let s = (t - a) / (z - a);
+            let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+            let tp = if trim.reversed {
+                tz - s * (tz - ta)
+            } else {
+                ta + s * (tz - ta)
+            };
+            let uv = brep
+                .curve2d(trim.curve)
+                .evaluate(Param::new(tp))
+                .map_err(|err| fail(format!("pcurve: {err}")))?;
+            let uv = region.wrap([uv.x.value(), uv.y.value()], [u0.value(), v0.value()]);
+            offer(ClosestPoint {
+                point: pt(q),
+                uv: (Param::new(uv[0]), Param::new(uv[1])),
+                distance: Length::new(dist(q)),
+                on_edge: Some((eid, Param::new(t))),
+            });
+        }
+    }
+    best.ok_or_else(|| fail("the face has no point to measure".to_string()))
+}
+
+/// The edge parameter nearest `target`: the best sample, refined by at most `NEWTON_STEPS` Newton steps,
+/// and the sample itself when Newton ends farther than it.
+fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Result<f64, Error> {
+    let dist = |c: [f64; 3]| {
+        (0..3)
+            .map(|k| (c[k] - target[k]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let mut knots = vec![a];
+    knots.extend(
+        curve
+            .spans()
+            .iter()
+            .map(|k| k.value())
+            .filter(|k| *k > a && *k < z),
+    );
+    knots.push(z);
+    let cat = |t: f64| {
+        curve
+            .evaluate(Param::new(t))
+            .map(xyz)
+            .map_err(|err| Error::Failed {
+                what: "brep closest_point",
+                detail: format!("edge curve: {err}"),
+            })
+    };
+    let mut t = a;
+    let mut dmin = f64::INFINITY;
+    for s in subdivide(&knots) {
+        let d = dist(cat(s)?);
+        if d < dmin {
+            (t, dmin) = (s, d);
+        }
+    }
+    let sample_t = t;
+    for _ in 0..NEWTON_STEPS {
+        let Ok(d) = curve.derivatives(Param::new(t), 2) else {
+            break;
+        };
+        let (c, d1, d2) = (cat(t)?, xyz_v(&d[1]), xyz_v(&d[2]));
+        let r: Vec<f64> = (0..3).map(|k| c[k] - target[k]).collect();
+        let g: f64 = (0..3).map(|k| r[k] * d1[k]).sum();
+        let h: f64 = (0..3).map(|k| d1[k] * d1[k] + r[k] * d2[k]).sum();
+        if h <= 0.0 {
+            break;
+        }
+        let next = (t - g / h).clamp(a, z);
+        let step = (next - t).abs();
+        t = next;
+        if step * d1.iter().map(|x| x * x).sum::<f64>().sqrt() <= INVERT_POINT.length().value() {
+            break;
+        }
+    }
+    // Newton ended farther than its sample: keep the sample.
+    if dist(cat(t)?) > dmin {
+        t = sample_t;
+    }
+    Ok(t)
+}
+
+/// The unit outward normal at `(u, v)` (spec E3-05, "face_normal"): `S_u x S_v`, negated when the face is
+/// reversed.
+///
+/// # Errors
+/// `Failed` when `(u, v)` is outside the surface domain, the surface cannot be evaluated, or at a pole or
+/// apex: when `|S_u x S_v| <= INVERT_COSINE * |S_u| |S_v|` (parallel tangents) or when
+/// `min(|S_u|, |S_v|) <= INVERT_COSINE * max(|S_u|, |S_v|)` (one tangent collapses, as at a sphere's pole).
+pub fn face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vector3, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "brep face_normal",
+        detail,
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    if !(u >= u0 && u <= u1 && v >= v0 && v <= v1) {
+        return Err(fail(format!(
+            "({u:?}, {v:?}) is outside the surface domain"
+        )));
+    }
+    let d = surface
+        .partials(u, v, 1)
+        .map_err(|e| fail(format!("surface: {e}")))?;
+    let (a, b) = (xyz_v(&d[1]), xyz_v(&d[2]));
+    let n = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let len = |x: [f64; 3]| x.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let l = len(n);
+    let (la, lb) = (len(a), len(b));
+    let c = INVERT_COSINE.ratio().value();
+    if l <= c * la * lb || l == 0.0 || la.min(lb) <= c * la.max(lb) {
+        return Err(fail(
+            "the tangents are parallel or one vanishes (a pole or apex)".to_string(),
+        ));
+    }
+    let sign = if f.reversed { -1.0 } else { 1.0 };
+    Ok(Vector3 {
+        x: Length::new(sign * n[0] / l),
+        y: Length::new(sign * n[1] / l),
+        z: Length::new(sign * n[2] / l),
+    })
+}
+
+/// The unit tangent `C'(t) / |C'(t)|` of the edge's curve at `t`, in the direction of increasing `t` (spec
+/// E3-05, "edge_tangent"). A trim's travel direction is the edge's or its reverse; the caller flips.
+///
+/// # Errors
+/// `Failed` when `t` is outside the edge's domain, the curve cannot be evaluated, or `C'(t)` is zero.
+pub fn edge_tangent(brep: &Brep, edge: EdgeId, t: Param) -> Result<Vector3, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "brep edge_tangent",
+        detail,
+    };
+    let e = brep.edge(edge);
+    if !(t >= e.domain.0 && t <= e.domain.1) {
+        return Err(fail(format!("{t:?} is outside the edge's domain")));
+    }
+    let d = brep
+        .curve3d(e.curve)
+        .derivatives(t, 1)
+        .map_err(|err| fail(format!("edge curve: {err}")))?;
+    let c = xyz_v(&d[1]);
+    let l = c.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if l == 0.0 {
+        return Err(fail("the derivative is zero".to_string()));
+    }
+    Ok(Vector3 {
+        x: Length::new(c[0] / l),
+        y: Length::new(c[1] / l),
+        z: Length::new(c[2] / l),
+    })
+}
+
+fn failed(what: &'static str, detail: String) -> Error {
+    Error::Failed { what, detail }
+}
+
+/// The running box.
+struct Acc {
+    lo: [f64; 3],
+    hi: [f64; 3],
+}
+
+impl Default for Acc {
+    fn default() -> Self {
+        Self {
+            lo: [f64::INFINITY; 3],
+            hi: [f64::NEG_INFINITY; 3],
+        }
+    }
+}
+
+impl Acc {
+    fn add(&mut self, p: [f64; 3]) {
+        for (c, x) in p.iter().enumerate() {
+            self.lo[c] = self.lo[c].min(*x);
+            self.hi[c] = self.hi[c].max(*x);
+        }
+    }
+}
+
+fn xyz(p: Point3) -> [f64; 3] {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+/// `SAMPLES_PER_SPAN` equal steps across each consecutive pair of `knots`, the last knot included.
+fn subdivide(knots: &[f64]) -> Vec<f64> {
+    let mut out = Vec::new();
+    for w in knots.windows(2) {
+        for i in 0..SAMPLES_PER_SPAN {
+            out.push(w[0] + (w[1] - w[0]) * i as f64 / SAMPLES_PER_SPAN as f64);
+        }
+    }
+    out.extend(knots.last());
+    out
+}
+
+/// The best sample of one axis side: its coordinate and where.
+#[derive(Clone, Copy)]
+struct Best<const N: usize> {
+    value: f64,
+    at: [f64; N],
+}
+
+/// Tracks the six extreme samples (min and max of each axis).
+struct Extremes<const N: usize>([Option<Best<N>>; 6]);
+
+impl<const N: usize> Extremes<N> {
+    fn new() -> Self {
+        Self([None; 6])
+    }
+    fn offer(&mut self, p: [f64; 3], at: [f64; N]) {
+        for (c, x) in p.iter().enumerate() {
+            for (side, sign) in [(0, -1.0), (1, 1.0)] {
+                let slot = &mut self.0[2 * c + side];
+                if slot.is_none_or(|b| sign * x > sign * b.value) {
+                    *slot = Some(Best { value: *x, at });
+                }
+            }
+        }
+    }
+}
+
+fn edge_points(brep: &Brep, id: EdgeId, acc: &mut Acc) -> Result<(), Error> {
+    let e = brep.edge(id);
+    let curve = brep.curve3d(e.curve);
+    let (a, z) = (e.domain.0.value(), e.domain.1.value());
+    let mut knots = vec![a];
+    knots.extend(
+        curve
+            .spans()
+            .iter()
+            .map(|k| k.value())
+            .filter(|k| *k > a && *k < z),
+    );
+    knots.push(z);
+    let at = |t: f64| {
+        curve
+            .evaluate(Param::new(t))
+            .map(xyz)
+            .map_err(|err| failed("brep bbox", format!("edge curve: {err}")))
+    };
+    let mut best = Extremes::<1>::new();
+    for t in subdivide(&knots) {
+        let p = at(t)?;
+        acc.add(p);
+        best.offer(p, [t]);
+    }
+    for (slot, b) in best.0.iter().enumerate() {
+        let (c, b) = (slot / 2, b.expect("an edge has samples"));
+        let mut t = b.at[0];
+        for _ in 0..NEWTON_STEPS {
+            let Ok(d) = curve.derivatives(Param::new(t), 2) else {
+                break;
+            };
+            let (g, h) = (xyz_v(&d[1])[c], xyz_v(&d[2])[c]);
+            if h == 0.0 {
+                break;
+            }
+            let next = t - g / h;
+            if !(next >= a && next <= z) {
+                break;
+            }
+            let (before, after) = (at(t)?, at(next)?);
+            t = next;
+            acc.add(after);
+            if (after[c] - before[c]).abs() <= INVERT_POINT.length().value() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One loop's pcurve polygon and its uv box.
+struct Polygon {
+    points: Vec<[f64; 2]>,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+/// A face's loops and the periods of its closed surface directions.
+struct Region {
+    polygons: Vec<Polygon>,
+    period: [Option<f64>; 2],
+}
+
+impl Region {
+    /// `uv` moved by whole periods into the surface domain, in each closed direction.
+    fn wrap(&self, uv: [f64; 2], lo: [f64; 2]) -> [f64; 2] {
+        let mut out = uv;
+        for k in 0..2 {
+            if let Some(p) = self.period[k] {
+                out[k] = lo[k] + (uv[k] - lo[k]).rem_euclid(p);
+            }
+        }
+        out
+    }
+
+    fn new(brep: &Brep, f: &Face, what: &'static str) -> Result<Self, Error> {
+        let mut polygons = Vec::new();
+        for l in &f.loops {
+            let mut points = Vec::new();
+            for t in &brep.loop_(*l).trims {
+                let t = brep.trim(*t);
+                let c = brep.curve2d(t.curve);
+                let (a, z) = (t.domain.0.value(), t.domain.1.value());
+                let mut knots = vec![a];
+                knots.extend(
+                    c.spans()
+                        .iter()
+                        .map(|k| k.value())
+                        .filter(|k| *k > a && *k < z),
+                );
+                knots.push(z);
+                for u in subdivide(&knots) {
+                    let q = c
+                        .evaluate(Param::new(u))
+                        .map_err(|e| failed(what, format!("pcurve: {e}")))?;
+                    points.push([q.x.value(), q.y.value()]);
+                }
+            }
+            let mut lo = [f64::INFINITY; 2];
+            let mut hi = [f64::NEG_INFINITY; 2];
+            for q in &points {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+            polygons.push(Polygon { points, lo, hi });
+        }
+        Ok(Self {
+            polygons,
+            period: surface_periods(brep, f, what)?,
+        })
+    }
+
+    /// Whether `(u, v)` has a non-zero winding number over the loops, each loop at every whole period
+    /// its uv box reaches; a point on a polygon counts inside.
+    fn contains(&self, uv: [f64; 2]) -> bool {
+        let shifts = |k: usize, p: &Polygon| -> Vec<f64> {
+            match self.period[k] {
+                None => vec![0.0],
+                Some(w) => {
+                    let first = ((p.lo[k] - uv[k]) / w).ceil() as i64;
+                    let last = ((p.hi[k] - uv[k]) / w).floor() as i64;
+                    (first..=last).map(|n| n as f64 * w).collect()
+                }
+            }
+        };
+        let mut w = 0;
+        for p in &self.polygons {
+            for du in shifts(0, p) {
+                for dv in shifts(1, p) {
+                    let q = [uv[0] + du, uv[1] + dv];
+                    if q[0] < p.lo[0] || q[0] > p.hi[0] || q[1] < p.lo[1] || q[1] > p.hi[1] {
+                        continue;
+                    }
+                    match winding(&p.points, q) {
+                        None => return true,
+                        Some(n) => w += n,
+                    }
+                }
+            }
+        }
+        w != 0
+    }
+}
+
+/// The period of each surface direction in which the surface closes on itself, else `None`.
+fn surface_periods(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>; 2], Error> {
+    let s = brep.surface(f.surface);
+    let ((u0, u1), (v0, v1)) = s.domains();
+    let at = |u: f64, v: f64| {
+        s.evaluate(Param::new(u), Param::new(v))
+            .map(xyz)
+            .map_err(|e| failed(what, format!("surface: {e}")))
+    };
+    let tol = COINCIDENT.length().value();
+    let closed = |a: [f64; 3], b: [f64; 3]| (0..3).all(|c| (a[c] - b[c]).abs() <= tol);
+    let (u0, u1, v0, v1) = (u0.value(), u1.value(), v0.value(), v1.value());
+    let mut closed_u = true;
+    let mut closed_v = true;
+    for k in 0..=4 {
+        let t = k as f64 / 4.0;
+        closed_u &= closed(at(u0, v0 + (v1 - v0) * t)?, at(u1, v0 + (v1 - v0) * t)?);
+        closed_v &= closed(at(u0 + (u1 - u0) * t, v0)?, at(u0 + (u1 - u0) * t, v1)?);
+    }
+    Ok([closed_u.then_some(u1 - u0), closed_v.then_some(v1 - v0)])
+}
+
+fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
+    let surface = brep.surface(f.surface);
+    if surface.degrees() == (1, 1) && !surface.is_rational() {
+        return Ok(());
+    }
+    let region = Region::new(brep, f, "brep bbox")?;
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (su, sv) = surface.spans();
+    let grid = |s: &[Param], a: Param, z: Param| {
+        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
+        if k.len() < 2 {
+            k = vec![a.value(), z.value()];
+        }
+        subdivide(&k)
+    };
+    let mut best = Extremes::<2>::new();
+    for u in grid(&su, u0, u1) {
+        for v in grid(&sv, v0, v1) {
+            if !region.contains([u, v]) {
+                continue;
+            }
+            let p = surface
+                .evaluate(Param::new(u), Param::new(v))
+                .map(xyz)
+                .map_err(|e| failed("brep bbox", format!("surface: {e}")))?;
+            acc.add(p);
+            best.offer(p, [u, v]);
+        }
+    }
+    let dom = [(u0.value(), u1.value()), (v0.value(), v1.value())];
+    for (slot, b) in best.0.iter().enumerate() {
+        let Some(b) = b else { continue };
+        let c = slot / 2;
+        let mut uv = b.at;
+        for _ in 0..NEWTON_STEPS {
+            let Ok(d) = surface.partials(Param::new(uv[0]), Param::new(uv[1]), 2) else {
+                break;
+            };
+            let comp = |v: &rumi_core::units::Vector3| xyz_v(v)[c];
+            let (gu, gv) = (comp(&d[1]), comp(&d[2]));
+            let (huu, huv, hvv) = (comp(&d[3]), comp(&d[4]), comp(&d[5]));
+            let det = huu * hvv - huv * huv;
+            if det == 0.0 {
+                break;
+            }
+            let next = [
+                uv[0] - (hvv * gu - huv * gv) / det,
+                uv[1] - (huu * gv - huv * gu) / det,
+            ];
+            let inside = (0..2).all(|k| next[k] >= dom[k].0 && next[k] <= dom[k].1);
+            if !inside || !region.contains(next) {
+                break;
+            }
+            let at = |q: [f64; 2]| {
+                surface
+                    .evaluate(Param::new(q[0]), Param::new(q[1]))
+                    .map(xyz)
+                    .map_err(|e| failed("brep bbox", format!("surface: {e}")))
+            };
+            let (before, after) = (at(uv)?, at(next)?);
+            uv = next;
+            acc.add(after);
+            if (after[c] - before[c]).abs() <= INVERT_POINT.length().value() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn xyz_v(v: &rumi_core::units::Vector3) -> [f64; 3] {
+    [v.x.value(), v.y.value(), v.z.value()]
+}
+
+/// The winding number of the closed polygon about `p`; `None` when `p` is on a segment.
+fn winding(poly: &[[f64; 2]], p: [f64; 2]) -> Option<i32> {
+    let lift = |q: [f64; 2], z: f64| Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(z),
+    };
+    // Counter-clockwise a, b, p is positive: p above the plane of a, b, p lifted.
+    let side =
+        |a: [f64; 2], b: [f64; 2]| orient3d(lift(a, 0.0), lift(b, 0.0), lift(p, 0.0), lift(p, 1.0));
+    let mut w = 0;
+    for s in poly.windows(2) {
+        let (a, b) = (s[0], s[1]);
+        let o = side(a, b);
+        if o == Orientation::Zero
+            && p[0] >= a[0].min(b[0])
+            && p[0] <= a[0].max(b[0])
+            && p[1] >= a[1].min(b[1])
+            && p[1] <= a[1].max(b[1])
+        {
+            return None;
+        }
+        if a[1] <= p[1] {
+            if b[1] > p[1] && o == Orientation::Positive {
+                w += 1;
+            }
+        } else if b[1] <= p[1] && o == Orientation::Negative {
+            w -= 1;
+        }
+    }
+    Some(w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
+    use rumi_core::tolerance::{DistTol, ORACLE_BBOX};
+    use rumi_core::units::{Length, Param, Point2, Vector3};
+    use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    fn pt3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn dir(x: f64, y: f64, z: f64) -> Vector3 {
+        Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A one-face whole sphere about the origin whose frame X axis is turned `angle` about Z, so the seam
+    /// meridian is at `angle`. Every pcurve is shifted by `u_shift` in `u` (a whole period, or none).
+    fn whole_sphere(radius: f64, angle: f64, u_shift: f64) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let (c, s) = (angle.cos(), angle.sin());
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(c, s, 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = b.add_surface(
+            sphere_patch(
+                &frame,
+                Length::new(radius),
+                (p(0.), p(TAU)),
+                (p(-FRAC_PI_2), p(FRAC_PI_2)),
+            )
+            .unwrap(),
+        );
+        // The seam meridian from the north pole through the frame's X axis to the south pole: its plane's
+        // normal is Z x X.
+        let meridian = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(0., 0., 1.),
+            z_axis: dir(-s, c, 0.),
+        };
+        let c3 =
+            b.add_curve3d(circle_arc_3d(&meridian, Length::new(radius), p(0.), p(PI)).unwrap());
+        let north = b.add_vertex(pt3(0., 0., radius));
+        let south = b.add_vertex(pt3(0., 0., -radius));
+        let seam = b.add_edge(c3, (p(0.), p(PI)), [north, south]);
+        let seg = |b: &mut BrepBuilder, a: [f64; 2], z: [f64; 2]| {
+            let q = |v: [f64; 2]| Point2 {
+                x: Length::new(v[0] + u_shift),
+                y: Length::new(v[1]),
+            };
+            b.add_curve2d(
+                Curve2D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![q(a), q(z)], None).unwrap(),
+            )
+        };
+        let trim = |edge, vertices, reversed, kind, curve| TrimInput {
+            edge,
+            vertices,
+            reversed,
+            kind,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let (h, t) = (FRAC_PI_2, TAU);
+        let bottom = seg(&mut b, [0., -h], [t, -h]);
+        let right = seg(&mut b, [t, -h], [t, h]);
+        let top = seg(&mut b, [t, h], [0., h]);
+        let left = seg(&mut b, [0., h], [0., -h]);
+        let trims = vec![
+            b.add_trim(trim(
+                None,
+                [south, south],
+                false,
+                Some(TrimKind::Singular),
+                bottom,
+            )),
+            b.add_trim(trim(Some(seam), [south, north], true, None, right)),
+            b.add_trim(trim(
+                None,
+                [north, north],
+                false,
+                Some(TrimKind::Singular),
+                top,
+            )),
+            b.add_trim(trim(Some(seam), [north, south], false, None, left)),
+        ];
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(surf, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        let solid = b.add_solid(vec![sh]);
+        (b.build().unwrap(), solid)
+    }
+
+    fn assert_box(got: (Point3, Point3), r: f64) {
+        let tol = ORACLE_BBOX.length().value();
+        let (lo, hi) = got;
+        for (g, want) in [
+            (lo.x, -r),
+            (lo.y, -r),
+            (lo.z, -r),
+            (hi.x, r),
+            (hi.y, r),
+            (hi.z, r),
+        ] {
+            assert!((g.value() - want).abs() <= tol, "box {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn rotated_sphere_box_reaches_the_axes() {
+        // oracle: closed-form a sphere of radius 10 about the origin spans [-10, 10] on every axis
+        let (b, s) = whole_sphere(10.0, 0.3, 0.0);
+        assert_box(bbox(&b, s).unwrap(), 10.0);
+    }
+
+    #[test]
+    fn pcurve_beyond_the_period_is_sampled() {
+        // oracle: closed-form the same sphere with every pcurve one period past the surface's domain
+        let (b, s) = whole_sphere(10.0, 0.3, TAU);
+        assert_box(bbox(&b, s).unwrap(), 10.0);
+    }
+
+    #[test]
+    fn edge_tangent_of_a_circle_is_closed_form() {
+        // closed-form: a circle of radius r about Z has tangent (-sin a, cos a, 0) at polar angle a
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let r = 7.5;
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let (t0, t1) = (0.25, 2.0);
+        let c3 = b.add_curve3d(circle_arc_3d(&frame, Length::new(r), p(t0), p(t1)).unwrap());
+        let v0 = b.add_vertex(pt3(r * t0.cos(), r * t0.sin(), 0.));
+        let v1 = b.add_vertex(pt3(r * t1.cos(), r * t1.sin(), 0.));
+        let edge = b.add_edge(c3, (p(t0), p(t1)), [v0, v1]);
+        let brep = b.build().unwrap();
+        let tol = rumi_core::tolerance::NURBS_ORACLE.ratio().value();
+        for t in [t0, 0.7, 1.0, 1.5, t1] {
+            // The arc is a rational quadratic, so `t` is not the angle: read the angle off the point.
+            let c = brep
+                .curve3d(brep.edge(edge).curve)
+                .derivatives(p(t), 0)
+                .unwrap();
+            let a = xyz_v(&c[0])[1].atan2(xyz_v(&c[0])[0]);
+            let got = edge_tangent(&brep, edge, p(t)).unwrap();
+            for (g, want) in [(got.x, -a.sin()), (got.y, a.cos()), (got.z, 0.0)] {
+                assert!((g.value() - want).abs() <= tol, "t = {t}: {got:?}");
+            }
+        }
+        for t in [t0 - 0.01, t1 + 0.01] {
+            assert!(
+                matches!(edge_tangent(&brep, edge, p(t)), Err(Error::Failed { .. })),
+                "t = {t}"
+            );
+        }
+    }
+
+    /// A planar quad face: the square [0, 10]^2 in z = 0, its pcurves the unit square counter-clockwise.
+    fn quad() -> (Brep, FaceId) {
+        quad_with(false)
+    }
+
+    fn quad_with(reversed: bool) -> (Brep, FaceId) {
+        quad_tol(reversed, BREP_DEFAULT)
+    }
+
+    /// The quad with every vertex and edge at tolerance `tol`.
+    fn quad_tol(reversed: bool, tol: DistTol) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let surf = b.add_surface(
+            Surface::new(
+                1,
+                1,
+                [0., 0., 1., 1.].map(p).to_vec(),
+                [0., 0., 1., 1.].map(p).to_vec(),
+                vec![
+                    vec![pt3(0., 0., 0.), pt3(0., 10., 0.)],
+                    vec![pt3(10., 0., 0.), pt3(10., 10., 0.)],
+                ],
+                None,
+            )
+            .unwrap(),
+        );
+        let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let vs: Vec<_> = corners
+            .iter()
+            .map(|c| b.add_vertex_tol(pt3(c[0] * 10., c[1] * 10., 0.), tol))
+            .collect();
+        let mut trims = Vec::new();
+        for i in 0..4 {
+            let (a, z) = (corners[i], corners[(i + 1) % 4]);
+            let c3 = b.add_curve3d(
+                Curve3D::new(
+                    1,
+                    [0., 0., 1., 1.].map(p).to_vec(),
+                    vec![
+                        pt3(a[0] * 10., a[1] * 10., 0.),
+                        pt3(z[0] * 10., z[1] * 10., 0.),
+                    ],
+                    None,
+                )
+                .unwrap(),
+            );
+            let e = b.add_edge_tol(c3, (p(0.), p(1.)), [vs[i], vs[(i + 1) % 4]], tol);
+            let q = |v: [f64; 2]| Point2 {
+                x: Length::new(v[0]),
+                y: Length::new(v[1]),
+            };
+            let c2 = b.add_curve2d(
+                Curve2D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![q(a), q(z)], None).unwrap(),
+            );
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[(i + 1) % 4]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: (p(0.), p(1.)),
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(surf, reversed, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn query_errors_name_their_query() {
+        // oracle: spec E3-05 errors are `Failed { what: "brep <query>" }`
+        // A trim domain past its pcurve's cannot be built; set it on the built Brep so the pcurve fails.
+        let (mut b, f) = quad();
+        b.trims[0].domain = (Param::new(0.), Param::new(2.));
+        let what = |e: Option<Error>| match e {
+            Some(Error::Failed { what, .. }) => what,
+            other => panic!("expected Failed, got {other:?}"),
+        };
+        let p = pt3(5., 5., 0.);
+        assert_eq!(what(point_on_face(&b, f, p).err()), "brep point_on_face");
+        assert_eq!(what(closest_point(&b, f, p).err()), "brep closest_point");
+    }
+
+    #[test]
+    fn point_on_face_inside_outside_and_on_the_boundary() {
+        // oracle: closed-form the square [0, 10]^2 in z = 0
+        let (b, f) = quad();
+        let on = |x, y, z| point_on_face(&b, f, pt3(x, y, z)).unwrap();
+        assert!(on(5., 5., 0.), "inside");
+        assert!(!on(5., 5., 1.), "1 mm off the plane");
+        assert!(!on(15., 5., 0.), "outside the loop");
+        assert!(on(10., 5., 0.), "on the loop");
+    }
+
+    #[test]
+    fn point_on_face_uses_the_edge_tolerance_below_the_default() {
+        // oracle: closed-form the square [0, 10]^2 in z = 0 with every edge at 1e-8 mm, below BREP_DEFAULT
+        let (b, f) = quad_tol(false, DistTol::new(Length::new(1e-8)));
+        let on = |z| point_on_face(&b, f, pt3(5., 5., z)).unwrap();
+        assert!(
+            !on(1e-7),
+            "1e-7 mm off the plane exceeds the 1e-8 edge tolerance"
+        );
+        assert!(on(1e-9), "1e-9 mm off the plane is within it");
+    }
+
+    #[test]
+    fn edge_newton_never_ends_farther_than_its_sample() {
+        // oracle: property the result is never farther than the best sample. Query points at (almost) the centre of curvature of a quartic Bezier edge, where the
+        // distance function is flat along the edge and an undamped Newton step overshoots far away. The
+        // result is never farther than the nearest of the per-span samples.
+        // The guard returns the sample's own `t`, and `d` is the same formula at that `t`, so the comparison
+        // is exact: no tolerance.
+        let p = Param::new;
+        let mut seed = 12345_u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / f64::from(1_u32 << 31) * 20.0 - 10.0
+        };
+        let mut worst = 0.0_f64;
+        for _ in 0..300 {
+            let cps: Vec<Point3> = (0..5).map(|_| pt3(rnd(), rnd(), rnd())).collect();
+            let curve = Curve3D::new(
+                4,
+                [0., 0., 0., 0., 0., 1., 1., 1., 1., 1.].map(p).to_vec(),
+                cps,
+                None,
+            )
+            .unwrap();
+            for _ in 0..20 {
+                let t0 = (rnd() + 10.0) / 20.0;
+                let ds = curve.derivatives(p(t0), 2).unwrap();
+                let (c, d1, d2) = (xyz_v(&ds[0]), xyz_v(&ds[1]), xyz_v(&ds[2]));
+                let n1: f64 = d1.iter().map(|x| x * x).sum();
+                let proj: f64 = (0..3).map(|k| d2[k] * d1[k]).sum::<f64>() / n1;
+                let perp: Vec<f64> = (0..3).map(|k| d2[k] - proj * d1[k]).collect();
+                let np: f64 = perp.iter().map(|x| x * x).sum();
+                let target: [f64; 3] = std::array::from_fn(|k| {
+                    c[k] + perp[k] * n1 / np * (1.0 + rnd() * 0.002) + rnd() * 0.005
+                });
+                let d = |t: f64| {
+                    let c = xyz(curve.evaluate(p(t)).unwrap());
+                    (0..3)
+                        .map(|k| (c[k] - target[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt()
+                };
+                let t = nearest_on_edge(&curve, (0.0, 1.0), target).unwrap();
+                let sample = subdivide(&[0.0, 1.0])
+                    .into_iter()
+                    .map(d)
+                    .fold(f64::INFINITY, f64::min);
+                worst = worst.max(d(t) - sample);
+            }
+        }
+        assert!(
+            worst <= 0.0,
+            "Newton ended {worst} mm farther than its sample"
+        );
+    }
+
+    #[test]
+    fn closest_point_on_a_sphere_is_radial() {
+        // oracle: closed-form the nearest point of a sphere of radius 10 to P is R P / |P|, at |P| - R
+        let (b, s) = whole_sphere(10.0, 0.3, 0.0);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        let (px, py, pz) = (20.0_f64, 5.0, 3.0);
+        let n = (px * px + py * py + pz * pz).sqrt();
+        let c = closest_point(&b, f, pt3(px, py, pz)).unwrap();
+        let tol = ORACLE_BBOX.length().value();
+        for (g, p) in [(c.point.x, px), (c.point.y, py), (c.point.z, pz)] {
+            assert!((g.value() - 10.0 * p / n).abs() <= tol, "{c:?}");
+        }
+        assert!((c.distance.value() - (n - 10.0)).abs() <= tol, "{c:?}");
+        assert!(c.on_edge.is_none(), "{c:?}");
+    }
+
+    #[test]
+    fn closest_point_uv_is_in_the_domain_after_a_period_shift() {
+        // closed-form: the sphere's nearest point is radial, and its uv must be a valid face_normal input
+        let (b, s) = whole_sphere(10.0, 0.3, -TAU);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        let (px, py, pz) = (20.0 * 0.3_f64.cos(), 20.0 * 0.3_f64.sin(), 2.0);
+        let c = closest_point(&b, f, pt3(px, py, pz)).unwrap();
+        let n = face_normal(&b, f, c.uv.0, c.uv.1).unwrap();
+        let r = (px * px + py * py + pz * pz).sqrt();
+        let tol = ORACLE_BBOX.length().value();
+        for (g, p) in [(n.x.value(), px), (n.y.value(), py), (n.z.value(), pz)] {
+            assert!((g - p / r).abs() <= tol, "{n:?}");
+        }
+    }
+
+    #[test]
+    fn closest_point_edge_uv_is_the_pcurve_point_moved_by_whole_periods() {
+        // closed-form: the pcurves sit one period below the domain, so the on-edge uv is the trim's pcurve
+        // point at t plus a whole number of periods in u (TAU) and nothing in v
+        let (b, s) = whole_sphere(10.0, 0.3, -TAU);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        let (px, py, pz) = (20.0 * 0.3_f64.cos(), 20.0 * 0.3_f64.sin(), 2.0);
+        let c = closest_point(&b, f, pt3(px, py, pz)).unwrap();
+        let (eid, t) = c.on_edge.expect("the nearest point is on the seam");
+        let (u, v) = (c.uv.0.value(), c.uv.1.value());
+        assert!((0.0..=TAU).contains(&u), "{c:?}");
+        let e = b.edge(eid);
+        let s = (t.value() - e.domain.0.value()) / (e.domain.1.value() - e.domain.0.value());
+        let tol = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        let whole_periods = b
+            .loop_(b.face(f).loops[0])
+            .trims
+            .iter()
+            .map(|id| b.trim(*id))
+            .filter(|tr| tr.edge == Some(eid))
+            .any(|tr| {
+                let (ta, tz) = (tr.domain.0.value(), tr.domain.1.value());
+                let tp = if tr.reversed {
+                    tz - s * (tz - ta)
+                } else {
+                    ta + s * (tz - ta)
+                };
+                let raw = b.curve2d(tr.curve).evaluate(Param::new(tp)).unwrap();
+                let k = (u - raw.x.value()) / TAU;
+                (k - k.round()).abs() * TAU <= tol && (v - raw.y.value()).abs() <= tol
+            });
+        assert!(whole_periods, "{c:?}");
+    }
+
+    #[test]
+    fn closest_point_outside_the_trim_is_on_an_edge() {
+        // oracle: closed-form the square [0, 10]^2 in z = 0; the nearest point to (15, 5, 0) is (10, 5, 0)
+        let (b, f) = quad();
+        let c = closest_point(&b, f, pt3(15., 5., 0.)).unwrap();
+        let tol = ORACLE_BBOX.length().value();
+        assert!((c.point.x.value() - 10.).abs() <= tol, "{c:?}");
+        assert!((c.point.y.value() - 5.).abs() <= tol, "{c:?}");
+        assert!((c.distance.value() - 5.).abs() <= tol, "{c:?}");
+        assert!((c.uv.0.value() - 1.).abs() <= tol, "{c:?}");
+        assert!((c.uv.1.value() - 0.5).abs() <= tol, "{c:?}");
+        assert!(c.on_edge.is_some(), "{c:?}");
+    }
+
+    #[test]
+    fn normal_is_outward_on_a_reversed_face() {
+        // oracle: closed-form the plane z = 0 has S_u x S_v = +Z; a reversed face negates it
+        let p = Param::new;
+        let tol = ORACLE_BBOX.length().value();
+        for (reversed, want) in [(false, 1.0), (true, -1.0)] {
+            let (b, f) = quad_with(reversed);
+            let n = face_normal(&b, f, p(0.5), p(0.5)).unwrap();
+            assert!(
+                n.x.value().abs() <= tol && n.y.value().abs() <= tol,
+                "{n:?}"
+            );
+            assert!((n.z.value() - want).abs() <= tol, "{reversed} {n:?}");
+        }
+    }
+
+    #[test]
+    fn face_normal_at_a_pole_is_failed() {
+        // oracle: closed-form the sphere's S_u = 0 at v = +-pi/2, so the normal is undefined there
+        let (b, s) = whole_sphere(10.0, 0.3, 0.0);
+        let f = b.shell(b.solid(s).shells[0]).faces[0];
+        for v in [FRAC_PI_2, -FRAC_PI_2] {
+            for u in [0.0, 1.0, 2.5, 5.0] {
+                let r = face_normal(&b, f, Param::new(u), Param::new(v));
+                assert!(matches!(r, Err(Error::Failed { .. })), "u={u} v={v}: {r:?}");
+            }
+        }
+    }
+}

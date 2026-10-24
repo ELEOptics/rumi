@@ -5,6 +5,8 @@
 //! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; `build()` and `move_vertex` call it in debug builds.
 
 mod builder;
+pub mod mass;
+pub mod query;
 
 pub use builder::{BrepBuilder, BrepError, TrimInput, Widened};
 
@@ -282,6 +284,11 @@ macro_rules! arena {
 }
 
 impl Brep {
+    /// The id of every solid, in arena order.
+    pub fn solid_ids(&self) -> impl Iterator<Item = SolidId> + use<> {
+        (0..self.solids.len() as u32).map(SolidId)
+    }
+
     /// Sets a vertex's point. Every tolerance stays as it is: `build()` alone widens (E1-06), so a move
     /// that opens a gap shows up to the checkers.
     ///

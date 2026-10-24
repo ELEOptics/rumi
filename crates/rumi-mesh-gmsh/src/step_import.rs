@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rumi_core::tolerance::COINCIDENT;
-use rumi_core::{Length, Point3};
+use rumi_core::{Area, Length, Point3, Volume};
 use rumi_jobs::Run;
 use serde::Deserialize;
 
@@ -24,6 +24,17 @@ pub struct StepBbox {
     pub max: Point3,
 }
 
+/// OCCT's mass properties of one volume (`occ.getMass`, `occ.getCenterOfMass`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepMass {
+    /// Surface area: the sum over the volume's faces.
+    pub area: Area,
+    /// Enclosed volume.
+    pub volume: Volume,
+    /// Centre of mass at uniform density.
+    pub centroid: Point3,
+}
+
 /// One volume (solid) of the import.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepVolume {
@@ -39,6 +50,8 @@ pub struct StepVolume {
     pub bbox: StepBbox,
     /// The bounding box with `Geometry.OCCBoundsUseStl` on: that of the tessellation.
     pub tessellation_bbox: StepBbox,
+    /// OCCT's mass properties: `Some` when read from a `mass.json` (`step_import`, `with_masses_json`).
+    pub mass: Option<StepMass>,
 }
 
 /// What `step_import` read: the content of a run's `summary.json`.
@@ -78,6 +91,19 @@ struct RawSummary {
     volumes: Vec<RawVolume>,
 }
 
+#[derive(Deserialize)]
+struct RawMass {
+    tag: i32,
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+#[derive(Deserialize)]
+struct RawMasses {
+    volumes: Vec<RawMass>,
+}
+
 fn bbox(b: &RawBbox) -> StepBbox {
     let p = |c: [f64; 3]| Point3 {
         x: Length::new(c[0]),
@@ -108,17 +134,39 @@ impl StepSummary {
                     degenerate_edges: v.degenerate_edges,
                     bbox: bbox(&v.bbox),
                     tessellation_bbox: bbox(&v.tessellation_bbox),
+                    mass: None,
                 })
                 .collect(),
         })
+    }
+
+    /// Sets each volume's `mass` from a `mass.json` (also the form of `fixtures/step/<stem>.mass.json`),
+    /// matching volumes by tag. A volume the file lacks keeps `None`; a tag the summary lacks is ignored.
+    pub fn with_masses_json(mut self, text: &str) -> Result<StepSummary, serde_json::Error> {
+        let raw: RawMasses = serde_json::from_str(text)?;
+        for m in raw.volumes {
+            if let Some(v) = self.volumes.iter_mut().find(|v| v.tag == m.tag) {
+                v.mass = Some(StepMass {
+                    area: Area::new(m.area),
+                    volume: Volume::new(m.volume),
+                    centroid: bbox(&RawBbox {
+                        min: m.centroid,
+                        max: m.centroid,
+                    })
+                    .min,
+                });
+            }
+        }
+        Ok(self)
     }
 }
 
 /// Imports the STEP file `step` with Gmsh's `occ` kernel in a new `rumi-jobs` run under `runs_root` (tool
 /// `gmsh-step-import`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `step_import.py`
-/// and `summary.json`, and returns the run with the parsed summary. `python3` on `PATH` must import `gmsh`
+/// `summary.json` and `mass.json`, and returns the run with the parsed summary. `python3` on `PATH` must import `gmsh`
 /// [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`). A failed Gmsh run is
-/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Summary`].
+/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Summary`], a `mass.json` that does not parse
+/// is [`Error::Mass`].
 pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), Error> {
     let python = OsStr::new("python3");
     check_version(python)?;
@@ -144,7 +192,14 @@ pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), 
         });
     }
     let summary = read_summary(&run.dir)?;
+    let masses = crate::read_named(&run.dir.join("mass.json"), |p| std::fs::read_to_string(p))?;
+    let summary = apply_masses(summary, &masses)?;
     Ok((run, summary))
+}
+
+/// Applies the text of a run's `mass.json` to `summary`.
+fn apply_masses(summary: StepSummary, text: &str) -> Result<StepSummary, Error> {
+    summary.with_masses_json(text).map_err(Error::Mass)
 }
 
 /// Reads and parses `summary.json` of a run directory; a failed read is [`Error::Io`] naming the file.
@@ -163,6 +218,16 @@ mod tests {
             .join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_bad_mass_json_names_mass_json() {
+        let summary = StepSummary::from_json(
+            r#"{"gmsh_version": "g", "occt_version": "o", "free_curves": 0, "volumes": []}"#,
+        );
+        let summary = summary.unwrap_or_else(|e| panic!("summary fixture: {e}"));
+        let e = apply_masses(summary, "{ not json").unwrap_err();
+        assert!(e.to_string().contains("mass.json"), "{e}");
     }
 
     #[test]

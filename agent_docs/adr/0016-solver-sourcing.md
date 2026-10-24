@@ -21,7 +21,7 @@ and axisymmetric meshers, and robust behind `rumi-predicates`. Element formulas 
 read and ported from MFEM (BSD-3) and fenris (MIT/Apache-2.0); STEP-to-B-rep mapping from truck and
 foxtrot; mesher algorithms from papers (Si 2015, Shewchuk, Cheng–Dey–Shewchuk, the HXT papers). GPL-family
 tools run only as pinned subprocesses exchanging files: Gmsh 4.15.2 as the temporary mesher and mesh
-oracle (ADR-0005), OCCT 8.0.1 through pythonocc-core 8.0.1 as the CAD oracle (ADR-0004), CalculiX as the
+oracle (ADR-0005; its `occ` kernel, OCCT 7.8.1, is the CAD oracle, ADR-0004, #837), CalculiX as the
 FEM cross-check for E6-06 (#37) with Elmer as its fallback. `rumi-step` depends on `ruststep` only if
 E1-03 shows it parses the fixtures and ABC models; otherwise rumi writes its own Part 21 reader for the
 geometry and topology subset `rumi-brep` needs.

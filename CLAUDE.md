@@ -17,6 +17,8 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   Needs python3, cargo and Homebrew. Gmsh and CalculiX tests fail, never skip, without it.
 - Gmsh `PATH`, in every shell that runs the tests: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
   (`tools/oracle-gmsh/README.md`).
+- Onshape (`tools/oracle-onshape/mass.py`): `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY` in the environment or the
+  repo-root `.env` (gitignored, mode 600, one per clone; the script refuses if git does not ignore it).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP

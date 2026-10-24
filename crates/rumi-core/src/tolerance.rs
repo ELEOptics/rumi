@@ -191,6 +191,31 @@ pub const BREP_DEFAULT: DistTol = DistTol(Length::new(1e-6));
 /// per check), not geometry. Three decades under `BREP_DEFAULT`.
 pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
 
+/// Mass properties against OCCT's (GProp through Gmsh's `occ` kernel) for an analytic solid:
+/// `|rumi - occt| <= MASS_OCCT_REL * max(1, |occt|)` for area, volume and each centroid coordinate (mm).
+/// 1e-10 (dimensionless). Measured on `bar`, `two_slab`, `cutters`, `overlap3` and `sphere` (every solid
+/// planar or a whole sphere): the worst residual is 1e-15 (a Gauss-Legendre sum against OCCT's, both within a
+/// few ULP of the exact value; the Gmsh record carries 16 digits). 1e-10 is five decades above that, for
+/// another platform's rounding, and it fails a short rule: rumi's own sphere with 4 extra Gauss points instead
+/// of 8 is off by 2.3e-10, with 2 by 1.5e-7, with none by 9e-5.
+pub const MASS_OCCT_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// The same comparison for a solid with a B-spline face or a fitted pcurve, which includes `triplet`.
+/// 1e-2 (dimensionless), twice the worst residual measured (5.0e-3, a Cooke lens centroid coordinate;
+/// 7.8e-4 in volume). Two causes (CR #1018, ADR-0029): `rumi-step`'s cubic fit of a planar face's circle
+/// pcurves on `triplet` (about 5e-4 mm off the circle), and OCCT's default GProp on the Cooke lenses, the
+/// less accurate side (lens 1: a Gmsh surface mesh extrapolated as h^2 gives 606.712 mm^3, rumi 606.715,
+/// OCCT 607.140).
+pub const MASS_OCCT_BSPLINE_REL: RelTol = RelTol(Ratio::new(1e-2));
+
+/// Mass properties against Onshape's, for the analytic fixtures (`bar`, `two_slab`, `cutters`, `overlap3`,
+/// `sphere`): area and volume within `MASS_ONSHAPE_REL * max(1, |onshape|)`, a centroid coordinate within
+/// `MASS_ONSHAPE_REL * max(|c|, 1 mm)`. 1e-10 (dimensionless). Onshape's API gives full precision (#978); the
+/// worst residual measured on those fixtures is 1.2e-15 (CR #1041), and 1e-10 carries `MASS_OCCT_REL`'s margin.
+/// A solid with a B-spline face or a fitted pcurve (`triplet`, the Cooke) is compared at
+/// `MASS_OCCT_BSPLINE_REL` (ADR-0030).
+pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +283,14 @@ mod tests {
     fn facet_sag_is_between_probe_and_a_millimetre() {
         assert!(PROBE < FACET_SAG);
         assert!(FACET_SAG.length().value() < 1.0);
+    }
+
+    #[test]
+    fn mass_tolerances_are_ordered() {
+        // The B-spline class is the loosest: a fitted pcurve and OCCT's coarser GProp add to the quadrature.
+        assert!(MASS_OCCT_REL < MASS_OCCT_BSPLINE_REL);
+        assert!(MASS_ONSHAPE_REL < MASS_OCCT_BSPLINE_REL);
+        assert!(MASS_OCCT_REL.ratio().value() > 0.0);
     }
 
     #[test]

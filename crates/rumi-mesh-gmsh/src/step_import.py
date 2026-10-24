@@ -6,7 +6,9 @@ Imports `input.step` with `occ.importShapes` and reports, per volume (ascending 
 the distinct edges of those faces, the edges among them no longer than `degenerate_mm` (OCCT's degenerate
 edges at a sphere's poles), and the bounding box twice: Gmsh's default, and with
 `Geometry.OCCBoundsUseStl` on (the box of the tessellation, tight on B-splines where the default is loose).
-Also the free curves (no surface adjacent) and the Gmsh and OCCT versions.
+Also the free curves (no surface adjacent) and the Gmsh and OCCT versions. Writes `mass.json` too: per volume
+its `area` (the sum of `occ.getMass(2, f)` over its faces), `volume` (`occ.getMass(3, tag)`) and `centroid`
+(`occ.getCenterOfMass(3, tag)`).
 """
 
 import json
@@ -33,10 +35,19 @@ def bbox(tag):
 
 
 summary = []
+masses = []
 for tag in volumes:
     faces = sorted({t for _, t in gmsh.model.getBoundary([(3, tag)], False, False, False)})
     edges = sorted({abs(t) for _, t in gmsh.model.getBoundary([(2, f) for f in faces], False, False, False)})
     degenerate = [e for e in edges if gmsh.model.occ.getMass(1, e) <= params["degenerate_mm"]]
+    masses.append(
+        {
+            "tag": tag,
+            "area": sum(gmsh.model.occ.getMass(2, f) for f in faces),
+            "volume": gmsh.model.occ.getMass(3, tag),
+            "centroid": list(gmsh.model.occ.getCenterOfMass(3, tag)),
+        }
+    )
     summary.append(
         {
             "tag": tag,
@@ -59,5 +70,8 @@ out = {
 }
 with open("summary.json", "w", encoding="utf-8") as f:
     json.dump(out, f, indent=2)
+    f.write("\n")
+with open("mass.json", "w", encoding="utf-8") as f:
+    json.dump({"volumes": masses}, f, indent=2)
     f.write("\n")
 gmsh.finalize()

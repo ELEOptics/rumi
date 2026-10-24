@@ -25,9 +25,9 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
   reference (an error naming the byte offset).
 - `tolerance: DistTol`: the importer's tolerance (default `rumi_core::tolerance::IMPORT_BOOLEAN`, adjustable by the
   caller: the user 2026-10-14). It is every vertex's and edge's `DistTol` and the `BrepBuilder` ceiling (E1-06,
-  "Tolerances"). The file's own `UNCERTAINTY_MEASURE_WITH_UNIT` (1e-7 mm in the fixtures) is read and reported in
-  `StepModel::file_uncertainty`, never used as a tolerance: a CAD kernel's confusion value is not the part's
-  accuracy (`12-cad-healing.md`: the Cooke carries 1.2-1.6 um gaps).
+  "Tolerances"). The file's own `UNCERTAINTY_MEASURE_WITH_UNIT` (1e-7 mm in the fixtures) is never used as a tolerance
+  and not reported (no consumer, [#883]): a CAD kernel's confusion value is not the part's accuracy (`12-cad-healing.md`:
+  the Cooke carries 1.2-1.6 um gaps).
 - `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
   crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
 - Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
@@ -41,10 +41,10 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
 ```
 rumi_step::read(bytes: &[u8], tolerance: DistTol, checker: impl BrepChecker + Clone + 'static)
     -> Result<StepModel, Error>
-StepModel { solids: Vec<StepSolid>, free_curves: Vec<FreeCurveSet>, file_uncertainty: Option<DistTol>, length_unit: LengthUnit }
+StepModel { solids: Vec<StepSolid>, free_curves: Vec<FreeCurveSet> }
 StepSolid { brep: Brep, product: String, instance: u64 /* MANIFOLD_SOLID_BREP id */, occurrence: Option<u64> /* NAUO id */ }
 FreeCurveSet { id: u64, curves: usize }
-StepModel::summary(&self) -> Summary                                  // "Summary and the oracle comparison"
+StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary and the oracle comparison"
 ```
 
 - One `StepSolid` per `MANIFOLD_SOLID_BREP` reached from a product, per assembly occurrence of that product, in the
@@ -56,8 +56,8 @@ StepModel::summary(&self) -> Summary                                  // "Summar
 | -- | -- |
 | `Parse { offset, detail }` | not Part 21 within the subset above |
 | `UnsupportedSchema { schema }` | header schema outside the two prefixes |
-| `Unsupported { entity: String, id: u64 }` | an entity reached from a solid is not in the coverage table; `entity` is the file's spelling (a complex instance names its first geometry part); `id` its instance number |
-| `Dangling { id, expected }` | a reference to a missing or wrong-kind instance |
+| `Unsupported { entity: String, id: u64 }` | an entity reached from a solid is not in the coverage table; also a solid no product reaches (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`, `FACETED_BREP`), an `ADVANCED_BREP_SHAPE_REPRESENTATION` item that is a `MAPPED_ITEM`, and a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE`; `entity` is the file's spelling (a complex instance names its first geometry part); `id` its instance number |
+| `Dangling { id, expected }` | a reference to a missing instance; a reference to an instance of the wrong kind is `Unsupported` (naming that instance), as `topology.rs` does ([#912]) |
 | `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching) |
 | `Units { id, detail }` | a length or angle unit outside "Units and placements" |
 | `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
@@ -108,8 +108,8 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
 
 - Length: the unit complex bound by `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each solid's
   `ADVANCED_BREP_SHAPE_REPRESENTATION`. `SI_UNIT(.MILLI.,.METRE.)` scales by 1; `SI_UNIT($,.METRE.)` by 1000 (the Cooke is in
-  metres); `.CENTI.` by 10; `.KILO.` by 1e6. A `CONVERSION_BASED_UNIT` or any other prefix is `Units`. `StepModel::length_unit`
-  records the file's unit. All lengths in the model are mm.
+  metres); `.CENTI.` by 10; `.KILO.` by 1e6. A `CONVERSION_BASED_UNIT` or any other prefix is `Units`. The scale is
+  applied at read and the unit is not recorded ([#883]). All lengths in the model are mm.
 - Angle: `SI_UNIT($,.RADIAN.)` only; degrees are `Units` (`semi_angle` of the cone is read as radians). No fixture
   uses degrees.
 - Placement (OCCT chain). For each `NEXT_ASSEMBLY_USAGE_OCCURRENCE` with `related_product_definition` P, the
@@ -249,7 +249,7 @@ file (the count of `GEOMETRIC_CURVE_SET` instances, by `grep`), not the record.
 ## Summary and the oracle comparison
 
 `Summary { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves: usize }`; `Summary` is the comparison rule
-and not a `Brep` method (E3-05's bbox query is a later row).
+and not a `Brep` method; its `bbox` is `rumi_brep::query::bbox` ("Bounding box" below).
 
 Counting definition (the user approves this on the escalation):
 
@@ -284,6 +284,17 @@ solids must be equal.
 
 ### Bounding box
 
+rumi's box is computed by `rumi_brep::query::bbox(&Brep, SolidId)` ([#915], [#920], [#921], [#922]), exact to the
+refinement below, never the tessellation's:
+
+1. Edges: sample each edge at its knots and 16 points per span (`spans()`).
+2. Faces: sample the surface on the knot grid at 16 points per span in each direction. Keep a sample when it is inside
+   the face's loops: each pcurve polygon uses 16 points per span, and each loop is tested at every whole period
+   its uv box reaches; a per-loop uv box rejects points outside it before the winding test; the winding signs are
+   `orient3d` (`rumi-predicates`) on the points lifted to 3D (ADR-0007).
+3. Refine each axis's min and max by Newton from the best sample: on an edge, `dx/dt = 0`; on a face,
+   `dx/du = dx/dv = 0`, the result kept only when it lies inside the loops. A refinement that fails keeps the sample.
+
 Gmsh's default bbox is exact for planar and analytic solids (the records differ from the tessellation box by at most
 `1e-7`, its padding, except the sphere) but loose on B-splines (Cooke Lens 1 at r 12.43 against its 9.5 rim, z up to
 4.28 against 3.25). The tessellation box (`Geometry.OCCBoundsUseStl`) is a lower bound: an inscribed polyhedron, 5.95e-3
@@ -298,13 +309,9 @@ a `B_SPLINE_SURFACE_WITH_KNOTS` face:
 records on an analytic solid (the sphere, 5.95e-3), and above the Cooke's measured rim gap (3e-3). If a B-spline lens
 exceeds it, that item stops with a CR; the constant is not widened to pass.
 
-rumi's box is the box of a point set, computed from the model with no tessellation: (a) each edge curve at its knots
-and 16 samples per span (the quadrant knots of `circle_arc_3d` make a circle's axis extremes exact); (b) each non-planar
-face's surface at its knot grid and 16 samples per span in each direction, kept only when the (u, v) lies inside the
-face's loops (winding number over the fitted pcurves' polylines, 16 samples per span, signs through `orient2d`, a point on
-the boundary counts inside). Planar solids need (a) only, which is what the planar fixtures use. (b) is the highest-
-risk piece of this spec: it is needed for the whole sphere (the equator is interior) and the Cooke lenses (the apex of a
-B-spline cap is interior); the analytic fixtures' other extremes lie on edges.
+The risk is step 2: it is the highest-risk piece of this spec. It is needed for the whole sphere (the equator is
+interior, on no edge) and the Cooke lenses (the apex of a B-spline cap is interior); planar solids need step 1 only,
+which is what the planar fixtures use.
 
 ## Algorithm
 
@@ -376,3 +383,9 @@ Gmsh path to `rumi-step`.
 [#848]: https://github.com/ELEOptics/rumi/issues/848
 [#868]: https://github.com/ELEOptics/rumi/issues/868
 [#943]: https://github.com/ELEOptics/rumi/issues/943
+[#883]: https://github.com/ELEOptics/rumi/issues/883
+[#912]: https://github.com/ELEOptics/rumi/issues/912
+[#915]: https://github.com/ELEOptics/rumi/issues/915
+[#920]: https://github.com/ELEOptics/rumi/issues/920
+[#921]: https://github.com/ELEOptics/rumi/issues/921
+[#922]: https://github.com/ELEOptics/rumi/issues/922

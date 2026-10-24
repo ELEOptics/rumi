@@ -149,6 +149,17 @@ fn check_net(net: &[Vec<Point3>]) -> Result<(usize, usize), Error> {
     Ok((net.len(), nv))
 }
 
+/// The distinct knots in `[knots[degree], knots[n]]`, in order (the domain ends included).
+fn distinct_knots(knots: &[f64], degree: usize, n: usize) -> Vec<Param> {
+    let mut out: Vec<f64> = Vec::new();
+    for &k in &knots[degree..=n] {
+        if out.last() != Some(&k) {
+            out.push(k);
+        }
+    }
+    out.into_iter().map(Param::new).collect()
+}
+
 /// The checked, unit-free data of a curve of dimension `D`, converted once in `new` so evaluation
 /// allocates nothing in proportion to the control net.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +232,10 @@ pub struct Surface {
 }
 
 impl Curve2D {
+    /// The distinct knots of the domain, ends included: span `i` is `spans()[i]..spans()[i + 1]`.
+    pub fn spans(&self) -> Vec<Param> {
+        distinct_knots(&self.0.knots, self.0.degree, self.0.points.len())
+    }
     /// Build a curve, checking the spec's preconditions.
     pub fn new(
         degree: usize,
@@ -270,6 +285,10 @@ impl Curve2D {
 }
 
 impl Curve3D {
+    /// The distinct knots of the domain, ends included: span `i` is `spans()[i]..spans()[i + 1]`.
+    pub fn spans(&self) -> Vec<Param> {
+        distinct_knots(&self.0.knots, self.0.degree, self.0.points.len())
+    }
     /// Build a curve, checking the spec's preconditions.
     pub fn new(
         degree: usize,
@@ -373,6 +392,13 @@ impl Surface {
             (Param::new(self.knots_v[dv]), Param::new(self.knots_v[nv])),
         )
     }
+    /// The distinct knots of the domain per direction `(u, v)`, ends included.
+    pub fn spans(&self) -> (Vec<Param>, Vec<Param>) {
+        (
+            distinct_knots(&self.knots_u, self.degrees.0, self.points.len()),
+            distinct_knots(&self.knots_v, self.degrees.1, self.points[0].len()),
+        )
+    }
     /// True when weights were given.
     pub fn is_rational(&self) -> bool {
         self.weights.is_some()
@@ -443,6 +469,22 @@ mod tests {
     }
     fn clamped() -> Vec<Param> {
         [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].map(p).to_vec()
+    }
+
+    #[test]
+    fn spans_are_the_distinct_knots() {
+        // closed-form: a full circle is four quadrant spans; the doubled interior knots count once.
+        let c =
+            circle_arc_2d(pt2(0.0), Length::new(1.0), p(0.0), p(std::f64::consts::TAU)).unwrap();
+        let q = std::f64::consts::FRAC_PI_2;
+        let got: Vec<f64> = c.spans().iter().map(|k| k.value()).collect();
+        assert_eq!(got.len(), 5);
+        for (i, k) in got.iter().enumerate() {
+            assert!(
+                (k - q * i as f64).abs() < rumi_core::tolerance::KNOT_ROUND_OFF.param().value(),
+                "knot {i}: {k}"
+            );
+        }
     }
 
     #[test]

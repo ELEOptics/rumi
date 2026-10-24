@@ -5,9 +5,10 @@
 
 use std::path::PathBuf;
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX, ORACLE_BBOX_TESS};
-use rumi_step::part21;
-use rumi_step::summary::{free_curve_sets, summarize};
+use rumi_core::tolerance::{
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MASS_ONSHAPE_REL, ORACLE_BBOX,
+    ORACLE_BBOX_TESS,
+};
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
@@ -71,13 +72,12 @@ fn planar_fixtures_match_the_oracle() {
         let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
         let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let file = part21::parse(&bytes).unwrap();
         for s in &model.solids {
             let report = s.brep.validate();
             assert!(report.is_pass(), "{stem}: {report}");
         }
         let r = record(stem);
-        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        let summary = model.summary().unwrap();
         assert_eq!(summary.free_curves, 0, "{stem}");
         assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
         // Perfect matching, greedy in file order: matching volumes are interchangeable within the tolerance.
@@ -118,13 +118,12 @@ fn analytic_fixtures_match_the_oracle() {
         let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
         let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
             .unwrap_or_else(|e| panic!("{stem}: {e}"));
-        let file = part21::parse(&bytes).unwrap();
         for s in &model.solids {
             let report = s.brep.validate();
             assert!(report.is_pass(), "{stem}: {report}");
         }
         let r = record(stem);
-        let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+        let summary = model.summary().unwrap();
         assert_eq!(summary.free_curves, 0, "{stem}");
         assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
         let tol = ORACLE_BBOX.length().value();
@@ -150,6 +149,33 @@ fn analytic_fixtures_match_the_oracle() {
     }
 }
 
+/// Plan #965 O2: a sphere whose frame is rotated 0.3 rad about Z still has a box of +-10 mm on every axis.
+/// The frame's X axis is `#14` and `#26` in `sphere.step`; the rotation is made in memory.
+///
+/// oracle: closed-form `fixtures/step/sphere.py`: a sphere of radius 10 mm about the origin
+#[test]
+fn rotated_sphere_box_is_exact() {
+    let text = std::fs::read_to_string(fixtures().join("sphere.step")).unwrap();
+    let line = "DIRECTION('',(1.,0.,-0.));";
+    assert_eq!(text.matches(line).count(), 2, "#14 and #26");
+    let (s, c) = 0.3_f64.sin_cos();
+    let bytes = text
+        .replace(line, &format!("DIRECTION('',({c:?},{s:?},0.));"))
+        .into_bytes();
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    let summary = model.summary().unwrap();
+    assert_eq!(summary.solids.len(), 1);
+    let (lo, hi) = (xyz(summary.solids[0].bbox.0), xyz(summary.solids[0].bbox.1));
+    println!("rotated sphere box: {lo:?} {hi:?}");
+    let tol = ORACLE_BBOX.length().value();
+    for a in 0..3 {
+        assert!(
+            (lo[a] + 10.0).abs() <= tol && (hi[a] - 10.0).abs() <= tol,
+            "box {lo:?} {hi:?}"
+        );
+    }
+}
+
 /// Plan #834 O5: the Onshape AP242 export (B-spline caps, a cone, free curves) reads and matches. The two-tier
 /// box of spec E3-06 "Bounding box": rumi's box is within `ORACLE_BBOX_TESS` of the tessellation box and inside
 /// the loose box by `ORACLE_BBOX`. Applied to every volume: the planar ones satisfy both tiers.
@@ -159,13 +185,12 @@ fn cooke_matches_the_oracle() {
     let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
     let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
         .unwrap_or_else(|e| panic!("{stem}: {e}"));
-    let file = part21::parse(&bytes).unwrap();
     for s in &model.solids {
         let report = s.brep.validate();
         assert!(report.is_pass(), "{stem}: {report}");
     }
     let r = record(stem);
-    let summary = summarize(&model, free_curve_sets(&file)).unwrap();
+    let summary = model.summary().unwrap();
     assert_eq!(summary.free_curves, 40, "{stem}");
     assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
     let (tess, loose) = (
@@ -199,4 +224,292 @@ fn cooke_matches_the_oracle() {
         free.remove(at);
     }
     assert!(free.is_empty(), "{stem}: unmatched {free:?}");
+}
+
+// Plan #965 O4 and O5: mass properties against OCCT and Onshape (`<stem>.mass.json` from `step_import`, #976;
+// `<stem>.props.json` from the user's Onshape, #978).
+
+/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm) as plain numbers.
+#[derive(Debug, Clone, Copy)]
+struct Mass {
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+fn mass_of(brep: &rumi_brep::Brep, solid: rumi_brep::SolidId) -> Mass {
+    let m = rumi_brep::mass::properties(brep, solid).expect("mass properties");
+    Mass {
+        area: m.area.value(),
+        volume: m.volume.value(),
+        centroid: [
+            m.centroid.x.value(),
+            m.centroid.y.value(),
+            m.centroid.z.value(),
+        ],
+    }
+}
+
+/// `<stem>.mass.json`, recorded by `step_import` (#976): one entry per OCCT volume, in `.oracle.json`'s order.
+#[derive(Debug, Deserialize)]
+struct MassRecord {
+    volumes: Vec<MassVolume>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MassVolume {
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+/// `<stem>.props.json` entry (`agent_docs/oracles/onshape-manual.md` step 4).
+#[derive(Debug, Deserialize)]
+struct Props {
+    volume_mm3: f64,
+    area_mm2: f64,
+    centroid_mm: [f64; 3],
+}
+
+const STEMS: [&str; 7] = [
+    "bar",
+    "two_slab",
+    "cutters",
+    "overlap3",
+    "triplet",
+    "sphere",
+    "Cooke Triplet Barrel Demo",
+];
+
+/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030).
+fn has_bspline(stem: &str) -> bool {
+    stem == "triplet" || stem.starts_with("Cooke")
+}
+
+/// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
+fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
+    let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
+    near(got.area, want.area)
+        && near(got.volume, want.volume)
+        && (0..3).all(|a| near(got.centroid[a], want.centroid[a]))
+}
+
+/// The table of the demo: rumi, OCCT, Onshape, one block per fixture solid (printed under `--nocapture`).
+fn print_row(stem: &str, product: &str, source: &str, got: &Mass, want: &Mass) {
+    println!(
+        "{stem} / {product} [{source}]\n  area     rumi {:.9} want {:.9}\n  volume   rumi {:.9} want {:.9}\n  centroid rumi {:?} want {:?}",
+        got.area, want.area, got.volume, want.volume, got.centroid, want.centroid
+    );
+}
+
+fn read_solids(stem: &str) -> rumi_step::StepModel {
+    let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
+    rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+}
+
+/// Plan #965 O4: each solid's area, volume and centroid match one OCCT volume, one to one, and the bar and the sphere
+/// also match their closed forms.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/<stem>.mass.json`, ADR-0004); closed-form
+/// `bar.geo` (4200 mm^2, 10000 mm^3, (5, 5, 50)) and `sphere.py` (R = 10 mm: 400 pi, 4000 pi / 3, the origin)
+#[test]
+fn mass_properties_match_the_oracle() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.mass.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let record: MassRecord =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        assert_eq!(model.solids.len(), record.volumes.len(), "{stem}");
+        let rel = if has_bspline(stem) {
+            MASS_OCCT_BSPLINE_REL
+        } else {
+            MASS_OCCT_REL
+        }
+        .ratio()
+        .value();
+        let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
+        for (k, s) in model.solids.iter().enumerate() {
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            let at = free.iter().position(|v| {
+                let want = Mass {
+                    area: v.area,
+                    volume: v.volume,
+                    centroid: v.centroid,
+                };
+                mass_within(&got, &want, rel)
+            });
+            // The free volume with the smallest residual: the largest scaled deviation over area, volume, centroid.
+            let residual = |v: &&MassVolume| {
+                let d = |g: f64, w: f64| (g - w).abs() / w.abs().max(1.0);
+                [d(got.area, v.area), d(got.volume, v.volume)]
+                    .into_iter()
+                    .chain((0..3).map(|a| d(got.centroid[a], v.centroid[a])))
+                    .fold(0.0, f64::max)
+            };
+            let nearest = free
+                .iter()
+                .min_by(|a, b| residual(a).total_cmp(&residual(b)))
+                .map(|v| Mass {
+                    area: v.area,
+                    volume: v.volume,
+                    centroid: v.centroid,
+                });
+            print_row(
+                stem,
+                &s.product,
+                "OCCT",
+                &got,
+                &at.map_or(nearest, |i| {
+                    Some(Mass {
+                        area: free[i].area,
+                        volume: free[i].volume,
+                        centroid: free[i].centroid,
+                    })
+                })
+                .unwrap_or(got),
+            );
+            let Some(at) = at else {
+                panic!("{stem}: solid {k} {got:?} matches none of {free:?}");
+            };
+            free.remove(at);
+        }
+        assert!(free.is_empty(), "{stem}: unmatched {free:?}");
+        if stem == "bar" || stem == "sphere" {
+            let want = if stem == "bar" {
+                Mass {
+                    area: 4200.0,
+                    volume: 10000.0,
+                    centroid: [5.0, 5.0, 50.0],
+                }
+            } else {
+                Mass {
+                    area: 400.0 * std::f64::consts::PI,
+                    volume: 4000.0 * std::f64::consts::PI / 3.0,
+                    centroid: [0.0; 3],
+                }
+            };
+            let s = &model.solids[0];
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            assert!(
+                mass_within(&got, &want, MASS_OCCT_REL.ratio().value()),
+                "{stem}: {got:?} vs closed form {want:?}"
+            );
+        }
+    }
+}
+
+/// Plan #965 O5: the same match against the user's Onshape mass properties, keyed by STEP product name.
+///
+/// oracle: fixture `fixtures/step/<stem>.props.json`, the user's Onshape mass properties (E3-11)
+#[test]
+fn mass_properties_match_onshape() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.props.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let props: std::collections::BTreeMap<String, Props> =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        for s in &model.solids {
+            let p = props
+                .get(&s.product)
+                .unwrap_or_else(|| panic!("{stem}: no Onshape entry for product {:?}", s.product));
+            let want = Mass {
+                area: p.area_mm2,
+                volume: p.volume_mm3,
+                centroid: p.centroid_mm,
+            };
+            let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            let rel = if has_bspline(stem) {
+                MASS_OCCT_BSPLINE_REL
+            } else {
+                MASS_ONSHAPE_REL
+            }
+            .ratio()
+            .value();
+            print_row(stem, &s.product, "Onshape", &got, &want);
+            assert!(
+                mass_within(&got, &want, rel),
+                "{stem} / {}: {got:?} vs Onshape {want:?}",
+                s.product
+            );
+        }
+    }
+}
+
+/// `<stem>.props.json` entries in file order, so a duplicate product key survives (a map would collapse it).
+struct PropsEntries(Vec<(String, Props)>);
+
+impl<'de> Deserialize<'de> for PropsEntries {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = PropsEntries;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map from product name to Onshape properties")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut m: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(kv) = m.next_entry::<String, Props>()? {
+                    out.push(kv);
+                }
+                Ok(PropsEntries(out))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// Every record is used by exactly one solid: the record keys and the solid product names are the same set, each once.
+fn one_to_one(keys: &[&str], products: &[&str]) -> Result<(), String> {
+    let mut k = keys.to_vec();
+    let mut p = products.to_vec();
+    k.sort_unstable();
+    p.sort_unstable();
+    if k == p && !k.windows(2).any(|w| w[0] == w[1]) {
+        return Ok(());
+    }
+    Err(format!("Onshape keys {k:?} vs solid products {p:?}"))
+}
+
+/// Plan #965 O5 support: each `props.json` matches its fixture's solids one to one (no unused entry, no duplicate key,
+/// no solid without an entry).
+///
+/// oracle: fixture `fixtures/step/<stem>.props.json`, the user's Onshape mass properties (E3-11)
+#[test]
+fn onshape_records_match_the_solids_one_to_one() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.props.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let entries: PropsEntries =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let keys: Vec<&str> = entries.0.iter().map(|(k, _)| k.as_str()).collect();
+        let products: Vec<&str> = model.solids.iter().map(|s| s.product.as_str()).collect();
+        if let Err(e) = one_to_one(&keys, &products) {
+            panic!("{stem}: {e}");
+        }
+        // A duplicate key, an unused key and a missing key each fail (the checker, on a copy, not a fixture file).
+        let mut dup = keys.clone();
+        dup.push(keys[0]);
+        assert!(one_to_one(&dup, &products).is_err(), "{stem}: duplicate");
+        let mut unused = keys.clone();
+        unused.push("unused product");
+        assert!(one_to_one(&unused, &products).is_err(), "{stem}: unused");
+        assert!(
+            one_to_one(&keys[1..], &products).is_err(),
+            "{stem}: missing"
+        );
+        // A product that repeats, with a record key repeating as often, still fails.
+        assert!(
+            one_to_one(&["a", "a"], &["a", "a"]).is_err(),
+            "{stem}: repeated on both sides"
+        );
+    }
 }
