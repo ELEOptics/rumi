@@ -133,6 +133,7 @@ run 'whole test file removed, unstaged' 1 'removed test whole'
 drop crates/a/src/lib.rs a
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always \
   run 'a deleted under color.ui=always' 1 'removed test a'
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 # bash's POSIX mode keeps them set past a function call
 
 # a .gitignore'd file holding a copy of the deleted test does not excuse the deletion
 drop crates/a/src/lib.rs a
