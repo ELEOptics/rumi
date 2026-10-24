@@ -284,6 +284,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: M3 accepted: O4 (`reference` OCCT `mass.json`) and O5 (`fixture` Onshape `props.json`) have machine
   oracles and are green in the full gate; ADR-0029 and ADR-0030 were decided by the user ([#1019], [#1042]), none `proposed`
   (row: milestone acceptance within the plan).
+- 2026-10-24 [#1065] (user): merge
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -327,6 +328,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1059]: https://github.com/ELEOptics/rumi/issues/1059
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
 [#1064]: https://github.com/ELEOptics/rumi/issues/1064
+[#1065]: https://github.com/ELEOptics/rumi/issues/1065
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
