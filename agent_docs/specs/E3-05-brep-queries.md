@@ -30,9 +30,15 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
 
 - A `Brep` that passes `Check::BREP` (a debug build of `rumi-step` already runs it). Loops are closed in `(u, v)`
   after shifting by whole periods of a closed surface, as `bbox` does. Each loop's trims run in travel order with the
-  face material on the left in `(u, v)`: the outer loop counter-clockwise, an inner loop clockwise, whatever the
-  face's `reversed` flag says (`reversed` flips only the 3D normal). `mass::properties` checks this and refuses
-  otherwise (below).
+  face material on the left when viewed with the outward normal toward the viewer (`CONVENTIONS.md`, E1-06 and the
+  STEP reader). On a face that is not `reversed` that is counter-clockwise for the outer loop and clockwise for an
+  inner one in `(u, v)`. On a `reversed` face the outward normal is `-S_u x S_v`, so the same loops run the other
+  way in `(u, v)`: the outer loop clockwise, an inner loop counter-clockwise. `mass::properties` checks this and
+  refuses otherwise (below).
+
+  *Erratum (CR #1018, accepted by the user on #1019):* this spec first said the `(u, v)` orientation is the same
+  whatever `reversed` says. That contradicts `CONVENTIONS.md`, E1-06 and the STEP reader, and a check built on it
+  refuses every imported fixture (a negative `(u, v)` area). The convention above is the real one.
 - `Face.reversed` negates the normal `S_u x S_v`; every face normal in this spec is the outward normal after that flip.
   A solid's faces all have normals pointing out of the material, so a void shell needs no special case.
 - Tolerances used by name, none new for the geometric queries:
@@ -118,6 +124,11 @@ For one face with parameter domain `D` (its loops in `(u, v)`) and `sigma = -1` 
 The volume is `(1/3) closed-integral x . n dA` and the moment `M_x = integral x dV = (1/2) closed-integral x^2 n_x dA`
 (divergence theorem on `F = x/3` and `F = (x^2/2, 0, 0)`); `n dA = sigma N du dv`. The centroid is `M / V`.
 
+The integrals in the table are over `D` as a positive `(u, v)` measure. The loops of a `reversed` face run clockwise
+(Inputs and preconditions), so a boundary (Green) evaluation of `D` from its loops gives `-integral_D`, which is
+`sigma integral_D`; the raw loop integral of the volume, moment and vector-area integrands is therefore the face's
+contribution with no further `sigma`, and the area is `sigma` times the raw loop integral of `norm(N)`.
+
 1. **Gauss-Green.** For `f` over `D`, `integral_D f du dv = closed-integral_(boundary of D) F dv`, with
    `F(u, v) = integral from u0 to u of f(s, v) ds` (Green's theorem with `P = 0`, `Q = F`; Sommariva and Vianello). `u0` is
    the start of the surface's `u` domain, so a seam trim at `u = u0` contributes zero and a pole's `Singular` trim has
@@ -176,10 +187,13 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
      coordinate (mm), for an analytic solid. Provisional `1e-6`: both sides are quadrature of an exact surface, and
      the Gmsh record carries 16 digits, so the difference is the two quadratures' truncations. No measurement yet; this
      is a guess three decades above the record's rounding, to be measured.
-   - `MASS_OCCT_BSPLINE_REL` (`RelTol`): the same for a solid with a B-spline face. Provisional `1e-4`: OCCT's default
-     GProp quadrature on a B-spline face is not documented to better than this by its manual, and the Cooke lenses are
-     the case plan [#965]'s kill criterion Q / R5 watches. A guess to be measured; if a lens exceeds it, that is a finding,
-     not a reason to widen it (as `ORACLE_BBOX_TESS`).
+   - `MASS_OCCT_BSPLINE_REL` (`RelTol`): the same for a solid with a B-spline face or a fitted pcurve, which includes
+     `triplet`. `1e-2`, twice the worst residual [#977] measured (5.0e-3, a Cooke lens centroid coordinate; 7.8e-4 in
+     volume). Two causes, from CR #1018: `rumi-step`'s cubic fit of a planar face's circle pcurves on `triplet`
+     (about 5e-4 mm off the circle), and OCCT's default GProp on the Cooke lenses, the less accurate side (lens 1: a
+     Gmsh surface mesh extrapolated as h^2 gives 606.712 mm^3, rumi 606.715, OCCT 607.140). The user widened it from
+     the provisional `1e-4` on #1019, over this spec's first "a finding, not a reason to widen it"; ADR-0029 records
+     it.
    - `MASS_ONSHAPE_REL` (`RelTol`): the same against Onshape's mass properties for the seven fixtures. Provisional
      `1e-5`: Onshape shows 6 significant digits, so a value is off by up to half a unit of the sixth place,
      `5e-6` relative when the leading digit is 1; `1e-5` is twice that. A centroid coordinate is compared as
