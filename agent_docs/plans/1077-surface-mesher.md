@@ -225,6 +225,7 @@ One bullet per entry (bare lines render as one paragraph).
   (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: backlog [#1100] into M1 (row: Split, CR triage, commit order, wave dispatch); [#1101] and
   [#1102] stay plain issues (roadmap table, rewritten by `/roadmap next`; a caching nit with no behaviour to test).
+- 2026-10-24 [#1103] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -269,3 +270,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#989]: https://github.com/ELEOptics/rumi/issues/989
+[#1103]: https://github.com/ELEOptics/rumi/issues/1103
