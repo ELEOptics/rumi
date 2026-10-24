@@ -48,7 +48,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
 | [#1058] | absorb | M1, reused as its fix item |
-| [#1059] | absorb | M1, in [#1058]'s item: `mass.rs` takes the period and per-span sampling from `query.rs`'s helpers (its Deferred condition: the next item editing `mass.rs`) |
+| [#1059] | related | in part in [#1058]'s item (b96369c): `mass.rs` takes the period from `query::surface_periods`; its `xyz` and `SAMPLES_PER_SPAN` copies stay (`TODO #1059`) until the next change to either file with behaviour (Change log) |
 | [#1057] | absorb | M4, reused as its gate item (T edits `tools/oracle-onshape`) |
 | [#987] | related | Non-goals |
 | [#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989] | related | Non-goals |
@@ -214,6 +214,10 @@ One bullet per entry (bare lines render as one paragraph).
   OCCT oracle" was; the exit criterion moves whole to the new row, nothing is dropped).
 - 2026-10-24 headless: approved, 4 milestones, 19 work items, no contested Approach cell (row: Choose, add or
   reorder rows).
+- 2026-10-24 headless: [#1059] from absorb to related: [#1058]'s item removed the `periods` copy, but the
+  `xyz` and `SAMPLES_PER_SPAN` copies need `query.rs` edits with no behaviour to test, which
+  `scripts/check-tests-touched.sh` refuses alone (the issue says so); they wait for the next change to either file,
+  and the PR body drops `Closes #1059` (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
