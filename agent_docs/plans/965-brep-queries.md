@@ -165,7 +165,8 @@ Proves: O4, O5
 | [#1026] | `tools/oracle-onshape/mass.py`: keys from the environment or the gitignored repo-root `.env`; imports the seven STEPs into a scratch Onshape document (`translations`, `flattenAssemblies=true`), reads each part's `massproperties`, keys it by STEP product name in mm, and prints the comment for this plan issue, refusing when `bar` or `sphere` misses its closed form; the orchestrator runs it on the director's clone and posts the comment, answering [#1020] `posted` | an agent reads the API because Onshape's display gives 6 digits and 19 solids by hand cost the user's time (CR [#1025]); considered the user's manual comment (the plan's original route) and the user running the script (the same Core change, the user still in each run) | `tools/oracle-onshape/{mass.py,README.md}` (new), `agent_docs/oracles/onshape-manual.md`, `CLAUDE.md` (Commands) | `tools/oracle-onshape/test_mass.py` (`closed-form` `bar` on a canned response; `.env` precedence and the ignore refusal) | none |
 | [#1035] | CR [#1034]: `mass.py` imports each STEP into a Part Studio (today Onshape stores it as a `BLOB` only and the script refuses at the first fixture); the worker proves it live with seven fixtures printed, posting nothing | the tool repaired to what CR [#1025] accepted because the live run is its only end-to-end proof; considered the user's manual comment (the route CR [#1025] replaced) | `tools/oracle-onshape/{mass.py,test_mass.py,README.md}` | `tools/oracle-onshape/test_mass.py` (the translation request's fields, offline); the live run | none |
 | [#978] | `fixtures/step/<stem>.props.json` for the seven, transcribed from the user's Onshape comment on the plan issue (`onshape-manual.md` step 4 schema; the product name is the key, the nearest centroid where a fixture's product names repeat) | an agent transcribes because then only the orchestrator commits on the branch; considered the user committing the files (races `scripts/push.sh` and the director's dirty-tree skip) | `fixtures/step/*.props.json`, `fixtures/README.md` | O5 (its oracle; the comment linked in `fixtures/README.md`) | [#975], [#1026], [#1035] |
-| [#979] | Unskip O4 and O5 | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/fixtures.rs` (and `triplet` routed to `MASS_OCCT_BSPLINE_REL`, ADR-0029; the PR needs `tests-changed-approved`) | O4, O5 | all above |
+| [#1048] | CR [#1041]: ADR-0030 and E3-05 "Tolerances" record O5's routing: `triplet` and the Cooke against Onshape at `MASS_OCCT_BSPLINE_REL` (worst measured 1.7e-3), the analytic fixtures at `MASS_ONSHAPE_REL` `1e-10` (measured 1.2e-15); the site nav and `dev_docs` symlink list ADR-0030 | an ADR for O5's assertion change (ADR-0011) and the spec before the code that rests on it (ADR-0012), as [#1029] did for O4; considered extending ADR-0029 (an accepted ADR rewritten after its decision) | `agent_docs/adr/0030-mass-onshape-bspline-routing.md` (new), `agent_docs/specs/E3-05-brep-queries.md`, `zensical.toml`, `dev_docs/adr/0030-mass-onshape-bspline-routing.md` (new symlink) | none (docs; `check.sh --fast`, the full gate's site build) | none |
+| [#979] | Unskip O4 and O5 | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/fixtures.rs` (`triplet` routed to `MASS_OCCT_BSPLINE_REL` in O4, ADR-0029, and `triplet` and the Cooke in O5, ADR-0030; the PR needs `tests-changed-approved`), `crates/rumi-core/src/tolerance.rs` (`MASS_ONSHAPE_REL` measured, ADR-0030) | O4, O5 | all above |
 
 ## Risks and spikes
 
@@ -262,6 +263,9 @@ One bullet per entry (bare lines render as one paragraph).
   7.6e-5, and the Cooke, up to 1.7e-3, while the analytic fixtures match Onshape to 1.2e-15) changes an acceptance test and
   touches kill criterion Q / R5: escalated to the user as [#1042]; [#979] parked.
 - 2026-10-24 [#1042] (user): accept
+- 2026-10-24 headless: CR [#1041] accepted through [#1042] as item [#1048] (ADR-0030 and E3-05 record O5's Onshape routing and
+  `MASS_ONSHAPE_REL`'s measured `1e-10`); [#979] runs `After` it and also sets the constant in `tolerance.rs`; the same
+  `tests-changed-approved` label on PR [#980] covers O5 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -291,6 +295,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1035]: https://github.com/ELEOptics/rumi/issues/1035
 [#1041]: https://github.com/ELEOptics/rumi/issues/1041
 [#1042]: https://github.com/ELEOptics/rumi/issues/1042
+[#1048]: https://github.com/ELEOptics/rumi/issues/1048
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
