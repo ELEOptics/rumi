@@ -29,6 +29,7 @@ BASE = "https://cad.onshape.com"
 V_DOCUMENTS = "/api/v10"
 V_TRANSLATIONS = "/api/v6"
 V_PARTSTUDIOS = "/api/v9"
+V_METADATA = "/api/v10"
 V_PARTS = "/api/v9"  # unverified: the parts page was not read; v9 is the neighbouring documented version
 KEYS = ("ONSHAPE_ACCESS_KEY", "ONSHAPE_SECRET_KEY")
 # Onshape returns SI (m, m^2, m^3); the fixtures and rumi are in mm.
@@ -120,6 +121,28 @@ def new_part_studios(before, after):
     return [e["id"] for e in after if e.get("elementType") == "PARTSTUDIO" and e["id"] not in old]
 
 
+def solid_parts(parts):
+    """The solids of a parts listing. A STEP can also import curves (`bodyType` wire; seen live in the Cooke
+    triplet), which have no volume, area or mass and are not STEP products with mass properties."""
+    return [p for p in parts if p.get("bodyType") == "solid"]
+
+
+def name_lone_part(parts, products):
+    """A STEP with one product and one imported solid names it by that product. Onshape ignores the product
+    name of an unnamed solid and calls the part "Part 1" (seen live on bar, whose only product is the Open
+    CASCADE translator default); with several parts the names must match as they are."""
+    if len(parts) == 1 and len(products) == 1 and parts[0]["name"] not in products:
+        return [dict(parts[0], name=next(iter(products)))]
+    return parts
+
+
+def require_mass(mass, parts):
+    """Refuse a massproperties reply where a listed solid has no mass: Onshape zeroes its centroid then."""
+    for p in parts:
+        if not mass["bodies"].get(p["partId"], {}).get("hasMass"):
+            raise Refusal(f"part {p['name']!r}: hasMass is false (no material), so its centroid is not valid")
+
+
 def part_records(parts, mass, products):
     """Records for every part, in the order Onshape lists them. `mass` is the massproperties response."""
     bodies = mass["bodies"]
@@ -172,6 +195,22 @@ def format_comment(results):
     return "\n".join(lines)
 
 
+def material_update(part_id, property_id):
+    """Metadata-part body that gives a part a uniform material. An imported STEP part has none, and Onshape then
+    reports `hasMass: false` and a zero centroid (seen live). Volume and area do not depend on it, and the
+    centroid of a uniform body does not depend on the density, so any density serves; steel's 7850 kg/m^3 is a
+    placeholder, never read back. The value shape is the one the live API accepted (BTPartMaterialInfo without
+    a libraryReference; with one it answered HTTP 500)."""
+    density = {"name": "DENS", "displayName": "Density", "type": "REAL", "units": "kg/m^3", "value": "7850"}
+    return {
+        "jsonType": "metadata-part",
+        "partId": part_id,
+        "properties": [
+            {"propertyId": property_id, "value": {"id": "Steel", "displayName": "Steel", "properties": [density]}}
+        ],
+    }
+
+
 class Client:
     def __init__(self, keys):
         token = base64.b64encode(f"{keys[KEYS[0]]}:{keys[KEYS[1]]}".encode()).decode()
@@ -185,7 +224,8 @@ class Client:
             req.add_header("Content-Type", content_type)
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
-                return json.loads(resp.read())
+                raw = resp.read()
+                return json.loads(raw) if raw.strip() else None  # a metadata update may answer with no body
         except urllib.error.HTTPError as e:
             # Status and path only: never headers, never the request.
             raise Refusal(f"{method} {path.split('?')[0]}: HTTP {e.code} {e.read()[:300]!r}") from None
@@ -207,6 +247,13 @@ class Client:
         return self.call("POST", path, b"".join(parts), f"multipart/form-data; boundary={boundary}")
 
 
+def translation_fields():
+    """Form fields of the import request. No formatName: the docs (api-adv/translation, Imports) translate a
+    recognised file (type from the .step suffix) into ONSHAPE format by default, and a formatName overrides that;
+    formatName=STEP left a BLOB and no Part Studio (CR #1034)."""
+    return {"flattenAssemblies": "true", "storeInDocument": "true"}
+
+
 def import_fixture(client, step_path):
     """Import one STEP into a new scratch document; returns (did, wid, imported Part Studio ids)."""
     stem = step_path.stem
@@ -216,7 +263,7 @@ def import_fixture(client, step_path):
     before = client.json("GET", elements)
     tr = client.upload(
         f"{V_TRANSLATIONS}/translations/d/{did}/w/{wid}",
-        {"formatName": "STEP", "flattenAssemblies": "true", "storeInDocument": "true"},
+        translation_fields(),
         step_path.name,
         step_path.read_bytes(),
     )
@@ -244,13 +291,18 @@ def run(environ=os.environ, root=ROOT):
         records = []
         mv = None
         for eid in eids:
-            parts = client.json("GET", f"{V_PARTS}/parts/d/{did}/w/{wid}/e/{eid}")
+            parts = solid_parts(client.json("GET", f"{V_PARTS}/parts/d/{did}/w/{wid}/e/{eid}"))
+            for p in parts:
+                meta = f"{V_METADATA}/metadata/d/{did}/w/{wid}/e/{eid}/p/{urllib.parse.quote(p['partId'], safe='')}"  # ids can hold "/" (seen live: KF/P)
+                (prop,) = [x for x in client.json("GET", meta)["properties"] if x["name"] == "Material"]
+                client.json("POST", meta, material_update(p["partId"], prop["propertyId"]))
             # massAsGroup=false (per-part bodies) is unverified against a live response.
             mass = client.json(
                 "GET", f"{V_PARTSTUDIOS}/partstudios/d/{did}/w/{wid}/e/{eid}/massproperties?massAsGroup=false"
             )
+            require_mass(mass, parts)
             mv = mv or mass.get("microversionId")  # top level of the documented response
-            records += part_records(parts, mass, products)
+            records += part_records(name_lone_part(parts, products), mass, products)
         check_closed_form(step_path.stem, records)
         results.append(
             {"stem": step_path.stem, "document": did, "workspace": wid, "microversion": mv, "parts": records}

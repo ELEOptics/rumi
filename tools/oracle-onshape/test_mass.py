@@ -52,6 +52,41 @@ class IgnoreCheck(unittest.TestCase):
             mass.require_env_ignored(d)
 
 
+class TranslationRequest(unittest.TestCase):
+    def test_import_does_not_override_the_onshape_format(self):
+        # Docs (api-adv/translation, Imports): a recognised file is translated into ONSHAPE format by default;
+        # "override the translation to ONSHAPE format by specifying a valid format in formatName". Passing
+        # formatName=STEP left the STEP as a BLOB with no Part Studio (CR #1034).
+        fields = mass.translation_fields()
+        self.assertNotIn("formatName", fields)
+        self.assertEqual(fields["storeInDocument"], "true")
+        self.assertEqual(fields["flattenAssemblies"], "true")
+
+
+    def test_material_update_names_the_part_and_property(self):
+        body = mass.material_update("JFD", "P1")
+        self.assertEqual(body["jsonType"], "metadata-part")
+        self.assertEqual(body["partId"], "JFD")
+        self.assertEqual(body["properties"][0]["propertyId"], "P1")
+        self.assertEqual(body["properties"][0]["value"]["properties"][0]["name"], "DENS")
+
+
+    def test_body_without_mass_refuses(self):
+        parts = [{"partId": "JHD", "name": "bar"}]
+        mass.require_mass({"bodies": {"JHD": {"hasMass": True}}}, parts)
+        with self.assertRaises(mass.Refusal):
+            mass.require_mass({"bodies": {"JHD": {"hasMass": False}}}, parts)
+
+    def test_lone_part_takes_the_lone_product_name(self):
+        part = [{"partId": "JFD", "name": "Part 1"}]
+        self.assertEqual(mass.name_lone_part(part, {"bar"})[0]["name"], "bar")
+        self.assertEqual(mass.name_lone_part(part, {"a", "b"}), part)
+
+    def test_wires_are_not_parts_to_measure(self):
+        parts = [{"partId": "A", "bodyType": "wire"}, {"partId": "B", "bodyType": "solid"}]
+        self.assertEqual(mass.solid_parts(parts), [parts[1]])
+
+
 class Conversion(unittest.TestCase):
     def test_bar_in_mm(self):
         products = mass.step_products("#7 = PRODUCT('bar',\n  'bar','',(#8));")
