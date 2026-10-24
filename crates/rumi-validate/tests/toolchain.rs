@@ -11,12 +11,17 @@ fn pinned_channel() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    text.lines()
-        .find_map(|l| {
-            let (key, value) = l.split_once('=')?;
-            (key.trim() == "channel").then(|| value.trim().trim_matches('"').to_string())
-        })
-        .unwrap_or_else(|| panic!("no `channel` line in {}", path.display()))
+    channel_in(&text).unwrap_or_else(|| panic!("no `channel` line in {}", path.display()))
+}
+
+/// The `channel` value in the text of a `rust-toolchain.toml`.
+fn channel_in(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let (key, value) = l.split_once('=')?;
+        // A TOML comment runs from `#` to the end of the line; a channel never contains `#`.
+        let value = value.split_once('#').map_or(value, |(v, _)| v);
+        (key.trim() == "channel").then(|| value.trim().trim_matches('"').to_string())
+    })
 }
 
 /// The first line of a command's stdout.
@@ -57,4 +62,10 @@ fn rustc_and_clippy_are_the_pinned_release() {
         rd == cd && (rh.starts_with(&ch) || ch.starts_with(&rh)),
         "clippy is not the same build as rustc\n  {report}"
     );
+}
+
+#[test]
+fn channel_ignores_a_trailing_comment() {
+    let text = "[toolchain]\nchannel = \"1.99.1\" # note\n";
+    assert_eq!(channel_in(text).as_deref(), Some("1.99.1"));
 }
