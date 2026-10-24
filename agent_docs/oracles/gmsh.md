@@ -64,11 +64,16 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    (the distinct edges of those faces), `degenerate_edges` (those with `occ.getMass` at most `degenerate_mm`,
    a sphere's poles), `bbox` (`getBoundingBox`, which Gmsh pads by 1e-7 mm and which is loose on B-splines)
    and `tessellation_bbox` (the same with `Geometry.OCCBoundsUseStl` on). Boxes are `{"min": [x, y, z], "max": [x, y, z]}`, mm.
-4. The client parses it into `StepSummary`. The seven `fixtures/step/<stem>.oracle.json` are `summary.json` as
+   It also writes `mass.json`, `{"volumes": [...]}` ascending by tag, each with `tag`, `area` (the sum of
+   `occ.getMass(2, f)` over its faces, mm²), `volume` (`occ.getMass(3, tag)`, mm³) and `centroid`
+   (`occ.getCenterOfMass(3, tag)`, mm).
+4. The client parses it into `StepSummary` (`mass.json` too: each `StepVolume.mass`, with `Area` and `Volume`). The seven `fixtures/step/<stem>.oracle.json` are `summary.json` as
    recorded; `rumi-step`'s tests read them and need no Gmsh, and `rumi-mesh-gmsh`'s `tests/step_import.rs` re-runs
    each fixture and compares (counts exactly, boxes within `rumi_core::tolerance::ORACLE_BBOX`), so a pin
    change shows as a diff. Re-record with the venv's `bin` on `PATH`: run `step_import` on the fixture and
-   copy the run's `summary.json` over its `.oracle.json`.
+   copy the run's `summary.json` over its `.oracle.json`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
+   as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `recorded_masses_reproduce`
+   re-runs each fixture and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
 
 ## Face-map errors
 
