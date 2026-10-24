@@ -149,7 +149,7 @@ each query's value next to its closed form. Proves: O3
 | [#1014] | CR [#1010] (review M2 round 2 finding 1): `edge_newton_never_ends_farther_than_its_sample` fails with the guard disabled | the target jitter narrowed to the reviewer's `* 0.002` and `* 0.005` because at the wider jitter Newton never overshoots; considered a hand-built curve (no known overshoot by hand) | `crates/rumi-brep/src/query.rs` (the test) | `query::tests::edge_newton_never_ends_farther_than_its_sample` (`property`) | none |
 | [#1015] | CR [#1011] (review M2 round 2 finding 2): `ClosestPoint.uv` on an edge is the trim's `(u, v)` at `t` moved by whole periods into the domain, in the rustdoc and spec E3-05:55-56 | the docs to the code because O3 composes `closest_point` with `face_normal`, whose domain the spec fixes; considered returning the raw pcurve value (undoes [#1000]) | `crates/rumi-brep/src/query.rs`, `agent_docs/specs/E3-05-brep-queries.md` (lines 55-56) | `query::tests::closest_point_edge_uv_is_the_pcurve_point_moved_by_whole_periods` (`closed-form`) | none |
 
-### M3: Mass properties against OCCT and Onshape GitHub: `P965 M3: Mass properties against OCCT and Onshape`
+### M3: Mass properties against OCCT and Onshape ✅ done 2026-10-24 GitHub: `P965 M3: Mass properties against OCCT and Onshape`
 
 Demo: `cargo test -p rumi-step --test fixtures mass -- --nocapture` green, a table per fixture solid of rumi, OCCT and
 Onshape area, volume and centroid; the Cooke's B-spline lenses are the rows to watch (kill criterion Q / R5).
@@ -280,6 +280,10 @@ One bullet per entry (bare lines render as one paragraph).
   [#1057]-[#1060] stay plain backlog issues (a Core `scripts/` change, a fail-closed hardening, a no-test refactor, a test
   speed-up within budget).
 - 2026-10-24 headless: review M3 round 2: 0 blocking; backlog [#1064] into M3 (row: milestone acceptance within the plan).
+- 2026-10-24 headless: review M3 round 3: 0 blocking, nothing pulled in; M3 ticked.
+- 2026-10-24 headless: M3 accepted: O4 (`reference` OCCT `mass.json`) and O5 (`fixture` Onshape `props.json`) have machine
+  oracles and are green in the full gate; ADR-0029 and ADR-0030 were decided by the user ([#1019], [#1042]), none `proposed`
+  (row: milestone acceptance within the plan).
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
