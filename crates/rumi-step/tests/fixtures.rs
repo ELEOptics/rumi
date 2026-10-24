@@ -340,11 +340,22 @@ fn mass_properties_match_the_oracle() {
                 };
                 mass_within(&got, &want, rel)
             });
-            let nearest = free.first().map(|v| Mass {
-                area: v.area,
-                volume: v.volume,
-                centroid: v.centroid,
-            });
+            // The free volume with the smallest residual: the largest scaled deviation over area, volume, centroid.
+            let residual = |v: &&MassVolume| {
+                let d = |g: f64, w: f64| (g - w).abs() / w.abs().max(1.0);
+                [d(got.area, v.area), d(got.volume, v.volume)]
+                    .into_iter()
+                    .chain((0..3).map(|a| d(got.centroid[a], v.centroid[a])))
+                    .fold(0.0, f64::max)
+            };
+            let nearest = free
+                .iter()
+                .min_by(|a, b| residual(a).total_cmp(&residual(b)))
+                .map(|v| Mass {
+                    area: v.area,
+                    volume: v.volume,
+                    centroid: v.centroid,
+                });
             print_row(
                 stem,
                 &s.product,
