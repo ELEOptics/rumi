@@ -5,6 +5,7 @@
 //! `build()`. The builder takes a [`BrepChecker`] (ADR-0026) and the `Brep` stores it; `build()` and `move_vertex` call it in debug builds.
 
 mod builder;
+pub mod mass;
 pub mod query;
 
 pub use builder::{BrepBuilder, BrepError, TrimInput, Widened};

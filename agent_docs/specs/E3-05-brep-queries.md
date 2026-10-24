@@ -135,7 +135,9 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    `dv = 0`; neither needs special treatment. The boundary integral runs over every trim of every loop in travel
    order; the outer loop counter-clockwise and the inner clockwise give the signed total directly. A loop is shifted
    as a whole by the whole number of periods that brings its first point into the domain, as `bbox`'s `Region` does.
-   A loop still outside the domain is `Failed`.
+   A loop still outside the domain is `Failed`; a pcurve may overshoot the domain by the trim's own parameter tolerance
+   (`Trim::tolerance`, its edge tolerance over the surface's speed: `rumi-step`'s fitted pcurves on the Cooke lenses
+   overshoot by up to `5.5e-6`), and its parameter is clamped onto the domain.
 2. **Inner integral** `F(u, v)`: Gauss-Legendre on each surface `u` knot span (`Surface::spans()`) from `u0` up to `u`,
    the last span cut at `u`.
 3. **Outer integral**: for each trim, the pcurve domain is cut at the pcurve's knots (`Curve2D::spans()`) and at every
@@ -148,10 +150,11 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    - `F` then has degree `3p` in `u`, `3q - 1` in `v`; composed with the pcurve and multiplied by `v'(t)` (degree
      `d - 1`) the outer integrand has degree `d (3p + 3q) - 1`; so `n_t = ceil(d (3p + 3q) / 2)`.
    - Area has `|N|`, a square root, which is not polynomial and not exact at any order. A rational surface or pcurve
-     (weights) makes every integrand rational, also not exact. For both, **provisional**: the polynomial `n` above for
-     the numerator degrees (rational: those of the homogeneous control net, counted as `p` and `q`) plus 8 points.
-     The mass item (plan [#965] M3, [#977]) measures bar, sphere and triplet against closed forms and OCCT and replaces the 8
-     with the measured need; one refinement by CR, then plan [#965]'s kill criterion Q / R5.
+     (weights) makes every integrand rational, also not exact. For both: the polynomial `n` above for the
+     numerator degrees (rational: those of the homogeneous control net, counted as `p` and `q`) plus **8** points, on every
+     face (the area is always computed). [#977] measured the need on the sphere, the hardest of the seven (a rational
+     biquadratic with two poles), against its closed form: with 0 extra points the area is off by `9e-5`, with 2 by
+     `1.5e-7`, with 4 by `2.3e-10`, with 8 by `1e-16`. The 8 stays; no refinement was needed.
    - The rule per interval takes the next tabulated order at or above `n` from A&S 25.4: 2 to 10, 12, 16, 20, 24, 32,
      40, 48, 64. Above 64 the interval is split into `ceil(n / 32)` equal parts, each at the next tabulated order at or
      above `n / parts`. Nodes and weights are tabulated constants in `mass.rs` to 17 significant digits, checked in
@@ -184,9 +187,10 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
    replaced by its measured residual in that item (which updates this section, ADR-0012):
 
    - `MASS_OCCT_REL` (`RelTol`): `|rumi - occt| <= MASS_OCCT_REL * max(1, |occt|)` for area, volume, and each centroid
-     coordinate (mm), for an analytic solid. Provisional `1e-6`: both sides are quadrature of an exact surface, and
-     the Gmsh record carries 16 digits, so the difference is the two quadratures' truncations. No measurement yet; this
-     is a guess three decades above the record's rounding, to be measured.
+     coordinate (mm), for an analytic solid. `1e-10`, measured by [#977] (provisionally `1e-6`): on `bar`,
+     `two_slab`, `cutters`, `overlap3` and `sphere` the worst residual against OCCT's `mass.json` values is `1e-15`.
+     `1e-10` is five decades above that and fails a short rule: the sphere with 4 extra Gauss points instead of 8 is off
+     by `2.3e-10`.
    - `MASS_OCCT_BSPLINE_REL` (`RelTol`): the same for a solid with a B-spline face or a fitted pcurve, which includes
      `triplet`. `1e-2`, twice the worst residual [#977] measured (5.0e-3, a Cooke lens centroid coordinate; 7.8e-4 in
      volume). Two causes, from CR #1018: `rumi-step`'s cubic fit of a planar face's circle pcurves on `triplet`
@@ -197,7 +201,8 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
    - `MASS_ONSHAPE_REL` (`RelTol`): the same against Onshape's mass properties for the seven fixtures. Provisional
      `1e-5`: Onshape shows 6 significant digits, so a value is off by up to half a unit of the sixth place,
      `5e-6` relative when the leading digit is 1; `1e-5` is twice that. A centroid coordinate is compared as
-     `|d| <= MASS_ONSHAPE_REL * max(|c|, 1 mm)`.
+     `|d| <= MASS_ONSHAPE_REL * max(|c|, 1 mm)`. Still provisional after [#977]: Onshape's values
+     (`props.json`, [#978]) were not recorded yet; [#979], which compares them, replaces it with the measured residual.
 
    The geometric queries reuse existing constants (`INVERT_POINT`, `INVERT_COSINE`, `KNOT_ROUND_OFF`, `BREP_DEFAULT`).
 
@@ -211,9 +216,10 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
   unchanged. A faster sweep (a per-span uv-box prefilter or a coarser start grid) is decided under [#987], in a
   later plan.
 - `mass::properties`: evaluations are `sum over trims of (pieces x n_t x spans_u x n_u)`. A bicubic Cooke lens
-  patch (`p = q = 3`, `d = 3`): `n_t = 27`, `n_u = 5`, tens of `u` spans: about `10^5` partials per face. Budget:
-  all seven fixtures' solids under 30 s in a debug build; the triplet and the Cooke are the cost. Provisional, to be
-  measured by [#977] and corrected here.
+  patch (`p = q = 3`, `d = 3`): `n_t = 27 + 8 = 35` (rule 40), `n_u = 5 + 8 = 13` (rule 16), tens of `u` spans.
+  Budget: all seven fixtures' solids under 30 s in a debug build. Measured by [#977] in a debug build: all 19
+  solids in 17 s with the STEP read (the Cooke lenses 7.7 s, 5.3 s and 3.2 s; `triplet` and the rest under 0.3 s
+  each), 2.2 s in a release build.
 - `bbox`: as E3-06 and [#921] recorded.
 
 ## Test plan
@@ -226,8 +232,11 @@ Approving this spec approves them. They are in `rumi-core`, so Core (`CLAUDE.md`
     loops, the answer on the nearest edge with `on_edge` set.
   - `normal_is_outward_on_a_reversed_face`: the same surface with `reversed` true and false, normals opposite.
   - `edge_tangent_of_a_circle_is_closed_form`; a pole is `Failed`.
-  - `legendre_nodes_match_the_table` (`paper` A&S 25.4); `box_and_cylinder_match_closed_form` (area, volume, centroid
-    of a box and a cylinder to `MASS_OCCT_REL` as provisioned).
+  - `legendre_nodes_match_the_table` (`paper` A&S 25.4: the table for orders 2 to 5, and every tabulated order
+    integrates `x^k` exactly for `k <= 2n - 1`); `box_and_cylinder_match_closed_form` (area, volume, centroid
+    and closure of a box and a cylinder to `MASS_OCCT_REL`); `sphere_matches_closed_form`;
+    `reversed_faces_give_the_same_properties` (the box with every face reversed and its loops clockwise);
+    `loops_the_wrong_way_for_the_flag_are_failed`.
 - Property (named generators from `rumi-validate::gen`): none; the queries take a built `Brep`, and no generator
   produces a trimmed NURBS face yet.
 - Metamorphic: a solid translated by `d` has the same area and volume and a centroid moved by `d`; a uniform scale `s`
@@ -251,5 +260,7 @@ or a bare face (a solid only, since the volume needs a closed shell); parallel e
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#970]: https://github.com/ELEOptics/rumi/issues/970
 [#977]: https://github.com/ELEOptics/rumi/issues/977
+[#978]: https://github.com/ELEOptics/rumi/issues/978
+[#979]: https://github.com/ELEOptics/rumi/issues/979
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#992]: https://github.com/ELEOptics/rumi/issues/992

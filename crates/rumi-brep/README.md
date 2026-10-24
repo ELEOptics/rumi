@@ -27,6 +27,16 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
   pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+- `mass::properties(&Brep, SolidId) -> Result<MassProperties, rumi_core::Error>` (`src/mass.rs`, spec E3-05 Algorithm 4):
+  `MassProperties { area: Area, volume: Volume, centroid: Point3, closure: Ratio }` of a solid (every face of every shell,
+  voids subtracted by their outward-from-material normals) by Gauss-Green: each face integral becomes
+  `closed-integral F dv` over the face's pcurves, `F` the integrand integrated along `u` over the surface's knot spans,
+  on the exact surface with no tessellation. Gauss-Legendre rules are tabulated in `mass.rs` (A&S 25.4, orders 2 to 10,
+  12, 16, 20, 24, 32, 40, 48, 64) at the polynomial order plus 8 points; pcurves are cut at their own knots and at every
+  crossing of a surface knot line. `closure` is `|sum of vector areas| / area` (zero for a closed shell; reported, not
+  enforced). `Failed { what: "brep mass" }` when a face's loops enclose no positive `(u, v)` area (loops counter-clockwise
+  on a face that is not reversed, clockwise on a reversed one, as `CONVENTIONS.md`), a loop leaves the surface domain by
+  more than its trim's parameter tolerance, or the volume is not positive.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
