@@ -138,3 +138,4 @@
   kv = [0,0,0,0,2,2,2,2]. At (0.2, 0.7) truck's `vvder` z is -1.171875, while rumi and a central difference of S_v
   give -2.34375; at (0.7, 1.3) the sign flips. truck is off by a factor of 2.
 - 2026-10-15 (#772, #604) — correction to the 2026-10-13 (#575) `rmcp` line above ("`rumi-mcp` takes [`client` and `transport-child-process`] as dev-dependencies only"): `crates/rumi-mcp/Cargo.toml` has no `[dev-dependencies]` and does not name those features; it takes only `server`, `macros` and `transport-io`.
+- 2026-10-24 (#1037) — `cargo clippy --version` prints `clippy 0.1.<minor> (<hash> <date>)` (`clippy 0.1.99`, never `1.99.1`), so compare clippy with rustc by the `(<hash> <date>)` build, not the release number. rustup's `RUSTUP_TOOLCHAIN` reaches the child processes of `cargo test`, so a child `rustc` is the build cargo runs, and `rust-toolchain.toml` decides it.
