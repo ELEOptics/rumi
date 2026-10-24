@@ -563,13 +563,7 @@ struct Region {
 impl Region {
     /// `uv` moved by whole periods into the surface domain, in each closed direction.
     fn wrap(&self, uv: [f64; 2], lo: [f64; 2]) -> [f64; 2] {
-        let mut out = uv;
-        for k in 0..2 {
-            if let Some(p) = self.period[k] {
-                out[k] = lo[k] + (uv[k] - lo[k]).rem_euclid(p);
-            }
-        }
-        out
+        wrap_f64(self.period, uv, lo)
     }
 
     fn new(brep: &Brep, f: &Face, what: &'static str) -> Result<Self, Error> {
@@ -607,7 +601,7 @@ impl Region {
         }
         Ok(Self {
             polygons,
-            period: surface_periods(brep, f, what)?,
+            period: periods_f64(brep, f, what)?,
         })
     }
 
@@ -643,8 +637,38 @@ impl Region {
     }
 }
 
-/// The period of each surface direction in which the surface closes on itself, else `None`.
-fn surface_periods(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>; 2], Error> {
+/// `uv` moved by whole periods into the domain that starts at `lo`, in each direction with a period;
+/// the other direction is returned as given. `period` is `surface_periods`' answer.
+pub fn wrap_period(period: [Option<Param>; 2], uv: [Param; 2], lo: [Param; 2]) -> [Param; 2] {
+    let w = wrap_f64(
+        period.map(|p| p.map(Param::value)),
+        uv.map(Param::value),
+        lo.map(Param::value),
+    );
+    w.map(Param::new)
+}
+
+fn wrap_f64(period: [Option<f64>; 2], uv: [f64; 2], lo: [f64; 2]) -> [f64; 2] {
+    let mut out = uv;
+    for k in 0..2 {
+        if let Some(p) = period[k] {
+            out[k] = lo[k] + (uv[k] - lo[k]).rem_euclid(p);
+        }
+    }
+    out
+}
+
+/// The period (the domain's length) of each surface direction in which the surface closes on itself,
+/// else `None`. `what` names the caller in the error.
+pub fn surface_periods(
+    brep: &Brep,
+    f: &Face,
+    what: &'static str,
+) -> Result<[Option<Param>; 2], Error> {
+    Ok(periods_f64(brep, f, what)?.map(|p| p.map(Param::new)))
+}
+
+fn periods_f64(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>; 2], Error> {
     let s = brep.surface(f.surface);
     let ((u0, u1), (v0, v1)) = s.domains();
     let at = |u: f64, v: f64| {
