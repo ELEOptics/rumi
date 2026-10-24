@@ -6,12 +6,14 @@
 //! tessellation. The divergence theorem turns volume and first moments into face integrals.
 
 use rumi_core::Error;
-use rumi_core::tolerance::{COINCIDENT, KNOT_ROUND_OFF};
+use rumi_core::tolerance::KNOT_ROUND_OFF;
 use rumi_core::units::{Area, Length, Param, Point3, Ratio, Volume};
 
+use crate::query::surface_periods;
 use crate::{Brep, Face, FaceId, LoopId, SolidId};
 
 /// Pcurve samples per knot span for the search of knot-line crossings (spec E3-05 "Samples per knot span").
+// TODO #1059: the same constant as `query::SAMPLES_PER_SPAN`, private there; reuse it once that is `pub(crate)`.
 const SAMPLES_PER_SPAN: usize = 16;
 
 /// Extra Gauss points on top of the exact polynomial count, for the area integrand `|S_u x S_v|` and a
@@ -529,27 +531,6 @@ fn xyz(v: &rumi_core::units::Vector3) -> [f64; 3] {
     [v.x.value(), v.y.value(), v.z.value()]
 }
 
-/// The period of each surface direction in which the surface closes on itself, else `None`.
-fn periods(surface: &rumi_nurbs::Surface) -> Result<[Option<f64>; 2], Error> {
-    let ((u0, u1), (v0, v1)) = surface.domains();
-    let (u0, u1, v0, v1) = (u0.value(), u1.value(), v0.value(), v1.value());
-    let at = |u: f64, v: f64| {
-        surface
-            .evaluate(Param::new(u), Param::new(v))
-            .map(|p| [p.x.value(), p.y.value(), p.z.value()])
-            .map_err(|e| failed(format!("surface: {e}")))
-    };
-    let tol = COINCIDENT.length().value();
-    let same = |a: [f64; 3], b: [f64; 3]| (0..3).all(|c| (a[c] - b[c]).abs() <= tol);
-    let (mut closed_u, mut closed_v) = (true, true);
-    for k in 0..=4 {
-        let t = k as f64 / 4.0;
-        closed_u &= same(at(u0, v0 + (v1 - v0) * t)?, at(u1, v0 + (v1 - v0) * t)?);
-        closed_v &= same(at(u0 + (u1 - u0) * t, v0)?, at(u0 + (u1 - u0) * t, v1)?);
-    }
-    Ok([closed_u.then_some(u1 - u0), closed_v.then_some(v1 - v0)])
-}
-
 /// One face's surface, knot lines and rules.
 struct FaceIntegrator<'a> {
     brep: &'a Brep,
@@ -579,7 +560,7 @@ impl<'a> FaceIntegrator<'a> {
                 sv.iter().map(|k| k.value()).collect(),
             ],
             domain: [(u0.value(), u1.value()), (v0.value(), v1.value())],
-            period: periods(surface)?,
+            period: surface_periods(brep, f, "brep mass")?.map(|p| p.map(|p| p.value())),
             degrees,
             inner: rule_for((3 * degrees.0).div_ceil(2) + EXTRA_POINTS),
         })
@@ -604,8 +585,30 @@ impl<'a> FaceIntegrator<'a> {
         Ok(out)
     }
 
-    /// `F(u, v)`: the integrands integrated along `u` from the start of the domain, one rule per `u` span.
+    /// `F(u, v)`: the integrands integrated along `u` from the start of the domain, one rule per `u` span. In a
+    /// closed direction `F` extends periodically, `F(u + kP, v) = F(u, v) + k F(u1, v)`, with the surface
+    /// evaluated at `u mod P` (and `v mod P` in a closed `v`).
     fn inner(&self, u: f64, v: f64) -> Result<Sums, Error> {
+        let (mut u, mut v, mut k) = (u, v, 0.0);
+        if let Some(p) = self.period[0] {
+            k = ((u - self.domain[0].0) / p).floor();
+            u -= k * p;
+        }
+        if let Some(p) = self.period[1] {
+            v = self.domain[1].0 + (v - self.domain[1].0).rem_euclid(p);
+        }
+        let mut acc = self.inner_in_domain(u, v)?;
+        if k != 0.0 {
+            let whole = self.inner_in_domain(self.domain[0].1, v)?;
+            for (a, w) in acc.iter_mut().zip(whole) {
+                *a += k * w;
+            }
+        }
+        Ok(acc)
+    }
+
+    /// `F(u, v)` for `(u, v)` inside the surface domain.
+    fn inner_in_domain(&self, u: f64, v: f64) -> Result<Sums, Error> {
         let mut acc = [0.0; COMPONENTS];
         for w in self.knots[0].windows(2) {
             if w[0] >= u {
@@ -619,12 +622,16 @@ impl<'a> FaceIntegrator<'a> {
         Ok(acc)
     }
 
-    /// `(u, v)` inside the surface domain, up to `slack` per direction (then clamped onto it). A pcurve fitted
-    /// to its edge may overshoot the domain by the trim's own parameter tolerance (its edge tolerance over the
-    /// surface's speed, `Trim::tolerance`), no more.
+    /// `(u, v)` inside the surface domain, up to `slack` per direction (then clamped onto it); a closed
+    /// direction is not limited, `inner` extends `F` there. A pcurve fitted to its edge may overshoot the
+    /// domain of an open direction by the trim's own parameter tolerance (its edge tolerance over the surface's
+    /// speed, `Trim::tolerance`), no more.
     fn clamp(&self, uv: [f64; 2], slack: [f64; 2]) -> Result<[f64; 2], Error> {
         let mut out = uv;
         for k in 0..2 {
+            if self.period[k].is_some() {
+                continue;
+            }
             let (lo, hi) = self.domain[k];
             if uv[k] < lo - slack[k] || uv[k] > hi + slack[k] {
                 return Err(failed(format!(
@@ -667,6 +674,32 @@ impl<'a> FaceIntegrator<'a> {
         Ok(shift)
     }
 
+    /// The knot lines of `axis` that a polyline `pts` may cross: the interior knots, and in a closed direction
+    /// every knot, the domain ends included, repeated by whole periods across the polyline's range.
+    fn lines(&self, axis: usize, knots: &[f64], pts: &[[f64; 2]]) -> Vec<f64> {
+        let Some(p) = self.period[axis] else {
+            return knots
+                .iter()
+                .skip(1)
+                .take(knots.len().saturating_sub(2))
+                .copied()
+                .collect();
+        };
+        let lo = pts.iter().map(|q| q[axis]).fold(f64::INFINITY, f64::min);
+        let hi = pts
+            .iter()
+            .map(|q| q[axis])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let first = ((lo - self.domain[axis].1) / p).floor() as i64;
+        let last = ((hi - self.domain[axis].0) / p).ceil() as i64;
+        let mut out = Vec::new();
+        for k in first..=last {
+            out.extend(knots.iter().map(|x| x + k as f64 * p));
+        }
+        out.retain(|x| *x > lo && *x < hi);
+        out
+    }
+
     /// The parameters at which to cut the pcurve's piece `[a, z]`: its own knots, and every crossing of an
     /// interior knot line of the surface (`F` is only `C^(p-1)` across one), found on a polyline of
     /// `SAMPLES_PER_SPAN` points per span and bisected to `KNOT_ROUND_OFF`.
@@ -700,7 +733,8 @@ impl<'a> FaceIntegrator<'a> {
                 .collect();
             let pts = ts.iter().map(|t| at(*t)).collect::<Result<Vec<_>, _>>()?;
             for (axis, inner) in self.knots.iter().enumerate() {
-                for line in inner.iter().skip(1).take(inner.len().saturating_sub(2)) {
+                for line in self.lines(axis, inner, &pts) {
+                    let line = &line;
                     for i in 0..n {
                         let (g0, g1) = (pts[i][axis] - line, pts[i + 1][axis] - line);
                         if g1 == 0.0 && g0 != 0.0 {
@@ -923,7 +957,16 @@ mod tests {
     /// its end vertices (mass properties read the pcurves only).
     fn add_face(b: &mut BrepBuilder, surf: Surface, reversed: bool, pieces: &[Piece]) -> FaceId {
         let p = Param::new;
-        let at = |uv: [f64; 2]| surf.evaluate(p(uv[0]), p(uv[1])).unwrap();
+        // A point of a closed surface, from a (u, v) that may be a whole period outside the domain.
+        let ((u0, u1), _) = surf.domains();
+        let at = |uv: [f64; 2]| {
+            let u = if (u0.value()..=u1.value()).contains(&uv[0]) {
+                uv[0]
+            } else {
+                u0.value() + (uv[0] - u0.value()).rem_euclid(u1.value() - u0.value())
+            };
+            surf.evaluate(p(u), p(uv[1])).unwrap()
+        };
         let starts: Vec<_> = pieces
             .iter()
             .map(|pc| match pc {
@@ -1055,6 +1098,18 @@ mod tests {
         h: f64,
         from_end: bool,
     ) -> (Brep, SolidId) {
+        cylinder_solid_at(c, r, z0, h, from_end, 0.0)
+    }
+
+    /// `cylinder_solid_from`, with the side loop's `u` range `[u_start, u_start + TAU]` (a whole period, anywhere).
+    fn cylinder_solid_at(
+        c: [f64; 2],
+        r: f64,
+        z0: f64,
+        h: f64,
+        from_end: bool,
+        u_start: f64,
+    ) -> (Brep, SolidId) {
         let mut b = BrepBuilder::new(NoChecker);
         let p = Param::new;
         let frame = Frame {
@@ -1077,12 +1132,12 @@ mod tests {
             (Length::new(z0), Length::new(z0 + h)),
         )
         .unwrap();
-        let (z1, t) = (z0 + h, TAU);
+        let (z1, t, s0) = (z0 + h, u_start + TAU, u_start);
         let mut loop_pieces = vec![
-            Piece::Seg([0., z0], [t, z0]),
+            Piece::Seg([s0, z0], [t, z0]),
             Piece::Seg([t, z0], [t, z1]),
-            Piece::Seg([t, z1], [0., z1]),
-            Piece::Seg([0., z1], [0., z0]),
+            Piece::Seg([t, z1], [s0, z1]),
+            Piece::Seg([s0, z1], [s0, z0]),
         ];
         if from_end {
             // Start at (TAU, z0): the same loop, rotated by one piece.
@@ -1218,6 +1273,23 @@ mod tests {
             PI * r * r * h,
             [0., 0., h / 2.],
         );
+    }
+
+    #[test]
+    fn a_loop_across_or_shifted_by_whole_periods_gives_the_same_integral() {
+        // closed-form: the cylinder's side loop over u in [u_start, u_start + TAU] for u_start = -PI (across the
+        // domain start), 0, PI (across the end) and 5 TAU + 1 (whole periods away) all give the same
+        // area 2 pi r h + 2 pi r^2 and volume pi r^2 h: F extends periodically, `F(u + kP) = F(u) + k F(u1)`
+        let (r, h) = (5., 12.);
+        for u_start in [-PI, 0.0, PI, 5.0 * TAU + 1.0] {
+            let (b, s) = cylinder_solid_at([0., 0.], r, 0., h, false, u_start);
+            assert_mass(
+                &properties(&b, s).unwrap(),
+                TAU * r * h + TAU * r * r,
+                PI * r * r * h,
+                [0., 0., h / 2.],
+            );
+        }
     }
 
     #[test]

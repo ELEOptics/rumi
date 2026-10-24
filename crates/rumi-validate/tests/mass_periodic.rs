@@ -347,7 +347,6 @@ fn near(got: f64, want: f64) -> bool {
 }
 
 #[test]
-#[ignore = "#1058: PcurveOnEdge and mass.rs refuse a loop across a closed surface's domain end"]
 fn sector_across_the_domain_end_integrates() {
     // oracle: closed-form a sector of angle theta = 1: volume r^2 theta h / 2, area r theta h + 2 r h + r^2 theta.
     let p = prism(BrepBuilder::new(BrepChecks)).expect("the checked build passes");
