@@ -134,6 +134,13 @@ drop crates/a/src/lib.rs a
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always \
   run 'a deleted under color.ui=always' 1 'removed test a'
 
+# a .gitignore'd file holding a copy of the deleted test does not excuse the deletion
+drop crates/a/src/lib.rs a
+echo 'ignored.rs' > .gitignore
+printf '#[cfg(test)]\nmod copy {\n    #[test]\n    fn a() {\n        check(1);\n    }\n}\n' > crates/a/src/ignored.rs
+run 'a deleted, a copy in an ignored file' 1 'removed test a'
+rm -f crates/a/src/ignored.rs
+
 # a base with no #[test] under crates/
 git checkout -q main
 printf 'fn helper() {}\n' > crates/a/src/lib.rs
