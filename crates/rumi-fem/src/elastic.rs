@@ -288,8 +288,10 @@ pub fn solve_elastic(
             }
         }
     }
-    Ok(u.chunks_exact(3)
-        .map(|c| [c[0], c[1], c[2]].map(Length::from_m))
+    Ok(u.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|c| c.map(Length::from_m))
         .collect())
 }
 
@@ -611,6 +613,16 @@ mod tests {
         assert_field(&mesh, &u, ALPHA * dt * SIDE_MM, |x| {
             x.map(|c| ALPHA * dt * c)
         });
+    }
+
+    /// #1027: the solution vector splits into one `[x, y, z]` per node, in node order. A 3×2×1 box, so a
+    /// node's three coordinates (and so its expected components) differ from its neighbours'.
+    #[test]
+    fn displacement_is_one_triple_per_node_in_node_order() {
+        let mesh = kuhn_box([3, 2, 1], 4.0);
+        let dt = 50.0;
+        let u = solve(&mesh, dt, &rollers(&mesh));
+        assert_field(&mesh, &u, ALPHA * dt * 12.0, |x| x.map(|c| ALPHA * dt * c));
     }
 
     #[test]
