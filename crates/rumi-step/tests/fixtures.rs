@@ -5,7 +5,10 @@
 
 use std::path::PathBuf;
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX, ORACLE_BBOX_TESS};
+use rumi_core::tolerance::{
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MASS_ONSHAPE_REL, ORACLE_BBOX,
+    ORACLE_BBOX_TESS,
+};
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
@@ -223,18 +226,10 @@ fn cooke_matches_the_oracle() {
     assert!(free.is_empty(), "{stem}: unmatched {free:?}");
 }
 
-// Plan #965 O4 and O5: mass properties against OCCT and Onshape.
-//
-// `rumi_brep::mass` and the `MASS_*` tolerance constants are not built yet (#977), and `<stem>.mass.json` and
-// `<stem>.props.json` are recorded by #976 and #978. The stand-ins below have the signatures and the provisional
-// values of spec E3-05 (section 4 and "Tolerances"); #979 deletes them, calls `rumi_brep::mass::properties` and the
-// `rumi_core::tolerance` constants, and unskips both tests.
+// Plan #965 O4 and O5: mass properties against OCCT and Onshape (`<stem>.mass.json` from `step_import`, #976;
+// `<stem>.props.json` from the user's Onshape, #978).
 
-const MASS_OCCT_REL: f64 = 1e-6;
-const MASS_OCCT_BSPLINE_REL: f64 = 1e-4;
-const MASS_ONSHAPE_REL: f64 = 1e-5;
-
-/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm).
+/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm) as plain numbers.
 #[derive(Debug, Clone, Copy)]
 struct Mass {
     area: f64,
@@ -242,8 +237,17 @@ struct Mass {
     centroid: [f64; 3],
 }
 
-fn mass_of(_: &rumi_brep::Brep, _: rumi_brep::SolidId) -> Mass {
-    unimplemented!("#977: rumi_brep::mass::properties")
+fn mass_of(brep: &rumi_brep::Brep, solid: rumi_brep::SolidId) -> Mass {
+    let m = rumi_brep::mass::properties(brep, solid).expect("mass properties");
+    Mass {
+        area: m.area.value(),
+        volume: m.volume.value(),
+        centroid: [
+            m.centroid.x.value(),
+            m.centroid.y.value(),
+            m.centroid.z.value(),
+        ],
+    }
 }
 
 /// `<stem>.mass.json`, recorded by `step_import` (#976): one entry per OCCT volume, in `.oracle.json`'s order.
@@ -277,6 +281,11 @@ const STEMS: [&str; 7] = [
     "Cooke Triplet Barrel Demo",
 ];
 
+/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030).
+fn has_bspline(stem: &str) -> bool {
+    stem == "triplet" || stem.starts_with("Cooke")
+}
+
 /// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
 fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
     let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
@@ -304,7 +313,6 @@ fn read_solids(stem: &str) -> rumi_step::StepModel {
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/<stem>.mass.json`, ADR-0004); closed-form
 /// `bar.geo` (4200 mm^2, 10000 mm^3, (5, 5, 50)) and `sphere.py` (R = 10 mm: 400 pi, 4000 pi / 3, the origin)
 #[test]
-#[ignore = "#979: rumi_brep::mass (#977) and the mass records (#976) are not built yet"]
 fn mass_properties_match_the_oracle() {
     for stem in STEMS {
         let model = read_solids(stem);
@@ -314,11 +322,13 @@ fn mass_properties_match_the_oracle() {
         let record: MassRecord =
             serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
         assert_eq!(model.solids.len(), record.volumes.len(), "{stem}");
-        let rel = if stem.starts_with("Cooke") {
+        let rel = if has_bspline(stem) {
             MASS_OCCT_BSPLINE_REL
         } else {
             MASS_OCCT_REL
-        };
+        }
+        .ratio()
+        .value();
         let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
         for (k, s) in model.solids.iter().enumerate() {
             let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
@@ -372,7 +382,7 @@ fn mass_properties_match_the_oracle() {
             let s = &model.solids[0];
             let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
             assert!(
-                mass_within(&got, &want, MASS_OCCT_REL),
+                mass_within(&got, &want, MASS_OCCT_REL.ratio().value()),
                 "{stem}: {got:?} vs closed form {want:?}"
             );
         }
@@ -383,7 +393,6 @@ fn mass_properties_match_the_oracle() {
 ///
 /// oracle: fixture `fixtures/step/<stem>.props.json`, the user's Onshape mass properties (E3-11)
 #[test]
-#[ignore = "#979: rumi_brep::mass (#977) and the Onshape records (#978) are not built yet"]
 fn mass_properties_match_onshape() {
     for stem in STEMS {
         let model = read_solids(stem);
@@ -402,9 +411,16 @@ fn mass_properties_match_onshape() {
                 centroid: p.centroid_mm,
             };
             let got = mass_of(&s.brep, s.brep.solid_ids().next().unwrap());
+            let rel = if has_bspline(stem) {
+                MASS_OCCT_BSPLINE_REL
+            } else {
+                MASS_ONSHAPE_REL
+            }
+            .ratio()
+            .value();
             print_row(stem, &s.product, "Onshape", &got, &want);
             assert!(
-                mass_within(&got, &want, MASS_ONSHAPE_REL),
+                mass_within(&got, &want, rel),
                 "{stem} / {}: {got:?} vs Onshape {want:?}",
                 s.product
             );

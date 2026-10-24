@@ -208,11 +208,13 @@ pub const MASS_OCCT_REL: RelTol = RelTol(Ratio::new(1e-10));
 /// OCCT 607.140).
 pub const MASS_OCCT_BSPLINE_REL: RelTol = RelTol(Ratio::new(1e-2));
 
-/// Mass properties against Onshape's, for the seven fixtures: area and volume within
-/// `MASS_ONSHAPE_REL * max(1, |onshape|)`, a centroid coordinate within `MASS_ONSHAPE_REL * max(|c|, 1 mm)`.
-/// 1e-5 (dimensionless). Onshape shows 6 significant digits, so a value is off by up to `5e-6` relative
-/// (leading digit 1); 1e-5 is twice that. PROVISIONAL, to be replaced by the measured residual (spec E3-05).
-pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-5));
+/// Mass properties against Onshape's, for the analytic fixtures (`bar`, `two_slab`, `cutters`, `overlap3`,
+/// `sphere`): area and volume within `MASS_ONSHAPE_REL * max(1, |onshape|)`, a centroid coordinate within
+/// `MASS_ONSHAPE_REL * max(|c|, 1 mm)`. 1e-10 (dimensionless). Onshape's API gives full precision (#978); the
+/// worst residual measured on those fixtures is 1.2e-15 (CR #1041), and 1e-10 carries `MASS_OCCT_REL`'s margin.
+/// A solid with a B-spline face or a fitted pcurve (`triplet`, the Cooke) is compared at
+/// `MASS_OCCT_BSPLINE_REL` (ADR-0030).
+pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
 
 #[cfg(test)]
 mod tests {
