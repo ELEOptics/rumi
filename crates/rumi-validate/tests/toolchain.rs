@@ -40,7 +40,6 @@ fn build_of(line: &str) -> Option<(String, String)> {
 }
 
 #[test]
-#[ignore = "#1037: unskipped by the pin item, when rust-toolchain.toml exists"]
 fn rustc_and_clippy_are_the_pinned_release() {
     let channel = pinned_channel();
     let rustc = version_line("rustc", &["--version"]);
