@@ -427,3 +427,73 @@ fn mass_properties_match_onshape() {
         }
     }
 }
+
+/// `<stem>.props.json` entries in file order, so a duplicate product key survives (a map would collapse it).
+struct PropsEntries(Vec<(String, Props)>);
+
+impl<'de> Deserialize<'de> for PropsEntries {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = PropsEntries;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map from product name to Onshape properties")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut m: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(kv) = m.next_entry::<String, Props>()? {
+                    out.push(kv);
+                }
+                Ok(PropsEntries(out))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// Every record is used by exactly one solid: the record keys and the solid product names are the same set, each once.
+fn one_to_one(keys: &[&str], products: &[&str]) -> Result<(), String> {
+    let mut k = keys.to_vec();
+    let mut p = products.to_vec();
+    k.sort_unstable();
+    p.sort_unstable();
+    if k == p {
+        return Ok(());
+    }
+    Err(format!("Onshape keys {k:?} vs solid products {p:?}"))
+}
+
+/// Plan #965 O5 support: each `props.json` matches its fixture's solids one to one (no unused entry, no duplicate key,
+/// no solid without an entry).
+///
+/// oracle: fixture `fixtures/step/<stem>.props.json`, the user's Onshape mass properties (E3-11)
+#[test]
+fn onshape_records_match_the_solids_one_to_one() {
+    for stem in STEMS {
+        let model = read_solids(stem);
+        let path = fixtures().join(format!("{stem}.props.json"));
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let entries: PropsEntries =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let keys: Vec<&str> = entries.0.iter().map(|(k, _)| k.as_str()).collect();
+        let products: Vec<&str> = model.solids.iter().map(|s| s.product.as_str()).collect();
+        if let Err(e) = one_to_one(&keys, &products) {
+            panic!("{stem}: {e}");
+        }
+        // A duplicate key, an unused key and a missing key each fail (the checker, on a copy, not a fixture file).
+        let mut dup = keys.clone();
+        dup.push(keys[0]);
+        assert!(one_to_one(&dup, &products).is_err(), "{stem}: duplicate");
+        let mut unused = keys.clone();
+        unused.push("unused product");
+        assert!(one_to_one(&unused, &products).is_err(), "{stem}: unused");
+        assert!(
+            one_to_one(&keys[1..], &products).is_err(),
+            "{stem}: missing"
+        );
+    }
+}
