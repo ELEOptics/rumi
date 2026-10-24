@@ -92,7 +92,7 @@ What is observably true when this plan is done. Each one has an acceptance test.
 
 ## Milestones
 
-### M1: a deleted test fails the gate GitHub: `P1066 M1: a deleted test fails the gate`
+### M1: a deleted test fails the gate ✅ done 2026-10-24 GitHub: `P1066 M1: a deleted test fails the gate`
 
 Demo: `sh scripts/test-scripts.sh` shows `check-immutable-deleted: pass` and `check-immutable-label: pass`
 with every other script test passing; the full `scripts/check.sh` is green on the pushed head. O3: for the
@@ -136,3 +136,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: backlog [#1073] into M1 (row: milestone acceptance within the plan).
 - 2026-10-24 correction: [#1068]'s commit (1375a0b) says `--exclude-standard` keeps ignored files out of `git grep --untracked`; it is a no-op there (git already skips them, checked in a scratch repo). [#1072] removes it.
 - 2026-10-24 headless: Review M1 round 2 (code-reviewer): 0 blocking, 1 backlog; CR [#1070] resolved. Backlog [#1074] into M1 (row: milestone acceptance within the plan).
+- 2026-10-24 headless: review M1 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 3/1/0 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: O3 measured with the script's own `git grep` and awk (cut from `scripts/check-immutable.sh` at 6e663e7): this plan's branch (64add66..6e663e7) 475 names at both ends, 0 lost, deletes no test; [#980] (3a9df3d..9dccf01) 470 to 504 names, 0 lost, deletes no test; `b09ff85`..`48c2d5d` 471 to 474, 1 lost: `displacement_is_one_triple_per_node_in_node_order`. False positives: 0. The extractor reads 475 names from 475 `#[test]` lines at 6e663e7.
+- 2026-10-24 headless: M1 accepted: every acceptance test has a machine oracle (O1, O2: script tests green; O3: measurement above), and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
