@@ -1,0 +1,254 @@
+# Plan #1077: Surface mesher
+
+Status: approved 2026-10-24
+Branch: `plan/1077-surface-mesher` PR: [#1096] Depends on: plan [#965] Roadmap: `agent_docs/roadmap.md`, row T
+
+## Problem
+
+rumi reads every fixture into `rumi-brep` (plan [#834]) and can query it (plan [#965]), but it cannot mesh one: the
+only surface mesh comes from Gmsh, a GPL subprocess (ADR-0005). The volume mesher (R6) needs a watertight surface mesh
+of each solid whose triangles carry the B-rep face tags, made in-house. Plan [#965] also left a fail-closed bug in the
+loop walk of the mass integration ([#1058]), the same walk the mesher does in parameter space, and the Onshape oracle
+tool's tests run in no gate ([#1057]).
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | A trim loop that crosses a closed surface's domain end is a valid B-rep and integrates | given a 1 rad pie-slice prism (r 5 mm, h 10 mm) whose cylindrical face lies on a `[0, 2π]` patch with pcurves at u in `[-0.5, 0.5]` and no seam, built through `BrepBuilder::new(BrepChecks)`, when it is built and `mass::properties` runs, then `build()` passes every `Check::BREP` check and volume is 125 mm³ and area 175 mm² within `MASS_OCCT_REL` (today: `PcurveOnEdge` fails, "the surface does not evaluate at the pcurve", and `mass` returns `Failed`, "a loop leaves the surface domain") | `closed-form` ½r²θh and rθh + 2rh + r²θ | `crates/rumi-validate/tests/mass_periodic.rs::sector_across_the_domain_end_integrates` |
+| O2 | `rumi-mesh-surf` meshes a planar solid watertight from its B-rep (walking skeleton) | given `bar.step` read by `rumi-step`, when `rumi_mesh_surf::mesh` runs on its solid, then the `SurfaceMesh` passes every `Check::SURFACE` check, it has six face tags, one per B-rep face, and its enclosed volume and area are 10000 mm³ and 4200 mm² within `MASS_OCCT_REL`. The E4-05 spec is approved | `closed-form` `fixtures/step/bar.geo`; `user` the E4-05 spec (ADR-0012) | `crates/rumi-mesh-surf/tests/fixtures.rs::bar_is_watertight_and_exact` |
+| O3 | Every fixture solid meshes watertight within the chord tolerance, matched to OCCT | given each `fixtures/step/*.step` (bar, two_slab, cutters, overlap3, sphere, triplet, the Cooke) and its `<stem>.mass.json`, paired with `rumi-step`'s solids as `crates/rumi-step/tests/fixtures.rs` pairs them, when every solid is meshed at the spec's default chord and angle tolerance, then each mesh passes `Check::SURFACE`; every node lies on its face within the face's tolerance and every triangle's centroid within the chord tolerance (`query::closest_point`); each solid's mesh area and enclosed volume match its OCCT record within the spec's chord-derived bound (a new `rumi-core::tolerance` constant), or within `MASS_OCCT_BSPLINE_REL` where it is larger for a solid with a B-spline face (routed as `fixtures.rs`'s `has_bspline` routes, ADR-0029); every face's insertion loop ends within its budget (the Cooke row's kill signal: a face that does not meet the chord without a point on a trim boundary) | `reference` OCCT `occ.getMass` through `step_import` (`<stem>.mass.json`, ADR-0004); `property` the surface checks and the sag bound | `crates/rumi-mesh-surf/tests/fixtures.rs::every_fixture_meshes_watertight_within_chord` |
+| O4 | The same meshes match Onshape's tessellation, and the gate runs the Onshape tool's tests | given `fixtures/step/<stem>.tess.json` (Onshape `tessellatedfaces` at the same chord and angle tolerance, per part by STEP product name), when each solid's rumi mesh is compared with its part's Onshape facets, then the symmetric vertex-to-triangle distance is within twice the chord tolerance (both lie within it of the true surface) and the areas agree within O3's bound (B-spline solids at `MASS_OCCT_BSPLINE_REL`, as ADR-0030 routes Onshape); and `scripts/test-scripts.sh` runs `tools/oracle-onshape`'s unittest suite | `fixture` Onshape `GET /api/v<k>/partstudios/d/{did}/m/{mid}/e/{eid}/tessellatedfaces` through `tools/oracle-onshape/tess.py` (E3-11), the document and microversion ids in each file | `crates/rumi-mesh-surf/tests/onshape.rs::meshes_match_onshape_tessellation` |
+
+## Non-goals
+
+- E3-10 healing (sew faces within tolerance, fix trim gaps, report what changed) and the row's "a fixture with a gap
+  sews and reports what changed": moved to a new row "B-rep healing" after T, which carries that exit (headless,
+  Change log). It needs its own `[SPEC]` and its own gap fixture, and no fixture here needs it: each shared edge is
+  sampled once, so a 3D gap between two faces' surfaces within the edge tolerance cannot open the mesh.
+- OCCT's or Gmsh's tessellation as a second mesh oracle (E3-07's `tessellate`): OCCT's mass properties (O3) and Onshape's
+  tessellation (O4) are R5's and R6's references here; `tessellate` waits for a consumer that needs a mesh-to-mesh diff.
+- A `rumi` CLI or MCP tool, and the volume mesher consuming the mesh: "Volume mesher" (it adds the tool with its
+  `rumi-jobs` run, ADR-0010). The demo writes VTK from an example, not a tool.
+- Quality (min angle) targets on the surface mesh: R6's thresholds are the tet mesh's; spade's angle limit is a spec
+  parameter, not an outcome.
+- [#987] (the Cooke's `bbox` in about 4 s): the mesher classifies inside/outside by the CDT's constraint edges
+  (`refine`'s `exclude_outer_faces`), not `bbox`'s winding, so its Deferred condition ("the per-face loop needs the
+  summary well under a second") does not hold here. Stays deferred.
+- The `query.rs` nits [#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989]: T edits `query.rs` only to make
+  its period helper public (M1), not the lines they name.
+- `scripts/check.sh --fast` running the Python suites on a `tools/` change: the trigger is in `check.sh`, a file
+  `director/merge.sh` refuses to merge headless; the full gate (`scripts/push.sh`) runs them.
+- Face tags from STEP names (E3-09 v2): an untagged face gets ADR-0032's id tag.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#1058] | absorb | M1, reused as its fix item |
+| [#1059] | absorb | M1, in [#1058]'s item: `mass.rs` takes the period and per-span sampling from `query.rs`'s helpers (its Deferred condition: the next item editing `mass.rs`) |
+| [#1057] | absorb | M4, reused as its gate item (T edits `tools/oracle-onshape`) |
+| [#987] | related | Non-goals |
+| [#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989] | related | Non-goals |
+| [#1006], [#1060] | related | `rumi-step` test files T does not edit |
+| [#302] | related | the surface checks get their own coincident-node check (a spatial hash from the start); the volume check stays |
+| [#94], [#711], [#859] | related | Gmsh path and `VolumeMesh`; T adds a type beside it |
+
+## Constraints and assumptions
+
+- Clean room (ADR-0002): parametric CDT and refinement from papers (Chew 1989, Ruppert 1995, Shewchuk 2002) and
+  spade's own docs and source (MIT OR Apache-2.0); truck-meshalgo (Apache-2.0) and ogeom-mesh may be read as design
+  references. No Gmsh, OCCT (BRepMesh) or Netgen source.
+- spade 2.15.1 (crates.io, 2026-10-24: MIT OR Apache-2.0, no `rust-version`; deps hashbrown, num-traits, robust 1.2,
+  smallvec) is already the workspace's `spade = "2"` and the "Depend" row of `06-licenses.md` and `10-solver-options.md`:
+  not a new dependency, but no crate uses it yet, so `Cargo.lock` changes (full gate). Read from its source
+  (`delaunay_core/refinement.rs`, `cdt.rs`): `refine(RefinementParameters)` with `keep_constraint_edges()` never splits
+  a constraint; `exclude_outer_faces(true)` marks faces outside the constraints by odd winding (holes too) in
+  `RefinementResult::excluded_faces`, and is the only public route to that classification (`calculate_outer_faces` is
+  private), so the CDT item calls `refine` with `with_max_additional_vertices(0)`; a plain `insert` on a constraint
+  edge splits it silently, so every interior insertion first `locate`s and skips an `OnEdge` hit; refinement is by uv
+  area and angle only, so curvature sizing is rumi's own insertion loop.
+- spade decides orientation and in-circle internally (through `robust`, the crate `rumi-predicates` wraps), not through
+  `rumi-predicates` (ADR-0007): ADR-0031 records that, `proposed` until M2 exercises it.
+- `rumi-validate`'s `PcurveOnEdge` evaluates the surface at the raw pcurve `uv` (`crates/rumi-validate/src/brep/tolerance.rs:78-80`),
+  and `rumi_nurbs::Surface::evaluate` refuses a parameter past its knot range, so no checked B-rep can have a loop
+  across a closed surface's domain end today: [#1058] is unreachable until the checker evaluates a closed direction at
+  `u mod P`, which M1 adds (spec E1-06's `PcurveOnEdge` row gains the sentence).
+- `rumi-step` sets no face tags (`Face::tag` is `None` on every fixture). ADR-0032 names the mesh tag of an untagged
+  face (proposed: `brep:<face index>`, stable for one read) and `CONVENTIONS.md`, Meshes, gains the line; tagged faces
+  keep theirs.
+- Onshape (verified from `https://cad.onshape.com/api/openapi`, version 1.222, 2026-10-24): `GET
+  /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces` (`getPartStudioFaces`, "Coordinates are in meters"),
+  query `chordTolerance`, `angleTolerance`, `maxFacetWidth` (numbers, no unit or default documented), `partId`,
+  `faceId`, `outputIndexTable`, `outputVertexNormals`, `outputFacetNormals` (default true), `outputErrorFaces`;
+  response `bodies[]` with faces whose `facets[]` carry `vertices`, `indices`, `normal`. The tolerances' units and the
+  path's version are unverified: `tess.py` pins them from the live run and refuses unless the sphere's facet vertices
+  lie on r = 10 mm and its facets' sag stays within the requested chord, as `mass.py` checks its closed forms.
+- The Onshape keys are in this clone's `.env` (ignored, checked 2026-10-24): an agent runs `tess.py`, as Q's masses.
+  A host without them escalates at M4's goldens item. Each run leaves seven scratch documents, as `mass.py` does.
+- Golden size: a fixture under 5 MB (E0-05's policy). The spec picks a chord tolerance at which the Cooke's goldens
+  fit; `fixtures/` files are added, never modified (`scripts/check-immutable.sh`), so git is their hash guard.
+- `rumi-mesh-surf` depends on `rumi-brep`, `rumi-mesh`, `rumi-core`, `rumi-validate` (debug-build checks, as
+  `rumi-step` and `rumi-mesh-gmsh` already depend on it) and spade; `rumi-step` as a dev-dependency (tests, example).
+  `rumi-validate` already depends on `rumi-mesh`, so `SurfaceMesh` adds no edge.
+- Size: P ran 66 items against 16 planned (Facts for later rows); expect review and CR items on top of these 19.
+
+## Decisions
+
+- Relies on: ADR-0002, ADR-0005 (`proposed`: T exercises its surface half; the verdict stays with "Volume mesher", R6),
+  ADR-0007, ADR-0009, ADR-0011, ADR-0012, ADR-0014 (output ends at fields on tagged faces), ADR-0021, ADR-0026,
+  ADR-0027, ADR-0029, ADR-0030.
+- Writes (M2's design item, both `proposed`, verdict at M2's demo):
+  - ADR-0031: spade's internal exact predicates make the per-face CDT's orientation and in-circle decisions; rumi's own
+    decisions (inside a trim, node on an edge) go through `rumi-predicates`. Alternative: an own CDT on
+    `rumi-predicates` (Triangle is off limits, ADR-0016).
+  - ADR-0032: the mesh tag of an untagged B-rep face. Alternative: refuse an untagged face (`NotImplemented`), which
+    meshes no fixture until E3-09 v2.
+- Core changes, approved with the plan:
+  - `Cargo.toml`: `members` gains `crates/rumi-mesh-surf`; `[workspace.dependencies]`' `spade` line gains its verified
+    comment (`2.15.1`), no version change.
+  - `rumi-core::tolerance`: the mesher's default chord and angle tolerances and O3's area and volume bound (each with
+    unit, kind and justification), added, none changed.
+  - Approved spec E1-06: `PcurveOnEdge` evaluates a closed direction at `u mod P` (M1).
+  - `CONVENTIONS.md`, Meshes: the untagged face's tag (ADR-0032).
+  - `agent_docs/oracles/onshape-manual.md`: the tessellation step (E3-11).
+  - `scripts/tests/oracle-onshape.test.sh` and `scripts/tests/render.test.sh` (new, under `scripts/`, [#1057]).
+  - Public API phos-core may consume: `rumi_mesh::SurfaceMesh`, `rumi_brep::query`'s period helper made public, and
+    `rumi_validate::Check`'s new variants (additive; `Check` is `#[non_exhaustive]`, `Check::ALL` unchanged, so
+    ADR-0021's pinned lists do not move).
+
+## Milestones
+
+### M1: Periodic loops integrate GitHub: `P1077 M1: Periodic loops integrate`
+
+Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failures quoted, then green). Proves: O1
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1079] | O1 acceptance test, skipped: the pie-slice prism built through `BrepBuilder::new(BrepChecks)`, its expected values from the closed form | forced (`workflow.md`, TDD: the first item writes them skipped); in `rumi-validate`'s tests because `BrepChecks` checks the hand-built B-rep there ([#1003]: `rumi-brep`'s own tests cannot); considered `rumi-brep/tests` with `NoChecker`, which leaves the fixture unchecked | `crates/rumi-validate/tests/mass_periodic.rs` | `sector_across_the_domain_end_integrates` (ignored) | |
+| [#1080] | `PcurveOnEdge` evaluates a closed direction at `u mod P`, through `rumi_brep::query`'s period helper made public (`surface_periods` and a wrap into the domain); spec E1-06's row says so | the one helper `query.rs` already has because the mass fix and the mesher's lift need the same wrap; considered a copy in `rumi-validate`, a third period computation beside [#1059]'s two | `crates/rumi-brep/src/query.rs`, `crates/rumi-validate/src/brep/tolerance.rs`, `agent_docs/specs/E1-06-onbrep-port.md` | `tolerance.rs` unit: a cylinder trim with pcurves at u in `[-0.5, 0.5]` passes; the same at v past an open direction's end still fails | above |
+| [#1058] reuse | Extend `F` periodically in a closed direction instead of clamping: `F(u + kP, v) = F(u, v) + k·F(u1, v)` with the surface evaluated at `u mod P`; `mass.rs` takes its period and per-span sampling from `query.rs`'s helpers ([#1059]); unskip O1 | the issue's fix because the antiderivative is exact under a whole-period shift, so no loop is cut at the seam; considered splitting the loop at the domain end, which adds seam trims the B-rep does not have | `crates/rumi-brep/src/mass.rs`, `crates/rumi-validate/tests/mass_periodic.rs` | `sector_across_the_domain_end_integrates`; `mass.rs` unit: a loop shifted by a whole period gives the same integral | above |
+
+### M2: Walking skeleton: the bar GitHub: `P1077 M2: Walking skeleton: the bar`
+
+Demo: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk` prints
+`bar: 1 solid, 6 faces, 1077 nodes, <m> triangles, surface checks pass`; then
+`python3 tools/render/render.py target/bar-surf.vtk --cell face target/bar-surf.png` draws it coloured by face (image
+on the PR). Proves: O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1081] | E4-05 spec `agent_docs/specs/E4-05-surface-mesher.md` from `TEMPLATE.md` (inputs: a solid, chord and angle tolerance; edge-first sampling; uv pull-back; spade CDT and the `refine` classification; the insertion loop and its budget; seams and singular trims; orientation by `Face::reversed`; the default tolerances and O3's bound from the chord; the Onshape tolerance mapping and golden chord; `Error::NotImplemented` for anything unsupported), ADR-0031 and ADR-0032 `proposed` with their `dev_docs/adr/` symlinks and `zensical.toml` nav lines, and `CONVENTIONS.md`'s tag line. The user approves the spec on the issue | forced (ADR-0012: an `[SPEC]` item writes its spec before code; the roadmap's E4-05 is `[SPEC] [ORACLE]`; `workflow.md`, Docs: each ADR has its symlink and nav line) | `agent_docs/specs/E4-05-surface-mesher.md`, `agent_docs/adr/0031-spade-cdt-predicates.md`, `agent_docs/adr/0032-untagged-face-tags.md`, `dev_docs/adr/0031-*.md`, `dev_docs/adr/0032-*.md`, `zensical.toml`, `CONVENTIONS.md` | none (docs; `user` approval on the issue; the site build in the full gate) | M1 |
+| [#1082] | `rumi_mesh::SurfaceMesh` (nodes; triangles by face tag, outward, the same `BTreeMap<String, Vec<[usize; 3]>>` shape as `VolumeMesh::boundary`; shells) and a legacy VTK writer for it (Tri3, cell data `face` = tag index) | `VolumeMesh::boundary`'s shape because `face_nodes` and the VTK cell writer then generalise; considered a `VolumeMesh` with empty `tets`, which fails `Euler` and `Watertightness` by construction | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-mesh/src/vtk.rs` | `vtk.rs` unit: a tetrahedron's four triangles write the expected legacy VTK text (`oracle: spec` VTK file formats, Tri3 = 5) | above |
+| [#1083] | `render.py --cell <field>` colours by a cell-data field | an option on the repo's renderer because every demo image comes from it; considered pyvista inline in the demo, a script no test covers | `tools/render/render.py`, `tools/render/test_render.py` | `test_render.py`: a two-cell mesh with `face` cell data renders two colours | above |
+| [#1084] | Surface checks in `rumi-validate`: `Check::{ClosedManifold, SurfaceOrientation, SurfaceCoincident, SurfaceEuler}`, `Check::SURFACE`, `Validate for SurfaceMesh`: each undirected edge in exactly two triangles of opposite direction, no coincident node (spatial hash at `COINCIDENT`), signed volume > 0 per shell (`rumi-predicates`), V − E + F = 2 per shell; reuses `mesh.rs`'s skin edge pairing and `Site::Triangle` | a separate check list because ADR-0021 pins `Check::ALL` in tests and a surface mesh has no tets; considered extending `Check::ALL`, which edits ADR-0021's assertions (`tests-changed-approved`) for no gain | `crates/rumi-validate/src/surface.rs`, `crates/rumi-validate/src/lib.rs` | `tests/surface.rs` (new, `oracle: closed-form` a tetrahedron, an octahedron, one flipped triangle, one missing triangle, a duplicated node) | above |
+| [#1085] | Crate `rumi-mesh-surf` (README, `Params { chord, angle }`, `mesh(&Brep, SolidId, &Params) -> Result<SurfaceMesh, Error>` returning `NotImplemented`), workspace member, spade's verified comment, the `mesh_fixture` example; O2 acceptance test skipped | forced (CLAUDE.md, Commands: each plan adds its crates to `members`; `workflow.md`, TDD: the first item writes them skipped); its own crate because the README's layer diagram names `rumi-mesh-surf`; considered a module in `rumi-mesh`, which would make the data crate depend on `rumi-brep` and spade | `Cargo.toml`, `crates/rumi-mesh-surf/{Cargo.toml,README.md,src/lib.rs,examples/mesh_fixture.rs}`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` (ignored) | above |
+| [#1086] | Edge sampling: each B-rep edge sampled once to the chord and angle tolerance (the sag of each chord on `Curve3D`, a node at each vertex), cached by `EdgeId` | edge-first because one sample list per edge is what makes adjacent faces conform (ADR-0005; roadmap Risks: edge-first meshing); considered per-face boundary sampling then snapping, which the Risks table names only as the fallback | `crates/rumi-mesh-surf/src/edges.rs` | unit: a straight edge is two nodes; a circle of r 10 at chord 0.01 mm has every chord's sag ≤ 0.01 (closed-form r(1 − cos θ/2)) | above |
+| [#1087] | Per-face CDT: map each loop's edge samples into uv through its trim by the linear trim-to-edge parameter map `PcurveOnEdge` validates (inversion only for a sample that misses by more than the edge tolerance), constrain them in a spade CDT, classify with `refine(exclude_outer_faces(true), keep_constraint_edges(), with_max_additional_vertices(0))`, lift to 3D, orient by `Face::reversed` | the checked parameter map because `PcurveOnEdge` already bounds it to the edge tolerance; considered inversion for every sample, a Newton solve per node for nothing; spade's CDT because it is the workspace dependency E4-05 names; considered ear clipping, which cannot take the interior points of M3 | `crates/rumi-mesh-surf/src/face.rs` | unit: a planar square face with a square hole gives triangles whose area is outer − hole | above |
+| [#1088] | Assemble a solid: faces' triangles over shared edge nodes into one `SurfaceMesh`, tags per face (ADR-0032), the surface checks in debug builds; unskip O2 | node identity from the edge cache because a coordinate merge could weld nodes of different edges; considered a coincident-node merge (the Gmsh path's, [#711]'s hazard) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` | above |
+
+### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
+
+Demo: `mesh_fixture` and `render.py --cell face` on `sphere.step`, `triplet.step` and the Cooke (the Cooke's lens caps
+close up), and O3's per-solid table (nodes, triangles, area and volume against OCCT, worst centroid sag) on the PR.
+Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1089] | O3 acceptance test skipped, and the spec's tolerance constants in `rumi-core::tolerance` (chord, angle, O3's area and volume bound, each justified by the spec's derivation) | forced (`workflow.md`, TDD; CLAUDE.md, Invariants: tolerances live in one place) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` (ignored) | M2 |
+| [#1090] | Curvature insertion: where a triangle's lifted centroid misses the surface by more than the chord, or its corner normals differ by more than the angle, `locate` its uv centroid and `insert` it unless it is `OnEdge` of a constraint; repeat to the spec's budget, then classify again; a face over budget is `Error::Failed` naming it | rumi's loop on spade's `insert` because spade refines by uv area and angle only, blind to 3D sag; considered `with_max_allowed_area` alone, which over-refines flat regions and misses stretched patches | `crates/rumi-mesh-surf/src/refine.rs` | unit: a sphere octant patch meets the chord at every centroid (closed-form sag on r 10); a point on a constraint edge is skipped | above |
+| [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
+| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | above |
+
+### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
+
+Demo: `python3 -I tools/oracle-onshape/tess.py` (exit 0, one `<stem>.tess.json` per fixture with its document and
+microversion ids, the sphere's facet radii within the chord), then `cargo test -p rumi-mesh-surf --test onshape` with
+its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh` printing `oracle-onshape: pass` and
+`render: pass` (or `render: skip ([#1078]: ...)` where pyvista is missing). Proves: O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1093] | O4 acceptance test skipped: read `<stem>.tess.json`, compare per part (by product name) with the rumi mesh of that solid, symmetric vertex-to-triangle distance and area | forced (`workflow.md`, TDD); per part, not per face, because Onshape's face ids do not map to `rumi-brep` faces; considered a face map, which needs E3-09 v2 | `crates/rumi-mesh-surf/tests/onshape.rs` | `meshes_match_onshape_tessellation` (ignored) | M3 |
+| [#1057] reuse | `scripts/tests/oracle-onshape.test.sh` and `scripts/tests/render.test.sh` run `python3 -I -m unittest discover -s tools/<dir> -p 'test_*.py'`; `render` exits 77 with `skip: [#1078]: setup.sh does not install pyvista` when `import pyvista` fails | one test file per suite because `scripts/test-scripts.sh` runs every `scripts/tests/*.test.sh` and reads exit 77 as a skip (its header); considered editing `test-scripts.sh`, which would special-case two suites in the runner | `scripts/tests/oracle-onshape.test.sh`, `scripts/tests/render.test.sh` | both pass under `sh scripts/test-scripts.sh`; a canned failing `test_*.py` in a temp dir turns `oracle-onshape` red | above |
+| [#1094] | `tools/oracle-onshape/tess.py`: for each fixture, `mass.py`'s scratch import (imported helpers, not copied), then `tessellatedfaces` at the spec's chord and angle, written as `fixtures/step/<stem>.tess.json` (mm, per part: vertices, triangles; ids for provenance); refuses on the sphere's radius or sag check; README (scratch documents stay) and `onshape-manual.md` gain the step | `mass.py`'s import and auth reused because the protocol is the same and they are verified live; considered a manual export from the Onshape UI, which loses the ids and the fixed tolerances (E3-11) | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md`, `agent_docs/oracles/onshape-manual.md` | `test_tess.py` (offline: request fields, m to mm on a canned reply, the sphere refusal) | above |
+| [#1095] | Run `tess.py` live, commit the seven `<stem>.tess.json`, unskip O4 | forced (`workflow.md`, TDD: the last item unskips; E3-11: goldens are recorded, not computed) | `fixtures/step/*.tess.json`, `crates/rumi-mesh-surf/tests/onshape.rs` | `meshes_match_onshape_tessellation` | above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| A trimmed B-spline face of the Cooke does not meet the chord without a point on a trim boundary (kill row T / R6) | the Cooke fails O3 (a face over its insertion budget) | the orchestrator escalates the kill question at once (edge-first is already the shape; next: Gmsh's `tessellate` as v2's surface mesh, or continue) |
+| Edge and pcurve parameters disagree beyond the edge tolerance (fitted pcurves, ADR-0029's cubic fit) | uv samples off the 3D samples | inversion fallback per sample; O3's node-on-face and centroid checks catch it |
+| Onshape's chord unit or semantics differ from rumi's | O4 compares different meshes | `tess.py`'s sphere sag check refuses before any golden is written |
+| The Cooke's goldens over 5 MB | E0-05's fixture policy | the spec picks the golden chord from the Cooke's area; the item stops and returns a CR if a file is over |
+| Stretched uv patches make the insertion loop long | slow tests | the spec's budget per face; `Error::Failed` past it, never a silent coarse face |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-24 headless: row T split; E3-10 healing and the exit "a fixture with a gap sews and reports what changed"
+  move to a new row "B-rep healing" after T, which keeps them whole (T as written was two specs, two `[SPEC]`
+  approvals and about 30 items; P's 4x overrun). T's exit becomes "Watertight surface meshes of the fixtures,
+  matched to OCCT and Onshape" (row: Choose, add or reorder rows).
+- 2026-10-24 headless: "matched to OCCT" is OCCT's mass properties (`<stem>.mass.json`, R5's existing oracle), not
+  OCCT's tessellation; `tessellate` stays unbuilt (row: Choose, add or reorder rows; scope inside the row).
+- 2026-10-24 headless: [#987], which the row absorbs, is related: its condition does not hold for a CDT mesher
+  (Non-goals) (row: Choose, add or reorder rows; scope inside the row).
+- 2026-10-24 headless: spade is not a new dependency (`[workspace.dependencies]` since fdfa5b4; "Depend" in
+  `06-licenses.md`; E4-05 names it), so no user decision (row: Choose, add or reorder rows).
+- 2026-10-24 critic (claude-fable-5-1), applied: 1 (O1's prism fails `PcurveOnEdge` today: M1 gains the checker
+  wrap item and spec E1-06's line); 2 ([#1057]'s Files are `scripts/tests/*.test.sh`, the skip cites an issue);
+  3 (classification only through `refine`); 4 (`locate` before `insert`); 5 (`render.py --cell`, a new item);
+  7 (the kill signal is the insertion budget, not a node count that `keep_constraint_edges` makes tautological);
+  8 (O4 names the gate); 9 (B-spline solids routed at `MASS_OCCT_BSPLINE_REL`, pairing as `fixtures.rs`); 10 (ADR
+  symlinks and nav lines); 11 (the untagged tag is ADR-0032 and a `CONVENTIONS.md` line); 12 (dependencies stated);
+  13 (README notes the scratch documents); Approach: the linear trim-to-edge map with inversion as fallback,
+  `mesh.rs`'s edge pairing reused, `SurfaceMesh` in `VolumeMesh::boundary`'s shape.
+- 2026-10-24 critic, rejected: 2's `check.sh:27` trigger (`check.sh` is a security trigger for `director/merge.sh`,
+  so the plan PR would not merge headless; the full gate runs the suites; Non-goals); 6's `(user)` on the split (the
+  roadmap's Decision rights give adding and reordering rows to the director, as P's split from "STEP reader and
+  OCCT oracle" was; the exit criterion moves whole to the new row, nothing is dropped).
+- 2026-10-24 headless: approved, 4 milestones, 19 work items, no contested Approach cell (row: Choose, add or
+  reorder rows).
+
+[#1003]: https://github.com/ELEOptics/rumi/issues/1003
+[#1004]: https://github.com/ELEOptics/rumi/issues/1004
+[#1005]: https://github.com/ELEOptics/rumi/issues/1005
+[#1006]: https://github.com/ELEOptics/rumi/issues/1006
+[#1007]: https://github.com/ELEOptics/rumi/issues/1007
+[#1012]: https://github.com/ELEOptics/rumi/issues/1012
+[#1013]: https://github.com/ELEOptics/rumi/issues/1013
+[#1057]: https://github.com/ELEOptics/rumi/issues/1057
+[#1058]: https://github.com/ELEOptics/rumi/issues/1058
+[#1059]: https://github.com/ELEOptics/rumi/issues/1059
+[#1060]: https://github.com/ELEOptics/rumi/issues/1060
+[#1079]: https://github.com/ELEOptics/rumi/issues/1079
+[#1080]: https://github.com/ELEOptics/rumi/issues/1080
+[#1081]: https://github.com/ELEOptics/rumi/issues/1081
+[#1082]: https://github.com/ELEOptics/rumi/issues/1082
+[#1083]: https://github.com/ELEOptics/rumi/issues/1083
+[#1084]: https://github.com/ELEOptics/rumi/issues/1084
+[#1085]: https://github.com/ELEOptics/rumi/issues/1085
+[#1086]: https://github.com/ELEOptics/rumi/issues/1086
+[#1087]: https://github.com/ELEOptics/rumi/issues/1087
+[#1088]: https://github.com/ELEOptics/rumi/issues/1088
+[#1089]: https://github.com/ELEOptics/rumi/issues/1089
+[#1090]: https://github.com/ELEOptics/rumi/issues/1090
+[#1091]: https://github.com/ELEOptics/rumi/issues/1091
+[#1092]: https://github.com/ELEOptics/rumi/issues/1092
+[#1093]: https://github.com/ELEOptics/rumi/issues/1093
+[#1094]: https://github.com/ELEOptics/rumi/issues/1094
+[#1095]: https://github.com/ELEOptics/rumi/issues/1095
+[#1096]: https://github.com/ELEOptics/rumi/issues/1096
+[#302]: https://github.com/ELEOptics/rumi/issues/302
+[#711]: https://github.com/ELEOptics/rumi/issues/711
+[#834]: https://github.com/ELEOptics/rumi/issues/834
+[#859]: https://github.com/ELEOptics/rumi/issues/859
+[#94]: https://github.com/ELEOptics/rumi/issues/94
+[#965]: https://github.com/ELEOptics/rumi/issues/965
+[#987]: https://github.com/ELEOptics/rumi/issues/987
+[#989]: https://github.com/ELEOptics/rumi/issues/989
