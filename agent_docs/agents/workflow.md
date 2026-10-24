@@ -28,7 +28,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | What | Where |
 | -- | -- |
 | Plan | `agent_docs/plans/<plan-issue>-<slug>.md`, from `agent_docs/plans/0000-template.md`. A plan that predates adoption keeps a date id, `YYYY-MM-DD-<slug>.md`, and has no plan issue |
-| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. Refer to a plan as `C (#<n>)` |
+| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. A pinned row (` on <host>` ending the Status cell) is never marked `next`, so it keeps its short name unless it had a letter before; its row pin survives every Status write. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. A pipe inside a cell is written backslash-pipe (`\|`): the format hook refuses a row wider than its header. Refer to a plan as `C (#<n>)` |
 | Plan issue | GitHub issue, label `plan`. Its number is the plan id `<n>` |
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
@@ -98,16 +98,27 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
 - **Several hosts** (the pin names two or more): a Mac works one plan at a time, and what it works it holds as a
   `claim/<key>` branch on GitHub, pushed by the director (the key is the plan's `Roadmap row: <letter>`, else `plan-<n>`). Each
   tick picks, in order: the open plan this Mac holds; a claim of this Mac's with no open plan (`/plan headless` runs again on that row);
-  an open plan nobody holds (claimed, then run); else, back on the default branch, the first `next` row nobody holds (claimed,
-  then planned). A plan or row another Mac holds is `skipped: claimed by <host>`, with no push. A Mac whose own plan is
+  an open plan nobody holds (claimed, then run); else, back on the default branch, the first row to plan: this Mac's pinned
+  rows first (Row pins below, with no claim), then the first unpinned `next` row nobody holds (claimed, then planned). A plan or row another Mac holds is
+  `skipped: claimed by <host>`, with no push. A Mac whose own plan is
   blocked on you idles: it takes no second plan. A claim whose host left the pin is taken over (a lease on its sha: one Mac wins), and
-  any Mac's tick deletes a claim whose row is `done`, whose plan issue is closed, or whose `roadmap-<sha7>` is of an older HEAD. A one-host pin pushes no claim.
+  any Mac's tick deletes a claim whose row is `done` or whose plan issue is closed; a `roadmap-<sha7>` is also deleted by any Mac once its host left the pin, and by its own host once its run is over and its key is not the HEAD, never on ancestry. A one-host pin pushes no claim.
+  - **Row pins**: a row whose Status cell (the last) is exactly `<word> on <host>` (`next on mac-b`, `later on mac-b`,
+    `active on mac-b`; `<host>` is a LocalHostName) is pinned to that Mac, read from the default branch's roadmap. Only that
+    Mac plans and works it, with no claim, under a one-host pin too; another Mac logs `skipped row: <key> (pinned to <host>)` and,
+    with nothing else to take, runs `/roadmap headless`. A host's pinned rows are its queue: with no open plan it takes the first
+    one whose word is not `done` or `active`, in roadmap order, whatever the word, before any claimable `next` row, so their
+    order in the roadmap is its work order; `/roadmap` never marks a pinned row `next` or picks it. The row pin outranks a claim:
+    an open plan whose row is pinned is worked only by its host, and any Mac's tick deletes a claim on a pinned row, and a row
+    claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin.
+    To pin a row, end its Status cell with ` on <host>` in a commit to the default branch; to unpin it, delete that. The tag
+    stays through every Status write (`/plan`'s `active`, `/orchestrate`'s `done`), and `/roadmap` leaves a pinned row's cell alone. Re-pin an `active` row only while no Mac runs it (`status.sh`).
 - **Between plans**: no open plan and no `next` row runs `/roadmap headless`, which picks the next row itself
   and commits the roadmap; a low push names the pick with its Change log line, and the next tick plans it. A
   run that picks nothing is not repeated at the same HEAD (one low push): edit or push the roadmap to wake it.
   Roadmap `Status: done` makes no run: it logs `idle: roadmap done` and pushes once (low); set `Status: active` or run `/roadmap` to wake it.
-  With several hosts, a Mac holding no claim runs `/roadmap headless` while other hosts' plans are open and no row is left to claim, one Mac per HEAD
-  (`claim/roadmap-<sha7>`); the others are `skipped: roadmap claimed by <host>`.
+  With several hosts, a Mac holding no claim runs `/roadmap headless` while other hosts' plans are open and no row is left to claim, one Mac per repo at a time, not one per HEAD
+  (`claim/roadmap-<sha7>`, claimed last, once the run can start, from a fresh read): while another pinned Mac holds a `roadmap-<sha7>` claim, whatever its HEAD, the others are `skipped: roadmap claimed by <host>`.
 - **Background runs**: each run goes in the background, so one tick serves every repo. A repo whose run is
   still going logs `skipped: running`. At most `DIRECTOR_MAX_RUNS` (default 2) run at once per Mac, set in
   `~/.config/cure/settings.env` ([Cap the director's runs](https://github.com/itrumper/cure/blob/main/dev_docs/operations.md#cap-the-directors-runs)
@@ -119,9 +130,9 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   (`<name>: /<skill> stopped, tree dirty`, at once, with the last lines of its output; under `MIN_FREE_GB` the title ends `, disk full (<n> GB free)`), `REPO_ROOT` in `~/.config/cure/settings.env` isn't `~`,
   `~/...` or an absolute path (`REPO_ROOT is not a folder path`, once a day; nothing runs until it is), the account's usage
   reached `DIRECTOR_LIMIT_PERCENT` (`usage limit: 5h at 83% of 80%, resets 14:00`, once per stretch, and again when the hold moves to the other window; runs wait) or `DIRECTOR_LIMIT_USD` (`usage limit: $5.20 of $5/day`) or fell under it
-  (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`), or a fresh executable took over 3 s to start (`<host>: Gatekeeper stall: a fresh executable took over 3 s`, once per stretch; runs are `skipped: gatekeeper stall`). Low: an answer was applied, a run failed, a plan issue
-  has no open PR (stale; a blocked one waits on its escalation instead, and routes /plan once answered), the tree was busy or dirty for 2 hours, `gh` failed, a workflow update failed
-  (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), a repo's path in `~/.config/cure/repos.txt`
+  (`usage under limit, runs resume`), or the disk is under `MIN_FREE_GB` after the tick's trim (`<host>: disk full, 2 GB free`, once per stretch; runs are `skipped: disk full (<n> GB free)`), or a fresh executable took over 3 s to start (`<host>: Gatekeeper stall: a fresh executable took over 3 s`, once per stretch; runs are `skipped: gatekeeper stall`), or a run failed on an expired Claude Code login (`<host>: Claude Code login expired`, once per stretch; runs are `skipped: auth` until the Keychain login is renewed) and when it is renewed (`<host>: Claude Code login renewed, runs resume`). Low: an answer was applied, a run failed, a plan issue
+  has no open PR (stale; a blocked one waits on its escalation instead, and routes /plan once answered), the tree was busy or dirty for 2 hours, `gh` failed, `claude update` failed (`<host>: claude update failed`, once a day, with the last lines of its output), a workflow update failed
+  (`~/Library/Caches/agent-director/<owner>_<name>.adopt.out` says why), the run's `/roadmap` pick wasn't read as next (`picked <row>, not read as next`; `<name>: /roadmap's row <row> doesn't read as next`), a roadmap push failed (`roadmap push failed`; `<name>: roadmap push failed`), a repo's path in `~/.config/cure/repos.txt`
   holds something that isn't its checkout (`skipped: not <owner/name>`; nothing is cloned over it), a line of
   `repos.txt` isn't `owner/name [tree=own] [path]` (`bad repos.txt line`, one push per line, logged as
   `skipped: bad line`; nothing runs for it), a repo that ran here lost its pin on the default branch
@@ -162,7 +173,7 @@ flowchart LR
   R -- ready PR --> P[push: ready<br>for review]
   R -- ready PR,<br>head CI failed,<br>first time --> H
   R -- ready PR,<br>behind its base,<br>once per head --> H
-  R -- plan or row<br>another Mac holds --> W
+  R -- plan or row another Mac<br>holds or is pinned to --> W
   R -- no plan,<br>no next row --> Q[headless /roadmap:<br>pick a row,<br>push naming it]
   Q --> W
   R -- otherwise --> H[headless /plan<br>or /orchestrate]
@@ -240,7 +251,7 @@ An oracle is where a test's expected values come from. It must not be the code u
 
 ## Writing for review
 
-PR bodies, issues and review, demo or deferral comments. The reader should find the point in one screen.
+PR bodies, issues and review or demo comments. The reader should find the point in one screen.
 
 - **TL;DR first**: anything longer than a few paragraphs opens with a one-line status, verdict or ask.
   Escalations meet this through their title (the question) and Options (recommended first).
@@ -286,7 +297,7 @@ An agent closes an issue only in one of these cases, with a comment giving the e
 - **Fixed elsewhere** by another closed issue or merged PR, linked. A split or a migrated issue cites the issues that now carry its scope.
 - **Moot**: a merged feature removed or changed the behaviour, so the issue can no longer happen. Link the PR and name the code that no longer does it.
 
-Agents never apply `wontfix`: only the user does, and closes that issue at the same time. Deferring is always allowed; a deferral reason names a condition it waits for, or "outranked by <row or issue>".
+Agents never apply `wontfix`: only the user does, and closes that issue at the same time. Deferring is always allowed. A deferral is recorded only in the roadmap's `## Deferred` table, never as an issue comment; its reason names a condition it waits for, or "outranked by <row or issue>".
 
 ## Commits
 
