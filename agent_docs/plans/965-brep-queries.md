@@ -173,6 +173,7 @@ Proves: O4, O5
 | [#1054] | Review M3 finding 6: each `props.json` matches its fixture's solids one to one, duplicates failing | a new test, because editing O5 needs an ADR (ADR-0011) and the check needs no mass computation; considered the assertion inside O5 | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::onshape_records_match_the_solids_one_to_one` (`fixture`) | none |
 | [#1055] | Review M3 finding 7: a bad `mass.json` names `mass.json` in `step_import`'s error | the error to the file it read because the message is the user's only clue; considered a doc note (the message still misleads) | `crates/rumi-mesh-gmsh/src/{step_import.rs,lib.rs}` | `step_import::tests::a_bad_mass_json_names_mass_json` | none |
 | [#1056] | Review M3 finding 9: O4's miss message prints the nearest free volume | the printout to its variable's name because a miss is read from it; considered renaming the variable `first` (a less useful message) | `crates/rumi-step/tests/fixtures.rs` | none (a failure printout; O4 green) | [#1054] |
+| [#1064] | Review M3 round 2 finding 1: `one_to_one` rejects a product key repeated on both sides | equal sorted neighbours rejected because its doc and O5's map need each key once; considered rewording the doc to a multiset (O5 would still pair two solids with one record) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::onshape_records_match_the_solids_one_to_one` (the `["a", "a"]` case) | none |
 
 ## Risks and spikes
 
@@ -278,6 +279,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: backlog [#1053], [#1054], [#1055] and [#1056] into M3 (row: milestone acceptance within the plan);
   [#1057]-[#1060] stay plain backlog issues (a Core `scripts/` change, a fail-closed hardening, a no-test refactor, a test
   speed-up within budget).
+- 2026-10-24 headless: review M3 round 2: 0 blocking; backlog [#1064] into M3 (row: milestone acceptance within the plan).
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -320,6 +322,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1058]: https://github.com/ELEOptics/rumi/issues/1058
 [#1059]: https://github.com/ELEOptics/rumi/issues/1059
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
+[#1064]: https://github.com/ELEOptics/rumi/issues/1064
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
