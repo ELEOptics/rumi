@@ -229,7 +229,7 @@ One bullet per entry (bare lines render as one paragraph).
   faster sweep goes with [#987]).
 - 2026-10-18 headless: [#1009]'s cell had the two timings swapped: `point_on_face` is about 250 ms and
   `closest_point` about 310 ms, as CR [#996] measured (row: Split, CR triage, commit order, wave dispatch).
-- 2026-10-18 headless: review M2 round 2 (2 blocking): accepted CR [#1010] (#1001's test passes without its guard) as item
+- 2026-10-18 headless: review M2 round 2 (2 blocking): accepted CR [#1010] ([#1001]'s test passes without its guard) as item
   [#1014], and CR [#1011] (the on-edge `uv` docs) as item [#1015], with spec E3-05:55-56 stating the `uv` that [#1000]
   returns so that O3 can compose the queries the user approved on [#992], as [#994] did (row: Split, CR triage, commit order,
   wave dispatch). [#1012] and [#1013] stay plain backlog issues (no-test refactors, as [#986]).
@@ -248,7 +248,27 @@ One bullet per entry (bare lines render as one paragraph).
   properties through the API with the user's keys from the gitignored repo-root `.env`; `onshape-manual.md` and
   `CLAUDE.md` Commands change with it), answering [#1020] once its comment is on this issue (row: Split, CR triage,
   commit order, wave dispatch).
+- 2026-10-24 [#1020] (user): superseded by CR [#1025], whose item [#1026] posts the Onshape comment on [#965]
 
+[#1000]: https://github.com/ELEOptics/rumi/issues/1000
+[#1001]: https://github.com/ELEOptics/rumi/issues/1001
+[#1002]: https://github.com/ELEOptics/rumi/issues/1002
+[#1003]: https://github.com/ELEOptics/rumi/issues/1003
+[#1007]: https://github.com/ELEOptics/rumi/issues/1007
+[#1008]: https://github.com/ELEOptics/rumi/issues/1008
+[#1009]: https://github.com/ELEOptics/rumi/issues/1009
+[#1010]: https://github.com/ELEOptics/rumi/issues/1010
+[#1011]: https://github.com/ELEOptics/rumi/issues/1011
+[#1012]: https://github.com/ELEOptics/rumi/issues/1012
+[#1013]: https://github.com/ELEOptics/rumi/issues/1013
+[#1014]: https://github.com/ELEOptics/rumi/issues/1014
+[#1015]: https://github.com/ELEOptics/rumi/issues/1015
+[#1016]: https://github.com/ELEOptics/rumi/issues/1016
+[#1017]: https://github.com/ELEOptics/rumi/issues/1017
+[#1019]: https://github.com/ELEOptics/rumi/issues/1019
+[#1020]: https://github.com/ELEOptics/rumi/issues/1020
+[#1025]: https://github.com/ELEOptics/rumi/issues/1025
+[#1026]: https://github.com/ELEOptics/rumi/issues/1026
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
@@ -313,25 +333,3 @@ One bullet per entry (bare lines render as one paragraph).
 [#997]: https://github.com/ELEOptics/rumi/issues/997
 [#998]: https://github.com/ELEOptics/rumi/issues/998
 [#999]: https://github.com/ELEOptics/rumi/issues/999
-[#1000]: https://github.com/ELEOptics/rumi/issues/1000
-[#1001]: https://github.com/ELEOptics/rumi/issues/1001
-[#1002]: https://github.com/ELEOptics/rumi/issues/1002
-[#1008]: https://github.com/ELEOptics/rumi/issues/1008
-[#1009]: https://github.com/ELEOptics/rumi/issues/1009
-[#1003]: https://github.com/ELEOptics/rumi/issues/1003
-[#1004]: https://github.com/ELEOptics/rumi/issues/1004
-[#1005]: https://github.com/ELEOptics/rumi/issues/1005
-[#1006]: https://github.com/ELEOptics/rumi/issues/1006
-[#1007]: https://github.com/ELEOptics/rumi/issues/1007
-[#1010]: https://github.com/ELEOptics/rumi/issues/1010
-[#1011]: https://github.com/ELEOptics/rumi/issues/1011
-[#1012]: https://github.com/ELEOptics/rumi/issues/1012
-[#1013]: https://github.com/ELEOptics/rumi/issues/1013
-[#1014]: https://github.com/ELEOptics/rumi/issues/1014
-[#1015]: https://github.com/ELEOptics/rumi/issues/1015
-[#1016]: https://github.com/ELEOptics/rumi/issues/1016
-[#1017]: https://github.com/ELEOptics/rumi/issues/1017
-[#1019]: https://github.com/ELEOptics/rumi/issues/1019
-[#1020]: https://github.com/ELEOptics/rumi/issues/1020
-[#1025]: https://github.com/ELEOptics/rumi/issues/1025
-[#1026]: https://github.com/ELEOptics/rumi/issues/1026
