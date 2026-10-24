@@ -258,6 +258,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: accepted CR [#1034] (the orchestrator's live `mass.py` run for [#978]: the translation is `DONE` but the scratch
   document holds only a `BLOB`, "no new Part Studio after the import") as item [#1035], `After` of [#978]: it repairs the tool CR [#1025]
   accepted, and the oracle and the acceptance tests are unchanged (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: CR [#1041] ([#979]'s worker: O4 passes; O5 misses the provisional `MASS_ONSHAPE_REL` 1e-5 on `triplet`, up to
+  7.6e-5, and the Cooke, up to 1.7e-3, while the analytic fixtures match Onshape to 1.2e-15) changes an acceptance test and
+  touches kill criterion Q / R5: escalated to the user as [#1042]; [#979] parked.
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -285,6 +288,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1032]: https://github.com/ELEOptics/rumi/issues/1032
 [#1034]: https://github.com/ELEOptics/rumi/issues/1034
 [#1035]: https://github.com/ELEOptics/rumi/issues/1035
+[#1041]: https://github.com/ELEOptics/rumi/issues/1041
+[#1042]: https://github.com/ELEOptics/rumi/issues/1042
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
