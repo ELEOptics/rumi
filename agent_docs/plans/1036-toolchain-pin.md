@@ -1,7 +1,7 @@
 # Plan [#1036]: Toolchain pin
 
-Status: approved 2026-10-24
-Branch: `plan/1036-toolchain-pin` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row R
+Status: done 2026-10-24
+Branch: `plan/1036-toolchain-pin` PR: #1040 Depends on: none Roadmap: `agent_docs/roadmap.md`, row R
 
 ## Problem
 
@@ -95,6 +95,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: M1 not accepted headless: O2's laptop run is [HUMAN], so a demo request goes to the user (row: milestone acceptance within the plan).
 - 2026-10-24 [#1047] (user): go
 - 2026-10-24 headless: catch-up merge `48c2d5d` (conflict in `elastic.rs`); review M1 round 4: CR [#1061] (merge dropped main's test, blocking) accepted as item [#1062]; backlog [#1063] (`check-immutable.sh` gap, Core) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: review M1 round 5: 0 blocking, nothing pulled in; CR [#1061] resolved by [#1062] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: `CLAUDE.md` commands re-verified on MacMini2 after the catch-up: full `scripts/check.sh` and `scripts/check.sh --fast` green (Gmsh venv on `PATH`), `rumi tools` lists the tools, `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural` are `rumi-mcp`'s bins, `docs/agent-guide.md` exists; `scripts/setup.sh` (from `main`) parses and is executable, not run (it installs tools; every tool it installs is present, since the gate is green).
+- 2026-10-24 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
+- 2026-10-24: Status done.
 
 [#1027]: https://github.com/ELEOptics/rumi/issues/1027
 [#1028]: https://github.com/ELEOptics/rumi/issues/1028
