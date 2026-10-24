@@ -261,6 +261,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: CR [#1041] ([#979]'s worker: O4 passes; O5 misses the provisional `MASS_ONSHAPE_REL` 1e-5 on `triplet`, up to
   7.6e-5, and the Cooke, up to 1.7e-3, while the analytic fixtures match Onshape to 1.2e-15) changes an acceptance test and
   touches kill criterion Q / R5: escalated to the user as [#1042]; [#979] parked.
+- 2026-10-24 [#1042] (user): accept
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
