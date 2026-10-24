@@ -65,5 +65,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 - `Dihedral`: an angle in radians (`radians()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.
 
 ## Test
-`cargo test -p rumi-validate`. The fixture-mesh acceptance tests are in
+`cargo test -p rumi-validate`. `tests/toolchain.rs` checks that `rustc` and `cargo clippy` are the release
+`rust-toolchain.toml` pins. It runs by default (no `--include-ignored`) and fails naming both releases when an
+override or a non-rustup `cargo` runs a release other than the pinned one.
+The fixture-mesh acceptance tests are in
 `crates/rumi-mesh-gmsh/tests/validated_meshes.rs` (they mesh with Gmsh).

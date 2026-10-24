@@ -7,6 +7,7 @@ manual and binary only.
 ## Setup (once per Mac, then once per clone)
 
 conda-forge ships a prebuilt `calculix` for osx-arm64; Homebrew has no formula (plan #472, user decision #474).
+`scripts/setup.sh` runs these steps and checks the version (CR #1028). By hand:
 
 ```sh
 brew install micromamba                                                             # once per Mac
@@ -20,6 +21,7 @@ The binary is `ccx`. No `PATH` export is needed: `rumi-ccx` runs `tools/oracle-c
 A test that needs CalculiX fails, never skips, when neither binary reports version 2.23.
 
 ## Changing the pin
-Edit the `calculix=` version above and `CCX_VERSION` in `crates/rumi-ccx/src/lib.rs` together; the crate
+Edit the `calculix=` version above, `CCX_VERSION` in `scripts/setup.sh` and `CCX_VERSION` in
+`crates/rumi-ccx/src/lib.rs` together; the crate
 refuses any other version. Re-derive `XCHECK_T` and `XCHECK_U_REL` (`rumi-core::tolerance`) from the new
 version's `*NODE PRINT` format.

@@ -39,3 +39,15 @@ if [ "$got" = 1 ]; then
 else
   echo "FAIL exit $got (want 1); $out"; exit 1
 fi
+
+# a label whose name only begins with the approved name does not excuse the same hit (no reset: it would empty the hits)
+cat > bin/gh <<'SH'
+#!/usr/bin/env sh
+echo '{"labels":[{"name":"tests-changed-approved-later"}]}'
+SH
+if out=$(sh scripts/check-immutable.sh 2>&1); then got=0; else got=1; fi
+if [ "$got" = 1 ]; then
+  echo "ok   a label named tests-changed-approved-later does not excuse a hit"
+else
+  echo "FAIL exit $got (want 1); $out"; exit 1
+fi

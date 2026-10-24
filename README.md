@@ -117,4 +117,4 @@ fixtures/                 (planned) STEP, meshes, optics files; corpus fetched b
 ## Working on it
 
 Agent work follows `agent_docs/agents/workflow.md`: `/plan` scopes a roadmap row into a plan, `/orchestrate`
-runs it one work-item issue and one commit at a time. Once per clone: `git config core.hooksPath .githooks`.
+runs it one work-item issue and one commit at a time. Once per clone: `scripts/setup.sh` (git hooks and the gate's tools).

@@ -8,6 +8,10 @@
 # and passes; each added line excuses one removed copy. Only after a hit does it ask GitHub
 # (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; the label counts
 # only as a `"name"` value, not as text in another label's description; no PR counts as no label.
+# It also fails on a removed `#[test]` function: the names under crates/*.rs form a multiset (a count per
+# name, any file), read from the merge base and from the working tree with untracked files, and a name
+# whose count fell is a hit, so a deleted test, a renamed one (the old name's count fell) and a deleted
+# file all fail, while a test moved to another file under crates/ passes.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -124,7 +128,40 @@ awk -v untracked="$tmp/untracked" -v ASSERT='(^|[^A-Za-z0-9_])(prop_)?assert(_eq
       }' "$tmp/diff" > "$tmp/hits-assert" || exit 1
 git -c core.quotePath=false diff --name-status --no-renames "$base" -- fixtures > "$tmp/names" || exit 1
 awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1\tfixture" }' "$tmp/names" > "$tmp/hits-fixture" || exit 1
-sort -u "$tmp/hits-assert" "$tmp/hits-fixture" > "$tmp/hits" || exit 1
+# A removed `#[test]` function, by name. git grep exits 1 for "no match" (an empty side) and above 1 on
+# error, which fails the gate. --no-recurse-submodules because submodule.recurse=true makes `git grep --untracked` fatal.
+testpat='^[[:space:]]*#\[test\]'
+rc=0; git grep --no-color -n -A3 -E "$testpat" "$base" -- 'crates/*.rs' > "$tmp/tests-base" || rc=$?
+[ "$rc" -le 1 ] || exit 1
+rc=0; git grep --no-color --untracked --no-recurse-submodules -n -A3 -E "$testpat" -- 'crates/*.rs' > "$tmp/tests-work" || rc=$?
+[ "$rc" -le 1 ] || exit 1
+# Lines are `<path>:<n>:<text>` (a match) or `<path>-<n>-<text>` (context), the base side prefixed `<base>:`.
+# After a `#[test]` line, attribute, comment and blank lines are skipped and the identifier after `fn` is the name.
+awk -v bfile="$tmp/tests-base" -v prefix="$base:" '
+      {
+        line = $0
+        if (line == "--") { want = 0; next }
+        if (FILENAME == bfile && index(line, prefix) == 1) line = substr(line, length(prefix) + 1)
+        if (!match(line, /\.rs[:-][0-9]+[:-]/)) next
+        file = substr(line, 1, RSTART + 2)
+        num = substr(line, RSTART + 4, RLENGTH - 5)
+        text = substr(line, RSTART + RLENGTH)
+        if (substr(line, RSTART + 3, 1) == ":") { want = 1; next }
+        if (!want) next
+        if (match(text, /^[ \t]*(pub([ \t]*\([^)]*\))?[ \t]+)?((async|const|unsafe)[ \t]+)*(extern([ \t]+"[^"]*")?[ \t]+)?fn[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+          name = substr(text, RSTART, RLENGTH); sub(/^.*fn[ \t]+/, "", name)
+          want = 0
+          if (FILENAME == bfile) { nb++; bname[nb] = name; bwhere[nb] = file ":" num }
+          else wcount[name]++
+        } else if (text !~ /^[ \t]*(#|\/\/|$)/) want = 0
+      }
+      END {
+        for (i = 1; i <= nb; i++) {
+          seen[bname[i]]++
+          if (seen[bname[i]] > wcount[bname[i]]) print bwhere[i] "\ttest " bname[i]
+        }
+      }' "$tmp/tests-base" "$tmp/tests-work" > "$tmp/hits-test" || exit 1
+sort -u "$tmp/hits-assert" "$tmp/hits-fixture" "$tmp/hits-test" > "$tmp/hits" || exit 1
 
 [ -s "$tmp/hits" ] || exit 0
 
