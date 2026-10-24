@@ -165,7 +165,8 @@ impl StepSummary {
 /// `gmsh-step-import`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `step_import.py`
 /// `summary.json` and `mass.json`, and returns the run with the parsed summary. `python3` on `PATH` must import `gmsh`
 /// [`GMSH_VERSION`] (the venv's `bin` first, `tools/oracle-gmsh/README.md`). A failed Gmsh run is
-/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Summary`].
+/// [`Error::GmshFailed`]; a `summary.json` that does not parse is [`Error::Summary`], a `mass.json` that does not parse
+/// is [`Error::Mass`].
 pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), Error> {
     let python = OsStr::new("python3");
     check_version(python)?;
@@ -192,8 +193,13 @@ pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), 
     }
     let summary = read_summary(&run.dir)?;
     let masses = crate::read_named(&run.dir.join("mass.json"), |p| std::fs::read_to_string(p))?;
-    let summary = summary.with_masses_json(&masses).map_err(Error::Summary)?;
+    let summary = apply_masses(summary, &masses)?;
     Ok((run, summary))
+}
+
+/// Applies the text of a run's `mass.json` to `summary`.
+fn apply_masses(summary: StepSummary, text: &str) -> Result<StepSummary, Error> {
+    summary.with_masses_json(text).map_err(Error::Mass)
 }
 
 /// Reads and parses `summary.json` of a run directory; a failed read is [`Error::Io`] naming the file.
@@ -212,6 +218,16 @@ mod tests {
             .join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_bad_mass_json_names_mass_json() {
+        let summary = StepSummary::from_json(
+            r#"{"gmsh_version": "g", "occt_version": "o", "free_curves": 0, "volumes": []}"#,
+        );
+        let summary = summary.unwrap_or_else(|e| panic!("summary fixture: {e}"));
+        let e = apply_masses(summary, "{ not json").unwrap_err();
+        assert!(e.to_string().contains("mass.json"), "{e}");
     }
 
     #[test]

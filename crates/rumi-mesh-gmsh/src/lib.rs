@@ -48,6 +48,8 @@ pub enum Error {
     Names(serde_json::Error),
     /// The `summary.json` `step_import.py` wrote could not be parsed.
     Summary(serde_json::Error),
+    /// The `mass.json` `step_import.py` wrote could not be parsed.
+    Mass(serde_json::Error),
     /// [`open_mesh`] could not apply a face-map name from `names.json`. [`mesh_step`] reports it as
     /// [`Error::GmshFailed`].
     FaceMap {
@@ -88,6 +90,7 @@ impl std::fmt::Display for Error {
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
             Error::Summary(e) => write!(f, "gmsh summary.json read: {e}"),
+            Error::Mass(e) => write!(f, "gmsh mass.json read: {e}"),
             Error::FaceMap { detail } => write!(f, "gmsh names.json: {detail}"),
             Error::RegionName { detail } => write!(f, "gmsh names.json: {detail}"),
             // Capped: one Gmsh winding change flips every boundary triangle, and the solvers copy
