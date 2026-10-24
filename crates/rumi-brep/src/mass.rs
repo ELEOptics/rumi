@@ -640,7 +640,7 @@ impl<'a> FaceIntegrator<'a> {
     }
 
     /// The whole periods that bring the loop's `(u, v)` box middle into the surface domain, in each closed
-    /// direction (as `bbox` does), as the shift to add to its pcurves.
+    /// direction, as the shift to add to its pcurves.
     fn loop_shift(&self, id: LoopId) -> Result<[f64; 2], Error> {
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for t in &self.brep.loop_(id).trims {
@@ -1044,6 +1044,17 @@ mod tests {
 
     /// A cylinder of radius `r` and height `h` about the vertical axis through `(cx, cy)`, base at `z0`.
     fn cylinder_solid(c: [f64; 2], r: f64, z0: f64, h: f64) -> (Brep, SolidId) {
+        cylinder_solid_from(c, r, z0, h, false)
+    }
+
+    /// `cylinder_solid`, with the side loop's first pcurve point on the `u` domain end `TAU` when `from_end`.
+    fn cylinder_solid_from(
+        c: [f64; 2],
+        r: f64,
+        z0: f64,
+        h: f64,
+        from_end: bool,
+    ) -> (Brep, SolidId) {
         let mut b = BrepBuilder::new(NoChecker);
         let p = Param::new;
         let frame = Frame {
@@ -1067,17 +1078,17 @@ mod tests {
         )
         .unwrap();
         let (z1, t) = (z0 + h, TAU);
-        let side = add_face(
-            &mut b,
-            side,
-            false,
-            &[
-                Piece::Seg([0., z0], [t, z0]),
-                Piece::Seg([t, z0], [t, z1]),
-                Piece::Seg([t, z1], [0., z1]),
-                Piece::Seg([0., z1], [0., z0]),
-            ],
-        );
+        let mut loop_pieces = vec![
+            Piece::Seg([0., z0], [t, z0]),
+            Piece::Seg([t, z0], [t, z1]),
+            Piece::Seg([t, z1], [0., z1]),
+            Piece::Seg([0., z1], [0., z0]),
+        ];
+        if from_end {
+            // Start at (TAU, z0): the same loop, rotated by one piece.
+            loop_pieces.rotate_left(1);
+        }
+        let side = add_face(&mut b, side, false, &loop_pieces);
         // A cap is the bilinear square of side 2r with a circle pcurve; `up` picks the normal.
         let mut cap = |z: f64, up: bool| {
             let o = pt3(c[0] - r, c[1] - r, z);
@@ -1193,6 +1204,20 @@ mod tests {
         // metamorphic: building every face with swapped axes, reversed, and clockwise loops changes nothing
         let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], true);
         assert_mass(&properties(&b, s).unwrap(), 2200., 6000., [6., 12., 18.]);
+    }
+
+    #[test]
+    fn a_loop_starting_on_the_domain_end_is_shifted_by_its_box_middle() {
+        // closed-form: a cylinder's side loop whose first pcurve point is on u1 = TAU is shifted by its (u, v)
+        // box middle (PI, inside the domain), so it is integrated: area 2 pi r h + 2 pi r^2, volume pi r^2 h
+        let (r, h) = (5., 12.);
+        let (b, s) = cylinder_solid_from([0., 0.], r, 0., h, true);
+        assert_mass(
+            &properties(&b, s).unwrap(),
+            TAU * r * h + TAU * r * r,
+            PI * r * r * h,
+            [0., 0., h / 2.],
+        );
     }
 
     #[test]

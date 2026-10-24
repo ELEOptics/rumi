@@ -134,7 +134,7 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    the start of the surface's `u` domain, so a seam trim at `u = u0` contributes zero and a pole's `Singular` trim has
    `dv = 0`; neither needs special treatment. The boundary integral runs over every trim of every loop in travel
    order; the outer loop counter-clockwise and the inner clockwise give the signed total directly. A loop is shifted
-   as a whole by the whole number of periods that brings its first point into the domain, as `bbox`'s `Region` does.
+   as a whole by the whole number of periods that brings the middle of its `(u, v)` box into the domain.
    A loop still outside the domain is `Failed`; a pcurve may overshoot the domain by the trim's own parameter tolerance
    (`Trim::tolerance`, its edge tolerance over the surface's speed: `rumi-step`'s fitted pcurves on the Cooke lenses
    overshoot by up to `5.5e-6`), and its parameter is clamped onto the domain.
