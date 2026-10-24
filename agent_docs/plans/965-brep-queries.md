@@ -167,6 +167,12 @@ Proves: O4, O5
 | [#978] | `fixtures/step/<stem>.props.json` for the seven, transcribed from the user's Onshape comment on the plan issue (`onshape-manual.md` step 4 schema; the product name is the key, the nearest centroid where a fixture's product names repeat) | an agent transcribes because then only the orchestrator commits on the branch; considered the user committing the files (races `scripts/push.sh` and the director's dirty-tree skip) | `fixtures/step/*.props.json`, `fixtures/README.md` | O5 (its oracle; the comment linked in `fixtures/README.md`) | [#975], [#1026], [#1035] |
 | [#1048] | CR [#1041]: ADR-0030 and E3-05 "Tolerances" record O5's routing: `triplet` and the Cooke against Onshape at `MASS_OCCT_BSPLINE_REL` (worst measured 1.7e-3), the analytic fixtures at `MASS_ONSHAPE_REL` `1e-10` (measured 1.2e-15); the site nav and `dev_docs` symlink list ADR-0030 | an ADR for O5's assertion change (ADR-0011) and the spec before the code that rests on it (ADR-0012), as [#1029] did for O4; considered extending ADR-0029 (an accepted ADR rewritten after its decision) | `agent_docs/adr/0030-mass-onshape-bspline-routing.md` (new), `agent_docs/specs/E3-05-brep-queries.md`, `zensical.toml`, `dev_docs/adr/0030-mass-onshape-bspline-routing.md` (new symlink) | none (docs; `check.sh --fast`, the full gate's site build) | none |
 | [#979] | Unskip O4 and O5 | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/fixtures.rs` (`triplet` routed to `MASS_OCCT_BSPLINE_REL` in O4, ADR-0029, and `triplet` and the Cooke in O5, ADR-0030; the PR needs `tests-changed-approved`), `crates/rumi-core/src/tolerance.rs` (`MASS_ONSHAPE_REL` measured, ADR-0030) | O4, O5 | all above |
+| [#1051] | CR [#1049] (review M3 finding 1): E3-05:136-137 and `loop_shift`'s comment say a loop is shifted by the whole periods that bring its `(u, v)` box middle into the domain, not "as `bbox` does"; a test pins it | the docs to the code because the box-middle rule is the sounder one (a first point on `u1` would fail the clamp), as CR [#1011] corrected E3-05:55-56; considered the code to the docs (a regression) | `agent_docs/specs/E3-05-brep-queries.md` (lines 136-137), `crates/rumi-brep/src/mass.rs` | `mass::tests::a_loop_starting_on_the_domain_end_is_shifted_by_its_box_middle` (`closed-form`) | none |
+| [#1052] | CR [#1050] (review M3 finding 2): `.gitignore` lists the repo-root `.env` | one line because `CLAUDE.md` and the tool's README already say it is ignored; considered rewording the docs to a per-clone `info/exclude` (a secret one step from a commit) | `.gitignore` | none (`git check-ignore -v .env` names `.gitignore`) | none |
+| [#1053] | Review M3 finding 4: `rumi_mesh_gmsh::StepMass` re-exported | the `pub use` beside `StepVolume` because its public field has that type; considered making the field private (a breaking change) | `crates/rumi-mesh-gmsh/src/lib.rs`, `crates/rumi-mesh-gmsh/tests/step_import.rs` | `tests/step_import.rs::step_mass_is_nameable_from_the_crate_root` | none |
+| [#1054] | Review M3 finding 6: each `props.json` matches its fixture's solids one to one, duplicates failing | a new test, because editing O5 needs an ADR (ADR-0011) and the check needs no mass computation; considered the assertion inside O5 | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::onshape_records_match_the_solids_one_to_one` (`fixture`) | none |
+| [#1055] | Review M3 finding 7: a bad `mass.json` names `mass.json` in `step_import`'s error | the error to the file it read because the message is the user's only clue; considered a doc note (the message still misleads) | `crates/rumi-mesh-gmsh/src/{step_import.rs,lib.rs}` | `step_import::tests::a_bad_mass_json_names_mass_json` | none |
+| [#1056] | Review M3 finding 9: O4's miss message prints the nearest free volume | the printout to its variable's name because a miss is read from it; considered renaming the variable `first` (a less useful message) | `crates/rumi-step/tests/fixtures.rs` | none (a failure printout; O4 green) | [#1054] |
 
 ## Risks and spikes
 
@@ -266,6 +272,12 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: CR [#1041] accepted through [#1042] as item [#1048] (ADR-0030 and E3-05 record O5's Onshape routing and
   `MASS_ONSHAPE_REL`'s measured `1e-10`); [#979] runs `After` it and also sets the constant in `tolerance.rs`; the same
   `tests-changed-approved` label on PR [#980] covers O5 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: review M3 round 1 (2 blocking): accepted CR [#1049] (E3-05:136-137 states a first-point shift; the code
+  shifts the box middle) as item [#1051], the spec text to the code as CR [#1011] did, and CR [#1050] (`.env` not in `.gitignore`,
+  not Core) as item [#1052] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: backlog [#1053], [#1054], [#1055] and [#1056] into M3 (row: milestone acceptance within the plan);
+  [#1057]-[#1060] stay plain backlog issues (a Core `scripts/` change, a fail-closed hardening, a no-test refactor, a test
+  speed-up within budget).
 
 [#1000]: https://github.com/ELEOptics/rumi/issues/1000
 [#1001]: https://github.com/ELEOptics/rumi/issues/1001
@@ -296,6 +308,18 @@ One bullet per entry (bare lines render as one paragraph).
 [#1041]: https://github.com/ELEOptics/rumi/issues/1041
 [#1042]: https://github.com/ELEOptics/rumi/issues/1042
 [#1048]: https://github.com/ELEOptics/rumi/issues/1048
+[#1049]: https://github.com/ELEOptics/rumi/issues/1049
+[#1050]: https://github.com/ELEOptics/rumi/issues/1050
+[#1051]: https://github.com/ELEOptics/rumi/issues/1051
+[#1052]: https://github.com/ELEOptics/rumi/issues/1052
+[#1053]: https://github.com/ELEOptics/rumi/issues/1053
+[#1054]: https://github.com/ELEOptics/rumi/issues/1054
+[#1055]: https://github.com/ELEOptics/rumi/issues/1055
+[#1056]: https://github.com/ELEOptics/rumi/issues/1056
+[#1057]: https://github.com/ELEOptics/rumi/issues/1057
+[#1058]: https://github.com/ELEOptics/rumi/issues/1058
+[#1059]: https://github.com/ELEOptics/rumi/issues/1059
+[#1060]: https://github.com/ELEOptics/rumi/issues/1060
 [#659]: https://github.com/ELEOptics/rumi/issues/659
 [#678]: https://github.com/ELEOptics/rumi/issues/678
 [#800]: https://github.com/ELEOptics/rumi/issues/800
