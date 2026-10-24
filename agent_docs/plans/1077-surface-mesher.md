@@ -130,6 +130,8 @@ Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failure
 | [#1079] | O1 acceptance test, skipped: the pie-slice prism built through `BrepBuilder::new(BrepChecks)`, its expected values from the closed form | forced (`workflow.md`, TDD: the first item writes them skipped); in `rumi-validate`'s tests because `BrepChecks` checks the hand-built B-rep there ([#1003]: `rumi-brep`'s own tests cannot); considered `rumi-brep/tests` with `NoChecker`, which leaves the fixture unchecked | `crates/rumi-validate/tests/mass_periodic.rs` | `sector_across_the_domain_end_integrates` (ignored) | |
 | [#1080] | `PcurveOnEdge` evaluates a closed direction at `u mod P`, through `rumi_brep::query`'s period helper made public (`surface_periods` and a wrap into the domain); spec E1-06's row says so | the one helper `query.rs` already has because the mass fix and the mesher's lift need the same wrap; considered a copy in `rumi-validate`, a third period computation beside [#1059]'s two | `crates/rumi-brep/src/query.rs`, `crates/rumi-validate/src/brep/tolerance.rs`, `agent_docs/specs/E1-06-onbrep-port.md` | `tolerance.rs` unit: a cylinder trim with pcurves at u in `[-0.5, 0.5]` passes; the same at v past an open direction's end still fails | above |
 | [#1058] reuse | Extend `F` periodically in a closed direction instead of clamping: `F(u + kP, v) = F(u, v) + k·F(u1, v)` with the surface evaluated at `u mod P`; `mass.rs` takes its period and per-span sampling from `query.rs`'s helpers ([#1059]); unskip O1 | the issue's fix because the antiderivative is exact under a whole-period shift, so no loop is cut at the seam; considered splitting the loop at the domain end, which adds seam trims the B-rep does not have | `crates/rumi-brep/src/mass.rs`, `crates/rumi-validate/tests/mass_periodic.rs` | `sector_across_the_domain_end_integrates`; `mass.rs` unit: a loop shifted by a whole period gives the same integral | above |
+| [#1099] (CR [#1097]) | `rumi-brep` README and `mass::properties`' doc comment: `Failed` only off an open direction's domain; the README lists `query::surface_periods` and `query::wrap_period` | the review's fix because both docs contradict b96369c and the README lists every public `query::` function; considered folding in spec E3-05's text, which is Core (CR [#1098], the user's) | `crates/rumi-brep/README.md`, `crates/rumi-brep/src/mass.rs` (doc comment) | none (docs; comment-only hunks; the gate's rustdoc) | [#1058] |
+| [#1100] | `mass.rs` unit test on a surface closed in `v` (a cylinder with `u` and `v` swapped), a loop across the `v` domain end, against the closed form | review finding 3 pulled in because the `v` wrap, `lines` for axis 1 and `clamp`'s closed-`v` skip have no test; considered a torus, whose closed form needs both directions at once | `crates/rumi-brep/src/mass.rs` (test module) | `mass.rs` unit: ½r²θh and rθh on the `v`-closed cylinder | [#1058] |
 
 ### M2: Walking skeleton: the bar GitHub: `P1077 M2: Walking skeleton: the bar`
 
@@ -218,6 +220,11 @@ One bullet per entry (bare lines render as one paragraph).
   `xyz` and `SAMPLES_PER_SPAN` copies need `query.rs` edits with no behaviour to test, which
   `scripts/check-tests-touched.sh` refuses alone (the issue says so); they wait for the next change to either file,
   and the PR body drops `Closes #1059` (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: Review M1 round 1 (1 blocking, 3 backlog). Finding 1 filed as two CRs: [#1097] (README and
+  `mass.rs` doc, not Core) accepted, item [#1099]; [#1098] (approved spec E3-05's Algorithm 4, Core) escalated to the user
+  (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: backlog [#1100] into M1 (row: Split, CR triage, commit order, wave dispatch); [#1101] and
+  [#1102] stay plain issues (roadmap table, rewritten by `/roadmap next`; a caching nit with no behaviour to test).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -248,6 +255,12 @@ One bullet per entry (bare lines render as one paragraph).
 [#1094]: https://github.com/ELEOptics/rumi/issues/1094
 [#1095]: https://github.com/ELEOptics/rumi/issues/1095
 [#1096]: https://github.com/ELEOptics/rumi/issues/1096
+[#1097]: https://github.com/ELEOptics/rumi/issues/1097
+[#1098]: https://github.com/ELEOptics/rumi/issues/1098
+[#1099]: https://github.com/ELEOptics/rumi/issues/1099
+[#1100]: https://github.com/ELEOptics/rumi/issues/1100
+[#1101]: https://github.com/ELEOptics/rumi/issues/1101
+[#1102]: https://github.com/ELEOptics/rumi/issues/1102
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
