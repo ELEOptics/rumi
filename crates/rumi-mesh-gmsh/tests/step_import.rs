@@ -182,3 +182,8 @@ fn recorded_masses_reproduce() {
         }
     }
 }
+
+#[test]
+fn step_mass_is_nameable_from_the_crate_root() {
+    let _: Option<rumi_mesh_gmsh::StepMass> = None;
+}

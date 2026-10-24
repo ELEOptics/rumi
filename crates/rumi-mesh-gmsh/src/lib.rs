@@ -3,7 +3,7 @@
 
 mod step_import;
 
-pub use step_import::{StepBbox, StepSummary, StepVolume, step_import};
+pub use step_import::{StepBbox, StepMass, StepSummary, StepVolume, step_import};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
