@@ -12,21 +12,17 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 ## Commands
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
-- Hooks: `git config core.hooksPath .githooks` once per clone (pre-commit runs the tests-touched check).
+- Bootstrap a clone: `scripts/setup.sh` once per clone, and again whenever the gate's tools are missing. Idempotent:
+  git hooks, the Gmsh venv, CalculiX (via micromamba), cargo-deny, `uv`, and a `.env` check; prints a summary.
+  Needs python3, cargo and Homebrew. Gmsh and CalculiX tests fail, never skip, without it.
+- Gmsh `PATH`, in every shell that runs the tests: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
+  (`tools/oracle-gmsh/README.md`).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
   servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches, and the
   script tests when `scripts/` changed; the full gate when `Cargo.toml` or `Cargo.lock` changed)
-- License gate (`scripts/check.sh` runs it): `cargo install cargo-deny --locked --version 0.20.2` once.
-- Site build (the full `scripts/check.sh` runs `uvx zensical`): install `uv` once (`brew install uv`).
-- Gmsh (tests that mesh need it; they fail, never skip, without it): `python3 -m venv tools/oracle-gmsh/.venv`
-  and `tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt` once, then
-  `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"` in every shell (`tools/oracle-gmsh/README.md`).
-- CalculiX (the cross-check tests need it; they fail, never skip, without it): `brew install micromamba` once per Mac,
-  then `micromamba create -p tools/oracle-calculix/.conda -c conda-forge calculix=2.23` once per clone; no `PATH`
-  export (`tools/oracle-calculix/README.md`).
 
 Keep this section to commands. No counts or dated measurements: they rot.
 
