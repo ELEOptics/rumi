@@ -627,6 +627,16 @@ mod tests {
         });
     }
 
+    /// #1027: the solution vector splits into one `[x, y, z]` per node, in node order. A 3×2×1 box, so a
+    /// node's three coordinates (and so its expected components) differ from its neighbours'.
+    #[test]
+    fn displacement_is_one_triple_per_node_in_node_order() {
+        let mesh = kuhn_box([3, 2, 1], 4.0);
+        let dt = 50.0;
+        let u = solve(&mesh, dt, &rollers(&mesh));
+        assert_field(&mesh, &u, ALPHA * dt * 12.0, |x| x.map(|c| ALPHA * dt * c));
+    }
+
     #[test]
     fn stacked_cubes_expand_by_their_own_alpha() {
         // Two unit cubes stacked in z, α₁ below z = 1 and α₂ above, ν = 0, rollers on the four sides and
