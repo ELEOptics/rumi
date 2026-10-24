@@ -70,6 +70,7 @@ Demo: on MacMini2, `rustc --version` in the clone prints `rustc 1.99.1 (58cf8f9c
 | [#1045] | rumi-validate README: the toolchain test runs by default (CR [#1043]) | from review M1 round 1 finding 1: the Test section drops the "skipped, `#1037`" parenthetical and says the test runs by default and fails naming both releases under an override, because [#1039] unskipped it and its Files missed the README; considered dropping the sentence, ruled out: the README's how-to-test should name the test | `crates/rumi-validate/README.md` | none new (doc only); `toolchain::rustc_and_clippy_are_the_pinned_release` runs without `--include-ignored` | none |
 | [#1044] | `pinned_channel` ignores a trailing TOML comment | from review M1 round 1 finding 2 (backlog, pulled in): cut the `channel` value at `#` before trimming, in a pure helper over the file's text so a unit test needs no file, because an inline comment would turn the test red for a parse reason; considered a TOML dependency, ruled out by [#1037]'s Approach (a line match) | `crates/rumi-validate/tests/toolchain.rs` | `toolchain::channel_ignores_a_trailing_comment` | none |
 | [#1046] | `channel_in` reads a single-quoted channel | from review M1 round 2 finding 1 (backlog, pulled in): strip `'` as well as `"` from the value, because a TOML literal string would turn the test red for a parse reason; considered a TOML dependency, ruled out by [#1037]'s Approach (a line match) | `crates/rumi-validate/tests/toolchain.rs` | `toolchain::channel_reads_a_literal_string` | none |
+| [#1062] | Restore `elastic.rs` test dropped by the catch-up merge (CR [#1061]) | from review M1 round 4 finding 1: copy `displacement_is_one_triple_per_node_in_node_order` verbatim from `origin/main` back between `uniform_temperature_rise_with_rollers_expands_freely` and `stacked_cubes_expand_by_their_own_alpha`, because the merge `48c2d5d` took the plan's side for the whole file and ADR-0011 forbids deleting a test; considered amending the merge commit, ruled out: review round 4 names `48c2d5d` | `crates/rumi-fem/src/elastic.rs` | `elastic::tests::displacement_is_one_triple_per_node_in_node_order` (restored) | none |
 
 ## Risks and spikes
 
@@ -93,6 +94,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: review M1 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 2/1/0 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: M1 not accepted headless: O2's laptop run is [HUMAN], so a demo request goes to the user (row: milestone acceptance within the plan).
 - 2026-10-24 [#1047] (user): go
+- 2026-10-24 headless: catch-up merge `48c2d5d` (conflict in `elastic.rs`); review M1 round 4: CR [#1061] (merge dropped main's test, blocking) accepted as item [#1062]; backlog [#1063] (`check-immutable.sh` gap, Core) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 
 [#1027]: https://github.com/ELEOptics/rumi/issues/1027
 [#1028]: https://github.com/ELEOptics/rumi/issues/1028
@@ -107,3 +109,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1047]: https://github.com/ELEOptics/rumi/issues/1047
 [#81]: https://github.com/ELEOptics/rumi/issues/81
 [#965]: https://github.com/ELEOptics/rumi/issues/965
+[#1061]: https://github.com/ELEOptics/rumi/issues/1061
+[#1062]: https://github.com/ELEOptics/rumi/issues/1062
+[#1063]: https://github.com/ELEOptics/rumi/issues/1063
