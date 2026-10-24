@@ -132,9 +132,9 @@ awk -F'\t' '$1 ~ /^[MD]/ && $2 !~ /\.md$/ { print $2 ":1\tfixture" }' "$tmp/name
 # error, which fails the gate. --exclude-standard keeps ignored files out of the working side;
 # --no-recurse-submodules because submodule.recurse=true makes `git grep --untracked` fatal.
 testpat='^[[:space:]]*#\[test\]'
-rc=0; git grep -n -A3 -E "$testpat" "$base" -- 'crates/*.rs' > "$tmp/tests-base" || rc=$?
+rc=0; git grep --no-color -n -A3 -E "$testpat" "$base" -- 'crates/*.rs' > "$tmp/tests-base" || rc=$?
 [ "$rc" -le 1 ] || exit 1
-rc=0; git grep --untracked --exclude-standard --no-recurse-submodules -n -A3 -E "$testpat" -- 'crates/*.rs' > "$tmp/tests-work" || rc=$?
+rc=0; git grep --no-color --untracked --exclude-standard --no-recurse-submodules -n -A3 -E "$testpat" -- 'crates/*.rs' > "$tmp/tests-work" || rc=$?
 [ "$rc" -le 1 ] || exit 1
 # Lines are `<path>:<n>:<text>` (a match) or `<path>-<n>-<text>` (context), the base side prefixed `<base>:`.
 # After a `#[test]` line, attribute, comment and blank lines are skipped and the identifier after `fn` is the name.

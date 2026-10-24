@@ -130,6 +130,10 @@ run 'one of two same-named tests deleted' 1 'removed test dup'
 rm crates/a/tests/t.rs
 run 'whole test file removed, unstaged' 1 'removed test whole'
 
+drop crates/a/src/lib.rs a
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always \
+  run 'a deleted under color.ui=always' 1 'removed test a'
+
 # a base with no #[test] under crates/
 git checkout -q main
 printf 'fn helper() {}\n' > crates/a/src/lib.rs
