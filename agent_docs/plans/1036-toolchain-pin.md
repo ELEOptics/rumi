@@ -56,7 +56,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the gate runs one toolchain everywhere GitHub: `P1036 M1: the gate runs one toolchain everywhere`
+### M1: the gate runs one toolchain everywhere ✅ done 2026-10-24 GitHub: `P1036 M1: the gate runs one toolchain everywhere`
 
 Demo: on MacMini2, `rustc --version` in the clone prints `rustc 1.99.1 (58cf8f9c3 2026-10-13)` while
 `rustup default` is 1.94.1, and the full `scripts/check.sh` is green; [HUMAN] the user runs the same on the laptop
@@ -90,6 +90,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: review M1 round 1: CR #1043 (stale `rumi-validate` README line, non-Core doc) accepted as item #1045 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: backlog #1044 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: backlog #1046 into M1, review M1 round 2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: review M1 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 2/1/0 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: M1 not accepted headless: O2's laptop run is [HUMAN], so a demo request goes to the user (row: milestone acceptance within the plan).
 
 
 [#1027]: https://github.com/ELEOptics/rumi/issues/1027
