@@ -152,6 +152,7 @@ on the PR). Proves: O2
 | [#1087] | Per-face CDT: map each loop's edge samples into uv through its trim by the linear trim-to-edge parameter map `PcurveOnEdge` validates (inversion only for a sample that misses by more than the edge tolerance), constrain them in a spade CDT, classify with `refine(exclude_outer_faces(true), keep_constraint_edges(), with_max_additional_vertices(0))`, lift to 3D, orient by `Face::reversed` | the checked parameter map because `PcurveOnEdge` already bounds it to the edge tolerance; considered inversion for every sample, a Newton solve per node for nothing; spade's CDT because it is the workspace dependency E4-05 names; considered ear clipping, which cannot take the interior points of M3 | `crates/rumi-mesh-surf/src/face.rs` | unit: a planar square face with a square hole gives triangles whose area is outer − hole | above |
 | [#1108] (CR [#1107]) | `rumi-mesh` README: `SurfaceMesh` under Key types and `write_vtk_surface` beside `write_vtk` | the stale doc [#1082]'s worker reported, because the README lists every public type and writer; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-mesh/README.md` | none (docs; the gate) | [#1082] |
 | [#1110] (CR [#1109]) | `render` README: `--cell NAME` under Use, and surface meshes in the intro | the stale doc [#1083]'s worker reported, because the README is the tool's usage reference; considered leaving the option to `render.py`'s header, which a reader of the README never sees | `tools/render/README.md` | none (docs; the gate) | [#1083] |
+| [#1112] (CR [#1111]) | `rumi-validate` README: the four surface checks, `Check::SURFACE` and `Validate for SurfaceMesh` | the stale doc [#1084]'s worker reported, because the README lists every public type and check; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-validate/README.md` | none (docs; the gate) | [#1084] |
 | [#1088] | Assemble a solid: faces' triangles over shared edge nodes into one `SurfaceMesh`, tags per face (ADR-0032), the surface checks in debug builds; unskip O2 | node identity from the edge cache because a coordinate merge could weld nodes of different edges; considered a coincident-node merge (the Gmsh path's, [#711]'s hazard) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` | above |
 
 ### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
@@ -248,6 +249,8 @@ One bullet per entry (bare lines render as one paragraph).
   item [#1108] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: [#1083]'s worker reported `tools/render/README.md` stale; CR [#1109] (not Core) accepted,
   item [#1110] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: [#1084]'s worker reported `crates/rumi-validate/README.md` stale; CR [#1111] (not Core) accepted,
+  item [#1112] in M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -293,6 +296,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1108]: https://github.com/ELEOptics/rumi/issues/1108
 [#1109]: https://github.com/ELEOptics/rumi/issues/1109
 [#1110]: https://github.com/ELEOptics/rumi/issues/1110
+[#1111]: https://github.com/ELEOptics/rumi/issues/1111
+[#1112]: https://github.com/ELEOptics/rumi/issues/1112
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
