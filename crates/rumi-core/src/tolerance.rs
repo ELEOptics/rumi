@@ -1,5 +1,6 @@
 //! Every tolerance rumi uses, typed by kind, each with a unit and a justification (`CONVENTIONS.md`).
 
+use crate::Error;
 use crate::units::{Length, Param, Ratio, Temperature};
 
 /// A distance tolerance, in mm.
@@ -16,6 +17,33 @@ impl DistTol {
 
     /// The tolerance as a length.
     pub const fn length(self) -> Length {
+        self.0
+    }
+}
+
+/// An angle tolerance, in rad.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct AngTol(f64);
+
+impl AngTol {
+    /// A tolerance from a value in radians: a user setting or a derived quantity. A fixed epsilon is not
+    /// made here; it is a named constant in this module, with a unit, a kind and a justification.
+    ///
+    /// # Errors
+    /// `Error::Failed` (`what: "angle tolerance"`) when `radians` is not finite or not above zero.
+    pub fn new(radians: f64) -> Result<Self, Error> {
+        if radians.is_finite() && radians > 0.0 {
+            Ok(Self(radians))
+        } else {
+            Err(Error::Failed {
+                what: "angle tolerance",
+                detail: format!("{radians} rad is not finite and above zero"),
+            })
+        }
+    }
+
+    /// The tolerance in radians.
+    pub const fn radians(self) -> f64 {
         self.0
     }
 }
@@ -102,6 +130,21 @@ pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 /// above `PROBE` (1e-3 mm: facets are far coarser than a typed point) and below the triplet's smallest
 /// optical sag (0.6 mm, so a mesh missing the face fails).
 pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
+
+/// The surface mesher's default chord (spec E4-05): the largest distance from the true surface to a triangle
+/// at its centroid, and the largest sag of an edge's chord. 0.01 mm (distance). The sag of a flat facet of edge
+/// L on a sphere of radius R is L^2 / (8 R), so at 0.01 mm a 25 mm radius (the triplet's smallest optical
+/// radius) takes segments of sqrt(8 R s) = 1.4 mm, about 1000 triangles a face; the Cooke's 6460 mm^2 total area
+/// gives tens of thousands of triangles, far under the 5 MB fixture limit (E0-05). It is a quarter of
+/// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
+pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
+
+/// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
+/// of one triangle. 0.3 rad (angle). For chord s and radius R the sag rule gives a corner angle
+/// theta = sqrt(8 s / R), which equals 0.3 rad only at R = 0.9 mm, so the angle binds on the finest features
+/// (fillets under 1 mm) and is inactive on a lens. It is the backstop for a patch whose sag test passes by
+/// cancellation (a saddle).
+pub const MESH_ANGLE: AngTol = AngTol(0.3);
 
 /// Two solvers on one mesh agree on nodal temperature when they differ by no more than this, in K:
 /// rumi's Tet4 conduction against CalculiX 2.23's `*NODE PRINT` in `job.dat` (`agent_docs/oracles/calculix.md`).
@@ -226,6 +269,14 @@ mod tests {
         assert_eq!(DistTol::new(x).length(), x);
         let p = Param::new(0.125);
         assert_eq!(ParamTol::new(p).param(), p);
+    }
+
+    #[test]
+    fn ang_tol_accepts_a_positive_finite_angle_only() {
+        assert_eq!(AngTol::new(0.25).unwrap().radians(), 0.25);
+        for bad in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+            assert!(AngTol::new(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 resolver = "2"
 # Each plan adds the crates it creates (crates/<name>, package name = dir name; scripts/check.sh relies on it).
 # Target set: README.md layer diagram. A "crates/*" glob errors while crates/ is empty.
-members = ["crates/rumi-brep", "crates/rumi-ccx", "crates/rumi-cli", "crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mcp", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-nurbs", "crates/rumi-predicates", "crates/rumi-step", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
+members = ["crates/rumi-brep", "crates/rumi-ccx", "crates/rumi-cli", "crates/rumi-core", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-materials", "crates/rumi-mcp", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-mesh-surf", "crates/rumi-nurbs", "crates/rumi-predicates", "crates/rumi-step", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
 
 [workspace.package]
 edition = "2024"
@@ -21,7 +21,7 @@ thiserror = "2"
 nalgebra = "0.33"
 faer = { version = "0.24.4", default-features = false, features = ["std", "sparse-linalg"] }  # verified 2026-09-26: 0.24.4, MIT, rust-version 1.84
 robust = "1"
-spade = "2"
+spade = "2"          # verified 2026-10-24: 2.15.1, MIT OR Apache-2.0; rumi-mesh-surf's per-face CDT (spec E4-05, ADR-0031)
 proptest = "1"
 rug = "1"
 rmcp = "3.5.1"     # official Rust MCP SDK; verified 2026-10-13: 3.5.1, Apache-2.0, rust-version 1.88. Features per crate (transport-io is not a default)

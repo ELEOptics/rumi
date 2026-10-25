@@ -1297,6 +1297,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-surf"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-mesh",
+ "rumi-step",
+ "rumi-validate",
+]
+
+[[package]]
 name = "rumi-nurbs"
 version = "0.1.0"
 dependencies = [
