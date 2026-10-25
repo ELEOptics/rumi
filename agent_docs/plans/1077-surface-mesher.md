@@ -163,7 +163,7 @@ Proves: O3
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1089] | O3 acceptance test skipped, and the spec's tolerance constants in `rumi-core::tolerance` (chord, angle, O3's area and volume bound, each justified by the spec's derivation) | forced (`workflow.md`, TDD; CLAUDE.md, Invariants: tolerances live in one place) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` (ignored) | M2 |
+| [#1089] | O3 acceptance test skipped, and the spec's remaining tolerance constants in `rumi-core::tolerance` (O3's area and volume bound, each justified by the spec's derivation; `MESH_CHORD` and `MESH_ANGLE` landed in [#1085]) | forced (`workflow.md`, TDD; CLAUDE.md, Invariants: tolerances live in one place) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` (ignored) | M2 |
 | [#1090] | Curvature insertion: where a triangle's lifted centroid misses the surface by more than the chord, or its corner normals differ by more than the angle, `locate` its uv centroid and `insert` it unless it is `OnEdge` of a constraint; repeat to the spec's budget, then classify again; a face over budget is `Error::Failed` naming it | rumi's loop on spade's `insert` because spade refines by uv area and angle only, blind to 3D sag; considered `with_max_allowed_area` alone, which over-refines flat regions and misses stretched patches | `crates/rumi-mesh-surf/src/refine.rs` | unit: a sphere octant patch meets the chord at every centroid (closed-form sag on r 10); a point on a constraint edge is skipped | above |
 | [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | above |
@@ -251,6 +251,9 @@ One bullet per entry (bare lines render as one paragraph).
   item [#1110] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: [#1084]'s worker reported `crates/rumi-validate/README.md` stale; CR [#1111] (not Core) accepted,
   item [#1112] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: `MESH_CHORD`, `MESH_ANGLE`, `DEFAULT_FACE_BUDGET` and `Params::default()` move from [#1089] to
+  [#1085], inside its Files, because O2's test and `mesh_fixture` need them and an inline tolerance breaks the
+  invariant (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
