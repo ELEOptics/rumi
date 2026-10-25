@@ -159,7 +159,6 @@ on the PR). Proves: O2
 | [#1129] (CR [#1120]) | `face.rs`: a sample off by more than `max(edge.tolerance, BREP_DEFAULT)` is inverted and is `Error::Failed` when still off | the review's fix because spec E4-05 step 3 forbids a silent snap; considered the inversion's uv unchecked, today's code | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: a sample off the face beyond the tolerance gives `Failed` | [#1118] |
 | [#1130] (CR [#1121]) | `mesh_fixture` prints the plan's demo line after `validate()` and exits non-zero on a mesh or check error | the review's fix because the M2 demo line is the milestone's stop condition; considered rewording the plan's demo to the example's output, which drops the face, triangle and check counts | `crates/rumi-mesh-surf/examples/mesh_fixture.rs`, `crates/rumi-mesh-surf/README.md` | none (example; the demo output in the done comment) | [#1118] |
 | [#1123] | `face.rs`: two different nodes at one uv are `Error::Failed`, not dropped | review M2 round 1 finding 5 pulled in because spec E4-05 step 4 says so and `face.rs` changed in M2; considered leaving it a plain issue, which ships a silent wrong node in release | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: two node ids at one uv give `Failed` | [#1129] |
-| [#1127] | `face.rs`: borrow the edge samples instead of cloning them | review M2 round 1 finding 9 pulled in because it is one line in a file M2 changed; considered leaving it a plain issue | `crates/rumi-mesh-surf/src/face.rs` | none (refactor; `face.rs` tests and O2) | [#1123] |
 | [#1124] | `mesh()` refuses a chord or angle that is not finite and above zero (`Failed`) and a slit loop or trim (`NotImplemented`) | review M2 round 1 finding 6 pulled in because spec E4-05 names both refusals and `lib.rs` changed in M2; considered leaving it a plain issue, which lets a NaN chord mesh coarse silently | `crates/rumi-mesh-surf/src/lib.rs` | `lib.rs` unit: a NaN chord and a zero angle give `Failed` | [#1128] |
 | [#1126] | `mesh()` builds the generated-tag collision set from untagged faces only | review M2 round 1 finding 8 pulled in because ADR-0032 generates a tag only for an untagged face; considered keeping the stricter set, which refuses a valid tag | `crates/rumi-mesh-surf/src/lib.rs` | `lib.rs` unit: a tagged face carrying a `brep:<i>` no face generates meshes; a collision with a generated tag still fails | [#1124] |
 | [#1132] (CR [#1131]) | `Check::SurfaceEuler`'s doc comment: V − E + F = 2(1 − genus) per shell | the stale doc [#1128]'s worker reported, because the variant's doc is the public statement of the check; considered folding it into [#1128], whose Files omit `lib.rs` | `crates/rumi-validate/src/lib.rs` (doc comment) | none (comment-only; the gate's rustdoc) | [#1128] |
@@ -282,6 +281,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: [#1128]'s worker reported `crates/rumi-validate/src/lib.rs:60` stale; CR [#1131] (not Core)
   accepted, item [#1132] in M2 (row: Split, CR triage, commit order, wave dispatch). Its report of spec E4-05:49
   dropped: the line already reads the shell's declared genus.
+- 2026-10-25 headless: [#1127] back to the backlog, out of M2 (row: Split, CR triage, commit order, wave dispatch):
+  `check-tests-touched.sh` refuses a code-only hunk with no test, and a dropped `.clone()` has none to write; it rides
+  with [#1125], M3's `face.rs` change that has its own test.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
