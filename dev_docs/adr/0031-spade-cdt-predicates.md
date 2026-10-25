@@ -1,0 +1,1 @@
+../../agent_docs/adr/0031-spade-cdt-predicates.md

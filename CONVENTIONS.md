@@ -53,6 +53,7 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 - Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22.
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
 - Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the phos-core surface id. rumi treats tags as opaque strings.
+- A surface-mesh face whose `rumi-brep` face has no tag is tagged `brep:<face index>` (`FaceId::index()` in the meshed `Brep`; stable for that `Brep` only, never stored; ADR-0032).
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike
