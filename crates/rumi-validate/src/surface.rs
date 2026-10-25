@@ -187,10 +187,12 @@ fn coincident(mesh: &SurfaceMesh, report: &mut Report) {
     }
 }
 
-/// Per shell, V - E + F = 2, counted in integers over the nodes, undirected edges and triangles the shell has.
+/// Per shell, V - E + F = 2 (1 - genus), the genus from `mesh.genus` (0 when absent), counted in integers over the nodes, undirected edges and triangles the shell has.
 fn euler(mesh: &SurfaceMesh, report: &mut Report) {
     report.ran.push(Check::SurfaceEuler);
-    for tris in shells(mesh) {
+    for (i, tris) in shells(mesh).into_iter().enumerate() {
+        let genus = mesh.genus.get(i).copied().unwrap_or(0);
+        let want = 2 * (1 - i64::from(genus));
         let Some(&first) = tris.first() else {
             continue;
         };
@@ -201,13 +203,13 @@ fn euler(mesh: &SurfaceMesh, report: &mut Report) {
             .map(|(u, v)| [u.min(v), u.max(v)])
             .collect();
         let chi = nodes.len() as i64 - edges.len() as i64 + tris.len() as i64;
-        if chi != 2 {
+        if chi != want {
             push(
                 report,
                 Check::SurfaceEuler,
                 Site::Triangle(first),
                 format!(
-                    "is in a shell with V - E + F = {} - {} + {} = {chi}, not 2",
+                    "is in a shell with V - E + F = {} - {} + {} = {chi}, but genus {genus} needs {want}",
                     nodes.len(),
                     edges.len(),
                     tris.len()

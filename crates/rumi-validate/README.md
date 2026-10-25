@@ -47,7 +47,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `closed-manifold` (each undirected edge in exactly two triangles, one in each direction), then, only if it
   passed, `surface-orientation` (the signed volume of each shell is positive, outward winding), then
   `surface-coincident` (no two nodes within `COINCIDENT`; always runs), then, only if closed-manifold passed,
-  `surface-euler` (per shell V - E + F = 2, in integers). Orientation and Euler assume a closed surface, so
+  `surface-euler` (per shell V - E + F = 2 (1 - genus), the genus from `SurfaceMesh::genus`, in integers). Orientation and Euler assume a closed surface, so
   an open mesh gets only the other two. A mesh with no triangle runs no check and is not a pass.
 - `BrepChecks`: the `rumi_brep::BrepChecker` that runs `Check::BREP` and fails with the first violation (check, site, why); pass it to `BrepBuilder::new` (ADR-0026).
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral

@@ -48,6 +48,9 @@ pub struct SurfaceMesh {
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
     /// The face tags of each shell, outer shell first, so a checker can take one shell's volume.
     pub shells: Vec<Vec<String>>,
+    /// The genus of each shell, parallel to `shells`; a shell with no entry is genus 0. `SurfaceEuler` wants
+    /// V - E + F = 2 (1 - genus) per shell.
+    pub genus: Vec<u32>,
 }
 
 impl VolumeMesh {

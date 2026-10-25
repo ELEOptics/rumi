@@ -23,6 +23,7 @@ fn surface(nodes: Vec<Point3>, tris: Vec<[usize; 3]>) -> SurfaceMesh {
         nodes,
         boundary: BTreeMap::from([("rumi:1".to_string(), tris)]),
         shells: vec![vec!["rumi:1".to_string()]],
+        genus: vec![0],
     }
 }
 
@@ -136,4 +137,51 @@ fn an_empty_surface_ran_no_check() {
     let report = SurfaceMesh::default().validate();
     assert!(report.ran().is_empty());
     assert!(!report.is_pass());
+}
+
+/// A closed triangulated torus: an `n` by `m` grid of nodes on a ring around a ring, two triangles per cell.
+/// V - E + F = n*m - 3*n*m + 2*n*m = 0.
+fn torus(n: usize, m: usize) -> SurfaceMesh {
+    let mut nodes = Vec::new();
+    for i in 0..n {
+        for j in 0..m {
+            let (u, v) = (
+                std::f64::consts::TAU * i as f64 / n as f64,
+                std::f64::consts::TAU * j as f64 / m as f64,
+            );
+            let r = 3. + v.cos();
+            nodes.push(p(r * u.cos(), r * u.sin(), v.sin()));
+        }
+    }
+    let id = |i: usize, j: usize| (i % n) * m + j % m;
+    let mut tris = Vec::new();
+    for i in 0..n {
+        for j in 0..m {
+            let (a, b, c, d) = (id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1));
+            tris.push([a, b, c]);
+            tris.push([a, c, d]);
+        }
+    }
+    let mut mesh = surface(nodes, tris);
+    mesh.genus = vec![1];
+    mesh
+}
+
+#[test]
+fn a_torus_passes_euler_with_genus_one_and_fails_with_genus_zero() {
+    let mut mesh = torus(6, 5);
+    let report = mesh.validate();
+    assert!(!found(&report, Check::SurfaceEuler), "{report}");
+    assert!(report.ran().contains(&Check::SurfaceEuler), "{report}");
+    mesh.genus = vec![0];
+    let report = mesh.validate();
+    assert!(found(&report, Check::SurfaceEuler), "{report}");
+}
+
+#[test]
+fn a_tetrahedron_declared_genus_one_fails_euler() {
+    let mut mesh = tetrahedron();
+    mesh.genus = vec![1];
+    let report = mesh.validate();
+    assert!(found(&report, Check::SurfaceEuler), "{report}");
 }

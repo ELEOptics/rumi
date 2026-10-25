@@ -210,6 +210,7 @@ VECTORS u_mm double
             .into_iter()
             .collect(),
             shells: vec![["a", "b", "c", "d"].map(String::from).to_vec()],
+            genus: vec![0],
         };
         let want = "\
 # vtk DataFile Version 3.0

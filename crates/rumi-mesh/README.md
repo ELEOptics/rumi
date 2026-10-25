@@ -11,7 +11,7 @@ IO and the mesh checkers are E4-02.
   2-3) and `boundary_mids` (`[usize; 3]` per triangle, edges 0-1, 1-2, 2-0), parallel to `tets` and `boundary`;
   both empty for Tet4. `tets` and `boundary` keep the corners, so Tet4 consumers run unchanged.
 - `SurfaceMesh`: a closed triangle surface. `nodes` (`Point3`, mm), `boundary` (outward Tri3 by face tag, in
-  the shape of `VolumeMesh::boundary`), and `shells` (the face tags of each shell, outer shell first).
+  the shape of `VolumeMesh::boundary`), and `shells` (the face tags of each shell, outer shell first), and `genus` (each shell's genus, parallel to `shells`; a missing entry is 0).
 - `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag, ascending; the
   mid-edge nodes too when `with_mids`. Empty for an unknown tag.
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,

@@ -48,8 +48,8 @@ impl Default for Params {
 /// (debug builds) the mesh fails a surface check; `Error::NotImplemented` for what `face::triangulate` does not
 /// yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
-    let shells = &brep.solid(solid).shells;
-    let faces: Vec<FaceId> = shells
+    let solid_shells = &brep.solid(solid).shells;
+    let faces: Vec<FaceId> = solid_shells
         .iter()
         .flat_map(|&s| brep.shell(s).faces.iter().copied())
         .collect();
@@ -95,7 +95,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
         let tris = face::triangulate(brep, f, &mut cache)?;
         boundary.entry(tag_of(f)).or_default().extend(tris);
     }
-    let shells = shells
+    let shells = solid_shells
         .iter()
         .map(|&s| {
             let mut tags: Vec<String> = Vec::new();
@@ -112,6 +112,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
         nodes: cache.positions().to_vec(),
         boundary,
         shells,
+        genus: solid_shells.iter().map(|&s| brep.shell(s).genus).collect(),
     };
     #[cfg(debug_assertions)]
     {
