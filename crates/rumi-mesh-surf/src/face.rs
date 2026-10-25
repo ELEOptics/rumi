@@ -20,7 +20,7 @@ use std::collections::HashSet;
 ///
 /// # Errors
 /// `Error::NotImplemented` for a singular trim (poles, M3); `Error::Failed` when a curve or surface cannot be
-/// evaluated, the CDT rejects a point, or a loop crosses another constraint.
+/// evaluated, the CDT rejects a point, two different nodes sit at one uv, or a loop crosses another constraint.
 pub fn triangulate(
     brep: &Brep,
     face: FaceId,
@@ -103,8 +103,16 @@ pub fn triangulate(
                 let h = cdt
                     .insert(Point2::new(u, v))
                     .map_err(|e| fail(format!("insert: {e}")))?;
+                // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, samples.nodes[i]);
+                } else if node_of[h.index()] != samples.nodes[i] {
+                    return Err(fail(format!(
+                        "edge {} sample {i} (node {}) is at the uv of node {}",
+                        eid.index(),
+                        samples.nodes[i],
+                        node_of[h.index()]
+                    )));
                 }
                 ring.push(h);
             }
@@ -296,6 +304,32 @@ mod tests {
         let err = triangulate(&brep, f, &mut cache).unwrap_err();
         assert!(
             matches!(&err, Error::Failed { detail, .. } if detail.contains("off the face")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn two_different_nodes_at_one_uv_are_failed() {
+        // oracle: the inner triangle's first vertex is a second B-rep vertex at the outer square's corner (0, 0),
+        // so two nodes land on one uv
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[0., 0.], [4., 1.], [1., 4.]];
+        let (brep, f) = plane_face(false, &outer, &inner, 0.0);
+        let verts: Vec<VertexId> = (0..7)
+            .map(|i| {
+                let (l, k) = if i < 4 { (0, i) } else { (1, i - 4) };
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[l]).trims[k])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let err = triangulate(&brep, f, &mut cache).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("is at the uv of node")),
             "{err:?}"
         );
     }
