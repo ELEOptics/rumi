@@ -261,6 +261,7 @@ One bullet per entry (bare lines render as one paragraph).
 
 - 2026-10-24 headless: CR [#1114] accepted (row: Split, CR triage): [#1087]'s Files gain `rumi-mesh-surf`'s `lib.rs`
   module line, `spade` in its manifest (already a workspace dependency, ADR-0031) and `Cargo.lock`; no new work item
+- 2026-10-24 [#1116] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -310,6 +311,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1112]: https://github.com/ELEOptics/rumi/issues/1112
 [#1113]: https://github.com/ELEOptics/rumi/issues/1113
 [#1114]: https://github.com/ELEOptics/rumi/issues/1114
+[#1116]: https://github.com/ELEOptics/rumi/issues/1116
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
