@@ -828,8 +828,8 @@ fn face_sums(brep: &Brep, id: FaceId) -> Result<Sums, Error> {
 /// Area, volume, centroid and closure of `solid`, over every face of every shell (spec E3-05 Algorithm 4).
 ///
 /// `Failed` when a face's loops do not enclose a positive `(u, v)` area (the loop-orientation precondition of
-/// the spec), when a loop leaves the surface domain, when a curve or surface cannot be evaluated, or when the
-/// volume is not positive.
+/// the spec), when a loop leaves the domain of an open surface direction (a closed direction is extended by
+/// whole periods), when a curve or surface cannot be evaluated, or when the volume is not positive.
 pub fn properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error> {
     let mut sum = [0.0; COMPONENTS];
     for shell in &brep.solid(solid).shells {

@@ -19,6 +19,10 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
   box reaches, signs by `orient3d` on lifted points), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
   lists the solids.
+- `query::surface_periods(&Brep, &Face, what) -> Result<[Option<Param>; 2], Error>` and
+  `query::wrap_period(period, uv, lo) -> [Param; 2]`: the period of each direction in which a surface closes on itself
+  (else `None`), and a `(u, v)` moved by whole periods into the domain starting at `lo`. Their callers are
+  `mass::properties` and `rumi-validate`'s `PcurveOnEdge`.
 - `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
   knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
   none) and the same loop winding test as `bbox`; a point on a loop is on the face.
@@ -35,8 +39,9 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   12, 16, 20, 24, 32, 40, 48, 64) at the polynomial order plus 8 points; pcurves are cut at their own knots and at every
   crossing of a surface knot line. `closure` is `|sum of vector areas| / area` (zero for a closed shell; reported, not
   enforced). `Failed { what: "brep mass" }` when a face's loops enclose no positive `(u, v)` area (loops counter-clockwise
-  on a face that is not reversed, clockwise on a reversed one, as `CONVENTIONS.md`), a loop leaves the surface domain by
-  more than its trim's parameter tolerance, or the volume is not positive.
+  on a face that is not reversed, clockwise on a reversed one, as `CONVENTIONS.md`), a loop leaves the domain of an
+  open surface direction by more than its trim's parameter tolerance (a closed direction is extended by whole periods,
+  so a loop may cross its seam), or the volume is not positive.
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
