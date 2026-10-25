@@ -15,4 +15,5 @@ rumi-mesh = { path = "../rumi-mesh" }
 rumi-validate = { path = "../rumi-validate" }
 
 [dev-dependencies]
+rumi-nurbs = { path = "../rumi-nurbs" }
 rumi-step = { path = "../rumi-step" }

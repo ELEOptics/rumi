@@ -1303,6 +1303,7 @@ dependencies = [
  "rumi-brep",
  "rumi-core",
  "rumi-mesh",
+ "rumi-nurbs",
  "rumi-step",
  "rumi-validate",
 ]

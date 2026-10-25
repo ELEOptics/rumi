@@ -1,5 +1,7 @@
 //! The surface mesher of a `rumi-brep` solid (spec E4-05). Walking skeleton: `mesh` is not implemented yet.
 
+pub mod edges;
+
 use rumi_brep::{Brep, SolidId};
 use rumi_core::Error;
 use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
