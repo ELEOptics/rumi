@@ -132,6 +132,7 @@ Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failure
 | [#1058] reuse | Extend `F` periodically in a closed direction instead of clamping: `F(u + kP, v) = F(u, v) + k·F(u1, v)` with the surface evaluated at `u mod P`; `mass.rs` takes its period and per-span sampling from `query.rs`'s helpers ([#1059]); unskip O1 | the issue's fix because the antiderivative is exact under a whole-period shift, so no loop is cut at the seam; considered splitting the loop at the domain end, which adds seam trims the B-rep does not have | `crates/rumi-brep/src/mass.rs`, `crates/rumi-validate/tests/mass_periodic.rs` | `sector_across_the_domain_end_integrates`; `mass.rs` unit: a loop shifted by a whole period gives the same integral | above |
 | [#1099] (CR [#1097]) | `rumi-brep` README and `mass::properties`' doc comment: `Failed` only off an open direction's domain; the README lists `query::surface_periods` and `query::wrap_period` | the review's fix because both docs contradict b96369c and the README lists every public `query::` function; considered folding in spec E3-05's text, which is Core (CR [#1098], the user's) | `crates/rumi-brep/README.md`, `crates/rumi-brep/src/mass.rs` (doc comment) | none (docs; comment-only hunks; the gate's rustdoc) | [#1058] |
 | [#1100] | `mass.rs` unit test on a surface closed in `v` (a cylinder with `u` and `v` swapped), a loop across the `v` domain end, against the closed form | review finding 3 pulled in because the `v` wrap, `lines` for axis 1 and `clamp`'s closed-`v` skip have no test; considered a torus, whose closed form needs both directions at once | `crates/rumi-brep/src/mass.rs` (test module) | `mass.rs` unit: ½r²θh and rθh on the `v`-closed cylinder | [#1058] |
+| [#1104] (CR [#1098]) | Spec E3-05 Algorithm 4 steps 1 to 3: no clamp or `Failed` in a closed direction, `F` extended by whole periods, the domain ends and period-repeated knots as cut lines | the review's fix because the approved spec contradicts b96369c and the user accepted the Core edit ([#1103]); considered leaving the spec to the next E3-05 change, which keeps a wrong approved spec | `agent_docs/specs/E3-05-brep-queries.md` (Algorithm 4) | none (docs; the site build in the full gate; O1 covers the behaviour) | [#1058] |
 
 ### M2: Walking skeleton: the bar GitHub: `P1077 M2: Walking skeleton: the bar`
 
@@ -226,6 +227,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: backlog [#1100] into M1 (row: Split, CR triage, commit order, wave dispatch); [#1101] and
   [#1102] stay plain issues (roadmap table, rewritten by `/roadmap next`; a caching nit with no behaviour to test).
 - 2026-10-24 [#1103] (user): accept
+- 2026-10-24 headless: CR [#1098] accepted through [#1103]; its item [#1104] in M1 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -258,6 +260,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1096]: https://github.com/ELEOptics/rumi/issues/1096
 [#1097]: https://github.com/ELEOptics/rumi/issues/1097
 [#1098]: https://github.com/ELEOptics/rumi/issues/1098
+[#1104]: https://github.com/ELEOptics/rumi/issues/1104
 [#1099]: https://github.com/ELEOptics/rumi/issues/1099
 [#1100]: https://github.com/ELEOptics/rumi/issues/1100
 [#1101]: https://github.com/ELEOptics/rumi/issues/1101
