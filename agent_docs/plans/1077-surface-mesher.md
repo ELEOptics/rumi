@@ -149,7 +149,7 @@ on the PR). Proves: O2
 | [#1084] | Surface checks in `rumi-validate`: `Check::{ClosedManifold, SurfaceOrientation, SurfaceCoincident, SurfaceEuler}`, `Check::SURFACE`, `Validate for SurfaceMesh`: each undirected edge in exactly two triangles of opposite direction, no coincident node (spatial hash at `COINCIDENT`), signed volume > 0 per shell (`rumi-predicates`), V − E + F = 2 per shell; reuses `mesh.rs`'s skin edge pairing and `Site::Triangle` | a separate check list because ADR-0021 pins `Check::ALL` in tests and a surface mesh has no tets; considered extending `Check::ALL`, which edits ADR-0021's assertions (`tests-changed-approved`) for no gain | `crates/rumi-validate/src/surface.rs`, `crates/rumi-validate/src/lib.rs` | `tests/surface.rs` (new, `oracle: closed-form` a tetrahedron, an octahedron, one flipped triangle, one missing triangle, a duplicated node) | above |
 | [#1085] | Crate `rumi-mesh-surf` (README, `Params { chord, angle }`, `mesh(&Brep, SolidId, &Params) -> Result<SurfaceMesh, Error>` returning `NotImplemented`), workspace member, spade's verified comment, the `mesh_fixture` example; O2 acceptance test skipped | forced (CLAUDE.md, Commands: each plan adds its crates to `members`; `workflow.md`, TDD: the first item writes them skipped); its own crate because the README's layer diagram names `rumi-mesh-surf`; considered a module in `rumi-mesh`, which would make the data crate depend on `rumi-brep` and spade | `Cargo.toml`, `crates/rumi-core/src/tolerance.rs` (`AngTol`, [#1106]), `crates/rumi-mesh-surf/{Cargo.toml,README.md,src/lib.rs,examples/mesh_fixture.rs}`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` (ignored) | above |
 | [#1086] | Edge sampling: each B-rep edge sampled once to the chord and angle tolerance (the sag of each chord on `Curve3D`, a node at each vertex), cached by `EdgeId` | edge-first because one sample list per edge is what makes adjacent faces conform (ADR-0005; roadmap Risks: edge-first meshing); considered per-face boundary sampling then snapping, which the Risks table names only as the fallback | `crates/rumi-mesh-surf/src/edges.rs`, `crates/rumi-mesh-surf/src/lib.rs` (`pub mod edges;`, CR [#1113]), `crates/rumi-mesh-surf/Cargo.toml` (`rumi-nurbs` dev-dependency, CR [#1113]) | unit: a straight edge is two nodes; a circle of r 10 at chord 0.01 mm has every chord's sag ≤ 0.01 (closed-form r(1 − cos θ/2)) | above |
-| [#1087] | Per-face CDT: map each loop's edge samples into uv through its trim by the linear trim-to-edge parameter map `PcurveOnEdge` validates (inversion only for a sample that misses by more than the edge tolerance), constrain them in a spade CDT, classify with `refine(exclude_outer_faces(true), keep_constraint_edges(), with_max_additional_vertices(0))`, lift to 3D, orient by `Face::reversed` | the checked parameter map because `PcurveOnEdge` already bounds it to the edge tolerance; considered inversion for every sample, a Newton solve per node for nothing; spade's CDT because it is the workspace dependency E4-05 names; considered ear clipping, which cannot take the interior points of M3 | `crates/rumi-mesh-surf/src/face.rs` | unit: a planar square face with a square hole gives triangles whose area is outer − hole | above |
+| [#1087] | Per-face CDT: map each loop's edge samples into uv through its trim by the linear trim-to-edge parameter map `PcurveOnEdge` validates (inversion only for a sample that misses by more than the edge tolerance), constrain them in a spade CDT, classify with `refine(exclude_outer_faces(true), keep_constraint_edges(), with_max_additional_vertices(0))`, lift to 3D, orient by `Face::reversed` | the checked parameter map because `PcurveOnEdge` already bounds it to the edge tolerance; considered inversion for every sample, a Newton solve per node for nothing; spade's CDT because it is the workspace dependency E4-05 names; considered ear clipping, which cannot take the interior points of M3 | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/src/lib.rs` (`pub mod face;`, CR [#1114]), `crates/rumi-mesh-surf/Cargo.toml` (`spade`, CR [#1114]), `Cargo.lock` (CR [#1114]) | unit: a planar square face with a square hole gives triangles whose area is outer − hole | above |
 | [#1108] (CR [#1107]) | `rumi-mesh` README: `SurfaceMesh` under Key types and `write_vtk_surface` beside `write_vtk` | the stale doc [#1082]'s worker reported, because the README lists every public type and writer; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-mesh/README.md` | none (docs; the gate) | [#1082] |
 | [#1110] (CR [#1109]) | `render` README: `--cell NAME` under Use, and surface meshes in the intro | the stale doc [#1083]'s worker reported, because the README is the tool's usage reference; considered leaving the option to `render.py`'s header, which a reader of the README never sees | `tools/render/README.md` | none (docs; the gate) | [#1083] |
 | [#1112] (CR [#1111]) | `rumi-validate` README: the four surface checks, `Check::SURFACE` and `Validate for SurfaceMesh` | the stale doc [#1084]'s worker reported, because the README lists every public type and check; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-validate/README.md` | none (docs; the gate) | [#1084] |
@@ -255,6 +255,13 @@ One bullet per entry (bare lines render as one paragraph).
   [#1085], inside its Files, because O2's test and `mesh_fixture` need them and an inline tolerance breaks the
   invariant (row: Split, CR triage, commit order, wave dispatch).
 
+* 2026-10-24 headless: CR [#1113] accepted (row: Split, CR triage): [#1086]'s Files gain `rumi-mesh-surf`'s `lib.rs`
+  module line and `rumi-nurbs` as a dev-dependency (a workspace path crate already below it through `rumi-brep`, so
+  no new dependency); no new work item
+
+- 2026-10-24 headless: CR [#1114] accepted (row: Split, CR triage): [#1087]'s Files gain `rumi-mesh-surf`'s `lib.rs`
+  module line, `spade` in its manifest (already a workspace dependency, ADR-0031) and `Cargo.lock`; no new work item
+
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
 [#1005]: https://github.com/ELEOptics/rumi/issues/1005
@@ -284,10 +291,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1093]: https://github.com/ELEOptics/rumi/issues/1093
 [#1094]: https://github.com/ELEOptics/rumi/issues/1094
 [#1095]: https://github.com/ELEOptics/rumi/issues/1095
-- 2026-10-24 headless: CR [#1113] accepted (row: Split, CR triage): [#1086]'s Files gain `rumi-mesh-surf`'s `lib.rs`
-  module line and `rumi-nurbs` as a dev-dependency (a workspace path crate already below it through `rumi-brep`, so
-  no new dependency); no new work item
-
 [#1096]: https://github.com/ELEOptics/rumi/issues/1096
 [#1097]: https://github.com/ELEOptics/rumi/issues/1097
 [#1098]: https://github.com/ELEOptics/rumi/issues/1098
@@ -306,6 +309,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1111]: https://github.com/ELEOptics/rumi/issues/1111
 [#1112]: https://github.com/ELEOptics/rumi/issues/1112
 [#1113]: https://github.com/ELEOptics/rumi/issues/1113
+[#1114]: https://github.com/ELEOptics/rumi/issues/1114
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
