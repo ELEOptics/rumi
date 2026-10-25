@@ -173,7 +173,7 @@ Proves: O3
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
 | [#1089] | O3 acceptance test skipped, and the spec's remaining tolerance constants in `rumi-core::tolerance` (O3's area and volume bound, each justified by the spec's derivation; `MESH_CHORD` and `MESH_ANGLE` landed in [#1085]) | forced (`workflow.md`, TDD; CLAUDE.md, Invariants: tolerances live in one place) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs`, `crates/rumi-mesh-surf/Cargo.toml` (`serde`, `serde_json` dev-dependencies, CR [#1137]), `Cargo.lock` (CR [#1137]) | `every_fixture_meshes_watertight_within_chord` (ignored) | M2 |
-| [#1090] | Curvature insertion: where a triangle's lifted centroid misses the surface by more than the chord, or its corner normals differ by more than the angle, `locate` its uv centroid and `insert` it unless it is `OnEdge` of a constraint; repeat to the spec's budget, then classify again; a face over budget is `Error::Failed` naming it | rumi's loop on spade's `insert` because spade refines by uv area and angle only, blind to 3D sag; considered `with_max_allowed_area` alone, which over-refines flat regions and misses stretched patches | `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/src/lib.rs` (`mod refine;`, CR [#1138]), `crates/rumi-mesh-surf/src/face.rs` (the call after the CDT, CR [#1138]) | unit: a sphere octant patch meets the chord at every centroid (closed-form sag on r 10); a point on a constraint edge is skipped | above |
+| [#1090] | Curvature insertion: where a triangle's lifted centroid misses the surface by more than the chord, or its corner normals differ by more than the angle, `locate` its uv centroid and `insert` it unless it is `OnEdge` of a constraint; repeat to the spec's budget, then classify again; a face over budget is `Error::Failed` naming it | rumi's loop on spade's `insert` because spade refines by uv area and angle only, blind to 3D sag; considered `with_max_allowed_area` alone, which over-refines flat regions and misses stretched patches | `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/src/lib.rs` (`mod refine;`, CR [#1138]), `crates/rumi-mesh-surf/src/face.rs` (the call after the CDT, CR [#1138]), `crates/rumi-mesh-surf/src/edges.rs` (`EdgeCache::add_node`, CR [#1139]) | unit: a sphere octant patch meets the chord at every centroid (closed-form sag on r 10); a point on a constraint edge is skipped | above |
 | [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | above |
 
@@ -297,6 +297,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: CR [#1138] accepted (row: Split, CR triage, commit order, wave dispatch): [#1090]'s Files gain
   `rumi-mesh-surf`'s `lib.rs` (`mod refine;`) and `face.rs` (the call after the CDT, so the loop runs inside `mesh()`;
   no later M3 item wires it in); no new work item
+- 2026-10-25 headless: CR [#1139] accepted (row: Split, CR triage, commit order, wave dispatch): [#1090]'s Files gain
+  `rumi-mesh-surf`'s `edges.rs` (`EdgeCache::add_node`, so an inserted point gets a node id from the cache's one
+  counter, spec E4-05 step 6d); no new work item
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -369,6 +372,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1135]: https://github.com/ELEOptics/rumi/issues/1135
 [#1137]: https://github.com/ELEOptics/rumi/issues/1137
 [#1138]: https://github.com/ELEOptics/rumi/issues/1138
+[#1139]: https://github.com/ELEOptics/rumi/issues/1139
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
