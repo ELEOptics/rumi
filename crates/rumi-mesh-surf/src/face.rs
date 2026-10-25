@@ -15,7 +15,8 @@ use std::collections::HashSet;
 ///
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
-/// tolerance is placed by closest-point inversion instead.
+/// tolerance (at least `BREP_DEFAULT`) is placed by closest-point inversion instead, and `Error::Failed` when
+/// the inverted point is still farther than that: never a silent snap (spec E4-05 step 3).
 ///
 /// # Errors
 /// `Error::NotImplemented` for a singular trim (poles, M3); `Error::Failed` when a curve or surface cannot be
@@ -45,7 +46,11 @@ pub fn triangulate(
                 });
             };
             let edge = brep.edge(eid);
-            let tol = edge.tolerance.length().value();
+            let tol = edge
+                .tolerance
+                .length()
+                .value()
+                .max(rumi_core::tolerance::BREP_DEFAULT.length().value());
             let samples = cache.samples(eid)?.clone();
             let (a, z) = (edge.domain.0.value(), edge.domain.1.value());
             let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
@@ -68,22 +73,32 @@ pub fn triangulate(
                     .evaluate(Param::new(tp))
                     .map_err(|e| fail(format!("pcurve: {e}")))?;
                 let (mut u, mut v) = (uv.x.value(), uv.y.value());
-                let q = surface
-                    .evaluate(Param::new(u), Param::new(v))
-                    .map_err(|e| fail(format!("surface: {e}")))?;
                 let p = samples.points[i];
-                let miss = [
-                    q.x.value() - p.x.value(),
-                    q.y.value() - p.y.value(),
-                    q.z.value() - p.z.value(),
-                ]
-                .iter()
-                .map(|d| d * d)
-                .sum::<f64>()
-                .sqrt();
-                if miss > tol {
+                // The distance in mm from the surface point at (u, v) to the sample's 3D point.
+                let miss = |u: f64, v: f64| -> Result<f64, Error> {
+                    let q = surface
+                        .evaluate(Param::new(u), Param::new(v))
+                        .map_err(|e| fail(format!("surface: {e}")))?;
+                    Ok([
+                        q.x.value() - p.x.value(),
+                        q.y.value() - p.y.value(),
+                        q.z.value() - p.z.value(),
+                    ]
+                    .iter()
+                    .map(|d| d * d)
+                    .sum::<f64>()
+                    .sqrt())
+                };
+                if miss(u, v)? > tol {
                     let c = closest_point(brep, face, p)?;
                     (u, v) = (c.uv.0.value(), c.uv.1.value());
+                    let d = miss(u, v)?;
+                    if d > tol {
+                        return Err(fail(format!(
+                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
+                            eid.index()
+                        )));
+                    }
                 }
                 let h = cdt
                     .insert(Point2::new(u, v))
@@ -151,7 +166,12 @@ mod tests {
 
     /// The plane z = 0 over 0..10 mm in x and y, as a bilinear patch on the unit parameter square (uv = xy / 10),
     /// with one outer loop and one inner loop, each a polygon given in mm in its travel direction.
-    fn plane_face(reversed: bool, outer: &[[f64; 2]], inner: &[[f64; 2]]) -> (Brep, FaceId) {
+    fn plane_face(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+    ) -> (Brep, FaceId) {
         let mut b = BrepBuilder::new(NoChecker);
         let net = vec![
             vec![p3(0., 0., 0.), p3(0., 10., 0.)],
@@ -169,15 +189,16 @@ mod tests {
             let mut trims = Vec::new();
             for i in 0..poly.len() {
                 let (j, a, z) = ((i + 1) % poly.len(), poly[i], poly[(i + 1) % poly.len()]);
-                let c3 = b.add_curve3d(
-                    Curve3D::new(
-                        1,
-                        knots(),
-                        vec![p3(a[0], a[1], 0.), p3(z[0], z[1], 0.)],
-                        None,
-                    )
-                    .unwrap(),
-                );
+                // The first outer edge is a quadratic whose middle control point is `lift` mm off the face: the
+                // ends stay on it (the builder checks only those), the middle bulges.
+                let (degree, k, net) = if kind == LoopKind::Outer && i == 0 {
+                    let k = [0., 0., 0., 1., 1., 1.].map(Param::new).to_vec();
+                    let m = p3((a[0] + z[0]) / 2., (a[1] + z[1]) / 2., lift);
+                    (2, k, vec![p3(a[0], a[1], 0.), m, p3(z[0], z[1], 0.)])
+                } else {
+                    (1, knots(), vec![p3(a[0], a[1], 0.), p3(z[0], z[1], 0.)])
+                };
+                let c3 = b.add_curve3d(Curve3D::new(degree, k, net, None).unwrap());
                 let uv = |q: [f64; 2]| Point2 {
                     x: Length::new(q[0] / 10.0),
                     y: Length::new(q[1] / 10.0),
@@ -216,7 +237,7 @@ mod tests {
     fn run(reversed: bool) -> (f64, f64, usize) {
         let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
         let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
-        let (brep, f) = plane_face(reversed, &outer, &inner);
+        let (brep, f) = plane_face(reversed, &outer, &inner, 0.0);
         let verts: Vec<VertexId> = (0..8)
             .map(|i| {
                 brep.edge(
@@ -253,5 +274,29 @@ mod tests {
         let (signed, abs, _) = run(true);
         assert!((abs - 84.0).abs() < area_tol(), "area {abs}");
         assert!((signed + 84.0).abs() < area_tol(), "signed {signed}");
+    }
+
+    #[test]
+    fn an_edge_sample_off_the_face_beyond_the_tolerance_is_failed_not_snapped() {
+        // oracle: the first outer edge bulges 0.25 mm off the plane at its middle, far past BREP_DEFAULT (1e-6 mm)
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
+        let (brep, f) = plane_face(false, &outer, &inner, 0.5);
+        let verts: Vec<VertexId> = (0..8)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let err = triangulate(&brep, f, &mut cache).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("off the face")),
+            "{err:?}"
+        );
     }
 }
