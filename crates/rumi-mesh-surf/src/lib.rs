@@ -1,12 +1,13 @@
-//! The surface mesher of a `rumi-brep` solid (spec E4-05). Walking skeleton: `mesh` is not implemented yet.
+//! The surface mesher of a `rumi-brep` solid (spec E4-05).
 
 pub mod edges;
 pub mod face;
 
-use rumi_brep::{Brep, SolidId};
+use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::Error;
 use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
 use rumi_mesh::SurfaceMesh;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The insertion budget of one face, in points (a count, not a tolerance). 100 000. At the default chord of
 /// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
@@ -38,10 +39,90 @@ impl Default for Params {
 
 /// Meshes the boundary of `solid` into a watertight triangle surface, triangles by face tag.
 ///
+/// Every face is triangulated over the shared edge nodes of one [`edges::EdgeCache`], so two faces meeting at
+/// an edge use the same node ids and no coordinate merge is made. A face's tag is its `Face::tag`, or
+/// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
+///
 /// # Errors
-/// `Error::NotImplemented` until plan #1077 M2 lands the meshing.
-pub fn mesh(_brep: &Brep, _solid: SolidId, _params: &Params) -> Result<SurfaceMesh, Error> {
-    Err(Error::NotImplemented {
-        what: "rumi-mesh-surf::mesh",
-    })
+/// `Error::Failed` when a face or edge cannot be meshed, a given tag equals a generated one (ADR-0032), or
+/// (debug builds) the mesh fails a surface check; `Error::NotImplemented` for what `face::triangulate` does not
+/// yet mesh.
+pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
+    let shells = &brep.solid(solid).shells;
+    let faces: Vec<FaceId> = shells
+        .iter()
+        .flat_map(|&s| brep.shell(s).faces.iter().copied())
+        .collect();
+    let mut vertices = BTreeSet::new();
+    for &f in &faces {
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                if let Some(e) = brep.trim(t).edge {
+                    vertices.extend(brep.edge(e).vertices);
+                }
+            }
+        }
+    }
+    let mut cache = edges::EdgeCache::new(brep, vertices, params);
+    let tag_of = |f: FaceId| {
+        brep.face(f)
+            .tag
+            .clone()
+            .unwrap_or_else(|| format!("brep:{}", f.index()))
+    };
+    let generated: BTreeSet<String> = faces
+        .iter()
+        .map(|f| format!("brep:{}", f.index()))
+        .collect();
+    for &f in &faces {
+        if brep
+            .face(f)
+            .tag
+            .as_ref()
+            .is_some_and(|t| generated.contains(t))
+        {
+            return Err(Error::Failed {
+                what: "mesh-surf tag",
+                detail: format!(
+                    "face {}: a given tag equals a generated `brep:<i>` tag",
+                    f.index()
+                ),
+            });
+        }
+    }
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for &f in &faces {
+        let tris = face::triangulate(brep, f, &mut cache)?;
+        boundary.entry(tag_of(f)).or_default().extend(tris);
+    }
+    let shells = shells
+        .iter()
+        .map(|&s| {
+            let mut tags: Vec<String> = Vec::new();
+            for &f in &brep.shell(s).faces {
+                let t = tag_of(f);
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            tags
+        })
+        .collect();
+    let m = SurfaceMesh {
+        nodes: cache.positions().to_vec(),
+        boundary,
+        shells,
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = m.validate();
+        if !report.is_pass() {
+            return Err(Error::Failed {
+                what: "mesh-surf surface check",
+                detail: report.to_string(),
+            });
+        }
+    }
+    Ok(m)
 }
