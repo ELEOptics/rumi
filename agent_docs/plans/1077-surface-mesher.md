@@ -134,7 +134,7 @@ Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failure
 | [#1104] (CR [#1098]) | Spec E3-05 Algorithm 4 steps 1 to 3: no clamp or `Failed` in a closed direction, `F` extended by whole periods, the domain ends and period-repeated knots as cut lines | the review's fix because the approved spec contradicts b96369c and the user accepted the Core edit ([#1103]); considered leaving the spec to the next E3-05 change, which keeps a wrong approved spec | `agent_docs/specs/E3-05-brep-queries.md` (Algorithm 4) | none (docs; the site build in the full gate; O1 covers the behaviour) | [#1058] |
 | [#1105] | `rumi-brep` README: the period helpers' bullet names each one's callers (`surface_periods`: `mass::properties` and `PcurveOnEdge`; `wrap_period`: `PcurveOnEdge`) | review M1 round 2 finding 1 pulled in because it is one sentence in a file M1 changed; considered leaving it a plain issue, which ships a wrong caller list | `crates/rumi-brep/README.md` | none (docs; the gate) | [#1099] |
 
-### M2: Walking skeleton: the bar GitHub: `P1077 M2: Walking skeleton: the bar`
+### M2: Walking skeleton: the bar ✅ done 2026-10-25 GitHub: `P1077 M2: Walking skeleton: the bar`
 
 Demo: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk` prints
 `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass`; then
@@ -287,6 +287,8 @@ One bullet per entry (bare lines render as one paragraph).
   with [#1125], M3's `face.rs` change that has its own test.
 - 2026-10-25 headless: review M2 round 2, 0 blocking; backlog [#1134] into M2 (row: Split, CR triage, commit order,
   wave dispatch); [#1133] stays a plain issue (`AngTol::new` refuses the input its test would need).
+- 2026-10-25 headless: review M2 round 3, 0 blocking, nothing pulled in; M2 ticked. Acceptance escalated as a demo
+  request: O2 lists a `user` oracle and ADR-0031 and ADR-0032 (`proposed`) take their verdict at M2's demo (row: user).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
