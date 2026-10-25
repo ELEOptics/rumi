@@ -1,6 +1,6 @@
 # E4-05 ([#1081]): Surface mesher
 
-- Status: draft (awaiting the user's approval on [#1081])
+- Status: approved 2026-10-24 ([#1106])
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -230,3 +230,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1081]: https://github.com/ELEOptics/rumi/issues/1081
 [#711]: https://github.com/ELEOptics/rumi/issues/711
+[#1106]: https://github.com/ELEOptics/rumi/issues/1106
