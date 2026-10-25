@@ -1329,6 +1329,8 @@ dependencies = [
  "rumi-nurbs",
  "rumi-step",
  "rumi-validate",
+ "serde",
+ "serde_json",
  "spade",
 ]
 

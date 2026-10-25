@@ -146,6 +146,17 @@ pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 /// cancellation (a saddle).
 pub const MESH_ANGLE: AngTol = AngTol(0.3);
 
+/// A surface mesh's area and volume against OCCT's `<stem>.mass.json` for a solid without a B-spline face (spec
+/// E4-05, O3): `|mesh - occt| <= MESH_OCCT_REL * max(1, |occt|)`. 5e-3 (dimensionless). An inscribed polyhedron
+/// lies inside the solid by at most `MESH_CHORD` everywhere on a curved face, so its volume deficit is at most
+/// chord * A_curved and the relative deficit at most chord * A / V. A sphere of radius R has A / V = 3 / R, so the
+/// bound is 3 * 0.01 mm / 10 mm = 3e-3 on `sphere`. Its R = 10 mm is the smallest curved radius among the
+/// fixtures without a B-spline face: `cutters`, `overlap3`, `two_slab` and `bar` are boxes (no curved face), and
+/// `triplet` and the Cooke are compared at `MASS_OCCT_BSPLINE_REL`. The area deficit of the same mesh is at most
+/// chord / (2 R) relative on a sphere, below the volume's. 5e-3 is 1.7 times the volume bound. If a fixture
+/// exceeds it, that is a finding, not a reason to widen it. Used by tests only.
+pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
+
 /// Two solvers on one mesh agree on nodal temperature when they differ by no more than this, in K:
 /// rumi's Tet4 conduction against CalculiX 2.23's `*NODE PRINT` in `job.dat` (`agent_docs/oracles/calculix.md`).
 /// 1e-3 K. `.dat` prints each value as `E` format with seven significant digits (`4.600000E-04`; the
@@ -342,6 +353,15 @@ mod tests {
         assert!(MASS_OCCT_REL < MASS_OCCT_BSPLINE_REL);
         assert!(MASS_ONSHAPE_REL < MASS_OCCT_BSPLINE_REL);
         assert!(MASS_OCCT_REL.ratio().value() > 0.0);
+    }
+
+    #[test]
+    fn mesh_occt_rel_is_between_the_mass_tolerances() {
+        // A polyhedron's chord deficit is far above a quadrature's error and below a B-spline fit's.
+        assert!(MASS_OCCT_REL < MESH_OCCT_REL);
+        assert!(MESH_OCCT_REL < MASS_OCCT_BSPLINE_REL);
+        // The volume bound on the sphere fixture: 3 * chord / R with R = 10 mm, under the constant.
+        assert!(3.0 * MESH_CHORD.length().value() / 10.0 < MESH_OCCT_REL.ratio().value());
     }
 
     #[test]
