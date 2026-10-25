@@ -150,6 +150,7 @@ on the PR). Proves: O2
 | [#1085] | Crate `rumi-mesh-surf` (README, `Params { chord, angle }`, `mesh(&Brep, SolidId, &Params) -> Result<SurfaceMesh, Error>` returning `NotImplemented`), workspace member, spade's verified comment, the `mesh_fixture` example; O2 acceptance test skipped | forced (CLAUDE.md, Commands: each plan adds its crates to `members`; `workflow.md`, TDD: the first item writes them skipped); its own crate because the README's layer diagram names `rumi-mesh-surf`; considered a module in `rumi-mesh`, which would make the data crate depend on `rumi-brep` and spade | `Cargo.toml`, `crates/rumi-core/src/tolerance.rs` (`AngTol`, [#1106]), `crates/rumi-mesh-surf/{Cargo.toml,README.md,src/lib.rs,examples/mesh_fixture.rs}`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` (ignored) | above |
 | [#1086] | Edge sampling: each B-rep edge sampled once to the chord and angle tolerance (the sag of each chord on `Curve3D`, a node at each vertex), cached by `EdgeId` | edge-first because one sample list per edge is what makes adjacent faces conform (ADR-0005; roadmap Risks: edge-first meshing); considered per-face boundary sampling then snapping, which the Risks table names only as the fallback | `crates/rumi-mesh-surf/src/edges.rs` | unit: a straight edge is two nodes; a circle of r 10 at chord 0.01 mm has every chord's sag ≤ 0.01 (closed-form r(1 − cos θ/2)) | above |
 | [#1087] | Per-face CDT: map each loop's edge samples into uv through its trim by the linear trim-to-edge parameter map `PcurveOnEdge` validates (inversion only for a sample that misses by more than the edge tolerance), constrain them in a spade CDT, classify with `refine(exclude_outer_faces(true), keep_constraint_edges(), with_max_additional_vertices(0))`, lift to 3D, orient by `Face::reversed` | the checked parameter map because `PcurveOnEdge` already bounds it to the edge tolerance; considered inversion for every sample, a Newton solve per node for nothing; spade's CDT because it is the workspace dependency E4-05 names; considered ear clipping, which cannot take the interior points of M3 | `crates/rumi-mesh-surf/src/face.rs` | unit: a planar square face with a square hole gives triangles whose area is outer − hole | above |
+| [#1108] (CR [#1107]) | `rumi-mesh` README: `SurfaceMesh` under Key types and `write_vtk_surface` beside `write_vtk` | the stale doc [#1082]'s worker reported, because the README lists every public type and writer; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-mesh/README.md` | none (docs; the gate) | [#1082] |
 | [#1088] | Assemble a solid: faces' triangles over shared edge nodes into one `SurfaceMesh`, tags per face (ADR-0032), the surface checks in debug builds; unskip O2 | node identity from the edge cache because a coordinate merge could weld nodes of different edges; considered a coincident-node merge (the Gmsh path's, [#711]'s hazard) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` | above |
 
 ### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
@@ -242,6 +243,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: [#1106]'s `approve` applied: spec E4-05 Status approved; [#1085]'s Files gain
   `crates/rumi-core/src/tolerance.rs` for `AngTol` (rad, checked constructor, accessor) beside `DistTol` (row: Split, CR
   triage, commit order, wave dispatch).
+- 2026-10-24 headless: [#1082]'s worker reported `crates/rumi-mesh/README.md` stale; CR [#1107] (not Core) accepted,
+  item [#1108] in M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -283,6 +286,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1104]: https://github.com/ELEOptics/rumi/issues/1104
 [#1105]: https://github.com/ELEOptics/rumi/issues/1105
 [#1106]: https://github.com/ELEOptics/rumi/issues/1106
+[#1107]: https://github.com/ELEOptics/rumi/issues/1107
+[#1108]: https://github.com/ELEOptics/rumi/issues/1108
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
