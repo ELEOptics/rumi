@@ -1,10 +1,10 @@
 # ADR-0032: The mesh tag of an untagged B-rep face is `brep:<face index>`
 
-Status: proposed
+Status: accepted
 Date: 2026-10-24
 
-Plan: #1077 (Surface mesher), milestone M2; spec E4-05. Proposed until M2's walking skeleton exercises it; the verdict
-is recorded at M2's demo.
+Plan: #1077 (Surface mesher), milestone M2; spec E4-05. Accepted at M2's demo
+(#1135, see Verdict).
 
 ## Context
 
@@ -36,4 +36,9 @@ opaque).
 
 ## Verdict
 
-(Written at M2's demo, plan #1077.)
+M2 of plan #1077 tested the decision on the bar, whose six faces are untagged: the surface mesh has one tag per
+face, `brep:0` to `brep:5` (`crates/rumi-mesh-surf/tests/fixtures.rs`, `bar_is_watertight_and_exact`, asserts the tag
+count equals the face count). Go (user, #1135).
+
+Decision as built: unchanged; #1126 builds the collision set from the untagged faces' generated tags only, as the
+Decision says.

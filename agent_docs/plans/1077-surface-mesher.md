@@ -289,6 +289,8 @@ One bullet per entry (bare lines render as one paragraph).
   wave dispatch); [#1133] stays a plain issue (`AngTol::new` refuses the input its test would need).
 - 2026-10-25 headless: review M2 round 3, 0 blocking, nothing pulled in; M2 ticked. Acceptance escalated as a demo
   request: O2 lists a `user` oracle and ADR-0031 and ADR-0032 (`proposed`) take their verdict at M2's demo (row: user).
+- 2026-10-25 [#1135] (user): go
+- 2026-10-25 headless: M2 accepted through [#1135]; ADR-0031 and ADR-0032 accepted (Decision as built, plus a Verdict).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -358,6 +360,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1132]: https://github.com/ELEOptics/rumi/issues/1132
 [#1133]: https://github.com/ELEOptics/rumi/issues/1133
 [#1134]: https://github.com/ELEOptics/rumi/issues/1134
+[#1135]: https://github.com/ELEOptics/rumi/issues/1135
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834

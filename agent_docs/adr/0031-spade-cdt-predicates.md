@@ -1,10 +1,10 @@
 # ADR-0031: The per-face CDT uses spade's internal predicates
 
-Status: proposed
+Status: accepted
 Date: 2026-10-24
 
-Plan: #1077 (Surface mesher), milestone M2; spec E4-05. Proposed until M2's walking skeleton exercises it; the verdict
-is recorded at M2's demo.
+Plan: #1077 (Surface mesher), milestone M2; spec E4-05. Accepted at M2's demo
+(#1135, see Verdict).
 
 ## Context
 
@@ -39,4 +39,9 @@ the per-shell signed volume in `rumi-validate`. spade gets only finite `f64` uv 
 
 ## Verdict
 
-(Written at M2's demo, plan #1077.)
+M2 of plan #1077 tested the decision on the bar (`fixtures/step/bar.step`): every face triangulates through spade's
+constrained `refine` in uv with its constraint edges kept, and the solid (6 faces, 8 nodes, 12 triangles) passes
+`Check::SURFACE` (`crates/rumi-mesh-surf/tests/fixtures.rs`, `bar_is_watertight_and_exact`). rumi's own decisions in
+the crate go through `rumi-predicates`, and `lint-predicates.sh` passes. Go (user, #1135).
+
+Decision as built: unchanged.
