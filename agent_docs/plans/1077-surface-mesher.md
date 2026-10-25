@@ -154,6 +154,7 @@ on the PR). Proves: O2
 | [#1110] (CR [#1109]) | `render` README: `--cell NAME` under Use, and surface meshes in the intro | the stale doc [#1083]'s worker reported, because the README is the tool's usage reference; considered leaving the option to `render.py`'s header, which a reader of the README never sees | `tools/render/README.md` | none (docs; the gate) | [#1083] |
 | [#1112] (CR [#1111]) | `rumi-validate` README: the four surface checks, `Check::SURFACE` and `Validate for SurfaceMesh` | the stale doc [#1084]'s worker reported, because the README lists every public type and check; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-validate/README.md` | none (docs; the gate) | [#1084] |
 | [#1088] | Assemble a solid: faces' triangles over shared edge nodes into one `SurfaceMesh`, tags per face (ADR-0032), the surface checks in debug builds; unskip O2 | node identity from the edge cache because a coordinate merge could weld nodes of different edges; considered a coincident-node merge (the Gmsh path's, [#711]'s hazard) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` | above |
+| [#1118] (CR [#1117]) | `rumi-mesh-surf` README: `mesh` implemented (Status line, tags and the debug-build check under Key types, O2 no longer ignored) | the stale doc [#1088]'s worker reported, because the crate README states its status and key types; considered leaving it to M3, which ships a README that says `NotImplemented` at M2's demo | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1088] |
 
 ### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
 
@@ -264,6 +265,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 [#1116] (user): accept
 - 2026-10-24 headless: CR [#1115] accepted through [#1116] (row: adding a dependency, the user's): [#1087]'s Files
   gain `deny.toml`'s `"Zlib"` allow line (foldhash 0.2.0, via spade's hashbrown); no new work item
+- 2026-10-24 headless: [#1088]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1117] (not Core) accepted,
+  item [#1118] in M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -315,6 +318,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1114]: https://github.com/ELEOptics/rumi/issues/1114
 [#1115]: https://github.com/ELEOptics/rumi/issues/1115
 [#1116]: https://github.com/ELEOptics/rumi/issues/1116
+[#1117]: https://github.com/ELEOptics/rumi/issues/1117
+[#1118]: https://github.com/ELEOptics/rumi/issues/1118
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
