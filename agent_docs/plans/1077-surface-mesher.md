@@ -155,6 +155,13 @@ on the PR). Proves: O2
 | [#1112] (CR [#1111]) | `rumi-validate` README: the four surface checks, `Check::SURFACE` and `Validate for SurfaceMesh` | the stale doc [#1084]'s worker reported, because the README lists every public type and check; considered folding it into [#1088], whose Files are `rumi-mesh-surf`'s | `crates/rumi-validate/README.md` | none (docs; the gate) | [#1084] |
 | [#1088] | Assemble a solid: faces' triangles over shared edge nodes into one `SurfaceMesh`, tags per face (ADR-0032), the surface checks in debug builds; unskip O2 | node identity from the edge cache because a coordinate merge could weld nodes of different edges; considered a coincident-node merge (the Gmsh path's, [#711]'s hazard) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` | `bar_is_watertight_and_exact` | above |
 | [#1118] (CR [#1117]) | `rumi-mesh-surf` README: `mesh` implemented (Status line, tags and the debug-build check under Key types, O2 no longer ignored) | the stale doc [#1088]'s worker reported, because the crate README states its status and key types; considered leaving it to M3, which ships a README that says `NotImplemented` at M2's demo | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1088] |
+| [#1128] (CR [#1119]) | `SurfaceMesh` carries each shell's genus (`genus: Vec<u32>`, parallel to `shells`), `mesh()` fills it from the B-rep shell, `SurfaceEuler` wants V − E + F = 2(1 − g) | the review's fix because approved spec E4-05 (Outputs) reads the shell's declared genus and debug `mesh()` fails both genus-1 barrels; considered skipping the Euler check off genus 0, which drops the check where it matters | `crates/rumi-mesh/src/lib.rs`, `crates/rumi-mesh/src/vtk.rs` (test literal), `crates/rumi-mesh/README.md`, `crates/rumi-validate/src/surface.rs`, `crates/rumi-validate/README.md`, `crates/rumi-validate/tests/surface.rs` (construction only; new test), `crates/rumi-mesh-surf/src/lib.rs` | `tests/surface.rs`: a closed genus-1 torus passes with genus 1 (closed form V − E + F = 0) | [#1118] |
+| [#1129] (CR [#1120]) | `face.rs`: a sample off by more than `max(edge.tolerance, BREP_DEFAULT)` is inverted and is `Error::Failed` when still off | the review's fix because spec E4-05 step 3 forbids a silent snap; considered the inversion's uv unchecked, today's code | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: a sample off the face beyond the tolerance gives `Failed` | [#1118] |
+| [#1130] (CR [#1121]) | `mesh_fixture` prints the plan's demo line after `validate()` and exits non-zero on a mesh or check error | the review's fix because the M2 demo line is the milestone's stop condition; considered rewording the plan's demo to the example's output, which drops the face, triangle and check counts | `crates/rumi-mesh-surf/examples/mesh_fixture.rs`, `crates/rumi-mesh-surf/README.md` | none (example; the demo output in the done comment) | [#1118] |
+| [#1123] | `face.rs`: two different nodes at one uv are `Error::Failed`, not dropped | review M2 round 1 finding 5 pulled in because spec E4-05 step 4 says so and `face.rs` changed in M2; considered leaving it a plain issue, which ships a silent wrong node in release | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: two node ids at one uv give `Failed` | [#1129] |
+| [#1127] | `face.rs`: borrow the edge samples instead of cloning them | review M2 round 1 finding 9 pulled in because it is one line in a file M2 changed; considered leaving it a plain issue | `crates/rumi-mesh-surf/src/face.rs` | none (refactor; `face.rs` tests and O2) | [#1123] |
+| [#1124] | `mesh()` refuses a chord or angle that is not finite and above zero (`Failed`) and a slit loop or trim (`NotImplemented`) | review M2 round 1 finding 6 pulled in because spec E4-05 names both refusals and `lib.rs` changed in M2; considered leaving it a plain issue, which lets a NaN chord mesh coarse silently | `crates/rumi-mesh-surf/src/lib.rs` | `lib.rs` unit: a NaN chord and a zero angle give `Failed` | [#1128] |
+| [#1126] | `mesh()` builds the generated-tag collision set from untagged faces only | review M2 round 1 finding 8 pulled in because ADR-0032 generates a tag only for an untagged face; considered keeping the stricter set, which refuses a valid tag | `crates/rumi-mesh-surf/src/lib.rs` | `lib.rs` unit: a tagged face carrying a `brep:<i>` no face generates meshes; a collision with a generated tag still fails | [#1124] |
 
 ### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
 
@@ -267,6 +274,10 @@ One bullet per entry (bare lines render as one paragraph).
   gain `deny.toml`'s `"Zlib"` allow line (foldhash 0.2.0, via spade's hashbrown); no new work item
 - 2026-10-24 headless: [#1088]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1117] (not Core) accepted,
   item [#1118] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-25 headless: review M2 round 1, 3 blocking: CRs [#1119], [#1120], [#1121] accepted (code to approved spec
+  E4-05 and the plan's demo line), items [#1128], [#1129], [#1130] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-25 headless: backlog [#1123], [#1124], [#1126], [#1127] into M2 (row: Split, CR triage, commit order, wave
+  dispatch); [#1122] (a Core spec edit) and [#1125] (M3 scope) stay plain issues.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -320,6 +331,18 @@ One bullet per entry (bare lines render as one paragraph).
 [#1116]: https://github.com/ELEOptics/rumi/issues/1116
 [#1117]: https://github.com/ELEOptics/rumi/issues/1117
 [#1118]: https://github.com/ELEOptics/rumi/issues/1118
+[#1119]: https://github.com/ELEOptics/rumi/issues/1119
+[#1120]: https://github.com/ELEOptics/rumi/issues/1120
+[#1121]: https://github.com/ELEOptics/rumi/issues/1121
+[#1122]: https://github.com/ELEOptics/rumi/issues/1122
+[#1123]: https://github.com/ELEOptics/rumi/issues/1123
+[#1124]: https://github.com/ELEOptics/rumi/issues/1124
+[#1125]: https://github.com/ELEOptics/rumi/issues/1125
+[#1126]: https://github.com/ELEOptics/rumi/issues/1126
+[#1127]: https://github.com/ELEOptics/rumi/issues/1127
+[#1128]: https://github.com/ELEOptics/rumi/issues/1128
+[#1129]: https://github.com/ELEOptics/rumi/issues/1129
+[#1130]: https://github.com/ELEOptics/rumi/issues/1130
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
