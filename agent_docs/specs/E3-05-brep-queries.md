@@ -135,15 +135,21 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    `dv = 0`; neither needs special treatment. The boundary integral runs over every trim of every loop in travel
    order; the outer loop counter-clockwise and the inner clockwise give the signed total directly. A loop is shifted
    as a whole by the whole number of periods that brings the middle of its `(u, v)` box into the domain.
-   A loop still outside the domain is `Failed`; a pcurve may overshoot the domain by the trim's own parameter tolerance
+   In a closed direction nothing more is done and nothing is `Failed`: a loop is integrated where it lies, even across
+   the domain end, because step 2 extends `F` by whole periods. In an open direction a loop outside the domain is
+   `Failed`, except that a pcurve may overshoot the domain by the trim's own parameter tolerance
    (`Trim::tolerance`, its edge tolerance over the surface's speed: `rumi-step`'s fitted pcurves on the Cooke lenses
-   overshoot by up to `5.5e-6`), and its parameter is clamped onto the domain.
+   overshoot by up to `5.5e-6`); its parameter is then clamped onto the domain.
 2. **Inner integral** `F(u, v)`: Gauss-Legendre on each surface `u` knot span (`Surface::spans()`) from `u0` up to `u`,
-   the last span cut at `u`.
+   the last span cut at `u`. In a closed `u` direction of period `P` with `u1` the end of the domain, `F` is extended
+   by whole periods, `F(u + kP, v) = F(u, v) + k F(u1, v)`, with the surface evaluated at `u mod P` (`u0` plus the
+   remainder of `u - u0` by `P`); in a closed `v` direction `v` is wrapped into the domain likewise.
 3. **Outer integral**: for each trim, the pcurve domain is cut at the pcurve's knots (`Curve2D::spans()`) and at every
    parameter where the pcurve crosses a surface `u` or `v` knot line (`F` is only `C^(p-1)` across a knot line, so a
-   rule over such a crossing loses its order). A crossing is found from the 16-point-per-span polyline by bisection to
-   `KNOT_ROUND_OFF`. On each piece, Gauss-Legendre of `F(u(t), v(t)) v'(t)`.
+   rule over such a crossing loses its order). In an open direction the lines are the interior knots; in a closed
+   direction they are every knot, the domain ends included, repeated by whole periods across the pcurve's range
+   (the extension of step 2 is only `C^(p-1)` there too). A crossing is found from the 16-point-per-span polyline by
+   bisection to `KNOT_ROUND_OFF`. On each piece, Gauss-Legendre of `F(u(t), v(t)) v'(t)`.
 4. **Order rule.** n Gauss-Legendre points integrate a polynomial of degree `<= 2n - 1` exactly (A&S 25.4). For a
    non-rational surface of degrees `(p, q)` and a non-rational pcurve of degree `d`:
    - volume and moment integrands have degree `3p - 1` in `u` and `3q - 1` in `v`; so `n_u = ceil(3p / 2)`.
