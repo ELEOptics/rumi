@@ -2,6 +2,7 @@
 
 pub mod edges;
 pub mod face;
+mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
@@ -113,7 +114,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     }
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for &f in &faces {
-        let tris = face::triangulate(brep, f, &mut cache)?;
+        let tris = face::triangulate(brep, f, &mut cache, params)?;
         boundary.entry(tag_of(f)).or_default().extend(tris);
     }
     let shells = solid_shells

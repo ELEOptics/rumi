@@ -23,7 +23,7 @@ const MAX_DEPTH: u32 = 24;
 
 /// The sample lists of a B-rep's edges and the nodes they stand for. Node ids are allocated here: one per
 /// vertex (in vertex-index order, shared by every edge that ends there), then a fresh one per interior
-/// sample in the order the edges are first sampled.
+/// sample in the order the edges are first sampled, then one per point a face inserts ([`Self::add_node`]).
 #[derive(Debug)]
 pub struct EdgeCache<'a> {
     brep: &'a Brep,
@@ -67,6 +67,14 @@ impl<'a> EdgeCache<'a> {
     /// The position of every node allocated so far, indexed by node id.
     pub fn positions(&self) -> &[Point3] {
         &self.positions
+    }
+
+    /// A new node at `p`, numbered after every node so far: the id equals the previous `positions().len()`.
+    /// Face interiors add nodes (spec E4-05, step 6), so the node count is not fixed by the vertices and
+    /// edge samples.
+    pub fn add_node(&mut self, p: Point3) -> usize {
+        self.positions.push(p);
+        self.positions.len() - 1
     }
 
     /// The samples of `edge`, made on first use and cached.
@@ -291,6 +299,19 @@ mod tests {
         let l = bld.add_loop(LoopKind::Outer, vec![t]);
         bld.add_face(s, false, vec![l], None);
         (bld.build().unwrap(), e, [v0, v1])
+    }
+
+    #[test]
+    fn an_added_node_is_numbered_after_the_existing_ones_and_keeps_its_position() {
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, _, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let before = cache.positions().len();
+        let p = p3(1., 2., 3.);
+        assert_eq!(cache.add_node(p), before);
+        assert_eq!(cache.positions().len(), before + 1);
+        assert_eq!(cache.positions()[before], p);
     }
 
     #[test]

@@ -1,17 +1,18 @@
 //! Per-face constrained Delaunay triangulation in parameter space (spec E4-05, algorithm step 3).
 
+use crate::Params;
 use crate::edges::EdgeCache;
 use rumi_brep::query::closest_point;
 use rumi_brep::{Brep, FaceId};
 use rumi_core::Error;
 use rumi_core::units::Param;
-use spade::{ConstrainedDelaunayTriangulation, Point2, RefinementParameters, Triangulation};
-use std::collections::HashSet;
+use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
 /// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
-/// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. No point is inserted
-/// inside the face (that is M3).
+/// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. Points are then
+/// inserted inside the face until each triangle meets `params`' chord and angle (`refine`; seams and poles
+/// are not handled yet).
 ///
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
@@ -20,11 +21,13 @@ use std::collections::HashSet;
 ///
 /// # Errors
 /// `Error::NotImplemented` for a singular trim (poles, M3); `Error::Failed` when a curve or surface cannot be
-/// evaluated, the CDT rejects a point, two different nodes sit at one uv, or a loop crosses another constraint.
+/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, or the
+/// face is over its insertion budget.
 pub fn triangulate(
     brep: &Brep,
     face: FaceId,
     cache: &mut EdgeCache<'_>,
+    params: &Params,
 ) -> Result<Vec<[usize; 3]>, Error> {
     let fail = |detail: String| Error::Failed {
         what: "mesh-surf face",
@@ -128,20 +131,12 @@ pub fn triangulate(
             cdt.add_constraint(h, next);
         }
     }
-    let refined = cdt.refine(
-        RefinementParameters::new()
-            .exclude_outer_faces(true)
-            .keep_constraint_edges()
-            .with_max_additional_vertices(0),
-    );
-    // With no vertex allowed, refinement only classifies the faces; it reports itself incomplete by design.
-    let excluded: HashSet<usize> = refined.excluded_faces.iter().map(|h| h.index()).collect();
+    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params)?;
     let mut tris = Vec::new();
-    for tri in cdt.inner_faces() {
-        if excluded.contains(&tri.fix().index()) {
-            continue;
-        }
-        let [a, b, c] = tri.vertices().map(|v| node_of[v.fix().index()]);
+    for [a, b, c] in crate::refine::kept(&mut cdt)
+        .into_iter()
+        .map(|t| t.map(|v| node_of[v]))
+    {
         tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
     }
     Ok(tris)
@@ -150,7 +145,6 @@ pub fn triangulate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Params;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -257,7 +251,7 @@ mod tests {
             })
             .collect();
         let mut cache = EdgeCache::new(&brep, verts, &Params::default());
-        let tris = triangulate(&brep, f, &mut cache).unwrap();
+        let tris = triangulate(&brep, f, &mut cache, &Params::default()).unwrap();
         let (s, a) = areas(&cache, &tris);
         (s, a, tris.len())
     }
@@ -301,7 +295,7 @@ mod tests {
             })
             .collect();
         let mut cache = EdgeCache::new(&brep, verts, &Params::default());
-        let err = triangulate(&brep, f, &mut cache).unwrap_err();
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
         assert!(
             matches!(&err, Error::Failed { detail, .. } if detail.contains("off the face")),
             "{err:?}"
@@ -327,7 +321,7 @@ mod tests {
             })
             .collect();
         let mut cache = EdgeCache::new(&brep, verts, &Params::default());
-        let err = triangulate(&brep, f, &mut cache).unwrap_err();
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
         assert!(
             matches!(&err, Error::Failed { detail, .. } if detail.contains("is at the uv of node")),
             "{err:?}"
