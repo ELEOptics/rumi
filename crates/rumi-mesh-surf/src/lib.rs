@@ -92,6 +92,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     };
     let generated: BTreeSet<String> = faces
         .iter()
+        .filter(|&&f| brep.face(f).tag.is_none())
         .map(|f| format!("brep:{}", f.index()))
         .collect();
     for &f in &faces {
@@ -170,42 +171,81 @@ mod tests {
     /// A one-face solid on the plane z = 0 whose single triangular loop has kind `loop_kind` and whose trims
     /// have kind `trim_kind`.
     fn triangle(loop_kind: LoopKind, trim_kind: Option<TrimKind>) -> (Brep, SolidId) {
+        triangles(loop_kind, trim_kind, &[None])
+    }
+
+    /// As [`triangle`], with one such face per entry of `tags`, each carrying that tag.
+    fn triangles(
+        loop_kind: LoopKind,
+        trim_kind: Option<TrimKind>,
+        tags: &[Option<&str>],
+    ) -> (Brep, SolidId) {
         let mut b = BrepBuilder::new(NoChecker);
-        let net = vec![
-            vec![p3(0., 0.), p3(0., 10.)],
-            vec![p3(10., 0.), p3(10., 10.)],
-        ];
-        let s = b.add_surface(
-            Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
-        );
-        let poly = [[0., 0.], [10., 0.], [0., 10.]];
-        let vs: Vec<_> = poly.iter().map(|p| b.add_vertex(p3(p[0], p[1]))).collect();
-        let uv = |q: [f64; 2]| Point2 {
-            x: Length::new(q[0] / 10.0),
-            y: Length::new(q[1] / 10.0),
-        };
-        let mut trims = Vec::new();
-        for i in 0..3 {
-            let (j, a, z) = ((i + 1) % 3, poly[i], poly[(i + 1) % 3]);
-            let c3 = b.add_curve3d(
-                Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
+        let mut faces = Vec::new();
+        for tag in tags {
+            let net = vec![
+                vec![p3(0., 0.), p3(0., 10.)],
+                vec![p3(10., 0.), p3(10., 10.)],
+            ];
+            let s = b.add_surface(
+                Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
             );
-            let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
-            let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
-            trims.push(b.add_trim(TrimInput {
-                edge: Some(e),
-                vertices: [vs[i], vs[j]],
-                reversed: false,
-                kind: trim_kind,
-                curve: c2,
-                domain: (Param::new(0.0), Param::new(1.0)),
-            }));
+            let poly = [[0., 0.], [10., 0.], [0., 10.]];
+            let vs: Vec<_> = poly.iter().map(|p| b.add_vertex(p3(p[0], p[1]))).collect();
+            let uv = |q: [f64; 2]| Point2 {
+                x: Length::new(q[0] / 10.0),
+                y: Length::new(q[1] / 10.0),
+            };
+            let mut trims = Vec::new();
+            for i in 0..3 {
+                let (j, a, z) = ((i + 1) % 3, poly[i], poly[(i + 1) % 3]);
+                let c3 = b.add_curve3d(
+                    Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
+                );
+                let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(e),
+                    vertices: [vs[i], vs[j]],
+                    reversed: false,
+                    kind: trim_kind,
+                    curve: c2,
+                    domain: (Param::new(0.0), Param::new(1.0)),
+                }));
+            }
+            let l = b.add_loop(loop_kind, trims);
+            faces.push(b.add_face(s, false, vec![l], tag.map(str::to_string)));
         }
-        let l = b.add_loop(loop_kind, trims);
-        let f = b.add_face(s, false, vec![l], None);
-        let sh = b.add_shell(vec![f], 0);
+        let sh = b.add_shell(faces, 0);
         let so = b.add_solid(vec![sh]);
         (b.build().unwrap(), so)
+    }
+
+    fn tag_error(brep: &Brep, solid: SolidId) -> Option<Error> {
+        mesh(brep, solid, &Params::default()).err().filter(|e| {
+            matches!(
+                e,
+                Error::Failed {
+                    what: "mesh-surf tag",
+                    ..
+                }
+            )
+        })
+    }
+
+    #[test]
+    fn a_tagged_face_carrying_a_tag_no_face_generates_is_not_a_collision() {
+        // Face 0 is tagged `brep:0`; no face is untagged, so none generates `brep:0`.
+        let (brep, solid) = triangles(LoopKind::Outer, None, &[Some("brep:0")]);
+        let err = tag_error(&brep, solid);
+        assert!(err.is_none(), "{err:?}");
+    }
+
+    #[test]
+    fn a_given_tag_equal_to_an_untagged_faces_generated_tag_is_failed() {
+        // Face 1 is untagged and generates `brep:1`, which face 0 carries.
+        let (brep, solid) = triangles(LoopKind::Outer, None, &[Some("brep:1"), None]);
+        assert!(tag_error(&brep, solid).is_some());
     }
 
     fn refused(brep: &Brep, solid: SolidId, params: &Params) -> Error {
