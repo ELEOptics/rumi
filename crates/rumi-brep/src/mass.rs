@@ -862,7 +862,7 @@ mod tests {
     use super::*;
     use crate::{BrepBuilder, FaceId, LoopKind, NoChecker, TrimInput};
     use rumi_core::tolerance::{MASS_OCCT_REL, NURBS_ORACLE};
-    use rumi_core::units::{Length, Point2, Vector3};
+    use rumi_core::units::{Length, Point2, Ratio, Vector3};
     use rumi_nurbs::{
         Curve2D, Curve3D, Frame, Surface, circle_arc_2d, cylinder_patch, sphere_patch,
     };
@@ -965,7 +965,13 @@ mod tests {
             } else {
                 u0.value() + (uv[0] - u0.value()).rem_euclid(u1.value() - u0.value())
             };
-            surf.evaluate(p(u), p(uv[1])).unwrap()
+            let ((_, _), (v0, v1)) = surf.domains();
+            let v = if (v0.value()..=v1.value()).contains(&uv[1]) {
+                uv[1]
+            } else {
+                v0.value() + (uv[1] - v0.value()).rem_euclid(v1.value() - v0.value())
+            };
+            surf.evaluate(p(u), p(v)).unwrap()
         };
         let starts: Vec<_> = pieces
             .iter()
@@ -1144,29 +1150,107 @@ mod tests {
             loop_pieces.rotate_left(1);
         }
         let side = add_face(&mut b, side, false, &loop_pieces);
-        // A cap is the bilinear square of side 2r with a circle pcurve; `up` picks the normal.
-        let mut cap = |z: f64, up: bool| {
-            let o = pt3(c[0] - r, c[1] - r, z);
-            let (ex, ey) = (pt3(c[0] + r, c[1] - r, z), pt3(c[0] - r, c[1] + r, z));
-            let far = pt3(c[0] + r, c[1] + r, z);
-            // `up`: S_u = +x, S_v = +y, normal +z; else the axes swap and the normal is -z.
-            let net = if up {
-                vec![vec![o, ey], vec![ex, far]]
-            } else {
-                vec![vec![o, ex], vec![ey, far]]
-            };
-            let s = Surface::new(
-                1,
-                1,
-                [0., 0., 1., 1.].map(p).to_vec(),
-                [0., 0., 1., 1.].map(p).to_vec(),
-                net,
-                None,
-            )
-            .unwrap();
-            add_face(&mut b, s, false, &[Piece::Circle([0.5, 0.5], 0.5)])
+        let faces = vec![
+            side,
+            cap_face(&mut b, c, r, z1, true),
+            cap_face(&mut b, c, r, z0, false),
+        ];
+        let sh = b.add_shell(faces, 0);
+        let s = b.add_solid(vec![sh]);
+        (b.build().unwrap(), s)
+    }
+
+    /// A cylinder cap: the bilinear square of side 2r about `c` at height `z`, with a circle pcurve; `up` picks
+    /// the normal.
+    fn cap_face(b: &mut BrepBuilder, c: [f64; 2], r: f64, z: f64, up: bool) -> FaceId {
+        let p = Param::new;
+        let o = pt3(c[0] - r, c[1] - r, z);
+        let (ex, ey) = (pt3(c[0] + r, c[1] - r, z), pt3(c[0] - r, c[1] + r, z));
+        let far = pt3(c[0] + r, c[1] + r, z);
+        // `up`: S_u = +x, S_v = +y, normal +z; else the axes swap and the normal is -z.
+        let net = if up {
+            vec![vec![o, ey], vec![ex, far]]
+        } else {
+            vec![vec![o, ex], vec![ey, far]]
         };
-        let faces = vec![side, cap(z1, true), cap(z0, false)];
+        let s = Surface::new(
+            1,
+            1,
+            [0., 0., 1., 1.].map(p).to_vec(),
+            [0., 0., 1., 1.].map(p).to_vec(),
+            net,
+            None,
+        )
+        .unwrap();
+        add_face(b, s, false, &[Piece::Circle([0.5, 0.5], 0.5)])
+    }
+
+    /// `cylinder_solid` with the side surface's `u` and `v` swapped: `u` the height, `v` the angle, so it is
+    /// closed in `v`, its normal points inward (the face is reversed) and its loop runs clockwise in `(u, v)`
+    /// over `v` in `[v_start, v_start + TAU]`.
+    fn cylinder_solid_closed_in_v(
+        c: [f64; 2],
+        r: f64,
+        z0: f64,
+        h: f64,
+        v_start: f64,
+    ) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        // A full circle, four quarter arcs: knots, points and weights as `rumi_nurbs::circle_arc_2d` makes them.
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut ring = Vec::new();
+        for k in 0..4 {
+            let a = k as f64 * PI / 2.0;
+            ring.push((a.cos(), a.sin(), 1.0));
+            let m = a + PI / 4.0;
+            ring.push((m.cos() / w, m.sin() / w, w));
+        }
+        ring.push((1.0, 0.0, 1.0));
+        let mut kv = vec![0.0; 3];
+        for k in 1..4 {
+            kv.extend([k as f64 * PI / 2.0; 2]);
+        }
+        kv.extend([TAU; 3]);
+        let z = [z0, z0 + h];
+        let net = z
+            .iter()
+            .map(|&zz| {
+                ring.iter()
+                    .map(|&(x, y, _)| pt3(c[0] + r * x, c[1] + r * y, zz))
+                    .collect()
+            })
+            .collect();
+        let weights = z
+            .iter()
+            .map(|_| ring.iter().map(|&(_, _, w)| Ratio::new(w)).collect())
+            .collect();
+        let side = Surface::new(
+            1,
+            2,
+            [z0, z0, z0 + h, z0 + h].map(p).to_vec(),
+            kv.iter().map(|&k| p(k)).collect(),
+            net,
+            Some(weights),
+        )
+        .unwrap();
+        let (z1, s0, t) = (z0 + h, v_start, v_start + TAU);
+        let side = add_face(
+            &mut b,
+            side,
+            true,
+            &[
+                Piece::Seg([z0, s0], [z0, t]),
+                Piece::Seg([z0, t], [z1, t]),
+                Piece::Seg([z1, t], [z1, s0]),
+                Piece::Seg([z1, s0], [z0, s0]),
+            ],
+        );
+        let faces = vec![
+            side,
+            cap_face(&mut b, c, r, z1, true),
+            cap_face(&mut b, c, r, z0, false),
+        ];
         let sh = b.add_shell(faces, 0);
         let s = b.add_solid(vec![sh]);
         (b.build().unwrap(), s)
@@ -1283,6 +1367,24 @@ mod tests {
         let (r, h) = (5., 12.);
         for u_start in [-PI, 0.0, PI, 5.0 * TAU + 1.0] {
             let (b, s) = cylinder_solid_at([0., 0.], r, 0., h, false, u_start);
+            assert_mass(
+                &properties(&b, s).unwrap(),
+                TAU * r * h + TAU * r * r,
+                PI * r * r * h,
+                [0., 0., h / 2.],
+            );
+        }
+    }
+
+    #[test]
+    fn a_surface_closed_in_v_gives_the_closed_form() {
+        // closed-form: a cylinder with u and v swapped (closed in v), its side loop over v in [v_start,
+        // v_start + TAU] for v_start = 0, PI (across the v domain end) and 5 TAU + 1 (whole periods away), has
+        // area 2 pi r h + 2 pi r^2 and volume pi r^2 h: the v wrap in `inner`, `lines` for axis 1 and `clamp`
+        // skipping a closed v
+        let (r, h) = (5., 12.);
+        for v_start in [0.0, PI, 5.0 * TAU + 1.0] {
+            let (b, s) = cylinder_solid_closed_in_v([0., 0.], r, 0., h, v_start);
             assert_mass(
                 &properties(&b, s).unwrap(),
                 TAU * r * h + TAU * r * r,
