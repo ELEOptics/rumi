@@ -137,7 +137,7 @@ Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failure
 ### M2: Walking skeleton: the bar GitHub: `P1077 M2: Walking skeleton: the bar`
 
 Demo: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk` prints
-`bar: 1 solid, 6 faces, 1077 nodes, <m> triangles, surface checks pass`; then
+`bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass`; then
 `python3 tools/render/render.py target/bar-surf.vtk --cell face target/bar-surf.png` draws it coloured by face (image
 on the PR). Proves: O2
 
@@ -234,6 +234,10 @@ One bullet per entry (bare lines render as one paragraph).
   pulled in) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: M1 accepted: O1 has a machine oracle (closed-form; `sector_across_the_domain_end_integrates`
   green), and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-10-24 headless: M2's demo line reads `8 nodes, 12 triangles` (the spec's count for the bar: six planar faces of two
+  triangles over its eight corners), not the placeholder `1077 nodes, <m> triangles`; the E4-05 spec's approval and
+  `AngTol` (Core `rumi-core::tolerance`, outside [#1085]'s Files) go to the user on [#1081]'s escalation (row: Split, CR
+  triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
