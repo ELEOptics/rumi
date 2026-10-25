@@ -14,7 +14,7 @@ pub mod vtk;
 
 pub use export::{FaceField, FieldExport, write_export};
 pub use msh::read_msh;
-pub use vtk::write_vtk;
+pub use vtk::{write_vtk, write_vtk_surface};
 
 /// A Tet4 or Tet10 volume mesh with its tagged boundary triangles.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -36,6 +36,18 @@ pub struct VolumeMesh {
     /// Mid-edge nodes of each boundary triangle (edges 0-1, 1-2, 2-0), parallel to `boundary` per tag. Empty
     /// for a Tet4 mesh (ADR-0024).
     pub boundary_mids: BTreeMap<String, Vec<[usize; 3]>>,
+}
+
+/// A closed triangle surface: `Point3` nodes in mm and outward Tri3 by face tag, in the shape of
+/// [`VolumeMesh::boundary`], plus the face tags of each shell.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SurfaceMesh {
+    /// Node coordinates, in mm. Triangles index into this.
+    pub nodes: Vec<Point3>,
+    /// Each triangle's three corner nodes by face tag, outward (counter-clockwise seen from outside).
+    pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
+    /// The face tags of each shell, outer shell first, so a checker can take one shell's volume.
+    pub shells: Vec<Vec<String>>,
 }
 
 impl VolumeMesh {
