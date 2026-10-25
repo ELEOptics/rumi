@@ -57,7 +57,8 @@ pub enum Check {
     SurfaceOrientation,
     /// Surface mesh: no two nodes within `COINCIDENT`.
     SurfaceCoincident,
-    /// Surface mesh: per shell, V - E + F = 2, counted in integers.
+    /// Surface mesh: per shell, V - E + F = 2(1 - genus), counted in integers; the genus is from
+    /// `SurfaceMesh::genus` (0 when absent).
     SurfaceEuler,
 }
 
