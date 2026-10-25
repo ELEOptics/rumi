@@ -43,6 +43,12 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   through its surface, is within the edge's `DistTol` of the edge curve at `s_k = k/8`, `k = 0..=8`, through the
   trim-to-edge map (reversed trims run the edge backwards); singular trims (no edge) are skipped. A `Brep` with no
   shell runs all six checks over nothing, and passes.
+- Also implemented for `rumi_mesh::SurfaceMesh` (`src/surface.rs`): runs `Check::SURFACE`, in order
+  `closed-manifold` (each undirected edge in exactly two triangles, one in each direction), then, only if it
+  passed, `surface-orientation` (the signed volume of each shell is positive, outward winding), then
+  `surface-coincident` (no two nodes within `COINCIDENT`; always runs), then, only if closed-manifold passed,
+  `surface-euler` (per shell V - E + F = 2, in integers). Orientation and Euler assume a closed surface, so
+  an open mesh gets only the other two. A mesh with no triangle runs no check and is not a pass.
 - `BrepChecks`: the `rumi_brep::BrepChecker` that runs `Check::BREP` and fails with the first violation (check, site, why); pass it to `BrepBuilder::new` (ADR-0026).
 - `Report`: the checks that ran (`ran()`, in order), their violations (`violations()`), and the dihedral
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
@@ -57,8 +63,10 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   report, the worst tets and the histogram.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
-  `PcurveOnEdge`), displayed lower-case (`orientation`, `euler-poincare`); `Check::ALL` lists the six mesh
-  checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep checks.
+  `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,
+  `SurfaceEuler`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
+  lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
+  checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
   `BrepShell` by arena index, `Brep`; `#[non_exhaustive]`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
