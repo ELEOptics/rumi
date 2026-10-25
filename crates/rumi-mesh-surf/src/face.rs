@@ -1,0 +1,257 @@
+//! Per-face constrained Delaunay triangulation in parameter space (spec E4-05, algorithm step 3).
+
+use crate::edges::EdgeCache;
+use rumi_brep::query::closest_point;
+use rumi_brep::{Brep, FaceId};
+use rumi_core::Error;
+use rumi_core::units::Param;
+use spade::{ConstrainedDelaunayTriangulation, Point2, RefinementParameters, Triangulation};
+use std::collections::HashSet;
+
+/// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
+/// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
+/// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. No point is inserted
+/// inside the face (that is M3).
+///
+/// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
+/// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
+/// tolerance is placed by closest-point inversion instead.
+///
+/// # Errors
+/// `Error::NotImplemented` for a singular trim (poles, M3); `Error::Failed` when a curve or surface cannot be
+/// evaluated, the CDT rejects a point, or a loop crosses another constraint.
+pub fn triangulate(
+    brep: &Brep,
+    face: FaceId,
+    cache: &mut EdgeCache<'_>,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
+        ConstrainedDelaunayTriangulation::new();
+    // The mesh node of each CDT vertex, by vertex index.
+    let mut node_of: Vec<usize> = Vec::new();
+    for &l in &f.loops {
+        let mut ring = Vec::new();
+        for &t in &brep.loop_(l).trims {
+            let trim = brep.trim(t);
+            let Some(eid) = trim.edge else {
+                return Err(Error::NotImplemented {
+                    what: "rumi-mesh-surf::face::triangulate singular trim",
+                });
+            };
+            let edge = brep.edge(eid);
+            let tol = edge.tolerance.length().value();
+            let samples = cache.samples(eid)?.clone();
+            let (a, z) = (edge.domain.0.value(), edge.domain.1.value());
+            let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+            let pcurve = brep.curve2d(trim.curve);
+            let n = samples.params.len();
+            // Travel order; the last sample is the next trim's first.
+            let order: Vec<usize> = if trim.reversed {
+                (1..n).rev().collect()
+            } else {
+                (0..n - 1).collect()
+            };
+            for i in order {
+                let s = (samples.params[i].value() - a) / (z - a);
+                let tp = if trim.reversed {
+                    tz - s * (tz - ta)
+                } else {
+                    ta + s * (tz - ta)
+                };
+                let uv = pcurve
+                    .evaluate(Param::new(tp))
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let (mut u, mut v) = (uv.x.value(), uv.y.value());
+                let q = surface
+                    .evaluate(Param::new(u), Param::new(v))
+                    .map_err(|e| fail(format!("surface: {e}")))?;
+                let p = samples.points[i];
+                let miss = [
+                    q.x.value() - p.x.value(),
+                    q.y.value() - p.y.value(),
+                    q.z.value() - p.z.value(),
+                ]
+                .iter()
+                .map(|d| d * d)
+                .sum::<f64>()
+                .sqrt();
+                if miss > tol {
+                    let c = closest_point(brep, face, p)?;
+                    (u, v) = (c.uv.0.value(), c.uv.1.value());
+                }
+                let h = cdt
+                    .insert(Point2::new(u, v))
+                    .map_err(|e| fail(format!("insert: {e}")))?;
+                if h.index() >= node_of.len() {
+                    node_of.resize(h.index() + 1, samples.nodes[i]);
+                }
+                ring.push(h);
+            }
+        }
+        for (k, &h) in ring.iter().enumerate() {
+            let next = ring[(k + 1) % ring.len()];
+            if h == next {
+                continue;
+            }
+            if !cdt.can_add_constraint(h, next) {
+                return Err(fail("a loop crosses another constraint".to_string()));
+            }
+            cdt.add_constraint(h, next);
+        }
+    }
+    let refined = cdt.refine(
+        RefinementParameters::new()
+            .exclude_outer_faces(true)
+            .keep_constraint_edges()
+            .with_max_additional_vertices(0),
+    );
+    // With no vertex allowed, refinement only classifies the faces; it reports itself incomplete by design.
+    let excluded: HashSet<usize> = refined.excluded_faces.iter().map(|h| h.index()).collect();
+    let mut tris = Vec::new();
+    for tri in cdt.inner_faces() {
+        if excluded.contains(&tri.fix().index()) {
+            continue;
+        }
+        let [a, b, c] = tri.vertices().map(|v| node_of[v.fix().index()]);
+        tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
+    }
+    Ok(tris)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Params;
+    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
+    use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
+    use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn knots() -> Vec<Param> {
+        vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ]
+    }
+
+    /// The plane z = 0 over 0..10 mm in x and y, as a bilinear patch on the unit parameter square (uv = xy / 10),
+    /// with one outer loop and one inner loop, each a polygon given in mm in its travel direction.
+    fn plane_face(reversed: bool, outer: &[[f64; 2]], inner: &[[f64; 2]]) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 10., 0.)],
+            vec![p3(10., 0., 0.), p3(10., 10., 0.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let mut loops = Vec::new();
+        for (kind, poly) in [(LoopKind::Outer, outer), (LoopKind::Inner, inner)] {
+            let vs: Vec<VertexId> = poly
+                .iter()
+                .map(|p| b.add_vertex(p3(p[0], p[1], 0.)))
+                .collect();
+            let mut trims = Vec::new();
+            for i in 0..poly.len() {
+                let (j, a, z) = ((i + 1) % poly.len(), poly[i], poly[(i + 1) % poly.len()]);
+                let c3 = b.add_curve3d(
+                    Curve3D::new(
+                        1,
+                        knots(),
+                        vec![p3(a[0], a[1], 0.), p3(z[0], z[1], 0.)],
+                        None,
+                    )
+                    .unwrap(),
+                );
+                let uv = |q: [f64; 2]| Point2 {
+                    x: Length::new(q[0] / 10.0),
+                    y: Length::new(q[1] / 10.0),
+                };
+                let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(e),
+                    vertices: [vs[i], vs[j]],
+                    reversed: false,
+                    kind: None,
+                    curve: c2,
+                    domain: (Param::new(0.0), Param::new(1.0)),
+                }));
+            }
+            loops.push(b.add_loop(kind, trims));
+        }
+        let f = b.add_face(s, reversed, loops, None);
+        (b.build().unwrap(), f)
+    }
+
+    /// The signed area of the triangles in the xy plane, in mm^2, and the area of their absolute values.
+    fn areas(cache: &EdgeCache<'_>, tris: &[[usize; 3]]) -> (f64, f64) {
+        let p = cache.positions();
+        let xy = |i: usize| [p[i].x.value(), p[i].y.value()];
+        let (mut signed, mut abs) = (0.0, 0.0);
+        for t in tris {
+            let (a, b, c) = (xy(t[0]), xy(t[1]), xy(t[2]));
+            let two = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            signed += 0.5 * two;
+            abs += 0.5 * two.abs();
+        }
+        (signed, abs)
+    }
+
+    fn run(reversed: bool) -> (f64, f64, usize) {
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
+        let (brep, f) = plane_face(reversed, &outer, &inner);
+        let verts: Vec<VertexId> = (0..8)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let tris = triangulate(&brep, f, &mut cache).unwrap();
+        let (s, a) = areas(&cache, &tris);
+        (s, a, tris.len())
+    }
+
+    /// An area bound in mm^2: the total boundary length (40 + 16 mm) times `COINCIDENT`, since a boundary
+    /// point off by `COINCIDENT` moves the area by at most that much per unit of boundary.
+    fn area_tol() -> f64 {
+        56.0 * rumi_core::tolerance::COINCIDENT.length().value()
+    }
+
+    #[test]
+    fn a_square_with_a_square_hole_has_area_outer_minus_hole() {
+        // oracle: closed form, 10 x 10 minus 4 x 4 = 84 mm^2; the plane's normal is +Z, so the signed area is positive
+        let (signed, abs, n) = run(false);
+        assert!((abs - 84.0).abs() < area_tol(), "area {abs}");
+        assert!((signed - 84.0).abs() < area_tol(), "signed {signed}");
+        assert_eq!(n, 8);
+    }
+
+    #[test]
+    fn a_reversed_face_has_its_triangles_wound_the_other_way() {
+        let (signed, abs, _) = run(true);
+        assert!((abs - 84.0).abs() < area_tol(), "area {abs}");
+        assert!((signed + 84.0).abs() < area_tol(), "signed {signed}");
+    }
+}

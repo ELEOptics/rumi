@@ -13,6 +13,7 @@ rumi-brep = { path = "../rumi-brep" }
 rumi-core = { path = "../rumi-core" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-validate = { path = "../rumi-validate" }
+spade = { workspace = true }
 
 [dev-dependencies]
 rumi-nurbs = { path = "../rumi-nurbs" }
