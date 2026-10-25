@@ -15,7 +15,8 @@ points. Singular trims and point insertion land in M3 of the plan.
   `rumi_core::tolerance`, and `DEFAULT_FACE_BUDGET` (100 000 points, in this crate).
 - `mesh(brep, solid, &Params) -> Result<SurfaceMesh, Error>`: the surface of one solid, triangles by face tag
   (`rumi_mesh::SurfaceMesh`). A face's tag is `Face::tag`, else `brep:<face index>` (ADR-0032); a given tag equal
-  to a generated one is `Error::Failed`. Faces share node ids through one edge cache, with no coordinate merge.
+  to a generated one is `Error::Failed`. A chord or angle that is not finite and above zero is `Error::Failed`,
+  and a slit loop or trim is `Error::NotImplemented`. Faces share node ids through one edge cache, with no coordinate merge.
   Debug builds run `Check::SURFACE` on the result and return `Error::Failed` if it fails.
 
 ## Test
