@@ -120,7 +120,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Periodic loops integrate GitHub: `P1077 M1: Periodic loops integrate`
+### M1: Periodic loops integrate ✅ done 2026-10-24 GitHub: `P1077 M1: Periodic loops integrate`
 
 Demo: `cargo test -p rumi-validate --test mass_periodic` (the base's two failures quoted, then green). Proves: O1
 
@@ -230,6 +230,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-24 headless: CR [#1098] accepted through [#1103]; its item [#1104] in M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-24 headless: Review M1 round 2 (0 blocking, 1 backlog); backlog [#1105] into M1 (row: Split, CR triage,
   commit order, wave dispatch).
+- 2026-10-24 headless: review M1 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 2/1/0 (blocking plus
+  pulled in) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-24 headless: M1 accepted: O1 has a machine oracle (closed-form; `sector_across_the_domain_end_integrates`
+  green), and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
