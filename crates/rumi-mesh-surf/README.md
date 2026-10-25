@@ -22,4 +22,5 @@ points. Singular trims and point insertion land in M3 of the plan.
 
 `cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default.
 Example: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk`
-reads the STEP, meshes each solid and writes the VTK (`rumi_mesh::write_vtk_surface`).
+reads the STEP, meshes and validates each solid, writes the first solid's VTK (`rumi_mesh::write_vtk_surface`) and
+prints `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass`; a mesh error or failed check exits non-zero.
