@@ -335,6 +335,7 @@ One bullet per entry (bare lines render as one paragraph).
   fixtures (`builder::tests::domain_round_off_on_a_long_curve_builds` and `mass.rs`'s `add_face` helper) onto their
   faces, inputs only; no assertion, tolerance or expected value changes. [#1156]'s Files gain `mass.rs`; it is unblocked.
   The PR's `tests-changed-approved` label stays the user's to apply (ADR-0011).
+- 2026-10-25 [#1161] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -427,6 +428,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1157]: https://github.com/ELEOptics/rumi/issues/1157
 [#1158]: https://github.com/ELEOptics/rumi/issues/1158
 [#1159]: https://github.com/ELEOptics/rumi/issues/1159
+[#1161]: https://github.com/ELEOptics/rumi/issues/1161
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
