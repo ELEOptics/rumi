@@ -2,7 +2,7 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
-use rumi_brep::query::closest_point;
+use rumi_brep::query::{closest_point, surface_periods};
 use rumi_brep::{Brep, FaceId, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
@@ -36,6 +36,19 @@ pub fn triangulate(
     };
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
+    // A closed direction is left as is (a seam's trims sit at both domain ends); an open one is clamped.
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
+    let fit = |uv: [f64; 2]| {
+        [0, 1].map(|k| {
+            if periods[k].is_some() {
+                uv[k]
+            } else {
+                uv[k].clamp(lo[k], hi[k])
+            }
+        })
+    };
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
         ConstrainedDelaunayTriangulation::new();
     // The mesh node of each CDT vertex, by vertex index.
@@ -59,7 +72,8 @@ pub fn triangulate(
                     .curve2d(trim.curve)
                     .evaluate(trim.domain.0)
                     .map_err(|e| fail(format!("pcurve: {e}")))?;
-                let at = Point2::new(uv.x.value(), uv.y.value());
+                let [pu, pv] = fit([uv.x.value(), uv.y.value()]);
+                let at = Point2::new(pu, pv);
                 let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, node);
@@ -100,7 +114,7 @@ pub fn triangulate(
                 let uv = pcurve
                     .evaluate(Param::new(tp))
                     .map_err(|e| fail(format!("pcurve: {e}")))?;
-                let (mut u, mut v) = (uv.x.value(), uv.y.value());
+                let [mut u, mut v] = fit([uv.x.value(), uv.y.value()]);
                 let p = samples.points[i];
                 // The distance in mm from the surface point at (u, v) to the sample's 3D point.
                 let miss = |u: f64, v: f64| -> Result<f64, Error> {
@@ -119,7 +133,7 @@ pub fn triangulate(
                 };
                 if miss(u, v)? > tol {
                     let c = closest_point(brep, face, p)?;
-                    (u, v) = (c.uv.0.value(), c.uv.1.value());
+                    [u, v] = fit([c.uv.0.value(), c.uv.1.value()]);
                     let d = miss(u, v)?;
                     if d > tol {
                         return Err(fail(format!(
@@ -203,6 +217,18 @@ mod tests {
         inner: &[[f64; 2]],
         lift: f64,
     ) -> (Brep, FaceId) {
+        plane_face_over(reversed, outer, inner, lift, 0.0)
+    }
+
+    /// `plane_face`, with the first outer edge's pcurve fitted `over` below the domain (v = -over), as an
+    /// exported pcurve can be.
+    fn plane_face_over(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+        over: f64,
+    ) -> (Brep, FaceId) {
         let mut b = BrepBuilder::new(NoChecker);
         let net = vec![
             vec![p3(0., 0., 0.), p3(0., 10., 0.)],
@@ -230,9 +256,14 @@ mod tests {
                     (1, knots(), vec![p3(a[0], a[1], 0.), p3(z[0], z[1], 0.)])
                 };
                 let c3 = b.add_curve3d(Curve3D::new(degree, k, net, None).unwrap());
+                let shift = if kind == LoopKind::Outer && i == 0 {
+                    over
+                } else {
+                    0.0
+                };
                 let uv = |q: [f64; 2]| Point2 {
                     x: Length::new(q[0] / 10.0),
-                    y: Length::new(q[1] / 10.0),
+                    y: Length::new(q[1] / 10.0 - shift),
                 };
                 let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
                 let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
@@ -329,6 +360,41 @@ mod tests {
             matches!(&err, Error::Failed { detail, .. } if detail.contains("off the face")),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn an_edge_pcurve_just_past_the_domain_is_kept_inside_it() {
+        // oracle: closed form, the plane maps (u, v) to (10 u, 10 v, 0) on [0, 1]^2, so the bottom edge's
+        // pcurve at v = -1e-8 is 1e-7 mm below the domain, inside the edge tolerance (BREP_DEFAULT, 1e-6 mm);
+        // every CDT uv must be in [0, 1]
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let (brep, f) = plane_face_over(
+            false,
+            &outer,
+            &[[3., 3.], [3., 7.], [7., 7.], [7., 3.]],
+            0.0,
+            1e-8,
+        );
+        let verts: Vec<VertexId> = (0..8)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let tris = triangulate(&brep, f, &mut cache, &Params::default()).unwrap();
+        assert!(!tris.is_empty());
+        for t in tris.iter().flatten() {
+            let p = cache.positions()[*t];
+            assert!(
+                (0.0..=10.0).contains(&p.x.value()) && (0.0..=10.0).contains(&p.y.value()),
+                "node {t} at {p:?}"
+            );
+        }
     }
 
     #[test]
