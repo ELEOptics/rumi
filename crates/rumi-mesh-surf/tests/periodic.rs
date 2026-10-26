@@ -371,3 +371,146 @@ fn sector_across_the_domain_end_meshes() {
     assert!((area - 175.0).abs() <= rel * 175.0, "area {area}");
     assert!((volume - 125.0).abs() <= rel * 125.0, "volume {volume}");
 }
+
+/// A rational quadratic arc of the cylinder `R` at height `z` over the angles `[-a, a]`, a < pi/2.
+fn arc_at(a: f64, z: f64) -> Curve3D {
+    let (c, s) = (a.cos(), a.sin());
+    Curve3D::new(
+        2,
+        params(&[0., 0., 0., 1., 1., 1.]),
+        vec![
+            pt3(R * c, -R * s, z),
+            pt3(R / c, 0., z),
+            pt3(R * c, R * s, z),
+        ],
+        Some(ratios(&[1., c, 1.])),
+    )
+    .unwrap()
+}
+
+/// The cylinder face of `prism()` alone (no solid, so no checker), its outer loop the rectangle of angles
+/// `[-0.5, 0.5]` by heights `[0, H]` with pcurves at u in `[-0.5, 0.5]` across the domain end, and one hole
+/// loop of angles `[-0.1, 0.1]` by heights `[3, 7]` whose pcurves sit at u near 2 pi, one period away.
+/// Returns the mesh nodes and the face's triangles.
+fn holed_side() -> (Vec<Point3>, Vec<[usize; 3]>) {
+    let mut b = BrepBuilder::new(rumi_brep::NoChecker);
+    let line3 = |b: &mut BrepBuilder, p: Point3, q: Point3| {
+        b.add_curve3d(Curve3D::new(1, params(&[0., 0., 1., 1.]), vec![p, q], None).unwrap())
+    };
+    let line2 = |p: (f64, f64), q: (f64, f64)| {
+        Curve2D::new(
+            1,
+            params(&[0., 0., 1., 1.]),
+            vec![pt2(p.0, p.1), pt2(q.0, q.1)],
+            None,
+        )
+        .unwrap()
+    };
+    let frame = Frame {
+        origin: pt3(0., 0., 0.),
+        x_axis: Vector3 {
+            x: Length::new(1.),
+            y: Length::new(0.),
+            z: Length::new(0.),
+        },
+        z_axis: Vector3 {
+            x: Length::new(0.),
+            y: Length::new(0.),
+            z: Length::new(1.),
+        },
+    };
+    let side = cylinder_patch(
+        &frame,
+        Length::new(R),
+        (Param::new(0.0), Param::new(std::f64::consts::TAU)),
+        (Length::new(0.0), Length::new(H)),
+    )
+    .unwrap();
+    let s = b.add_surface(side);
+    let mut loops = Vec::new();
+    let mut vertices = Vec::new();
+    // (half angle, bottom z, top z, u offset, kind): the outer ring counter-clockwise in uv, the hole clockwise.
+    for (a, z0, z1, off, kind) in [
+        (HALF, 0., H, 0., LoopKind::Outer),
+        (0.1, 3., 7., std::f64::consts::TAU, LoopKind::Inner),
+    ] {
+        let at = |angle: f64, z: f64| pt3(R * angle.cos(), R * angle.sin(), z);
+        let v: Vec<VertexId> = [(-a, z0), (a, z0), (a, z1), (-a, z1)]
+            .iter()
+            .map(|&(t, z)| b.add_vertex(at(t, z)))
+            .collect();
+        vertices.extend(v.iter().copied());
+        let (c0, c1) = (b.add_curve3d(arc_at(a, z0)), b.add_curve3d(arc_at(a, z1)));
+        let bot = b.add_edge(c0, (Param::new(0.), Param::new(1.)), [v[0], v[1]]);
+        let top = b.add_edge(c1, (Param::new(0.), Param::new(1.)), [v[3], v[2]]);
+        let (cl, cr) = (
+            line3(&mut b, at(-a, z0), at(-a, z1)),
+            line3(&mut b, at(a, z0), at(a, z1)),
+        );
+        let left = b.add_edge(cl, DOM, [v[0], v[3]]);
+        let right = b.add_edge(cr, DOM, [v[1], v[2]]);
+        let mut trim = |edge: EdgeId, vs: [VertexId; 2], reversed: bool, c: Curve2D| {
+            let curve = b.add_curve2d(c);
+            b.add_trim(TrimInput {
+                edge: Some(edge),
+                vertices: vs,
+                reversed,
+                kind: None,
+                curve,
+                domain: DOM,
+            })
+        };
+        let (l, r) = (off - a, off + a);
+        let t = if kind == LoopKind::Outer {
+            vec![
+                trim(bot, [v[0], v[1]], false, line2((l, z0), (r, z0))),
+                trim(right, [v[1], v[2]], false, line2((r, z0), (r, z1))),
+                trim(top, [v[2], v[3]], true, line2((r, z1), (l, z1))),
+                trim(left, [v[3], v[0]], true, line2((l, z1), (l, z0))),
+            ]
+        } else {
+            vec![
+                trim(left, [v[0], v[3]], false, line2((l, z0), (l, z1))),
+                trim(top, [v[3], v[2]], false, line2((l, z1), (r, z1))),
+                trim(right, [v[2], v[1]], true, line2((r, z1), (r, z0))),
+                trim(bot, [v[1], v[0]], true, line2((r, z0), (l, z0))),
+            ]
+        };
+        loops.push(b.add_loop(kind, t));
+    }
+    let f = b.add_face(s, false, loops, None);
+    let brep = b.build().expect("an unchecked build");
+    let mut cache = rumi_mesh_surf::edges::EdgeCache::new(&brep, vertices, &Params::default());
+    let tris = rumi_mesh_surf::face::triangulate(&brep, f, &mut cache, &Params::default())
+        .expect("the face meshes");
+    (cache.positions().to_vec(), tris)
+}
+
+#[test]
+fn a_hole_one_period_away_from_the_outer_loop_is_cut_out() {
+    // oracle: closed form, the face is r * 1 rad * h = 50 mm^2 and the hole r * 0.2 rad * 4 mm = 4 mm^2, so 46 mm^2
+    let (nodes, tris) = holed_side();
+    let mut area = 0.0;
+    for tri in &tris {
+        let [a, b, c] = tri.map(|i| {
+            let p = nodes[i];
+            [p.x.value(), p.y.value(), p.z.value()]
+        });
+        let (u, v) = (
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        area += 0.5 * n.iter().map(|x| x * x).sum::<f64>().sqrt();
+        // No triangle centre lies in the hole.
+        let m = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0);
+        let inside = m[1].atan2(m[0]).abs() < 0.09 && (3.1..6.9).contains(&m[2]);
+        assert!(!inside, "a triangle centre {m:?} lies in the hole");
+    }
+    let rel = MESH_OCCT_REL.ratio().value();
+    assert!((area - 46.0).abs() <= rel * 46.0, "area {area}");
+}

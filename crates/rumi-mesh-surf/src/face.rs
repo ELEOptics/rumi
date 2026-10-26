@@ -3,7 +3,7 @@
 use crate::Params;
 use crate::edges::EdgeCache;
 use rumi_brep::query::{closest_point, surface_periods, wrap_period};
-use rumi_brep::{Brep, FaceId, TrimKind};
+use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
@@ -58,9 +58,18 @@ pub fn triangulate(
         ConstrainedDelaunayTriangulation::new();
     // The mesh node of each CDT vertex, by vertex index.
     let mut node_of: Vec<usize> = Vec::new();
+    // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
+    let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
     for &l in &f.loops {
         let mut ring = Vec::new();
-        let mut prev: Option<[f64; 2]> = None;
+        let outer = brep.loop_(l).kind == LoopKind::Outer;
+        // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
+        // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
+        let mut prev: Option<[f64; 2]> = match outer_box {
+            Some((a, b)) if !outer => Some([0, 1].map(|k| 0.5 * (a[k] + b[k]))),
+            _ => None,
+        };
+        let mut seen = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for &t in &brep.loop_(l).trims {
             let trim = brep.trim(t);
             let Some(eid) = trim.edge else {
@@ -107,6 +116,10 @@ pub fn triangulate(
                     )));
                 }
                 ring.push(h);
+                for k in 0..2 {
+                    seen.0[k] = seen.0[k].min([pu, pv][k]);
+                    seen.1[k] = seen.1[k].max([pu, pv][k]);
+                }
                 continue;
             };
             let edge = brep.edge(eid);
@@ -182,7 +195,14 @@ pub fn triangulate(
                 }
                 prev = Some([u, v]);
                 ring.push(h);
+                for k in 0..2 {
+                    seen.0[k] = seen.0[k].min([u, v][k]);
+                    seen.1[k] = seen.1[k].max([u, v][k]);
+                }
             }
+        }
+        if outer && outer_box.is_none() && !ring.is_empty() {
+            outer_box = Some(seen);
         }
         for (k, &h) in ring.iter().enumerate() {
             let next = ring[(k + 1) % ring.len()];
