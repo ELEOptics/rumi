@@ -376,7 +376,8 @@ impl BrepBuilder {
     pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
         SurfaceId(push(&mut self.brep.surfaces, s))
     }
-    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved.
+    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved, and also
+    /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
     pub fn widened(&self) -> Vec<Widened> {
         widenings(&self.brep).unwrap_or_default()
     }
