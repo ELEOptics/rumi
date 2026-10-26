@@ -6,7 +6,8 @@ fixed boundary nodes. Spec `agent_docs/specs/E4-05-surface-mesher.md`. Plan #107
 
 Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims over shared edge samples, then interior
 points inserted until each triangle meets the chord and angle (`refine`, spec E4-05 step 6), within
-`max_points_per_face` per face, else `Error::Failed` naming the face. Singular trims (poles) and seams land with #1091.
+`max_points_per_face` per face, else `Error::Failed` naming the face. Seams mesh as one edge: a seam's two trims share its nodes.
+Singular trims (poles) get one node per pole, and the pole slivers (two corners at that node) are dropped.
 
 ## Key types
 
