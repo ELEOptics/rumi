@@ -109,6 +109,13 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 /// 1.253 um. It equals `PROBE` and is three decades above `COINCIDENT`.
 pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 
+/// The import ceiling for the exported Cooke when meshing its surface (plan #1077, O3). 2e-3 mm (distance).
+/// #1152 measured the Cooke's solid 3, face 0, edge 0 up to 1.253 um off its face's surface (every other
+/// edge measured is under 1 um), past `IMPORT_BOOLEAN`; 2 um clears that with margin and stays above
+/// `IMPORT_BOOLEAN`. Only the Cooke reads it; every other fixture keeps `IMPORT_BOOLEAN` (user, #1155).
+/// It is above `PROBE`, which is a typed-point radius and unrelated to an export's gap.
+pub const IMPORT_COOKE: DistTol = DistTol(Length::new(2e-3));
+
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
@@ -339,6 +346,14 @@ mod tests {
     fn import_boolean_is_between_coincident_and_probe() {
         assert!(COINCIDENT <= IMPORT_BOOLEAN);
         assert!(IMPORT_BOOLEAN <= PROBE);
+    }
+
+    #[test]
+    fn import_cooke_is_above_import_boolean_and_the_measured_gap() {
+        // oracle: measurement #1152, Cooke solid 3 face 0 edge 0 lies up to 1.253 um (1.253e-3 mm) off its face
+        assert!(IMPORT_BOOLEAN < IMPORT_COOKE);
+        assert!(IMPORT_COOKE.length().value() > 1.253e-3);
+        assert!(IMPORT_COOKE < FACET_SAG);
     }
 
     #[test]

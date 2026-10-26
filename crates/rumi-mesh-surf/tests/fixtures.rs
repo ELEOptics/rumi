@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rumi_brep::query;
-use rumi_core::tolerance::{IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MESH_OCCT_REL};
+use rumi_core::tolerance::{
+    IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MESH_OCCT_REL,
+};
 use rumi_core::units::{Length, Point3};
 use rumi_mesh_surf::{Params, mesh};
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -69,8 +71,14 @@ fn every_fixture_meshes_watertight_within_chord() {
     for stem in STEMS {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
         let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
-        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
-            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        // The Cooke's export lies up to 1.253 um off its faces (#1152), so it alone reads at `IMPORT_COOKE`.
+        let import = if stem.starts_with("Cooke") {
+            IMPORT_COOKE
+        } else {
+            IMPORT_BOOLEAN
+        };
+        let model =
+            rumi_step::read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"));
         let path = dir.join(format!("{stem}.mass.json"));
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -88,7 +96,7 @@ fn every_fixture_meshes_watertight_within_chord() {
         };
         let params = Params::default();
         let chord = params.chord.length().value();
-        let on_face = IMPORT_BOOLEAN.length().value();
+        let on_face = import.length().value();
         let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
         for (k, s) in model.solids.iter().enumerate() {
             let brep = &s.brep;
