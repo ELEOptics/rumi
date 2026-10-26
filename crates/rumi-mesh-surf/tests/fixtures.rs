@@ -66,7 +66,6 @@ fn bar_is_watertight_and_exact() {
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/<stem>.mass.json`, ADR-0004); property the
 /// surface checks, node-on-face and centroid-sag by `query::closest_point`
 #[test]
-#[ignore = "#1092: the mesher meets O3 on every fixture only when the curved-face refinement lands"]
 fn every_fixture_meshes_watertight_within_chord() {
     for stem in STEMS {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
