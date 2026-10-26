@@ -180,7 +180,8 @@ Proves: O3
 | [#1146] (CR [#1144]) | Diagnose `triplet`'s face 0 edge 1 sample 17.8 µm off its face: dense-sample the surface against `closest_point`'s answer; fix the inversion if it stops at a local minimum, else return a CR with the measurement | the user's accept on [#1145] (CR [#1144] option 1) because a mesher inversion bug is in scope and the cheapest cause to rule out; considered healing the fixture (E3-10, the row "B-rep healing") and relaxing spec E4-05's 1 µm rule, both the user's | `crates/rumi-brep/src/query.rs` (`closest_point`), `crates/rumi-mesh-surf/src/face.rs` (only if the call changes), `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_edge_samples_lie_on_their_faces`; `query.rs` unit: the local minimum on a surface with a closed-form closest point | [#1091] |
 | [#1148] (CR [#1147]) | `closest_point` brings a uv from `Surface::invert` into the knot domain before evaluating it (clamped in an open direction, wrapped in a closed one), and a candidate it still cannot evaluate drops out instead of failing the query | [#1092]'s worker found the Cooke aborts on [#1146]'s fallback evaluating u at -1e-7; the fix in the query because every caller shares it; considered catching the error in `face.rs`, which leaves the other callers exposed | `crates/rumi-brep/src/query.rs` | `query.rs` unit: an `invert` landing just outside the domain returns `Ok` with a uv inside it | [#1146] |
 | [#1150] (CR [#1149]) | `face.rs` clamps each edge sample's pcurve uv into the knot domain in an open direction before evaluating or inserting it; a closed direction is left alone (seams, [#1091]) | [#1092]'s worker found the Cooke's face 0 aborts at u = 1 + 5.8e-8 in `face.rs`, which [#1148]'s query fix does not reach; in the mesher because the CDT vertices and `refine.rs`'s lifts come from that uv; considered clamping in `rumi-nurbs`' `evaluate`, which hides out-of-domain calls everywhere | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: a pcurve ending just past an open direction's domain meshes, every CDT uv inside it | [#1148] |
-| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1150] |
+| [#1152] (CR [#1151]) | Diagnose the Cooke's solid 3 face 0 edge 0 sample 1.063 µm off its face (1 µm edge tolerance): dense-sample the true gap against `closest_point`'s answer and a clamped boundary; fix the mesher if wrong, else return a CR with the measurement | diagnose first, as the user chose on [#1145], because a 6% overshoot after a fresh clamp ([#1150]) may be the mesher's; considered escalating the spec rule at once, an approved spec changed on an unmeasured gap | `crates/rumi-brep/src/query.rs` (only for a fix), `crates/rumi-mesh-surf/src/face.rs` (only for a fix), `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `cooke_edge_samples_lie_on_their_faces` | [#1150] |
+| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1152] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -317,6 +318,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: CR [#1149] accepted (row: Split, CR triage, commit order, wave dispatch): [#1092]'s worker found O3
   aborts on the Cooke's face 0 in `face.rs` (a pcurve uv 5.8e-8 past the knot domain); item [#1150] in M3 before [#1092].
   Fixtures before the Cooke pass.
+- 2026-10-25 headless: CR [#1151] accepted (row: Split, CR triage, commit order, wave dispatch): O3 now reaches the
+  Cooke's solid 3 and fails on an edge sample 1.063 µm off face 0 (1 µm tolerance); diagnosis item [#1152] in M3 before
+  [#1092]. A real gap comes back as a CR for the user (spec E4-05 step 3, the import tolerance).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -401,6 +405,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1148]: https://github.com/ELEOptics/rumi/issues/1148
 [#1149]: https://github.com/ELEOptics/rumi/issues/1149
 [#1150]: https://github.com/ELEOptics/rumi/issues/1150
+[#1151]: https://github.com/ELEOptics/rumi/issues/1151
+[#1152]: https://github.com/ELEOptics/rumi/issues/1152
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
