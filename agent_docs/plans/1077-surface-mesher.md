@@ -306,6 +306,7 @@ One bullet per entry (bare lines render as one paragraph).
   accepted, item [#1141] in M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-25 headless: [#1091]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1142] (not Core)
   accepted, item [#1143] in M3 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-25 [#1145] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -383,6 +384,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1141]: https://github.com/ELEOptics/rumi/issues/1141
 [#1142]: https://github.com/ELEOptics/rumi/issues/1142
 [#1143]: https://github.com/ELEOptics/rumi/issues/1143
+[#1145]: https://github.com/ELEOptics/rumi/issues/1145
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
