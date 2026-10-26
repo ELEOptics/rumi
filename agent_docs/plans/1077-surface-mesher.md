@@ -195,6 +195,7 @@ Proves: O3
 | [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
 | [#1181] | `widened()`'s doc says it is empty when an edge's face gap is unmeasurable; the `rumi-brep` README names `build()`'s `Mismatch` for it | review M3 round 2 finding 2 pulled in because it is two doc lines in files M3 changed; considered `widened()` returning `Result`, a public signature change for a P3 | `crates/rumi-brep/src/builder.rs` (doc comment only), `crates/rumi-brep/README.md` | none (docs; the gate's rustdoc) | [#1176] |
 | [#1184] (CR [#1167], round 2) | `face.rs` shifts each hole loop by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre (spec E4-05 step 3), so a hole across a closed direction's end is cut out | the user's accept on [#1183] because a hole one period from its outer ring gives a wrong mesh with no error; considered `NotImplemented` for such holes, which leaves step 3 partly unbuilt | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/tests/periodic.rs` | `periodic.rs`: a closed-direction face whose outer loop crosses the domain end, with a hole one period away, meshes watertight with the hole cut out | [#1172] |
+| [#1186] (CR [#1185]) | `rumi-mesh-surf` README: the Status line names the hole-loop shift (by whole periods to the copy nearest the outer ring's (u, v) bounding-box centre) | the stale doc [#1184]'s worker reported, because the README states what `mesh` does; considered folding it into [#1184], whose Files omit the README | `crates/rumi-mesh-surf/README.md` (Status line) | none (docs; the gate) | [#1184] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -374,6 +375,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 [#1183] (user): accept
 - 2026-10-26 headless: CR [#1167] dispute [#1183] accepted: work item [#1184] in M3 after [#1172], then review M3 round 3 (row: Split, CR
   triage, commit order, wave dispatch).
+- 2026-10-26 headless: CR [#1185] (stale doc from [#1184]) accepted; its item [#1186] in M3 after [#1184] (row: Split, CR
+  triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -499,3 +502,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#1182]: https://github.com/ELEOptics/rumi/issues/1182
 [#1183]: https://github.com/ELEOptics/rumi/issues/1183
 [#1184]: https://github.com/ELEOptics/rumi/issues/1184
+[#1185]: https://github.com/ELEOptics/rumi/issues/1185
+[#1186]: https://github.com/ELEOptics/rumi/issues/1186
