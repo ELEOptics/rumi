@@ -189,3 +189,22 @@ const STEMS: [&str; 7] = [
 fn has_bspline(stem: &str) -> bool {
     stem == "triplet" || stem.starts_with("Cooke")
 }
+
+/// Plan #1077 #1146: `triplet`'s exported pcurves sit up to 18 µm off their edges; `mesh` places such a
+/// sample by closest-point inversion and fails only if the edge itself is off its face past the tolerance.
+///
+/// oracle: property spec E4-05, edge nodes lie on the face within the edge tolerance (`Error::Failed` otherwise)
+#[test]
+fn triplet_edge_samples_lie_on_their_faces() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let bytes = std::fs::read(dir.join("triplet.step")).unwrap();
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    for (k, s) in model.solids.iter().enumerate() {
+        let brep = &s.brep;
+        let solid = brep.solid_ids().next().unwrap();
+        if let Err(e) = mesh(brep, solid, &Params::default()) {
+            let msg = e.to_string();
+            assert!(!msg.contains("off the face"), "triplet {k}: {msg}");
+        }
+    }
+}

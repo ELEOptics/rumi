@@ -163,8 +163,9 @@ pub struct ClosestPoint {
 ///
 /// Interior candidate: the knot-grid sample (16 per span) nearest the point among those inside the loops,
 /// then `Surface::invert` from it, kept when inside the loops. Boundary candidate: every edge of every loop
-/// sampled at 16 per span, the nearest sample refined by 1D Newton on `(C(t) - P) . C'(t) = 0`. The nearer
-/// wins; a local minimum from the best start, not a proven global one.
+/// sampled at 16 per span, the nearest sample refined by 1D Newton on `(C(t) - P) . C'(t) = 0`; its `uv` is the
+/// pcurve's, replaced by the surface's inverse of the edge point when the pcurve's surface point misses it
+/// (an exported, fitted pcurve). The nearer wins; a local minimum from the best start, not a proven global one.
 ///
 /// # Errors
 /// `Failed` when a curve or surface cannot be evaluated, or the face has no candidate at all.
@@ -277,7 +278,22 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
                 .curve2d(trim.curve)
                 .evaluate(Param::new(tp))
                 .map_err(|err| fail(format!("pcurve: {err}")))?;
-            let uv = region.wrap([uv.x.value(), uv.y.value()], [u0.value(), v0.value()]);
+            let lo = [u0.value(), v0.value()];
+            let mut uv = region.wrap([uv.x.value(), uv.y.value()], lo);
+            // A fitted pcurve can sit off the edge's 3D point: when its surface point misses `q`, take the
+            // surface's own inverse of `q` from there, kept only if it lands nearer to `q`.
+            let gap = |uv: [f64; 2]| -> Result<f64, Error> {
+                let r = at(uv[0], uv[1])?;
+                Ok((0..3).map(|c| (r[c] - q[c]).powi(2)).sum::<f64>().sqrt())
+            };
+            let miss = gap(uv)?;
+            if miss > INVERT_POINT.length().value()
+                && let Ok((u, v)) = surface.invert(pt(q), (Param::new(uv[0]), Param::new(uv[1])))
+                && gap([u.value(), v.value()])? < miss
+            {
+                uv = [u.value(), v.value()];
+            }
+            let uv = region.wrap(uv, lo);
             offer(ClosestPoint {
                 point: pt(q),
                 uv: (Param::new(uv[0]), Param::new(uv[1])),
@@ -1051,6 +1067,39 @@ mod tests {
         let p = pt3(5., 5., 0.);
         assert_eq!(what(point_on_face(&b, f, p).err()), "brep point_on_face");
         assert_eq!(what(closest_point(&b, f, p).err()), "brep closest_point");
+    }
+
+    #[test]
+    fn closest_point_on_an_edge_returns_the_uv_of_the_surface_point() {
+        // oracle: closed-form the plane z = 0 maps (u, v) to (10 u, 10 v, 0). The bottom edge's pcurve is
+        // fitted 0.01 off in v (0.1 mm), as an exported pcurve is; the edge itself is exact.
+        let (mut b, f) = quad();
+        let p = Param::new;
+        let q = |x: f64, y: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(y),
+        };
+        let c = b.trims[0].curve.index();
+        b.curves2d[c] = Curve2D::new(
+            1,
+            [0., 0., 1., 1.].map(p).to_vec(),
+            vec![q(0., 0.01), q(1., 0.01)],
+            None,
+        )
+        .unwrap();
+        let target = pt3(5., 0., 0.);
+        let got = closest_point(&b, f, target).unwrap();
+        let on = b
+            .surface(b.face(f).surface)
+            .evaluate(got.uv.0, got.uv.1)
+            .unwrap();
+        let miss =
+            ((on.x.value() - 5.).powi(2) + on.y.value().powi(2) + on.z.value().powi(2)).sqrt();
+        assert!(
+            miss <= INVERT_POINT.length().value(),
+            "uv {:?} is {miss} mm from the point",
+            got.uv
+        );
     }
 
     #[test]
