@@ -210,6 +210,7 @@ its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh`
 | [#1057] reuse | `scripts/tests/oracle-onshape.test.sh` and `scripts/tests/render.test.sh` run `python3 -I -m unittest discover -s tools/<dir> -p 'test_*.py'`; `render` exits 77 with `skip: [#1078]: setup.sh does not install pyvista` when `import pyvista` fails | one test file per suite because `scripts/test-scripts.sh` runs every `scripts/tests/*.test.sh` and reads exit 77 as a skip (its header); considered editing `test-scripts.sh`, which would special-case two suites in the runner | `scripts/tests/oracle-onshape.test.sh`, `scripts/tests/render.test.sh` | both pass under `sh scripts/test-scripts.sh`; a canned failing `test_*.py` in a temp dir turns `oracle-onshape` red | above |
 | [#1094] | `tools/oracle-onshape/tess.py`: for each fixture, `mass.py`'s scratch import (imported helpers, not copied), then `tessellatedfaces` at the spec's chord and angle, written as `fixtures/step/<stem>.tess.json` (mm, per part: vertices, triangles; ids for provenance); refuses on the sphere's radius or sag check; README (scratch documents stay) and `onshape-manual.md` gain the step | `mass.py`'s import and auth reused because the protocol is the same and they are verified live; considered a manual export from the Onshape UI, which loses the ids and the fixed tolerances (E3-11) | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md`, `agent_docs/oracles/onshape-manual.md` | `test_tess.py` (offline: request fields, m to mm on a canned reply, the sphere refusal) | above |
 | [#1095] | Run `tess.py` live, commit the seven `<stem>.tess.json`, unskip O4 | forced (`workflow.md`, TDD: the last item unskips; E3-11: goldens are recorded, not computed) | `fixtures/step/*.tess.json`, `crates/rumi-mesh-surf/tests/onshape.rs` | `meshes_match_onshape_tessellation` | above |
+| [#1190] (CR [#1188], [#1189]) | `tess.py` loads `mass.py` from its own directory so M4's `python3 -I` demo command runs; its docstring and README state the reply layout [#1095] confirmed live | the stale docs [#1095]'s worker reported, because `-I` leaves the script's directory off `sys.path` and the demo uses it; considered dropping `-I` from the docs and the demo, which drops the isolation every oracle tool runs under | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md` | `test_tess.py`: `runpy` of `tess.py` under `python3 -I` exits 0 (no live call) | [#1095] |
 
 ## Risks and spikes
 
@@ -383,6 +384,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 headless: M3 accepted: O3 has machine oracles (`reference` OCCT `occ.getMass`, `property` the surface
   checks and the sag bound), `every_fixture_meshes_watertight_within_chord` green in the full gate (row: Choose, add or
   reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-26 headless: CRs [#1188], [#1189] (stale docs from [#1095]) accepted; their item [#1190] in M4 after [#1095]
+  (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -511,3 +514,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1185]: https://github.com/ELEOptics/rumi/issues/1185
 [#1186]: https://github.com/ELEOptics/rumi/issues/1186
 [#1187]: https://github.com/ELEOptics/rumi/issues/1187
+[#1188]: https://github.com/ELEOptics/rumi/issues/1188
+[#1189]: https://github.com/ELEOptics/rumi/issues/1189
+[#1190]: https://github.com/ELEOptics/rumi/issues/1190
