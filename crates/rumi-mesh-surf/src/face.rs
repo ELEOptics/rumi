@@ -2,7 +2,7 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
-use rumi_brep::query::{closest_point, surface_periods};
+use rumi_brep::query::{closest_point, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
@@ -36,18 +36,23 @@ pub fn triangulate(
     };
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
-    // A closed direction is left as is (a seam's trims sit at both domain ends); an open one is clamped.
+    // A closed direction stays unwrapped, so a loop across its domain end keeps its trims joined: each point
+    // is moved by whole periods to the one nearest the loop's previous point (spec E4-05 step 3, Closed
+    // surfaces). An open direction is clamped.
     let periods = surface_periods(brep, f, "mesh-surf face")?;
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
-    let fit = |uv: [f64; 2]| {
-        [0, 1].map(|k| {
-            if periods[k].is_some() {
-                uv[k]
-            } else {
-                uv[k].clamp(lo[k], hi[k])
-            }
+    let fit = |uv: [f64; 2], prev: Option<[f64; 2]>| {
+        [0, 1].map(|k| match (periods[k], prev) {
+            (Some(p), Some(q)) => uv[k] + p.value() * ((q[k] - uv[k]) / p.value()).round(),
+            (Some(_), None) => uv[k],
+            (None, _) => uv[k].clamp(lo[k], hi[k]),
         })
+    };
+    // The surface point at an unwrapped uv.
+    let eval = |u: f64, v: f64| {
+        let w = wrap_period(periods, [Param::new(u), Param::new(v)], [u0, v0]);
+        surface.evaluate(w[0], w[1])
     };
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
         ConstrainedDelaunayTriangulation::new();
@@ -55,6 +60,7 @@ pub fn triangulate(
     let mut node_of: Vec<usize> = Vec::new();
     for &l in &f.loops {
         let mut ring = Vec::new();
+        let mut prev: Option<[f64; 2]> = None;
         for &t in &brep.loop_(l).trims {
             let trim = brep.trim(t);
             let Some(eid) = trim.edge else {
@@ -72,7 +78,23 @@ pub fn triangulate(
                     .curve2d(trim.curve)
                     .evaluate(trim.domain.0)
                     .map_err(|e| fail(format!("pcurve: {e}")))?;
-                let [pu, pv] = fit([uv.x.value(), uv.y.value()]);
+                let raw = [uv.x.value(), uv.y.value()];
+                let [pu, pv] = fit(raw, prev);
+                // The pole's segment runs to the pcurve's end: the next point is placed against that, moved
+                // by the same whole periods as the start.
+                let end = brep
+                    .curve2d(trim.curve)
+                    .evaluate(trim.domain.1)
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let end = [end.x.value(), end.y.value()];
+                prev = Some([0, 1].map(|k| {
+                    end[k]
+                        + (if periods[k].is_some() {
+                            [pu, pv][k] - raw[k]
+                        } else {
+                            0.0
+                        })
+                }));
                 let at = Point2::new(pu, pv);
                 let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
                 if h.index() >= node_of.len() {
@@ -114,13 +136,12 @@ pub fn triangulate(
                 let uv = pcurve
                     .evaluate(Param::new(tp))
                     .map_err(|e| fail(format!("pcurve: {e}")))?;
-                let [mut u, mut v] = fit([uv.x.value(), uv.y.value()]);
+                let guess = [uv.x.value(), uv.y.value()];
+                let [mut u, mut v] = fit(guess, prev);
                 let p = samples.points[i];
                 // The distance in mm from the surface point at (u, v) to the sample's 3D point.
                 let miss = |u: f64, v: f64| -> Result<f64, Error> {
-                    let q = surface
-                        .evaluate(Param::new(u), Param::new(v))
-                        .map_err(|e| fail(format!("surface: {e}")))?;
+                    let q = eval(u, v).map_err(|e| fail(format!("surface: {e}")))?;
                     Ok([
                         q.x.value() - p.x.value(),
                         q.y.value() - p.y.value(),
@@ -133,7 +154,10 @@ pub fn triangulate(
                 };
                 if miss(u, v)? > tol {
                     let c = closest_point(brep, face, p)?;
-                    [u, v] = fit([c.uv.0.value(), c.uv.1.value()]);
+                    [u, v] = fit(
+                        [c.uv.0.value(), c.uv.1.value()],
+                        Some(prev.unwrap_or(guess)),
+                    );
                     let d = miss(u, v)?;
                     if d > tol {
                         return Err(fail(format!(
@@ -156,6 +180,7 @@ pub fn triangulate(
                         node_of[h.index()]
                     )));
                 }
+                prev = Some([u, v]);
                 ring.push(h);
             }
         }

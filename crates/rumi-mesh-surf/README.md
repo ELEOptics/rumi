@@ -8,6 +8,7 @@ Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims ove
 points inserted until each triangle meets the chord and angle (`refine`, spec E4-05 step 6), within
 `max_points_per_face` per face, else `Error::Failed` naming the face. Seams mesh as one edge: a seam's two trims share its nodes.
 Singular trims (poles) get one node per pole, and the pole slivers (two corners at that node) are dropped.
+A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`).
 
 ## Key types
 
@@ -23,7 +24,7 @@ Singular trims (poles) get one node per pole, and the pole slivers (two corners 
 
 ## Test
 
-`cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default.
+`cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default; `tests/periodic.rs` meshes a pie-slice prism whose side face crosses the domain end.
 Example: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk`
 reads the STEP, meshes and validates each solid, writes every solid's VTK (`rumi_mesh::write_vtk_surface`; one file, or `<out>-<k>.vtk` per solid when there are several; a `Cooke*` stem reads at `IMPORT_COOKE`) and
 prints `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass; wrote target/bar-surf.vtk`; a mesh error or failed check exits non-zero.

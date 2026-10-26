@@ -2,7 +2,7 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
-use rumi_brep::query::face_normal;
+use rumi_brep::query::{face_normal, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId};
 use rumi_core::Error;
 use rumi_core::units::{Param, Point3};
@@ -59,6 +59,9 @@ pub(crate) fn refine(
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
     let ((u0, u1), (v0, v1)) = surface.domains();
+    // The CDT's uv is unwrapped in a closed direction; the surface is evaluated at the wrapped uv.
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let wrap = |c: [f64; 2]| wrap_period(periods, [Param::new(c[0]), Param::new(c[1])], [u0, v0]);
     // A triangle with a uv edge below this is not split: it is a sliver or a degenerate corner.
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
         * (u1.value() - u0.value()).max(v1.value() - v0.value());
@@ -77,8 +80,9 @@ pub(crate) fn refine(
                 (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
                 (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
             ];
+            let w = wrap(c);
             let s = surface
-                .evaluate(Param::new(c[0]), Param::new(c[1]))
+                .evaluate(w[0], w[1])
                 .map_err(|e| fail(format!("surface: {e}")))?;
             let pos = cache.positions();
             let g = |k: usize| t.iter().map(|&i| xyz(pos[node_of[i]])[k]).sum::<f64>() / 3.0;
@@ -86,7 +90,7 @@ pub(crate) fn refine(
                 .map(|k| (xyz(s)[k] - g(k)).powi(2))
                 .sum::<f64>()
                 .sqrt();
-            if miss > chord || normals_differ(brep, face, &uv, angle) {
+            if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
                 bad.push(c);
                 let short = (0..3).any(|k| {
                     let (p, q) = (uv[k], uv[(k + 1) % 3]);
@@ -110,8 +114,9 @@ pub(crate) fn refine(
             if !in_live_face(cdt, at, &live) {
                 continue;
             }
+            let w = wrap(c);
             let s = surface
-                .evaluate(Param::new(c[0]), Param::new(c[1]))
+                .evaluate(w[0], w[1])
                 .map_err(|e| fail(format!("surface: {e}")))?;
             let v = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
             if v.index() != node_of.len() {
@@ -156,10 +161,10 @@ fn xyz(p: Point3) -> [f64; 3] {
 
 /// True when two of the face's unit normals at the corners `uv` differ by more than `angle` radians.
 /// False when a corner's normal cannot be evaluated.
-fn normals_differ(brep: &Brep, face: FaceId, uv: &[[f64; 2]; 3], angle: f64) -> bool {
+fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -> bool {
     let mut n = Vec::with_capacity(3);
     for p in uv {
-        match face_normal(brep, face, Param::new(p[0]), Param::new(p[1])) {
+        match face_normal(brep, face, p[0], p[1]) {
             Ok(v) => n.push([v.x.value(), v.y.value(), v.z.value()]),
             Err(_) => return false,
         }
