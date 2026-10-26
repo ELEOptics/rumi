@@ -193,6 +193,7 @@ Proves: O3
 | [#1174] | `normals_differ` skips only a corner whose normal fails and compares the other pairs | review M3 round 1 finding 6 pulled in because `refine.rs` changed in M3 and its doc says so; considered leaving it a plain issue, which leaves pole fans unchecked for angle | `crates/rumi-mesh-surf/src/refine.rs` | `refine.rs` unit: one failing corner and two diverging normals is bad | [#1172] |
 | [#1175] | A new test: every triplet and Cooke solid meshes `Ok` | review M3 round 1 finding 8 pulled in because the two edge-sample tests pass on unrelated failures; considered editing them, an ADR-0011 change | `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_and_cooke_solids_mesh` | [#1171] |
 | [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
+| [#1181] | `widened()`'s doc says it is empty when an edge's face gap is unmeasurable; the `rumi-brep` README names `build()`'s `Mismatch` for it | review M3 round 2 finding 2 pulled in because it is two doc lines in files M3 changed; considered `widened()` returning `Result`, a public signature change for a P3 | `crates/rumi-brep/src/builder.rs` (doc comment only), `crates/rumi-brep/README.md` | none (docs; the gate's rustdoc) | [#1176] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -366,6 +367,9 @@ One bullet per entry (bare lines render as one paragraph).
   visibility-only change without a test, and `edges.rs`'s `add_node` numbering test already exists, so a new one
   would be padding; it waits for the next change to `edges.rs` with behaviour, as [#1059] does (row: Split, CR
   triage, commit order, wave dispatch).
+- 2026-10-26 headless: review M3 round 2: 1 blocking, the hole-loop shift of spec E4-05 step 3, which leaves CR [#1167]
+  open after [#1172]: a dispute, escalated to the user. Backlog [#1181] into M3 (row: Split, CR triage, commit order,
+  wave dispatch); [#1182] stays a plain issue (the reviewer recommends no change).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -487,3 +491,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1179]: https://github.com/ELEOptics/rumi/issues/1179
 [#1180]: https://github.com/ELEOptics/rumi/issues/1180
+[#1181]: https://github.com/ELEOptics/rumi/issues/1181
+[#1182]: https://github.com/ELEOptics/rumi/issues/1182
