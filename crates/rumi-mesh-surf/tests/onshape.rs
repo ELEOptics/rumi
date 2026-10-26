@@ -161,7 +161,6 @@ fn xyz(p: Point3) -> V {
 ///
 /// oracle: fixture Onshape `tessellatedfaces`, `fixtures/step/<stem>.tess.json`
 #[test]
-#[ignore = "#1095: the Onshape goldens are recorded live by tess.py (#1094), then this is unskipped"]
 fn meshes_match_onshape_tessellation() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let params = Params::default();
