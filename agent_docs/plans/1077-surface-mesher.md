@@ -194,6 +194,7 @@ Proves: O3
 | [#1175] | A new test: every triplet and Cooke solid meshes `Ok` | review M3 round 1 finding 8 pulled in because the two edge-sample tests pass on unrelated failures; considered editing them, an ADR-0011 change | `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_and_cooke_solids_mesh` | [#1171] |
 | [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
 | [#1181] | `widened()`'s doc says it is empty when an edge's face gap is unmeasurable; the `rumi-brep` README names `build()`'s `Mismatch` for it | review M3 round 2 finding 2 pulled in because it is two doc lines in files M3 changed; considered `widened()` returning `Result`, a public signature change for a P3 | `crates/rumi-brep/src/builder.rs` (doc comment only), `crates/rumi-brep/README.md` | none (docs; the gate's rustdoc) | [#1176] |
+| [#1184] (CR [#1167], round 2) | `face.rs` shifts each hole loop by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre (spec E4-05 step 3), so a hole across a closed direction's end is cut out | the user's accept on [#1183] because a hole one period from its outer ring gives a wrong mesh with no error; considered `NotImplemented` for such holes, which leaves step 3 partly unbuilt | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/tests/periodic.rs` | `periodic.rs`: a closed-direction face whose outer loop crosses the domain end, with a hole one period away, meshes watertight with the hole cut out | [#1172] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -371,6 +372,8 @@ One bullet per entry (bare lines render as one paragraph).
   open after [#1172]: a dispute, escalated to the user. Backlog [#1181] into M3 (row: Split, CR triage, commit order,
   wave dispatch); [#1182] stays a plain issue (the reviewer recommends no change).
 - 2026-10-26 [#1183] (user): accept
+- 2026-10-26 headless: CR [#1167] dispute [#1183] accepted: work item [#1184] in M3 after [#1172], then review M3 round 3 (row: Split, CR
+  triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -495,3 +498,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1181]: https://github.com/ELEOptics/rumi/issues/1181
 [#1182]: https://github.com/ELEOptics/rumi/issues/1182
 [#1183]: https://github.com/ELEOptics/rumi/issues/1183
+[#1184]: https://github.com/ELEOptics/rumi/issues/1184
