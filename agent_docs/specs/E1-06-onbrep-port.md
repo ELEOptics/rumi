@@ -116,7 +116,8 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
   (`12-cad-healing.md`), 1000 times `BREP_DEFAULT`; defaulting import to 1e-6 mm would flag every real export.
 - Propagation (widen, never tighten): at `build()`, an edge's tolerance becomes at least the larger distance from each
   end vertex to the edge curve's end point (accounting for `reversed`); a vertex's at least its distance to every end
-  point of every edge ending there. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
+  point of every edge ending there, and each edge to its largest sampled distance to the surface of each face using it
+  (its edge-to-face gap), never tightening. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
   healing, E3-10). Widened entities are listed in a `BrepBuilder::widened()` report so import can log them.
 - Trim `ParamTol` (u, v): `edge.tolerance / g_u` and `/ g_v` where `g_u`, `g_v` are the maximum of `|S_u|`, `|S_v|`
   over a 5 x 5 grid of the surface's domain, not below `KNOT_ROUND_OFF`. The maximum gives the smaller (stricter) value
