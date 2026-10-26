@@ -189,6 +189,7 @@ Proves: O3
 | [#1171] (CR [#1166]) | O3 prints one row per solid (nodes, triangles, area and volume against OCCT, worst centroid distance) under `--nocapture`; no assertion changes | the review's fix because the M3 demo's table has no producer; considered a separate example, a second copy of O3's OCCT matching | `crates/rumi-mesh-surf/tests/fixtures.rs` (printing only) | none (output; the table in the done comment) | [#1092] |
 | [#1172] (CR [#1167]) | Spec E4-05 steps 3 and 6b: trims shifted by whole periods within a loop, the CDT on unwrapped uv, the surface and normal evaluated at `query::wrap_period`; README Status line | the review's fix because a loop across a closed direction's end (M1's O1 prism) fails out-of-domain; considered `NotImplemented` for such loops, which refuses a solid M1 made valid | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/tests/periodic.rs` (new), `crates/rumi-mesh-surf/README.md` (Status line) | `periodic.rs`: `sector_across_the_domain_end_meshes` (O1's prism watertight, area and volume against 175 mm², 125 mm³) | [#1170] |
 | [#1173] (CR [#1168]) | `builder.rs`'s `ToleranceAboveCeiling` and `Widened` docs and the `build()` comment name the edge-to-face gap | the review's fix because the docs contradict [#1156]; considered folding in spec E1-06, which is Core (CR [#1169], the user's) | `crates/rumi-brep/src/builder.rs` (comments only) | none (comment-only; the gate's rustdoc) | [#1156] |
+| [#1180] (CR [#1169]) | Spec E1-06 Propagation: `build()` also widens each edge to its edge-to-face gap, never tightening; above the ceiling `ToleranceAboveCeiling` | the user's accept on [#1179] because the approved spec contradicts [#1156]; considered leaving it to the next E1-06 change, which keeps a wrong approved spec | `agent_docs/specs/E1-06-onbrep-port.md` (Propagation bullet) | none (docs; the site build in the full gate; [#1156]'s `builder.rs` unit covers the behaviour) | [#1173] |
 | [#1174] | `normals_differ` skips only a corner whose normal fails and compares the other pairs | review M3 round 1 finding 6 pulled in because `refine.rs` changed in M3 and its doc says so; considered leaving it a plain issue, which leaves pole fans unchecked for angle | `crates/rumi-mesh-surf/src/refine.rs` | `refine.rs` unit: one failing corner and two diverging normals is bad | [#1172] |
 | [#1175] | A new test: every triplet and Cooke solid meshes `Ok` | review M3 round 1 finding 8 pulled in because the two edge-sample tests pass on unrelated failures; considered editing them, an ADR-0011 change | `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_and_cooke_solids_mesh` | [#1171] |
 | [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
@@ -360,6 +361,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 headless: backlog [#1174], [#1175], [#1176], [#1177] into M3 (row: Split, CR triage, commit order, wave
   dispatch); [#1178] stays a plain issue; finding 7 folded into [#1059].
 - 2026-10-26 [#1179] (user): accept
+- 2026-10-26 headless: CR [#1169] accepted through [#1179]; its item [#1180] in M3 after [#1173] (row: Split, CR triage,
+  commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -480,3 +483,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1177]: https://github.com/ELEOptics/rumi/issues/1177
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1179]: https://github.com/ELEOptics/rumi/issues/1179
+[#1180]: https://github.com/ELEOptics/rumi/issues/1180
