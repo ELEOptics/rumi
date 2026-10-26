@@ -164,7 +164,7 @@ on the PR). Proves: O2
 | [#1132] (CR [#1131]) | `Check::SurfaceEuler`'s doc comment: V − E + F = 2(1 − genus) per shell | the stale doc [#1128]'s worker reported, because the variant's doc is the public statement of the check; considered folding it into [#1128], whose Files omit `lib.rs` | `crates/rumi-validate/src/lib.rs` (doc comment) | none (comment-only; the gate's rustdoc) | [#1128] |
 | [#1134] | `rumi-mesh-surf` README: the `mesh` bullet names the `Params` refusal (`Failed`) and the slit refusal (`NotImplemented`) | review M2 round 2 finding 2 pulled in because it is one clause in a file M2 changed; considered leaving it a plain issue, which ships a README silent on [#1124] | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1124] |
 
-### M3: Every fixture within the chord GitHub: `P1077 M3: Every fixture within the chord`
+### M3: Every fixture within the chord ✅ done 2026-10-26 GitHub: `P1077 M3: Every fixture within the chord`
 
 Demo: `mesh_fixture` and `render.py --cell face` on `sphere.step`, `triplet.step` and the Cooke (the Cooke's lens caps
 close up), and O3's per-solid table (nodes, triangles, area and volume against OCCT, worst centroid sag) on the PR.
@@ -377,6 +377,12 @@ One bullet per entry (bare lines render as one paragraph).
   triage, commit order, wave dispatch).
 - 2026-10-26 headless: CR [#1185] (stale doc from [#1184]) accepted; its item [#1186] in M3 after [#1184] (row: Split, CR
   triage, commit order, wave dispatch).
+- 2026-10-26 headless: review M3 round 3: 0 blocking, nothing pulled in; CR [#1167] resolved by [#1184]. Backlog [#1187]
+  stays a plain issue: no behaviour change, so `scripts/check-tests-touched.sh` refuses it without a test, as for [#1177]
+  (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-26 headless: M3 accepted: O3 has machine oracles (`reference` OCCT `occ.getMass`, `property` the surface
+  checks and the sag bound), `every_fixture_meshes_watertight_within_chord` green in the full gate (row: Choose, add or
+  reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -504,3 +510,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1184]: https://github.com/ELEOptics/rumi/issues/1184
 [#1185]: https://github.com/ELEOptics/rumi/issues/1185
 [#1186]: https://github.com/ELEOptics/rumi/issues/1186
+[#1187]: https://github.com/ELEOptics/rumi/issues/1187
