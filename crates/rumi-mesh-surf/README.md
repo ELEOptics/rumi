@@ -8,7 +8,7 @@ Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims ove
 points inserted until each triangle meets the chord and angle (`refine`, spec E4-05 step 6), within
 `max_points_per_face` per face, else `Error::Failed` naming the face. Seams mesh as one edge: a seam's two trims share its nodes.
 Singular trims (poles) get one node per pole, and the pole slivers (two corners at that node) are dropped.
-A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`).
+A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`). A hole loop is shifted by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre, so a hole across a closed direction's end is cut out.
 
 ## Key types
 
