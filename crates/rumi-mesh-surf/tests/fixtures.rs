@@ -245,3 +245,26 @@ fn cooke_edge_samples_lie_on_their_faces() {
         }
     }
 }
+
+/// Plan #1077 #1175: every solid of the triplet and of the Cooke meshes `Ok`; the two edge-sample tests above
+/// tolerate any error but "off the face", so a different failure would pass them.
+///
+/// oracle: property spec E4-05, `mesh` returns `Ok` for a valid solid
+#[test]
+fn triplet_and_cooke_solids_mesh() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    for (stem, tol) in [
+        ("triplet", IMPORT_BOOLEAN),
+        ("Cooke Triplet Barrel Demo", IMPORT_COOKE),
+    ] {
+        let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
+        let model = rumi_step::read(&bytes, tol, BrepChecks).unwrap();
+        for (k, s) in model.solids.iter().enumerate() {
+            let brep = &s.brep;
+            let solid = brep.solid_ids().next().unwrap();
+            if let Err(e) = mesh(brep, solid, &Params::default()) {
+                panic!("{stem} solid {k}: {e}");
+            }
+        }
+    }
+}
