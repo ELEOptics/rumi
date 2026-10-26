@@ -193,7 +193,6 @@ Proves: O3
 | [#1174] | `normals_differ` skips only a corner whose normal fails and compares the other pairs | review M3 round 1 finding 6 pulled in because `refine.rs` changed in M3 and its doc says so; considered leaving it a plain issue, which leaves pole fans unchecked for angle | `crates/rumi-mesh-surf/src/refine.rs` | `refine.rs` unit: one failing corner and two diverging normals is bad | [#1172] |
 | [#1175] | A new test: every triplet and Cooke solid meshes `Ok` | review M3 round 1 finding 8 pulled in because the two edge-sample tests pass on unrelated failures; considered editing them, an ADR-0011 change | `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_and_cooke_solids_mesh` | [#1171] |
 | [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
-| [#1177] | `EdgeCache::add_node` is `pub(crate)` | review M3 round 1 finding 10 pulled in because `edges.rs` changed in M3; considered keeping it `pub`, a mutation outside the crate no caller needs | `crates/rumi-mesh-surf/src/edges.rs` | none (visibility; the gate) | [#1092] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -363,6 +362,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 [#1179] (user): accept
 - 2026-10-26 headless: CR [#1169] accepted through [#1179]; its item [#1180] in M3 after [#1173] (row: Split, CR triage,
   commit order, wave dispatch).
+- 2026-10-26 headless: [#1177] back to a plain issue, out of M3: `scripts/check-tests-touched.sh` refuses its
+  visibility-only change without a test, and `edges.rs`'s `add_node` numbering test already exists, so a new one
+  would be padding; it waits for the next change to `edges.rs` with behaviour, as [#1059] does (row: Split, CR
+  triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
