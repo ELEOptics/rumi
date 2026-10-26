@@ -321,6 +321,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: CR [#1151] accepted (row: Split, CR triage, commit order, wave dispatch): O3 now reaches the
   Cooke's solid 3 and fails on an edge sample 1.063 µm off face 0 (1 µm tolerance); diagnosis item [#1152] in M3 before
   [#1092]. A real gap comes back as a CR for the user (spec E4-05 step 3, the import tolerance).
+- 2026-10-25 [#1155] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -407,6 +408,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1150]: https://github.com/ELEOptics/rumi/issues/1150
 [#1151]: https://github.com/ELEOptics/rumi/issues/1151
 [#1152]: https://github.com/ELEOptics/rumi/issues/1152
+[#1155]: https://github.com/ELEOptics/rumi/issues/1155
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
