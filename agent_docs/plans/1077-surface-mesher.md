@@ -185,6 +185,14 @@ Proves: O3
 | [#1157] (CR [#1153]) | A named 2 µm import ceiling for the Cooke in `rumi-core::tolerance` (justified by [#1152]'s 1.253 µm), and O3 reads the Cooke at it; other fixtures keep `IMPORT_BOOLEAN` | the user's accept on [#1155] because the Cooke export's real gap is 1.253 µm; considered raising `IMPORT_BOOLEAN` for every fixture, which loosens the clean exports | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` (O3's Cooke ceiling only) | `tolerance.rs` unit: `IMPORT_BOOLEAN` < `IMPORT_COOKE` < `FACET_SAG`, above the measured 1.253 µm (`PROBE` equals `IMPORT_BOOLEAN`) | [#1150] |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1152] |
 | [#1164] (CR [#1163]) | The workspace `Cargo.toml` builds `rumi-nurbs`, `rumi-brep` and `rumi-mesh-surf` at `opt-level = 2` in the dev profile, so the full gate with O3 unskipped fits a headless run's 1800 s | the user's `accept opt-level` on [#1162] because O3's `closest_point` loop runs about 10x slower unoptimised and the gate keeps its debug assertions; considered sampling O3 more sparsely, a test change (ADR-0011) that weakens the oracle | `Cargo.toml` (`[profile.dev.package.*]`, CR [#1163]) | none (build config): O3's debug wall time before and after, and the full gate under 1800 s | [#1092] |
+| [#1170] (CR [#1165]) | `mesh_fixture` reads a `Cooke*` stem at `IMPORT_COOKE` and writes every solid; the README's example line matches | the review's fix because the M3 demo command fails on the Cooke since [#1156]; considered dropping the Cooke from the demo, which drops the main fixture | `crates/rumi-mesh-surf/examples/mesh_fixture.rs`, `crates/rumi-mesh-surf/README.md` (example line) | none (example; the Cooke demo command exits 0 in the done comment) | [#1092] |
+| [#1171] (CR [#1166]) | O3 prints one row per solid (nodes, triangles, area and volume against OCCT, worst centroid distance) under `--nocapture`; no assertion changes | the review's fix because the M3 demo's table has no producer; considered a separate example, a second copy of O3's OCCT matching | `crates/rumi-mesh-surf/tests/fixtures.rs` (printing only) | none (output; the table in the done comment) | [#1092] |
+| [#1172] (CR [#1167]) | Spec E4-05 steps 3 and 6b: trims shifted by whole periods within a loop, the CDT on unwrapped uv, the surface and normal evaluated at `query::wrap_period`; README Status line | the review's fix because a loop across a closed direction's end (M1's O1 prism) fails out-of-domain; considered `NotImplemented` for such loops, which refuses a solid M1 made valid | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/tests/periodic.rs` (new), `crates/rumi-mesh-surf/README.md` (Status line) | `periodic.rs`: `sector_across_the_domain_end_meshes` (O1's prism watertight, area and volume against 175 mm², 125 mm³) | [#1170] |
+| [#1173] (CR [#1168]) | `builder.rs`'s `ToleranceAboveCeiling` and `Widened` docs and the `build()` comment name the edge-to-face gap | the review's fix because the docs contradict [#1156]; considered folding in spec E1-06, which is Core (CR [#1169], the user's) | `crates/rumi-brep/src/builder.rs` (comments only) | none (comment-only; the gate's rustdoc) | [#1156] |
+| [#1174] | `normals_differ` skips only a corner whose normal fails and compares the other pairs | review M3 round 1 finding 6 pulled in because `refine.rs` changed in M3 and its doc says so; considered leaving it a plain issue, which leaves pole fans unchecked for angle | `crates/rumi-mesh-surf/src/refine.rs` | `refine.rs` unit: one failing corner and two diverging normals is bad | [#1172] |
+| [#1175] | A new test: every triplet and Cooke solid meshes `Ok` | review M3 round 1 finding 8 pulled in because the two edge-sample tests pass on unrelated failures; considered editing them, an ADR-0011 change | `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_and_cooke_solids_mesh` | [#1171] |
+| [#1176] | `build()` returns `Mismatch` when no sample of an edge on a face evaluates, instead of gap 0 | review M3 round 1 finding 9 pulled in because `builder.rs` changed in M3 and `NoChecker` builds miss it; considered leaving it to `PcurveOnEdge`, absent under `NoChecker` | `crates/rumi-brep/src/builder.rs` | `builder.rs` unit: an unevaluable trim gives `Mismatch` under `NoChecker` | [#1173] |
+| [#1177] | `EdgeCache::add_node` is `pub(crate)` | review M3 round 1 finding 10 pulled in because `edges.rs` changed in M3; considered keeping it `pub`, a mutation outside the crate no caller needs | `crates/rumi-mesh-surf/src/edges.rs` | none (visibility; the gate) | [#1092] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -346,6 +354,11 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 CR [#1163] accepted ([#1162], user): the full gate with O3 unskipped ran past 1800 s (O3 1503 s in
   debug, 314 s in release); item [#1164] in M3 after [#1092] sets `opt-level = 2` for `rumi-nurbs`, `rumi-brep` and
   `rumi-mesh-surf` in the dev profile. Landed in this run, before the push, because no full gate can pass without it.
+- 2026-10-26 headless: review M3 round 1: 4 blocking. CRs [#1165], [#1166], [#1167], [#1168] accepted (row: Split, CR
+  triage, commit order, wave dispatch) as items [#1170], [#1171], [#1172], [#1173]; CR [#1169] (spec E1-06, Core) is the
+  user's.
+- 2026-10-26 headless: backlog [#1174], [#1175], [#1176], [#1177] into M3 (row: Split, CR triage, commit order, wave
+  dispatch); [#1178] stays a plain issue; finding 7 folded into [#1059].
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -451,3 +464,17 @@ One bullet per entry (bare lines render as one paragraph).
 [#1162]: https://github.com/ELEOptics/rumi/issues/1162
 [#1163]: https://github.com/ELEOptics/rumi/issues/1163
 [#1164]: https://github.com/ELEOptics/rumi/issues/1164
+[#1165]: https://github.com/ELEOptics/rumi/issues/1165
+[#1166]: https://github.com/ELEOptics/rumi/issues/1166
+[#1167]: https://github.com/ELEOptics/rumi/issues/1167
+[#1168]: https://github.com/ELEOptics/rumi/issues/1168
+[#1169]: https://github.com/ELEOptics/rumi/issues/1169
+[#1170]: https://github.com/ELEOptics/rumi/issues/1170
+[#1171]: https://github.com/ELEOptics/rumi/issues/1171
+[#1172]: https://github.com/ELEOptics/rumi/issues/1172
+[#1173]: https://github.com/ELEOptics/rumi/issues/1173
+[#1174]: https://github.com/ELEOptics/rumi/issues/1174
+[#1175]: https://github.com/ELEOptics/rumi/issues/1175
+[#1176]: https://github.com/ELEOptics/rumi/issues/1176
+[#1177]: https://github.com/ELEOptics/rumi/issues/1177
+[#1178]: https://github.com/ELEOptics/rumi/issues/1178
