@@ -178,7 +178,8 @@ Proves: O3
 | [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
 | [#1143] (CR [#1142]) | `rumi-mesh-surf` README: the Status line names seams (two trims over one edge's nodes) and singular trims (one node per pole, slivers dropped) | the stale doc [#1091]'s worker reported, because the README states what `mesh` does; considered folding it into [#1092], whose Files omit the README | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1091] |
 | [#1146] (CR [#1144]) | Diagnose `triplet`'s face 0 edge 1 sample 17.8 µm off its face: dense-sample the surface against `closest_point`'s answer; fix the inversion if it stops at a local minimum, else return a CR with the measurement | the user's accept on [#1145] (CR [#1144] option 1) because a mesher inversion bug is in scope and the cheapest cause to rule out; considered healing the fixture (E3-10, the row "B-rep healing") and relaxing spec E4-05's 1 µm rule, both the user's | `crates/rumi-brep/src/query.rs` (`closest_point`), `crates/rumi-mesh-surf/src/face.rs` (only if the call changes), `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_edge_samples_lie_on_their_faces`; `query.rs` unit: the local minimum on a surface with a closed-form closest point | [#1091] |
-| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1146] |
+| [#1148] (CR [#1147]) | `closest_point` brings a uv from `Surface::invert` into the knot domain before evaluating it (clamped in an open direction, wrapped in a closed one), and a candidate it still cannot evaluate drops out instead of failing the query | [#1092]'s worker found the Cooke aborts on [#1146]'s fallback evaluating u at -1e-7; the fix in the query because every caller shares it; considered catching the error in `face.rs`, which leaves the other callers exposed | `crates/rumi-brep/src/query.rs` | `query.rs` unit: an `invert` landing just outside the domain returns `Ok` with a uv inside it | [#1146] |
+| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1148] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -310,6 +311,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 [#1145] (user): accept
 - 2026-10-25 headless: CR [#1144] accepted through [#1145] as option 1: item [#1146] in M3 before [#1092], whose
   After gains [#1146].
+- 2026-10-25 headless: CR [#1147] accepted (row: Split, CR triage, commit order, wave dispatch): [#1092]'s worker found O3
+  aborts on the Cooke in `closest_point` (an inverted uv 1e-7 outside the knot domain); item [#1148] in M3 before [#1092].
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -390,6 +393,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1144]: https://github.com/ELEOptics/rumi/issues/1144
 [#1145]: https://github.com/ELEOptics/rumi/issues/1145
 [#1146]: https://github.com/ELEOptics/rumi/issues/1146
+[#1147]: https://github.com/ELEOptics/rumi/issues/1147
+[#1148]: https://github.com/ELEOptics/rumi/issues/1148
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
