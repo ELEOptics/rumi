@@ -279,7 +279,13 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
                 .evaluate(Param::new(tp))
                 .map_err(|err| fail(format!("pcurve: {err}")))?;
             let lo = [u0.value(), v0.value()];
-            let mut uv = region.wrap([uv.x.value(), uv.y.value()], lo);
+            // Into the domain before any evaluation: wrapped by whole periods in a closed direction,
+            // clamped in an open one (a fitted pcurve can end a hair outside it).
+            let fit = |uv: [f64; 2]| {
+                let w = region.wrap(uv, lo);
+                [w[0].clamp(lo[0], u1.value()), w[1].clamp(lo[1], v1.value())]
+            };
+            let mut uv = fit([uv.x.value(), uv.y.value()]);
             // A fitted pcurve can sit off the edge's 3D point: when its surface point misses `q`, take the
             // surface's own inverse of `q` from there, kept only if it lands nearer to `q`.
             let gap = |uv: [f64; 2]| -> Result<f64, Error> {
@@ -289,11 +295,12 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             let miss = gap(uv)?;
             if miss > INVERT_POINT.length().value()
                 && let Ok((u, v)) = surface.invert(pt(q), (Param::new(uv[0]), Param::new(uv[1])))
-                && gap([u.value(), v.value()])? < miss
             {
-                uv = [u.value(), v.value()];
+                let inv = fit([u.value(), v.value()]);
+                if gap(inv).is_ok_and(|g| g < miss) {
+                    uv = inv;
+                }
             }
-            let uv = region.wrap(uv, lo);
             offer(ClosestPoint {
                 point: pt(q),
                 uv: (Param::new(uv[0]), Param::new(uv[1])),
@@ -1100,6 +1107,35 @@ mod tests {
             "uv {:?} is {miss} mm from the point",
             got.uv
         );
+    }
+
+    #[test]
+    fn closest_point_keeps_an_inverted_uv_inside_the_domain() {
+        // oracle: closed-form the plane z = 0 maps (u, v) to (10 u, 10 v, 0), domain [0, 1]^2. The bottom
+        // edge's pcurve is fitted 0.01 below the domain (v = -0.01), as an exported pcurve can be: the
+        // query must evaluate and return a uv inside the domain.
+        let (mut b, f) = quad();
+        let p = Param::new;
+        let q = |x: f64, y: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(y),
+        };
+        let c2 = b.trims[0].curve.index();
+        b.curves2d[c2] = Curve2D::new(
+            1,
+            [0., 0., 1., 1.].map(p).to_vec(),
+            vec![q(0., -0.01), q(1., -0.01)],
+            None,
+        )
+        .unwrap();
+        let got = closest_point(&b, f, pt3(5., 0., 0.)).unwrap();
+        for k in [got.uv.0.value(), got.uv.1.value()] {
+            assert!(
+                (0.0..=1.0).contains(&k),
+                "uv {:?} is outside [0, 1]",
+                got.uv
+            );
+        }
     }
 
     #[test]
