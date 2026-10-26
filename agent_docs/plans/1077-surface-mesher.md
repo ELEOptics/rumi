@@ -177,7 +177,8 @@ Proves: O3
 | [#1141] (CR [#1140]) | `rumi-mesh-surf` README: the Status line names point insertion (`refine`, to the chord and angle within `max_points_per_face`, else `Failed` naming the face); seams and poles with [#1091] | the stale doc [#1090]'s worker reported, because the README states what `mesh` does; considered folding it into [#1091], whose Files omit the README | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1090] |
 | [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
 | [#1143] (CR [#1142]) | `rumi-mesh-surf` README: the Status line names seams (two trims over one edge's nodes) and singular trims (one node per pole, slivers dropped) | the stale doc [#1091]'s worker reported, because the README states what `mesh` does; considered folding it into [#1092], whose Files omit the README | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1091] |
-| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | above |
+| [#1146] (CR [#1144]) | Diagnose `triplet`'s face 0 edge 1 sample 17.8 µm off its face: dense-sample the surface against `closest_point`'s answer; fix the inversion if it stops at a local minimum, else return a CR with the measurement | the user's accept on [#1145] (CR [#1144] option 1) because a mesher inversion bug is in scope and the cheapest cause to rule out; considered healing the fixture (E3-10, the row "B-rep healing") and relaxing spec E4-05's 1 µm rule, both the user's | `crates/rumi-brep/src/query.rs` (`closest_point`), `crates/rumi-mesh-surf/src/face.rs` (only if the call changes), `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `triplet_edge_samples_lie_on_their_faces`; `query.rs` unit: the local minimum on a surface with a closed-form closest point | [#1091] |
+| [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1146] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -307,6 +308,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: [#1091]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1142] (not Core)
   accepted, item [#1143] in M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-25 [#1145] (user): accept
+- 2026-10-25 headless: CR [#1144] accepted through [#1145] as option 1: item [#1146] in M3 before [#1092], whose
+  After gains [#1146].
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -384,7 +387,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#1141]: https://github.com/ELEOptics/rumi/issues/1141
 [#1142]: https://github.com/ELEOptics/rumi/issues/1142
 [#1143]: https://github.com/ELEOptics/rumi/issues/1143
+[#1144]: https://github.com/ELEOptics/rumi/issues/1144
 [#1145]: https://github.com/ELEOptics/rumi/issues/1145
+[#1146]: https://github.com/ELEOptics/rumi/issues/1146
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
