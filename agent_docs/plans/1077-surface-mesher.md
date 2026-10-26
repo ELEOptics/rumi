@@ -370,6 +370,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 headless: review M3 round 2: 1 blocking, the hole-loop shift of spec E4-05 step 3, which leaves CR [#1167]
   open after [#1172]: a dispute, escalated to the user. Backlog [#1181] into M3 (row: Split, CR triage, commit order,
   wave dispatch); [#1182] stays a plain issue (the reviewer recommends no change).
+- 2026-10-26 [#1183] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -493,3 +494,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1180]: https://github.com/ELEOptics/rumi/issues/1180
 [#1181]: https://github.com/ELEOptics/rumi/issues/1181
 [#1182]: https://github.com/ELEOptics/rumi/issues/1182
+[#1183]: https://github.com/ELEOptics/rumi/issues/1183
