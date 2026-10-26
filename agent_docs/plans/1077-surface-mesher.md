@@ -359,6 +359,7 @@ One bullet per entry (bare lines render as one paragraph).
   user's.
 - 2026-10-26 headless: backlog [#1174], [#1175], [#1176], [#1177] into M3 (row: Split, CR triage, commit order, wave
   dispatch); [#1178] stays a plain issue; finding 7 folded into [#1059].
+- 2026-10-26 [#1179] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -478,3 +479,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1176]: https://github.com/ELEOptics/rumi/issues/1176
 [#1177]: https://github.com/ELEOptics/rumi/issues/1177
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
+[#1179]: https://github.com/ELEOptics/rumi/issues/1179
