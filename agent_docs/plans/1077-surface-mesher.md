@@ -182,7 +182,7 @@ Proves: O3
 | [#1150] (CR [#1149]) | `face.rs` clamps each edge sample's pcurve uv into the knot domain in an open direction before evaluating or inserting it; a closed direction is left alone (seams, [#1091]) | [#1092]'s worker found the Cooke's face 0 aborts at u = 1 + 5.8e-8 in `face.rs`, which [#1148]'s query fix does not reach; in the mesher because the CDT vertices and `refine.rs`'s lifts come from that uv; considered clamping in `rumi-nurbs`' `evaluate`, which hides out-of-domain calls everywhere | `crates/rumi-mesh-surf/src/face.rs` | `face.rs` unit: a pcurve ending just past an open direction's domain meshes, every CDT uv inside it | [#1148] |
 | [#1152] (CR [#1151]) | Diagnose the Cooke's solid 3 face 0 edge 0 sample 1.063 µm off its face (1 µm edge tolerance): dense-sample the true gap against `closest_point`'s answer and a clamped boundary; fix the mesher if wrong, else return a CR with the measurement | diagnose first, as the user chose on [#1145], because a 6% overshoot after a fresh clamp ([#1150]) may be the mesher's; considered escalating the spec rule at once, an approved spec changed on an unmeasured gap | `crates/rumi-brep/src/query.rs` (only for a fix), `crates/rumi-mesh-surf/src/face.rs` (only for a fix), `crates/rumi-mesh-surf/tests/fixtures.rs` (new test only) | `fixtures.rs`: `cooke_edge_samples_lie_on_their_faces` | [#1156], [#1157] |
 | [#1156] (CR [#1153]) | `build()` widens an edge's tolerance to its edge-to-face gap (the largest distance from its 3D curve to each face using it), never tightening; above the ceiling `ToleranceAboveCeiling` | the user's accept on [#1155] because the edge tolerance then states the export's real gap and spec E4-05 step 3 stays as written; considered a fixed bound in step 3 (spec edit) and dropping the Cooke's solid 3 from O3, which weakens O3 on the main fixture | `crates/rumi-brep/src/builder.rs`, `crates/rumi-brep/README.md` | `builder.rs` unit: an edge 1.2 µm off its face is widened to its gap under a 2 µm ceiling and refused under 1 µm | [#1150] |
-| [#1157] (CR [#1153]) | A named 2 µm import ceiling for the Cooke in `rumi-core::tolerance` (justified by [#1152]'s 1.253 µm), and O3 reads the Cooke at it; other fixtures keep `IMPORT_BOOLEAN` | the user's accept on [#1155] because the Cooke export's real gap is 1.253 µm; considered raising `IMPORT_BOOLEAN` for every fixture, which loosens the clean exports | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` (O3's Cooke ceiling only) | `tolerance.rs` unit: `IMPORT_BOOLEAN` < the new ceiling < `PROBE` | [#1150] |
+| [#1157] (CR [#1153]) | A named 2 µm import ceiling for the Cooke in `rumi-core::tolerance` (justified by [#1152]'s 1.253 µm), and O3 reads the Cooke at it; other fixtures keep `IMPORT_BOOLEAN` | the user's accept on [#1155] because the Cooke export's real gap is 1.253 µm; considered raising `IMPORT_BOOLEAN` for every fixture, which loosens the clean exports | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` (O3's Cooke ceiling only) | `tolerance.rs` unit: `IMPORT_BOOLEAN` < `IMPORT_COOKE` < `FACET_SAG`, above the measured 1.253 µm (`PROBE` equals `IMPORT_BOOLEAN`) | [#1150] |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1152] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
@@ -327,6 +327,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 CR [#1153] accepted ([#1155], user): the Cooke's solid 3 edge 0 really lies 1.253 µm off its face; items
   [#1156] (the builder widens an edge to its edge-to-face gap) and [#1157] (O3 reads the Cooke at a 2 µm ceiling) in M3
   before [#1152]. Risk noted on [#1156]: rumi-step's existing tests read the Cooke at 1 µm; a failure there returns a CR.
+- 2026-10-25 headless: [#1157]'s test bounds `IMPORT_COOKE` by `FACET_SAG`, not `PROBE`, which equals `IMPORT_BOOLEAN`
+  (row: Split, CR triage, commit order, wave dispatch). CR [#1158] from [#1156]: six existing `rumi-brep` test fixtures
+  have 3D edge curves off their faces; editing them is ADR-0011's, escalated to the user.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -417,6 +420,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1155]: https://github.com/ELEOptics/rumi/issues/1155
 [#1156]: https://github.com/ELEOptics/rumi/issues/1156
 [#1157]: https://github.com/ELEOptics/rumi/issues/1157
+[#1158]: https://github.com/ELEOptics/rumi/issues/1158
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
