@@ -132,6 +132,7 @@ fn every_fixture_meshes_watertight_within_chord() {
                     .fold(f64::INFINITY, f64::min)
             };
             let (mut area, mut volume) = (0.0, 0.0);
+            let mut worst = 0.0_f64;
             for (tag, tris) in &m.boundary {
                 for tri in tris {
                     let [a, b, c] = tri.map(|i| xyz(m.nodes[i]));
@@ -148,6 +149,7 @@ fn every_fixture_meshes_watertight_within_chord() {
                         z: Length::new((a[2] + b[2] + c[2]) / 3.0),
                     };
                     let d = dist(tag, centroid);
+                    worst = worst.max(d);
                     assert!(
                         d <= chord,
                         "{stem} {k} {tag}: centroid {d} mm off, chord {chord}"
@@ -158,10 +160,19 @@ fn every_fixture_meshes_watertight_within_chord() {
                 }
             }
             let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
-            let Some(at) = free
+            let at = free
                 .iter()
-                .position(|v| near(area, v.area) && near(volume, v.volume))
-            else {
+                .position(|v| near(area, v.area) && near(volume, v.volume));
+            // The table of the demo, one row per solid (printed under `--nocapture`); output only.
+            let triangles: usize = m.boundary.values().map(Vec::len).sum();
+            let want = at.map_or(&record.volumes[0], |i| free[i]);
+            println!(
+                "{stem} / solid {k}: nodes {} triangles {triangles}\n  area   mesh {area:.9} OCCT {:.9}\n  volume mesh {volume:.9} OCCT {:.9}\n  worst centroid distance {worst:.3e} mm (chord {chord})",
+                m.nodes.len(),
+                want.area,
+                want.volume
+            );
+            let Some(at) = at else {
                 panic!("{stem}: solid {k} area {area} volume {volume} matches none of {free:?}");
             };
             free.remove(at);
