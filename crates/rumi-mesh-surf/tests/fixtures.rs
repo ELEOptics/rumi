@@ -216,3 +216,22 @@ fn triplet_edge_samples_lie_on_their_faces() {
         }
     }
 }
+
+/// Plan #1077 #1152: the Cooke's export lies up to 1.253 µm off its faces; read at `IMPORT_COOKE`, `build()`
+/// widens each edge to its gap, so `mesh` finds no edge sample off its face.
+///
+/// oracle: property spec E4-05, edge nodes lie on the face within the edge tolerance (`Error::Failed` otherwise)
+#[test]
+fn cooke_edge_samples_lie_on_their_faces() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let bytes = std::fs::read(dir.join("Cooke Triplet Barrel Demo.step")).unwrap();
+    let model = rumi_step::read(&bytes, IMPORT_COOKE, BrepChecks).unwrap();
+    for (k, s) in model.solids.iter().enumerate() {
+        let brep = &s.brep;
+        let solid = brep.solid_ids().next().unwrap();
+        if let Err(e) = mesh(brep, solid, &Params::default()) {
+            let msg = e.to_string();
+            assert!(!msg.contains("off the face"), "Cooke {k}: {msg}");
+        }
+    }
+}
