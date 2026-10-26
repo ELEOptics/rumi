@@ -25,5 +25,5 @@ Singular trims (poles) get one node per pole, and the pole slivers (two corners 
 
 `cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default.
 Example: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk`
-reads the STEP, meshes and validates each solid, writes the first solid's VTK (`rumi_mesh::write_vtk_surface`) and
-prints `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass`; a mesh error or failed check exits non-zero.
+reads the STEP, meshes and validates each solid, writes every solid's VTK (`rumi_mesh::write_vtk_surface`; one file, or `<out>-<k>.vtk` per solid when there are several; a `Cooke*` stem reads at `IMPORT_COOKE`) and
+prints `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass; wrote target/bar-surf.vtk`; a mesh error or failed check exits non-zero.
