@@ -330,6 +330,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-25 headless: [#1157]'s test bounds `IMPORT_COOKE` by `FACET_SAG`, not `PROBE`, which equals `IMPORT_BOOLEAN`
   (row: Split, CR triage, commit order, wave dispatch). CR [#1158] from [#1156]: six existing `rumi-brep` test fixtures
   have 3D edge curves off their faces; editing them is ADR-0011's, escalated to the user.
+- 2026-10-25 [#1159] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -421,6 +422,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1156]: https://github.com/ELEOptics/rumi/issues/1156
 [#1157]: https://github.com/ELEOptics/rumi/issues/1157
 [#1158]: https://github.com/ELEOptics/rumi/issues/1158
+[#1159]: https://github.com/ELEOptics/rumi/issues/1159
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
