@@ -160,25 +160,25 @@ fn xyz(p: Point3) -> [f64; 3] {
 }
 
 /// True when two of the face's unit normals at the corners `uv` differ by more than `angle` radians.
-/// False when a corner's normal cannot be evaluated.
+/// A corner whose normal cannot be evaluated (a pole) is left out; the remaining pairs are compared.
 fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -> bool {
-    let mut n = Vec::with_capacity(3);
-    for p in uv {
-        match face_normal(brep, face, p[0], p[1]) {
-            Ok(v) => n.push([v.x.value(), v.y.value(), v.z.value()]),
-            Err(_) => return false,
-        }
-    }
-    (0..3).any(|k| {
-        let (a, b) = (n[k], n[(k + 1) % 3]);
-        let cross = [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ];
-        let sin = cross.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        sin.atan2(cos) > angle
+    let n: Vec<[f64; 3]> = uv
+        .iter()
+        .filter_map(|p| face_normal(brep, face, p[0], p[1]).ok())
+        .map(|v| [v.x.value(), v.y.value(), v.z.value()])
+        .collect();
+    (0..n.len()).any(|i| {
+        (i + 1..n.len()).any(|j| {
+            let (a, b) = (n[i], n[j]);
+            let cross = [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
+            let sin = cross.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            sin.atan2(cos) > angle
+        })
     })
 }
 
@@ -341,6 +341,18 @@ mod tests {
             let sag = R - g.iter().map(|x| x * x).sum::<f64>().sqrt();
             assert!(sag <= chord, "sag {sag} at {g:?}");
         }
+    }
+
+    #[test]
+    fn a_corner_whose_normal_fails_is_skipped_and_the_other_pairs_compared() {
+        // oracle: closed-form the sphere normal is radial, so the corners at longitudes 0 and pi/2 on one
+        // parallel differ by pi/2. The third corner is outside the surface domain, so its normal fails.
+        let (brep, f, _) = octant(false);
+        let q = |u: f64, v: f64| [Param::new(u), Param::new(v)];
+        let uv = [q(LON.0, 0.5), q(LON.1, 0.5), q(0.5, 2.0)];
+        assert!(normals_differ(&brep, f, &uv, MESH_ANGLE.radians()));
+        let same = [q(0.5, 0.5), q(0.5, 0.5), q(0.5, 2.0)];
+        assert!(!normals_differ(&brep, f, &same, MESH_ANGLE.radians()));
     }
 
     #[test]
