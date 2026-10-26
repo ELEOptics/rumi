@@ -4,8 +4,9 @@ The surface mesher: a watertight triangle surface of a `rumi-brep` solid, made i
 every B-rep edge is sampled once and every face is triangulated in its own (u, v) plane with those samples as
 fixed boundary nodes. Spec `agent_docs/specs/E4-05-surface-mesher.md`. Plan #1077.
 
-Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims over shared edge samples, no interior
-points. Singular trims and point insertion land in M3 of the plan.
+Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims over shared edge samples, then interior
+points inserted until each triangle meets the chord and angle (`refine`, spec E4-05 step 6), within
+`max_points_per_face` per face, else `Error::Failed` naming the face. Singular trims (poles) and seams land with #1091.
 
 ## Key types
 
