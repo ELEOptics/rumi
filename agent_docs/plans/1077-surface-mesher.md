@@ -184,6 +184,7 @@ Proves: O3
 | [#1156] (CR [#1153], [#1158], [#1160]) | `build()` widens an edge's tolerance to its edge-to-face gap (the largest distance from its 3D curve to each face using it), never tightening; above the ceiling `ToleranceAboveCeiling` | the user's accept on [#1155] because the edge tolerance then states the export's real gap and spec E4-05 step 3 stays as written; considered a fixed bound in step 3 (spec edit) and dropping the Cooke's solid 3 from O3, which weakens O3 on the main fixture | `crates/rumi-brep/src/builder.rs`, `crates/rumi-brep/README.md`, `crates/rumi-brep/src/mass.rs` (the `add_face` test helper's 3D curves only, CR [#1158]), tests only as CR [#1160] states: `crates/rumi-step/src/topology.rs` and `crates/rumi-step/tests/fixtures.rs` (the Cooke at `IMPORT_COOKE`), `crates/rumi-mesh-surf/src/edges.rs` (fixture 3D curves), `crates/rumi-mesh-surf/src/face.rs` (the off-face test refused by `build()`), `crates/rumi-validate/src/brep/tolerance.rs` (one fixture) | `builder.rs` unit: an edge 1.2 µm off its face is widened to its gap under a 2 µm ceiling and refused under 1 µm | [#1150] |
 | [#1157] (CR [#1153]) | A named 2 µm import ceiling for the Cooke in `rumi-core::tolerance` (justified by [#1152]'s 1.253 µm), and O3 reads the Cooke at it; other fixtures keep `IMPORT_BOOLEAN` | the user's accept on [#1155] because the Cooke export's real gap is 1.253 µm; considered raising `IMPORT_BOOLEAN` for every fixture, which loosens the clean exports | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs` (O3's Cooke ceiling only) | `tolerance.rs` unit: `IMPORT_BOOLEAN` < `IMPORT_COOKE` < `FACET_SAG`, above the measured 1.253 µm (`PROBE` equals `IMPORT_BOOLEAN`) | [#1150] |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | [#1152] |
+| [#1164] (CR [#1163]) | The workspace `Cargo.toml` builds `rumi-nurbs`, `rumi-brep` and `rumi-mesh-surf` at `opt-level = 2` in the dev profile, so the full gate with O3 unskipped fits a headless run's 1800 s | the user's `accept opt-level` on [#1162] because O3's `closest_point` loop runs about 10x slower unoptimised and the gate keeps its debug assertions; considered sampling O3 more sparsely, a test change (ADR-0011) that weakens the oracle | `Cargo.toml` (`[profile.dev.package.*]`, CR [#1163]) | none (build config): O3's debug wall time before and after, and the full gate under 1800 s | [#1092] |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
@@ -342,6 +343,9 @@ One bullet per entry (bare lines render as one paragraph).
   rewritten so `build()` refuses the edge (an assertion). [#1156]'s Files gain those files; it is unblocked. The PR's
   `tests-changed-approved` label stays the user's to apply (ADR-0011).
 - 2026-10-26 [#1162] (user): accept opt-level
+- 2026-10-26 CR [#1163] accepted ([#1162], user): the full gate with O3 unskipped ran past 1800 s (O3 1503 s in
+  debug, 314 s in release); item [#1164] in M3 after [#1092] sets `opt-level = 2` for `rumi-nurbs`, `rumi-brep` and
+  `rumi-mesh-surf` in the dev profile. Landed in this run, before the push, because no full gate can pass without it.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -445,3 +449,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#989]: https://github.com/ELEOptics/rumi/issues/989
 [#1162]: https://github.com/ELEOptics/rumi/issues/1162
+[#1163]: https://github.com/ELEOptics/rumi/issues/1163
+[#1164]: https://github.com/ELEOptics/rumi/issues/1164
