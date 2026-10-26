@@ -1,0 +1,102 @@
+"""Offline tests for tess.py (canned replies, no network, no keys).
+
+oracle: closed-form a sphere of radius 10 mm about the origin (fixtures/step/sphere.py), and the Onshape
+REST docs for the request fields (spec E4-05, "Onshape tolerance mapping").
+Run: python3 -I -m unittest discover -s tools/oracle-onshape -p 'test_*.py'
+"""
+
+import math
+import unittest
+import urllib.parse
+
+import tess
+
+PARTS = [{"partId": "JHD", "name": "bar"}]
+PRODUCTS = {"bar"}
+
+
+def facet(*pts_mm):
+    """A BTExportTessellatedFacesFacet: `vertices` are BTVector3d {x, y, z} in m."""
+    return {"vertices": [{"x": p[0] / 1000.0, "y": p[1] / 1000.0, "z": p[2] / 1000.0} for p in pts_mm]}
+
+
+def sphere_body(radius_mm, scale=1.0):
+    """An octahedron inscribed in a sphere of `radius_mm` (vertices scaled by `scale` to put them off-surface)."""
+    r = radius_mm * scale
+    px, nx, py, ny, pz, nz = (r, 0, 0), (-r, 0, 0), (0, r, 0), (0, -r, 0), (0, 0, r), (0, 0, -r)
+    tris = [(px, py, pz), (py, nx, pz), (nx, ny, pz), (ny, px, pz), (py, px, nz), (nx, py, nz), (ny, nx, nz), (px, ny, nz)]
+    body = {"id": "JHD", "bodyType": "SOLID", "faces": [{"id": "F1", "facets": [facet(*t) for t in tris]}]}
+    return {"bodies": [body]}
+
+
+class Request(unittest.TestCase):
+    def test_fields(self):
+        path = tess.tessellation_path("D", "W", "E", 0.01, 0.3)
+        base, query = path.split("?")
+        self.assertEqual(base, "/api/v9/partstudios/d/D/w/W/e/E/tessellatedfaces")
+        q = urllib.parse.parse_qs(query)
+        self.assertEqual(set(q), {"chordTolerance", "angleTolerance"})  # maxFacetWidth unset
+        self.assertAlmostEqual(float(q["chordTolerance"][0]), 1e-5)  # mm to m
+        self.assertEqual(float(q["angleTolerance"][0]), 0.3)
+
+    def test_golden_tolerances_follow_rumi_core(self):
+        self.assertEqual(tess.golden_tolerances(), (0.01, 0.3))
+
+
+class Convert(unittest.TestCase):
+    def test_m_to_mm_and_vertex_merge(self):
+        bodies = {"bodies": [
+            {
+                "id": "JHD",
+                "bodyType": "SOLID",
+                "faces": [
+                    {
+                        "id": "F1",
+                        "facets": [facet((0, 0, 0), (10, 0, 0), (0, 10, 0)), facet((10, 0, 0), (10, 10, 0), (0, 10, 0))],
+                    }
+                ],
+            },
+            {"id": "JHD2", "bodyType": "WIRE", "faces": []},
+        ]}
+        (rec,) = tess.part_tessellations(bodies, PARTS, PRODUCTS)
+        self.assertEqual(rec["name"], "bar")
+        self.assertEqual(len(rec["vertices"]), 4)
+        self.assertEqual(rec["triangles"], [[0, 1, 2], [1, 3, 2]])
+        self.assertEqual(rec["face_ids"], ["F1", "F1"])
+        self.assertAlmostEqual(rec["vertices"][1][0], 10.0)
+
+    def test_microversion(self):
+        self.assertEqual(tess.microversion({"microversionId": "abc123", "bodies": {}}), "abc123")
+        with self.assertRaises(tess.Refusal):
+            tess.microversion({"bodies": {}})
+
+    def test_facet_without_vertices_refused(self):
+        body = {"bodies": [{"id": "JHD", "faces": [{"id": "F", "facets": [{"indices": [0, 1, 2]}]}]}]}
+        with self.assertRaises(tess.Refusal):
+            tess.part_tessellations(body, PARTS, PRODUCTS)
+
+    def test_non_product_name_refused(self):
+        with self.assertRaises(tess.Refusal):
+            tess.part_tessellations(sphere_body(10), [{"partId": "JHD", "name": "x"}, {"partId": "B", "name": "y"}], {"z"})
+
+
+class Sphere(unittest.TestCase):
+    def records(self, **kw):
+        return tess.part_tessellations(sphere_body(10.0, **kw), [{"partId": "JHD", "name": "sphere"}], {"sphere"})
+
+    def test_off_radius_refused(self):
+        with self.assertRaisesRegex(tess.Refusal, "off r = 10"):
+            tess.check_sphere(self.records(scale=1.01), 0.01)
+
+    def test_coarse_facets_refused_on_sag(self):
+        # The octahedron is on r = 10 mm but its sag is 10 - 10 / sqrt(3) mm, far over 1.5 x 0.01 mm.
+        with self.assertRaisesRegex(tess.Refusal, "sag"):
+            tess.check_sphere(self.records(), 0.01)
+
+    def test_fine_enough_passes(self):
+        # Same octahedron against a chord that admits its sag.
+        tess.check_sphere(self.records(), 10.0 - 10.0 / math.sqrt(3.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

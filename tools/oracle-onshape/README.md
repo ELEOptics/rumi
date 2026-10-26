@@ -4,6 +4,8 @@
 plan issue #965 (CR #1025; protocol `agent_docs/oracles/onshape-manual.md`). Onshape (Parasolid) is an oracle
 service, never a dependency. Standard library only.
 
+`tess.py` records Onshape's tessellation of the same fixtures as goldens (see "tess.py" below).
+
 ## Setup (once per clone)
 
 Put the API keys in the repo-root `.env`, which git must ignore (`git check-ignore -q .env`; the script
@@ -32,6 +34,24 @@ and `centroid_mm`. Scratch documents stay as provenance.
 
 It exits non-zero and prints nothing to post when a translation fails, a part's name is not a `PRODUCT` name of
 that STEP, or `bar` or `sphere` misses its closed form by more than 1e-6 relative.
+
+## tess.py
+
+```sh
+python3 -I tools/oracle-onshape/tess.py
+```
+
+Imports each fixture as `mass.py` does (its helpers are imported, not copied; same keys and `.env` rules), reads
+`GET /api/v9/partstudios/d/{did}/w/{wid}/e/{eid}/tessellatedfaces?chordTolerance=<m>&angleTolerance=<rad>` at
+`MESH_CHORD` and `MESH_ANGLE` (read from `crates/rumi-core/src/tolerance.rs`; `maxFacetWidth` unset) and writes
+`fixtures/step/<stem>.tess.json`: the document, workspace and element ids, then per part `name` (a STEP product
+name), `part_id`, `vertices` (mm), `triangles` and `face_ids`. It writes nothing when `sphere`'s facet vertices are
+off r = 10 mm (by more than 1e-5 mm) or their sag exceeds 1.5 chords. Scratch documents stay as provenance. The
+reply layout is from Onshape's OpenAPI document (`https://cad.onshape.com/api/openapi`, 1.222; `tess.py`'s docstring
+names the schemas): bodies of faces of facets whose `vertices` are `{x, y, z}` in m. The document does not say that a
+body `id` is the part id, or when a facet carries `indices` instead of `vertices`; the request pins API v9 (verified
+live for `massproperties`, not for this endpoint). Those stay unverified until the first live run (#1095). The
+golden also records the document `microversion`, read from a `massproperties` call.
 
 ## Test
 
