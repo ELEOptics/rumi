@@ -176,6 +176,7 @@ Proves: O3
 | [#1090] | Curvature insertion: where a triangle's lifted centroid misses the surface by more than the chord, or its corner normals differ by more than the angle, `locate` its uv centroid and `insert` it unless it is `OnEdge` of a constraint; repeat to the spec's budget, then classify again; a face over budget is `Error::Failed` naming it | rumi's loop on spade's `insert` because spade refines by uv area and angle only, blind to 3D sag; considered `with_max_allowed_area` alone, which over-refines flat regions and misses stretched patches | `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/src/lib.rs` (`mod refine;`, CR [#1138]), `crates/rumi-mesh-surf/src/face.rs` (the call after the CDT, CR [#1138]), `crates/rumi-mesh-surf/src/edges.rs` (`EdgeCache::add_node`, CR [#1139]) | unit: a sphere octant patch meets the chord at every centroid (closed-form sag on r 10); a point on a constraint edge is skipped | above |
 | [#1141] (CR [#1140]) | `rumi-mesh-surf` README: the Status line names point insertion (`refine`, to the chord and angle within `max_points_per_face`, else `Failed` naming the face); seams and poles with [#1091] | the stale doc [#1090]'s worker reported, because the README states what `mesh` does; considered folding it into [#1091], whose Files omit the README | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1090] |
 | [#1091] | Closed and degenerate faces: a seam edge (one edge, two trims of one face, at both domain ends) and a singular trim (a pole, `TrimKind::Singular`) in uv; one node per pole | its own item because the sphere's faces need it and the bar's do not; considered folding it into the CDT item, which then has two behaviours | `crates/rumi-mesh-surf/src/face.rs` | unit: `sphere.step`'s faces mesh with one node per pole and the seam's nodes shared | above |
+| [#1143] (CR [#1142]) | `rumi-mesh-surf` README: the Status line names seams (two trims over one edge's nodes) and singular trims (one node per pole, slivers dropped) | the stale doc [#1091]'s worker reported, because the README states what `mesh` does; considered folding it into [#1092], whose Files omit the README | `crates/rumi-mesh-surf/README.md` | none (docs; the gate) | [#1091] |
 | [#1092] | Unskip O3 on all seven fixtures | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-surf/tests/fixtures.rs` | `every_fixture_meshes_watertight_within_chord` | above |
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
@@ -303,6 +304,8 @@ One bullet per entry (bare lines render as one paragraph).
   counter, spec E4-05 step 6d); no new work item
 - 2026-10-25 headless: [#1090]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1140] (not Core)
   accepted, item [#1141] in M3 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-25 headless: [#1091]'s worker reported `crates/rumi-mesh-surf/README.md` stale; CR [#1142] (not Core)
+  accepted, item [#1143] in M3 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -378,6 +381,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1139]: https://github.com/ELEOptics/rumi/issues/1139
 [#1140]: https://github.com/ELEOptics/rumi/issues/1140
 [#1141]: https://github.com/ELEOptics/rumi/issues/1141
+[#1142]: https://github.com/ELEOptics/rumi/issues/1142
+[#1143]: https://github.com/ELEOptics/rumi/issues/1143
 [#302]: https://github.com/ELEOptics/rumi/issues/302
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#834]: https://github.com/ELEOptics/rumi/issues/834
