@@ -211,7 +211,8 @@ mod tests {
             .unwrap(),
         );
         let (x, y) = (0., -1.);
-        let (bottom, top) = (pt(x, y, 0.), pt(x, y, h));
+        // The edge ends on the face (height 1 at most); only the pcurve runs past the open end.
+        let (bottom, top) = (pt(x, y, 0.), pt(x, y, h.min(1.)));
         let (v0, v1) = (b.add_vertex(bottom), b.add_vertex(top));
         let c3 = b.add_curve3d(Curve3D::new(1, knots(), vec![bottom, top], None).unwrap());
         let e = b.add_edge(c3, (Param::new(0.), Param::new(1.)), [v0, v1]);

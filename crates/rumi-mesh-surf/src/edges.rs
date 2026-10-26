@@ -271,8 +271,8 @@ mod tests {
             .unwrap(),
         );
         let net = vec![
-            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
-            vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+            vec![p3(-10., -10., 0.), p3(-10., 10., 0.)],
+            vec![p3(10., -10., 0.), p3(10., 10., 0.)],
         ];
         let s = bld.add_surface(
             Surface::new(

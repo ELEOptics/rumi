@@ -861,10 +861,11 @@ pub fn properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error> 
 mod tests {
     use super::*;
     use crate::{BrepBuilder, FaceId, LoopKind, NoChecker, TrimInput};
-    use rumi_core::tolerance::{MASS_OCCT_REL, NURBS_ORACLE};
+    use rumi_core::tolerance::{BREP_DEFAULT, MASS_OCCT_REL, NURBS_ORACLE};
     use rumi_core::units::{Length, Point2, Ratio, Vector3};
     use rumi_nurbs::{
-        Curve2D, Curve3D, Frame, Surface, circle_arc_2d, cylinder_patch, sphere_patch,
+        Curve2D, Curve3D, Frame, Surface, circle_arc_2d, circle_arc_3d, cylinder_patch,
+        sphere_patch,
     };
     use std::f64::consts::{PI, TAU};
 
@@ -953,8 +954,67 @@ mod tests {
         Circle([f64; 2], f64),
     }
 
-    /// A face on `surf` whose loop is `pieces` in order. Each trim has its own edge, a straight line between
-    /// its end vertices (mass properties read the pcurves only).
+    /// A 3D curve on a surface through `pts`, four points of a piece at 0, 1/3, 2/3 and 1 of its way: a
+    /// straight line from the first to the last when they are collinear or coincide, else the circle through
+    /// the first three, from the first point to the last (a full circle when they meet).
+    fn on_surface(pts: [Point3; 4]) -> Curve3D {
+        let v = |p: Point3| [p.x.value(), p.y.value(), p.z.value()];
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let len = |a: [f64; 3]| dot(a, a).sqrt();
+        let vec3 = |a: [f64; 3]| Vector3 {
+            x: Length::new(a[0]),
+            y: Length::new(a[1]),
+            z: Length::new(a[2]),
+        };
+        let p = Param::new;
+        let [p0, p1, p2, p3] = pts.map(v);
+        let (a, b) = (sub(p1, p0), sub(p2, p0));
+        let n = cross(a, b);
+        let near = BREP_DEFAULT.length().value();
+        let closed = len(sub(p3, p0)) <= near;
+        let straight = len(n) <= NURBS_ORACLE.ratio().value() * len(a) * len(b);
+        if straight || (closed && len(a) <= near && len(b) <= near) {
+            let k = [0., 0., 1., 1.].map(p).to_vec();
+            return Curve3D::new(1, k, vec![pts[0], pts[3]], None).unwrap();
+        }
+        // The circle's centre, then the sweep from the first point to the last.
+        let (aa, bb) = (dot(a, a), dot(b, b));
+        let w = cross(
+            [
+                aa * b[0] - bb * a[0],
+                aa * b[1] - bb * a[1],
+                aa * b[2] - bb * a[2],
+            ],
+            n,
+        );
+        let k = 2.0 * dot(n, n);
+        let c = [p0[0] + w[0] / k, p0[1] + w[1] / k, p0[2] + w[2] / k];
+        let (x, e) = (sub(p0, c), sub(p3, c));
+        let z = n.map(|t| t / len(n));
+        let y = cross(z, x);
+        let sweep = if closed {
+            TAU
+        } else {
+            dot(e, y).atan2(dot(e, x)).rem_euclid(TAU)
+        };
+        let frame = Frame {
+            origin: pt3(c[0], c[1], c[2]),
+            x_axis: vec3(x),
+            z_axis: vec3(z),
+        };
+        circle_arc_3d(&frame, Length::new(len(x)), p(0.), p(sweep)).unwrap()
+    }
+
+    /// A face on `surf` whose loop is `pieces` in order. Each trim has its own edge, whose 3D curve lies on
+    /// the surface along the piece (`on_surface`); mass properties read the pcurves only.
     fn add_face(b: &mut BrepBuilder, surf: Surface, reversed: bool, pieces: &[Piece]) -> FaceId {
         let p = Param::new;
         // A point of a closed surface, from a (u, v) that may be a whole period outside the domain.
@@ -985,11 +1045,14 @@ mod tests {
         let mut trims = Vec::new();
         for (i, pc) in pieces.iter().enumerate() {
             let (v0, v1) = (vs[i], vs[(i + 1) % vs.len()]);
-            let (a, z) = (at(starts[i]), at(starts[(i + 1) % vs.len()]));
-            let c3 = b.add_curve3d(
-                Curve3D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![a, z], None).unwrap(),
-            );
-            let e = b.add_edge(c3, (p(0.), p(1.)), [v0, v1]);
+            let path = |t: f64| match pc {
+                Piece::Seg(a, z) => [a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t],
+                Piece::Circle(c, r) => [c[0] + r * (TAU * t).cos(), c[1] + r * (TAU * t).sin()],
+            };
+            let curve3 = on_surface([0., 1. / 3., 2. / 3., 1.].map(|t| at(path(t))));
+            let domain3 = curve3.domain();
+            let c3 = b.add_curve3d(curve3);
+            let e = b.add_edge(c3, domain3, [v0, v1]);
             let q = |v: [f64; 2]| Point2 {
                 x: Length::new(v[0]),
                 y: Length::new(v[1]),

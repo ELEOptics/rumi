@@ -188,7 +188,7 @@ pub fn triangulate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
+    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
@@ -229,6 +229,17 @@ mod tests {
         lift: f64,
         over: f64,
     ) -> (Brep, FaceId) {
+        try_plane_face_over(reversed, outer, inner, lift, over).unwrap()
+    }
+
+    /// `plane_face_over`, with `build()`'s refusal returned instead of unwrapped.
+    fn try_plane_face_over(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+        over: f64,
+    ) -> Result<(Brep, FaceId), BrepError> {
         let mut b = BrepBuilder::new(NoChecker);
         let net = vec![
             vec![p3(0., 0., 0.), p3(0., 10., 0.)],
@@ -279,7 +290,7 @@ mod tests {
             loops.push(b.add_loop(kind, trims));
         }
         let f = b.add_face(s, reversed, loops, None);
-        (b.build().unwrap(), f)
+        Ok((b.build()?, f))
     }
 
     /// The signed area of the triangles in the xy plane, in mm^2, and the area of their absolute values.
@@ -340,24 +351,14 @@ mod tests {
 
     #[test]
     fn an_edge_sample_off_the_face_beyond_the_tolerance_is_failed_not_snapped() {
-        // oracle: the first outer edge bulges 0.25 mm off the plane at its middle, far past BREP_DEFAULT (1e-6 mm)
+        // oracle: the first outer edge bulges 0.25 mm off the plane at its middle (a quadratic with its middle
+        // control point 0.5 mm up), far past the import ceiling (1e-3 mm): `build()` measures the edge-to-face
+        // gap and refuses it, so no mesher sees an off-face edge (#1156)
         let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
         let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
-        let (brep, f) = plane_face(false, &outer, &inner, 0.5);
-        let verts: Vec<VertexId> = (0..8)
-            .map(|i| {
-                brep.edge(
-                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
-                        .edge
-                        .unwrap(),
-                )
-                .vertices[0]
-            })
-            .collect();
-        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
-        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
+        let err = try_plane_face_over(false, &outer, &inner, 0.5, 0.0).unwrap_err();
         assert!(
-            matches!(&err, Error::Failed { detail, .. } if detail.contains("off the face")),
+            matches!(&err, BrepError::ToleranceAboveCeiling { entity, .. } if *entity == "edge"),
             "{err:?}"
         );
     }
