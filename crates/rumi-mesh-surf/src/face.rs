@@ -3,7 +3,7 @@
 use crate::Params;
 use crate::edges::EdgeCache;
 use rumi_brep::query::closest_point;
-use rumi_brep::{Brep, FaceId};
+use rumi_brep::{Brep, FaceId, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
@@ -11,8 +11,9 @@ use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
 /// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
 /// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. Points are then
-/// inserted inside the face until each triangle meets `params`' chord and angle (`refine`; seams and poles
-/// are not handled yet).
+/// inserted inside the face until each triangle meets `params`' chord and angle (`refine`). A seam edge is two trims over
+/// one sample list, so its nodes are shared; a singular trim (a pole) adds one point at the vertex's node, and a
+/// triangle with two equal nodes is dropped.
 ///
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
@@ -20,7 +21,7 @@ use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 /// the inverted point is still farther than that: never a silent snap (spec E4-05 step 3).
 ///
 /// # Errors
-/// `Error::NotImplemented` for a singular trim (poles, M3); `Error::Failed` when a curve or surface cannot be
+/// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
 /// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, or the
 /// face is over its insertion budget.
 pub fn triangulate(
@@ -44,9 +45,33 @@ pub fn triangulate(
         for &t in &brep.loop_(l).trims {
             let trim = brep.trim(t);
             let Some(eid) = trim.edge else {
-                return Err(Error::NotImplemented {
-                    what: "rumi-mesh-surf::face::triangulate singular trim",
-                });
+                if trim.kind != TrimKind::Singular {
+                    return Err(Error::NotImplemented {
+                        what: "rumi-mesh-surf::face::triangulate trim without an edge that is not singular",
+                    });
+                }
+                // A pole: its one point is the pcurve at the domain start, at the vertex's node; the constraint
+                // to the next trim's first point is the pole's segment in uv.
+                let Some(node) = cache.vertex_node(trim.vertices[0]) else {
+                    return Err(fail("a pole's vertex has no node".to_string()));
+                };
+                let uv = brep
+                    .curve2d(trim.curve)
+                    .evaluate(trim.domain.0)
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let at = Point2::new(uv.x.value(), uv.y.value());
+                let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+                if h.index() >= node_of.len() {
+                    node_of.resize(h.index() + 1, node);
+                } else if node_of[h.index()] != node {
+                    return Err(fail(format!(
+                        "pole vertex {} (node {node}) is at the uv of node {}",
+                        trim.vertices[0].index(),
+                        node_of[h.index()]
+                    )));
+                }
+                ring.push(h);
+                continue;
             };
             let edge = brep.edge(eid);
             let tol = edge
@@ -137,6 +162,10 @@ pub fn triangulate(
         .into_iter()
         .map(|t| t.map(|v| node_of[v]))
     {
+        // A pole sliver: two corners at the pole's one node, so its other two edges coincide in 3D.
+        if a == b || b == c || a == c {
+            continue;
+        }
         tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
     }
     Ok(tris)
@@ -326,5 +355,50 @@ mod tests {
             matches!(&err, Error::Failed { detail, .. } if detail.contains("is at the uv of node")),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn the_sphere_meshes_with_one_node_per_pole_and_the_seam_shared() {
+        // oracle: closed form, a sphere of R = 10 mm at the origin has poles (0, 0, +-10); a seam whose nodes are
+        // shared makes the surface closed, which the surface checks (run on `mesh`'s result) verify
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/sphere.step");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let params = Params {
+            chord: rumi_core::tolerance::DistTol::new(Length::new(0.5)),
+            angle: rumi_core::tolerance::AngTol::new(0.5).unwrap(),
+            max_points_per_face: 10_000,
+        };
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let m = crate::mesh(brep, solid, &params).unwrap();
+        let at = |z: f64| {
+            m.nodes
+                .iter()
+                .filter(|p| {
+                    p.x.value().hypot(p.y.value()) < coincident
+                        && (p.z.value() - z).abs() < coincident
+                })
+                .count()
+        };
+        assert_eq!((at(10.0), at(-10.0)), (1, 1));
+        let used: std::collections::BTreeSet<usize> =
+            m.boundary.values().flatten().flatten().copied().collect();
+        assert!(
+            used.contains(
+                &m.nodes
+                    .iter()
+                    .position(|p| (p.z.value() - 10.0).abs() < coincident)
+                    .unwrap()
+            )
+        );
+        let report = rumi_validate::Validate::validate(&m);
+        assert!(report.is_pass(), "{report}");
     }
 }
