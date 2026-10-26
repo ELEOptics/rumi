@@ -341,6 +341,7 @@ One bullet per entry (bare lines render as one paragraph).
   `rumi-validate` `tolerance.rs` fixtures get 3D curves on their faces (inputs), and `face.rs`'s off-face test is
   rewritten so `build()` refuses the edge (an assertion). [#1156]'s Files gain those files; it is unblocked. The PR's
   `tests-changed-approved` label stays the user's to apply (ADR-0011).
+- 2026-10-26 [#1162] (user): accept opt-level
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -443,3 +444,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#989]: https://github.com/ELEOptics/rumi/issues/989
+[#1162]: https://github.com/ELEOptics/rumi/issues/1162
