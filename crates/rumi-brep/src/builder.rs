@@ -35,7 +35,7 @@ pub enum BrepError {
         /// The tolerance given.
         value: DistTol,
     },
-    /// The vertex-to-edge-end gap exceeds the ceiling: the model needs healing, not a wider tolerance.
+    /// A gap `build()` would widen to (vertex-to-edge-end or edge-to-face) exceeds the ceiling: the model needs healing, not a wider tolerance.
     #[error(
         "{entity} {id} needs tolerance {} mm, above the ceiling {} mm",
         .needed.length().value(), .ceiling.length().value()
@@ -83,7 +83,7 @@ pub struct TrimInput {
     pub domain: (Param, Param),
 }
 
-/// A tolerance `build()` raised to cover a vertex-to-edge-end gap (ADR-0027 propagation).
+/// A tolerance `build()` raised to cover a vertex-to-edge-end or an edge-to-face gap (ADR-0027 propagation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Widened {
     /// Entity kind, `"vertex"` or `"edge"`.
@@ -512,7 +512,7 @@ impl BrepBuilder {
             }
         }
 
-        // Tolerances: the floor, then widening to the vertex-to-edge-end gaps within the ceiling.
+        // Tolerances: the floor, then widening to the vertex-to-edge-end and edge-to-face gaps within the ceiling.
         for (i, v) in (0u32..).zip(&b.vertices) {
             in_range("vertex", i, v.tolerance, ceiling)?;
         }
