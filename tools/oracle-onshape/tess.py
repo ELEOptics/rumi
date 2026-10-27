@@ -16,7 +16,8 @@ Refuses, writing nothing for that run, when the sphere's facet vertices are off 
 exceeds 1.5 chords, or when no sphere fixture is listed. Standard library only. Run from anywhere:
 python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"
 Only `--out <dir>` is accepted (default fixtures/step; any other argument, --help included, prints usage and exits 2
-with no Onshape call). It refuses, before any Onshape call, when a target <stem>.tess.json exists in the directory.
+with no Onshape call). It refuses, before any Onshape call, when --out is not a directory, sits under a non-directory, or is a dangling
+symlink, and when a target <stem>.tess.json exists in the directory.
 """
 
 import importlib.util

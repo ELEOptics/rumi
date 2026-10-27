@@ -45,8 +45,8 @@ python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"
 ```
 
 Only `--out <dir>` is accepted (default `fixtures/step`, whose committed goldens a run must not touch). Any other
-argument, `--help` included, prints usage and exits 2 with no Onshape call. It refuses, before any Onshape call, when a
-target `<stem>.tess.json` already exists in the directory.
+argument, `--help` included, prints usage and exits 2 with no Onshape call. It refuses, before any Onshape call, when `--out` is not a directory, sits under a non-directory, or is a dangling
+symlink, and when a target `<stem>.tess.json` already exists in the directory.
 
 Imports each fixture as `mass.py` does (its helpers are imported, not copied; same keys and `.env` rules), reads
 `GET /api/v9/partstudios/d/{did}/w/{wid}/e/{eid}/tessellatedfaces?chordTolerance=<m>&angleTolerance=<rad>` at
@@ -66,8 +66,8 @@ endpoint. The golden also records the document `microversion`, read from a `mass
 python3 -I -m unittest discover -s tools/oracle-onshape -p 'test_*.py'
 ```
 
-Offline: `.env` parsing and precedence, the ignore refusal, SI to mm on a canned `bar` reply, the import
-request's fields (no `formatName`), the material update body, wires skipped, a lone part named by its product; for `tess.py` (`test_tess.py`), the request fields, m to mm, the sphere refusals, the argument and overwrite refusals, and the `-I` import.
+Offline: `.env` parsing and precedence, the ignore refusal, `mass.py`'s argument refusal, SI to mm on a canned `bar` reply, the import
+request's fields (no `formatName`), the material update body, wires skipped, a lone part named by its product; for `tess.py` (`test_tess.py`), the request fields, m to mm, the sphere refusals, the argument, `--out` and overwrite refusals, and the `-I` import.
 The live `bar` and `sphere` self-check is the end-to-end proof.
 
 ## What is verified
