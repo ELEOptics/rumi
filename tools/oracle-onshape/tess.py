@@ -11,11 +11,12 @@ tessellatedfaces`, "Coordinates are in meters (m)"): query `chordTolerance` and 
 `maxFacetWidth`, `partId`, `faceId`, `outputIndexTable` ...; reply BTExportTessellatedFacesResponse ->
 BTExportTessellatedFacesBody -> BTExportTessellatedFacesFace -> BTExportTessellatedFacesFacet -> BTVector3d.
 The tolerances' units are not stated there (spec E4-05 pins them from the sphere). The document's server is
-`/api/v17`; the request pins mass.py's v9 (the one verified live), which is unverified for this endpoint.
+`/api/v17`; the request pins mass.py's v9, which #1095's live run (2026-10-26) confirmed serves this endpoint.
 Refuses, writing nothing for that run, when the sphere's facet vertices are off r = 10 mm or its facets' sag
 exceeds the chord. Standard library only. Run from anywhere: python3 -I tools/oracle-onshape/tess.py
 """
 
+import importlib.util
 import json
 import math
 import pathlib
@@ -23,7 +24,20 @@ import re
 import sys
 import urllib.parse
 
-import mass
+
+def _load_mass():
+    """mass.py from this file's directory: `python3 -I` leaves that directory off sys.path. A `mass` already
+    imported (the unit tests') is reused, so both names share one module."""
+    if "mass" in sys.modules:
+        return sys.modules["mass"]
+    spec = importlib.util.spec_from_file_location("mass", pathlib.Path(__file__).resolve().with_name("mass.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["mass"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+mass = _load_mass()
 
 ROOT = mass.ROOT
 Refusal = mass.Refusal
@@ -55,7 +69,7 @@ def tessellation_path(did, wid, eid, chord_mm, angle_rad):
 
 def reply_bodies(reply):
     """The bodies of a tessellatedfaces reply. The OpenAPI document types the reply as one object with `bodies`;
-    a bare list is accepted too, because whether the live reply is the object is for #1095 to confirm."""
+    a bare list is accepted too, though #1095's live run (2026-10-26) confirmed the reply is the object."""
     return reply["bodies"] if isinstance(reply, dict) else reply
 
 
@@ -65,10 +79,9 @@ def part_tessellations(reply, parts, products):
     Schema, from the OpenAPI document (see the module docstring): the reply is BTExportTessellatedFacesResponse
     with `bodies`; each body is BTExportTessellatedFacesBody (`id`, `name`, `bodyType`, `faces`); each face is
     BTExportTessellatedFacesFace (`id`, `facets`); each facet is BTExportTessellatedFacesFacet, whose `vertices`
-    are BTVector3d objects {x, y, z}. The facet's `vertices` and the `outputIndexTable` flag (which would give
-    `indices` into the body's `facetPoints` instead) are not explained by the document: a facet with three
-    `vertices` is assumed, and one without is refused. That a body's `id` is the part id is also an assumption
-    (the document gives no description); #1095's live run settles both. Vertices are merged by exact coordinates.
+    are BTVector3d objects {x, y, z}. The document does not explain the facet's `vertices` or the `outputIndexTable` flag (which would give
+    `indices` into the body's `facetPoints` instead), nor a body's `id`; #1095's live run (2026-10-26) confirmed
+    that facets carry three `vertices` (a facet without is refused) and that a body's `id` is the part id. Vertices are merged by exact coordinates.
     """
     names = {p["partId"]: p["name"] for p in mass.name_lone_part(parts, products)}
     out = []

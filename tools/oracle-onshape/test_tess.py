@@ -6,6 +6,9 @@ Run: python3 -I -m unittest discover -s tools/oracle-onshape -p 'test_*.py'
 """
 
 import math
+import pathlib
+import subprocess
+import sys
 import unittest
 import urllib.parse
 
@@ -96,6 +99,15 @@ class Sphere(unittest.TestCase):
     def test_fine_enough_passes(self):
         # Same octahedron against a chord that admits its sag.
         tess.check_sphere(self.records(), 10.0 - 10.0 / math.sqrt(3.0))
+
+
+class Isolated(unittest.TestCase):
+    def test_top_level_imports_under_dash_I(self):
+        """The documented `python3 -I` command gets past `import mass`; runs the top level only, never main()."""
+        path = pathlib.Path(__file__).resolve().with_name("tess.py")
+        code = f"import runpy; runpy.run_path({str(path)!r}, run_name='tess_import')"
+        run = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 if __name__ == "__main__":

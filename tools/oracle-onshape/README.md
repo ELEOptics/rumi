@@ -49,9 +49,9 @@ name), `part_id`, `vertices` (mm), `triangles` and `face_ids`. It writes nothing
 off r = 10 mm (by more than 1e-5 mm) or their sag exceeds 1.5 chords. Scratch documents stay as provenance. The
 reply layout is from Onshape's OpenAPI document (`https://cad.onshape.com/api/openapi`, 1.222; `tess.py`'s docstring
 names the schemas): bodies of faces of facets whose `vertices` are `{x, y, z}` in m. The document does not say that a
-body `id` is the part id, or when a facet carries `indices` instead of `vertices`; the request pins API v9 (verified
-live for `massproperties`, not for this endpoint). Those stay unverified until the first live run (#1095). The
-golden also records the document `microversion`, read from a `massproperties` call.
+body `id` is the part id, or when a facet carries `indices` instead of `vertices`; #1095's live run (2026-10-26)
+confirmed a body `id` is the part id, facets carry `vertices`, the reply is an object, and API v9 serves the
+endpoint. The golden also records the document `microversion`, read from a `massproperties` call.
 
 ## Test
 
