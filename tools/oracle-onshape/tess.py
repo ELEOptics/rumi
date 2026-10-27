@@ -67,12 +67,6 @@ def tessellation_path(did, wid, eid, chord_mm, angle_rad):
     return f"{mass.V_PARTSTUDIOS}/partstudios/d/{did}/w/{wid}/e/{eid}/tessellatedfaces?{query}"
 
 
-def reply_bodies(reply):
-    """The bodies of a tessellatedfaces reply. The OpenAPI document types the reply as one object with `bodies`;
-    a bare list is accepted too, though #1095's live run (2026-10-26) confirmed the reply is the object."""
-    return reply["bodies"] if isinstance(reply, dict) else reply
-
-
 def part_tessellations(reply, parts, products):
     """Per-part records in mm from a tessellatedfaces reply (SI, m).
 
@@ -85,7 +79,9 @@ def part_tessellations(reply, parts, products):
     """
     names = {p["partId"]: p["name"] for p in mass.name_lone_part(parts, products)}
     out = []
-    for body in reply_bodies(reply):
+    if not isinstance(reply, dict) or "bodies" not in reply:
+        raise Refusal("tessellatedfaces reply is not an object with `bodies`")
+    for body in reply["bodies"]:
         pid = body.get("id")
         if pid not in names or body.get("bodyType", "SOLID") != "SOLID":
             continue  # a wire or other body that is not a listed solid

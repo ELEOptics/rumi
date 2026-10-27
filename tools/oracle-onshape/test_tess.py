@@ -78,6 +78,14 @@ class Convert(unittest.TestCase):
         with self.assertRaises(tess.Refusal):
             tess.part_tessellations(body, PARTS, PRODUCTS)
 
+    def test_bare_list_reply_refused(self):
+        with self.assertRaises(tess.Refusal):
+            tess.part_tessellations(sphere_body(10)["bodies"], PARTS, PRODUCTS)
+
+    def test_reply_without_bodies_refused(self):
+        with self.assertRaises(tess.Refusal):
+            tess.part_tessellations({}, PARTS, PRODUCTS)
+
     def test_non_product_name_refused(self):
         with self.assertRaises(tess.Refusal):
             tess.part_tessellations(sphere_body(10), [{"partId": "JHD", "name": "x"}, {"partId": "B", "name": "y"}], {"z"})
