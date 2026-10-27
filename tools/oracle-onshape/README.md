@@ -50,7 +50,7 @@ Imports each fixture as `mass.py` does (its helpers are imported, not copied; sa
 `MESH_CHORD` and `MESH_ANGLE` (read from `crates/rumi-core/src/tolerance.rs`; `maxFacetWidth` unset) and writes
 `<dir>/<stem>.tess.json`: the document, workspace and element ids, then per part `name` (a STEP product
 name), `part_id`, `vertices` (mm), `triangles` and `face_ids`. It writes nothing when `sphere`'s facet vertices are
-off r = 10 mm (by more than 1e-5 mm) or their sag exceeds 1.5 chords. Scratch documents stay as provenance. The
+off r = 10 mm (by more than 1e-5 mm) or their sag exceeds 1.5 chords, or when no `sphere.step` is listed. Scratch documents stay as provenance. The
 reply layout is from Onshape's OpenAPI document (`https://cad.onshape.com/api/openapi`, 1.222; `tess.py`'s docstring
 names the schemas): bodies of faces of facets whose `vertices` are `{x, y, z}` in m. The document does not say that a
 body `id` is the part id, or when a facet carries `indices` instead of `vertices`; #1095's live run (2026-10-26)
@@ -78,6 +78,7 @@ massproperties response.
 
 Shown by the live run (2026-10-24; exit 0, all seven fixtures printed, `bar` and `sphere` within 1e-6 of their
 closed forms):
+
 - The import: the docs say a recognised file is translated into ONSHAPE format by default and that a `formatName`
   overrides that. The first version sent `formatName=STEP`, which stored a `BLOB` and no Part Studio (CR #1034);
   with no `formatName` each STEP becomes a Part Studio. `resultElementIds` is still null, so the new `PARTSTUDIO`

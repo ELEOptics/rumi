@@ -3,7 +3,7 @@
 
 Imports each fixtures/step/*.step into a scratch Onshape document exactly as mass.py does (its helpers are
 imported, not copied), reads `GET .../partstudios/d/{did}/w/{wid}/e/{eid}/tessellatedfaces` at rumi's default
-chord and angle (spec E4-05, "Onshape tolerance mapping"), and writes fixtures/step/<stem>.tess.json:
+chord and angle (spec E4-05, "Onshape tolerance mapping"), and writes <dir>/<stem>.tess.json (--out, default fixtures/step):
 {"document", "workspace", "microversion", "elements", "parts": [{"name", "part_id", "vertices" (mm), "triangles", "face_ids"}]}.
 Reply schema and query parameters: Onshape's OpenAPI document, https://cad.onshape.com/api/openapi (version
 1.222.91980, read 2026-10-26), operation `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/
