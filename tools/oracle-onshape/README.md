@@ -38,13 +38,17 @@ that STEP, or `bar` or `sphere` misses its closed form by more than 1e-6 relativ
 ## tess.py
 
 ```sh
-python3 -I tools/oracle-onshape/tess.py
+python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"
 ```
+
+Only `--out <dir>` is accepted (default `fixtures/step`, whose committed goldens a run must not touch). Any other
+argument, `--help` included, prints usage and exits 2 with no Onshape call. It refuses, before any Onshape call, when a
+target `<stem>.tess.json` already exists in the directory.
 
 Imports each fixture as `mass.py` does (its helpers are imported, not copied; same keys and `.env` rules), reads
 `GET /api/v9/partstudios/d/{did}/w/{wid}/e/{eid}/tessellatedfaces?chordTolerance=<m>&angleTolerance=<rad>` at
 `MESH_CHORD` and `MESH_ANGLE` (read from `crates/rumi-core/src/tolerance.rs`; `maxFacetWidth` unset) and writes
-`fixtures/step/<stem>.tess.json`: the document, workspace and element ids, then per part `name` (a STEP product
+`<dir>/<stem>.tess.json`: the document, workspace and element ids, then per part `name` (a STEP product
 name), `part_id`, `vertices` (mm), `triangles` and `face_ids`. It writes nothing when `sphere`'s facet vertices are
 off r = 10 mm (by more than 1e-5 mm) or their sag exceeds 1.5 chords. Scratch documents stay as provenance. The
 reply layout is from Onshape's OpenAPI document (`https://cad.onshape.com/api/openapi`, 1.222; `tess.py`'s docstring

@@ -13,7 +13,10 @@ BTExportTessellatedFacesBody -> BTExportTessellatedFacesFace -> BTExportTessella
 The tolerances' units are not stated there (spec E4-05 pins them from the sphere). The document's server is
 `/api/v17`; the request pins mass.py's v9, which #1095's live run (2026-10-26) confirmed serves this endpoint.
 Refuses, writing nothing for that run, when the sphere's facet vertices are off r = 10 mm or its facets' sag
-exceeds 1.5 chords, or when no sphere fixture is listed. Standard library only. Run from anywhere: python3 -I tools/oracle-onshape/tess.py
+exceeds 1.5 chords, or when no sphere fixture is listed. Standard library only. Run from anywhere:
+python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"
+Only `--out <dir>` is accepted (default fixtures/step; any other argument, --help included, prints usage and exits 2
+with no Onshape call). It refuses, before any Onshape call, when a target <stem>.tess.json exists in the directory.
 """
 
 import importlib.util
@@ -162,17 +165,35 @@ def check_sphere(records, chord_mm, coincident=None):
         raise Refusal(f"sphere: facet sag {worst} mm exceeds {SAG_SLACK} x chord {chord_mm} mm")
 
 
-def run(environ=None, root=ROOT):
+USAGE = "usage: python3 -I tools/oracle-onshape/tess.py [--out <dir>]  (default <dir>: fixtures/step)"
+
+
+def parse_args(argv):
+    """The `--out <dir>` path, or None for the default; anything else is a ValueError (usage), --help included."""
+    if argv == []:
+        return None
+    if len(argv) == 2 and argv[0] == "--out":
+        return pathlib.Path(argv[1])
+    raise ValueError(USAGE)
+
+
+def run(environ=None, root=ROOT, out=None):
     import os
 
     environ = os.environ if environ is None else environ
     mass.require_env_ignored(root)
-    client = mass.Client(mass.load_keys(environ, root))
     chord_mm, angle_rad = golden_tolerances(root)
     coincident = coincident_mm(root)
     step_paths = sorted((pathlib.Path(root) / "fixtures" / "step").glob("*.step"))
     if not any(p.stem == "sphere" for p in step_paths):
         raise Refusal("fixtures/step has no sphere.step: the unit check would be skipped")
+    out = pathlib.Path(root) / "fixtures" / "step" if out is None else pathlib.Path(out)
+    # Before any Onshape call: a committed golden is never overwritten.
+    for step_path in step_paths:
+        target = out / (step_path.stem + ".tess.json")
+        if target.exists():
+            raise Refusal(f"{target} already exists: pass --out <empty dir>")
+    client = mass.Client(mass.load_keys(environ, root))
     written = {}
     for step_path in step_paths:
         products = mass.step_products(step_path.read_text(errors="replace"))
@@ -191,7 +212,7 @@ def run(environ=None, root=ROOT):
             )
         if step_path.stem == "sphere":
             check_sphere(records, chord_mm, coincident)
-        written[step_path.with_suffix(".tess.json")] = {
+        written[out / (step_path.stem + ".tess.json")] = {
             "document": did,
             "workspace": wid,
             "microversion": mv,
@@ -201,14 +222,20 @@ def run(environ=None, root=ROOT):
             "parts": records,
         }
     # Write only after every fixture passed, so a refusal leaves no half-recorded golden set.
+    out.mkdir(parents=True, exist_ok=True)
     for path, doc in written.items():
         path.write_text(json.dumps(doc, separators=(",", ":")) + "\n")
     return sorted(p.name for p in written)
 
 
-def main():
+def main(argv=None):
     try:
-        names = run()
+        out = parse_args(sys.argv[1:] if argv is None else argv)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    try:
+        names = run(out=out)
     except Refusal as e:
         print(f"tess.py: {e}", file=sys.stderr)
         return 1

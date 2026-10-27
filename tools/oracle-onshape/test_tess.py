@@ -80,6 +80,71 @@ class RunWithoutSphere(unittest.TestCase):
             self.assertEqual(list((root / "fixtures" / "step").glob("*.tess.json")), [])
 
 
+class RecordingClient:
+    """Counts constructions and calls; the real mass.Client is never built (this clone's .env holds live keys)."""
+
+    made = 0
+    calls = 0
+
+    def __init__(self, keys):
+        RecordingClient.made += 1
+
+    def json(self, *args, **kwargs):
+        RecordingClient.calls += 1
+        raise AssertionError("no Onshape call may be made")
+
+    call = json
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        from unittest import mock
+
+        RecordingClient.made = RecordingClient.calls = 0
+        for target, kw in (
+            ("require_env_ignored", {}),
+            ("load_keys", {"return_value": {}}),
+            ("Client", {"new": RecordingClient}),
+        ):
+            p = mock.patch.object(tess.mass, target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def assert_no_client(self):
+        self.assertEqual((RecordingClient.made, RecordingClient.calls), (0, 0))
+
+    def test_help_exits_2_without_a_call(self):
+        self.assertEqual(tess.main(["--help"]), 2)
+        self.assert_no_client()
+
+    def test_unknown_argument_exits_2_without_a_call(self):
+        for argv in (["--bogus"], ["x"], ["--out"], ["--out", "a", "b"]):
+            self.assertEqual(tess.main(argv), 2, argv)
+        self.assert_no_client()
+
+    def test_parse_out_default_and_given(self):
+        self.assertEqual(tess.parse_args([]), None)
+        self.assertEqual(tess.parse_args(["--out", "d"]), pathlib.Path("d"))
+
+    def test_existing_target_refused_before_any_call(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "fixtures" / "step").mkdir(parents=True)
+            (root / "fixtures" / "step" / "sphere.step").write_text("")
+            (root / "crates" / "rumi-core" / "src").mkdir(parents=True)
+            (root / "crates" / "rumi-core" / "src" / "tolerance.rs").write_text(
+                (tess.ROOT / "crates/rumi-core/src/tolerance.rs").read_text()
+            )
+            out = root / "out"
+            out.mkdir()
+            (out / "sphere.tess.json").write_text("{}")
+            with self.assertRaisesRegex(tess.Refusal, "sphere.tess.json"):
+                tess.run(environ={}, root=root, out=out)
+            self.assert_no_client()
+
+
 class Convert(unittest.TestCase):
     def test_m_to_mm_and_vertex_merge(self):
         bodies = {"bodies": [
