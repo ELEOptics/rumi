@@ -189,8 +189,6 @@ def run(environ=None, root=ROOT, out=None):
     if not any(p.stem == "sphere" for p in step_paths):
         raise Refusal("fixtures/step has no sphere.step: the unit check would be skipped")
     out = pathlib.Path(root) / "fixtures" / "step" if out is None else pathlib.Path(out)
-    if out.exists() and not out.is_dir():
-        raise Refusal(f"{out} exists and is not a directory: pass --out <empty dir>")
     # A dangling symlink is not exists() but is a path mkdir cannot create.
     nearest = next((a for a in (out, *out.parents) if a.exists() or a.is_symlink()), None)
     if nearest is not None and not nearest.is_dir():
