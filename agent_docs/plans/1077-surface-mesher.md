@@ -1,6 +1,6 @@
 # Plan [#1077]: Surface mesher
 
-Status: approved 2026-10-24
+Status: done 2026-10-26
 Branch: `plan/1077-surface-mesher` PR: [#1096] Depends on: plan [#965] Roadmap: `agent_docs/roadmap.md`, row T
 
 ## Problem
@@ -414,6 +414,14 @@ One bullet per entry (bare lines render as one paragraph).
   (`fixture` Onshape `tessellatedfaces` goldens recorded live by `tess.py` in [#1095]), `meshes_match_onshape_tessellation`
   green in the full gate and `scripts/test-scripts.sh` printing `oracle-onshape: pass` (row: Choose, add or reorder rows
   (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-26 headless: catch-up merge of `origin/main` (2837ef8, a workflow update): `catchup.sh` clean, full gate green.
+- 2026-10-26 headless: `CLAUDE.md` commands re-verified: `scripts/setup.sh`, the Gmsh venv `PATH`, `scripts/check.sh` (full,
+  green on the merged head), `scripts/check.sh --fast`, `rumi tools` (lists `mesh`, `inspect`, `thermal_steady`, ...),
+  `tools/oracle-onshape/mass.py`, `docs/agent-guide.md`, and the `rumi-mcp-mesh`, `rumi-mcp-thermal`,
+  `rumi-mcp-structural` binaries all exist; no command changed.
+- 2026-10-26 headless: plan done; roadmap row T marked done (row: Choose, add or reorder rows (`/roadmap next`),
+  milestone acceptance within the plan).
+- 2026-10-26 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
