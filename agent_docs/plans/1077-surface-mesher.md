@@ -221,6 +221,7 @@ its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh`
 | [#1202] | `mass.py` refuses any argument (usage, exit 2) before any Onshape call | review M4 round 2 finding 3 pulled in because it is the hazard [#1193] closed in `tess.py`, small and named; considered leaving it a plain issue, which leaves `mass.py --help` creating seven Onshape documents | `tools/oracle-onshape/mass.py`, `tools/oracle-onshape/test_mass.py` (new test only), `tools/oracle-onshape/README.md` | `test_mass.py`: `--help` and an unknown argument return 2, no client built | [#1201] |
 | [#1205] | `tess.py` refuses an `--out` that is a dangling symlink or sits under a non-directory, before the client is built | review M4 round 3 finding 1 pulled in because it is the rest of [#1201]'s check in a file M4 created; considered leaving it a plain issue, which keeps two paths that spend a live run and crash | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py` (new tests only) | `test_tess.py`: `--out <file>/sub` and a dangling symlink are refused, no client built | [#1202] |
 | [#1206] | The `oracle-onshape` README and `tess.py`'s docstring name [#1201]'s and [#1202]'s refusals | review M4 round 3 finding 2 pulled in because it is two doc clauses in files M4 changed; considered leaving it a plain issue | `tools/oracle-onshape/README.md`, `tools/oracle-onshape/tess.py` (docstring only) | none (docs; the gate) | [#1205] |
+| [#1207] | `tess.py` drops [#1201]'s `--out` check, which [#1205]'s nearest-ancestor check subsumes | review M4 round 4 finding 1 pulled in because it is two lines in a file M4 created; considered keeping both checks, two branches for one refusal | `tools/oracle-onshape/tess.py` | none new: [#1201]'s test still covers it | [#1206] |
 
 ## Risks and spikes
 
@@ -407,6 +408,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 headless: review M4 round 3: 0 blocking; CRs [#1188], [#1189], [#1191], [#1192], [#1200] resolved. Backlog
   [#1205], [#1206] into M4, so M4 is not ticked; round 4 follows. Counts: 2+3, 1+3, 0+2 (row: Split, CR triage, commit
   order, wave dispatch).
+- 2026-10-26 headless: review M4 round 4: 0 blocking; carried CRs resolved. Backlog [#1207] into M4, so round 5
+  follows. Counts: 2+3, 1+3, 0+2, 0+1 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -554,3 +557,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1204]: https://github.com/ELEOptics/rumi/issues/1204
 [#1205]: https://github.com/ELEOptics/rumi/issues/1205
 [#1206]: https://github.com/ELEOptics/rumi/issues/1206
+[#1207]: https://github.com/ELEOptics/rumi/issues/1207
