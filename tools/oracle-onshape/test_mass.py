@@ -119,5 +119,41 @@ class Conversion(unittest.TestCase):
             mass.check_closed_form("bar", [rec])
 
 
+class MainArguments(unittest.TestCase):
+    def test_any_argument_is_usage_before_any_onshape_call(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        for argv in (["--help"], ["x"]):
+            with (
+                mock.patch.object(mass, "run") as run,
+                mock.patch.object(mass, "Client") as client,
+                mock.patch.object(mass, "load_keys") as keys,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(mass.main(argv), 2)
+            self.assertIn("usage", err.getvalue())
+            for m in (run, client, keys):
+                m.assert_not_called()
+
+    def test_no_argument_runs(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        with (
+            mock.patch.object(mass, "run", return_value="comment") as run,
+            mock.patch.object(mass, "Client") as client,
+            mock.patch.object(mass, "load_keys") as keys,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(mass.main([]), 0)
+        run.assert_called_once()
+        client.assert_not_called()
+        keys.assert_not_called()
+        self.assertEqual(out.getvalue(), "comment\n")
+
+
 if __name__ == "__main__":
     unittest.main()

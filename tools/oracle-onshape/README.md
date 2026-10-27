@@ -32,6 +32,9 @@ and `.../parts/...`, converts SI to mm, and prints per fixture its
 document, workspace and microversion ids and per part `name` (a STEP `PRODUCT` name), `volume_mm3`, `area_mm2`
 and `centroid_mm`. Scratch documents stay as provenance.
 
+It takes no arguments: any argument, `--help` included, prints a usage line to stderr and exits 2 before any
+Onshape call.
+
 It exits non-zero and prints nothing to post when a translation fails, a part's name is not a `PRODUCT` name of
 that STEP, or `bar` or `sphere` misses its closed form by more than 1e-6 relative.
 
