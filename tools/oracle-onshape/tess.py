@@ -190,6 +190,10 @@ def run(environ=None, root=ROOT, out=None):
     out = pathlib.Path(root) / "fixtures" / "step" if out is None else pathlib.Path(out)
     if out.exists() and not out.is_dir():
         raise Refusal(f"{out} exists and is not a directory: pass --out <empty dir>")
+    # A dangling symlink is not exists() but is a path mkdir cannot create.
+    nearest = next((a for a in (out, *out.parents) if a.exists() or a.is_symlink()), None)
+    if nearest is not None and not nearest.is_dir():
+        raise Refusal(f"{nearest} is not a directory, so {out} cannot be created: pass --out <empty dir>")
     # Before any Onshape call: a committed golden is never overwritten.
     for step_path in step_paths:
         target = out / (step_path.stem + ".tess.json")

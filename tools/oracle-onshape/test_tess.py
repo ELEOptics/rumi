@@ -161,6 +161,36 @@ class Cli(unittest.TestCase):
                 tess.run(environ={}, root=root, out=out)
             self.assert_no_client()
 
+    def refused_out(self, make_out):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "fixtures" / "step").mkdir(parents=True)
+            (root / "fixtures" / "step" / "sphere.step").write_text("")
+            (root / "crates" / "rumi-core" / "src").mkdir(parents=True)
+            (root / "crates" / "rumi-core" / "src" / "tolerance.rs").write_text(
+                (tess.ROOT / "crates/rumi-core/src/tolerance.rs").read_text()
+            )
+            out = make_out(root)
+            with self.assertRaises(tess.Refusal):
+                tess.run(environ={}, root=root, out=out)
+            self.assert_no_client()
+
+    def test_out_under_a_file_refused_before_any_call(self):
+        def make(root):
+            (root / "some.json").write_text("")
+            return root / "some.json" / "sub"
+
+        self.refused_out(make)
+
+    def test_out_dangling_symlink_refused_before_any_call(self):
+        def make(root):
+            (root / "dangling").symlink_to(root / "missing")
+            return root / "dangling"
+
+        self.refused_out(make)
+
 
 class Convert(unittest.TestCase):
     def test_m_to_mm_and_vertex_merge(self):
