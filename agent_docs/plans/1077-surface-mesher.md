@@ -219,6 +219,8 @@ its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh`
 | [#1204] (CR [#1200]) | `tess.py`'s docstring names the `--out` write path; the README and `onshape-manual.md` name the no-`sphere.step` refusal | review M4 round 2 finding 1 (blocking) and finding 5 in one item because all three are doc lines on one behaviour; considered two items, two dispatches for three lines | `tools/oracle-onshape/tess.py` (docstring only), `tools/oracle-onshape/README.md`, `agent_docs/oracles/onshape-manual.md` | none (docs; the gate) | [#1197] |
 | [#1201] | `tess.py` refuses an `--out` that exists and is not a directory, before the client is built | review M4 round 2 finding 2 pulled in because it is one check in a file M4 created and it otherwise spends a live run; considered moving the `mkdir` up, which creates the directory on a run that then refuses | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py` (new test only) | `test_tess.py`: `--out` naming a file is refused, no client built | [#1204] |
 | [#1202] | `mass.py` refuses any argument (usage, exit 2) before any Onshape call | review M4 round 2 finding 3 pulled in because it is the hazard [#1193] closed in `tess.py`, small and named; considered leaving it a plain issue, which leaves `mass.py --help` creating seven Onshape documents | `tools/oracle-onshape/mass.py`, `tools/oracle-onshape/test_mass.py` (new test only), `tools/oracle-onshape/README.md` | `test_mass.py`: `--help` and an unknown argument return 2, no client built | [#1201] |
+| [#1205] | `tess.py` refuses an `--out` that is a dangling symlink or sits under a non-directory, before the client is built | review M4 round 3 finding 1 pulled in because it is the rest of [#1201]'s check in a file M4 created; considered leaving it a plain issue, which keeps two paths that spend a live run and crash | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py` (new tests only) | `test_tess.py`: `--out <file>/sub` and a dangling symlink are refused, no client built | [#1202] |
+| [#1206] | The `oracle-onshape` README and `tess.py`'s docstring name [#1201]'s and [#1202]'s refusals | review M4 round 3 finding 2 pulled in because it is two doc clauses in files M4 changed; considered leaving it a plain issue | `tools/oracle-onshape/README.md`, `tools/oracle-onshape/tess.py` (docstring only) | none (docs; the gate) | [#1205] |
 
 ## Risks and spikes
 
@@ -402,6 +404,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-26 headless: review M4 round 2: 1 blocking (CR [#1200], accepted, item [#1204]); backlog [#1201], [#1202],
   [#1204] (finding 5) into M4; [#1203] stays a plain issue (an ADR-0011 test change). Counts: round 1 2+3, round 2
   1+3 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-26 headless: review M4 round 3: 0 blocking; CRs [#1188], [#1189], [#1191], [#1192], [#1200] resolved. Backlog
+  [#1205], [#1206] into M4, so M4 is not ticked; round 4 follows. Counts: 2+3, 1+3, 0+2 (row: Split, CR triage, commit
+  order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -547,3 +552,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#1202]: https://github.com/ELEOptics/rumi/issues/1202
 [#1203]: https://github.com/ELEOptics/rumi/issues/1203
 [#1204]: https://github.com/ELEOptics/rumi/issues/1204
+[#1205]: https://github.com/ELEOptics/rumi/issues/1205
+[#1206]: https://github.com/ELEOptics/rumi/issues/1206
