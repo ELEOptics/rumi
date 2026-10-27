@@ -110,7 +110,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
     one whose word is not `done` or `active`, in roadmap order, whatever the word, before any claimable `next` row, so their
     order in the roadmap is its work order; `/roadmap` never marks a pinned row `next` or picks it. The row pin outranks a claim:
     an open plan whose row is pinned is worked only by its host, and any Mac's tick deletes a claim on a pinned row, and a row
-    claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin.
+    claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin. A cell `<word> (<context>) on <host>` (`<host>` on the Director line, word not `done`) is read as a pin to `<host>` all the same and logged `malformed pin`: write the strict form, `<word> on <host>`, with the context elsewhere in the row.
     To pin a row, end its Status cell with ` on <host>` in a commit to the default branch; to unpin it, delete that. The tag
     stays through every Status write (`/plan`'s `active`, `/orchestrate`'s `done`), and `/roadmap` leaves a pinned row's cell alone. Re-pin an `active` row only while no Mac runs it (`status.sh`).
 - **Between plans**: no open plan and no `next` row runs `/roadmap headless`, which picks the next row itself
