@@ -64,7 +64,7 @@ python3 -I -m unittest discover -s tools/oracle-onshape -p 'test_*.py'
 ```
 
 Offline: `.env` parsing and precedence, the ignore refusal, SI to mm on a canned `bar` reply, the import
-request's fields (no `formatName`), the material update body, wires skipped, a lone part named by its product.
+request's fields (no `formatName`), the material update body, wires skipped, a lone part named by its product; for `tess.py` (`test_tess.py`), the request fields, m to mm, the sphere refusals, the argument and overwrite refusals, and the `-I` import.
 The live `bar` and `sphere` self-check is the end-to-end proof.
 
 ## What is verified

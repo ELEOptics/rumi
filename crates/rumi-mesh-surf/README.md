@@ -24,7 +24,7 @@ A loop across a closed direction's domain end meshes: each trim's uv is shifted 
 
 ## Test
 
-`cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default; `tests/periodic.rs` meshes a pie-slice prism whose side face crosses the domain end.
+`cargo test -p rumi-mesh-surf`. The O2 test (`bar_is_watertight_and_exact`) runs by default; `tests/periodic.rs` meshes a pie-slice prism whose side face crosses the domain end. `tests/onshape.rs` (O4, `meshes_match_onshape_tessellation`) meshes the fixtures and compares them with the `fixtures/step/<stem>.tess.json` goldens that `tools/oracle-onshape/tess.py` recorded.
 Example: `cargo run -p rumi-mesh-surf --example mesh_fixture -- fixtures/step/bar.step target/bar-surf.vtk`
 reads the STEP, meshes and validates each solid, writes every solid's VTK (`rumi_mesh::write_vtk_surface`; one file, or `<out>-<k>.vtk` per solid when there are several; a `Cooke*` stem reads at `IMPORT_COOKE`) and
 prints `bar: 1 solid, 6 faces, 8 nodes, 12 triangles, surface checks pass; wrote target/bar-surf.vtk`; a mesh error or failed check exits non-zero.
