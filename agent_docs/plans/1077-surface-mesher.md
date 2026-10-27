@@ -199,7 +199,7 @@ Proves: O3
 
 ### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
 
-Demo: `python3 -I tools/oracle-onshape/tess.py` (exit 0, one `<stem>.tess.json` per fixture with its document and
+Demo: `python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"` (exit 0, one `<stem>.tess.json` per fixture with its document and
 microversion ids, the sphere's facet radii within the chord), then `cargo test -p rumi-mesh-surf --test onshape` with
 its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh` printing `oracle-onshape: pass` and
 `render: pass` (or `render: skip ([#1078]: ...)` where pyvista is missing). Proves: O4
@@ -211,6 +211,11 @@ its per-part distance and area table on the PR, and `sh scripts/test-scripts.sh`
 | [#1094] | `tools/oracle-onshape/tess.py`: for each fixture, `mass.py`'s scratch import (imported helpers, not copied), then `tessellatedfaces` at the spec's chord and angle, written as `fixtures/step/<stem>.tess.json` (mm, per part: vertices, triangles; ids for provenance); refuses on the sphere's radius or sag check; README (scratch documents stay) and `onshape-manual.md` gain the step | `mass.py`'s import and auth reused because the protocol is the same and they are verified live; considered a manual export from the Onshape UI, which loses the ids and the fixed tolerances (E3-11) | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md`, `agent_docs/oracles/onshape-manual.md` | `test_tess.py` (offline: request fields, m to mm on a canned reply, the sphere refusal) | above |
 | [#1095] | Run `tess.py` live, commit the seven `<stem>.tess.json`, unskip O4 | forced (`workflow.md`, TDD: the last item unskips; E3-11: goldens are recorded, not computed) | `fixtures/step/*.tess.json`, `crates/rumi-mesh-surf/tests/onshape.rs` | `meshes_match_onshape_tessellation` | above |
 | [#1190] (CR [#1188], [#1189]) | `tess.py` loads `mass.py` from its own directory so M4's `python3 -I` demo command runs; its docstring and README state the reply layout [#1095] confirmed live | the stale docs [#1095]'s worker reported, because `-I` leaves the script's directory off `sys.path` and the demo uses it; considered dropping `-I` from the docs and the demo, which drops the isolation every oracle tool runs under | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md` | `test_tess.py`: `runpy` of `tess.py` under `python3 -I` exits 0 (no live call) | [#1095] |
+| [#1198] (CR [#1191]) | `11-quirks.md` gains a line: since [#1190] `python3 -I tools/oracle-onshape/tess.py` runs, superseding [#1095]'s line | review M4 round 1 finding 1, because the quirk now gives the opposite instruction; considered editing [#1095]'s line, which the append-only rule forbids | `agent_docs/knowledge/11-quirks.md` (append only) | none (docs; the gate) | [#1190] |
+| [#1199] (CR [#1192]) | `tess.py` reads `reply["bodies"]` only; a bare list or a reply without `bodies` is `Refusal` | review M4 round 1 finding 2, because [#1095]'s live run showed the object and the list branch is untested; considered a test for the list branch, which keeps a path no reply takes | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py` | `test_tess.py`: a bare-list reply is refused | [#1198] |
+| [#1194] | `tess.py`'s sphere check: docstring says 1.5 chords, `COINCIDENT` parsed from `tolerance.rs`, refused when no `sphere` record was checked | review M4 round 1 findings 4, 7, 8 pulled in because they are one function of a file M4 created; considered leaving them a plain issue, which ships a copied tolerance and a unit check that can be skipped | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py` | `test_tess.py`: `COINCIDENT` read as 1e-6; a run without `sphere` is refused (fake client) | [#1199] |
+| [#1193] | `tess.py` takes only `--out <dir>` (default `fixtures/step`), exits 2 on any other argument and refuses an existing target, all before any Onshape call; the docs and the M4 demo write to a temp directory | review M4 round 1 finding 3 pulled in because `--help` ran live in the review and the documented command dirties the immutable goldens; considered `--overwrite`, which still lets the documented command dirty them | `tools/oracle-onshape/tess.py`, `tools/oracle-onshape/test_tess.py`, `tools/oracle-onshape/README.md`, `agent_docs/oracles/onshape-manual.md` | `test_tess.py`: `--help` and an unknown argument exit 2, an existing target is refused, no client call | [#1194] |
+| [#1197] | The `rumi-mesh-surf` README's Test section names `tests/onshape.rs` and its goldens; the `oracle-onshape` README's Offline list names the tess tests | review M4 round 1 finding 9 pulled in because it is one clause in each of two files M4 changed; considered leaving it a plain issue | `crates/rumi-mesh-surf/README.md`, `tools/oracle-onshape/README.md` | none (docs; the gate) | [#1193] |
 
 ## Risks and spikes
 
@@ -386,6 +391,11 @@ One bullet per entry (bare lines render as one paragraph).
   reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-26 headless: CRs [#1188], [#1189] (stale docs from [#1095]) accepted; their item [#1190] in M4 after [#1095]
   (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-26 headless: review M4 round 1: 2 blocking. CRs [#1191], [#1192] accepted, items [#1198], [#1199] (row: Split, CR
+  triage, commit order, wave dispatch). Backlog [#1193], [#1194], [#1197] into M4; [#1195], [#1196] stay plain issues
+  (an ADR-0011 test change, and a Core spec choice). The reviewer ran `tess.py --help` live: seven extra Onshape
+  scratch documents, goldens restored; [#1193] closes that path. The M4 demo writes to a temp directory
+  (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
@@ -517,3 +527,12 @@ One bullet per entry (bare lines render as one paragraph).
 [#1188]: https://github.com/ELEOptics/rumi/issues/1188
 [#1189]: https://github.com/ELEOptics/rumi/issues/1189
 [#1190]: https://github.com/ELEOptics/rumi/issues/1190
+[#1191]: https://github.com/ELEOptics/rumi/issues/1191
+[#1192]: https://github.com/ELEOptics/rumi/issues/1192
+[#1193]: https://github.com/ELEOptics/rumi/issues/1193
+[#1194]: https://github.com/ELEOptics/rumi/issues/1194
+[#1195]: https://github.com/ELEOptics/rumi/issues/1195
+[#1196]: https://github.com/ELEOptics/rumi/issues/1196
+[#1197]: https://github.com/ELEOptics/rumi/issues/1197
+[#1198]: https://github.com/ELEOptics/rumi/issues/1198
+[#1199]: https://github.com/ELEOptics/rumi/issues/1199
