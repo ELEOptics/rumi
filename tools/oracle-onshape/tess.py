@@ -13,7 +13,7 @@ BTExportTessellatedFacesBody -> BTExportTessellatedFacesFace -> BTExportTessella
 The tolerances' units are not stated there (spec E4-05 pins them from the sphere). The document's server is
 `/api/v17`; the request pins mass.py's v9, which #1095's live run (2026-10-26) confirmed serves this endpoint.
 Refuses, writing nothing for that run, when the sphere's facet vertices are off r = 10 mm or its facets' sag
-exceeds the chord. Standard library only. Run from anywhere: python3 -I tools/oracle-onshape/tess.py
+exceeds 1.5 chords, or when no sphere fixture is listed. Standard library only. Run from anywhere: python3 -I tools/oracle-onshape/tess.py
 """
 
 import importlib.util
@@ -42,9 +42,9 @@ mass = _load_mass()
 ROOT = mass.ROOT
 Refusal = mass.Refusal
 M_TO_MM = mass.M_TO_MM
-# Distances in the tessellation checks are mm. COINCIDENT (rumi-core, 1e-6 mm) times the sphere's radius 10 mm
-# bounds how far a facet vertex may sit off the surface; the factor 1.5 is the spec's slack on the chord.
-COINCIDENT_MM = 1e-6
+# Distances in the tessellation checks are mm. COINCIDENT (rumi-core, read by coincident_mm) times the
+# sphere's radius 10 mm bounds how far a facet vertex may sit off the surface; the factor 1.5 is the spec's
+# slack on the chord.
 SPHERE_RADIUS_MM = 10.0
 SAG_SLACK = 1.5
 
@@ -57,6 +57,15 @@ def golden_tolerances(root=ROOT):
     if not chord or not angle:
         raise Refusal("MESH_CHORD or MESH_ANGLE not found in tolerance.rs")
     return float(chord.group(1)), float(angle.group(1))
+
+
+def coincident_mm(root=ROOT):
+    """rumi-core's COINCIDENT in mm, read from tolerance.rs the way golden_tolerances reads the chord."""
+    text = (pathlib.Path(root) / "crates/rumi-core/src/tolerance.rs").read_text()
+    m = re.search(r"pub const COINCIDENT: DistTol = DistTol\(Length::new\(([0-9.e-]+)\)\)", text)
+    if not m:
+        raise Refusal("COINCIDENT not found in tolerance.rs")
+    return float(m.group(1))
 
 
 def tessellation_path(did, wid, eid, chord_mm, angle_rad):
@@ -125,17 +134,20 @@ def _cross(a, b):
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 
-def check_sphere(records, chord_mm):
+def check_sphere(records, chord_mm, coincident=None):
     """The sphere's facets must be on r = 10 mm (within COINCIDENT * 10) and sag at most chord * 1.5.
 
     The sag of a facet inscribed in a sphere about the origin (the closed-form centroid) is R minus the distance
-    from the origin to the facet's plane. A tolerance read in the wrong unit fails one of the two checks."""
+    from the origin to the facet's plane. A tolerance read in the wrong unit fails one of the two checks.
+    `coincident` defaults to rumi-core's COINCIDENT."""
+    if coincident is None:
+        coincident = coincident_mm()
     if len(records) != 1:
         raise Refusal(f"sphere: expected 1 part, got {len(records)}")
     rec = records[0]
     for v in rec["vertices"]:
         off = abs(math.sqrt(sum(c * c for c in v)) - SPHERE_RADIUS_MM)
-        if off > COINCIDENT_MM * SPHERE_RADIUS_MM:
+        if off > coincident * SPHERE_RADIUS_MM:
             raise Refusal(f"sphere: a facet vertex is {off} mm off r = 10 mm")
     worst = 0.0
     for i, j, k in rec["triangles"]:
@@ -157,8 +169,12 @@ def run(environ=None, root=ROOT):
     mass.require_env_ignored(root)
     client = mass.Client(mass.load_keys(environ, root))
     chord_mm, angle_rad = golden_tolerances(root)
+    coincident = coincident_mm(root)
+    step_paths = sorted((pathlib.Path(root) / "fixtures" / "step").glob("*.step"))
+    if not any(p.stem == "sphere" for p in step_paths):
+        raise Refusal("fixtures/step has no sphere.step: the unit check would be skipped")
     written = {}
-    for step_path in sorted((pathlib.Path(root) / "fixtures" / "step").glob("*.step")):
+    for step_path in step_paths:
         products = mass.step_products(step_path.read_text(errors="replace"))
         did, wid, eids = mass.import_fixture(client, step_path)
         records = []
@@ -174,7 +190,7 @@ def run(environ=None, root=ROOT):
                 )
             )
         if step_path.stem == "sphere":
-            check_sphere(records, chord_mm)
+            check_sphere(records, chord_mm, coincident)
         written[step_path.with_suffix(".tess.json")] = {
             "document": did,
             "workspace": wid,

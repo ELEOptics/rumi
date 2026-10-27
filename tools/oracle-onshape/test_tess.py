@@ -45,6 +45,40 @@ class Request(unittest.TestCase):
     def test_golden_tolerances_follow_rumi_core(self):
         self.assertEqual(tess.golden_tolerances(), (0.01, 0.3))
 
+    def test_coincident_mm_follows_rumi_core(self):
+        self.assertEqual(tess.coincident_mm(), 1e-6)
+
+
+class FakeClient:
+    def __init__(self, keys):
+        pass
+
+    def json(self, *args, **kwargs):
+        raise AssertionError("no Onshape call may be made")
+
+    def call(self, *args, **kwargs):
+        raise AssertionError("no Onshape call may be made")
+
+
+class RunWithoutSphere(unittest.TestCase):
+    def test_refused_when_no_sphere_fixture(self):
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "fixtures" / "step").mkdir(parents=True)
+            (root / "fixtures" / "step" / "bar.step").write_text("")
+            tol = root / "crates" / "rumi-core" / "src"
+            tol.mkdir(parents=True)
+            (tol / "tolerance.rs").write_text((tess.ROOT / "crates/rumi-core/src/tolerance.rs").read_text())
+            with mock.patch.object(tess.mass, "require_env_ignored"), mock.patch.object(
+                tess.mass, "load_keys", return_value={}
+            ), mock.patch.object(tess.mass, "Client", FakeClient):
+                with self.assertRaisesRegex(tess.Refusal, "sphere"):
+                    tess.run(environ={}, root=root)
+            self.assertEqual(list((root / "fixtures" / "step").glob("*.tess.json")), [])
+
 
 class Convert(unittest.TestCase):
     def test_m_to_mm_and_vertex_merge(self):
