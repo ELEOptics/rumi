@@ -144,6 +144,23 @@ class Cli(unittest.TestCase):
                 tess.run(environ={}, root=root, out=out)
             self.assert_no_client()
 
+    def test_out_naming_a_file_refused_before_any_call(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "fixtures" / "step").mkdir(parents=True)
+            (root / "fixtures" / "step" / "sphere.step").write_text("")
+            (root / "crates" / "rumi-core" / "src").mkdir(parents=True)
+            (root / "crates" / "rumi-core" / "src" / "tolerance.rs").write_text(
+                (tess.ROOT / "crates/rumi-core/src/tolerance.rs").read_text()
+            )
+            out = root / "out.json"
+            out.write_text("")
+            with self.assertRaisesRegex(tess.Refusal, "not a directory"):
+                tess.run(environ={}, root=root, out=out)
+            self.assert_no_client()
+
 
 class Convert(unittest.TestCase):
     def test_m_to_mm_and_vertex_merge(self):

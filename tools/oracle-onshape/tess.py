@@ -188,6 +188,8 @@ def run(environ=None, root=ROOT, out=None):
     if not any(p.stem == "sphere" for p in step_paths):
         raise Refusal("fixtures/step has no sphere.step: the unit check would be skipped")
     out = pathlib.Path(root) / "fixtures" / "step" if out is None else pathlib.Path(out)
+    if out.exists() and not out.is_dir():
+        raise Refusal(f"{out} exists and is not a directory: pass --out <empty dir>")
     # Before any Onshape call: a committed golden is never overwritten.
     for step_path in step_paths:
         target = out / (step_path.stem + ".tess.json")
