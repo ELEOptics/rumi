@@ -197,7 +197,7 @@ Proves: O3
 | [#1184] (CR [#1167], round 2) | `face.rs` shifts each hole loop by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre (spec E4-05 step 3), so a hole across a closed direction's end is cut out | the user's accept on [#1183] because a hole one period from its outer ring gives a wrong mesh with no error; considered `NotImplemented` for such holes, which leaves step 3 partly unbuilt | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/tests/periodic.rs` | `periodic.rs`: a closed-direction face whose outer loop crosses the domain end, with a hole one period away, meshes watertight with the hole cut out | [#1172] |
 | [#1186] (CR [#1185]) | `rumi-mesh-surf` README: the Status line names the hole-loop shift (by whole periods to the copy nearest the outer ring's (u, v) bounding-box centre) | the stale doc [#1184]'s worker reported, because the README states what `mesh` does; considered folding it into [#1184], whose Files omit the README | `crates/rumi-mesh-surf/README.md` (Status line) | none (docs; the gate) | [#1184] |
 
-### M4: Matched to Onshape GitHub: `P1077 M4: Matched to Onshape`
+### M4: Matched to Onshape ✅ done 2026-10-26 GitHub: `P1077 M4: Matched to Onshape`
 
 Demo: `python3 -I tools/oracle-onshape/tess.py --out "$(mktemp -d)"` (exit 0, one `<stem>.tess.json` per fixture with its document and
 microversion ids, the sphere's facet radii within the chord), then `cargo test -p rumi-mesh-surf --test onshape` with
@@ -410,6 +410,10 @@ One bullet per entry (bare lines render as one paragraph).
   order, wave dispatch).
 - 2026-10-26 headless: review M4 round 4: 0 blocking; carried CRs resolved. Backlog [#1207] into M4, so round 5
   follows. Counts: 2+3, 1+3, 0+2, 0+1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-26 headless: review M4 round 5: 0 blocking, nothing pulled in. M4 accepted: O4 has a machine oracle
+  (`fixture` Onshape `tessellatedfaces` goldens recorded live by `tess.py` in [#1095]), `meshes_match_onshape_tessellation`
+  green in the full gate and `scripts/test-scripts.sh` printing `oracle-onshape: pass` (row: Choose, add or reorder rows
+  (`/roadmap next`), milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1004]: https://github.com/ELEOptics/rumi/issues/1004
