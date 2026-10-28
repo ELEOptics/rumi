@@ -38,6 +38,30 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Orientation {
     }
 }
 
+/// Exact sign of the in-sphere test: `Positive` when `e` lies strictly inside the circumsphere of the tet
+/// `a, b, c, d`, `Negative` when strictly outside, `Zero` when the five points are cospherical.
+///
+/// Precondition: `abcd` is positively oriented in the rumi sense (`orient3d(a, b, c, d)` is not
+/// `Negative`); a negatively oriented tet would flip the answer. Checked by `debug_assert!`.
+pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orientation {
+    debug_assert!(orient3d(a, b, c, d) != Orientation::Negative);
+    let c3 = |p: Point3| robust::Coord3D {
+        x: p.x.value(),
+        y: p.y.value(),
+        z: p.z.value(),
+    };
+    // `robust` needs its own positive order, which is rumi-`Negative`: swapping `a` and `b` flips the
+    // orientation. Its sign is exact, so comparing it with 0 is not a tolerance decision.
+    let s = robust::insphere(c3(b), c3(a), c3(c), c3(d), c3(e));
+    if s > 0.0 {
+        Orientation::Positive
+    } else if s < 0.0 {
+        Orientation::Negative
+    } else {
+        Orientation::Zero
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +81,16 @@ mod tests {
         assert_eq!(orient3d(o, x, y, z), Orientation::Positive);
         assert_eq!(orient3d(o, y, x, z), Orientation::Negative);
         assert_eq!(orient3d(o, x, y, p(0.3, 0.7, 0.)), Orientation::Zero);
+    }
+
+    #[test]
+    fn insphere_signs_inside_outside_and_cospherical() {
+        let (o, x, y, z) = (p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.));
+        assert_eq!(
+            insphere(o, x, y, z, p(0.5, 0.5, 0.5)),
+            Orientation::Positive
+        );
+        assert_eq!(insphere(o, x, y, z, p(2., 2., 2.)), Orientation::Negative);
+        assert_eq!(insphere(o, x, y, z, p(1., 1., 1.)), Orientation::Zero);
     }
 }
