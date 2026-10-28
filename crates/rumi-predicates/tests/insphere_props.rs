@@ -180,7 +180,6 @@ fn ids() -> impl Strategy<Value = [usize; 5]> {
 
 proptest! {
     #[test]
-    #[ignore = "#1225: insphere_sos not implemented"]
     fn insphere_sos_matches_exact_or_perturbation(a in five(), ids in ids()) {
         let Some((p, ids)) = oriented(a, ids) else { return Ok(()); };
         let want = exact_insphere(&p);
@@ -193,7 +192,6 @@ proptest! {
     }
 
     #[test]
-    #[ignore = "#1225: insphere_sos not implemented"]
     fn insphere_matches_exact(a in five(), ids in ids()) {
         let Some((p, _)) = oriented(a, ids) else { return Ok(()); };
         prop_assert_eq!(orient3d(p[0], p[1], p[2], p[3]), Orientation::Positive);
