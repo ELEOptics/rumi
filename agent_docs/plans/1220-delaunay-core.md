@@ -123,6 +123,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 [#1221] (user): rational
 - 2026-10-28 headless: plan critic (Fable 5.1) applied: M1 reordered so the skipped O1 tests compile (`insphere` first, `insphere_sos`'s signature with the tests), the full `TetError` in M2's first item; the Delaunay check and O2 allow `Zero` (on the hull, cospherical); the ghost-tet `Zero` rule in the spec and M3; `insphere`'s orientation precondition; the dev-dependencies listed, no `num-traits` or `rand`; the tet store split from insertion (15 items); filler Approach cells given alternatives; the spec named `E4-06-delaunay-core.md`; O3's Gmsh comparison owned by the M3 demo (row: Choose, add or reorder rows).
 - 2026-10-28 headless: approved, no contested Approach cells (row: Choose, add or reorder rows).
+- 2026-10-28 [#1245] (user): approve
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -143,4 +144,5 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1234]: https://github.com/ELEOptics/rumi/issues/1234
 [#1235]: https://github.com/ELEOptics/rumi/issues/1235
 [#1236]: https://github.com/ELEOptics/rumi/issues/1236
+[#1245]: https://github.com/ELEOptics/rumi/issues/1245
 [#362]: https://github.com/ELEOptics/rumi/issues/362

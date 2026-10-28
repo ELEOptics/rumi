@@ -1,6 +1,6 @@
 # E4-06 ([#1226]): Delaunay core
 
-- Status: draft
+- Status: approved 2026-10-28 ([#1245])
 - Source: Bowyer, "Computing Dirichlet tessellations", Comput. J. 24 (1981); Watson, "Computing the n-dimensional
   Delaunay tessellation with application to Voronoi polytopes", Comput. J. 24 (1981); Devillers, Pion, Teillaud,
   "Walking in a triangulation", Int. J. Found. Comput. Sci. 13(2) (2002), the remembering stochastic walk; Edelsbrunner
@@ -229,3 +229,4 @@ acceptance tests use 1000 points or fewer.
 [#1230]: https://github.com/ELEOptics/rumi/issues/1230
 [#1231]: https://github.com/ELEOptics/rumi/issues/1231
 [#1232]: https://github.com/ELEOptics/rumi/issues/1232
+[#1245]: https://github.com/ELEOptics/rumi/issues/1245
