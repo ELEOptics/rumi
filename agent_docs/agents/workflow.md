@@ -59,7 +59,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    gives "Merge a plan PR that `director/merge.sh` accepts" to `director` in its Decision rights, the orchestrator
    merges instead, only through `director/merge.sh`.
    It merges with `--merge` only when the PR is open and ready, the local head is the pushed PR head, the base is an
-   ancestor of it, the tree is clean, every milestone has a `Review M<k>: 0 blocking` comment, `check.sh` is green,
+   ancestor of it, the tree is clean, every milestone has a last `Review M<k>:` comment by a trusted author (ADR-0016) that says `0 blocking` (`can't read the run's GitHub login` when `gh api user` fails), `check.sh` is green,
    no check on the PR head is failing or pending (`not merged: CI <name> is <word>`; a rollup it can't read is `can't read the PR head's checks`),
    the net diff touches no security trigger (dependency manifests, `*.env*`, `settings.json`, `*.plist`, paths under
    `auth/`, `crypto/`, `secret(s)/`, `migration(s)/`, `hook(s)/`, `.githooks/`, `.github/workflows/`, lock files, and
@@ -110,7 +110,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
     one whose word is not `done` or `active`, in roadmap order, whatever the word, before any claimable `next` row, so their
     order in the roadmap is its work order; `/roadmap` never marks a pinned row `next` or picks it. The row pin outranks a claim:
     an open plan whose row is pinned is worked only by its host, and any Mac's tick deletes a claim on a pinned row, and a row
-    claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin. A cell `<word> (<context>) on <host>` (`<host>` on the Director line, word not `done`) is read as a pin to `<host>` all the same and logged `malformed pin`: write the strict form, `<word> on <host>`, with the context elsewhere in the row.
+    claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin. A near-miss cell, `<word> (<context>) on <host>` (the context optional, nesting and a stray `on` inside it are context, spaces around it optional and more than one before `<host>`), where the word is not `done` and `<host>` is on the Director line in any case (`next(after V) on mac-b`, `next (after V)  on mac-b`, `next on Mac-B`), is read as a pin to the host in the Director line's spelling all the same and logged `malformed pin`: write the strict form, `<word> on <host>`, with the context elsewhere in the row.
     To pin a row, end its Status cell with ` on <host>` in a commit to the default branch; to unpin it, delete that. The tag
     stays through every Status write (`/plan`'s `active`, `/orchestrate`'s `done`), and `/roadmap` leaves a pinned row's cell alone. Re-pin an `active` row only while no Mac runs it (`status.sh`).
 - **Between plans**: no open plan and no `next` row runs `/roadmap headless`, which picks the next row itself
@@ -152,7 +152,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   in `roadmap.md`, the director skips the repo until #<e> has an answer, and the run that applies it clears
   the line.
 - **Answer** with a comment `decision: <choice> <code>`, `<choice>` a word from the Choice column, e.g.
-  `decision: drop <code>`. The prefix matches in any case; the code is case-sensitive and must be the last word. It comes
+  `decision: drop <code>`, from an approver's login (`APPROVERS` in `settings.env`; ADR-0016). A `decision:` comment by any other login
+  gets one "Not applied: `<login>` is not an approver" reply, with or without the code, and is never applied. The prefix matches in any case; the code is case-sensitive and must be the last word. It comes
   only in the push, and no file keeps it (an agent could read it); lost it? Pushover's message history.
   A `decision:` comment without the right code gets one "Not applied" reply, and so does one that ends in the
   code but doesn't start with `decision:` (it is never applied). The next run applies the answer
