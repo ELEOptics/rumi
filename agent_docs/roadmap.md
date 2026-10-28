@@ -5,8 +5,10 @@ Goal: the geometry, meshing and thermal-structural half of STOP (structural-ther
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
 phos wraps phos-core and rumi in a GUI (ADR-0017). Architecture and data flow: `README.md`.
-ADRs: 0001–0028 (0001, 0002, 0003 and 0008 superseded in part by 0015, 0013, 0028 and 0014). 0006, 0007, 0009–0021 and 0023–0028
-accepted (0003, superseded in part: port the ON_Brep data model, go at O's M1 [#801], its `rumi-step`-on-`ruststep` clause replaced by 0028's own Part 21 reader; 0026: a `BrepChecker` taken by `BrepBuilder::new`, debug builds
+ADRs: 0001–0032 (0001, 0002, 0003 and 0008 superseded in part by 0015, 0013, 0028 and 0014). 0006, 0007, 0009–0021 and 0023–0032
+accepted (0029 and 0030: B-spline mass properties match OCCT and Onshape to 1e-2, accepted at Q's M3 on [#1019] and [#1042];
+0031: the per-face CDT's orientation and in-circle decisions are spade's, ADR-0007's one exception, and 0032: an untagged face
+meshes under `brep:<face index>`, both accepted at T's M2 on [#1135]; 0003, superseded in part: port the ON_Brep data model, go at O's M1 [#801], its `rumi-step`-on-`ruststep` clause replaced by 0028's own Part 21 reader; 0026: a `BrepChecker` taken by `BrepBuilder::new`, debug builds
 check after `build()` and every mutator; 0027: per-entity tolerances, widened by `build()` to the gaps it finds; 0016: in-house solvers on faer, CalculiX as the external oracle; 0017: aurora renamed phos-core; 0018: field export;
 0019: mount idealizations; 0020: materials by value; 0021: the validate check list grows; 0023: the triplet's optical faces are
 phos-core's interface indices `opt:0`–`opt:5`; 0024: quadratic tets as mid-edge arrays beside the corner arrays, accepted at
@@ -32,8 +34,8 @@ workflow.md TDD > Oracles). Agents propose the oracles; the user approves the co
 | R2 | Trustworthy solvers: thermal and structural converge at Tet4's rate; source and body force match closed forms; solver sourcing decided | `property` MMS observed order (L2 ≥ 1.8, H1 ≥ 0.9; Brenner and Scott ch. 4–5); `closed-form` rod with generation, gravity column; `user` ADR-0016 at the M1 demo | B ([#25]); K (bending) |
 | R3 | Fields on the sample lens assembly's `opt:` faces, in a form phos-core reads (E7 exit criterion) | `fixture` the scripted triplet (`fixtures/step/triplet.py`, ADR-0022; the user pre-authorized a synthetic fixture for R3 on 2026-10-11, so the oracle changed with the pick: review 2026-10-11 finding 9) with its face-tag expectations, `closed-form` each optical face's meshed area against its spherical cap; the Onshape STEP (E1-07, `Cooke Triplet Barrel Demo.step`) is "CAD healing"'s fixture; `user` phos-core reads the exported fields | C, D, E, G, H, I, J; M (CAD healing) |
 | R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation, named `rug` at approval; `rug` is LGPL-3.0+, so OQ-11 asks the user for the reference (default `num-rational`); `property` mesh checker invariants (Euler, conformity, orientation) | F (checkers, gate); R (toolchain pin); S (immutable-test gate); Volume mesher (predicates, E2-06) |
-| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through Gmsh's `occ` kernel (`rumi_mesh_gmsh::step_import`, ADR-0004) (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11); N's NURBS evaluator oracle is proposed by its planner and approved by the user with the E1-05 spec (approved on [#741]: `reference` truck-geometry 0.5, `closed-form` the circle and cylinder); O's B-rep checker oracle likewise, with the E1-06 spec | N (NURBS core); O (B-rep core); P (STEP reader); Q (B-rep queries); Volume mesher (E1-08's corpus: the 90%) |
-| R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | T (Surface mesher); Volume mesher |
+| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through Gmsh's `occ` kernel (`rumi_mesh_gmsh::step_import`, ADR-0004) (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11); N's NURBS evaluator oracle is proposed by its planner and approved by the user with the E1-05 spec (approved on [#741]: `reference` truck-geometry 0.5, `closed-form` the circle and cylinder); O's B-rep checker oracle likewise, with the E1-06 spec | N (NURBS core); O (B-rep core); P (STEP reader); Q (B-rep queries); U (B-rep healing); Volume mesher (E1-08's corpus: the 90%) |
+| R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | T (Surface mesher); U (B-rep healing); Volume mesher |
 | R7 | A fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (E8 exit) | `user` the human watches a fresh-agent run | L |
 
 ## Plans
@@ -78,7 +80,8 @@ on any machine that updates), touches nothing plan [#965] lists, so it is its ow
 [#1063], is in `scripts/`, which plan [#965] does not list, so it is its own row, beside Q (Change log). T is "Surface mesher"
 (`/roadmap next`, 2026-10-24, headless on MacMini2): the order as written; Q done on PR [#980], R on [#1040], S on [#1069], no plan
 open; its first milestone takes the one bug plan [#965] left ([#1058]), and its E3-11 goldens come through the Onshape API, as Q's
-masses did (PR [#980]).
+masses did (PR [#980]). U is "B-rep healing" (`/roadmap next`, 2026-10-27, headless on MacMini1): the order as written; T done on
+PR [#1096], no plan open; its first milestone takes the one verified bug plan [#1077] left ([#1154], `closest_point` on a Cooke edge).
 
 ### rumi v1
 
@@ -110,8 +113,8 @@ After v1. Replaces the Gmsh and OCCT subprocess path with rumi's own; ADR-0003, 
 | Q | [#965] | B-rep queries (toward R5; `/roadmap next` 2026-10-18: the order as written, P done on PR [#850]; the row since the 2026-10-16 split). After P: its queries run on the `rumi-brep` entities `rumi-step` builds from every `fixtures/step/*.step`, and `rumi-step`'s `summarize` (today's bbox, `crates/rumi-step/src/summary.rs`) becomes their client. First milestone, the verified bugs plan [#834] left, as D, E, G, I, M, N, O and P took the previous plan's: [#866] (`mesh.py:189` calls a bare `gmsh.initialize()`, so every `mesh_step` run reads the user's `~/.gmshrc` and `~/.gmsh-options`: the reviewer's probe doubled `bar.step`'s bbox with `Geometry.OCCScaling = 2` in `HOME`; fails open, a silently wrong mesh; [#863] fixed `step_import.py` only; `mesh.py` is hashed into the run id, so the fix re-ids every mesh run, and no test pins one, checked 2026-10-18) and [#920] (`summarize`'s box is exact only when a quadric's frame X axis lies on a world axis: the reviewer's rotated `sphere.step` reads ±9.99937 against ±10, 630 times `ORACLE_BBOX`; every fixture's frame has X = (1,0,0), so no test fails today). [#920] is E3-05's bbox, so the bbox item carries it with [#915] (a uniform 192-grid, not E3-06's knot grid, and `orient3d` on lifted points, not the spec's `orient2d`: a public knot accessor on `rumi-nurbs::Surface`, or the spec says so), [#921] (37k samples per curved face, 4.4 s on the triplet in debug) and [#922] (unwrapped pcurves leave the periodic domain, so a grid sample can miss part of a face), and [#887] with it (`summarize(model, free_curves)` makes its caller parse the file twice; E3-06 has `StepModel::summary`). Plus the Core corrections the plan lists, as P listed [#832] and ADR-0004 (the user approves them with the plan): [#910] (E3-06's `Unsupported` row omits the unreached solid, `MAPPED_ITEM` and nested NAUO cases `read` refuses) with [#883]'s spec items no code owns yet (`StepModel::{free_curves, file_uncertainty, length_unit}` and `summary`: implemented here or struck from the spec), and [#858] (ADR-0016:24 still names pythonocc as the CAD oracle; ADR-0004 accepted Gmsh's `occ` kernel on [#837]: one correcting line, superseding nothing). Then E3-05 [SPEC] (`agent_docs/specs/E3-05-brep-queries.md` from the template: bbox (the knot grid, and the analytic axis extremes [#920] needs), point-on-face, closest point by Newton on the surface (`rumi-nurbs` inversion, as `pcurve::fit` uses it), face normal, edge tangent, mass properties (area, volume, centroid) by the divergence theorem over the trimmed faces, with the quadrature named and its tolerances in `rumi-core::tolerance`; the user approves it on the issue, ADR-0012), E3-08's area and volume (`step_import` records per-solid area and volume, `getMass` on dimensions 2 and 3, as a new field of `fixtures/step/*.oracle.json`, the seven re-recorded, existing fields unchanged; `agent_docs/oracles/` is Core, listed in the plan; then for each fixture `rumi-step`'s per-solid area and volume match the oracle's within `rumi-core::tolerance` constants; the Cooke's B-spline faces are the hard case), E3-11's mass properties [HUMAN] (Onshape volume, area and centroid per fixture in `fixtures/<name>.props.toml`, `agent_docs/oracles/onshape-manual.md` step 4; the planner says what and when; its tessellation goldens are "Surface mesher"'s). No consumer switches to `rumi-brep` in Q: the Gmsh path stays v1's. Size: P ran 66 items against 16 planned, mostly review and CR fixes (PR [#850]), so the planner budgets for that shape; the planner splits milestones, not the row; if the plan outgrows the cap it escalates as plans [#60] and [#133] did | The E3-05 spec is approved; area, volume and centroid of every `fixtures/step/*.step` match OCCT (through Gmsh's `occ` kernel) and Onshape within `rumi-core::tolerance` constants in the local gate; `summarize`'s bbox is exact on a rotated-frame quadric, in one parse; `mesh_step` ignores the user's Gmsh option files, with a test as `step_import_isolation.rs`; the E3-06 amendment and ADR-0016's line are approved with the plan | done 2026-10-24 |
 | R | [#1036] | Toolchain pin (R4, the gate; `/roadmap next` 2026-10-24, headless on MacMini2: Q is open on another Mac (plan [#965], claim `Q`), no row as written is independent of it ("Surface mesher" consumes E3-05's queries and adds `rumi-core::tolerance` constants, Core, which Q edits; "Volume mesher" is after it), and the backlog's one verified bug touches nothing plan [#965] lists, so it is its own row, beside Q). [#1027] (the user, 2026-10-24): rustc 1.99.1 (stable since 2026-10-13) adds `clippy::chunks_exact_to_as_chunks`, so `scripts/check.sh` (`-D warnings`) is red at `crates/rumi-fem/src/elastic.rs:291` on any machine that updates and green on one that has not (the minis run 1.94.1), and the user pushed `073323d` with a plain `git push` to get past it: the gate's verdict depends on which machine runs it. One milestone, no Core: first `rust-toolchain.toml` at the repo root pinning one stable release with the `clippy` and `rustfmt` components (proposed: 1.99.1, the newest a machine of the user's runs; rustup 1.29 on the minis installs a named release on the first `cargo` call), then every clippy hit on that release listed (`cargo clippy --workspace --all-targets --keep-going -- -D warnings`: the issue's log shows one error, after which cargo starts no new job, so `rumi-thermal` and `rumi-structural`, which depend on `rumi-fem`, were never linted on 1.99.1, review 2026-10-24 finding 4) and each fixed in place (`elastic.rs:291` to `as_chunks::<3>()`, stable since 1.88, the workspace `rust-version`; the existing tests cover them), so the laptop, the minis and the director run the same lints and a toolchain bump is a deliberate change that fixes new lints in its own PR. Unchanged: `CLAUDE.md` ("stable Rust" stays true and the file documents itself; review finding 2), `rust-version = "1.88"` in `Cargo.toml` (the MSRV phos-core builds against), `ci.yml` (CI is off; rustup ranks `rust-toolchain.toml` above the default `dtolnay/rust-toolchain@stable` sets) and `scripts/` (`cargo` reads the file through rustup; no script names a toolchain). The same `elastic.rs` hunk on Q's branch, which is where the laptop saw the red gate and which catches up with `main` only at plan end, is a CR on plan [#965] (its orchestrator's or the user's); the identical hunk merges cleanly (finding 9). Absorbs nothing: no backlog issue names `rumi-fem` or the toolchain | `rustc --version` and `cargo clippy --version` in the clone name the pinned release and the full `scripts/check.sh` is green, on the Mac that runs the plan and on the laptop, whose output the user posts on the PR at the demo [HUMAN]; `elastic.rs` is on `as_chunks` and the laptop's red run on [#1027] is green | done 2026-10-24 |
 | S | [#1066] | Immutable-test gate (R4, the gate; `/roadmap next` 2026-10-24, headless on MacMini2, a row beside Q, which is at its plan end on another Mac: Change log). [#1063] (review of PR [#1040], finding 2; shown at `48c2d5d`): `scripts/check-immutable.sh` flags only a removed assertion-macro line, a removed tolerance const and a removed literal `let`, so a diff that deleted the whole `#[test] fn displacement_is_one_triple_per_node_in_node_order`, whose one check is a helper call (`assert_field(...)`), exited 0 and went through the gate (CR [#1061], restored by [#1062]): the check ADR-0011 rests on passes the change it exists to refuse. One milestone, two items. The fix keys on test names, not diff lines: the set of `#[test]`-attributed `fn` names in the base tree against the same set at `HEAD` (`git grep -A1 '#\[test\]'` on each, no build; libtest's `--list` is the alternative if the plan accepts building the base tree), and any name that disappears fails the check unless the PR carries `tests-changed-approved`, so a rename is a labelled change. A removed-`#[test]`-line rule would not do: the script excuses a removed line when an identical one is added elsewhere ("each added line excuses one removed copy"), every `#[test]` line is identical, and `48c2d5d` added `per_node_groups_three_dofs_in_order` in the same diff (review 2026-10-24 finding 7); the awk lexer (`islit`, `letscan`) is not extended. Its test is a new `scripts/tests/check-immutable-*.test.sh` in `48c2d5d`'s shape, one test deleted and another added in the same diff (ADR-0011: no existing script test is edited). Then [#452] (a longer label name does not count as approval: a new case in the label test). S lists `scripts/check-immutable.sh`, so it raises OQ-12 at scoping, as its Discussion says; the default stands (patch only what fails open on a form the tree has; the lexer gaps wait, none has a form in `crates/`) unless the user picks ast-grep, and the gaps stay in Deferred with [#324], [#364] and [#362] (review findings 1–3). `scripts/` is Core: listed in the plan for the user's approval, as F, G, I and N listed it, the one decision the row asks of the user. Not in the row: [#1057] (its `tools/oracle-onshape` half is on Q's branch and its `tools/render` half needs pyvista, which `setup.sh` does not install: Deferred), `CLAUDE.md`, `rust-toolchain.toml` and every crate (the row shares no file and no Core path with plan [#965]) | On `48c2d5d`'s diff shape (one `#[test]` deleted, another added), `scripts/check-immutable.sh` exits non-zero naming the deleted test, and exits 0 when the PR carries `tests-changed-approved`; [#452]'s longer label name exits non-zero; `scripts/test-scripts.sh` and the full gate green | done 2026-10-24 |
-| T | [#1077] | Surface mesher (toward R6; `/roadmap next` 2026-10-24, headless on MacMini2: the order as written, Q done on PR [#980], R on [#1040], S on [#1069], no plan open). After Q: the per-face mesher runs on E3-05's queries over the `rumi-brep` entities `rumi-step` builds from every `fixtures/step/*.step`. E4-05; the loop-orientation (winding) checker O cut (plan [#774] Non-goals: a curved loop's winding is a sampled area sum, not one `rumi-predicates` decision, and the mesher needs it in parameter space); E3-11's tessellation goldens, read through the Onshape API at a fixed chord and angle tolerance and hashed, as Q read the masses (PR [#980]: an agent with the keys and `tools/oracle-onshape`, so the [HUMAN] step is the keys; the planner verifies the tessellated-faces endpoint and its tolerance parameters against the Onshape docs before the spec names it); E3-10 [SPEC] (minimal healing: sew faces within tolerance, fix trim gaps, report what changed; E4-14's v2 half, after E3-04's tolerance model; its consumer is this mesher on real exports). First milestone, what plan [#965] left, as D, E, G, I, M, N, O, P and Q took the previous plan's: [#1058] (`crates/rumi-brep/src/mass.rs`: a trim loop crossing the closed domain end after one shift is `Failed`, not integrated; fails closed, no fixture has the form; the mesher walks the same loops in parameter space, so the loop walk and the mass integration share the fix or the fixture). Absorbs [#987] (the Cooke's bbox takes about 4 s on the knot grid × `orient3d` winding; the per-face loop needs the summary well under a second, its Deferred condition) and [#1057] (no gate runs `tools/oracle-onshape`'s or `tools/render`'s unittest suites; `scripts/test-scripts.sh` is Core: the goldens edit `tools/oracle-onshape`, so the row that edits it adds its tests to the gate; `tools/render`'s half needs pyvista, which `scripts/setup.sh` does not install, so it runs from a render venv or skips with exit 77, review 2026-10-24 finding 10). The `query.rs` leftovers ([#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989]) ride with the plan if it lists `query.rs` or spec E3-05 (Deferred)  Planned 2026-10-24 as plan [#1077] (headless): E3-10 and the gap-sewing exit moved to "B-rep healing", the row after it; "matched to OCCT" is OCCT's mass properties; [#987] stays deferred (its condition does not hold for a CDT mesher) | Watertight surface meshes of the fixtures, matched to OCCT's mass properties and Onshape's tessellation | done 2026-10-26 |
-| B-rep healing |  | E3-10 [SPEC] (toward R5 and R6; split from T on 2026-10-24 when plan [#1077] was scoped: T as written was two specs and about 30 items). After T: minimal healing in `rumi-brep` (sew faces within tolerance, fix trim gaps, report what changed; after E3-04's tolerance model, ADR-0027), its consumer `rumi-mesh-surf` on real exports; needs a fixture with a gap (a scripted one, or a real export) | A fixture with a gap sews and reports what changed, and then meshes watertight | later |
+| T | [#1077] | Surface mesher (toward R6; `/roadmap next` 2026-10-24, headless on MacMini2: the order as written, Q done on PR [#980], R on [#1040], S on [#1069], no plan open). After Q: the per-face mesher runs on E3-05's queries over the `rumi-brep` entities `rumi-step` builds from every `fixtures/step/*.step`. E4-05; the loop-orientation (winding) checker O cut (plan [#774] Non-goals: a curved loop's winding is a sampled area sum, not one `rumi-predicates` decision, and the mesher needs it in parameter space); E3-11's tessellation goldens, read through the Onshape API at a fixed chord and angle tolerance and hashed, as Q read the masses (PR [#980]: an agent with the keys and `tools/oracle-onshape`, so the [HUMAN] step is the keys; the planner verifies the tessellated-faces endpoint and its tolerance parameters against the Onshape docs before the spec names it); E3-10 [SPEC] (minimal healing: sew faces within tolerance, fix trim gaps, report what changed; E4-14's v2 half, after E3-04's tolerance model; its consumer is this mesher on real exports). First milestone, what plan [#965] left, as D, E, G, I, M, N, O, P and Q took the previous plan's: [#1058] (`crates/rumi-brep/src/mass.rs`: a trim loop crossing the closed domain end after one shift is `Failed`, not integrated; fails closed, no fixture has the form; the mesher walks the same loops in parameter space, so the loop walk and the mass integration share the fix or the fixture). Absorbs [#987] (the Cooke's bbox takes about 4 s on the knot grid × `orient3d` winding; the per-face loop needs the summary well under a second, its Deferred condition) and [#1057] (no gate runs `tools/oracle-onshape`'s or `tools/render`'s unittest suites; `scripts/test-scripts.sh` is Core: the goldens edit `tools/oracle-onshape`, so the row that edits it adds its tests to the gate; `tools/render`'s half needs pyvista, which `scripts/setup.sh` does not install, so it runs from a render venv or skips with exit 77, review 2026-10-24 finding 10). The `query.rs` leftovers ([#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989]) ride with the plan if it lists `query.rs` or spec E3-05 (Deferred) Planned 2026-10-24 as plan [#1077] (headless): E3-10 and the gap-sewing exit moved to "B-rep healing", the row after it; "matched to OCCT" is OCCT's mass properties; [#987] stays deferred (its condition does not hold for a CDT mesher) | Watertight surface meshes of the fixtures, matched to OCCT's mass properties and Onshape's tessellation | done 2026-10-26 |
+| U |  | B-rep healing (toward R5 and R6; `/roadmap next` 2026-10-27, headless on MacMini1: the order as written, T done on PR [#1096], no plan open; split from T on 2026-10-24 when plan [#1077] was scoped: T as written was two specs and about 30 items). After T: its consumer is `rumi-mesh-surf` on real exports, and its sew runs on E3-05's queries. First milestone, the verified bug plan [#1077] left, as D, E, G, I, M, N, O, P, Q and T took the previous plan's: [#1154] (`rumi_brep::query::closest_point` on the Cooke's solid 3, face 0 returns `distance` up to 4.7e-2 mm for points on edge 0's own 3D curve, 3.1e-2 mm at parameter 999/1000, while edges 1 and 2 give 4e-15: the edge candidate's nearest-sample search or its ranking misses; and an edge candidate's `distance` is to the edge point, not to the surface at the returned uv, so O3's node-on-face assertion in `crates/rumi-mesh-surf/tests/fixtures.rs` would not see a 1 µm gap; seen by [#1152]'s worker, outside its Files; the sew's closest point is the same query). That item lists `query.rs`, so the `query.rs` leftovers whose lines its fix rewrites ride with it ([#1005], [#1012], [#1013], [#989], [#1007], [#1003]; [#1004]'s `point_on_face` wording is a spec E3-05 edit, Core, listed in the plan as Q listed [#910]); the rest keep their Deferred rows. Then E3-10 [SPEC] (`agent_docs/specs/E3-10-brep-healing.md` from the template: sew faces within tolerance, fix trim gaps, report what changed; after ADR-0027's per-entity tolerances, which `build()` already widens to the gaps it finds and lists in `BrepBuilder::widened()` (E1-06 spec, Propagation); the user approves it on the issue, ADR-0012, with one decision bundled into that escalation: whether healing moves geometry (a vertex, a re-fitted pcurve) or only tolerances and the report, since a moved optical face changes the fields rumi exists to deliver). Its fixtures with a gap: the Cooke as exported (solid 3, edge 0 lies 1.25 µm off its face, past `BREP_DEFAULT` 1 µm, which T widened to `IMPORT_COOKE` 2 µm: CRs [#1153], [#1156]), the six `rumi-brep` test fixtures whose 3D edge curves are off their faces ([#1158]), and one scripted fixture built as `fixtures/step/cutters.py` builds its STEP, with a gap past the import ceiling, which `rumi-step` refuses today (`ToleranceAboveCeiling`, E3-06 spec) and reads after healing; no corpus model (E1-08 is "Volume mesher"'s). Conditional absorbs, in the files its items rewrite: [#1102] if the plan lists `crates/rumi-validate/src/brep/tolerance.rs`; [#1059] if `mass.rs` changes with behaviour; [#1122] and [#1178] if it lists spec E4-05 (Core); [#1127], [#1187] if `face.rs` changes with behaviour. Size: P, Q and T each ran about four times their planned items (PR [#1096]: 19 planned, 67 items, 37 CRs), so the planner budgets for that shape; the planner splits milestones, not the row; if the plan outgrows the cap it escalates as plans [#60] and [#133] did | The E3-10 spec is approved; `closest_point` returns a distance within `BREP_DEFAULT` for points on every Cooke edge's own curve, with the returned uv on the surface within the same tolerance, in the local gate; the scripted gap fixture, refused by `rumi-step` today, sews and reports what changed, then meshes watertight through `rumi-mesh-surf` with mass properties matching OCCT's within the E4-05 bounds; the Cooke's healed mesh still passes O3 and O4 | next |
 | Volume mesher |  | R6: E4-06–E4-12, E1-08 (corpus); E2-06 and the Delaunay checker of E4-02 (from F, review 2026-10-06: v1 calls neither; OQ-11 picks their exact reference); Gmsh stays as fallback | E4 exit criterion; predicates pass adversarial suites against OQ-11's reference; ADR-0005 verdict | later |
 
 Not on a row: E4-13 (axisymmetric mesher, waits for Hex elements), E5-06 (transient, v1.1).
@@ -157,6 +160,7 @@ Per row, the signal that makes the agent stop and ask the user whether to pivot.
 | Q / R5 | E3-08's area or volume on a fixture with B-spline faces (the Cooke) still misses the oracle's beyond its `rumi-core::tolerance` constant after the plan has refined the quadrature once by CR, or needs E3-07's `tessellate` to get there (the row is Q since 2026-10-18). Fired 2026-10-18 at M3's mass item ([#977]): a Cooke lens centroid missed `MASS_OCCT_BSPLINE_REL` 1e-4 by 5.0e-3 and the quadrature was not the cause (8 and 16 extra Gauss points agree to 1e-9), so no refinement would reach it; the user answered widen on [#1019] (CR [#1018] accepted: 1e-2, with E3-05's loop-orientation erratum, recorded by [#1029] in the spec and ADR-0029 on the plan branch) | compare mass properties on the analytic fixtures only and leave the Cooke's to "Surface mesher" (tessellate and sum), widen the constant (a tolerance change is the user's), or continue? |
 | S / R4 | The name-set check flags a moved test on a PR with no deleted test more than once across the plan's own branch and the open plan PRs it is run against (a false positive per PR: the check is noise and will be labelled around; a rename is a hit by the row's Scope, reworded 2026-10-24 as PR [#1069] asked) (the row is S since 2026-10-24). Measured at S's demo 2026-10-24: 0 on its branch and PR [#980]; did not fire | require the label on every rename, key on test bodies instead of names, or continue? |
 | T / R6 | Per-face meshes of a fixture cannot be made watertight across shared edges after the plan has snapped to shared edge samples once by CR (Risks: edge-first meshing), or a trimmed B-spline face of the Cooke does not triangulate in parameter space without a Steiner point on a trim boundary (the row is T since 2026-10-24) | mesh edges first (one sample set per edge, faces conform to it), take Gmsh's `tessellate` (E3-07) as v2's surface mesh and keep the row to the checkers, or continue? |
+| U / R5 | Healing moves a Cooke optical face's area, volume or centroid beyond `MASS_OCCT_BSPLINE_REL`, or the healed Cooke fails O3's watertight test, after the plan has limited the sew to tolerances once by CR; or no scripted gap that `rumi-step` refuses today (`ToleranceAboveCeiling`) can be built within the fixture milestone, so healing has nothing to heal beyond ADR-0027's widening (the row is U since 2026-10-27) | report-only healing (widen and report, no geometry change), wait for the corpus (E1-08) as its fixture, or continue? |
 | R / R4 | With the pin merged, `rustc --version` in the clone differs from the pinned release on any of the three machines (the laptop, MacMini1, MacMini2): its `cargo` is not rustup's (a Homebrew Rust), or rustup could not fetch the release there, so its gate still runs its own stable | require rustup in `CLAUDE.md`'s Setup line (the operator installs it; Core), pin the oldest stable the machines share with the lints fixed only, or continue? |
 
 ## Shared tables
@@ -200,6 +204,13 @@ first (Risks: API churn).
 then mutated: `Brep::move_vertex` is the only mutator so far, and `flip_trim`, `remove_face` and `set_trim_curve` from E1-06
 wait for a consumer (plan [#774], CR [#803]). A row that adds a mutator ends it with `debug_check` (ADR-0026: debug builds run
 `rumi_validate::BrepChecks` after `build()` and every mutator, release builds do not).
+
+A tool that calls a live service refuses every unknown argument from its first item, `--help` included: in plan [#1077]'s M4 the
+reviewer ran `tess.py --help`, which created seven Onshape scratch documents, and the refusals took five review rounds ([#1193],
+[#1201], [#1205], [#1207]; PR [#1096]). `rumi-mesh-surf` (plan [#1077]) meshes every fixture watertight from `rumi-brep`
+entities with spade's CDT (ADR-0031) and `brep:<i>` tags on untagged faces (ADR-0032); the Cooke needed its edge-to-face
+tolerance widened to `IMPORT_COOKE` 2 µm (CRs [#1153], [#1156]: real exports carry micrometre gaps), and `closest_point` misses
+on one of its edges ([#1154], row U). Rows of T's shape ran four times their planned items again (19 planned, 67 items, 37 CRs).
 
 ### Open questions
 
@@ -366,25 +377,36 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 | Issue | Waits for | Since |
 | -- | -- | -- |
+| [#1203] | the next plan listing `tools/oracle-onshape/tess.py` with the user's `tests-changed-approved` label (`--out` required drops the `parse_args([]) is None` assertion, ADR-0011); a bare run exits 1 today, which fails closed | 2026-10-27 |
+| [#1196] | the next plan listing spec E4-05 (Core: the bound per solid, an ADR-0011 change to O3 and O4 with the label, or the spec records per fixture, the user's); the worst error seen is 1e-3, so nothing passes only by the looser bound | 2026-10-27 |
+| [#1195] | the next item editing `crates/rumi-mesh-surf/tests/onshape.rs`: a new test that the golden part names equal the STEP product names with no duplicate (a new test needs no label); today's goldens are unique | 2026-10-27 |
+| [#1187] | nit: the next `crates/rumi-mesh-surf/src/face.rs` change with behaviour (a no-test refactor, which `check-tests-touched.sh` refuses alone); U, if its plan lists the file | 2026-10-27 |
+| [#1182] | gate time becomes the constraint (the reviewer recommends leaving the test; removing one is an ADR-0011 change with the label) | 2026-10-27 |
+| [#1178] | the next plan listing spec E4-05 or `face.rs`'s CDT insertion: implement step 4's uv scaling, or strike it from the spec (Core, the user's); the fixtures meet the chord without it and quality is R6's | 2026-10-27 |
+| [#1177] | nit: the next `crates/rumi-mesh-surf/src/edges.rs` change with behaviour (visibility only; plan [#1077] took it out of M3 for that reason) | 2026-10-27 |
+| [#1133] | `AngTol` gains an unchecked constructor, or the check is dropped as unreachable (no test can build the input: `AngTol::new` refuses it and the field is private) | 2026-10-27 |
+| [#1127] | nit: the next `face.rs` change with behaviour (plan [#1077] took it out of M2 for that reason); U, if its plan lists the file | 2026-10-27 |
+| [#1122] | a fixture with a void shell, or the next plan listing spec E4-05 (its Outputs line and the `rumi-validate` README say the same, Core); U, if its plan lists the spec | 2026-10-27 |
+| [#1102] | nit: the next item editing `crates/rumi-validate/src/brep/tolerance.rs`'s `PcurveOnEdge` with behaviour (no measured slowdown: 19.13 s against 19.09 s); U, if its plan lists the file | 2026-10-27 |
+| [#1078] | the next plan listing `scripts/setup.sh` (Core), or the user's CR: a render venv with pyvista pinned, or a pyvista-free half of the render tests; `scripts/tests/render.test.sh` skips with exit 77 until then | 2026-10-27 |
 | [#1075] | cure's managed lines: the fix is in the cure repo's `director/catchup.sh`, or the writers agree with its order (`main`'s link block is by number since the 8f538bd catch-up); the user's, as [#287] and [#79] | 2026-10-24 |
 | [#1016] | a rejected CR, kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-10-24 |
-| [#1058] | a fixture with a closed face trimmed across its domain end and no seam, or the next plan listing `crates/rumi-brep/src/mass.rs` (fails closed; no fixture has the form) | 2026-10-24 |
-| [#1059] | nit: the next item editing `crates/rumi-brep/src/mass.rs` or `query.rs` (a no-test refactor, which `check-tests-touched.sh` refuses alone; [#1005] and [#1012] wait on the same file) | 2026-10-24 |
+| [#1059] | nit: the next change to `crates/rumi-brep/src/mass.rs` or `query.rs` with behaviour (plan [#1077]'s M1 edited both without it, Change log 83a9611; [#1005] and [#1012] wait on the same file); U, if its [#1154] item reaches its lines | 2026-10-24 |
 | [#1060] | the next item editing `crates/rumi-step/tests/fixtures.rs` (a test speed-up within E3-05's 30 s budget today) | 2026-10-24 |
-| [#1003] | the next plan listing `rumi-brep`'s query tests (T, if its plan does; plan [#965] closed 2026-10-24 without the item): checked Breps in an integration test (`rumi-validate` depends on `rumi-brep`, so the unit tests cannot run `BrepChecks`), or spec E3-05 says why they are unchecked; `whole_sphere`'s seam pcurve with it | 2026-10-24 |
-| [#1004] | the next plan listing spec E3-05 (T consumes its queries; plan [#965] closed without the CR) picking one wording for `point_on_face` on an inversion failure | 2026-10-24 |
-| [#1005] | nit: the next plan listing `crates/rumi-brep/src/query.rs` (a refactor with no behaviour to test, which `check-tests-touched.sh` refuses alone) | 2026-10-24 |
+| [#1003] | U's [#1154] item, if its fix reaches the query tests, else the next plan listing them: checked Breps in an integration test (`rumi-validate` depends on `rumi-brep`, so the unit tests cannot run `BrepChecks`), or spec E3-05 says why they are unchecked; `whole_sphere`'s seam pcurve with it | 2026-10-24 |
+| [#1004] | U, if its plan lists spec E3-05 (Core), else the next plan that does: one wording for `point_on_face` on an inversion failure | 2026-10-24 |
+| [#1005] | nit: U's [#1154] item, if its fix rewrites the grid, knot or dist helpers, else the next `crates/rumi-brep/src/query.rs` change with behaviour | 2026-10-24 |
 | [#1006] | its fix edits an acceptance test (ADR-0011): the next plan listing `crates/rumi-step/tests/queries.rs` with the user's `tests-changed-approved` label | 2026-10-24 |
-| [#1007] | a fixture with a degenerate curve end, or the next plan listing `query.rs`; exact zero or a constant is a spec E3-05 question | 2026-10-24 |
-| [#1012] | nit: the next plan listing `query.rs` (its `failed` helper) | 2026-10-24 |
-| [#1013] | nit: the next plan listing `query.rs` (`face_normal`'s pole test) | 2026-10-24 |
+| [#1007] | a fixture with a degenerate curve end, or U's [#1154] item if it reaches `edge_tangent`; exact zero or a constant is a spec E3-05 question | 2026-10-24 |
+| [#1012] | nit: U's [#1154] item, if it touches the `failed` helper, else the next `query.rs` change with behaviour | 2026-10-24 |
+| [#1013] | nit: U's [#1154] item, if it touches `face_normal`, else the next `query.rs` change with behaviour | 2026-10-24 |
 | [#988] | the next item editing `FreeCurveSet::curves`, or a fixture with a mixed `GEOMETRIC_CURVE_SET`; count all or `Unsupported` is an E3-06 amendment | 2026-10-24 |
-| [#989] | nit: the next plan listing `query.rs` (its knot-list sites) | 2026-10-24 |
+| [#989] | nit: U's [#1154] item, if it touches the knot-list sites, else the next `query.rs` change with behaviour | 2026-10-24 |
+| [#987] | a row that needs `bbox` well under a second on the Cooke (the CDT mesher classifies without it, plan [#1077] Non-goals; the volume mesher's sizing or point location, if it reads `bbox` per face) | 2026-10-24 |
 | [#955] | the fixture that adds the torus (no fixture is closed in both directions), or the next item editing `closed_seam_trims` | 2026-10-18 |
 | [#954] | nit: the next item editing `synthesise_seam` or `synthesise_closed_seam` | 2026-10-18 |
 | [#933] | nit: the next item editing one of its four sites (`geometry.rs:429`, `topology.rs:720`, `:1131`, `pcurve.rs:39`) | 2026-10-18 |
 | [#932] | a fixture with a seamless full-turn bound of several arcs, or the next item editing `topology.rs`'s seamless check (`:904`) | 2026-10-18 |
-| [#912] | the next item editing `Error::Unsupported`'s doc (`lib.rs:26`) after [#910]'s amendment (in Q) settles the cases; the wrong-kind case goes with [#902] | 2026-10-18 |
 | [#902] | the next item editing `topology.rs`'s unreached-solid check; one of the three cases [#910]'s amendment (in Q) names | 2026-10-18 |
 | [#886] | the next item editing `pcurve.rs:35` or `topology.rs`'s inversion error mapping | 2026-10-18 |
 | [#885] | the next item editing `topology.rs`'s `face()` (surface sharing) or `pcurve.rs`'s `GUESS_GRID`; the spec deviation is amended or kept with [#910]'s E3-06 amendment (in Q) | 2026-10-18 |
@@ -435,10 +457,16 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-10-27 (`/roadmap next`, headless on MacMini1): U = B-rep healing next, the order as written: no plan is open (T done on PR [#1096], 2026-10-26), so the independence rule binds nothing and v2 goes on at its next row. Since the last pick (2026-10-24): T done (the bullet below); ADR-0031 and ADR-0032 accepted on `main` with PR [#1096] (the header's ADR line now reads 0001–0032, with 0029 and 0030, which the 2026-10-24 picks left at 0028); no kill signal fired (T's measured at its demo: every fixture watertight across shared edges; R's needs a machine off the pin, none reported); no paired phos-core PR (OQ-9). From PR [#1096]'s learning, Facts for later rows gains the live-oracle-tool rule (refuse unknown arguments from the first item: `tess.py --help` created seven Onshape documents) and the four-times sizing, now three rows running. Weighed: the one verified bug plan [#1077] left, [#1154] (`closest_point` up to 47 µm off on a Cooke edge, a worker's run log; its `distance` would also hide a 1 µm gap from O3's node-on-face check), is in `query.rs`, which the sew consumes, so U's first milestone takes it and the `query.rs` leftovers its fix reaches ride with it (churn beats age); the rest of plan [#1077]'s backlog is hardening with no failure ([#1078], [#1122], [#1178], [#1195], [#1196], [#1203]: ADR-0011 test changes and Core spec choices, each deferred to the plan that lists its file or spec) or nits ([#1102], [#1127], [#1133], [#1177], [#1182], [#1187]), none a row alone. U's row gains its fixtures (the Cooke's 1.25 µm edge gap, the six off-face `rumi-brep` fixtures, one scripted gap past the import ceiling), one bundled spec decision (whether healing moves geometry) and a kill row (a moved optical face, or nothing to heal). Runner-up: "Volume mesher" moved ahead of U (it delivers R6 and ADR-0005's verdict, and healing has no failing consumer today), rejected: healing before the volume mesher is the order the user signed off (E3-10 sat in "Surface mesher" and before it in "STEP reader and OCCT oracle"), the Cooke's gaps show real exports need it, and the volume mesher as written is several plans whose first item (E2-06's reference, OQ-11) waits on the user; its turn is next. The pick keeps the order as written, so no review ran (as Q's and T's picks). Closed in this run: [#1125] (fixed by PR [#1096]: `face.rs` wraps a closed direction and clamps an open one before `surface.evaluate`, M3) and [#1101] (this commit: the [#1058] row is gone with its closing, [#1059] has plan [#1077]'s wording). Deferred for the first time, each with its condition: [#1078], [#1102], [#1122], [#1127], [#1133], [#1177], [#1178], [#1182], [#1187], [#1195], [#1196], [#1203]; [#987] gets the row T's pick promised it (its condition: a row that needs `bbox` well under a second on the Cooke); the seven `query.rs` leftovers now name U's [#1154] item first; [#912] (closed 2026-10-24) and [#1058] (closed with PR [#1096]) leave the table. 75 rows in the table: 72 issues deferred, each with its condition, and the three rejected CRs kept open.
+
 - 2026-10-26 (plan [#1077] done, headless on MacMini2): row T done on PR [#1096]: O1–O4 green (a pie-slice prism whose loop crosses a closed surface's domain end builds and integrates; `rumi-mesh-surf` meshes `bar.step` watertight and exact; every `fixtures/step/*.step` solid, the Cooke included, meshes watertight within the chord and matches OCCT's mass properties; the same meshes match Onshape's `tessellatedfaces`, recorded live by `tools/oracle-onshape/tess.py`). The kill row T / R6 did not fire: every fixture, the Cooke included, meshes watertight across shared edges (O3, edge-first sampling), and no Cooke face exceeded its insertion budget. Planned at 19 items, it closed at 67 table rows with 37 accepted CRs; M4's review ran five rounds, mostly on `tess.py`'s argument refusals.
+
 - 2026-10-24 (`/plan headless row T`, MacMini2): T planned as plan [#1077] (4 milestones, 19 items) and active. Split: E3-10 healing and the exit "a fixture with a gap sews and reports what changed" move whole to a new row "B-rep healing" after T (Decision rights: add or reorder rows; T as written was two `[SPEC]` approvals and about 30 items, against P's 4x overrun); T's exit is now "matched to OCCT's mass properties and Onshape's tessellation" (E3-07's `tessellate` stays unbuilt). [#987] stays deferred: the mesher classifies by the CDT, not `bbox`'s winding. [#1058] (with [#1059]) and [#1057] are absorbed; [#1078] filed (`setup.sh` installs no pyvista, the render suite's skip).
+
 - 2026-10-24 (`/roadmap next`, headless on MacMini2): T = Surface mesher next, the order as written: no plan is open (Q done on PR [#980], R on [#1040], S on [#1069], all today), so the independence rule binds nothing and v2 goes on at its next row. Since the last pick (today): Q and S done (the bullets below); ADR-0029 and ADR-0030 on `main` with PR [#980] (B-spline masses match OCCT and Onshape to 1e-2; a row that needs tighter masses revisits them); no kill signal fired (S measured 0 false positives; R needs a machine off the pin, none reported). From PR [#980]'s learning, the row's E3-11 goldens come through the Onshape API, as the masses did, so its [HUMAN] step is the keys; the planner verifies the tessellation endpoint first. T's first milestone takes [#1058], the one `bug` plan [#965] left (fails closed, no fixture; the mesher walks the same trim loops), and the row absorbs [#987] (its Deferred condition names this row's per-face loop) and [#1057] (its condition, PR [#980] merged, has happened; the goldens edit `tools/oracle-onshape`, so this row adds its tests to the gate rather than a `scripts/` row of its own: churn beats age). Kill row T / R6 added (watertightness across shared edges, the Risks row's signal). S's kill row reworded as PR [#1069] asked: a rename is a hit by the row's Scope, so the signal counts moved tests. The pick keeps the order as written, so no review ran (as Q's pick, 2026-10-18). Runner-up: a `scripts/` row for [#1057] alone, rejected: hardening with no failure (its tests pass by hand) and T edits the tool it tests. [#1076] ([#1066]'s missing link definition) is fixed in this commit. Deferred: the seven `rumi-brep` query leftovers ([#1003], [#1004], [#1005], [#1007], [#1012], [#1013], [#989]) lose their "plan [#965]'s next item" clause, closed today, and wait for the next plan listing `query.rs` or spec E3-05 (T, if its plan does); first-time deferrals [#1075] (cure's `catchup.sh`, the user's) and the rejected CR [#1016], kept open as [#540] and [#695] are. 64 rows in the table: 61 issues deferred, each with its condition, and the three rejected CRs kept open.
+
 - 2026-10-24 (plan [#1066] done, headless): row S done on PR [#1069]: `scripts/check-immutable.sh` fails on a `#[test]` fn name whose count under `crates/*.rs` falls (a multiset, base tree against the working tree), so `48c2d5d`'s shape exits 1 naming the deleted test and exits 0 with `tests-changed-approved`; [#452]'s longer label name pinned by a new case. Review found the name check failing open under `color.ui=always` (CR [#1070], fixed). Kill row S / R4 measured at the demo: 0 false positives (this branch and [#980]: 0 names lost); the row's Scope makes a rename a hit while the kill row counts a flagged rename, left for `/roadmap` to reword.
+
 - 2026-10-24 (`/roadmap next`, headless on MacMini2): S = Immutable-test gate next, a new row beside Q, which is at its plan end on another Mac (plan [#965], claim `Q`: all three milestones accepted, the catch-up merge blocked on the user's [#1065], a Core `CLAUDE.md` conflict). Since the last pick (today): R done on PR [#1040] (the bullet below); on `main`, PR [#1033] (CR [#1028], `scripts/setup.sh`, with [#1027]'s lint fix) and two workflow updates ([#1023], [#1024]); no new ADR on `main` (0029 and 0030 are on Q's branch, decided by the user on [#1019] and [#1042]); no kill signal fired (R's needs a machine whose `rustc` differs from the pin; none reported). Weighed under the independence rule: neither mesher row is independent of Q (unchanged since R's pick), so the order as written still picks nothing. Backlog: one verified bug, [#1063] (review of PR [#1040]: `check-immutable.sh` exited 0 at `48c2d5d` on a diff that deleted a whole test whose one check is a helper call, CR [#1061]), a gate that passes what it exists to refuse, in `scripts/`, which plan [#965] does not list, so it is its own row, as [#1027] was; R4's Plan column gains S. The pick adds a row, so the roadmap-reviewer ran (below): the draft had S absorb the whole `scripts/` backlog ([#324], [#350], [#358], [#362]–[#365], [#448], [#452], [#1057]) and fix [#1063] by a removed-`#[test]`-line rule; the review cut it to [#1063] and [#452] (the lexer gaps wait under OQ-12's default, [#324] needs a design, [#364] is deliberate tampering, [#1057]'s halves are on Q's branch and on pyvista) and keyed the fix on test names (the move excuse would pass `48c2d5d`). S lists `check-immutable.sh`, so it raises OQ-12 at scoping; the default stands unless the user picks ast-grep. Runner-up: commit nothing until Q lands and pick "Surface mesher" as written, rejected as on R's pick: a fail-open gate bug with a free host, independent of Q, and one Core approval is all it asks of the user. Deferred for the first time, each with its condition: [#1057] (PR [#980] merged, or the next plan listing `scripts/test-scripts.sh`) and plan [#965]'s own M3 leftovers [#1058] (a closed face trimmed across its domain end, fails closed, no fixture), [#1059] (nit, a no-test refactor of `mass.rs`) and [#1060] (a test speed-up within budget); its accepted CRs and done items close with PR [#980], and the run after it closes any left open, as the 2026-10-16 run did for plan [#774]'s. 64 rows in the table: 62 issues deferred, each with its condition, and the two rejected CRs [#540], [#695] kept open.
 
 - 2026-10-24: review (roadmap-reviewer, claude-opus-5-5)
@@ -688,49 +716,78 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 - 2026-09-26: created from PLAN.md v0.1 (2026-09-24) at workflow adoption. Epics → rows, gates → exit criteria, §0 open questions merged with `knowledge/08-open-questions.md`, §8 risks kept. §1 is the ADR directory, §2–3 moved to `README.md`, §4 replaced by `agent_docs/agents/workflow.md`, §7 status → the Status column.
 
 [#1]: https://github.com/ELEOptics/rumi/issues/1
-[#4]: https://github.com/ELEOptics/rumi/issues/4
-[#25]: https://github.com/ELEOptics/rumi/issues/25
-[#34]: https://github.com/ELEOptics/rumi/issues/34
-[#35]: https://github.com/ELEOptics/rumi/issues/35
-[#36]: https://github.com/ELEOptics/rumi/issues/36
-[#37]: https://github.com/ELEOptics/rumi/issues/37
-[#44]: https://github.com/ELEOptics/rumi/issues/44
-[#45]: https://github.com/ELEOptics/rumi/issues/45
-[#46]: https://github.com/ELEOptics/rumi/issues/46
-[#47]: https://github.com/ELEOptics/rumi/issues/47
-[#51]: https://github.com/ELEOptics/rumi/issues/51
-[#52]: https://github.com/ELEOptics/rumi/issues/52
-[#54]: https://github.com/ELEOptics/rumi/issues/54
-[#55]: https://github.com/ELEOptics/rumi/issues/55
-[#56]: https://github.com/ELEOptics/rumi/issues/56
-[#57]: https://github.com/ELEOptics/rumi/issues/57
-[#58]: https://github.com/ELEOptics/rumi/issues/58
-[#60]: https://github.com/ELEOptics/rumi/issues/60
-[#61]: https://github.com/ELEOptics/rumi/issues/61
-[#62]: https://github.com/ELEOptics/rumi/issues/62
-[#74]: https://github.com/ELEOptics/rumi/issues/74
-[#79]: https://github.com/ELEOptics/rumi/issues/79
-[#81]: https://github.com/ELEOptics/rumi/issues/81
-[#83]: https://github.com/ELEOptics/rumi/issues/83
-[#87]: https://github.com/ELEOptics/rumi/issues/87
-[#91]: https://github.com/ELEOptics/rumi/issues/91
-[#92]: https://github.com/ELEOptics/rumi/issues/92
-[#93]: https://github.com/ELEOptics/rumi/issues/93
-[#94]: https://github.com/ELEOptics/rumi/issues/94
-[#98]: https://github.com/ELEOptics/rumi/issues/98
-[#99]: https://github.com/ELEOptics/rumi/issues/99
+[#1003]: https://github.com/ELEOptics/rumi/issues/1003
+[#1004]: https://github.com/ELEOptics/rumi/issues/1004
+[#1005]: https://github.com/ELEOptics/rumi/issues/1005
+[#1006]: https://github.com/ELEOptics/rumi/issues/1006
+[#1007]: https://github.com/ELEOptics/rumi/issues/1007
+[#1012]: https://github.com/ELEOptics/rumi/issues/1012
+[#1013]: https://github.com/ELEOptics/rumi/issues/1013
+[#1016]: https://github.com/ELEOptics/rumi/issues/1016
+[#1018]: https://github.com/ELEOptics/rumi/issues/1018
+[#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#102]: https://github.com/ELEOptics/rumi/issues/102
+[#1023]: https://github.com/ELEOptics/rumi/issues/1023
+[#1024]: https://github.com/ELEOptics/rumi/issues/1024
+[#1026]: https://github.com/ELEOptics/rumi/issues/1026
+[#1027]: https://github.com/ELEOptics/rumi/issues/1027
+[#1028]: https://github.com/ELEOptics/rumi/issues/1028
+[#1029]: https://github.com/ELEOptics/rumi/issues/1029
 [#103]: https://github.com/ELEOptics/rumi/issues/103
+[#1033]: https://github.com/ELEOptics/rumi/issues/1033
+[#1036]: https://github.com/ELEOptics/rumi/issues/1036
 [#104]: https://github.com/ELEOptics/rumi/issues/104
+[#1040]: https://github.com/ELEOptics/rumi/issues/1040
+[#1042]: https://github.com/ELEOptics/rumi/issues/1042
+[#1047]: https://github.com/ELEOptics/rumi/issues/1047
 [#105]: https://github.com/ELEOptics/rumi/issues/105
+[#1057]: https://github.com/ELEOptics/rumi/issues/1057
+[#1058]: https://github.com/ELEOptics/rumi/issues/1058
+[#1059]: https://github.com/ELEOptics/rumi/issues/1059
 [#106]: https://github.com/ELEOptics/rumi/issues/106
+[#1060]: https://github.com/ELEOptics/rumi/issues/1060
+[#1061]: https://github.com/ELEOptics/rumi/issues/1061
+[#1062]: https://github.com/ELEOptics/rumi/issues/1062
+[#1063]: https://github.com/ELEOptics/rumi/issues/1063
+[#1065]: https://github.com/ELEOptics/rumi/issues/1065
+[#1066]: https://github.com/ELEOptics/rumi/issues/1066
+[#1069]: https://github.com/ELEOptics/rumi/issues/1069
 [#107]: https://github.com/ELEOptics/rumi/issues/107
+[#1070]: https://github.com/ELEOptics/rumi/issues/1070
+[#1075]: https://github.com/ELEOptics/rumi/issues/1075
+[#1076]: https://github.com/ELEOptics/rumi/issues/1076
+[#1077]: https://github.com/ELEOptics/rumi/issues/1077
+[#1078]: https://github.com/ELEOptics/rumi/issues/1078
 [#108]: https://github.com/ELEOptics/rumi/issues/108
+[#1096]: https://github.com/ELEOptics/rumi/pull/1096
+[#1101]: https://github.com/ELEOptics/rumi/issues/1101
+[#1102]: https://github.com/ELEOptics/rumi/issues/1102
+[#1122]: https://github.com/ELEOptics/rumi/issues/1122
+[#1125]: https://github.com/ELEOptics/rumi/issues/1125
+[#1127]: https://github.com/ELEOptics/rumi/issues/1127
 [#113]: https://github.com/ELEOptics/rumi/issues/113
+[#1133]: https://github.com/ELEOptics/rumi/issues/1133
+[#1135]: https://github.com/ELEOptics/rumi/issues/1135
 [#114]: https://github.com/ELEOptics/rumi/issues/114
+[#1152]: https://github.com/ELEOptics/rumi/issues/1152
+[#1153]: https://github.com/ELEOptics/rumi/issues/1153
+[#1154]: https://github.com/ELEOptics/rumi/issues/1154
+[#1156]: https://github.com/ELEOptics/rumi/issues/1156
+[#1158]: https://github.com/ELEOptics/rumi/issues/1158
 [#116]: https://github.com/ELEOptics/rumi/issues/116
+[#1177]: https://github.com/ELEOptics/rumi/issues/1177
+[#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#118]: https://github.com/ELEOptics/rumi/issues/118
+[#1182]: https://github.com/ELEOptics/rumi/issues/1182
+[#1187]: https://github.com/ELEOptics/rumi/issues/1187
 [#119]: https://github.com/ELEOptics/rumi/issues/119
+[#1193]: https://github.com/ELEOptics/rumi/issues/1193
+[#1195]: https://github.com/ELEOptics/rumi/issues/1195
+[#1196]: https://github.com/ELEOptics/rumi/issues/1196
+[#1201]: https://github.com/ELEOptics/rumi/issues/1201
+[#1203]: https://github.com/ELEOptics/rumi/issues/1203
+[#1205]: https://github.com/ELEOptics/rumi/issues/1205
+[#1207]: https://github.com/ELEOptics/rumi/issues/1207
 [#125]: https://github.com/ELEOptics/rumi/issues/125
 [#128]: https://github.com/ELEOptics/rumi/issues/128
 [#130]: https://github.com/ELEOptics/rumi/issues/130
@@ -773,6 +830,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#243]: https://github.com/ELEOptics/rumi/issues/243
 [#244]: https://github.com/ELEOptics/rumi/issues/244
 [#249]: https://github.com/ELEOptics/rumi/issues/249
+[#25]: https://github.com/ELEOptics/rumi/issues/25
 [#250]: https://github.com/ELEOptics/rumi/issues/250
 [#251]: https://github.com/ELEOptics/rumi/issues/251
 [#252]: https://github.com/ELEOptics/rumi/issues/252
@@ -798,13 +856,16 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#337]: https://github.com/ELEOptics/rumi/issues/337
 [#338]: https://github.com/ELEOptics/rumi/issues/338
 [#339]: https://github.com/ELEOptics/rumi/issues/339
+[#34]: https://github.com/ELEOptics/rumi/issues/34
 [#343]: https://github.com/ELEOptics/rumi/issues/343
 [#344]: https://github.com/ELEOptics/rumi/issues/344
 [#345]: https://github.com/ELEOptics/rumi/issues/345
 [#347]: https://github.com/ELEOptics/rumi/issues/347
 [#349]: https://github.com/ELEOptics/rumi/issues/349
+[#35]: https://github.com/ELEOptics/rumi/issues/35
 [#350]: https://github.com/ELEOptics/rumi/issues/350
 [#358]: https://github.com/ELEOptics/rumi/issues/358
+[#36]: https://github.com/ELEOptics/rumi/issues/36
 [#362]: https://github.com/ELEOptics/rumi/issues/362
 [#363]: https://github.com/ELEOptics/rumi/issues/363
 [#364]: https://github.com/ELEOptics/rumi/issues/364
@@ -812,6 +873,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#366]: https://github.com/ELEOptics/rumi/issues/366
 [#368]: https://github.com/ELEOptics/rumi/issues/368
 [#369]: https://github.com/ELEOptics/rumi/issues/369
+[#37]: https://github.com/ELEOptics/rumi/issues/37
 [#370]: https://github.com/ELEOptics/rumi/issues/370
 [#371]: https://github.com/ELEOptics/rumi/issues/371
 [#372]: https://github.com/ELEOptics/rumi/issues/372
@@ -823,28 +885,35 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#380]: https://github.com/ELEOptics/rumi/issues/380
 [#381]: https://github.com/ELEOptics/rumi/issues/381
 [#388]: https://github.com/ELEOptics/rumi/issues/388
+[#4]: https://github.com/ELEOptics/rumi/issues/4
 [#405]: https://github.com/ELEOptics/rumi/issues/405
 [#422]: https://github.com/ELEOptics/rumi/issues/422
 [#431]: https://github.com/ELEOptics/rumi/issues/431
 [#434]: https://github.com/ELEOptics/rumi/pull/434
 [#437]: https://github.com/ELEOptics/rumi/issues/437
+[#44]: https://github.com/ELEOptics/rumi/issues/44
 [#440]: https://github.com/ELEOptics/rumi/issues/440
 [#441]: https://github.com/ELEOptics/rumi/issues/441
 [#443]: https://github.com/ELEOptics/rumi/issues/443
 [#444]: https://github.com/ELEOptics/rumi/issues/444
 [#448]: https://github.com/ELEOptics/rumi/issues/448
+[#45]: https://github.com/ELEOptics/rumi/issues/45
 [#450]: https://github.com/ELEOptics/rumi/issues/450
 [#451]: https://github.com/ELEOptics/rumi/issues/451
 [#452]: https://github.com/ELEOptics/rumi/issues/452
 [#453]: https://github.com/ELEOptics/rumi/issues/453
+[#46]: https://github.com/ELEOptics/rumi/issues/46
 [#461]: https://github.com/ELEOptics/rumi/pull/461
 [#466]: https://github.com/ELEOptics/rumi/issues/466
+[#47]: https://github.com/ELEOptics/rumi/issues/47
 [#470]: https://github.com/ELEOptics/rumi/issues/470
 [#472]: https://github.com/ELEOptics/rumi/issues/472
 [#495]: https://github.com/ELEOptics/rumi/issues/495
 [#496]: https://github.com/ELEOptics/rumi/pull/496
+[#51]: https://github.com/ELEOptics/rumi/issues/51
 [#511]: https://github.com/ELEOptics/rumi/issues/511
 [#514]: https://github.com/ELEOptics/rumi/issues/514
+[#52]: https://github.com/ELEOptics/rumi/issues/52
 [#520]: https://github.com/ELEOptics/rumi/issues/520
 [#521]: https://github.com/ELEOptics/rumi/issues/521
 [#524]: https://github.com/ELEOptics/rumi/issues/524
@@ -859,6 +928,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#536]: https://github.com/ELEOptics/rumi/issues/536
 [#538]: https://github.com/ELEOptics/rumi/issues/538
 [#539]: https://github.com/ELEOptics/rumi/issues/539
+[#54]: https://github.com/ELEOptics/rumi/issues/54
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#541]: https://github.com/ELEOptics/rumi/issues/541
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -868,6 +938,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#547]: https://github.com/ELEOptics/rumi/issues/547
 [#548]: https://github.com/ELEOptics/rumi/issues/548
 [#549]: https://github.com/ELEOptics/rumi/issues/549
+[#55]: https://github.com/ELEOptics/rumi/issues/55
 [#550]: https://github.com/ELEOptics/rumi/issues/550
 [#551]: https://github.com/ELEOptics/rumi/issues/551
 [#552]: https://github.com/ELEOptics/rumi/issues/552
@@ -876,16 +947,19 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#555]: https://github.com/ELEOptics/rumi/issues/555
 [#557]: https://github.com/ELEOptics/rumi/issues/557
 [#558]: https://github.com/ELEOptics/rumi/issues/558
+[#56]: https://github.com/ELEOptics/rumi/issues/56
 [#560]: https://github.com/ELEOptics/rumi/issues/560
 [#563]: https://github.com/ELEOptics/rumi/issues/563
 [#565]: https://github.com/ELEOptics/rumi/issues/565
 [#566]: https://github.com/ELEOptics/rumi/issues/566
 [#567]: https://github.com/ELEOptics/rumi/issues/567
 [#568]: https://github.com/ELEOptics/rumi/issues/568
+[#57]: https://github.com/ELEOptics/rumi/issues/57
 [#571]: https://github.com/ELEOptics/rumi/issues/571
 [#572]: https://github.com/ELEOptics/rumi/issues/572
 [#576]: https://github.com/ELEOptics/rumi/issues/576
 [#577]: https://github.com/ELEOptics/rumi/issues/577
+[#58]: https://github.com/ELEOptics/rumi/issues/58
 [#580]: https://github.com/ELEOptics/rumi/issues/580
 [#581]: https://github.com/ELEOptics/rumi/issues/581
 [#583]: https://github.com/ELEOptics/rumi/issues/583
@@ -898,6 +972,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#593]: https://github.com/ELEOptics/rumi/issues/593
 [#594]: https://github.com/ELEOptics/rumi/issues/594
 [#595]: https://github.com/ELEOptics/rumi/issues/595
+[#60]: https://github.com/ELEOptics/rumi/issues/60
 [#601]: https://github.com/ELEOptics/rumi/issues/601
 [#602]: https://github.com/ELEOptics/rumi/issues/602
 [#603]: https://github.com/ELEOptics/rumi/issues/603
@@ -905,6 +980,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#605]: https://github.com/ELEOptics/rumi/issues/605
 [#606]: https://github.com/ELEOptics/rumi/issues/606
 [#608]: https://github.com/ELEOptics/rumi/issues/608
+[#61]: https://github.com/ELEOptics/rumi/issues/61
 [#611]: https://github.com/ELEOptics/rumi/issues/611
 [#613]: https://github.com/ELEOptics/rumi/issues/613
 [#614]: https://github.com/ELEOptics/rumi/issues/614
@@ -913,6 +989,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#617]: https://github.com/ELEOptics/rumi/issues/617
 [#618]: https://github.com/ELEOptics/rumi/issues/618
 [#619]: https://github.com/ELEOptics/rumi/issues/619
+[#62]: https://github.com/ELEOptics/rumi/issues/62
 [#620]: https://github.com/ELEOptics/rumi/issues/620
 [#623]: https://github.com/ELEOptics/rumi/issues/623
 [#625]: https://github.com/ELEOptics/rumi/issues/625
@@ -991,6 +1068,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#728]: https://github.com/ELEOptics/rumi/issues/728
 [#729]: https://github.com/ELEOptics/rumi/issues/729
 [#737]: https://github.com/ELEOptics/rumi/pull/737
+[#74]: https://github.com/ELEOptics/rumi/issues/74
 [#740]: https://github.com/ELEOptics/rumi/issues/740
 [#741]: https://github.com/ELEOptics/rumi/issues/741
 [#742]: https://github.com/ELEOptics/rumi/issues/742
@@ -1022,6 +1100,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#786]: https://github.com/ELEOptics/rumi/issues/786
 [#787]: https://github.com/ELEOptics/rumi/issues/787
+[#79]: https://github.com/ELEOptics/rumi/issues/79
 [#790]: https://github.com/ELEOptics/rumi/issues/790
 [#792]: https://github.com/ELEOptics/rumi/issues/792
 [#794]: https://github.com/ELEOptics/rumi/issues/794
@@ -1033,10 +1112,12 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#805]: https://github.com/ELEOptics/rumi/issues/805
 [#807]: https://github.com/ELEOptics/rumi/issues/807
 [#809]: https://github.com/ELEOptics/rumi/issues/809
+[#81]: https://github.com/ELEOptics/rumi/issues/81
 [#815]: https://github.com/ELEOptics/rumi/issues/815
 [#823]: https://github.com/ELEOptics/rumi/issues/823
 [#825]: https://github.com/ELEOptics/rumi/issues/825
 [#826]: https://github.com/ELEOptics/rumi/issues/826
+[#83]: https://github.com/ELEOptics/rumi/issues/83
 [#832]: https://github.com/ELEOptics/rumi/issues/832
 [#834]: https://github.com/ELEOptics/rumi/issues/834
 [#835]: https://github.com/ELEOptics/rumi/issues/835
@@ -1048,6 +1129,7 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#863]: https://github.com/ELEOptics/rumi/issues/863
 [#866]: https://github.com/ELEOptics/rumi/issues/866
 [#867]: https://github.com/ELEOptics/rumi/issues/867
+[#87]: https://github.com/ELEOptics/rumi/issues/87
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#881]: https://github.com/ELEOptics/rumi/issues/881
 [#882]: https://github.com/ELEOptics/rumi/issues/882
@@ -1058,58 +1140,27 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#887]: https://github.com/ELEOptics/rumi/issues/887
 [#902]: https://github.com/ELEOptics/rumi/issues/902
 [#903]: https://github.com/ELEOptics/rumi/issues/903
+[#91]: https://github.com/ELEOptics/rumi/issues/91
 [#910]: https://github.com/ELEOptics/rumi/issues/910
 [#912]: https://github.com/ELEOptics/rumi/issues/912
 [#915]: https://github.com/ELEOptics/rumi/issues/915
+[#92]: https://github.com/ELEOptics/rumi/issues/92
 [#920]: https://github.com/ELEOptics/rumi/issues/920
 [#921]: https://github.com/ELEOptics/rumi/issues/921
 [#922]: https://github.com/ELEOptics/rumi/issues/922
+[#93]: https://github.com/ELEOptics/rumi/issues/93
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#933]: https://github.com/ELEOptics/rumi/issues/933
+[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#947]: https://github.com/ELEOptics/rumi/issues/947
 [#954]: https://github.com/ELEOptics/rumi/issues/954
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#958]: https://github.com/ELEOptics/rumi/issues/958
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#977]: https://github.com/ELEOptics/rumi/issues/977
+[#98]: https://github.com/ELEOptics/rumi/issues/98
 [#980]: https://github.com/ELEOptics/rumi/issues/980
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#988]: https://github.com/ELEOptics/rumi/issues/988
 [#989]: https://github.com/ELEOptics/rumi/issues/989
-[#1003]: https://github.com/ELEOptics/rumi/issues/1003
-[#1004]: https://github.com/ELEOptics/rumi/issues/1004
-[#1005]: https://github.com/ELEOptics/rumi/issues/1005
-[#1006]: https://github.com/ELEOptics/rumi/issues/1006
-[#1007]: https://github.com/ELEOptics/rumi/issues/1007
-[#1012]: https://github.com/ELEOptics/rumi/issues/1012
-[#1013]: https://github.com/ELEOptics/rumi/issues/1013
-[#1016]: https://github.com/ELEOptics/rumi/issues/1016
-[#1018]: https://github.com/ELEOptics/rumi/issues/1018
-[#1019]: https://github.com/ELEOptics/rumi/issues/1019
-[#1023]: https://github.com/ELEOptics/rumi/issues/1023
-[#1024]: https://github.com/ELEOptics/rumi/issues/1024
-[#1026]: https://github.com/ELEOptics/rumi/issues/1026
-[#1027]: https://github.com/ELEOptics/rumi/issues/1027
-[#1028]: https://github.com/ELEOptics/rumi/issues/1028
-[#1029]: https://github.com/ELEOptics/rumi/issues/1029
-[#1033]: https://github.com/ELEOptics/rumi/issues/1033
-[#1036]: https://github.com/ELEOptics/rumi/issues/1036
-[#1040]: https://github.com/ELEOptics/rumi/issues/1040
-[#1042]: https://github.com/ELEOptics/rumi/issues/1042
-[#1047]: https://github.com/ELEOptics/rumi/issues/1047
-[#1057]: https://github.com/ELEOptics/rumi/issues/1057
-[#1058]: https://github.com/ELEOptics/rumi/issues/1058
-[#1059]: https://github.com/ELEOptics/rumi/issues/1059
-[#1060]: https://github.com/ELEOptics/rumi/issues/1060
-[#1061]: https://github.com/ELEOptics/rumi/issues/1061
-[#1062]: https://github.com/ELEOptics/rumi/issues/1062
-[#1063]: https://github.com/ELEOptics/rumi/issues/1063
-[#1065]: https://github.com/ELEOptics/rumi/issues/1065
-[#1066]: https://github.com/ELEOptics/rumi/issues/1066
-[#1069]: https://github.com/ELEOptics/rumi/issues/1069
-[#1070]: https://github.com/ELEOptics/rumi/issues/1070
-[#1075]: https://github.com/ELEOptics/rumi/issues/1075
-[#1076]: https://github.com/ELEOptics/rumi/issues/1076
-[#1077]: https://github.com/ELEOptics/rumi/issues/1077
-[#1096]: https://github.com/ELEOptics/rumi/pull/1096
-[#1078]: https://github.com/ELEOptics/rumi/issues/1078
+[#99]: https://github.com/ELEOptics/rumi/issues/99
