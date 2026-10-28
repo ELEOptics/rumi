@@ -310,7 +310,14 @@ def run(environ=os.environ, root=ROOT):
     return format_comment(results)
 
 
-def main():
+USAGE = "usage: python3 -I tools/oracle-onshape/mass.py  (takes no arguments; prints the comment to stdout)"
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:  # --help and typos included: never reach Onshape on a mistyped command
+        print(USAGE, file=sys.stderr)
+        return 2
     try:
         out = run()
     except Refusal as e:

@@ -7,7 +7,7 @@
 use std::fmt;
 
 use rumi_brep::Brep;
-use rumi_mesh::VolumeMesh;
+use rumi_mesh::{SurfaceMesh, VolumeMesh};
 
 /// The [`rumi_brep::BrepChecker`] that runs `Check::BREP` (ADR-0026); pass it to `BrepBuilder::new`.
 pub use brep::BrepChecks;
@@ -17,6 +17,7 @@ mod brep;
 mod inspect;
 mod mesh;
 mod quality;
+mod surface;
 mod topology;
 
 /// One invariant check.
@@ -50,6 +51,15 @@ pub enum Check {
     VertexOnEdge,
     /// B-rep: each pcurve through its surface lies on its edge within tolerance.
     PcurveOnEdge,
+    /// Surface mesh: each undirected edge is in exactly two triangles, one in each direction.
+    ClosedManifold,
+    /// Surface mesh: the signed volume of each shell is positive (outward winding).
+    SurfaceOrientation,
+    /// Surface mesh: no two nodes within `COINCIDENT`.
+    SurfaceCoincident,
+    /// Surface mesh: per shell, V - E + F = 2(1 - genus), counted in integers; the genus is from
+    /// `SurfaceMesh::genus` (0 when absent).
+    SurfaceEuler,
 }
 
 impl Check {
@@ -73,6 +83,15 @@ impl Check {
         Check::VertexOnEdge,
         Check::PcurveOnEdge,
     ];
+
+    /// The surface-mesh checks, in the order a surface validation runs them. Not in [`Check::ALL`], which
+    /// stays the six volume-mesh checks (ADR-0021): a surface mesh has no tets.
+    pub const SURFACE: [Check; 4] = [
+        Check::ClosedManifold,
+        Check::SurfaceOrientation,
+        Check::SurfaceCoincident,
+        Check::SurfaceEuler,
+    ];
 }
 
 impl fmt::Display for Check {
@@ -90,6 +109,10 @@ impl fmt::Display for Check {
             Check::TrimSense => "trim-sense",
             Check::VertexOnEdge => "vertex-on-edge",
             Check::PcurveOnEdge => "pcurve-on-edge",
+            Check::ClosedManifold => "closed-manifold",
+            Check::SurfaceOrientation => "surface-orientation",
+            Check::SurfaceCoincident => "surface-coincident",
+            Check::SurfaceEuler => "surface-euler",
         })
     }
 }
@@ -261,6 +284,15 @@ impl Validate for VolumeMesh {
     /// not read as a pass.
     fn validate(&self) -> Report {
         mesh::validate(self)
+    }
+}
+
+impl Validate for SurfaceMesh {
+    /// Runs `Check::SURFACE`: closed-manifold and coincident-node checks first; orientation and Euler follow
+    /// if the surface is closed and manifold (they count edges and volumes that assume it). A mesh with no
+    /// triangle runs no check: an empty mesh must not read as a pass.
+    fn validate(&self) -> Report {
+        surface::validate(self)
     }
 }
 

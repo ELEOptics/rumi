@@ -1652,7 +1652,7 @@ fn signed_area(poly: &[[f64; 2]]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::IMPORT_BOOLEAN;
+    use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
     use rumi_validate::{BrepChecks, Check, Validate};
 
     #[test]
@@ -1682,7 +1682,13 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         let bytes = std::fs::read(&path).unwrap();
-        read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+        // The Cooke's export lies up to 1.253 um off its faces (#1152), so it alone reads at `IMPORT_COOKE`.
+        let import = if stem.starts_with("Cooke") {
+            IMPORT_COOKE
+        } else {
+            IMPORT_BOOLEAN
+        };
+        read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
     }
 
     /// The z range of a solid's vertices, and its x and y ranges.
@@ -1716,7 +1722,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         let bytes = std::fs::read(path).unwrap();
-        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let m = read(&bytes, IMPORT_COOKE, BrepChecks).unwrap();
         assert_eq!(m.solids.len(), 5);
         assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
         assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
@@ -1731,7 +1737,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         let bytes = std::fs::read(path).unwrap();
-        let m = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let m = read(&bytes, IMPORT_COOKE, BrepChecks).unwrap();
         assert!(m.solids.iter().all(|s| !s.product.is_empty()));
         assert_eq!(m.solids.iter().filter(|s| s.product == "Lens 1").count(), 1);
     }

@@ -1,0 +1,516 @@
+//! Per-face constrained Delaunay triangulation in parameter space (spec E4-05, algorithm step 3).
+
+use crate::Params;
+use crate::edges::EdgeCache;
+use rumi_brep::query::{closest_point, surface_periods, wrap_period};
+use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
+use rumi_core::Error;
+use rumi_core::units::Param;
+use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+
+/// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
+/// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
+/// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. Points are then
+/// inserted inside the face until each triangle meets `params`' chord and angle (`refine`). A seam edge is two trims over
+/// one sample list, so its nodes are shared; a singular trim (a pole) adds one point at the vertex's node, and a
+/// triangle with two equal nodes is dropped.
+///
+/// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
+/// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
+/// tolerance (at least `BREP_DEFAULT`) is placed by closest-point inversion instead, and `Error::Failed` when
+/// the inverted point is still farther than that: never a silent snap (spec E4-05 step 3).
+///
+/// # Errors
+/// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
+/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, or the
+/// face is over its insertion budget.
+pub fn triangulate(
+    brep: &Brep,
+    face: FaceId,
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    // A closed direction stays unwrapped, so a loop across its domain end keeps its trims joined: each point
+    // is moved by whole periods to the one nearest the loop's previous point (spec E4-05 step 3, Closed
+    // surfaces). An open direction is clamped.
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
+    let fit = |uv: [f64; 2], prev: Option<[f64; 2]>| {
+        [0, 1].map(|k| match (periods[k], prev) {
+            (Some(p), Some(q)) => uv[k] + p.value() * ((q[k] - uv[k]) / p.value()).round(),
+            (Some(_), None) => uv[k],
+            (None, _) => uv[k].clamp(lo[k], hi[k]),
+        })
+    };
+    // The surface point at an unwrapped uv.
+    let eval = |u: f64, v: f64| {
+        let w = wrap_period(periods, [Param::new(u), Param::new(v)], [u0, v0]);
+        surface.evaluate(w[0], w[1])
+    };
+    let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
+        ConstrainedDelaunayTriangulation::new();
+    // The mesh node of each CDT vertex, by vertex index.
+    let mut node_of: Vec<usize> = Vec::new();
+    // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
+    let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
+    for &l in &f.loops {
+        let mut ring = Vec::new();
+        let outer = brep.loop_(l).kind == LoopKind::Outer;
+        // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
+        // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
+        let mut prev: Option<[f64; 2]> = match outer_box {
+            Some((a, b)) if !outer => Some([0, 1].map(|k| 0.5 * (a[k] + b[k]))),
+            _ => None,
+        };
+        let mut seen = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for &t in &brep.loop_(l).trims {
+            let trim = brep.trim(t);
+            let Some(eid) = trim.edge else {
+                if trim.kind != TrimKind::Singular {
+                    return Err(Error::NotImplemented {
+                        what: "rumi-mesh-surf::face::triangulate trim without an edge that is not singular",
+                    });
+                }
+                // A pole: its one point is the pcurve at the domain start, at the vertex's node; the constraint
+                // to the next trim's first point is the pole's segment in uv.
+                let Some(node) = cache.vertex_node(trim.vertices[0]) else {
+                    return Err(fail("a pole's vertex has no node".to_string()));
+                };
+                let uv = brep
+                    .curve2d(trim.curve)
+                    .evaluate(trim.domain.0)
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let raw = [uv.x.value(), uv.y.value()];
+                let [pu, pv] = fit(raw, prev);
+                // The pole's segment runs to the pcurve's end: the next point is placed against that, moved
+                // by the same whole periods as the start.
+                let end = brep
+                    .curve2d(trim.curve)
+                    .evaluate(trim.domain.1)
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let end = [end.x.value(), end.y.value()];
+                prev = Some([0, 1].map(|k| {
+                    end[k]
+                        + (if periods[k].is_some() {
+                            [pu, pv][k] - raw[k]
+                        } else {
+                            0.0
+                        })
+                }));
+                let at = Point2::new(pu, pv);
+                let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+                if h.index() >= node_of.len() {
+                    node_of.resize(h.index() + 1, node);
+                } else if node_of[h.index()] != node {
+                    return Err(fail(format!(
+                        "pole vertex {} (node {node}) is at the uv of node {}",
+                        trim.vertices[0].index(),
+                        node_of[h.index()]
+                    )));
+                }
+                ring.push(h);
+                for k in 0..2 {
+                    seen.0[k] = seen.0[k].min([pu, pv][k]);
+                    seen.1[k] = seen.1[k].max([pu, pv][k]);
+                }
+                continue;
+            };
+            let edge = brep.edge(eid);
+            let tol = edge
+                .tolerance
+                .length()
+                .value()
+                .max(rumi_core::tolerance::BREP_DEFAULT.length().value());
+            let samples = cache.samples(eid)?.clone();
+            let (a, z) = (edge.domain.0.value(), edge.domain.1.value());
+            let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+            let pcurve = brep.curve2d(trim.curve);
+            let n = samples.params.len();
+            // Travel order; the last sample is the next trim's first.
+            let order: Vec<usize> = if trim.reversed {
+                (1..n).rev().collect()
+            } else {
+                (0..n - 1).collect()
+            };
+            for i in order {
+                let s = (samples.params[i].value() - a) / (z - a);
+                let tp = if trim.reversed {
+                    tz - s * (tz - ta)
+                } else {
+                    ta + s * (tz - ta)
+                };
+                let uv = pcurve
+                    .evaluate(Param::new(tp))
+                    .map_err(|e| fail(format!("pcurve: {e}")))?;
+                let guess = [uv.x.value(), uv.y.value()];
+                let [mut u, mut v] = fit(guess, prev);
+                let p = samples.points[i];
+                // The distance in mm from the surface point at (u, v) to the sample's 3D point.
+                let miss = |u: f64, v: f64| -> Result<f64, Error> {
+                    let q = eval(u, v).map_err(|e| fail(format!("surface: {e}")))?;
+                    Ok([
+                        q.x.value() - p.x.value(),
+                        q.y.value() - p.y.value(),
+                        q.z.value() - p.z.value(),
+                    ]
+                    .iter()
+                    .map(|d| d * d)
+                    .sum::<f64>()
+                    .sqrt())
+                };
+                if miss(u, v)? > tol {
+                    let c = closest_point(brep, face, p)?;
+                    [u, v] = fit(
+                        [c.uv.0.value(), c.uv.1.value()],
+                        Some(prev.unwrap_or(guess)),
+                    );
+                    let d = miss(u, v)?;
+                    if d > tol {
+                        return Err(fail(format!(
+                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
+                            eid.index()
+                        )));
+                    }
+                }
+                let h = cdt
+                    .insert(Point2::new(u, v))
+                    .map_err(|e| fail(format!("insert: {e}")))?;
+                // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
+                if h.index() >= node_of.len() {
+                    node_of.resize(h.index() + 1, samples.nodes[i]);
+                } else if node_of[h.index()] != samples.nodes[i] {
+                    return Err(fail(format!(
+                        "edge {} sample {i} (node {}) is at the uv of node {}",
+                        eid.index(),
+                        samples.nodes[i],
+                        node_of[h.index()]
+                    )));
+                }
+                prev = Some([u, v]);
+                ring.push(h);
+                for k in 0..2 {
+                    seen.0[k] = seen.0[k].min([u, v][k]);
+                    seen.1[k] = seen.1[k].max([u, v][k]);
+                }
+            }
+        }
+        if outer && outer_box.is_none() && !ring.is_empty() {
+            outer_box = Some(seen);
+        }
+        for (k, &h) in ring.iter().enumerate() {
+            let next = ring[(k + 1) % ring.len()];
+            if h == next {
+                continue;
+            }
+            if !cdt.can_add_constraint(h, next) {
+                return Err(fail("a loop crosses another constraint".to_string()));
+            }
+            cdt.add_constraint(h, next);
+        }
+    }
+    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params)?;
+    let mut tris = Vec::new();
+    for [a, b, c] in crate::refine::kept(&mut cdt)
+        .into_iter()
+        .map(|t| t.map(|v| node_of[v]))
+    {
+        // A pole sliver: two corners at the pole's one node, so its other two edges coincide in 3D.
+        if a == b || b == c || a == c {
+            continue;
+        }
+        tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
+    }
+    Ok(tris)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
+    use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
+    use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn knots() -> Vec<Param> {
+        vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ]
+    }
+
+    /// The plane z = 0 over 0..10 mm in x and y, as a bilinear patch on the unit parameter square (uv = xy / 10),
+    /// with one outer loop and one inner loop, each a polygon given in mm in its travel direction.
+    fn plane_face(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+    ) -> (Brep, FaceId) {
+        plane_face_over(reversed, outer, inner, lift, 0.0)
+    }
+
+    /// `plane_face`, with the first outer edge's pcurve fitted `over` below the domain (v = -over), as an
+    /// exported pcurve can be.
+    fn plane_face_over(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+        over: f64,
+    ) -> (Brep, FaceId) {
+        try_plane_face_over(reversed, outer, inner, lift, over).unwrap()
+    }
+
+    /// `plane_face_over`, with `build()`'s refusal returned instead of unwrapped.
+    fn try_plane_face_over(
+        reversed: bool,
+        outer: &[[f64; 2]],
+        inner: &[[f64; 2]],
+        lift: f64,
+        over: f64,
+    ) -> Result<(Brep, FaceId), BrepError> {
+        let mut b = BrepBuilder::new(NoChecker);
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 10., 0.)],
+            vec![p3(10., 0., 0.), p3(10., 10., 0.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let mut loops = Vec::new();
+        for (kind, poly) in [(LoopKind::Outer, outer), (LoopKind::Inner, inner)] {
+            let vs: Vec<VertexId> = poly
+                .iter()
+                .map(|p| b.add_vertex(p3(p[0], p[1], 0.)))
+                .collect();
+            let mut trims = Vec::new();
+            for i in 0..poly.len() {
+                let (j, a, z) = ((i + 1) % poly.len(), poly[i], poly[(i + 1) % poly.len()]);
+                // The first outer edge is a quadratic whose middle control point is `lift` mm off the face: the
+                // ends stay on it (the builder checks only those), the middle bulges.
+                let (degree, k, net) = if kind == LoopKind::Outer && i == 0 {
+                    let k = [0., 0., 0., 1., 1., 1.].map(Param::new).to_vec();
+                    let m = p3((a[0] + z[0]) / 2., (a[1] + z[1]) / 2., lift);
+                    (2, k, vec![p3(a[0], a[1], 0.), m, p3(z[0], z[1], 0.)])
+                } else {
+                    (1, knots(), vec![p3(a[0], a[1], 0.), p3(z[0], z[1], 0.)])
+                };
+                let c3 = b.add_curve3d(Curve3D::new(degree, k, net, None).unwrap());
+                let shift = if kind == LoopKind::Outer && i == 0 {
+                    over
+                } else {
+                    0.0
+                };
+                let uv = |q: [f64; 2]| Point2 {
+                    x: Length::new(q[0] / 10.0),
+                    y: Length::new(q[1] / 10.0 - shift),
+                };
+                let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(e),
+                    vertices: [vs[i], vs[j]],
+                    reversed: false,
+                    kind: None,
+                    curve: c2,
+                    domain: (Param::new(0.0), Param::new(1.0)),
+                }));
+            }
+            loops.push(b.add_loop(kind, trims));
+        }
+        let f = b.add_face(s, reversed, loops, None);
+        Ok((b.build()?, f))
+    }
+
+    /// The signed area of the triangles in the xy plane, in mm^2, and the area of their absolute values.
+    fn areas(cache: &EdgeCache<'_>, tris: &[[usize; 3]]) -> (f64, f64) {
+        let p = cache.positions();
+        let xy = |i: usize| [p[i].x.value(), p[i].y.value()];
+        let (mut signed, mut abs) = (0.0, 0.0);
+        for t in tris {
+            let (a, b, c) = (xy(t[0]), xy(t[1]), xy(t[2]));
+            let two = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            signed += 0.5 * two;
+            abs += 0.5 * two.abs();
+        }
+        (signed, abs)
+    }
+
+    fn run(reversed: bool) -> (f64, f64, usize) {
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
+        let (brep, f) = plane_face(reversed, &outer, &inner, 0.0);
+        let verts: Vec<VertexId> = (0..8)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let tris = triangulate(&brep, f, &mut cache, &Params::default()).unwrap();
+        let (s, a) = areas(&cache, &tris);
+        (s, a, tris.len())
+    }
+
+    /// An area bound in mm^2: the total boundary length (40 + 16 mm) times `COINCIDENT`, since a boundary
+    /// point off by `COINCIDENT` moves the area by at most that much per unit of boundary.
+    fn area_tol() -> f64 {
+        56.0 * rumi_core::tolerance::COINCIDENT.length().value()
+    }
+
+    #[test]
+    fn a_square_with_a_square_hole_has_area_outer_minus_hole() {
+        // oracle: closed form, 10 x 10 minus 4 x 4 = 84 mm^2; the plane's normal is +Z, so the signed area is positive
+        let (signed, abs, n) = run(false);
+        assert!((abs - 84.0).abs() < area_tol(), "area {abs}");
+        assert!((signed - 84.0).abs() < area_tol(), "signed {signed}");
+        assert_eq!(n, 8);
+    }
+
+    #[test]
+    fn a_reversed_face_has_its_triangles_wound_the_other_way() {
+        let (signed, abs, _) = run(true);
+        assert!((abs - 84.0).abs() < area_tol(), "area {abs}");
+        assert!((signed + 84.0).abs() < area_tol(), "signed {signed}");
+    }
+
+    #[test]
+    fn an_edge_sample_off_the_face_beyond_the_tolerance_is_failed_not_snapped() {
+        // oracle: the first outer edge bulges 0.25 mm off the plane at its middle (a quadratic with its middle
+        // control point 0.5 mm up), far past the import ceiling (1e-3 mm): `build()` measures the edge-to-face
+        // gap and refuses it, so no mesher sees an off-face edge (#1156)
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[3., 3.], [3., 7.], [7., 7.], [7., 3.]];
+        let err = try_plane_face_over(false, &outer, &inner, 0.5, 0.0).unwrap_err();
+        assert!(
+            matches!(&err, BrepError::ToleranceAboveCeiling { entity, .. } if *entity == "edge"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn an_edge_pcurve_just_past_the_domain_is_kept_inside_it() {
+        // oracle: closed form, the plane maps (u, v) to (10 u, 10 v, 0) on [0, 1]^2, so the bottom edge's
+        // pcurve at v = -1e-8 is 1e-7 mm below the domain, inside the edge tolerance (BREP_DEFAULT, 1e-6 mm);
+        // every CDT uv must be in [0, 1]
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let (brep, f) = plane_face_over(
+            false,
+            &outer,
+            &[[3., 3.], [3., 7.], [7., 7.], [7., 3.]],
+            0.0,
+            1e-8,
+        );
+        let verts: Vec<VertexId> = (0..8)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[i / 4]).trims[i % 4])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let tris = triangulate(&brep, f, &mut cache, &Params::default()).unwrap();
+        assert!(!tris.is_empty());
+        for t in tris.iter().flatten() {
+            let p = cache.positions()[*t];
+            assert!(
+                (0.0..=10.0).contains(&p.x.value()) && (0.0..=10.0).contains(&p.y.value()),
+                "node {t} at {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_different_nodes_at_one_uv_are_failed() {
+        // oracle: the inner triangle's first vertex is a second B-rep vertex at the outer square's corner (0, 0),
+        // so two nodes land on one uv
+        let outer = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let inner = [[0., 0.], [4., 1.], [1., 4.]];
+        let (brep, f) = plane_face(false, &outer, &inner, 0.0);
+        let verts: Vec<VertexId> = (0..7)
+            .map(|i| {
+                let (l, k) = if i < 4 { (0, i) } else { (1, i - 4) };
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[l]).trims[k])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &Params::default());
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("is at the uv of node")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn the_sphere_meshes_with_one_node_per_pole_and_the_seam_shared() {
+        // oracle: closed form, a sphere of R = 10 mm at the origin has poles (0, 0, +-10); a seam whose nodes are
+        // shared makes the surface closed, which the surface checks (run on `mesh`'s result) verify
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/sphere.step");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let params = Params {
+            chord: rumi_core::tolerance::DistTol::new(Length::new(0.5)),
+            angle: rumi_core::tolerance::AngTol::new(0.5).unwrap(),
+            max_points_per_face: 10_000,
+        };
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let m = crate::mesh(brep, solid, &params).unwrap();
+        let at = |z: f64| {
+            m.nodes
+                .iter()
+                .filter(|p| {
+                    p.x.value().hypot(p.y.value()) < coincident
+                        && (p.z.value() - z).abs() < coincident
+                })
+                .count()
+        };
+        assert_eq!((at(10.0), at(-10.0)), (1, 1));
+        let used: std::collections::BTreeSet<usize> =
+            m.boundary.values().flatten().flatten().copied().collect();
+        assert!(
+            used.contains(
+                &m.nodes
+                    .iter()
+                    .position(|p| (p.z.value() - 10.0).abs() < coincident)
+                    .unwrap()
+            )
+        );
+        let report = rumi_validate::Validate::validate(&m);
+        assert!(report.is_pass(), "{report}");
+    }
+}

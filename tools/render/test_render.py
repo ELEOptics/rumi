@@ -115,5 +115,63 @@ class VectorClimTest(unittest.TestCase):
         np.testing.assert_allclose(seen["clim"], [0.0, 5.0])
 
 
+# Two triangles (VTK cell type 5) with integer cell data `face` 0 and 1, and no point data.
+TRI_VTK = """# vtk DataFile Version 3.0
+two tris
+ASCII
+DATASET UNSTRUCTURED_GRID
+POINTS 4 double
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+CELLS 2 8
+3 0 1 2
+3 0 2 3
+CELL_TYPES 2
+5
+5
+CELL_DATA 2
+SCALARS face int 1
+LOOKUP_TABLE default
+0 1
+"""
+
+
+class CellTest(unittest.TestCase):
+    """oracle: property --cell face colours each cell by its `face` value, so two cells with two face
+    values give two distinct fill colours in the image (a flat-coloured mesh would give one)."""
+
+    def test_cell_data_renders_two_colours(self):
+        with tempfile.TemporaryDirectory() as d:
+            vtk = pathlib.Path(d) / "surf.vtk"
+            vtk.write_text(TRI_VTK)
+            png = pathlib.Path(d) / "surf.png"
+            r = subprocess.run(
+                [sys.executable, str(RENDER), str(vtk), "--cell", "face", str(png)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            img = pv.read(png).point_data.active_scalars
+            # Count colours covering a real share of the image: background and the two fills.
+            colours, counts = np.unique(img.reshape(-1, img.shape[-1]), axis=0, return_counts=True)
+            big = colours[counts > 0.02 * counts.sum()]
+            self.assertGreaterEqual(len(big), 3, f"background plus two fills expected, got {len(big)}")
+
+    def test_missing_cell_field_exits_naming_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            vtk = pathlib.Path(d) / "surf.vtk"
+            vtk.write_text(TRI_VTK)
+            png = pathlib.Path(d) / "none.png"
+            r = subprocess.run(
+                [sys.executable, str(RENDER), str(vtk), "--cell", "nope", str(png)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no nope cell data", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

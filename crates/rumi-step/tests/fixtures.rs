@@ -6,8 +6,8 @@
 use std::path::PathBuf;
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MASS_ONSHAPE_REL, ORACLE_BBOX,
-    ORACLE_BBOX_TESS,
+    IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MASS_ONSHAPE_REL,
+    ORACLE_BBOX, ORACLE_BBOX_TESS,
 };
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
@@ -183,8 +183,8 @@ fn rotated_sphere_box_is_exact() {
 fn cooke_matches_the_oracle() {
     let stem = "Cooke Triplet Barrel Demo";
     let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
-    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
-        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    let model =
+        rumi_step::read(&bytes, IMPORT_COOKE, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"));
     for s in &model.solids {
         let report = s.brep.validate();
         assert!(report.is_pass(), "{stem}: {report}");
@@ -304,7 +304,13 @@ fn print_row(stem: &str, product: &str, source: &str, got: &Mass, want: &Mass) {
 
 fn read_solids(stem: &str) -> rumi_step::StepModel {
     let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
-    rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+    // The Cooke's export lies up to 1.253 um off its faces (#1152), so it alone reads at `IMPORT_COOKE`.
+    let import = if stem.starts_with("Cooke") {
+        IMPORT_COOKE
+    } else {
+        IMPORT_BOOLEAN
+    };
+    rumi_step::read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
 }
 
 /// Plan #965 O4: each solid's area, volume and centroid match one OCCT volume, one to one, and the bar and the sphere

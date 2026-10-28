@@ -1,13 +1,39 @@
 """Render a rumi result.vtk to a PNG: mesh edges and a point-data colour map (T_K by default), optionally
 warped by u_mm.
 
+With --cell NAME, colour by that cell-data field instead (one flat colour per distinct value, e.g. a surface
+mesh's `face` tag): render.py IN_VTK --cell face OUT_PNG. The point-data options do not apply.
+
 Demo tool, not in CI. Usage: render.py RESULT_VTK OUT_PNG [--field NAME] [--clip] [--warp] [--scale S]
+       render.py IN_VTK OUT_PNG --cell NAME
 """
 
 import argparse
 
 import numpy as np
 import pyvista as pv
+
+
+def render_cell(mesh, args):
+    name = args.cell
+    if name not in mesh.cell_data:
+        raise SystemExit(f"{args.vtk}: no {name} cell data")
+    values = np.unique(mesh.cell_data[name])
+    p = pv.Plotter(off_screen=True, window_size=(1600, 1000))
+    p.add_mesh(
+        mesh,
+        scalars=name,
+        preference="cell",
+        cmap="tab10",
+        n_colors=len(values),
+        show_edges=True,
+        scalar_bar_args={"title": name, "vertical": True, "fmt": "%.0f"},
+    )
+    p.add_text(f"{name} (cell data)", font_size=14)
+    p.show_axes()
+    p.camera_position = "iso"
+    p.screenshot(args.png)
+    print(args.png)
 
 
 def main():
@@ -31,9 +57,17 @@ def main():
         type=float,
         help="warp scale factor (default: max |u| drawn as 5%% of the bounding-box diagonal)",
     )
+    ap.add_argument(
+        "--cell",
+        metavar="NAME",
+        help="colour by this cell-data field, one colour per distinct value (instead of --field)",
+    )
     args = ap.parse_args()
 
     mesh = pv.read(args.vtk)
+    if args.cell:
+        render_cell(mesh, args)
+        return
     field = args.field
     if field not in mesh.point_data:
         raise SystemExit(f"{args.vtk}: no {field} point data")

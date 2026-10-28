@@ -1,5 +1,6 @@
 //! Every tolerance rumi uses, typed by kind, each with a unit and a justification (`CONVENTIONS.md`).
 
+use crate::Error;
 use crate::units::{Length, Param, Ratio, Temperature};
 
 /// A distance tolerance, in mm.
@@ -16,6 +17,33 @@ impl DistTol {
 
     /// The tolerance as a length.
     pub const fn length(self) -> Length {
+        self.0
+    }
+}
+
+/// An angle tolerance, in rad.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct AngTol(f64);
+
+impl AngTol {
+    /// A tolerance from a value in radians: a user setting or a derived quantity. A fixed epsilon is not
+    /// made here; it is a named constant in this module, with a unit, a kind and a justification.
+    ///
+    /// # Errors
+    /// `Error::Failed` (`what: "angle tolerance"`) when `radians` is not finite or not above zero.
+    pub fn new(radians: f64) -> Result<Self, Error> {
+        if radians.is_finite() && radians > 0.0 {
+            Ok(Self(radians))
+        } else {
+            Err(Error::Failed {
+                what: "angle tolerance",
+                detail: format!("{radians} rad is not finite and above zero"),
+            })
+        }
+    }
+
+    /// The tolerance in radians.
+    pub const fn radians(self) -> f64 {
         self.0
     }
 }
@@ -81,6 +109,13 @@ pub const PROBE: DistTol = DistTol(Length::new(1e-3));
 /// 1.253 um. It equals `PROBE` and is three decades above `COINCIDENT`.
 pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 
+/// The import ceiling for the exported Cooke when meshing its surface (plan #1077, O3). 2e-3 mm (distance).
+/// #1152 measured the Cooke's solid 3, face 0, edge 0 up to 1.253 um off its face's surface (every other
+/// edge measured is under 1 um), past `IMPORT_BOOLEAN`; 2 um clears that with margin and stays above
+/// `IMPORT_BOOLEAN`. Only the Cooke reads it; every other fixture keeps `IMPORT_BOOLEAN` (user, #1155).
+/// It is above `PROBE`, which is a typed-point radius and unrelated to an export's gap.
+pub const IMPORT_COOKE: DistTol = DistTol(Length::new(2e-3));
+
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
@@ -102,6 +137,32 @@ pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 /// above `PROBE` (1e-3 mm: facets are far coarser than a typed point) and below the triplet's smallest
 /// optical sag (0.6 mm, so a mesh missing the face fails).
 pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
+
+/// The surface mesher's default chord (spec E4-05): the largest distance from the true surface to a triangle
+/// at its centroid, and the largest sag of an edge's chord. 0.01 mm (distance). The sag of a flat facet of edge
+/// L on a sphere of radius R is L^2 / (8 R), so at 0.01 mm a 25 mm radius (the triplet's smallest optical
+/// radius) takes segments of sqrt(8 R s) = 1.4 mm, about 1000 triangles a face; the Cooke's 6460 mm^2 total area
+/// gives tens of thousands of triangles, far under the 5 MB fixture limit (E0-05). It is a quarter of
+/// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
+pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
+
+/// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
+/// of one triangle. 0.3 rad (angle). For chord s and radius R the sag rule gives a corner angle
+/// theta = sqrt(8 s / R), which equals 0.3 rad only at R = 0.9 mm, so the angle binds on the finest features
+/// (fillets under 1 mm) and is inactive on a lens. It is the backstop for a patch whose sag test passes by
+/// cancellation (a saddle).
+pub const MESH_ANGLE: AngTol = AngTol(0.3);
+
+/// A surface mesh's area and volume against OCCT's `<stem>.mass.json` for a solid without a B-spline face (spec
+/// E4-05, O3): `|mesh - occt| <= MESH_OCCT_REL * max(1, |occt|)`. 5e-3 (dimensionless). An inscribed polyhedron
+/// lies inside the solid by at most `MESH_CHORD` everywhere on a curved face, so its volume deficit is at most
+/// chord * A_curved and the relative deficit at most chord * A / V. A sphere of radius R has A / V = 3 / R, so the
+/// bound is 3 * 0.01 mm / 10 mm = 3e-3 on `sphere`. Its R = 10 mm is the smallest curved radius among the
+/// fixtures without a B-spline face: `cutters`, `overlap3`, `two_slab` and `bar` are boxes (no curved face), and
+/// `triplet` and the Cooke are compared at `MASS_OCCT_BSPLINE_REL`. The area deficit of the same mesh is at most
+/// chord / (2 R) relative on a sphere, below the volume's. 5e-3 is 1.7 times the volume bound. If a fixture
+/// exceeds it, that is a finding, not a reason to widen it. Used by tests only.
+pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
 /// Two solvers on one mesh agree on nodal temperature when they differ by no more than this, in K:
 /// rumi's Tet4 conduction against CalculiX 2.23's `*NODE PRINT` in `job.dat` (`agent_docs/oracles/calculix.md`).
@@ -229,6 +290,14 @@ mod tests {
     }
 
     #[test]
+    fn ang_tol_accepts_a_positive_finite_angle_only() {
+        assert_eq!(AngTol::new(0.25).unwrap().radians(), 0.25);
+        for bad in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+            assert!(AngTol::new(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn oracle_bbox_tess_is_above_the_measured_gaps() {
         // oracle: fixture the sphere's tessellation gap, 5.95e-3 mm (`fixtures/step/sphere.oracle.json`)
         assert!(ORACLE_BBOX < ORACLE_BBOX_TESS);
@@ -280,6 +349,14 @@ mod tests {
     }
 
     #[test]
+    fn import_cooke_is_above_import_boolean_and_the_measured_gap() {
+        // oracle: measurement #1152, Cooke solid 3 face 0 edge 0 lies up to 1.253 um (1.253e-3 mm) off its face
+        assert!(IMPORT_BOOLEAN < IMPORT_COOKE);
+        assert!(IMPORT_COOKE.length().value() > 1.253e-3);
+        assert!(IMPORT_COOKE < FACET_SAG);
+    }
+
+    #[test]
     fn facet_sag_is_between_probe_and_a_millimetre() {
         assert!(PROBE < FACET_SAG);
         assert!(FACET_SAG.length().value() < 1.0);
@@ -291,6 +368,15 @@ mod tests {
         assert!(MASS_OCCT_REL < MASS_OCCT_BSPLINE_REL);
         assert!(MASS_ONSHAPE_REL < MASS_OCCT_BSPLINE_REL);
         assert!(MASS_OCCT_REL.ratio().value() > 0.0);
+    }
+
+    #[test]
+    fn mesh_occt_rel_is_between_the_mass_tolerances() {
+        // A polyhedron's chord deficit is far above a quadrature's error and below a B-spline fit's.
+        assert!(MASS_OCCT_REL < MESH_OCCT_REL);
+        assert!(MESH_OCCT_REL < MASS_OCCT_BSPLINE_REL);
+        // The volume bound on the sphere fixture: 3 * chord / R with R = 10 mm, under the constant.
+        assert!(3.0 * MESH_CHORD.length().value() / 10.0 < MESH_OCCT_REL.ratio().value());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # rumi-mesh
 
-Volume meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
+Volume and surface meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
 IO and the mesh checkers are E4-02.
 
 ## Key types
@@ -10,6 +10,8 @@ IO and the mesh checkers are E4-02.
   and for a Tet10 mesh `tet_mids` (`[usize; 6]` per tet, VTK_QUADRATIC_TETRA edge order 0-1, 1-2, 2-0, 0-3, 1-3,
   2-3) and `boundary_mids` (`[usize; 3]` per triangle, edges 0-1, 1-2, 2-0), parallel to `tets` and `boundary`;
   both empty for Tet4. `tets` and `boundary` keep the corners, so Tet4 consumers run unchanged.
+- `SurfaceMesh`: a closed triangle surface. `nodes` (`Point3`, mm), `boundary` (outward Tri3 by face tag, in
+  the shape of `VolumeMesh::boundary`), and `shells` (the face tags of each shell, outer shell first), and `genus` (each shell's genus, parallel to `shells`; a missing entry is 0).
 - `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag, ascending; the
   mid-edge nodes too when `with_mids`. Empty for an unknown tag.
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
@@ -31,6 +33,9 @@ IO and the mesh checkers are E4-02.
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
   `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
+- `write_vtk_surface(mesh) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID` of a `SurfaceMesh`, Tri3 as
+  `VTK_TRIANGLE` (5) in `boundary` map order, `CELL_DATA` scalar `face` = the tag's index among the sorted tags.
+  Panics when a triangle indexes past the nodes.
 - `write_vtk_cells(mesh, cells) -> String`: the same geometry with a `CELL_DATA` block of named per-tet
   scalars, one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
   goes in rad and its name says so, e.g. `min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty.

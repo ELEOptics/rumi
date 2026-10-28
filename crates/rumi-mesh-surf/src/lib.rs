@@ -1,0 +1,317 @@
+//! The surface mesher of a `rumi-brep` solid (spec E4-05).
+
+pub mod edges;
+pub mod face;
+mod refine;
+
+use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
+use rumi_core::Error;
+use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
+use rumi_mesh::SurfaceMesh;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The insertion budget of one face, in points (a count, not a tolerance). 100 000. At the default chord of
+/// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
+/// above, so a face over it is mis-sampled or degenerate, not large.
+pub const DEFAULT_FACE_BUDGET: usize = 100_000;
+
+/// What the mesh must meet, and the insertion budget of one face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Params {
+    /// The largest distance from the true surface to a triangle at its centroid, and the largest sag of an
+    /// edge's chord.
+    pub chord: DistTol,
+    /// The largest angle between the face normals at two corners of one triangle.
+    pub angle: AngTol,
+    /// The most points inserted into one face before it is reported as over budget.
+    pub max_points_per_face: usize,
+}
+
+impl Default for Params {
+    /// `MESH_CHORD`, `MESH_ANGLE` and `DEFAULT_FACE_BUDGET`.
+    fn default() -> Self {
+        Self {
+            chord: MESH_CHORD,
+            angle: MESH_ANGLE,
+            max_points_per_face: DEFAULT_FACE_BUDGET,
+        }
+    }
+}
+
+const SLIT: Error = Error::NotImplemented {
+    what: "rumi_mesh_surf::mesh: slit loop or trim",
+};
+
+/// Meshes the boundary of `solid` into a watertight triangle surface, triangles by face tag.
+///
+/// Every face is triangulated over the shared edge nodes of one [`edges::EdgeCache`], so two faces meeting at
+/// an edge use the same node ids and no coordinate merge is made. A face's tag is its `Face::tag`, or
+/// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
+///
+/// # Errors
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face or edge cannot be
+/// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
+/// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
+pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
+    let chord = params.chord.length().value();
+    let angle = params.angle.radians();
+    if !(chord.is_finite() && chord > 0.0 && angle.is_finite() && angle > 0.0) {
+        return Err(Error::Failed {
+            what: "mesh-surf params",
+            detail: format!(
+                "chord {chord} mm and angle {angle} rad must both be finite and above zero"
+            ),
+        });
+    }
+    let solid_shells = &brep.solid(solid).shells;
+    let faces: Vec<FaceId> = solid_shells
+        .iter()
+        .flat_map(|&s| brep.shell(s).faces.iter().copied())
+        .collect();
+    let mut vertices = BTreeSet::new();
+    for &f in &faces {
+        for &l in &brep.face(f).loops {
+            if brep.loop_(l).kind == LoopKind::Slit {
+                return Err(SLIT);
+            }
+            for &t in &brep.loop_(l).trims {
+                if brep.trim(t).kind == TrimKind::Slit {
+                    return Err(SLIT);
+                }
+                if let Some(e) = brep.trim(t).edge {
+                    vertices.extend(brep.edge(e).vertices);
+                }
+            }
+        }
+    }
+    let mut cache = edges::EdgeCache::new(brep, vertices, params);
+    let tag_of = |f: FaceId| {
+        brep.face(f)
+            .tag
+            .clone()
+            .unwrap_or_else(|| format!("brep:{}", f.index()))
+    };
+    let generated: BTreeSet<String> = faces
+        .iter()
+        .filter(|&&f| brep.face(f).tag.is_none())
+        .map(|f| format!("brep:{}", f.index()))
+        .collect();
+    for &f in &faces {
+        if brep
+            .face(f)
+            .tag
+            .as_ref()
+            .is_some_and(|t| generated.contains(t))
+        {
+            return Err(Error::Failed {
+                what: "mesh-surf tag",
+                detail: format!(
+                    "face {}: a given tag equals a generated `brep:<i>` tag",
+                    f.index()
+                ),
+            });
+        }
+    }
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for &f in &faces {
+        let tris = face::triangulate(brep, f, &mut cache, params)?;
+        boundary.entry(tag_of(f)).or_default().extend(tris);
+    }
+    let shells = solid_shells
+        .iter()
+        .map(|&s| {
+            let mut tags: Vec<String> = Vec::new();
+            for &f in &brep.shell(s).faces {
+                let t = tag_of(f);
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+            tags
+        })
+        .collect();
+    let m = SurfaceMesh {
+        nodes: cache.positions().to_vec(),
+        boundary,
+        shells,
+        genus: solid_shells.iter().map(|&s| brep.shell(s).genus).collect(),
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = m.validate();
+        if !report.is_pass() {
+            return Err(Error::Failed {
+                what: "mesh-surf surface check",
+                detail: report.to_string(),
+            });
+        }
+    }
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
+    use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
+    use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+    fn p3(x: f64, y: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        }
+    }
+
+    fn knots() -> Vec<Param> {
+        [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec()
+    }
+
+    /// A one-face solid on the plane z = 0 whose single triangular loop has kind `loop_kind` and whose trims
+    /// have kind `trim_kind`.
+    fn triangle(loop_kind: LoopKind, trim_kind: Option<TrimKind>) -> (Brep, SolidId) {
+        triangles(loop_kind, trim_kind, &[None])
+    }
+
+    /// As [`triangle`], with one such face per entry of `tags`, each carrying that tag.
+    fn triangles(
+        loop_kind: LoopKind,
+        trim_kind: Option<TrimKind>,
+        tags: &[Option<&str>],
+    ) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let mut faces = Vec::new();
+        for tag in tags {
+            let net = vec![
+                vec![p3(0., 0.), p3(0., 10.)],
+                vec![p3(10., 0.), p3(10., 10.)],
+            ];
+            let s = b.add_surface(
+                Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+            );
+            let poly = [[0., 0.], [10., 0.], [0., 10.]];
+            let vs: Vec<_> = poly.iter().map(|p| b.add_vertex(p3(p[0], p[1]))).collect();
+            let uv = |q: [f64; 2]| Point2 {
+                x: Length::new(q[0] / 10.0),
+                y: Length::new(q[1] / 10.0),
+            };
+            let mut trims = Vec::new();
+            for i in 0..3 {
+                let (j, a, z) = ((i + 1) % 3, poly[i], poly[(i + 1) % 3]);
+                let c3 = b.add_curve3d(
+                    Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
+                );
+                let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(e),
+                    vertices: [vs[i], vs[j]],
+                    reversed: false,
+                    kind: trim_kind,
+                    curve: c2,
+                    domain: (Param::new(0.0), Param::new(1.0)),
+                }));
+            }
+            let l = b.add_loop(loop_kind, trims);
+            faces.push(b.add_face(s, false, vec![l], tag.map(str::to_string)));
+        }
+        let sh = b.add_shell(faces, 0);
+        let so = b.add_solid(vec![sh]);
+        (b.build().unwrap(), so)
+    }
+
+    fn tag_error(brep: &Brep, solid: SolidId) -> Option<Error> {
+        mesh(brep, solid, &Params::default()).err().filter(|e| {
+            matches!(
+                e,
+                Error::Failed {
+                    what: "mesh-surf tag",
+                    ..
+                }
+            )
+        })
+    }
+
+    #[test]
+    fn a_tagged_face_carrying_a_tag_no_face_generates_is_not_a_collision() {
+        // Face 0 is tagged `brep:0`; no face is untagged, so none generates `brep:0`.
+        let (brep, solid) = triangles(LoopKind::Outer, None, &[Some("brep:0")]);
+        let err = tag_error(&brep, solid);
+        assert!(err.is_none(), "{err:?}");
+    }
+
+    #[test]
+    fn a_given_tag_equal_to_an_untagged_faces_generated_tag_is_failed() {
+        // Face 1 is untagged and generates `brep:1`, which face 0 carries.
+        let (brep, solid) = triangles(LoopKind::Outer, None, &[Some("brep:1"), None]);
+        assert!(tag_error(&brep, solid).is_some());
+    }
+
+    fn refused(brep: &Brep, solid: SolidId, params: &Params) -> Error {
+        mesh(brep, solid, params).unwrap_err()
+    }
+
+    #[test]
+    fn a_nan_chord_is_failed() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        let params = Params {
+            chord: DistTol::new(rumi_core::units::Length::new(f64::NAN)),
+            ..Params::default()
+        };
+        let err = refused(&brep, solid, &params);
+        assert!(
+            matches!(
+                err,
+                Error::Failed {
+                    what: "mesh-surf params",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_zero_or_negative_chord_is_failed() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        for c in [0.0, -1.0, f64::INFINITY] {
+            let params = Params {
+                chord: DistTol::new(rumi_core::units::Length::new(c)),
+                ..Params::default()
+            };
+            let err = refused(&brep, solid, &params);
+            assert!(
+                matches!(
+                    err,
+                    Error::Failed {
+                        what: "mesh-surf params",
+                        ..
+                    }
+                ),
+                "{c}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slit_loop_or_trim_is_not_implemented() {
+        for (lk, tk) in [
+            (LoopKind::Slit, None),
+            (LoopKind::Outer, Some(TrimKind::Slit)),
+        ] {
+            let (brep, solid) = triangle(lk, tk);
+            let err = refused(&brep, solid, &Params::default());
+            assert!(
+                matches!(
+                    err,
+                    Error::NotImplemented {
+                        what: "rumi_mesh_surf::mesh: slit loop or trim"
+                    }
+                ),
+                "{lk:?} {tk:?}: {err:?}"
+            );
+        }
+    }
+}

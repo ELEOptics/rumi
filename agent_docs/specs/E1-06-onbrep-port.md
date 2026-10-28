@@ -116,7 +116,8 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
   (`12-cad-healing.md`), 1000 times `BREP_DEFAULT`; defaulting import to 1e-6 mm would flag every real export.
 - Propagation (widen, never tighten): at `build()`, an edge's tolerance becomes at least the larger distance from each
   end vertex to the edge curve's end point (accounting for `reversed`); a vertex's at least its distance to every end
-  point of every edge ending there. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
+  point of every edge ending there, and each edge to its largest sampled distance to the surface of each face using it
+  (its edge-to-face gap), never tightening. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
   healing, E3-10). Widened entities are listed in a `BrepBuilder::widened()` report so import can log them.
 - Trim `ParamTol` (u, v): `edge.tolerance / g_u` and `/ g_v` where `g_u`, `g_v` are the maximum of `|S_u|`, `|S_v|`
   over a 5 x 5 grid of the surface's domain, not below `KNOT_ROUND_OFF`. The maximum gives the smaller (stricter) value
@@ -146,7 +147,7 @@ files pin `ALL` to the six mesh checks, ADR-0021); `Check::BREP: [Check; 6]` lis
 | `LoopClosure` | for consecutive trims `i`, `i+1` (cyclic, the last back to the first): the end vertex of `i` is the start vertex of `i+1`; the parameter-space gap between the pcurve end of `i` and start of `i+1` has `abs(du) <= tol_u` and `abs(dv) <= tol_v` (the larger of the two trims' `ParamTol`); and the 3D gap from the edge curve's end (accounting for `reversed`) to the vertex point is `<= max(vertex.tolerance, edge.tolerance)` | trim `ParamTol` (u, v); vertex and edge `DistTol` | `property` loop closure within the entity tolerances (ON_Brep loop and trim invariants) |
 | `TrimSense` | every non-singular edge has exactly two trims in a closed shell, with opposite `reversed`; a `Seam` has both in one loop; a `Singular` trim has equal vertices (an edged `Singular` trim fails `Referential` first, and `validate` then skips `TrimSense`: [#832]) | none (flags) | `property` opposite senses on shared edges (`CONVENTIONS.md` Orientation) |
 | `VertexOnEdge` | each edge's end point (at `domain` ends) is within `max(vertex.tolerance, edge.tolerance)` of the vertex it names | vertex and edge `DistTol` | `property` vertex-on-edge within tolerance |
-| `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`PCURVE_SAMPLES`, a `rumi-validate::brep` constant, not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
+| `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`PCURVE_SAMPLES`, a `rumi-validate::brep` constant, not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above; the pcurve's `uv` is evaluated wrapped into the surface domain by whole periods in each closed direction (`u mod P`, `rumi_brep::query::surface_periods` and `wrap_period`), never in an open one | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
 
 `N = 8` catches a moved
 pcurve end and a reversed map; it does not prove the pcurve lies on the edge between samples (no curve-curve distance

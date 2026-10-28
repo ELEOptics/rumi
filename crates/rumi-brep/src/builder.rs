@@ -35,7 +35,7 @@ pub enum BrepError {
         /// The tolerance given.
         value: DistTol,
     },
-    /// The vertex-to-edge-end gap exceeds the ceiling: the model needs healing, not a wider tolerance.
+    /// A gap `build()` would widen to (vertex-to-edge-end or edge-to-face) exceeds the ceiling: the model needs healing, not a wider tolerance.
     #[error(
         "{entity} {id} needs tolerance {} mm, above the ceiling {} mm",
         .needed.length().value(), .ceiling.length().value()
@@ -83,7 +83,7 @@ pub struct TrimInput {
     pub domain: (Param, Param),
 }
 
-/// A tolerance `build()` raised to cover a vertex-to-edge-end gap (ADR-0027 propagation).
+/// A tolerance `build()` raised to cover a vertex-to-edge-end or an edge-to-face gap (ADR-0027 propagation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Widened {
     /// Entity kind, `"vertex"` or `"edge"`.
@@ -169,12 +169,119 @@ fn dist(a: Point3, b: Point3) -> f64 {
     d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
 }
 
-/// The tolerances that must rise to cover each vertex-to-edge-end gap, edges first. An edge or
-/// vertex with an unresolved id or an unevaluable curve end contributes nothing; `build()` has
-/// rejected those before it calls this.
-fn widenings(b: &Brep) -> Vec<Widened> {
+/// Edge-curve samples per span when measuring an edge's gap to a face.
+const FACE_GAP_SAMPLES: usize = 8;
+
+/// The largest distance from the edge's 3D curve to the surface of the face whose loop holds `trim`,
+/// over `FACE_GAP_SAMPLES` per span. Each sample's surface point is the nearer of the pcurve's uv and
+/// the surface's inverse of the sample from there. A sample that cannot be evaluated contributes nothing;
+/// `None` when no sample evaluates, so the gap is unknown, not 0.
+fn edge_face_gap(
+    b: &Brep,
+    e: &Edge,
+    trim: &Trim,
+    surface: &Surface,
+    period: [Option<Param>; 2],
+) -> Option<f64> {
+    let curve = &b.curves3d[e.curve.index()];
+    let pcurve = &b.curves2d[trim.curve.index()];
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (a, z) = (e.domain.0.value(), e.domain.1.value());
+    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+    let mut knots = vec![a];
+    knots.extend(
+        curve
+            .spans()
+            .iter()
+            .map(|k| k.value())
+            .filter(|k| *k > a && *k < z),
+    );
+    knots.push(z);
+    let mut samples: Vec<f64> = knots
+        .windows(2)
+        .flat_map(|w| {
+            (0..FACE_GAP_SAMPLES)
+                .map(move |i| w[0] + (w[1] - w[0]) * i as f64 / FACE_GAP_SAMPLES as f64)
+        })
+        .collect();
+    samples.push(z);
+    let mut worst: Option<f64> = None;
+    for t in samples {
+        let s = (t - a) / (z - a);
+        let tp = if trim.reversed {
+            tz - s * (tz - ta)
+        } else {
+            ta + s * (tz - ta)
+        };
+        let (Ok(p), Ok(uv)) = (
+            curve.evaluate(Param::new(t)),
+            pcurve.evaluate(Param::new(tp)),
+        ) else {
+            continue;
+        };
+        let clamp = |x: f64, lo: Param, hi: Param| Param::new(x.clamp(lo.value(), hi.value()));
+        // Whole periods into the domain in a closed direction, clamped in an open one.
+        let w = crate::query::wrap_period(
+            period,
+            [Param::new(uv.x.value()), Param::new(uv.y.value())],
+            [u0, v0],
+        );
+        let guess = (clamp(w[0].value(), u0, u1), clamp(w[1].value(), v0, v1));
+        let miss = |uv: (Param, Param)| surface.evaluate(uv.0, uv.1).ok().map(|q| dist(p, q));
+        let mut gap = miss(guess);
+        if let Ok(inv) = surface.invert(p, guess) {
+            gap = match (gap, miss(inv)) {
+                (Some(g), Some(h)) => Some(g.min(h)),
+                (g, h) => g.or(h),
+            };
+        }
+        if let Some(g) = gap {
+            worst = Some(worst.map_or(g, |w| w.max(g)));
+        }
+    }
+    worst
+}
+
+/// The tolerances that must rise to cover each vertex-to-edge-end gap and each edge-to-face gap, edges
+/// first. An edge or vertex with an unresolved id or an unevaluable curve end contributes nothing;
+/// `build()` has rejected those before it calls this. An edge no sample of which evaluates on a face is
+/// `BrepError::Mismatch`: its gap is unknown, never 0.
+fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
     let mut edge_need = vec![0.0_f64; b.edges.len()];
     let mut vertex_need = vec![0.0_f64; b.vertices.len()];
+    for (fi, f) in b.faces.iter().enumerate() {
+        let Some(surface) = b.surfaces.get(f.surface.index()) else {
+            continue;
+        };
+        let Ok(period) = crate::query::surface_periods(b, f, "brep build") else {
+            continue;
+        };
+        for l in &f.loops {
+            let Some(l) = b.loops.get(l.index()) else {
+                continue;
+            };
+            for t in &l.trims {
+                let Some(trim) = b.trims.get(t.index()) else {
+                    continue;
+                };
+                let Some(eid) = trim.edge else { continue };
+                let Some(e) = b.edges.get(eid.index()) else {
+                    continue;
+                };
+                if b.curves3d.get(e.curve.index()).is_some()
+                    && b.curves2d.get(trim.curve.index()).is_some()
+                {
+                    let i = eid.index();
+                    let gap = edge_face_gap(b, e, trim, surface, period).ok_or_else(|| {
+                        BrepError::Mismatch(format!(
+                            "edge {i} has no sample that evaluates on face {fi}"
+                        ))
+                    })?;
+                    edge_need[i] = edge_need[i].max(gap);
+                }
+            }
+        }
+    }
     for (i, e) in b.edges.iter().enumerate() {
         let (Some(c), [Some(v0), Some(v1)]) = (
             b.curves3d.get(e.curve.index()),
@@ -208,7 +315,7 @@ fn widenings(b: &Brep) -> Vec<Widened> {
     for (i, v) in b.vertices.iter().enumerate() {
         push("vertex", i, v.tolerance, vertex_need[i]);
     }
-    out
+    Ok(out)
 }
 
 /// The largest `|S_u|` and `|S_v|` (mm per unit parameter) over a 5 x 5 grid of the surface domain.
@@ -269,9 +376,10 @@ impl BrepBuilder {
     pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
         SurfaceId(push(&mut self.brep.surfaces, s))
     }
-    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved.
+    /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved, and also
+    /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
     pub fn widened(&self) -> Vec<Widened> {
-        widenings(&self.brep)
+        widenings(&self.brep).unwrap_or_default()
     }
 
     /// Add a vertex with the programmatic default tolerance, `BREP_DEFAULT`.
@@ -414,14 +522,14 @@ impl BrepBuilder {
             }
         }
 
-        // Tolerances: the floor, then widening to the vertex-to-edge-end gaps within the ceiling.
+        // Tolerances: the floor, then widening to the vertex-to-edge-end and edge-to-face gaps within the ceiling.
         for (i, v) in (0u32..).zip(&b.vertices) {
             in_range("vertex", i, v.tolerance, ceiling)?;
         }
         for (i, e) in (0u32..).zip(&b.edges) {
             in_range("edge", i, e.tolerance, ceiling)?;
         }
-        let widened = widenings(b);
+        let widened = widenings(b)?;
         for w in &widened {
             if w.to > ceiling {
                 return Err(BrepError::ToleranceAboveCeiling {
@@ -685,13 +793,13 @@ mod tests {
             Param::new(250.0),
             Param::new(250.0),
         ];
-        let long = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(250., 0., 0.)], None).unwrap();
+        let long = Curve3D::new(1, k, vec![p3(0., 0., 0.), p3(1., 0., 0.)], None).unwrap();
         let mut b = BrepBuilder::new(NoChecker);
         let c3 = b.add_curve3d(long);
         let c2 = b.add_curve2d(line2());
         let s = b.add_surface(plane());
         let v0 = b.add_vertex(p3(0., 0., 0.));
-        let v1 = b.add_vertex(p3(250., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
         let e = b.add_edge(
             c3,
             (Param::new(0.0), Param::new(250.0 * (1.0 + 1e-13))),
@@ -803,6 +911,85 @@ mod tests {
         listed.sort();
         assert_eq!(listed, vec![("edge", e.0), ("vertex", v1.0)]);
         assert!(w.iter().all(|x| x.from == BREP_DEFAULT && near(x.to, gap)));
+    }
+
+    #[test]
+    fn edge_with_no_evaluable_face_sample_is_a_mismatch() {
+        // oracle: spec E1-06 Propagation (an unmeasurable edge-to-face gap is refused, not taken as 0)
+        let mut b = BrepBuilder::new(NoChecker);
+        let c3 = b.add_curve3d(line3());
+        let c2 = b.add_curve2d(line2());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., 0.));
+        let v1 = b.add_vertex(p3(1., 0., 0.));
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        // `build()` rejects a trim domain outside its pcurve's, so the unevaluable trim is set on the
+        // arena after: the gap measure is what is under test.
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        b.brep.trims[t.index()].domain = (Param::new(5.0), Param::new(6.0));
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        match widenings(&b.brep) {
+            Err(BrepError::Mismatch(m)) => {
+                assert!(
+                    m.contains("edge 0") && m.contains("face 0"),
+                    "names both: {m}"
+                )
+            }
+            other => panic!("wanted Mismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn edge_widens_to_its_gap_to_the_face() {
+        // oracle: closed-form (the plane z = 0; an edge line at z = 1.2e-3 mm is 1.2e-3 mm off it) and
+        // spec E4-05 step 3 via CR #1153 (an edge tolerance states the export's real gap)
+        const GAP: f64 = 1.2e-3;
+        let build = |ceiling: DistTol| {
+            let mut b = BrepBuilder::new(NoChecker).with_ceiling(ceiling);
+            let k = vec![
+                Param::new(0.0),
+                Param::new(0.0),
+                Param::new(1.0),
+                Param::new(1.0),
+            ];
+            let c3 = b.add_curve3d(
+                Curve3D::new(1, k, vec![p3(0., 0., GAP), p3(1., 0., GAP)], None).unwrap(),
+            );
+            let c2 = b.add_curve2d(line2());
+            let s = b.add_surface(plane());
+            let v0 = b.add_vertex(p3(0., 0., GAP));
+            let v1 = b.add_vertex(p3(1., 0., GAP));
+            let e = b.add_edge(c3, DOM, [v0, v1]);
+            let t = b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [v0, v1],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: DOM,
+            });
+            let l = b.add_loop(LoopKind::Outer, vec![t]);
+            b.add_face(s, false, vec![l], None);
+            (b.build(), e)
+        };
+        let (brep, e) = build(DistTol::new(Length::new(2e-3)));
+        let tol = brep.expect("under a 2 um ceiling").edge(e).tolerance;
+        assert!(
+            (tol.length().value() - GAP).abs() <= NURBS_ORACLE.ratio().value() * GAP,
+            "edge widened to the gap, got {tol:?}"
+        );
+        match build(IMPORT_BOOLEAN).0 {
+            Err(BrepError::ToleranceAboveCeiling { entity, .. }) => assert_eq!(entity, "edge"),
+            other => panic!("wanted ToleranceAboveCeiling under 1 um, got {other:?}"),
+        }
     }
 
     #[test]
