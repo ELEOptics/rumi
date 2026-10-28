@@ -105,7 +105,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: The spec, and closest_point on every Cooke edge GitHub: `P1208 M1: The spec, and closest_point on every Cooke edge`
+### M1: The spec, and closest_point on every Cooke edge ✅ done 2026-10-28 GitHub: `P1208 M1: The spec, and closest_point on every Cooke edge`
 
 Demo: the spec's approval on its issue; `cargo test -p rumi-step --test queries closest_point_on_every_cooke_edge --
 --nocapture`: the base's failure (solid 3, face 0, edge 0 at 47 µm) quoted, then green with the worst distance per
@@ -172,3 +172,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-28 headless: backlog #1243 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 review M1 round 2: 0 blocking; #1244 stays a plain issue (optional, no smaller diff).
 - 2026-10-28 headless: CR #1246 (review M1 round 3, blocking: spec E3-05:45 ties `INVERT_COSINE` to the edge Newton) accepted, within the E3-05 change the Decisions approve; work item #1248, which also takes backlog #1247 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: review M1 round 4: 0 blocking, nothing pulled in; rounds 1/2/3/4 counted 2/1/1/0 (blocking plus pulled in); CR #1246 resolved (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: M1 ticked; its acceptance waits on the user's demo go, since O2's oracle is `user` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
