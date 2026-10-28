@@ -116,8 +116,10 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-27 headless: `insphere_sos` written from Devillers and Teillaud 2011, not ported from geogram (row V names it the planner's call; row: Choose, add or reorder rows).
 - 2026-10-27 headless: ghost tets, not a super-tet; a remembering walk; no spatial sort (row: Choose, add or reorder rows).
 - 2026-10-27 headless: OQ-11 (the exact reference, a new dev-dependency, R4's oracle) escalated before scoping E2-06, as the row says.
+- 2026-10-28 [#1221] (user): rational
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
 [#1220]: https://github.com/ELEOptics/rumi/issues/1220
+[#1221]: https://github.com/ELEOptics/rumi/issues/1221
 [#362]: https://github.com/ELEOptics/rumi/issues/362
