@@ -14,6 +14,9 @@
 - Cheng, Dey, Edelsbrunner, Facello, Teng (2000), "Sliver Exudation" (E4-09).
 - Owen (1998), "A Survey of Unstructured Mesh Generation Technology."
 - Edelsbrunner & Mücke (1990), "Simulation of Simplicity" — symbolic perturbation for degeneracies.
+- Devillers & Teillaud (2011), "Perturbations for Delaunay and weighted Delaunay triangulations," Computational Geometry 44(3) — the in-sphere perturbation of the lifting map; `insphere_sos` (E2-06) and the cospherical tie-break of E4-06.
+- Devillers, Pion, Teillaud (2002), "Walking in a triangulation," Int. J. Found. Comput. Sci. 13(2) — the remembering stochastic walk (E4-06).
+- Gmsh reference manual (4.15), API `gmsh.algorithm.tetrahedralize` — manual only, never source (ADR-0002); the manual cross-check of E4-06.
 - Piegl & Tiller (1998), "Geometry-Based Triangulation of Trimmed NURBS Surfaces" (E4-05).
 
 ## NURBS and B-rep
