@@ -42,7 +42,8 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
 - `Face.reversed` negates the normal `S_u x S_v`; every face normal in this spec is the outward normal after that flip.
   A solid's faces all have normals pointing out of the material, so a void shell needs no special case.
 - Tolerances used by name, none new for the geometric queries:
-  - `INVERT_POINT`, `INVERT_COSINE`: the Newton stops of `Surface::invert`, reused for the edge Newton.
+  - `INVERT_POINT`, `INVERT_COSINE`: the Newton stops of `Surface::invert`. The edge Newton reuses `INVERT_POINT`
+    only; `INVERT_COSINE` is also the pole and apex threshold of `face_normal`.
   - `KNOT_ROUND_OFF`: a parameter at a knot within this is the knot, for the crossing search of mass properties.
   - The face tolerance for `point_on_face` is `max` of the `Edge.tolerance` of every edge on the face's loops. A `Face`
     carries none, and the edges are what the face meets its neighbours with (Jackson-style local tolerance,
@@ -106,11 +107,11 @@ threshold, not a sign. An edge: `Curve3D::derivatives(t, 1)[1]` normalised.
 2. Boundary candidate: for every trim of every loop, sample its edge at 16 points per span and, from each of the three
    best local minima of the sampled distance, run 1D Newton on `g(t) = (C(t) - P) . C'(t) = 0` with
    `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain` (stop on `INVERT_POINT` of the step, a non-positive `g'`,
-   or after 30 steps; keep the sample when Newton ends farther than it). Starting from three minima, not only the best
-   sample, matters: the two ends of a closed edge sample alike, and Newton clamped to the domain cannot cross the seam
-   from the wrong end (the miss of #1154). The result's point is the surface at the trim's `(u, v)` (the surface's
-   inverse of the edge point when the pcurve's surface point misses it), its distance to the query. Nearest over all
-   edges.
+   a failed derivative evaluation, or after 30 steps; keep the sample when Newton ends farther than it). Starting
+   from three minima, not only the best sample, matters: the two ends of a closed edge sample alike, and Newton
+   clamped to the domain cannot cross the seam from the wrong end (the miss of #1154). The result's point is the
+   surface at the trim's `(u, v)` (the surface's inverse of the edge point when the pcurve's surface point misses it),
+   its distance to the query. Nearest over all edges.
 3. The answer is the nearer of 1 and 2. When 1 is rejected as outside the loops, 2 is the answer (the nearest point of
    a trimmed face to an outside point is on its boundary or interior; 1's rejection makes the boundary the better
    bet, and taking the nearer of both candidates when both exist covers a convex or mildly curved face). Interior
