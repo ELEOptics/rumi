@@ -119,6 +119,7 @@ edge printed. Proves: O1, O2
 | #1238 | Finish #1005 and #989 in `query.rs`: delete `face_points`' shadowed `grid` closure; `edge_knots` takes `(spans, a, z)` and `Region::new` calls it (review M1 round 1, finding 1) | `edge_knots` over spans because the pcurve list is the same list over a `Curve2D`'s spans; considered a second helper per curve type, the duplicate #989 names | `crates/rumi-brep/src/query.rs` | none (a refactor; O1 and the `rumi-brep` units stay green) | #1154 |
 | #1239 | Spec E3-05 Algorithm 3 step 2 states the multi-start Newton once (review M1 round 1, finding 5) | forced (the step's first clause contradicts its second; within the E3-05 change the Decisions approve) | `agent_docs/specs/E3-05-brep-queries.md` | none (a doc) | #1154 |
 | #1243 | Spec E3-05 Algorithm 3 step 2 names Newton's stops as `nearest_on_edge` has them: the `INVERT_POINT` step, a non-positive `g'`, 30 steps; no `INVERT_COSINE` (review M1 round 2, finding 1) | the doc follows the code because the stops it has are the ones O1 runs on; considered adding the cosine stop to the code, a behaviour change no outcome needs | `agent_docs/specs/E3-05-brep-queries.md` | none (a doc) | #1239 |
+| #1248 | Spec E3-05 gives one account of the edge Newton's stops: line 45 ties `INVERT_COSINE` to `Surface::invert` and `face_normal`, not the edge Newton (CR #1246); step 2 adds the failed-derivative exit (#1247) (review M1 round 3) | the doc follows the code, as #1243; one item because both edits describe the same loop in the same spec | `agent_docs/specs/E3-05-brep-queries.md` | none (a doc) | #1243 |
 
 ### M2: A gap rumi-step refuses GitHub: `P1208 M2: A gap rumi-step refuses`
 
@@ -170,3 +171,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-28 review M1 round 1: 0 blocking; #1240, #1241 and #1242 stay plain issues (#1240 and #1241 change an existing test, ADR-0011; #1242 is a CR on the approved spec E3-10, which the user decides, needed before #1214).
 - 2026-10-28 headless: backlog #1243 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 review M1 round 2: 0 blocking; #1244 stays a plain issue (optional, no smaller diff).
+- 2026-10-28 headless: CR #1246 (review M1 round 3, blocking: spec E3-05:45 ties `INVERT_COSINE` to the edge Newton) accepted, within the E3-05 change the Decisions approve; work item #1248, which also takes backlog #1247 (row: Split, CR triage, commit order, wave dispatch).
