@@ -62,6 +62,13 @@ pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orient
     }
 }
 
+/// `insphere` with ties broken by a symbolic perturbation ordered by `ids` (Devillers and Teillaud 2011).
+/// Not implemented yet (#1225).
+pub fn insphere_sos(points: [Point3; 5], ids: [usize; 5]) -> Orientation {
+    let _ = (points, ids);
+    todo!("#1225")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
