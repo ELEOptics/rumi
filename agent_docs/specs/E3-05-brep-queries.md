@@ -105,8 +105,8 @@ threshold, not a sign. An edge: `Curve3D::derivatives(t, 1)[1]` normalised.
    does not mislead), then `Surface::invert` from it. Accept when the result is inside the loops.
 2. Boundary candidate: for every trim of every loop, sample its edge at 16 points per span and, from each of the three
    best local minima of the sampled distance, run 1D Newton on `g(t) = (C(t) - P) . C'(t) = 0` with
-   `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain` (stop on `INVERT_POINT` of the step or `INVERT_COSINE`
-   between `C'` and the residual, at most 30 steps, then keep the sample). Starting from three minima, not only the best
+   `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain` (stop on `INVERT_POINT` of the step, a non-positive `g'`,
+   or after 30 steps; keep the sample when Newton ends farther than it). Starting from three minima, not only the best
    sample, matters: the two ends of a closed edge sample alike, and Newton clamped to the domain cannot cross the seam
    from the wrong end (the miss of #1154). The result's point is the surface at the trim's `(u, v)` (the surface's
    inverse of the edge point when the pcurve's surface point misses it), its distance to the query. Nearest over all
