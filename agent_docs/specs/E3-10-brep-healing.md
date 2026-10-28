@@ -1,6 +1,6 @@
 # E3-10 ([#1209]): B-rep healing
 
-- Status: draft
+- Status: approved 2026-10-28 ([#1218]): `vertices`
 - Source: ADR-0027 (widen, never tighten; the ceiling is a builder setting); spec E3-06 (the STEP reader and its
   `BrepBuilder`); `agent_docs/knowledge/12-cad-healing.md` (measured gaps of the exported Cooke); plan [#1208]. The
   rule is rumi's own: a vertex goes to where its edges end. No OCCT `ShapeFix`, Gmsh or CalculiX source is read
@@ -128,3 +128,4 @@ O(vertices + edges): one curve evaluation per edge end. Negligible next to `buil
 [#1209]: https://github.com/ELEOptics/rumi/issues/1209
 [#1213]: https://github.com/ELEOptics/rumi/issues/1213
 [#1214]: https://github.com/ELEOptics/rumi/issues/1214
+[#1218]: https://github.com/ELEOptics/rumi/issues/1218
