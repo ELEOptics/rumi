@@ -11,3 +11,7 @@ rust-version.workspace = true
 [dependencies]
 rumi-core = { path = "../rumi-core" }
 robust = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+num-rational = { workspace = true }

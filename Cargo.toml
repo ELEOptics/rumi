@@ -23,7 +23,7 @@ faer = { version = "0.24.4", default-features = false, features = ["std", "spars
 robust = "1"
 spade = "2"          # verified 2026-10-24: 2.15.1, MIT OR Apache-2.0; rumi-mesh-surf's per-face CDT (spec E4-05, ADR-0031)
 proptest = "1"
-rug = "1"
+num-rational = "0.4"
 rmcp = "3.5.1"     # official Rust MCP SDK; verified 2026-10-13: 3.5.1, Apache-2.0, rust-version 1.88. Features per crate (transport-io is not a default)
 tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 truck-geometry = "0.5.0"   # verified 2026-10-15: 0.5.0, Apache-2.0; dev-dependency of rumi-nurbs only (O3/O4 oracle, spec E1-05)
