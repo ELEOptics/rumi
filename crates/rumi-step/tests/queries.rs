@@ -157,7 +157,6 @@ fn queries_match_the_fixture_geometry() {
 /// Plan #1208 O1. oracle: property (the trim's pcurve point is a point of the face, so the nearest point is no
 /// farther than the trim's own surface point) and closed-form (the surface at the returned `uv`).
 #[test]
-#[ignore = "#1210: closest_point misses a Cooke edge point by 4.7e-2 mm; unskipped by #1154"]
 fn closest_point_on_every_cooke_edge_is_on_its_face() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
