@@ -311,7 +311,7 @@ fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Res
             })
     };
     let mut samples = Vec::new();
-    for t in subdivide(&edge_knots(curve, a, z)) {
+    for t in subdivide(&edge_knots(&curve.spans(), a, z)) {
         samples.push((t, dist(cat(t)?)));
     }
     let mut starts: Vec<(f64, f64)> = (0..samples.len())
@@ -476,16 +476,11 @@ fn grid(spans: &[Param], a: Param, z: Param) -> Vec<f64> {
     subdivide(&k)
 }
 
-/// The knots of an edge's curve strictly inside `(a, z)`, between the domain ends.
-fn edge_knots(curve: &Curve3D, a: f64, z: f64) -> Vec<f64> {
+/// The knots of a curve's `spans` (a 3D edge curve or a 2D pcurve) strictly inside `(a, z)`, between the
+/// domain ends `a` and `z`.
+fn edge_knots(spans: &[Param], a: f64, z: f64) -> Vec<f64> {
     let mut knots = vec![a];
-    knots.extend(
-        curve
-            .spans()
-            .iter()
-            .map(|k| k.value())
-            .filter(|k| *k > a && *k < z),
-    );
+    knots.extend(spans.iter().map(|k| k.value()).filter(|k| *k > a && *k < z));
     knots.push(z);
     knots
 }
@@ -532,7 +527,7 @@ fn edge_points(brep: &Brep, id: EdgeId, acc: &mut Acc) -> Result<(), Error> {
     let e = brep.edge(id);
     let curve = brep.curve3d(e.curve);
     let (a, z) = (e.domain.0.value(), e.domain.1.value());
-    let knots = edge_knots(curve, a, z);
+    let knots = edge_knots(&curve.spans(), a, z);
     let at = |t: f64| {
         curve
             .evaluate(Param::new(t))
@@ -601,15 +596,7 @@ impl Region {
                 let t = brep.trim(*t);
                 let c = brep.curve2d(t.curve);
                 let (a, z) = (t.domain.0.value(), t.domain.1.value());
-                let mut knots = vec![a];
-                knots.extend(
-                    c.spans()
-                        .iter()
-                        .map(|k| k.value())
-                        .filter(|k| *k > a && *k < z),
-                );
-                knots.push(z);
-                for u in subdivide(&knots) {
+                for u in subdivide(&edge_knots(&c.spans(), a, z)) {
                     let q = c.evaluate(Param::new(u)).map_err(|e| Error::Failed {
                         what,
                         detail: format!("pcurve: {e}"),
@@ -728,13 +715,6 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
     let region = Region::new(brep, f, "brep bbox")?;
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
-    let grid = |s: &[Param], a: Param, z: Param| {
-        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
-        if k.len() < 2 {
-            k = vec![a.value(), z.value()];
-        }
-        subdivide(&k)
-    };
     let mut best = Extremes::<2>::new();
     for u in grid(&su, u0, u1) {
         for v in grid(&sv, v0, v1) {
@@ -841,6 +821,15 @@ mod tests {
     use rumi_core::units::{Length, Param, Point2, Vector3};
     use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    // oracle: closed-form the interior knots of [0, 0.25, 0.5, 1] over (0.1, 0.9) are 0.25 and 0.5, ends kept
+    #[test]
+    fn edge_knots_keeps_ends_and_drops_outside_knots() {
+        let spans: Vec<Param> = [0.0, 0.25, 0.5, 1.0].map(Param::new).to_vec();
+        assert_eq!(edge_knots(&spans, 0.1, 0.9), vec![0.1, 0.25, 0.5, 0.9]);
+        let at_ends: Vec<Param> = [0.1, 0.5, 0.9].map(Param::new).to_vec();
+        assert_eq!(edge_knots(&at_ends, 0.1, 0.9), vec![0.1, 0.5, 0.9]);
+    }
 
     fn pt3(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
