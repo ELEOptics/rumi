@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use rumi_brep::query::{closest_point, edge_tangent, face_normal, point_on_face};
 use rumi_brep::{Brep, EdgeId, FaceId, query};
-use rumi_core::tolerance::{IMPORT_BOOLEAN, ORACLE_BBOX};
+use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_BOOLEAN, IMPORT_COOKE, ORACLE_BBOX};
 use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_validate::BrepChecks;
 
@@ -152,4 +152,77 @@ fn queries_match_the_fixture_geometry() {
         }
     }
     assert!(checked > 0, "no edge on the seat circle");
+}
+
+/// Plan #1208 O1. oracle: property (the trim's pcurve point is a point of the face, so the nearest point is no
+/// farther than the trim's own surface point) and closed-form (the surface at the returned `uv`).
+#[test]
+#[ignore = "#1210: closest_point misses a Cooke edge point by 4.7e-2 mm; unskipped by #1154"]
+fn closest_point_on_every_cooke_edge_is_on_its_face() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let model = rumi_step::read(&bytes, IMPORT_COOKE, BrepChecks).unwrap();
+    let tol = BREP_DEFAULT.length().value();
+    let mut worst = 0.0_f64;
+    let mut failures = Vec::new();
+    for (si, solid) in model.solids.iter().enumerate() {
+        let brep = &solid.brep;
+        for (fi, f) in faces(brep).into_iter().enumerate() {
+            let surface = brep.surface(brep.face(f).surface);
+            for l in brep.face(f).loops.clone() {
+                for (ei, tr) in brep.loop_(l).trims.clone().into_iter().enumerate() {
+                    let trim = brep.trim(tr);
+                    let Some(eid) = trim.edge else { continue };
+                    let edge = brep.edge(eid);
+                    let curve = brep.curve3d(edge.curve);
+                    let (a, z) = (edge.domain.0.value(), edge.domain.1.value());
+                    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+                    for i in 0..9 {
+                        let s = if i == 8 { 0.999 } else { f64::from(i) / 8.0 };
+                        let c = xyz(curve.evaluate(Param::new(a + (z - a) * s)).unwrap());
+                        let q = pt(c[0], c[1], c[2]);
+                        let tp = if trim.reversed {
+                            tz - s * (tz - ta)
+                        } else {
+                            ta + s * (tz - ta)
+                        };
+                        let uv = brep.curve2d(trim.curve).evaluate(Param::new(tp)).unwrap();
+                        let own = surface
+                            .evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()))
+                            .map_or(f64::INFINITY, |p| {
+                                let p = xyz(p);
+                                (0..3).map(|k| (p[k] - c[k]).powi(2)).sum::<f64>().sqrt()
+                            });
+                        let cp = closest_point(brep, f, q).unwrap();
+                        let sp = xyz(surface.evaluate(cp.uv.0, cp.uv.1).unwrap());
+                        let got = xyz(cp.point);
+                        let dist = (0..3).map(|k| (got[k] - c[k]).powi(2)).sum::<f64>().sqrt();
+                        let off = (0..3).map(|k| (sp[k] - got[k]).powi(2)).sum::<f64>().sqrt();
+                        worst = worst.max(cp.distance.value() - own);
+                        let ok = off <= tol
+                            && (cp.distance.value() - dist).abs() <= tol
+                            && cp.distance.value() <= own + tol;
+                        if !ok {
+                            failures.push(format!(
+                                "solid {si} face {fi} edge {ei} s {s}: point-vs-S(uv) {off:.3e}, distance {:.3e} vs {dist:.3e}, trim gap {own:.3e}",
+                                cp.distance.value()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("worst distance over the trim's own gap: {worst:.3e} mm");
+    assert!(
+        failures.is_empty(),
+        "{} failures, first: {:?}",
+        failures.len(),
+        failures
+            .iter()
+            .filter(|f| f.contains("e-2"))
+            .take(3)
+            .collect::<Vec<_>>()
+    );
 }
