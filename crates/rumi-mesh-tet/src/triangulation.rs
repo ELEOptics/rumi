@@ -57,6 +57,10 @@ pub(crate) struct Triangulation {
     pub(crate) tets: Vec<Tet>,
     /// The first finite tet of the latest insertion: where the next point's walk starts.
     pub(crate) last: TetId,
+    /// Per tet slot: the insertion number that last put it in a cavity. Grown with `tets`, never cleared.
+    stamp: Vec<u32>,
+    /// The latest insertion's number; 0 is no insertion, so a fresh stamp never matches.
+    insertions: u32,
 }
 
 impl Triangulation {
@@ -90,6 +94,8 @@ impl Triangulation {
             points: points.to_vec(),
             tets,
             last: 0,
+            stamp: Vec::new(),
+            insertions: 0,
         };
         t.link_by_facets();
         Some(t)
@@ -121,16 +127,20 @@ impl Triangulation {
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
         let seed = locate(&self.points, &self.tets, self.last, p);
         // Flood the cavity through adjacency.
-        let mut in_cavity = vec![false; self.tets.len()];
+        self.insertions += 1;
+        let now = self.insertions;
+        if self.stamp.len() < self.tets.len() {
+            self.stamp.resize(self.tets.len(), 0);
+        }
         let mut cavity = vec![seed];
-        in_cavity[seed as usize] = true;
+        self.stamp[seed as usize] = now;
         let mut k = 0;
         while k < cavity.len() {
             let t = self.tets[cavity[k] as usize];
             k += 1;
             for n in t.adj {
-                if !in_cavity[n as usize] && self.conflicts(n, p) {
-                    in_cavity[n as usize] = true;
+                if self.stamp[n as usize] != now && self.conflicts(n, p) {
+                    self.stamp[n as usize] = now;
                     cavity.push(n);
                 }
             }
@@ -140,7 +150,7 @@ impl Triangulation {
         for &t in &cavity {
             for i in 0..4 {
                 let n = self.tets[t as usize].adj[i];
-                if !in_cavity[n as usize] {
+                if self.stamp[n as usize] != now {
                     let j = (0..4)
                         .find(|&j| self.tets[n as usize].adj[j] == t)
                         .expect("adjacency is symmetric");
@@ -403,6 +413,36 @@ mod tests {
             let tet = t.tets[t.last as usize];
             assert!(!tet.is_ghost(), "last is a ghost after point {k}");
             assert!(tet.v.contains(&(k as u32)), "last lacks point {k}");
+        }
+    }
+
+    #[test]
+    fn the_cavity_stamp_removes_exactly_the_conflicting_tets() {
+        // oracle: property brute-force scan of `conflicts` over every tet before each insert
+        use proptest::prelude::RngExt;
+        use proptest::test_runner::{RngAlgorithm, TestRng};
+        let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[11; 32]);
+        let mut c = || Length::new(rng.random_range(0.0..100.0));
+        let pts: Vec<Point3> = (0..120)
+            .map(|_| Point3 {
+                x: c(),
+                y: c(),
+                z: c(),
+            })
+            .collect();
+        let mut t = Triangulation::from_first_tet(&pts[..4]).unwrap();
+        for (k, &q) in pts.iter().enumerate().skip(4) {
+            let before = t.tets.len();
+            let conflicting = (0..before as TetId)
+                .filter(|&id| t.conflicts(id, q))
+                .count();
+            t.insert(q);
+            assert_eq!(t.insertions as usize, k - 3);
+            assert!(t.stamp.len() >= before);
+            // Every tet without the new point survived; the cavity is gone.
+            let kept = t.tets.iter().filter(|x| !x.v.contains(&(k as u32))).count();
+            assert_eq!(kept, before - conflicting, "cavity differs at point {k}");
+            assert!(t.is_closed());
         }
     }
 
