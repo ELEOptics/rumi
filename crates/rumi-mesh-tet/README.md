@@ -17,7 +17,10 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `UnrecoverableEdge`, `UnrecoverableFacet` and `InvalidSurface` for `recover` (spec E4-07).
 - `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
   surface, with no Steiner point on a face whose tag is in `protected`; `Recovered { mesh, steiner }`, `Steiner { at, tag }`.
-  Skeleton (plan #1310, M1): returns `NotImplemented` until the algorithm lands.
+  Built (plan #1310, M1): the Delaunay mesh of the surface's nodes, edges then facets recovered by flips, then the
+  carve of the exterior; one region `solid`, the surface's nodes and face tags kept. A missing edge or facet with a
+  protected tag is `UnrecoverableEdge` or `UnrecoverableFacet`; one that would take a Steiner point returns
+  `NotImplemented` until M2 (#1319), so `steiner` is empty.
 
 ## Throughput and the Gmsh comparison
 
