@@ -3,6 +3,8 @@
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
+#[allow(dead_code)] // called by the carve item (#1317)
+mod flip;
 mod locate;
 mod recover;
 

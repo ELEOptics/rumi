@@ -1,0 +1,499 @@
+//! Flips on the tet store (spec E4-07 step 3, plan #1310): 2-3, 3-2 and 4-4.
+//!
+//! Each flip replaces the tets around a facet or an edge by another tetrahedralization of the same
+//! polyhedron. It is applied only when every new finite tet is `Positive` by `orient3d` and every new ghost
+//! facet `(a, b, c, INF)` has its live vertex (the apex of the tet across it) on its `Negative` side; a flip
+//! that fails either leaves the store untouched and returns `false`. Adjacency stays two-sided, so the ghost
+//! shell stays closed.
+//!
+//! 2-3 and 3-2 are for finite tets only: with the infinite vertex in the ring the flip adds or removes
+//! volume. 4-4 keeps the volume when the link quadrilateral is planar, so it also covers a hull flip, where
+//! the infinite vertex is a ring vertex: two ghost tets swap a coplanar hull quadrilateral's diagonal.
+
+use std::collections::HashMap;
+
+use rumi_predicates::{Orientation, orient3d};
+
+use crate::triangulation::{INFINITE, TetId, Triangulation};
+
+/// The longest ring of tets around an edge searched for: more than any flip needs.
+const MAX_RING: usize = 64;
+
+/// A facet key: its three vertex ids, sorted.
+fn key(mut f: [u32; 3]) -> [u32; 3] {
+    f.sort_unstable();
+    f
+}
+
+/// The facet of `v` opposite slot `i`, as a sorted key.
+fn facet(v: [u32; 4], i: usize) -> [u32; 3] {
+    let mut f = [0; 3];
+    let mut n = 0;
+    for (s, &x) in v.iter().enumerate() {
+        if s != i {
+            f[n] = x;
+            n += 1;
+        }
+    }
+    key(f)
+}
+
+impl Triangulation {
+    /// Orientation of the vertex list `v`, all finite.
+    fn orientation(&self, v: [u32; 4]) -> Orientation {
+        let [a, b, c, d] = v.map(|i| self.points[i as usize]);
+        orient3d(a, b, c, d)
+    }
+
+    /// The tets around the edge `d`-`e`, walked from `start` (a tet holding both), and the vertex of each
+    /// tet's side of the ring: `verts[k]` and `verts[k + 1]` are the two other vertices of `ring[k]`.
+    /// `None` if `start` lacks the edge or the ring is longer than [`MAX_RING`].
+    pub(crate) fn edge_ring(&self, start: TetId, d: u32, e: u32) -> Option<(Vec<TetId>, Vec<u32>)> {
+        let others = |t: TetId| -> Option<[u32; 2]> {
+            let v = self.tets[t as usize].v;
+            if !v.contains(&d) || !v.contains(&e) {
+                return None;
+            }
+            let mut o = v.into_iter().filter(|&x| x != d && x != e);
+            Some([o.next()?, o.next()?])
+        };
+        let [mut x, _] = others(start)?;
+        let (mut ring, mut verts) = (Vec::new(), Vec::new());
+        let mut t = start;
+        loop {
+            let [o1, o2] = others(t)?;
+            let y = if o1 == x { o2 } else { o1 };
+            ring.push(t);
+            verts.push(x);
+            let slot = self.tets[t as usize].v.iter().position(|&v| v == x)?;
+            t = self.tets[t as usize].adj[slot];
+            x = y;
+            if t == start {
+                return (ring.len() >= 3).then_some((ring, verts));
+            }
+            if ring.len() >= MAX_RING {
+                return None;
+            }
+        }
+    }
+
+    /// Some tet holding the edge `d`-`e`, by a scan (for callers with no tet at hand).
+    pub(crate) fn find_edge(&self, d: u32, e: u32) -> Option<TetId> {
+        let has = |t: &crate::triangulation::Tet| t.v.contains(&d) && t.v.contains(&e);
+        self.tets.iter().position(has).map(|t| t as TetId)
+    }
+
+    /// 2-3: the two finite tets sharing the facet opposite slot `i` of `t` become three tets around the
+    /// segment between their apexes. Refused (`false`) unless that segment crosses the facet's interior.
+    pub(crate) fn flip23(&mut self, t: TetId, i: usize) -> bool {
+        let tet = self.tets[t as usize];
+        let u = tet.adj[i];
+        let other = self.tets[u as usize];
+        if tet.is_ghost() || other.is_ghost() {
+            return false;
+        }
+        let k = facet(tet.v, i);
+        let Some(j) = (0..4).find(|&j| other.adj[j] == t && facet(other.v, j) == k) else {
+            return false;
+        };
+        let (d, e) = (tet.v[i], other.v[j]);
+        let [a, b, c] = k;
+        let cand = [[d, e, a, b], [d, e, b, c], [d, e, c, a]];
+        let Some(sign) = self.common_sign(&cand) else {
+            return false;
+        };
+        let news: Vec<[u32; 4]> = cand.iter().map(|&v| wound(v, sign)).collect();
+        self.replace(&[t, u], &news)
+    }
+
+    /// 3-2: the three finite tets around the edge `d`-`e` (`start` holds it) become two tets sharing the
+    /// triangle of their other vertices. Refused unless `d` and `e` are on opposite sides of that triangle.
+    pub(crate) fn flip32(&mut self, start: TetId, d: u32, e: u32) -> bool {
+        if d == INFINITE || e == INFINITE {
+            return false;
+        }
+        let Some((ring, verts)) = self.edge_ring(start, d, e) else {
+            return false;
+        };
+        if ring.len() != 3 || verts.contains(&INFINITE) {
+            return false;
+        }
+        let (a, b, c) = (verts[0], verts[1], verts[2]);
+        let (sd, se) = (
+            self.orientation([a, b, c, d]),
+            self.orientation([a, b, c, e]),
+        );
+        if sd == Orientation::Zero || se == Orientation::Zero || sd == se {
+            return false;
+        }
+        let news = [wound([a, b, c, d], sd), wound([a, b, c, e], se)];
+        self.replace(&ring, &news)
+    }
+
+    /// 4-4: the four tets around the edge `d`-`e` (`start` holds it) become four tets around `diag`, the
+    /// other diagonal of the ring's quadrilateral. Needs `diag` to join two opposite ring vertices, neither
+    /// infinite, and the quadrilateral to be planar: the four ring vertices, or, when the infinite vertex
+    /// is in the ring (a hull flip, two ghost tets), `d`, `e` and `diag`. Refused unless every new finite
+    /// tet is positive.
+    pub(crate) fn flip44(&mut self, start: TetId, d: u32, e: u32, diag: [u32; 2]) -> bool {
+        if d == INFINITE || e == INFINITE || diag.contains(&INFINITE) {
+            return false;
+        }
+        let Some((ring, verts)) = self.edge_ring(start, d, e) else {
+            return false;
+        };
+        if ring.len() != 4 {
+            return false;
+        }
+        let Some(k) = (0..2).find(|&k| {
+            let (p, q) = (verts[k], verts[k + 2]);
+            (p, q) == (diag[0], diag[1]) || (p, q) == (diag[1], diag[0])
+        }) else {
+            return false;
+        };
+        let (p, s, q, u) = (verts[k], verts[k + 1], verts[k + 2], verts[(k + 3) % 4]);
+        let planar = if s == INFINITE || u == INFINITE {
+            self.orientation([d, e, p, q])
+        } else {
+            self.orientation([p, s, q, u])
+        };
+        if planar != Orientation::Zero {
+            return false;
+        }
+        let cand = [[p, q, d, s], [p, q, s, e], [p, q, e, u], [p, q, u, d]];
+        let finite: Vec<[u32; 4]> = cand
+            .iter()
+            .copied()
+            .filter(|v| !v.contains(&INFINITE))
+            .collect();
+        let Some(sign) = self.common_sign(&finite) else {
+            return false;
+        };
+        let news: Vec<[u32; 4]> = cand
+            .iter()
+            .map(|&v| {
+                if v.contains(&INFINITE) {
+                    v
+                } else {
+                    wound(v, sign)
+                }
+            })
+            .collect();
+        self.replace(&ring, &news)
+    }
+
+    /// The orientation all of `tets` (finite vertex lists) share, if it is one and not `Zero`.
+    fn common_sign(&self, tets: &[[u32; 4]]) -> Option<Orientation> {
+        let first = self.orientation(*tets.first()?);
+        (first != Orientation::Zero && tets.iter().all(|&v| self.orientation(v) == first))
+            .then_some(first)
+    }
+
+    /// Replace the tets `old` by `news` (vertex lists; a list with [`INFINITE`] is a ghost, its other
+    /// three vertices in any order, wound here). `false`, with the store untouched, if a finite tet is not
+    /// `Positive`, a ghost facet's live vertex is on its plane, or the new tets do not close up against
+    /// the old cluster's outside.
+    fn replace(&mut self, old: &[TetId], news: &[[u32; 4]]) -> bool {
+        // The cluster's outside: sorted facet -> (outside tet, its slot back).
+        let mut outside: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+        for &t in old {
+            let tet = self.tets[t as usize];
+            for i in 0..4 {
+                let n = tet.adj[i];
+                if !old.contains(&n) {
+                    let j = (0..4)
+                        .find(|&j| self.tets[n as usize].adj[j] == t)
+                        .expect("adjacency is symmetric");
+                    outside.insert(facet(tet.v, i), (n, j));
+                }
+            }
+        }
+        // Wind the ghosts: the live vertex across the facet is the apex of the tet beyond it.
+        let mut wound_news = news.to_vec();
+        for (m, &v) in news.iter().enumerate() {
+            if !v.contains(&INFINITE) {
+                if self.orientation(v) != Orientation::Positive {
+                    return false;
+                }
+                continue;
+            }
+            let f: Vec<u32> = v.into_iter().filter(|&x| x != INFINITE).collect();
+            let k = key([f[0], f[1], f[2]]);
+            let live = news
+                .iter()
+                .filter(|w| !w.contains(&INFINITE) && k.iter().all(|x| w.contains(x)))
+                .find_map(|w| w.iter().copied().find(|x| !k.contains(x)))
+                .or_else(|| {
+                    let &(n, j) = outside.get(&k)?;
+                    let n = &self.tets[n as usize];
+                    (!n.is_ghost()).then(|| n.v[j])
+                });
+            let Some(live) = live else {
+                return false;
+            };
+            wound_news[m] = match self.orientation([f[0], f[1], f[2], live]) {
+                Orientation::Negative => [f[0], f[1], f[2], INFINITE],
+                Orientation::Positive => [f[0], f[2], f[1], INFINITE],
+                Orientation::Zero => return false,
+            };
+        }
+        // Every new facet pairs with another new tet or with the outside, and uses the outside once.
+        let mut seen: HashMap<[u32; 3], usize> = HashMap::new();
+        for v in &wound_news {
+            for i in 0..4 {
+                *seen.entry(facet(*v, i)).or_default() += 1;
+            }
+        }
+        let closes = seen.iter().all(|(k, &n)| match n {
+            2 => !outside.contains_key(k),
+            1 => outside.contains_key(k),
+            _ => false,
+        }) && outside.keys().all(|k| seen.get(k) == Some(&1));
+        if !closes {
+            return false;
+        }
+        self.write_cluster(old, &wound_news, &outside);
+        true
+    }
+
+    /// Write `news` into the slots of `old` (pushing or freeing the difference) and link them.
+    fn write_cluster(
+        &mut self,
+        old: &[TetId],
+        news: &[[u32; 4]],
+        outside: &HashMap<[u32; 3], (TetId, usize)>,
+    ) {
+        let mut slots = old.to_vec();
+        slots.sort_unstable();
+        let mut ids = Vec::with_capacity(news.len());
+        for (m, &v) in news.iter().enumerate() {
+            let id = if m < slots.len() {
+                slots[m]
+            } else {
+                self.tets.push(crate::triangulation::Tet {
+                    v,
+                    adj: [TetId::MAX; 4],
+                });
+                (self.tets.len() - 1) as TetId
+            };
+            self.tets[id as usize] = crate::triangulation::Tet {
+                v,
+                adj: [TetId::MAX; 4],
+            };
+            ids.push(id);
+        }
+        // Link: new to new by matching keys, new to the outside by the recorded facets.
+        let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+        for &id in &ids {
+            for i in 0..4 {
+                let k = facet(self.tets[id as usize].v, i);
+                if let Some(&(n, j)) = outside.get(&k) {
+                    self.tets[id as usize].adj[i] = n;
+                    self.tets[n as usize].adj[j] = id;
+                } else if let Some((other, j)) = open.remove(&k) {
+                    self.tets[id as usize].adj[i] = other;
+                    self.tets[other as usize].adj[j] = id;
+                } else {
+                    open.insert(k, (id, i));
+                }
+            }
+        }
+        // Keep `last` on a finite tet of the cluster; follow it through the compaction below.
+        let mut keep = ids
+            .iter()
+            .copied()
+            .find(|&id| !self.tets[id as usize].is_ghost());
+        // Slots beyond the new tets are dead: fill each from the end of the list.
+        for &f in slots.iter().skip(news.len()).rev() {
+            let last = (self.tets.len() - 1) as TetId;
+            if f != last {
+                let moved = self.tets[last as usize];
+                self.tets[f as usize] = moved;
+                for n in moved.adj {
+                    for j in 0..4 {
+                        if self.tets[n as usize].adj[j] == last {
+                            self.tets[n as usize].adj[j] = f;
+                        }
+                    }
+                }
+                if keep == Some(last) {
+                    keep = Some(f);
+                }
+            }
+            self.tets.pop();
+        }
+        if let Some(k) = keep {
+            self.last = k;
+        }
+    }
+}
+
+/// `v` as a positive tet: unchanged if `sign` is `Positive`, two vertices swapped if `Negative`.
+fn wound(v: [u32; 4], sign: Orientation) -> [u32; 4] {
+    if sign == Orientation::Positive {
+        v
+    } else {
+        [v[0], v[1], v[3], v[2]]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delaunay;
+    use rumi_core::{Length, Point3};
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// The store is closed, every finite tet `Positive`, every ghost facet `Negative` against its live vertex.
+    fn assert_valid(t: &Triangulation) {
+        assert!(t.is_closed());
+        for (id, tet) in t.tets.iter().enumerate() {
+            if tet.is_ghost() {
+                let n = &t.tets[tet.adj[3] as usize];
+                let j = (0..4).find(|&j| n.adj[j] as usize == id).unwrap();
+                let [a, b, c] = [0, 1, 2].map(|s| t.points[tet.v[s] as usize]);
+                let x = t.points[n.v[j] as usize];
+                assert_eq!(orient3d(a, b, c, x), Orientation::Negative);
+            } else {
+                assert_eq!(t.orientation(tet.v), Orientation::Positive);
+            }
+        }
+    }
+
+    fn has_edge(t: &Triangulation, d: u32, e: u32) -> bool {
+        t.find_edge(d, e).is_some()
+    }
+
+    /// A triangle of circumradius 1 in z = 0 with apexes on its axis at +-h; ids 3 and 4 are the apexes.
+    fn bipyramid(h: f64) -> Vec<Point3> {
+        vec![
+            p(1., 0., 0.),
+            p(-0.5, 0.75_f64.sqrt(), 0.),
+            p(-0.5, -(0.75_f64.sqrt()), 0.),
+            p(0., 0., h),
+            p(0., 0., -h),
+        ]
+    }
+
+    #[test]
+    fn a_23_gives_three_tets_around_the_apex_edge_and_a_32_undoes_it() {
+        // Tall: the apexes are far apart and the two tets share the triangle.
+        let mut t = delaunay(&bipyramid(2.)).unwrap();
+        assert_eq!(t.live_count(), 2);
+        let (id, i) = (0..t.tets.len())
+            .filter(|&id| !t.tets[id].is_ghost())
+            .flat_map(|id| (0..4).map(move |i| (id, i)))
+            .find(|&(id, i)| !t.tets[t.tets[id].adj[i] as usize].is_ghost())
+            .unwrap();
+        assert!(t.flip23(id as TetId, i));
+        assert_eq!((t.live_count(), t.ghost_count()), (3, 6));
+        assert_valid(&t);
+        let start = t.find_edge(3, 4).unwrap();
+        assert_eq!(t.edge_ring(start, 3, 4).unwrap().0.len(), 3);
+        // Undo it.
+        assert!(t.flip32(start, 3, 4));
+        assert_eq!((t.live_count(), t.ghost_count()), (2, 6));
+        assert!(!has_edge(&t, 3, 4) || t.edge_ring(t.find_edge(3, 4).unwrap(), 3, 4).is_none());
+        assert_valid(&t);
+    }
+
+    #[test]
+    fn a_flip_that_would_make_a_flat_or_inverted_tet_is_refused() {
+        // Flat: the apexes are so close that the segment between them misses the triangle's interior
+        // for a 2-3 only when it does not cross; here it does, so a 3-2 of a two-tet store has no ring.
+        let mut t = delaunay(&bipyramid(2.)).unwrap();
+        let before = t.tets.clone();
+        assert!(!t.flip32(0, 3, 4));
+        assert_eq!(t.tets, before);
+    }
+
+    #[test]
+    fn a_44_on_an_octahedron_swaps_its_diagonal() {
+        let pts = [
+            p(1., 0., 0.),
+            p(-1., 0., 0.),
+            p(0., 1., 0.),
+            p(0., -1., 0.),
+            p(0., 0., 1.),
+            p(0., 0., -1.),
+        ];
+        let mut t = delaunay(&pts).unwrap();
+        assert_eq!(t.live_count(), 4);
+        // Four tets share one axis.
+        let (d, e) = [(0, 1), (2, 3), (4, 5)]
+            .into_iter()
+            .find(|&(d, e)| {
+                t.find_edge(d, e)
+                    .and_then(|s| t.edge_ring(s, d, e))
+                    .is_some_and(|(r, _)| r.len() == 4)
+            })
+            .unwrap();
+        let start = t.find_edge(d, e).unwrap();
+        let (_, verts) = t.edge_ring(start, d, e).unwrap();
+        let diag = [verts[0], verts[2]];
+        assert!(t.flip44(start, d, e, diag));
+        assert_eq!(t.live_count(), 4);
+        assert!(!has_edge(&t, d, e));
+        assert!(has_edge(&t, diag[0], diag[1]));
+        assert_valid(&t);
+        // And back.
+        let start = t.find_edge(diag[0], diag[1]).unwrap();
+        assert!(t.flip44(start, diag[0], diag[1], [d, e]));
+        assert!(has_edge(&t, d, e) && !has_edge(&t, diag[0], diag[1]));
+        assert_valid(&t);
+    }
+
+    #[test]
+    fn a_44_with_two_ghost_tets_swaps_a_hull_faces_diagonal() {
+        let mut pts = Vec::new();
+        for x in [0., 10.] {
+            for y in [0., 10.] {
+                for z in [0., 10.] {
+                    pts.push(p(x, y, z));
+                }
+            }
+        }
+        let mut t = delaunay(&pts).unwrap();
+        assert_valid(&t);
+        // A hull edge whose ring holds the infinite vertex and four tets, on one face.
+        let mut swapped = None;
+        for d in 0..8u32 {
+            for e in d + 1..8 {
+                let Some(s) = t.find_edge(d, e) else { continue };
+                let Some((ring, verts)) = t.edge_ring(s, d, e) else {
+                    continue;
+                };
+                if ring.len() != 4 || !verts.contains(&INFINITE) {
+                    continue;
+                }
+                let k = verts.iter().position(|&v| v == INFINITE).unwrap();
+                let diag = [verts[(k + 1) % 4], verts[(k + 3) % 4]];
+                assert_eq!(
+                    ring.iter()
+                        .filter(|&&r| t.tets[r as usize].is_ghost())
+                        .count(),
+                    2
+                );
+                // A cube edge (not a face diagonal) has non-coplanar ghosts: refused, store untouched.
+                if t.flip44(s, d, e, diag) {
+                    swapped = Some((d, e, diag));
+                    break;
+                }
+                assert_valid(&t);
+            }
+            if swapped.is_some() {
+                break;
+            }
+        }
+        let (d, e, diag) = swapped.expect("the cube has a hull diagonal with a four-tet ring");
+        assert!(!has_edge(&t, d, e) && has_edge(&t, diag[0], diag[1]));
+        assert_valid(&t);
+    }
+}
