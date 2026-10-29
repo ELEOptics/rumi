@@ -3,7 +3,7 @@
 //! The Delaunay store of the surface's nodes, edge and facet recovery by flips, then the carve: a flood
 //! from the ghost shell. Steiner points are not added yet: a surface flips cannot recover is a typed error or `NotImplemented`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rumi_core::Point3;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
@@ -57,7 +57,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     for t in surface.boundary.values().flatten() {
         tris.push(t.map(|i| i as u32));
     }
-    let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+    let mut uses: BTreeMap<[u32; 2], usize> = BTreeMap::new();
     for t in &tris {
         for (i, j) in [(0, 1), (1, 2), (2, 0)] {
             *uses.entry([t[i].min(t[j]), t[i].max(t[j])]).or_default() += 1;
@@ -576,6 +576,24 @@ mod tests {
             recover(&two, &[]),
             Err(TetError::InvalidSurface { .. })
         ));
+    }
+
+    // oracle: closed form, the sorted pairs. Dropping the "-x" face (nodes 0,1,2,3) leaves edges [0,1], [0,2], [1,3]
+    // and [2,3] in one triangle each (the diagonal [0,3] in none, but it is no edge of any triangle left); the least
+    // is [0, 1].
+    #[test]
+    fn a_surface_with_several_bad_edges_names_the_least() {
+        let mut open = box_surface();
+        open.boundary.remove("-x");
+        open.shells = vec![open.boundary.keys().cloned().collect()];
+        for _ in 0..8 {
+            match recover(&open, &[]) {
+                Err(TetError::InvalidSurface { detail }) => {
+                    assert!(detail.contains("edge [0, 1] is in 1 triangles"), "{detail}")
+                }
+                other => panic!("expected InvalidSurface, got {other:?}"),
+            }
+        }
     }
 
     // oracle: closed-form. A unit cube has volume 1, whatever tets fill it: the six-fold tet volumes are integer
