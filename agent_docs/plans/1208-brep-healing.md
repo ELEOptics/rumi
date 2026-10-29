@@ -199,3 +199,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: CR #1325 accepted on #1326's `accept`; work item #1327 in M3, before #1215 (row: Security triggers, ..., changing an oracle or acceptance test, ... (user)).
 - 2026-10-29 #1329 (user): accept
 - 2026-10-29 headless: CR #1328 accepted on #1329's `accept`; spec item #1332 in M3, #1215 takes the `topology.rs` pre-pass and runs after #1332; #1327 closed without code, superseded with CR #1325's rule (row: Security triggers, ..., changing an oracle or acceptance test, ... (user)).
+- 2026-10-29 #1344 (user): accept
