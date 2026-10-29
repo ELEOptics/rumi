@@ -1,4 +1,5 @@
-//! The Delaunay tetrahedralization of a finite point set (E4-06, plan #1220).
+//! The Delaunay tetrahedralization of a finite point set (`tetrahedralize`, E4-06, plan #1220), and the
+//! conforming tetrahedralization of one solid's surface (`recover`, E4-07, plan #1310).
 
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
@@ -23,7 +24,7 @@ const HULL_TAG: &str = "hull";
 /// The region of every tet.
 const REGION: &str = "delaunay";
 
-/// Why a point set was not tetrahedralized.
+/// Why a point set or surface was not tetrahedralized (`tetrahedralize`, and `recover` for E4-07).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TetError {
@@ -41,8 +42,8 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// The path exists in the API but has no implementation yet.
-    #[error("not implemented: rumi_mesh_tet::tetrahedralize")]
+    /// `recover` needs a Steiner point, which is not implemented yet (plan #1310, M2).
+    #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
     /// A surface edge `a < b` (surface node indices) is missing after flips and needs a Steiner point,
     /// but one of its tags is protected; `tag` is the least protected tag of the edge.
@@ -214,6 +215,13 @@ fn seed(points: &[Point3]) -> Option<[usize; 4]> {
 mod tests {
     use super::*;
     use rumi_core::Length;
+
+    #[test]
+    fn not_implemented_message_names_recover() {
+        // oracle: spec E4-07 Errors (NotImplemented until #1319)
+        let msg = TetError::NotImplemented.to_string();
+        assert!(msg.contains("rumi_mesh_tet::recover"), "{msg}");
+    }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {

@@ -1,8 +1,8 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220.
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310).
 
-Status: every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
+Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
 The tets are Tet4 in one region `delaunay`; the hull is the boundary, under the tag `hull`. The `rumi-validate`
 debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are returned before insertion.
@@ -13,7 +13,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `rumi_mesh::VolumeMesh`.
 - `TetError`: `TooFewPoints` (under four points), `Coincident { a, b }` (input indices of two points
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
-  before insertion. `NotImplemented` stays in the enum; `tetrahedralize` no longer returns it. It also has
+  before insertion. `NotImplemented` is returned by `recover` only, when a Steiner point is needed (`tetrahedralize` never returns it). It also has
   `UnrecoverableEdge`, `UnrecoverableFacet` and `InvalidSurface` for `recover` (spec E4-07).
 - `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
   surface, with no Steiner point on a face whose tag is in `protected`; `Recovered { mesh, steiner }`, `Steiner { at, tag }`.
