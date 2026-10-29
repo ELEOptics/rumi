@@ -3,7 +3,6 @@
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
-#[allow(dead_code)] // no caller until #1235
 mod locate;
 
 use rumi_core::Point3;

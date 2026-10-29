@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
+use crate::locate::locate;
+
 /// The vertex id of the point at infinity.
 pub(crate) const INFINITE: u32 = u32::MAX;
 
@@ -53,6 +55,8 @@ impl Tet {
 pub(crate) struct Triangulation {
     pub(crate) points: Vec<Point3>,
     pub(crate) tets: Vec<Tet>,
+    /// The first finite tet of the latest insertion: where the next point's walk starts.
+    pub(crate) last: TetId,
 }
 
 impl Triangulation {
@@ -85,6 +89,7 @@ impl Triangulation {
         let mut t = Self {
             points: points.to_vec(),
             tets,
+            last: 0,
         };
         t.link_by_facets();
         Some(t)
@@ -108,18 +113,13 @@ impl Triangulation {
 
     /// Insert `p` by Bowyer-Watson: the cavity is every tet that conflicts with `p` (a finite tet whose
     /// circumsphere holds `p`, a ghost tet whose facet has `p` strictly outside), and each boundary facet
-    /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. Finds the first
-    /// conflicting tet by a scan (the walk is #1231). A `Zero` predicate is not a conflict; that is M3.
-    ///
-    /// # Panics
-    /// If no tet conflicts with `p`, which a point in general position never causes.
+    /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. The walk from `last`
+    /// finds the first conflicting tet. A `Zero` predicate is not a conflict; that is M3.
     pub(crate) fn insert(&mut self, p: Point3) {
         let x = self.points.len() as u32;
         self.points.push(p);
-        let seed = (0..self.tets.len())
-            .find(|&t| self.conflicts(t as TetId, p))
-            .expect("a point in general position conflicts with some tet")
-            as TetId;
+        // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
+        let seed = locate(&self.points, &self.tets, self.last, p);
         // Flood the cavity through adjacency.
         let mut in_cavity = vec![false; self.tets.len()];
         let mut cavity = vec![seed];
@@ -175,6 +175,11 @@ impl Triangulation {
             self.tets[n as usize].adj[j] = id;
             fresh.push(id);
         }
+        // Fresh ids lie below every dead slot, so the compaction below never moves this one.
+        self.last = *fresh
+            .iter()
+            .find(|&&id| !self.tets[id as usize].is_ghost())
+            .expect("a new point makes a finite tet");
         // Link the new tets to each other across the facets that hold `x`.
         let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
         for &id in &fresh {
@@ -376,6 +381,28 @@ mod tests {
             assert!(
                 !t.tets[g.adj[3] as usize].is_ghost() || t.tets[g.adj[3] as usize].v[3] == INFINITE
             );
+        }
+    }
+
+    #[test]
+    fn last_is_a_live_tet_of_the_latest_point() {
+        use proptest::prelude::RngExt;
+        use proptest::test_runner::{RngAlgorithm, TestRng};
+        let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[7; 32]);
+        let mut c = || Length::new(rng.random_range(0.0..100.0));
+        let pts: Vec<Point3> = (0..300)
+            .map(|_| Point3 {
+                x: c(),
+                y: c(),
+                z: c(),
+            })
+            .collect();
+        let mut t = Triangulation::from_first_tet(&pts[..4]).unwrap();
+        for (k, &q) in pts.iter().enumerate().skip(4) {
+            t.insert(q);
+            let tet = t.tets[t.last as usize];
+            assert!(!tet.is_ghost(), "last is a ghost after point {k}");
+            assert!(tet.v.contains(&(k as u32)), "last lacks point {k}");
         }
     }
 
