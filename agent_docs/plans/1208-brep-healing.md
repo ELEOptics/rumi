@@ -130,6 +130,7 @@ vertex at the moved corner) and OCCT's counts and volume for `gap.step`. Proves:
 | -- | -- | -- | -- | -- | -- |
 | #1211 | O3 acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/gap.rs` | `gap.rs::gap_fixture_is_refused_and_occt_reads_it` | none |
 | #1212 | `fixtures/step/gap.py` writes `gap.step`: the Part 21 text of a 10 mm cube with planar faces and `B_SPLINE_CURVE_WITH_KNOTS` edges (the shape of `topology.rs`'s `bspline_cap_step`), one `VERTEX_POINT`'s point moved 10 µm, `FILE_NAME` pinned; `gap.oracle.json` and `gap.mass.json` recorded by `step_import` (`agent_docs/oracles/gmsh.md`, "step_import", the Gmsh venv's `bin` on `PATH`); `fixtures/README.md`: the `gap` rows, its regeneration command and SHA-256, and "seven" stems made eight for `.oracle.json` and `.mass.json` (no `.props.json`: `gap` has no Onshape part, so it is outside `mass_properties_match_onshape`); unskip O3 | B-spline edges because `rumi-step` reads a `LINE` through its vertices (`geometry.rs:207`), so a moved vertex on a Gmsh box is an edge-to-face gap that moving the vertex back cannot close without moving three curves; considered `cutters.py`'s Gmsh box with a text edit, which gives that gap | `fixtures/step/gap.py`, `fixtures/README.md` (and the data files) | O3 | #1211 |
+| #1298 | `agent_docs/oracles/gmsh.md:70` points to `fixtures/step/` and names no fixture count, as the user decided on #1283 (stale doc noticed by #1212's worker; CR #1281 rejected as drafted) | forced (the user's #1283 answer states the edit); considered CR #1281's "Each `<stem>.oracle.json`" without the directory, which the user rejected | `agent_docs/oracles/gmsh.md` | none (a doc) | #1212 |
 
 ### M3: Heal, report, mesh GitHub: `P1208 M3: Heal, report, mesh`
 
@@ -177,3 +178,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 #1249 (user): go
 - 2026-10-29 headless: M1 accepted on #1249's `go` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-29 #1283 (user): reject make the documentation point to the fixtures directory without naming an explicit number of fixtures
+- 2026-10-29 headless: CR #1281 rejected on #1283's answer; its reason (point to the fixtures directory, no fixture count) becomes M2 work item #1298 (row: Split, CR triage, commit order, wave dispatch).
