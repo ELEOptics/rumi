@@ -79,6 +79,14 @@ ways: a vertex gap is closed by a move, so the vertex keeps `import` where `read
 lists what moved; and a widening past `import` is still refused, so only a gap a vertex move closes is healed.
 `read` is unchanged.
 
+**Pre-pass (CR #1328).** A `LINE` edge is built through its vertices' points (`rumi-step` `geometry.rs`, `line`), so
+`heal`, which never moves a 3D curve, cannot close a gap at a line's end. Before it builds the `LINE` edges,
+`read_healed` therefore computes each vertex's healed point from its curve-defined (B-spline) edge ends, by the
+centroid rule below, and builds each `LINE` through the healed points. It then calls `BrepBuilder::heal` and
+`build()`. `heal` keeps the centroid rule (Outputs, Algorithm step 4 unchanged); no 3D curve is moved by `heal`.
+Limit: a moved `LINE` must stay on its planar faces, so the pre-pass closes a move along the line, and any other
+move is refused as `read` refuses it.
+
 ## Algorithm
 
 1. For each vertex, collect the incident edges' end points at that vertex (an edge whose two vertices are the same
