@@ -129,6 +129,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 | [#1236] | `examples/random_points.rs` (points from `proptest`'s `TestRng::from_seed(RngAlgorithm::ChaCha, ..)`): `cargo run --release -p rumi-mesh-tet --example random_points -- 1220 <seed> <out-dir>` writes `points.txt` (one `x y z` per line) and `tets.txt` (four 0-based point indices per line) and prints `points 1220 tets <m> seconds <s> tets/min <r>`; the README gives the Gmsh comparison (`gmsh.algorithm.tetrahedralize` on `points.txt` in the pinned venv, both tet lists as sets of sorted quadruples, compared) and records the measured line and the comparison result with its date | an example because the measurement is a release run, not a gated test (row V: no oracle script); considered a `criterion` bench, a new dependency for one number (`cargo bench`'s built-in harness is nightly-only) | `crates/rumi-mesh-tet/examples/random_points.rs`, `crates/rumi-mesh-tet/README.md` | none gated (examples build under `cargo test`); at the M3 demo the orchestrator runs the example at 200, 10^4 and 10^5 points and the README's Gmsh comparison, and records both in this plan's Change log | above |
 | [#1287] | CR [#1286]: `rumi-mesh-tet` README states [#1234]'s refusals (`TooFewPoints`, `Coincident` by the hash grid, `Coplanar` over the whole set) | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1234] |
 | [#1292] | CR [#1291]: `rumi-mesh-tet` README's Status says degenerate sets (cospherical, a point on a facet or edge) are meshed, ties broken by `insphere_sos` ordered by input index | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1235] |
+| [#1296] | CR [#1293]: `tetrahedralize`'s rustdoc says degenerate sets (cospherical points, a point on a facet or edge) are meshed, ties broken by `insphere_sos` ordered by input index | forced (the rustdoc is false since [#1235]) | `crates/rumi-mesh-tet/src/lib.rs` | none (comment-only; rustdoc `-D warnings` in the gate) | [#1235] |
+| [#1295] | Backlog from review M3: the README's Gmsh comparison snippet reads the out-dir from `sys.argv[1]` and the prose gives `python3 -I compare.py <out-dir>`; the equal-sets criterion stays [#1290]'s | forced (the snippet does not run) | `crates/rumi-mesh-tet/README.md` | none (the site build) | none |
 
 ## Risks and spikes
 
@@ -171,6 +173,9 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: stale doc from [#1234]'s worker filed as CR [#1286] and accepted (not Core, keeps every invariant), fixed by [#1287] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: CR [#1288] accepted: `tetrahedralize` seeded with the first four input points, so the grid (collinear prefix) and the cube with centre (a face first) return `Coplanar` ([#1274]'s case); the seed choice is [#1289], before [#1235]. Not Core, keeps every invariant; a CR on the seed tet, not on the perturbation scheme or the point location, so kill criterion V does not trip (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: stale doc from [#1235]'s worker filed as CR [#1291] and accepted (not Core, keeps every invariant), fixed by [#1292] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M3 round 1: 1 blocking, filed as CR [#1293] (`tetrahedralize`'s rustdoc stale after [#1235]) and accepted (not Core, keeps every invariant), fixed by [#1296] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: backlog [#1295] into M3 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: backlog [#1294] (the spec's debug assert of finite, below-1e9 mm coordinates) stays a plain issue: the bound would be a new constant in `rumi-core::tolerance`, which is Core (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -231,3 +236,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1289]: https://github.com/ELEOptics/rumi/issues/1289
 [#1291]: https://github.com/ELEOptics/rumi/issues/1291
 [#1292]: https://github.com/ELEOptics/rumi/issues/1292
+[#1294]: https://github.com/ELEOptics/rumi/issues/1294
+[#1295]: https://github.com/ELEOptics/rumi/issues/1295
+[#1296]: https://github.com/ELEOptics/rumi/issues/1296
+[#1290]: https://github.com/ELEOptics/rumi/issues/1290
+[#1293]: https://github.com/ELEOptics/rumi/issues/1293
