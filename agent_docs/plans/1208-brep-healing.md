@@ -188,3 +188,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: backlog #1305 into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M2 round 2: 1 blocking, filed as CR #1306 (`gmsh.md:75-76` says `recorded_masses_reproduce` re-runs each fixture, but it skips `gap`); `gmsh.md` is an oracle protocol (Core), so the user decides, as on #1283; round counts 5/2 (blocking plus pulled in) (row: Security triggers, ..., changing an oracle or acceptance test, ... (user)).
 - 2026-10-29 headless: backlog #1307 into M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 #1308 (user): accept
