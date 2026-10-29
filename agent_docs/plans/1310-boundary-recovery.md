@@ -130,9 +130,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: plan critic (fable) findings 1–14 applied: `tetrahedralize` split so `recover` reuses the store (1); ghost validity and a hull 4-4 test (2, 13); Steiner points by a located split in `flip.rs`, not `insert` (3); missing triangles split a named edge, report in insertion order (4); `opt:` keys renamed after meshing over every solid (5); no interior Steiner point (6); `dead_code` allowances and the full gate for the `Cargo.lock` item (7); Steiner lists printed (8); [#1290] moved to M1 and the Cooke folded into M2, two milestones (9); Schönhardt as the refusal oracle (10); the reference lines' sections (11); every node in a triangle (12); the [#1290] choice stated (14) (row: Choose, add or reorder rows).
 - 2026-10-29 headless: contested Approach cell, the protected tags: kept a `&[&str]` slice over the critic's `Fn(&str) -> bool` (finding 15), because the typed error and the docs name the protected tags from data (row: Choose, add or reorder rows).
 - 2026-10-29 headless: plan approved; acceptance tests and oracles O1–O3 as above (row: Choose, add or reorder rows).
+- 2026-10-29 [#1324] (user): approve
 
-[#94]: https://github.com/ELEOptics/rumi/issues/94
-[#696]: https://github.com/ELEOptics/rumi/issues/696
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -155,3 +154,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1320]: https://github.com/ELEOptics/rumi/issues/1320
 [#1321]: https://github.com/ELEOptics/rumi/issues/1321
 [#1323]: https://github.com/ELEOptics/rumi/pull/1323
+[#1324]: https://github.com/ELEOptics/rumi/issues/1324
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#94]: https://github.com/ELEOptics/rumi/issues/94
