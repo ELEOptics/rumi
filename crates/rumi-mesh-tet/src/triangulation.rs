@@ -131,6 +131,10 @@ impl Triangulation {
         self.points.push(p);
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
         let seed = locate(&self.points, &self.tets, self.last, p);
+        debug_assert!(
+            self.conflicts(seed, p),
+            "walk seed {seed} does not conflict with point {x}: a Zero predicate is M3's"
+        );
         // Flood the cavity through adjacency.
         self.insertions += 1;
         let now = self.insertions;
@@ -401,6 +405,15 @@ mod tests {
             assert_eq!(t.tets.len(), t.live_count() + t.ghost_count());
             assert_empty_spheres(t);
         }
+    }
+
+    /// A point equal to a vertex is a `Zero` predicate: the walk's seed does not conflict (M3, #1274).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "walk seed")]
+    fn a_non_conflicting_walk_seed_panics_in_debug() {
+        let mut t = built(&[p(0., 0., 0.), p(4., 0., 0.), p(0., 4., 0.), p(0., 0., 4.)]);
+        t.insert(p(4., 0., 0.));
     }
 
     #[test]
