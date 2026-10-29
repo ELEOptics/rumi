@@ -270,8 +270,8 @@ fn triplet_and_cooke_solids_mesh() {
 }
 
 /// Plan #1208 O6: the Cooke read healed meshes as O3 requires: watertight, its nodes within the largest
-/// tolerance of their face's edges (after healing, so solid 3's edge 0 at its widened 1.253 µm where O3 uses
-/// `IMPORT_COOKE`), its centroids within the chord, its area and volume against OCCT's.
+/// tolerance of their face's edges (after healing at `IMPORT_COOKE`, as O3 uses, CR #1343: that ceiling is
+/// the bound, and no edge is widened), its centroids within the chord, its area and volume against OCCT's.
 ///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`Cooke Triplet Barrel Demo.mass.json`, ADR-0004);
 /// property the surface checks, node-on-face and centroid-sag by `query::closest_point`

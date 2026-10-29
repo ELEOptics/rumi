@@ -133,6 +133,7 @@ fn gap_fixture_heals_and_reports() {
         rumi_step::read(&bytes, IMPORT_HEAL, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(healed.model.solids.len(), 1);
     assert_eq!(healed.reports.len(), 1);
+    eprintln!("gap solid 0: {:?}", healed.reports[0]);
     let brep = &healed.model.solids[0].brep;
     let report = brep.validate();
     assert!(report.is_pass(), "{report}");
@@ -169,6 +170,7 @@ fn cooke_heals_without_moving_a_surface() {
     for (k, s) in healed.model.solids.iter().enumerate() {
         let report = s.brep.validate();
         assert!(report.is_pass(), "solid {k}: {report}");
+        eprintln!("cooke solid {k}: {:?}", healed.reports[k]);
         // A Moved entry stays within the vertices' own gaps, which `IMPORT_COOKE` covers.
         for m in &healed.reports[k].moved {
             assert!(

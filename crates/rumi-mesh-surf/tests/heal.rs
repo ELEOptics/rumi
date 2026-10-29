@@ -62,6 +62,11 @@ fn healed_gap_fixture_meshes_watertight() {
         area += 0.5 * dot(n, n).sqrt();
         volume += dot(p[0], cross(p[1], p[2])) / 6.0;
     }
+    eprintln!(
+        "gap mesh: {} nodes, {} triangles, area {area} vs OCCT {want_area}, volume {volume} vs OCCT {want_volume}",
+        m.nodes.len(),
+        m.boundary.values().map(Vec::len).sum::<usize>()
+    );
     let rel = MESH_OCCT_REL.ratio().value();
     assert!(
         (area - want_area).abs() <= rel * want_area,
