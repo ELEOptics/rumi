@@ -93,6 +93,35 @@ fn exact_insphere(p: &[Point3; 5]) -> Orientation {
     }
 }
 
+/// Exact SoS in-sphere sign. Point `i`'s lifted height is lowered by `eps^rank(ids[i])`, so the
+/// determinant is `D0 - sum eps^rank_i * C_i`, with `C_i` the determinant whose lifted column is the
+/// unit vector `e_i`. For `D0 == 0` the smallest id dominates: take the first non-zero `C_i` in `ids`
+/// order. The determinant is `-C_i` in sign; rumi's insphere sign negates the determinant, so it is `sign(C_i)`.
+fn exact_sos(p: &[Point3; 5], ids: &[usize; 5]) -> Orientation {
+    let plain = exact_insphere(p);
+    if plain != Orientation::Zero {
+        return plain;
+    }
+    let mut order = [0usize, 1, 2, 3, 4];
+    order.sort_by_key(|&i| ids[i]);
+    for i in order {
+        let m: Vec<Vec<BigRational>> = p
+            .iter()
+            .enumerate()
+            .map(|(k, &q)| {
+                let c = coords(q).map(rat);
+                let e = if k == i { rat(1.0) } else { rat(0.0) };
+                vec![c[0].clone(), c[1].clone(), c[2].clone(), e, rat(1.0)]
+            })
+            .collect();
+        let s = sign(&det(&m));
+        if s != Orientation::Zero {
+            return s;
+        }
+    }
+    Orientation::Zero
+}
+
 fn scale(p: [f64; 3], s: f64) -> [f64; 3] {
     p.map(|v| v * s)
 }
@@ -189,6 +218,12 @@ proptest! {
         } else {
             prop_assert_eq!(got, want);
         }
+    }
+
+    #[test]
+    fn insphere_sos_matches_exact_sos(a in five(), ids in ids()) {
+        let Some((p, ids)) = oriented(a, ids) else { return Ok(()); };
+        prop_assert_eq!(insphere_sos(p, ids), exact_sos(&p, &ids));
     }
 
     #[test]

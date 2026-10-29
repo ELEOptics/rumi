@@ -65,8 +65,9 @@ pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orient
 /// `insphere` with ties broken by a symbolic perturbation ordered by `ids` (Devillers and Teillaud 2011).
 ///
 /// Returns `insphere`'s sign when it is non-zero. Otherwise each point is lifted to the paraboloid and
-/// its height perturbed by an infinitesimal; the perturbation of the point with the smaller id dominates
-/// every later one. The determinant's derivative along the height of point `i` is, up to sign, the
+/// its height is lowered by `eps^rank(ids[i])`, where `rank` is the position of `ids[i]` in ascending
+/// order and `eps` is a positive infinitesimal, so the perturbation of the point with the smaller id
+/// dominates every later one. The determinant's derivative along the height of point `i` is, up to sign, the
 /// `orient3d` of the other four points, so the answer is the first non-zero such term in id order.
 /// `Zero` only when `abcd` is flat (`abcd` must otherwise be positively oriented, as for `insphere`).
 pub fn insphere_sos(points: [Point3; 5], ids: [usize; 5]) -> Orientation {
