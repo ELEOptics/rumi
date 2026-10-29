@@ -183,6 +183,13 @@ impl Triangulation {
             adj[i] = n;
             self.tets[id as usize] = Tet { v, adj };
             self.tets[n as usize].adj[j] = id;
+            debug_assert!(
+                v.contains(&INFINITE) || {
+                    let [a, b, c, d] = v.map(|i| self.points[i as usize]);
+                    orient3d(a, b, c, d) == Orientation::Positive
+                },
+                "insertion {x} made a non-positive finite tet {v:?}"
+            );
             fresh.push(id);
         }
         // Fresh ids lie below every dead slot, so the compaction below never moves this one.
@@ -334,6 +341,29 @@ mod tests {
                 if !tet.v.contains(&(i as u32)) {
                     assert_ne!(insphere(a, b, c, d, q), Orientation::Positive);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_new_finite_tet_is_positive() {
+        // Fixed-seed LCG: a few hundred points in general position, checked after every insertion.
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut pts = vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)];
+        let mut t = Triangulation::from_first_tet(&pts).unwrap();
+        for _ in 0..300 {
+            let q = p(next(), next(), next());
+            pts.push(q);
+            t.insert(q);
+            for tet in t.tets.iter().filter(|x| !x.is_ghost()) {
+                let [a, b, c, d] = tet.v.map(|i| t.points[i as usize]);
+                assert_eq!(orient3d(a, b, c, d), Orientation::Positive);
             }
         }
     }
