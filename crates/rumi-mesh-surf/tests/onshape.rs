@@ -234,3 +234,63 @@ fn meshes_match_onshape_tessellation() {
         }
     }
 }
+
+/// Plan #1208 O6: the Cooke read healed matches Onshape's tessellation as O4 requires, unchanged.
+///
+/// oracle: fixture Onshape `tessellatedfaces`, `fixtures/step/Cooke Triplet Barrel Demo.tess.json`
+#[test]
+#[ignore = "#1216: unskipped there; read_healed refuses the Cooke at IMPORT_BOOLEAN (an edge needs 1.247e-3 mm, ceiling 1e-3 mm), see #1215"]
+fn healed_cooke_matches_onshape_tessellation() {
+    let stem = "Cooke Triplet Barrel Demo";
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let params = Params::default();
+    let bound = 2.0 * params.chord.length().value();
+    let path = dir.join(format!("{stem}.tess.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let golden: Golden = serde_json::from_str(&text).unwrap();
+    let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
+    let healed = rumi_step::read_healed(
+        &bytes,
+        IMPORT_BOOLEAN,
+        rumi_core::tolerance::IMPORT_HEAL,
+        BrepChecks,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let rel = MESH_OCCT_REL
+        .ratio()
+        .value()
+        .max(MASS_OCCT_BSPLINE_REL.ratio().value());
+    let mut ours: BTreeMap<&str, Soup> = BTreeMap::new();
+    for (k, s) in healed.model.solids.iter().enumerate() {
+        let solid = s.brep.solid_ids().next().unwrap();
+        let m = mesh(&s.brep, solid, &params).unwrap_or_else(|e| panic!("{k}: {e}"));
+        let soup = ours.entry(s.product.as_str()).or_insert(Soup {
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        });
+        let base = soup.vertices.len();
+        soup.vertices.extend(m.nodes.iter().map(|&p| xyz(p)));
+        for t in m.boundary.values().flatten() {
+            soup.triangles.push(t.map(|i| i + base));
+        }
+    }
+    assert_eq!(ours.len(), golden.parts.len(), "part count");
+    for part in golden.parts {
+        let name = part.name.clone();
+        let theirs = Soup {
+            vertices: part.vertices,
+            triangles: part.triangles,
+        };
+        let mine = ours
+            .get(name.as_str())
+            .unwrap_or_else(|| panic!("Onshape part {name:?} is no STEP product"));
+        let (to_theirs, to_mine) = (mine.max_distance_to(&theirs), theirs.max_distance_to(mine));
+        let (a_mine, a_theirs) = (mine.area(), theirs.area());
+        assert!(to_theirs <= bound, "{name}: rumi->Onshape {to_theirs} mm");
+        assert!(to_mine <= bound, "{name}: Onshape->rumi {to_mine} mm");
+        assert!(
+            (a_mine - a_theirs).abs() <= rel * a_theirs,
+            "{name}: area {a_mine} vs Onshape {a_theirs}"
+        );
+    }
+}
