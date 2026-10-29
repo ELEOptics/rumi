@@ -47,6 +47,12 @@ const REGION: &str = "solid";
 /// `UnrecoverableEdge` or `UnrecoverableFacet` when protected tags forbid the point, else `NotImplemented`.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
+    if surface.shells.len() != 1 {
+        return Err(invalid(format!(
+            "{} shells, not one closed shell",
+            surface.shells.len()
+        )));
+    }
     let mut tris: Vec<[u32; 3]> = Vec::new();
     for t in surface.boundary.values().flatten() {
         tris.push(t.map(|i| i as u32));
@@ -542,6 +548,34 @@ mod tests {
             shells: vec![faces.iter().map(|(t, _)| t.to_string()).collect()],
             genus: vec![0],
         }
+    }
+
+    // oracle: spec E4-07 Errors, "not one closed shell". Two disjoint boxes are two shells; the carve would mesh them.
+    #[test]
+    fn a_surface_of_two_shells_is_invalid() {
+        let one = box_surface();
+        let n = one.nodes.len();
+        let mut two = one.clone();
+        two.nodes.extend(
+            one.nodes
+                .iter()
+                .map(|q| p(q.x.value() + 5., q.y.value(), q.z.value())),
+        );
+        let mut second = Vec::new();
+        for (tag, tris) in &one.boundary {
+            let moved = format!("{tag}'");
+            two.boundary.insert(
+                moved.clone(),
+                tris.iter().map(|t| t.map(|i| i + n)).collect(),
+            );
+            second.push(moved);
+        }
+        two.shells.push(second);
+        two.genus.push(0);
+        assert!(matches!(
+            recover(&two, &[]),
+            Err(TetError::InvalidSurface { .. })
+        ));
     }
 
     // oracle: closed-form. A unit cube has volume 1, whatever tets fill it: the six-fold tet volumes are integer
