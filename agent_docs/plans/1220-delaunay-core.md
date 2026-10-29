@@ -108,6 +108,10 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1271] | Backlog: `insert` debug-asserts each new finite tet is `Positive` by `orient3d` (spec step 6) | forced (spec E4-06 step 6) | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs` unit: `every_new_finite_tet_is_positive` (the pre-commit hook needs a test with the source change) | [#1270] |
 | [#1272] | Backlog: a new test checks the ghost count `2 * hull_vertices - 4` and finite `adj[3]` after the hull grows | a new test because the committed one is not edited (ADR-0011); considered deleting its vacuous loop, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::growing_the_hull_keeps_the_shell_euler` | [#1271] |
 | [#1273] | Backlog: one `link(ids, skip)` helper pairs facets for the first tet and for `insert` | one helper because both build the same facet-key map; considered leaving both loops, two copies to keep in step | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::link_leaves_the_skipped_facets_alone` | [#1272] |
+| [#1276] | Backlog: a sibling of `growing_the_hull_keeps_the_shell_euler` grows the hull in general position (no `Zero` predicate) and checks the same shell counts | a new test because the committed one is not edited (ADR-0011); considered changing its points, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::growing_the_hull_in_general_position_keeps_the_shell_euler` | [#1273] |
+| [#1277] | Backlog: `insert` debug-asserts that the walk's seed conflicts with the new point | a `debug_assert!` because a non-conflicting seed is M3's degenerate input ([#1274]), caught in debug as [#1271]'s assert is; considered a `Result`, an error path for what [#1234] refuses up front | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::a_non_conflicting_walk_seed_panics_in_debug` | [#1276] |
+| [#1278] | Backlog: `last` is the last fresh finite tet, as spec E4-06 step 6 says | forced (the approved spec names the last) | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::last_is_the_last_fresh_finite_tet` | [#1277] |
+| [#1279] | Backlog: `link_leaves_the_skipped_facets_alone`'s skip-1 comment says why the shared facet pairs (it is opposite slot 0), and a new test checks `tets[1].adj` there | a comment fix and a new test because no committed assertion is edited (ADR-0011); considered removing the repeated assertion, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::skipping_slot_1_still_pairs_both_sides` | [#1278] |
 
 ### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
 
@@ -155,6 +159,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: backlog [#1274] (degenerate sets panic or mesh wrongly) stays a plain issue: M3's [#1234] and [#1235] own those cases (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: [#1270] gets a new unit test (the commit hook refuses a source change with none; adding a test keeps ADR-0011), Test cell updated (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: [#1273] gets a new unit test (the commit hook refuses a source change with none; adding a test keeps ADR-0011), Test cell updated (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M2 round 2: 0 blocking, carried [#1263], [#1264], [#1266], [#1267] fixed; backlog [#1276], [#1277], [#1278], [#1279] into M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: backlog [#1280] (stamp by point id, drop `insertions`) stays a plain issue: it removes a field a committed assertion reads (ADR-0011) (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -201,4 +207,9 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1272]: https://github.com/ELEOptics/rumi/issues/1272
 [#1273]: https://github.com/ELEOptics/rumi/issues/1273
 [#1274]: https://github.com/ELEOptics/rumi/issues/1274
+[#1276]: https://github.com/ELEOptics/rumi/issues/1276
+[#1277]: https://github.com/ELEOptics/rumi/issues/1277
+[#1278]: https://github.com/ELEOptics/rumi/issues/1278
+[#1279]: https://github.com/ELEOptics/rumi/issues/1279
+[#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#362]: https://github.com/ELEOptics/rumi/issues/362
