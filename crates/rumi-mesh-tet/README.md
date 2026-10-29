@@ -3,7 +3,7 @@
 The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220.
 
 Status: sets in general position are meshed (Bowyer-Watson insertion). The tets are Tet4 in one region
-`tet:delaunay`; the hull is the boundary, under the tag `tet:hull`. The `rumi-validate` debug hook runs once per
+`delaunay`; the hull is the boundary, under the tag `hull`. The `rumi-validate` debug hook runs once per
 call. `TooFewPoints` and `Coplanar` (a coplanar first four points) are returned. `Coincident` and degenerate sets
 (cospherical, collinear, a point on a facet) are M3's of plan #1220.
 

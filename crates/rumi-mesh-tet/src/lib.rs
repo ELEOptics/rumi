@@ -11,9 +11,9 @@ use rumi_mesh::VolumeMesh;
 use triangulation::Triangulation;
 
 /// The face tag of the hull, the one boundary of the mesh.
-const HULL_TAG: &str = "tet:hull";
+const HULL_TAG: &str = "hull";
 /// The region of every tet.
-const REGION: &str = "tet:delaunay";
+const REGION: &str = "delaunay";
 
 /// Why a point set was not tetrahedralized.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,6 +89,21 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    #[test]
+    fn tags_are_the_specs_hull_and_delaunay() {
+        let pts = [
+            p(0., 0., 0.),
+            p(1., 0.1, 0.2),
+            p(0.1, 1., 0.3),
+            p(0.2, 0.3, 1.),
+            p(0.3, 0.35, 0.3),
+        ];
+        let mesh = tetrahedralize(&pts).unwrap();
+        assert!(mesh.regions.iter().all(|r| r == "delaunay"));
+        let tags: Vec<&String> = mesh.boundary.keys().collect();
+        assert_eq!(tags, vec!["hull"]);
     }
 
     #[test]
