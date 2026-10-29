@@ -55,7 +55,7 @@ impl Tet {
 pub(crate) struct Triangulation {
     pub(crate) points: Vec<Point3>,
     pub(crate) tets: Vec<Tet>,
-    /// The first finite tet of the latest insertion: where the next point's walk starts.
+    /// The last finite tet of the latest insertion (spec E4-06 step 6): where the next point's walk starts.
     pub(crate) last: TetId,
     /// Per tet slot: the insertion number that last put it in a cavity. Grown with `tets`, never cleared.
     stamp: Vec<u32>,
