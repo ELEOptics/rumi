@@ -29,7 +29,8 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
 - `surface`: the `SurfaceMesh` of one solid, as `rumi_mesh_surf::mesh` returns it: `nodes` in mm, `boundary` by face
   tag, triangles outward, one node set across all faces, closed and manifold (passes `Check::SURFACE`), exactly one
   shell (`shells.len() == 1`). An inner void shell is refused (`InvalidSurface`; issue [#1122] keeps the surface mesher
-  refusing it too). A debug build asserts every coordinate is finite and of magnitude below 1e9 mm (E4-06).
+  refusing it too). The debug assertion that every coordinate is finite and of magnitude below 1e9 mm (E4-06) is
+  deferred to [#1294] (it needs a Core constant in `rumi-core::tolerance`); nothing asserts it yet.
 - `protected`: face tags the caller forbids a Steiner point on. Tags are opaque strings (ADR-0014, ADR-0032): the crate
   matches no prefix; the caller (the tests, later the volume mesher) lists the tags, for instance every `opt:` tag. A
   tag in `protected` that the surface lacks is ignored.
@@ -62,8 +63,8 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
     Steiner point, but one of its tags is protected; `tag` is the least protected tag of the edge.
   - `UnrecoverableFacet { nodes, tag }`: surface triangle `nodes` (sorted) is missing after flips with all its edges
     present, and every one of its edges has a protected tag; `tag` is the triangle's own tag.
-  - `NotImplemented`: returned by the skeleton ([#1312]) until `recover` is built ([#1317]); no path of the finished
-    crate returns it.
+  - `NotImplemented`: returned by the skeleton ([#1312]) and, after `recover` is built ([#1317]), for a missing edge or
+    facet that needs a Steiner point until Steiner points land ([#1319]); no path of the finished crate returns it.
 
 ## Algorithm
 
@@ -195,8 +196,10 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
 [#1226]: https://github.com/ELEOptics/rumi/issues/1226
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
+[#1294]: https://github.com/ELEOptics/rumi/issues/1294
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1311]: https://github.com/ELEOptics/rumi/issues/1311
 [#1312]: https://github.com/ELEOptics/rumi/issues/1312
 [#1317]: https://github.com/ELEOptics/rumi/issues/1317
+[#1319]: https://github.com/ELEOptics/rumi/issues/1319
 [#1324]: https://github.com/ELEOptics/rumi/issues/1324
