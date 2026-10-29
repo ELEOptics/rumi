@@ -5,8 +5,12 @@ mod triangulation;
 
 mod locate;
 
-use rumi_core::Point3;
+use std::collections::HashMap;
+
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
+use rumi_predicates::{Orientation, orient3d};
 
 use triangulation::Triangulation;
 
@@ -41,11 +45,17 @@ pub enum TetError {
 /// The Delaunay tetrahedralization of `points` as a `VolumeMesh`.
 ///
 /// Every tet is a positively oriented Tet4 in one region; the hull facets are the boundary under one tag.
-/// Only sets in general position are handled: fewer than four points is `TooFewPoints` and a coplanar
-/// first four is `Coplanar`; the other refusals and degenerate sets are M3's.
+/// Refused before insertion: fewer than four points is `TooFewPoints`, two points within `COINCIDENT`
+/// is `Coincident`, and a set with no volume is `Coplanar`. Other degenerate sets are M3's.
 pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
+    }
+    if let Some((a, b)) = find_coincident(points) {
+        return Err(TetError::Coincident { a, b });
+    }
+    if is_coplanar(points) {
+        return Err(TetError::Coplanar);
     }
     let mut tri = Triangulation::from_first_tet(&points[..4]).ok_or(TetError::Coplanar)?;
     for &p in &points[4..] {
@@ -76,6 +86,82 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
         assert!(report.is_pass(), "tet mesh check: {report}");
     }
     Ok(mesh)
+}
+
+/// The pair `(a, b)`, `a < b`, with `b` the first point that has a partner within `COINCIDENT` and `a`
+/// the lowest-indexed partner. A hash grid of that cell size: a partner is in the point's cell or a
+/// neighbour.
+fn find_coincident(points: &[Point3]) -> Option<(usize, usize)> {
+    let h = COINCIDENT.length().value();
+    let cell = |p: &Point3| [p.x, p.y, p.z].map(|c: Length| (c.value() / h).floor() as i64);
+    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    for (j, p) in points.iter().enumerate() {
+        let c = cell(p);
+        let mut best: Option<usize> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(ids) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                        continue;
+                    };
+                    for &i in ids {
+                        let q = &points[i];
+                        let d2 = (p.x.value() - q.x.value()).powi(2)
+                            + (p.y.value() - q.y.value()).powi(2)
+                            + (p.z.value() - q.z.value()).powi(2);
+                        if d2 <= h * h && best.is_none_or(|b| i < b) {
+                            best = Some(i);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(i) = best {
+            return Some((i, j));
+        }
+        grid.entry(c).or_default().push(j);
+    }
+    None
+}
+
+/// A coordinate different from `v`, to displace a probe point along one axis.
+fn displaced(v: Length) -> Length {
+    let x = v.value();
+    Length::new(if x == 0.0 { 1.0 } else { 2.0 * x })
+}
+
+/// Whether `a`, `b`, `c` are collinear. A probe equal to `a` on two axes makes `orient3d(a, b, c, probe)`
+/// the third-axis offset times the 2D orientation of the projection, so its sign is exact.
+fn collinear(a: Point3, b: Point3, c: Point3) -> bool {
+    let probes = [
+        Point3 {
+            x: displaced(a.x),
+            ..a
+        },
+        Point3 {
+            y: displaced(a.y),
+            ..a
+        },
+        Point3 {
+            z: displaced(a.z),
+            ..a
+        },
+    ];
+    probes
+        .iter()
+        .all(|&d| orient3d(a, b, c, d) == Orientation::Zero)
+}
+
+/// Whether every point lies in one plane (or one line): every `orient3d` against the first
+/// non-collinear triple is `Zero`. Needs distinct points, so it runs after `find_coincident`.
+fn is_coplanar(points: &[Point3]) -> bool {
+    let (a, b) = (points[0], points[1]);
+    let Some(c) = points[2..].iter().copied().find(|&c| !collinear(a, b, c)) else {
+        return true;
+    };
+    points
+        .iter()
+        .all(|&q| orient3d(a, b, c, q) == Orientation::Zero)
 }
 
 #[cfg(test)]

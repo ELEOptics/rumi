@@ -109,7 +109,6 @@ fn cube_with_centre_is_delaunay() {
 }
 
 #[test]
-#[ignore = "#1234: the typed refusals are not written yet"]
 fn refusals_are_typed() {
     // Two points within COINCIDENT: indices 1 and 3.
     let near = COINCIDENT.length().value() * 0.5;
