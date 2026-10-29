@@ -11,7 +11,7 @@ pub enum Orientation {
     Positive,
     /// Strictly negative.
     Negative,
-    /// Exactly zero (degenerate: coplanar points).
+    /// Exactly zero (degenerate: coplanar for `orient3d`, cospherical for `insphere`).
     Zero,
 }
 
