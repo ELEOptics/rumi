@@ -68,10 +68,21 @@ impl Triangulation {
     ///
     /// `None` if there are not exactly four points, or they are coplanar (`orient3d` `Zero`).
     pub(crate) fn from_first_tet(points: &[Point3]) -> Option<Self> {
-        let [a, b, c, d] = <[Point3; 4]>::try_from(points).ok()?;
+        if points.len() != 4 {
+            return None;
+        }
+        Self::from_seed(points, [0, 1, 2, 3])
+    }
+
+    /// The triangulation whose first tet is `seed`, four indices into `points`. The store holds all of
+    /// `points` from the start, so vertex id `i` is `points[i]`; the other points are inserted with
+    /// [`Self::insert_at`]. `None` if the seed is coplanar (`orient3d` `Zero`).
+    pub(crate) fn from_seed(points: &[Point3], seed: [usize; 4]) -> Option<Self> {
+        let s = seed.map(|i| i as u32);
+        let [a, b, c, d] = seed.map(|i| points[i]);
         let v = match orient3d(a, b, c, d) {
-            Orientation::Positive => [0, 1, 2, 3],
-            Orientation::Negative => [0, 1, 3, 2],
+            Orientation::Positive => [s[0], s[1], s[2], s[3]],
+            Orientation::Negative => [s[0], s[1], s[3], s[2]],
             Orientation::Zero => return None,
         };
         let none = TetId::MAX;
@@ -129,6 +140,12 @@ impl Triangulation {
     pub(crate) fn insert(&mut self, p: Point3) {
         let x = self.points.len() as u32;
         self.points.push(p);
+        self.insert_at(x);
+    }
+
+    /// Insert the point already stored as vertex `x` (see [`Self::insert`]).
+    pub(crate) fn insert_at(&mut self, x: u32) {
+        let p = self.points[x as usize];
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
         let seed = locate(&self.points, &self.tets, self.last, p);
         debug_assert!(

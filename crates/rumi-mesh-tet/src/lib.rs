@@ -46,7 +46,9 @@ pub enum TetError {
 ///
 /// Every tet is a positively oriented Tet4 in one region; the hull facets are the boundary under one tag.
 /// Refused before insertion: fewer than four points is `TooFewPoints`, two points within `COINCIDENT`
-/// is `Coincident`, and a set with no volume is `Coplanar`. Other degenerate sets are M3's.
+/// is `Coincident`, and a set with no volume is `Coplanar`. The seed tet is the first affinely independent
+/// quadruple in input order and the rest are inserted in input order; node `i` of the mesh is `points[i]`.
+/// Other degenerate sets are M3's.
 pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
@@ -54,12 +56,10 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     if let Some((a, b)) = find_coincident(points) {
         return Err(TetError::Coincident { a, b });
     }
-    if is_coplanar(points) {
-        return Err(TetError::Coplanar);
-    }
-    let mut tri = Triangulation::from_first_tet(&points[..4]).ok_or(TetError::Coplanar)?;
-    for &p in &points[4..] {
-        tri.insert(p);
+    let seed = seed(points).ok_or(TetError::Coplanar)?;
+    let mut tri = Triangulation::from_seed(points, seed).ok_or(TetError::Coplanar)?;
+    for x in (0..points.len()).filter(|i| !seed.contains(i)) {
+        tri.insert_at(x as u32);
     }
     let mut tets = Vec::new();
     let mut hull = Vec::new();
@@ -152,16 +152,15 @@ fn collinear(a: Point3, b: Point3, c: Point3) -> bool {
         .all(|&d| orient3d(a, b, c, d) == Orientation::Zero)
 }
 
-/// Whether every point lies in one plane (or one line): every `orient3d` against the first
-/// non-collinear triple is `Zero`. Needs distinct points, so it runs after `find_coincident`.
-fn is_coplanar(points: &[Point3]) -> bool {
+/// The indices of the first affinely independent quadruple in input order: `0`, `1`, the first point not
+/// collinear with them, then the first point whose `orient3d` against that triple is not `Zero`. `None` if
+/// every point lies in one plane (or one line). Needs distinct points, so it runs after `find_coincident`.
+fn seed(points: &[Point3]) -> Option<[usize; 4]> {
     let (a, b) = (points[0], points[1]);
-    let Some(c) = points[2..].iter().copied().find(|&c| !collinear(a, b, c)) else {
-        return true;
-    };
-    points
-        .iter()
-        .all(|&q| orient3d(a, b, c, q) == Orientation::Zero)
+    let c = (2..points.len()).find(|&i| !collinear(a, b, points[i]))?;
+    let d = (c + 1..points.len())
+        .find(|&i| orient3d(a, b, points[c], points[i]) != Orientation::Zero)?;
+    Some([0, 1, c, d])
 }
 
 #[cfg(test)]
@@ -196,5 +195,35 @@ mod tests {
     fn fewer_than_four_points_are_refused() {
         let pts = [p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.)];
         assert_eq!(tetrahedralize(&pts).unwrap_err(), TetError::TooFewPoints);
+    }
+
+    #[test]
+    fn the_seed_is_the_first_affinely_independent_quadruple() {
+        // The cube's corners in x-y-z loop order: the first four lie on one face.
+        let mut cube = Vec::new();
+        for x in [0., 10.] {
+            for y in [0., 10.] {
+                for z in [0., 10.] {
+                    cube.push(p(x, y, z));
+                }
+            }
+        }
+        assert_eq!(seed(&cube), Some([0, 1, 2, 4]));
+        // A grid whose first four points are collinear.
+        let mut grid = Vec::new();
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..4 {
+                    grid.push(p(f64::from(x) * 2., f64::from(y) * 2., f64::from(z) * 2.));
+                }
+            }
+        }
+        // z runs fastest: 0..4 are on a line, 4 is the first off it, and the first off that plane is 8.
+        assert_eq!(seed(&grid), Some([0, 1, 4, 8]));
+        // A planar set has no seed.
+        assert_eq!(
+            seed(&[p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(1., 1., 0.)]),
+            None
+        );
     }
 }
