@@ -474,6 +474,57 @@ mod tests {
     }
 
     #[test]
+    fn growing_the_hull_in_general_position_keeps_the_shell_euler() {
+        // oracle: property a general-position sibling of the committed test; no predicate of an insertion is Zero
+        let pts = [p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)];
+        let mut t = Triangulation::from_first_tet(&pts).unwrap();
+        for q in [
+            p(2.1, 1.9, 2.3),
+            p(-1.2, -0.9, 3.1),
+            p(3.3, -1.1, -0.8),
+            p(0.31, 0.27, 0.22),
+        ] {
+            // The walk and the flood read only these predicates against `q`.
+            for tet in &t.tets {
+                let [a, b, c, d] = tet.v.map(|i| t.points.get(i as usize).copied());
+                let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+                if tet.is_ghost() {
+                    assert_ne!(orient3d(a, b, c, q), Orientation::Zero, "{tet:?}");
+                } else {
+                    let d = d.unwrap();
+                    assert_ne!(insphere(a, b, c, d, q), Orientation::Zero, "{tet:?}");
+                    for (f, o) in [
+                        (0, [b, c, d]),
+                        (1, [a, c, d]),
+                        (2, [a, b, d]),
+                        (3, [a, b, c]),
+                    ] {
+                        assert_ne!(
+                            orient3d(o[0], o[1], o[2], q),
+                            Orientation::Zero,
+                            "{tet:?} facet {f}"
+                        );
+                    }
+                }
+            }
+            t.insert(q);
+            let mut hull: Vec<u32> = t
+                .tets
+                .iter()
+                .filter(|g| g.is_ghost())
+                .flat_map(|g| g.v[..3].to_vec())
+                .collect();
+            hull.sort_unstable();
+            hull.dedup();
+            assert_eq!(t.ghost_count(), 2 * hull.len() - 4);
+            for g in t.tets.iter().filter(|g| g.is_ghost()) {
+                assert!(!t.tets[g.adj[3] as usize].is_ghost());
+            }
+            assert!(t.is_closed());
+        }
+    }
+
+    #[test]
     fn last_is_a_live_tet_of_the_latest_point() {
         use proptest::prelude::RngExt;
         use proptest::test_runner::{RngAlgorithm, TestRng};
