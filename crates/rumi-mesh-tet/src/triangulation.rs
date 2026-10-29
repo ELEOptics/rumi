@@ -204,6 +204,7 @@ impl Triangulation {
         // Fresh ids lie below every dead slot, so the compaction below never moves this one.
         self.last = *fresh
             .iter()
+            .rev()
             .find(|&&id| !self.tets[id as usize].is_ghost())
             .expect("a new point makes a finite tet");
         // Link the new tets to each other across the facets that hold `x`.
@@ -556,6 +557,33 @@ mod tests {
             let tet = t.tets[t.last as usize];
             assert!(!tet.is_ghost(), "last is a ghost after point {k}");
             assert!(tet.v.contains(&(k as u32)), "last lacks point {k}");
+        }
+    }
+
+    #[test]
+    fn last_is_the_last_fresh_finite_tet() {
+        // oracle: spec E4-06 step 6 ("the last new finite tet is the next walk start")
+        use proptest::prelude::RngExt;
+        use proptest::test_runner::{RngAlgorithm, TestRng};
+        let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[11; 32]);
+        let mut c = || Length::new(rng.random_range(0.0..100.0));
+        let pts: Vec<Point3> = (0..300)
+            .map(|_| Point3 {
+                x: c(),
+                y: c(),
+                z: c(),
+            })
+            .collect();
+        let mut t = Triangulation::from_first_tet(&pts[..4]).unwrap();
+        for (k, &q) in pts.iter().enumerate().skip(4) {
+            t.insert(q);
+            // Every tet this insertion created holds the new point, and no older tet does.
+            let want = t
+                .tets
+                .iter()
+                .rposition(|g| !g.is_ghost() && g.v.contains(&(k as u32)))
+                .unwrap();
+            assert_eq!(t.last as usize, want, "after point {k}");
         }
     }
 
