@@ -12,7 +12,7 @@ is needed to run this script.
 import sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "gap.step"
-MOVED_MM = 0.01  # 10 um
+MOVED_MM = 0.01  # 10 um; keep in step with MOVED_MM in crates/rumi-step/tests/gap.rs (a hand copy)
 
 STEP = r"""ISO-10303-21;
 HEADER;
