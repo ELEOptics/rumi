@@ -1,6 +1,6 @@
 # E4-07 ([#1311]): Boundary recovery
 
-- Status: draft (the user approves it on [#1311], ADR-0012; plan [#1310])
+- Status: approved 2026-10-29 (the user on [#1324], ADR-0012; plan [#1310])
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -199,3 +199,4 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1311]: https://github.com/ELEOptics/rumi/issues/1311
 [#1312]: https://github.com/ELEOptics/rumi/issues/1312
 [#1317]: https://github.com/ELEOptics/rumi/issues/1317
+[#1324]: https://github.com/ELEOptics/rumi/issues/1324
