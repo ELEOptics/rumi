@@ -102,7 +102,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   rows first (Row pins below, with no claim), then the first unpinned `next` row nobody holds (claimed, then planned). A plan or row another Mac holds is
   `skipped: claimed by <host>`, with no push. A Mac whose own plan is
   blocked on you idles: it takes no second plan. A claim whose host left the pin is taken over (a lease on its sha: one Mac wins), and
-  any Mac's tick deletes a claim whose row is `done` or whose plan issue is closed; a `roadmap-<sha7>` is also deleted by any Mac once its host left the pin, and by its own host once its run is over and its key is not the HEAD, never on ancestry. A one-host pin pushes no claim.
+  any Mac's tick deletes a claim whose row is no longer `next` or whose plan issue is closed; a `roadmap-<sha7>` is also deleted by any Mac once its host left the pin, and by its own host once its run is over and its key is not the HEAD, never on ancestry. A one-host pin pushes no claim.
   - **Row pins**: a row whose Status cell (the last) is exactly `<word> on <host>` (`next on mac-b`, `later on mac-b`,
     `active on mac-b`; `<host>` is a LocalHostName) is pinned to that Mac, read from the default branch's roadmap. Only that
     Mac plans and works it, with no claim, under a one-host pin too; another Mac logs `skipped row: <key> (pinned to <host>)` and,
