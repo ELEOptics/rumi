@@ -121,7 +121,7 @@ edge printed. Proves: O1, O2
 | #1243 | Spec E3-05 Algorithm 3 step 2 names Newton's stops as `nearest_on_edge` has them: the `INVERT_POINT` step, a non-positive `g'`, 30 steps; no `INVERT_COSINE` (review M1 round 2, finding 1) | the doc follows the code because the stops it has are the ones O1 runs on; considered adding the cosine stop to the code, a behaviour change no outcome needs | `agent_docs/specs/E3-05-brep-queries.md` | none (a doc) | #1239 |
 | #1248 | Spec E3-05 gives one account of the edge Newton's stops: line 45 ties `INVERT_COSINE` to `Surface::invert` and `face_normal`, not the edge Newton (CR #1246); step 2 adds the failed-derivative exit (#1247) (review M1 round 3) | the doc follows the code, as #1243; one item because both edits describe the same loop in the same spec | `agent_docs/specs/E3-05-brep-queries.md` | none (a doc) | #1243 |
 
-### M2: A gap rumi-step refuses GitHub: `P1208 M2: A gap rumi-step refuses`
+### M2: A gap rumi-step refuses ✅ done 2026-10-29 GitHub: `P1208 M2: A gap rumi-step refuses`
 
 Demo: `cargo test -p rumi-step --test gap -- --nocapture` prints the refusal (`ToleranceAboveCeiling` on an edge or
 vertex at the moved corner) and OCCT's counts and volume for `gap.step`. Proves: O3
@@ -191,3 +191,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: backlog #1307 into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 #1308 (user): accept
 - 2026-10-29 headless: CR #1306 accepted on #1308's `accept`; work item #1309 in M2 (row: Security triggers, ..., changing an oracle or acceptance test, ... (user)).
+- 2026-10-29 headless: review M2 round 3: 0 blocking, nothing pulled in; rounds 1/2/3 counted 5/2/0 (blocking plus pulled in); CRs #1299, #1300, #1301, #1302 and #1306 resolved (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: M2 accepted, since every oracle of O3 is a machine oracle (`fixture`, `reference`, `closed-form`) (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
