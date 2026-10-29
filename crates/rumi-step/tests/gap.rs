@@ -21,7 +21,6 @@ fn json(name: &str) -> Value {
 }
 
 #[test]
-#[ignore = "#1211: fixtures/step/gap.step does not exist yet; unskipped by #1212"]
 fn gap_fixture_is_refused_and_occt_reads_it() {
     let path = fixtures().join("gap.step");
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
