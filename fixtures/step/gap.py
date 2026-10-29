@@ -16,8 +16,8 @@ MOVED_MM = 0.01  # 10 um
 
 STEP = r"""ISO-10303-21;
 HEADER;
-FILE_NAME('cap','2026-10-16T00:00:00',('Author'),('Org'),'rumi','rumi','Unknown');
-FILE_DESCRIPTION(('cap'),'2;1');
+FILE_NAME('gap','2026-10-29T00:00:00',('Author'),('Org'),'rumi','rumi','Unknown');
+FILE_DESCRIPTION(('gap'),'2;1');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;
@@ -27,7 +27,7 @@ DATA;
 #4 = PRODUCT_DEFINITION_SHAPE('','',#5);
 #5 = PRODUCT_DEFINITION('design','',#6,#9);
 #6 = PRODUCT_DEFINITION_FORMATION('','',#7);
-#7 = PRODUCT('cap','cap','',(#8));
+#7 = PRODUCT('gap','gap','',(#8));
 #8 = PRODUCT_CONTEXT('',#2,'mechanical');
 #9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
 #10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#15),#900);
@@ -181,7 +181,5 @@ old = "#21 = CARTESIAN_POINT('',(0.,0.,10.));"
 if STEP.count(old) != 1:
     sys.exit("gap.py: the vertex point to move is not in the template")
 text = STEP.replace(old, f"#21 = CARTESIAN_POINT('',(0.,0.,{10.0 + MOVED_MM!r}));")
-text = text.replace("FILE_NAME('cap','2026-10-16T00:00:00'", "FILE_NAME('gap','2026-10-29T00:00:00'")
-text = text.replace("PRODUCT('cap','cap'", "PRODUCT('gap','gap'").replace("FILE_DESCRIPTION(('cap')", "FILE_DESCRIPTION(('gap')")
 with open(OUT, "w", newline="") as f:
     f.write(text.lstrip("\n"))
