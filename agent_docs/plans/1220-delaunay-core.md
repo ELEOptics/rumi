@@ -1,7 +1,7 @@
 # Plan [#1220]: Delaunay core
 
-Status: approved 2026-10-28
-Branch: `plan/1220-delaunay-core` PR: none yet Depends on: none Roadmap: `agent_docs/roadmap.md`, row V
+Status: done 2026-10-29
+Branch: `plan/1220-delaunay-core` PR: [#1237] Depends on: none Roadmap: `agent_docs/roadmap.md`, row V
 
 ## Problem
 
@@ -179,6 +179,10 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: review M3 round 2: 0 blocking, nothing pulled in; carried [#1286], [#1288], [#1291], [#1293] resolved; its one backlog finding is [#1290], already filed, which stays a plain issue: its criterion is O3's oracle, the user's (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: M3 demo run (release build, on MacMini2): `random_points` 200 1: 1131 tets; 10^4 1: 66410 tets; 10^5 1: 672699 tets in 0.746 s, 54084570 tets/min. Gmsh 4.15.2 `tetrahedralize` on the same points: 1048 tets (200) and 65357 (10^4), no Steiner points, Gmsh's set a strict subset of rumi's in both (rumi has 83 and 1053 extra tets); O3's "equal sets" fails as [#1290] found, so M3's acceptance goes to the user as a demo request (row: milestone acceptance within the plan).
 - 2026-10-29 [#1297] (user): go
+- 2026-10-29 headless: caught up with `main` (`catchup.sh`: clean); full `scripts/check.sh` green on the merge.
+- 2026-10-29 headless: `CLAUDE.md` commands re-verified on MacMini2: `scripts/setup.sh` (all ok once `.env` was set to mode 600), the Gmsh `PATH`, `scripts/check.sh` green, `rumi tools` lists `mesh`, `inspect`, `thermal_steady`, `structural_static`, the three `rumi-mcp-*` binaries, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` present.
+- 2026-10-29 headless: plan done; roadmap row V marked done.
+- 2026-10-29 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -245,3 +249,4 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1293]: https://github.com/ELEOptics/rumi/issues/1293
 [#1297]: https://github.com/ELEOptics/rumi/issues/1297
+[#1237]: https://github.com/ELEOptics/rumi/pull/1237
