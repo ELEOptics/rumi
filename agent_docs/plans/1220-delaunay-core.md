@@ -88,7 +88,7 @@ Demo: `cargo test -p rumi-predicates` runs both property suites against the exac
 | [#1257] | Backlog: `agent_docs/testing/README.md` and `05-ai-failure-modes.md` stop naming `rug` | forced (the docs name a dropped dependency) | `agent_docs/testing/README.md`, `agent_docs/knowledge/05-ai-failure-modes.md` | none (the site build) | [#1222] |
 | [#1262] | Backlog: O1's Test cell names `insphere_props.rs::insphere_sos_matches_exact_sos` | forced (the cell omits the test that checks its own clause) | `agent_docs/plans/1220-delaunay-core.md` | none (the site build) | [#1256] |
 
-### M2: Walking skeleton: uniform random points GitHub: `P1220 M2: Walking skeleton`
+### M2: Walking skeleton: uniform random points ✅ done 2026-10-29 GitHub: `P1220 M2: Walking skeleton`
 
 Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`: 1000 uniform random points
 (fixed seeds) tetrahedralized, `rumi-validate` and the Delaunay check green. Proves: O2 (general position)
@@ -163,6 +163,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: review M2 round 2: 0 blocking, carried [#1263], [#1264], [#1266], [#1267] fixed; backlog [#1276], [#1277], [#1278], [#1279] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1280] (stamp by point id, drop `insertions`) stays a plain issue: it removes a field a committed assertion reads (ADR-0011) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M2 round 3: 1 blocking, filed as CR [#1284] (`last`'s doc says first after [#1278]) and accepted: a doc fix within M2, item [#1285]; carried [#1263], [#1264], [#1266], [#1267] resolved (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M2 round 4: 0 blocking, nothing pulled in; carried [#1263], [#1264], [#1266], [#1267], [#1284] resolved (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: M2 accepted: O2's oracle is a machine `property` (the Delaunay lemma with `rumi-validate`'s checkers); `uniform_random_is_delaunay` green (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
