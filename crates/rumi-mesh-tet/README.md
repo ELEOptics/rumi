@@ -24,8 +24,9 @@ per line) to `<out-dir>`.
 
 The manual cross-check against Gmsh 4.15.2 (not gated), from the repo root, with the pinned venv first on `PATH`
 (`tools/oracle-gmsh/README.md`): read `points.txt`, call `gmsh.algorithm.tetrahedralize(coordinates)` with the
-coordinates as concatenated `x, y, z` triplets (it returns 1-based point indices), and compare both tet lists as
-sets of sorted quadruples:
+coordinates as concatenated `x, y, z` triplets (it returns 1-based point indices), and check that Gmsh's tets,
+as sorted quadruples, are a subset of rumi's. Gmsh's `tetrahedralize` leaves out tets near the hull instead of
+filling the convex hull, so equal sets is the wrong check (`agent_docs/knowledge/11-quirks.md`):
 
 ```python
 import sys
@@ -37,13 +38,13 @@ gmsh.initialize()
 tets, steiner = gmsh.algorithm.tetrahedralize(pts)
 gmsh.finalize()
 theirs = {tuple(sorted(i - 1 for i in tets[k:k + 4])) for k in range(0, len(tets), 4)}
-print(mine == theirs, len(mine), len(theirs), len(steiner))
+print(theirs <= mine, len(mine), len(theirs), len(steiner))
 ```
 
-Save it as `compare.py` and run `python3 -I compare.py <out-dir>`. Equal sets and no Steiner points is agreement.
+Save it as `compare.py` and run `python3 -I compare.py <out-dir>`. `theirs <= mine` and no Steiner points is agreement; the counts differ.
 
-Measured line: not yet measured (the orchestrator records it at the M3 demo, with its date).
-Gmsh comparison result: not yet measured.
+Measured line: 5.4e7 tets/min on 10^5 uniform random points, random insertion order, no spatial sort (release, MacMini2, 2026-10-29, plan #1220).
+Gmsh comparison result (2026-10-29, plan #1220): Gmsh's set is a subset of rumi's, no Steiner points; 1048 of 1131 tets at 200 points, 65357 of 66410 at 10^4.
 
 ## Test
 
