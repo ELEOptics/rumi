@@ -107,7 +107,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1270] | Backlog: `insert` marks its cavity by a per-tet stamp, not a fresh flag array per call | a stamp because it is never cleared, so each insertion costs its cavity only; considered clearing a reused `Vec<bool>` over the cavity, a second pass for the same result | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs` unit: `the_cavity_stamp_removes_exactly_the_conflicting_tets` (each cavity equals a brute-force conflict scan) | [#1269] |
 | [#1271] | Backlog: `insert` debug-asserts each new finite tet is `Positive` by `orient3d` (spec step 6) | forced (spec E4-06 step 6) | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs` unit: `every_new_finite_tet_is_positive` (the pre-commit hook needs a test with the source change) | [#1270] |
 | [#1272] | Backlog: a new test checks the ghost count `2 * hull_vertices - 4` and finite `adj[3]` after the hull grows | a new test because the committed one is not edited (ADR-0011); considered deleting its vacuous loop, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::growing_the_hull_keeps_the_shell_euler` | [#1271] |
-| [#1273] | Backlog: one `link(ids, skip)` helper pairs facets for the first tet and for `insert` | one helper because both build the same facet-key map; considered leaving both loops, two copies to keep in step | `crates/rumi-mesh-tet/src/triangulation.rs` | none new (the existing units and `uniform_random_is_delaunay`) | [#1272] |
+| [#1273] | Backlog: one `link(ids, skip)` helper pairs facets for the first tet and for `insert` | one helper because both build the same facet-key map; considered leaving both loops, two copies to keep in step | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::link_leaves_the_skipped_facets_alone` | [#1272] |
 
 ### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
 
@@ -154,6 +154,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: backlog [#1270], [#1271], [#1272], [#1273] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: backlog [#1274] (degenerate sets panic or mesh wrongly) stays a plain issue: M3's [#1234] and [#1235] own those cases (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: [#1270] gets a new unit test (the commit hook refuses a source change with none; adding a test keeps ADR-0011), Test cell updated (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: [#1273] gets a new unit test (the commit hook refuses a source change with none; adding a test keeps ADR-0011), Test cell updated (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
