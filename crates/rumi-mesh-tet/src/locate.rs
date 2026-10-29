@@ -4,6 +4,9 @@
 //! has the query point strictly on its far side, trying the three or four facets in a pseudo-random
 //! rotation. Every step is an `orient3d` call. It ends in a finite tet that has the point inside or on
 //! its boundary, or in the ghost tet across a hull facet that has the point strictly outside it.
+//! A `Zero` `orient3d` (the point on a facet's plane) is not a step: the walk stays, and a point on a facet or
+//! edge of the tet it ends in lies strictly inside that tet's circumsphere, so `insphere_sos` (ordered by input
+//! index) agrees that the tet conflicts and no further tie-break is needed here.
 
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, orient3d};

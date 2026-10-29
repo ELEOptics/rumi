@@ -61,7 +61,6 @@ fn assert_delaunay(name: &str, points: &[Point3]) {
 
 /// A 6 x 6 x 6 lattice at 2 mm: thousands of cospherical and coplanar quadruples.
 #[test]
-#[ignore = "#1235: the cavity test needs insphere_sos for cospherical sets (grid)"]
 fn grid_is_delaunay() {
     let mut points = Vec::new();
     for i in 0..6 {
@@ -77,7 +76,6 @@ fn grid_is_delaunay() {
 /// Every integer point on the sphere x^2 + y^2 + z^2 = 25 (mm): exactly cospherical, so every quadruple
 /// is `Zero` for `insphere`.
 #[test]
-#[ignore = "#1235: the cavity test needs insphere_sos for cospherical sets (sphere)"]
 fn sphere_is_delaunay() {
     let mut points = Vec::new();
     for x in -5i32..=5 {
@@ -94,7 +92,6 @@ fn sphere_is_delaunay() {
 
 /// The eight corners of a cube and its centre: the corners are all cospherical and many are coplanar.
 #[test]
-#[ignore = "#1235: the cavity test needs insphere_sos for cospherical sets (cube with centre)"]
 fn cube_with_centre_is_delaunay() {
     let mut points = Vec::new();
     for x in [0.0, 10.0] {

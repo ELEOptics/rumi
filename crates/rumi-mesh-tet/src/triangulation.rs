@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use rumi_core::Point3;
-use rumi_predicates::{Orientation, insphere, orient3d};
+use rumi_predicates::{Orientation, insphere_sos, orient3d};
 
 use crate::locate::locate;
 
@@ -136,7 +136,7 @@ impl Triangulation {
     /// Insert `p` by Bowyer-Watson: the cavity is every tet that conflicts with `p` (a finite tet whose
     /// circumsphere holds `p`, a ghost tet whose facet has `p` strictly outside), and each boundary facet
     /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. The walk from `last`
-    /// finds the first conflicting tet. A `Zero` predicate is not a conflict; that is M3.
+    /// finds the first conflicting tet. A `Zero` predicate is resolved by `insphere_sos`, ordered by input index.
     pub(crate) fn insert(&mut self, p: Point3) {
         let x = self.points.len() as u32;
         self.points.push(p);
@@ -149,8 +149,8 @@ impl Triangulation {
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
         let seed = locate(&self.points, &self.tets, self.last, p);
         debug_assert!(
-            self.conflicts(seed, p),
-            "walk seed {seed} does not conflict with point {x}: a Zero predicate is M3's"
+            self.conflicts(seed, p, x),
+            "walk seed {seed} does not conflict with point {x}: a Zero predicate is resolved by insphere_sos"
         );
         // Flood the cavity through adjacency.
         self.insertions += 1;
@@ -165,7 +165,7 @@ impl Triangulation {
             let t = self.tets[cavity[k] as usize];
             k += 1;
             for n in t.adj {
-                if self.stamp[n as usize] != now && self.conflicts(n, p) {
+                if self.stamp[n as usize] != now && self.conflicts(n, p, x) {
                     self.stamp[n as usize] = now;
                     cavity.push(n);
                 }
@@ -244,15 +244,27 @@ impl Triangulation {
         }
     }
 
-    /// Whether tet `t` is in conflict with the new point `p`.
-    fn conflicts(&self, t: TetId, p: Point3) -> bool {
+    /// Whether tet `t` is in conflict with the new point `p`, the vertex with input index `x`.
+    ///
+    /// A finite tet conflicts when `insphere_sos` (ids = input indices) is `Positive`. A ghost tet conflicts
+    /// when `p` is strictly outside its facet; when `p` is on the facet's plane (`Zero`) it conflicts iff the
+    /// finite tet across the facet does (the spec's rule).
+    fn conflicts(&self, t: TetId, p: Point3, x: u32) -> bool {
         let tet = &self.tets[t as usize];
-        let [a, b, c, d] = tet.v.map(|i| self.points.get(i as usize).copied());
         if tet.is_ghost() {
-            orient3d(a.unwrap(), b.unwrap(), c.unwrap(), p) == Orientation::Positive
-        } else {
-            insphere(a.unwrap(), b.unwrap(), c.unwrap(), d.unwrap(), p) == Orientation::Positive
+            let [a, b, c] = [0, 1, 2].map(|k| self.points[tet.v[k] as usize]);
+            return match orient3d(a, b, c, p) {
+                Orientation::Positive => true,
+                Orientation::Negative => false,
+                Orientation::Zero => self.conflicts(tet.adj[3], p, x),
+            };
         }
+        let pts = tet.v.map(|i| self.points[i as usize]);
+        let ids = tet.v.map(|i| i as usize);
+        insphere_sos(
+            [pts[0], pts[1], pts[2], pts[3], p],
+            [ids[0], ids[1], ids[2], ids[3], x as usize],
+        ) == Orientation::Positive
     }
 
     /// Number of finite tets.
@@ -285,6 +297,7 @@ impl Triangulation {
 mod tests {
     use super::*;
     use rumi_core::Length;
+    use rumi_predicates::insphere;
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -638,7 +651,7 @@ mod tests {
         for (k, &q) in pts.iter().enumerate().skip(4) {
             let before = t.tets.len();
             let conflicting = (0..before as TetId)
-                .filter(|&id| t.conflicts(id, q))
+                .filter(|&id| t.conflicts(id, q, k as u32))
                 .count();
             t.insert(q);
             assert_eq!(t.insertions as usize, k - 3);
