@@ -659,11 +659,14 @@ fn solid(
     }
     let sh = s.b.add_shell(ids, genus as u32);
     s.b.add_solid(vec![sh]);
+    // Plain `read` drops the report, and `build()` widens again: skip the discarded pass.
     let mut report = match heal {
         Some(h) => s.b.heal(h)?,
         None => HealReport::default(),
     };
-    report.widened = s.b.widened();
+    if heal.is_some() {
+        report.widened = s.b.widened();
+    }
     Ok((s.b.build()?, report))
 }
 
@@ -2225,6 +2228,30 @@ END-ISO-10303-21;
             .find(|v| v.point == m.after)
             .expect("moved vertex");
         assert_eq!(v.tolerance, IMPORT_BOOLEAN, "moved, not widened");
+    }
+
+    #[test]
+    fn read_skips_the_widening_report_but_builds_what_read_healed_reports() {
+        // oracle: closed-form. Vertex #21 (0,0,10) moves 5e-4 mm, under IMPORT_BOOLEAN (1e-3 mm): the gap is
+        // covered by the import tolerance every entity is read at, so nothing widens and nothing moves.
+        // `read` (which skips the report) and `read_healed` (which keeps it) must build the same tolerances.
+        use rumi_core::tolerance::IMPORT_HEAL;
+        let off = bspline_cap_step().replacen(
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.));",
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.0005));",
+            1,
+        );
+        let plain =
+            read(off.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        let h = read_healed(off.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(h.reports[0].moved.is_empty() && h.reports[0].widened.is_empty());
+        let tols = |b: &rumi_brep::Brep| {
+            let mut t: Vec<_> = b.vertices().iter().map(|v| v.tolerance).collect();
+            t.extend(b.edges().iter().map(|e| e.tolerance));
+            t
+        };
+        assert_eq!(tols(&plain.solids[0].brep), tols(&h.model.solids[0].brep));
     }
 
     /// The control points of a closed cubic B-spline rim of radius `r` at height `z`: two Bezier halves
