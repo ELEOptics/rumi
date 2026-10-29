@@ -2,10 +2,10 @@
 
 The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220.
 
-Status: sets in general position are meshed (Bowyer-Watson insertion). The tets are Tet4 in one region
-`delaunay`; the hull is the boundary, under the tag `hull`. The `rumi-validate` debug hook runs once per
-call. `TooFewPoints`, `Coincident` and `Coplanar` are returned before insertion. Degenerate sets (cospherical, a
-point on a facet or edge) are #1235's of plan #1220.
+Status: every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
+included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
+The tets are Tet4 in one region `delaunay`; the hull is the boundary, under the tag `hull`. The `rumi-validate`
+debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are returned before insertion.
 
 ## Key types
 
