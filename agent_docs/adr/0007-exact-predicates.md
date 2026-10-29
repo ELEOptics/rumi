@@ -15,3 +15,7 @@ CI lints for raw comparisons. Symbolic perturbation (SoS) handles degeneracies i
 ## Consequences
 - Slight cost; eliminates the largest class of silent failures.
 - Verified by: E2-06 property tests against `rug` arbitrary precision.
+
+## Amendment 2026-10-28 (CR #1252, decided `rational` on #1221, work item #1261)
+The "Verified by" line above now reads: E2-06 property tests against `num-rational` `BigRational` (OQ-11),
+not `rug`. This records the user's #1221 decision and supersedes nothing.

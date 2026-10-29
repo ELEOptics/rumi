@@ -5,7 +5,7 @@ Last updated: 2026-09-24. Append new observed failures with date and work item.
 | # | Failure | What it looks like | Defense (where implemented) |
 |---|---|---|---|
 | 1 | Silent float degeneracy | `if det > 0.0` for orientation; invented epsilons (`1e-9`) with no unit; mixing absolute/relative/parametric tolerances | `rumi-predicates` everywhere; CI predicate lint; single tolerance registry with typed tolerances (ADR 0007, 0009) |
-| 2 | Plausible-but-wrong invariants | Euler check passes, orientation flipped; twins wrong but renders; NURBS derivative off by knot-span factor | `rumi-validate` checkers auto-run in debug; arbitrary-precision NURBS reference (`rug`); oracle comparisons |
+| 2 | Plausible-but-wrong invariants | Euler check passes, orientation flipped; twins wrong but renders; NURBS derivative off by knot-span factor | `rumi-validate` checkers auto-run in debug; an exact or arbitrary-precision reference (OQ-11 chose `num-rational` for predicates, #1221); oracle comparisons |
 | 3 | Test gaming | loosens tolerance, adds `#[ignore]`, special-cases the input, freezes bug as golden | Immutable tests (ADR 0011); CI diff on test files and tolerance registry; `cargo-mutants` weekly; golden hashes need ADR |
 | 4 | Local fix, global break | Steiner point fixes one face, breaks Delaunay elsewhere | Whole-mesh checkers after every op; corpus scoreboard must not regress |
 | 5 | Convention drift | re-derives parameter domain, normal direction, units per session | `CONVENTIONS.md` read-first rule; newtypes; spec template records conventions |

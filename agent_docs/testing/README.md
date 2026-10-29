@@ -7,7 +7,7 @@ Layers, bottom to top. Every work item says which layers it adds to.
 3. **Invariant checkers** (`rumi-validate`), auto-run in debug after mutating ops; also
    called explicitly in tests.
 4. **Reference implementations**: brute-force O(n^4) empty-sphere for small n;
-   arbitrary-precision NURBS evaluator (`rug`); analytic benchmarks (docs in each solver crate).
+   an exact or arbitrary-precision reference (OQ-11 chose `num-rational` for predicates, #1221); analytic benchmarks (docs in each solver crate).
 5. **Oracles** (subprocess): OCCT as Gmsh's `occ` kernel through `rumi_mesh_gmsh::step_import` (`agent_docs/oracles/gmsh.md`, "step_import"; ADR-0004); CalculiX 2.23 via `tools/oracle-calculix`
    and `rumi-ccx` (ADR-0016, E6-06); Onshape manual references stored as hashed goldens (ADR-guarded).
 6. **Corpus scoreboard**: ABC subset; per-model metrics JSON; CI artifact; regression gate.
