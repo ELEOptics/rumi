@@ -4,6 +4,21 @@
 
 use rumi_core::Point3;
 
+/// `p` as a `robust` coordinate. A NaN or infinite coordinate would compare as `Zero`, silently reported
+/// as coplanar or cospherical, so it is a bug in the caller: checked by `debug_assert!`.
+fn coord3(p: Point3) -> robust::Coord3D<f64> {
+    debug_assert!(is_finite3(p), "predicate coordinates must be finite");
+    robust::Coord3D {
+        x: p.x.value(),
+        y: p.y.value(),
+        z: p.z.value(),
+    }
+}
+
+fn is_finite3(p: Point3) -> bool {
+    p.x.value().is_finite() && p.y.value().is_finite() && p.z.value().is_finite()
+}
+
 /// The exact sign of a predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Orientation {
@@ -19,16 +34,11 @@ pub enum Orientation {
 ///
 /// `Positive` when `d` lies on the side of plane `abc` that the right-handed normal
 /// `(b - a) × (c - a)` points to: a positively oriented Tet4 in VTK and Gmsh node order.
-/// `Zero` when the four points are exactly coplanar.
+/// `Zero` when the four points are exactly coplanar. Coordinates must be finite, checked by `debug_assert!`.
 pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Orientation {
-    let c3 = |p: Point3| robust::Coord3D {
-        x: p.x.value(),
-        y: p.y.value(),
-        z: p.z.value(),
-    };
     // `robust` follows Shewchuk: positive when `d` is *below* `abc`, i.e. the negated signed volume.
     // Its sign is exact, so comparing it with 0 is not a tolerance decision.
-    let s = -robust::orient3d(c3(a), c3(b), c3(c), c3(d));
+    let s = -robust::orient3d(coord3(a), coord3(b), coord3(c), coord3(d));
     if s > 0.0 {
         Orientation::Positive
     } else if s < 0.0 {
@@ -41,18 +51,15 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Orientation {
 /// Exact sign of the in-sphere test: `Positive` when `e` lies strictly inside the circumsphere of the tet
 /// `a, b, c, d`, `Negative` when strictly outside, `Zero` when the five points are cospherical.
 ///
+/// Coordinates must be finite, checked by `debug_assert!`.
+///
 /// Precondition: `abcd` is positively oriented in the rumi sense (`orient3d(a, b, c, d)` is not
 /// `Negative`); a negatively oriented tet would flip the answer. Checked by `debug_assert!`.
 pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orientation {
     debug_assert!(orient3d(a, b, c, d) != Orientation::Negative);
-    let c3 = |p: Point3| robust::Coord3D {
-        x: p.x.value(),
-        y: p.y.value(),
-        z: p.z.value(),
-    };
     // `robust` needs its own positive order, which is rumi-`Negative`: swapping `a` and `b` flips the
     // orientation. Its sign is exact, so comparing it with 0 is not a tolerance decision.
-    let s = robust::insphere(c3(b), c3(a), c3(c), c3(d), c3(e));
+    let s = robust::insphere(coord3(b), coord3(a), coord3(c), coord3(d), coord3(e));
     if s > 0.0 {
         Orientation::Positive
     } else if s < 0.0 {
@@ -70,11 +77,15 @@ pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orient
 /// dominates every later one. The determinant's derivative along the height of point `i` is, up to sign, the
 /// `orient3d` of the other four points, so the answer is the first non-zero such term in id order.
 /// `Zero` only when `abcd` is flat (`abcd` must otherwise be positively oriented, as for `insphere`).
-/// `ids` must be pairwise distinct, checked by `debug_assert!`.
+/// `ids` must be pairwise distinct and the coordinates finite, both checked by `debug_assert!`.
 pub fn insphere_sos(points: [Point3; 5], ids: [usize; 5]) -> Orientation {
     debug_assert!(
         (0..5).all(|i| (i + 1..5).all(|j| ids[i] != ids[j])),
         "insphere_sos ids must be pairwise distinct"
+    );
+    debug_assert!(
+        points.iter().all(|p| is_finite3(*p)),
+        "predicate coordinates must be finite"
     );
     let [a, b, c, d, e] = points;
     if orient3d(a, b, c, d) == Orientation::Zero {
@@ -163,6 +174,30 @@ mod tests {
             let ids2 = [ids[0], ids[2], ids[3], ids[1], ids[4]];
             assert_eq!(insphere_sos(pts, ids2), want);
         }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "finite")]
+    fn orient3d_nan_coordinate_panics_in_debug() {
+        let (o, x, y) = (p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.));
+        let _ = orient3d(o, x, y, p(f64::NAN, 0., 1.));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "finite")]
+    fn insphere_nan_coordinate_panics_in_debug() {
+        let (o, x, y, z) = (p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.));
+        let _ = insphere(o, x, y, z, p(0.5, f64::NAN, 0.5));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "finite")]
+    fn insphere_sos_infinite_coordinate_panics_in_debug() {
+        let (o, x, y, z) = (p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.));
+        let _ = insphere_sos([o, x, y, z, p(f64::INFINITY, 0., 0.)], [0, 1, 2, 3, 4]);
     }
 
     #[test]
