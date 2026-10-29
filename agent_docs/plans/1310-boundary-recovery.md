@@ -103,6 +103,11 @@ no Steiner point. Proves: O1, O2
 | [#1316] | Facet recovery: each surface triangle whose three edges are present but which is not a facet is recovered by flipping away the edges that cross it; one that flips cannot recover is returned as missing | edges then facets because Si 2015 orders them so: a missing edge leaves its facets unrecoverable by flips; considered recovering facets directly, which fails on those | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a surface triangle crossed by one tet edge is recovered by a 3-2 flip (closed form) | [#1315] |
 | [#1317] | Carve and tag: flood from the ghost shell across every facet that is not a recovered surface triangle; the tets left are the volume; `to_mesh` keeps the surface's nodes, one region, the boundary by the surface's tags, and the debug hook runs once per call; the `dead_code` allowances go; unskip O2 | a flood from the ghost shell because the recovered surface separates inside from outside and the shell is already outside; considered a point-in-solid test per tet, a ray cast per tet and a second geometric decision | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `bar_recovers_without_steiner_points` unskipped | [#1316], [#1313] |
 | [#1331] | CR \[#1330\]: the `rumi-mesh-tet` README's `recover` line says what is built (flips, carve, region `"solid"`, typed errors on a protected tag, `NotImplemented` for a Steiner point until [#1319]); the `dead_code` allowance on `mod flip;` goes | the README in its own item because [#1317]'s Files left it out; the `lib.rs` line with it because the plan's [#1317] drops every `dead_code` allowance; considered leaving both to M2's items, which leaves the README wrong at the M1 demo | `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/src/lib.rs` | none (clippy `-D warnings`, the site build) | [#1317] |
+| [#1335] | CR [#1334] (review M1 round 1, finding 2): `recover.rs` calls `flip.rs`'s `orientation` and `facet`, made `pub(crate)`; `side`, `facet_of` and the inline facet extraction in `crossings` go | the `flip.rs` helpers because they came first and the flips own the store's geometry; considered moving them to `triangulation.rs`, which is outside the milestone's Files | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/flip.rs` | none new: the existing unit tests and O2 stay green | [#1331] |
+| [#1336] | Review M1 round 1, finding 3: `recover` refuses a surface that is not one shell (`InvalidSurface`, spec E4-07 step 1) | a `shells.len()` check before the edge count because the spec's Errors name it; considered relying on the carve, which meshes two disjoint boxes | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: two disjoint boxes, two shells, `InvalidSurface` | [#1331] |
+| [#1337] | Review M1 round 1, finding 7: the edge-use count is a `BTreeMap`, so `InvalidSurface` names the least bad edge | a `BTreeMap` because the spec's step 1 names it and the error is then reproducible; considered sorting the bad edges after a `HashMap` count | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a box with two triangles removed names the least bad edge | [#1331] |
+| [#1338] | Review M1 round 1, finding 5: a `flip.rs` test that reaches the flat-or-inverted refusal (a 2-3 on an off-axis bipyramid returns false, store unchanged); the old test renamed to what it checks | a new test because the old one returns at `edge_ring == None`; considered dropping the old test, which loses the absent-edge case | `crates/rumi-mesh-tet/src/flip.rs` | `flip.rs` unit: the off-axis 2-3 is refused | [#1331] |
+| [#1339] | Review M1 round 1, findings 6 and 10: the `NotImplemented` message names `recover (Steiner points)`; the crate doc, `TetError`'s doc and the README's opening and Status name `recover` | one item because both are the crate's own descriptions of E4-07; considered two items, the same two files | `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | none (docs and a message) | [#1331] |
 
 ### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
 
@@ -133,6 +138,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: plan approved; acceptance tests and oracles O1–O3 as above (row: Choose, add or reorder rows).
 - 2026-10-29 [#1324] (user): approve
 - 2026-10-29 CR [#1330] (stale doc, from [#1317]'s worker): accepted as [#1331] in M1, not Core.
+- 2026-10-29 review M1 round 1: 2 blocking. CR [#1333] (findings 1 and 8, spec E4-07 is Core) goes to the user; CR [#1334] (finding 2) accepted as [#1335]; findings 4 and 9 are backlog [#1340], [#1341] for [#1319].
+- 2026-10-29 headless: backlog [#1336], [#1337], [#1338], [#1339] into M1 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -159,5 +166,14 @@ One bullet per entry (bare lines render as one paragraph).
 [#1324]: https://github.com/ELEOptics/rumi/issues/1324
 [#1330]: https://github.com/ELEOptics/rumi/issues/1330
 [#1331]: https://github.com/ELEOptics/rumi/issues/1331
+[#1333]: https://github.com/ELEOptics/rumi/issues/1333
+[#1334]: https://github.com/ELEOptics/rumi/issues/1334
+[#1335]: https://github.com/ELEOptics/rumi/issues/1335
+[#1336]: https://github.com/ELEOptics/rumi/issues/1336
+[#1337]: https://github.com/ELEOptics/rumi/issues/1337
+[#1338]: https://github.com/ELEOptics/rumi/issues/1338
+[#1339]: https://github.com/ELEOptics/rumi/issues/1339
+[#1340]: https://github.com/ELEOptics/rumi/issues/1340
+[#1341]: https://github.com/ELEOptics/rumi/issues/1341
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
