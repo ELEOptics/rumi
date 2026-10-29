@@ -176,3 +176,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-28 headless: M1 ticked; its acceptance waits on the user's demo go, since O2's oracle is `user` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-29 #1249 (user): go
 - 2026-10-29 headless: M1 accepted on #1249's `go` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-29 #1283 (user): reject make the documentation point to the fixtures directory without naming an explicit number of fixtures
