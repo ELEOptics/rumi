@@ -63,3 +63,24 @@ fn gap_fixture_is_refused_and_occt_reads_it() {
     );
     assert!((volume - 1000.0).abs() <= MASS_OCCT_REL.ratio().value() * 1000.0_f64.max(1.0));
 }
+
+/// `gap.py`'s `MOVED_MM`: the distance the fixture moves one vertex off its edges' ends, 10 um.
+const MOVED_MM: f64 = 0.01;
+
+#[test]
+fn gap_refusal_needs_the_moved_distance() {
+    let path = fixtures().join("gap.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    match rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks) {
+        Err(rumi_step::Error::Brep(BrepError::ToleranceAboveCeiling { needed, .. })) => {
+            // A refusal from the moved corner needs the move less what the ceiling already covers.
+            let needed = needed.length().value();
+            let floor = MOVED_MM - IMPORT_BOOLEAN.length().value();
+            assert!(
+                needed >= floor,
+                "needs {needed} mm, the move less the ceiling is {floor} mm"
+            );
+        }
+        other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
+    }
+}
