@@ -68,7 +68,7 @@ against an exact reference (R4), and `rumi-mesh-tet`, the Delaunay tetrahedraliz
 
 ## Milestones
 
-### M1: Exact in-sphere GitHub: `P1220 M1: Exact in-sphere`
+### M1: Exact in-sphere ✅ done 2026-10-28 GitHub: `P1220 M1: Exact in-sphere`
 
 Demo: `cargo test -p rumi-predicates` runs both property suites against the exact reference, green. Proves: O1
 
@@ -139,6 +139,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: backlog [#1254] (flat check off `insphere_sos`'s hot path) stays a plain issue: it changes [#1225]'s approved contract (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: dropped a stray `#` cell from [#1236]'s row, which made it one cell wider than its header (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: review M1 round 2: 0 blocking, carried [#1250]–[#1253] fixed; backlog [#1262] into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: review M1 round 3: 0 blocking, nothing pulled in.
+- 2026-10-28 headless: M1 accepted: O1's oracle is the machine `reference` `num-rational` `BigRational`, and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
