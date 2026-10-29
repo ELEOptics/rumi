@@ -425,6 +425,34 @@ mod tests {
     }
 
     #[test]
+    fn growing_the_hull_keeps_the_shell_euler() {
+        let pts = [p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)];
+        let mut t = Triangulation::from_first_tet(&pts).unwrap();
+        // The first three points grow the hull; the last is interior.
+        for q in [
+            p(2., 2., 2.),
+            p(-1., -1., 3.),
+            p(3., -1., -1.),
+            p(0.5, 0.5, 0.5),
+        ] {
+            t.insert(q);
+            // The ghosts triangulate a sphere: F = 2V - 4 over the hull's V vertices.
+            let mut hull: Vec<u32> = t
+                .tets
+                .iter()
+                .filter(|g| g.is_ghost())
+                .flat_map(|g| g.v[..3].to_vec())
+                .collect();
+            hull.sort_unstable();
+            hull.dedup();
+            assert_eq!(t.ghost_count(), 2 * hull.len() - 4);
+            for g in t.tets.iter().filter(|g| g.is_ghost()) {
+                assert!(!t.tets[g.adj[3] as usize].is_ghost());
+            }
+        }
+    }
+
+    #[test]
     fn last_is_a_live_tet_of_the_latest_point() {
         use proptest::prelude::RngExt;
         use proptest::test_runner::{RngAlgorithm, TestRng};
