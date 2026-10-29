@@ -1,15 +1,16 @@
 //! Boundary recovery: a conforming tetrahedral mesh of one solid's surface (spec E4-07, plan #1310).
 //!
-//! The entry point and its types; the skeleton returns `NotImplemented` until the algorithm lands.
+//! The Delaunay store of the surface's nodes, edge and facet recovery by flips, then the carve: a flood
+//! from the ghost shell. Steiner points are not added yet: a surface flips cannot recover is a typed error or `NotImplemented`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::Point3;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::TetError;
-use crate::triangulation::{INFINITE, TetId, Triangulation};
+use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
 
 /// The flip bound per missing edge (spec E4-07 step 4): `FLIPS_PER_TET * k + FLIPS_BASE`, `k` the tets the
 /// segment crosses at the start. Reaching it leaves the edge missing, so a flip cycle ends and never hangs.
@@ -34,17 +35,198 @@ pub struct Recovered {
     pub steiner: Vec<Steiner>,
 }
 
+/// The region of every tet (spec E4-07).
+const REGION: &str = "solid";
+
 /// The conforming tetrahedral mesh of the solid bounded by `surface`, with no Steiner point on a face
 /// whose tag is in `protected`. Tags are opaque strings.
 ///
-/// Not implemented yet: always `TetError::NotImplemented`.
+/// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
+/// surface's triangles under their tags. Steiner points are not added yet: a surface flips cannot recover is
+/// `UnrecoverableEdge` or `UnrecoverableFacet` when protected tags forbid the point, else `NotImplemented`.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
-    let _ = (surface, protected);
-    Err(TetError::NotImplemented)
+    let invalid = |detail: String| TetError::InvalidSurface { detail };
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for t in surface.boundary.values().flatten() {
+        tris.push(t.map(|i| i as u32));
+    }
+    let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+    for t in &tris {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            *uses.entry([t[i].min(t[j]), t[i].max(t[j])]).or_default() += 1;
+        }
+    }
+    if let Some((e, n)) = uses.iter().find(|(_, n)| **n != 2) {
+        return Err(invalid(format!("edge {e:?} is in {n} triangles, not 2")));
+    }
+    let mut tri = crate::delaunay(&surface.nodes)?;
+    let edges = surface_edges(surface);
+    let missing = recover_edges(&mut tri, &edges);
+    if let Some(&[a, b]) = missing.first() {
+        return Err(missing_edge(surface, protected, a, b));
+    }
+    let missing = recover_facets(&mut tri, &tris, &edges);
+    if let Some(&t) = missing.first() {
+        return Err(missing_facet(surface, protected, t));
+    }
+    let tets = carve(&tri, &tris)?;
+    let mesh = VolumeMesh {
+        nodes: tri.points,
+        regions: vec![REGION.to_string(); tets.len()],
+        tets,
+        boundary: surface.boundary.clone(),
+        ..Default::default()
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = mesh.validate();
+        assert!(report.is_pass(), "recovered mesh check: {report}");
+    }
+    Ok(Recovered {
+        mesh,
+        steiner: Vec::new(),
+    })
+}
+
+/// The tags of the triangles that hold the edge `a`-`b`, ascending.
+fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
+    let has = |t: &[usize; 3]| t.contains(&(a as usize)) && t.contains(&(b as usize));
+    surface
+        .boundary
+        .iter()
+        .filter(|(_, tris)| tris.iter().any(has))
+        .map(|(tag, _)| tag.as_str())
+        .collect()
+}
+
+/// Why the missing edge `a`-`b` ends the call: a protected tag on it is `UnrecoverableEdge` (the least
+/// protected tag); otherwise it would take a Steiner point, which is not built yet.
+fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> TetError {
+    let (a, b) = (a.min(b), a.max(b));
+    match edge_tags(surface, a, b)
+        .into_iter()
+        .find(|t| protected.contains(t))
+    {
+        Some(tag) => TetError::UnrecoverableEdge {
+            a: a as usize,
+            b: b as usize,
+            tag: tag.to_string(),
+        },
+        None => TetError::NotImplemented,
+    }
+}
+
+/// Why the missing triangle `t` ends the call: every edge with a protected tag is `UnrecoverableFacet`
+/// (tagged by the triangle's own tag); otherwise it would take a Steiner point, which is not built yet.
+fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetError {
+    let mut nodes = t.map(|i| i as usize);
+    nodes.sort_unstable();
+    let all_protected = [(0, 1), (1, 2), (2, 0)].iter().all(|&(i, j)| {
+        edge_tags(surface, t[i], t[j])
+            .iter()
+            .any(|tag| protected.contains(tag))
+    });
+    let own = surface
+        .boundary
+        .iter()
+        .find(|(_, tris)| {
+            tris.iter().any(|x| {
+                let mut x = *x;
+                x.sort_unstable();
+                x == nodes
+            })
+        })
+        .map(|(tag, _)| tag.clone());
+    match own {
+        Some(tag) if all_protected => TetError::UnrecoverableFacet { nodes, tag },
+        _ => TetError::NotImplemented,
+    }
+}
+
+/// The sorted key of the facet opposite slot `i`.
+fn facet_of(tet: &Tet, i: usize) -> [u32; 3] {
+    let mut k = [0; 3];
+    let mut n = 0;
+    for (j, &v) in tet.v.iter().enumerate() {
+        if j != i {
+            k[n] = v;
+            n += 1;
+        }
+    }
+    k.sort_unstable();
+    k
+}
+
+/// The finite tets not reached by a flood from the ghost tets across every facet that is not one of
+/// `tris`, as node-index quadruples. Each surface triangle must separate one kept tet from one dropped
+/// tet, the kept one on its inner side (`Negative` against the outward winding); else `InvalidSurface`.
+fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetError> {
+    let invalid = |detail: String| TetError::InvalidSurface { detail };
+    let surface: HashSet<[u32; 3]> = tris
+        .iter()
+        .map(|t| {
+            let mut k = *t;
+            k.sort_unstable();
+            k
+        })
+        .collect();
+    let mut outside = vec![false; tri.tets.len()];
+    let mut stack: Vec<TetId> = Vec::new();
+    for (id, t) in tri.tets.iter().enumerate() {
+        if t.is_ghost() {
+            outside[id] = true;
+            stack.push(id as TetId);
+        }
+    }
+    while let Some(id) = stack.pop() {
+        let t = &tri.tets[id as usize];
+        for i in 0..4 {
+            let n = t.adj[i];
+            if !outside[n as usize] && !surface.contains(&facet_of(t, i)) {
+                outside[n as usize] = true;
+                stack.push(n);
+            }
+        }
+    }
+    let mut sides: HashMap<[u32; 3], Vec<(TetId, usize)>> = HashMap::new();
+    for (id, t) in tri.tets.iter().enumerate() {
+        for i in 0..4 {
+            let k = facet_of(t, i);
+            if surface.contains(&k) {
+                sides.entry(k).or_default().push((id as TetId, i));
+            }
+        }
+    }
+    for t in tris {
+        let mut k = *t;
+        k.sort_unstable();
+        let s = sides.get(&k).map(Vec::as_slice).unwrap_or_default();
+        let kept: Vec<_> = s.iter().filter(|(id, _)| !outside[*id as usize]).collect();
+        let [(id, slot)] = kept.as_slice() else {
+            return Err(invalid(format!(
+                "triangle {t:?} does not separate inside from outside"
+            )));
+        };
+        if s.len() != 2
+            || tri.side([t[0], t[1], t[2], tri.tets[*id as usize].v[*slot]])
+                != Orientation::Negative
+        {
+            return Err(invalid(format!(
+                "triangle {t:?} is not wound outward around the volume"
+            )));
+        }
+    }
+    Ok(tri
+        .tets
+        .iter()
+        .zip(&outside)
+        .filter(|(_, o)| !**o)
+        .map(|(t, _)| t.v.map(|i| i as usize))
+        .collect())
 }
 
 /// The distinct edges of the surface's triangles as sorted node-index pairs, in ascending order.
-#[allow(dead_code)] // called by the carve item (#1317)
 pub(crate) fn surface_edges(surface: &SurfaceMesh) -> Vec<[u32; 2]> {
     let mut edges: Vec<[u32; 2]> = surface
         .boundary
@@ -203,21 +385,27 @@ impl Triangulation {
     }
 }
 
-/// Recover each of `edges` (sorted node-index pairs) in `tri` by flips, in order; the edges flips cannot
-/// recover, in input order. Every edge present or recovered is marked and no later flip removes it. No
+/// Recover each of `edges` (sorted node-index pairs) in `tri` by flips, in order, retrying the missing ones
+/// while a pass recovers any; the edges flips cannot recover, in input order. Every edge present or recovered is marked and no later flip removes it. No
 /// Steiner point is added.
-#[allow(dead_code)] // called by the carve item (#1317)
 pub(crate) fn recover_edges(tri: &mut Triangulation, edges: &[[u32; 2]]) -> Vec<[u32; 2]> {
     let mut marked = HashSet::new();
-    let mut missing = Vec::new();
-    for &[a, b] in edges {
-        if tri.recover_edge(a, b, &marked) {
-            marked.insert([a.min(b), a.max(b)]);
-        } else {
-            missing.push([a, b]);
+    let mut missing: Vec<[u32; 2]> = edges.to_vec();
+    // A flip that recovers one edge can unblock an earlier one (a 4-4 shortens another edge's ring), so the
+    // missing edges are retried in order until a pass recovers none.
+    loop {
+        let before = missing.len();
+        missing.retain(|&[a, b]| {
+            let ok = tri.recover_edge(a, b, &marked);
+            if ok {
+                marked.insert([a.min(b), a.max(b)]);
+            }
+            !ok
+        });
+        if missing.is_empty() || missing.len() == before {
+            return missing;
         }
     }
-    missing
 }
 
 impl Triangulation {
@@ -313,18 +501,21 @@ impl Triangulation {
 /// Recover each of `triangles` (node-index triples) in `tri` by flips, in order, once every one of `edges`
 /// (the surface's edges, all present) is in `tri`; the triangles flips cannot recover, in input order. Edges
 /// are never flipped away. No Steiner point is added.
-#[allow(dead_code)] // called by the carve item (#1317)
 pub(crate) fn recover_facets(
     tri: &mut Triangulation,
     triangles: &[[u32; 3]],
     edges: &[[u32; 2]],
 ) -> Vec<[u32; 3]> {
     let marked: HashSet<[u32; 2]> = edges.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
-    triangles
-        .iter()
-        .copied()
-        .filter(|&t| !tri.recover_facet(t, &marked))
-        .collect()
+    let mut missing: Vec<[u32; 3]> = triangles.to_vec();
+    // Retried like the edges: a recovered facet can unblock an earlier one.
+    loop {
+        let before = missing.len();
+        missing.retain(|&t| !tri.recover_facet(t, &marked));
+        if missing.is_empty() || missing.len() == before {
+            return missing;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -370,13 +561,70 @@ mod tests {
         }
     }
 
+    // oracle: closed-form. A unit cube has volume 1, whatever tets fill it: the six-fold tet volumes are integer
+    // determinants of 0/1 coordinates, so their sum is exactly 6.
     #[test]
-    fn a_boxs_surface_is_not_implemented() {
+    fn a_box_recovers_with_its_corners_as_the_only_nodes() {
         let surface = box_surface();
-        assert_eq!(surface.nodes.len(), 8);
-        assert_eq!(surface.boundary.values().map(Vec::len).sum::<usize>(), 12);
+        let r = recover(&surface, &[]).unwrap();
+        assert!(r.steiner.is_empty());
+        assert_eq!(r.mesh.nodes, surface.nodes);
+        assert_eq!(r.mesh.boundary, surface.boundary);
+        assert!(r.mesh.regions.iter().all(|x| x == "solid"));
+        let sixfold: f64 = r
+            .mesh
+            .tets
+            .iter()
+            .map(|t| {
+                let q = t.map(|i| r.mesh.nodes[i]);
+                let d = |a: Point3, b: Point3| {
+                    [
+                        b.x.value() - a.x.value(),
+                        b.y.value() - a.y.value(),
+                        b.z.value() - a.z.value(),
+                    ]
+                };
+                let (u, v, w) = (d(q[0], q[1]), d(q[0], q[2]), d(q[0], q[3]));
+                u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+                    + u[2] * (v[0] * w[1] - v[1] * w[0])
+            })
+            .sum();
+        assert_eq!(sixfold, 6.0);
+    }
+
+    // oracle: spec E4-07 Errors: a missing item on a protected tag is typed, its tag the least protected one.
+    #[test]
+    fn a_missing_item_on_a_protected_tag_is_typed_else_not_implemented() {
+        let s = box_surface();
+        // Edge 0-3 is the diagonal of "-x" (tags: "-x" only).
         assert_eq!(
-            recover(&surface, &[]).unwrap_err(),
+            missing_edge(&s, &["-x"], 3, 0),
+            TetError::UnrecoverableEdge {
+                a: 0,
+                b: 3,
+                tag: "-x".into()
+            }
+        );
+        assert_eq!(missing_edge(&s, &["+x"], 0, 3), TetError::NotImplemented);
+        // Edge 0-2 is "-x" and "-z": the least protected tag of the two is "-x".
+        assert_eq!(
+            missing_edge(&s, &["-z", "-x"], 0, 2),
+            TetError::UnrecoverableEdge {
+                a: 0,
+                b: 2,
+                tag: "-x".into()
+            }
+        );
+        // Triangle [0,1,3] of "-x": its edges 0-1 (-x,-y), 1-3 (-x,+z), 0-3 (-x).
+        assert_eq!(
+            missing_facet(&s, &["-x"], [0, 1, 3]),
+            TetError::UnrecoverableFacet {
+                nodes: [0, 1, 3],
+                tag: "-x".into()
+            }
+        );
+        assert_eq!(
+            missing_facet(&s, &["-y"], [0, 1, 3]),
             TetError::NotImplemented
         );
     }

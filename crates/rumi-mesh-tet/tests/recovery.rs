@@ -47,7 +47,6 @@ fn bar_reads_as_one_solid_of_six_tags() {
 }
 
 #[test]
-#[ignore = "#1317: recover is not implemented until the carve lands"]
 fn bar_recovers_without_steiner_points() {
     let s = bar();
     let r = recover(&s, &[]).expect("the bar recovers");
