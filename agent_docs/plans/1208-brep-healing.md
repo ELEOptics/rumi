@@ -196,3 +196,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: M2 accepted, since every oracle of O3 is a machine oracle (`fixture`, `reference`, `closed-form`) (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-29 #1326 (user): accept
 - 2026-10-29 headless: CR #1325 accepted on #1326's `accept`; work item #1327 in M3, before #1215 (row: Security triggers, ..., changing an oracle or acceptance test, ... (user)).
+- 2026-10-29 #1329 (user): accept
