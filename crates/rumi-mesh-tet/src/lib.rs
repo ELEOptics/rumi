@@ -1,5 +1,8 @@
 //! The Delaunay tetrahedralization of a finite point set (E4-06, plan #1220).
 
+#[allow(dead_code)] // no caller until #1230
+mod triangulation;
+
 use rumi_core::Point3;
 use rumi_mesh::VolumeMesh;
 
