@@ -140,6 +140,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 CR [#1330] (stale doc, from [#1317]'s worker): accepted as [#1331] in M1, not Core.
 - 2026-10-29 review M1 round 1: 2 blocking. CR [#1333] (findings 1 and 8, spec E4-07 is Core) goes to the user; CR [#1334] (finding 2) accepted as [#1335]; findings 4 and 9 are backlog [#1340], [#1341] for [#1319].
 - 2026-10-29 headless: backlog [#1336], [#1337], [#1338], [#1339] into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 [#1342] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -175,5 +176,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1339]: https://github.com/ELEOptics/rumi/issues/1339
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
 [#1341]: https://github.com/ELEOptics/rumi/issues/1341
+[#1342]: https://github.com/ELEOptics/rumi/issues/1342
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
