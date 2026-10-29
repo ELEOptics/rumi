@@ -1,0 +1,156 @@
+# Plan [#1310]: Boundary recovery
+
+Status: approved 2026-10-29
+Branch: `plan/1310-boundary-recovery` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row W
+
+## Problem
+
+The in-house volume mesher (R6, ADR-0005) has its two ends but not the middle. `rumi_mesh_surf::mesh` gives a closed,
+outward surface per solid (plan [#1077]), and `rumi_mesh_tet::tetrahedralize` gives the Delaunay tetrahedralization of
+a point set (plan [#1220]), but nothing turns one into a volume mesh of the other. The Delaunay tets of a surface's nodes
+fill the convex hull and can miss surface edges and triangles. This row recovers every surface triangle (by flips,
+and by Steiner points where the policy allows them), carves away the tets outside the surface, and tags the boundary.
+"Volume mesher" then has a conforming tet mesh of each fixture solid to refine (E4-07).
+
+## Outcomes
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | The E4-07 spec, with its Steiner policy, is approved | given `agent_docs/specs/E4-07-boundary-recovery.md` / when the user reads it on its issue / then the user approves it (ADR-0012) | `user` approval on the spec's issue | the spec issue's approval comment |
+| O2 | The bar recovers with no Steiner point | given `bar.step` read at `IMPORT_BOOLEAN` and meshed by `rumi_mesh_surf::mesh` with `Params::default()` / when `rumi_mesh_tet::recover` / then the `VolumeMesh` passes every check in `Check::ALL`, its `boundary` equals the surface's `boundary` (same tags, same triangles as node-index sets, the surface's nodes kept at their indices), and the Steiner list is empty | `property` the definition of a tetrahedralization of a closed surface (Cheng, Dey and Shewchuk 2012, ch. 5: positively oriented, conforming tets whose skin is exactly the surface fill its volume) with `rumi-validate`'s checkers (watertightness: the skin is exactly the tagged boundary); `fixture` `fixtures/step/bar.step` (`bar.geo`) | `crates/rumi-mesh-tet/tests/recovery.rs::bar_recovers_without_steiner_points` |
+| O3 | Every `triplet.step` solid and every Cooke solid recovers under the policy | given each solid of `triplet.step` (`IMPORT_BOOLEAN`) and of `Cooke Triplet Barrel Demo.step` (`IMPORT_COOKE`), meshed as in O2, with the `brep:<i>` key of the face nearest each `faces.json` probe (by `rumi_brep::query::closest_point`, over every solid of the model) renamed to its `opt:<k>`, and every `opt:` tag protected / when `recover` / then the mesh passes `Check::ALL`; its `boundary` equals the input surface refined by the reported Steiner points, replayed in report order (each input triangle either kept, or replaced under the same tag by the triangles the test helper's closed-form split at the reported points gives); every reported Steiner point is a mesh node at the chord midpoint of an input edge (or of an edge already split) whose tags are all unprotected, under the tag it reports; and no node of an `opt:` triangle is a Steiner point | `property` as O2; `fixture` `fixtures/step/triplet.faces.json` and `Cooke Triplet Barrel Demo.faces.json` (recorded probe points, ADR-0023) for the `opt:` faces | `crates/rumi-mesh-tet/tests/recovery.rs::{triplet_solids_recover_under_the_policy, cooke_solids_recover_under_the_policy}` |
+
+## Non-goals
+
+- Refinement, sizing, sliver removal, Tet10, min dihedral > 15°, the corpus and ADR-0005's verdict (E4-08–E4-12, E1-08): row "Volume mesher", next plan.
+- Cross-solid conformity at the assembly's interfaces (mirroring a Steiner point onto the neighbouring solid): row "Volume mesher" (review 2026-10-29 finding 10). W recovers one solid at a time and reports each point with its coordinates and tag so that row can.
+- Projecting a Steiner point onto the true surface: E4-10 (review 2026-10-29 finding 11). W puts it at the chord midpoint, on the surface mesh, within `MESH_CHORD` of the B-rep.
+- Steiner points inside the volume (no tag), as a conforming Delaunay would add: the kill row's alternative (roadmap, W / R6), not W's policy.
+- A Gmsh or OCCT comparison of the volume meshes: R6's `reference` is "Volume mesher"'s, read by quality and volume, never tet sets ([#1290]); the surface's volume against OCCT is T's.
+- A `Mesher` implementation, a `rumi` tool or an MCP tool: no outcome needs one before refinement.
+- `opt:` tags from `rumi-step` (E3-09 v2, STEP names): the tests give the `opt:` tags from `faces.json`, as the Gmsh path's tests do.
+- A new `rumi-core::tolerance` constant, or the 1e9 mm coordinate bound ([#1294]): coincidence stays `COINCIDENT`, and `tolerance.rs` is plan [#1208]'s ([#1213]) until it lands (row W).
+- Changing `Triangulation::insert`, so no [#1280]: a Steiner point goes in by a located split beside it.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#1290] | absorb | M1, reused as the work item: the `rumi-mesh-tet` README's Gmsh recipe checks a subset, its two "not yet measured" lines take plan [#1220]'s measured values, and `11-quirks.md` gains the entry (row W) |
+| [#1294] | related | Deferred in the roadmap: needs a Core constant in `tolerance.rs`, which plan [#1208] edits |
+| [#1280] | related | Deferred in the roadmap: needs the user's `tests-changed-approved` label, and W does not change `insert` |
+| [#1254] | related | Deferred in the roadmap: a spec E4-06 contract change no consumer needs for speed |
+| [#1122] | related | `SurfaceOrientation` refuses an inner void shell; no fixture solid has a void |
+| [#94] | related | `VolumeMesh::regions` stays a per-tet `String`; W's one region changes nothing there |
+| [#1208] | related | plan U (B-rep healing), on MacMini1; shares no file with this plan (its files are in `rumi-brep`, `rumi-step`, `rumi-core::tolerance`, `rumi-mesh-surf/tests/*`, `fixtures/`) |
+
+## Constraints and assumptions
+
+- Input: the `SurfaceMesh` `rumi_mesh_surf::mesh` returns for one solid (closed, outward, one node set across its
+  faces, passing `Check::SURFACE`). No B-rep in `rumi-mesh-tet`'s API. `rumi-step`, `rumi-mesh-surf` and `rumi-brep`
+  enter `crates/rumi-mesh-tet/Cargo.toml` as path dev-dependencies, for the fixtures only: no new external
+  dependency, and the crate's `Cargo.toml` is not Core. The item that adds them changes `Cargo.lock`, so its
+  `check.sh --fast` runs the full gate.
+- Output: a `VolumeMesh` with one region, whose `boundary` carries the surface's tags. Node `i < surface.nodes.len()`
+  is the surface's node `i`; Steiner points come after them, in report order.
+- Steiner policy (the spec's one bundled decision, row W): none on a protected tag and none inside the volume; on an
+  edge whose tags are all unprotected, at its chord midpoint, not projected; a missing triangle whose edges are all
+  present splits one of its unprotected edges (the spec names which); each point reported with its coordinates and
+  tag, in insertion order. The caller names the protected tags, and the tests protect every `opt:` tag.
+- A Steiner point goes in by a located split (1-4, 2-6 or n-2n, located by `locate`) that keeps every other facet,
+  never by Bowyer–Watson `insert`, whose cavity would remove recovered facets.
+- `rumi-step` sets no face tags and `Brep` has no tag setter, so the surface tags are `brep:<i>` (ADR-0032). The tests
+  rename the key of the face nearest each `faces.json` probe to its `opt:<k>` after meshing. The Cooke's
+  `faces.json` has `opt:0`, `opt:1`, `opt:4` and `opt:5` only (Lens 2 dropped on the Gmsh path, [#696]), so Lens 2's
+  optical faces stay `brep:<i>` and unprotected. That follows the fixture's oracle; it is not a gap in the policy.
+- Every topological decision goes through `rumi-predicates` (ADR-0007): a segment against a facet, a flip's validity
+  and a ghost tet's validity (its facet `Negative` against the live vertex across it) are `orient3d` signs. A new
+  predicate, if the spec needs one, is an additive Core change by CR (row W).
+- No new tolerance constant: coincidence is `COINCIDENT` (row W).
+- The bar's eight corners are cospherical and on the hull, so its Delaunay face diagonals are `insphere_sos`'s choice
+  and need not match the surface mesher's: the bar exercises hull flips (a 4-4 with two ghost tets) and no Steiner point.
+- Sizing: rows of V's shape ran about four times their planned items (roadmap, Facts for later rows); 12 items are
+  planned, about 40 issues budgeted, and milestones split before the row does.
+
+## Decisions
+
+- Relies on ADR-0002 (clean room: Si 2015, the paper only, since TetGen is AGPL), ADR-0005 (`proposed`; its verdict stays
+  with "Volume mesher"), ADR-0007 (exact predicates), ADR-0009 (no bare `f64` in public signatures), ADR-0012 (spec
+  E4-07 approved on its issue before the recovery items), ADR-0014 (rumi knows no optics: the protected tags are the
+  caller's, and the crate matches no `opt:` prefix), ADR-0023 (the `opt:` tags), ADR-0026 (the debug hook once per call),
+  ADR-0032 (`brep:<i>` tags).
+- No new ADR: the Steiner policy is the spec's bundled decision (row W), approved with it.
+- Core changes (approved with this plan):
+  - `agent_docs/specs/E4-07-boundary-recovery.md`, new; the user approves it on its issue.
+  - Nothing else. A new predicate the spec cannot do without comes by CR (row W).
+
+## Milestones
+
+### M1: Spec and walking skeleton: the bar GitHub: `P1310 M1: Spec and the bar`
+
+Demo: the approved spec on its issue; `cargo test -p rumi-mesh-tet --test recovery bar_recovers_without_steiner_points`
+green: the bar's surface tetrahedralized, every face recovered by flips, the outside carved, six tags on the boundary,
+no Steiner point. Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1311] | [SPEC] E4-07: `agent_docs/specs/E4-07-boundary-recovery.md` from `TEMPLATE.md` (Si 2015; Cheng, Dey and Shewchuk 2012 ch. 5): build the Delaunay store of the surface nodes (`tetrahedralize`'s refusals, seed and insertion, kept as a `Triangulation`); recover each surface edge, then each surface triangle, by flips (2-3, 3-2, 4-4; the validity rule for ghost tets); Steiner points under the policy (Constraints), inserted by a located split; carve the tets outside the recovered surface from the ghost shell; map each boundary facet to its tag; report the Steiner points in insertion order. It names the entry point, its error variants (an unrecoverable edge or triangle names its tag), the flip bound, the node order and the debug hook (once per call); `07-references.md`'s Cheng, Dey and Shewchuk and Si 2015 lines gain the sections the spec's steps cite | forced (`CLAUDE.md`, Workflow: a `[SPEC]` item writes the spec first; the user approves it on its issue, ADR-0012) | `agent_docs/specs/E4-07-boundary-recovery.md`, `agent_docs/knowledge/07-references.md` | `user` approval on the issue; the site build |  |
+| [#1290] reuse | The `rumi-mesh-tet` README: the Gmsh recipe checks that Gmsh's set is a subset of rumi's (`theirs <= mine`) and says why (Gmsh leaves out hull tets); the "Measured line" and "Gmsh comparison result" lines take plan [#1220]'s measured values with their date (roadmap Facts: 5.4e7 tets/min on 10^5 points, MacMini2; 1048 of 1131 at 200 points, 65357 of 66410 at 10^4); `11-quirks.md` gains the Gmsh `tetrahedralize` entry | the subset check because it keeps the recipe useful as a regression cross-check; considered deleting the recipe for the Facts line, which loses the one external check on the tet set; [#1290]'s hull-volume half is dropped because Gmsh is no reference for tet sets or counts (roadmap Facts) | `crates/rumi-mesh-tet/README.md`, `agent_docs/knowledge/11-quirks.md` | none (the site build; the snippet run by hand at the demo) | none |
+| [#1312] | `recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>` as the spec names it, returning `TetError::NotImplemented`; `Recovered { mesh: VolumeMesh, steiner: Vec<Steiner> }`, `Steiner { at: Point3, tag: String }`, the spec's new `TetError` variants (the enum is `#[non_exhaustive]`); `tetrahedralize` split into crate-private `delaunay(points) -> Result<Triangulation, TetError>` and `to_mesh`, so `recover` reuses the store and the hook runs once; a `recover` module; the README gains the entry point | the protected tags as a slice because tags are opaque to the crate (ADR-0014, ADR-0032) and a data list can be named in the error and the docs; considered matching the `opt:` prefix inside `rumi-mesh-tet`, which writes an optical convention into the mesher, and a `Fn(&str) -> bool` predicate (critic finding 15), which the error and report cannot show | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | `recover.rs` unit: a box's 8-node, 12-triangle surface returns `NotImplemented`; the existing `tetrahedralize` tests stay green | [#1311] |
+| [#1313] | O2 acceptance test, skipped, and its fixture helper: dev-dependencies `rumi-step`, `rumi-mesh-surf`, `rumi-brep`; `tests/surface/mod.rs` reads a named fixture as `rumi-mesh-surf/tests/fixtures.rs` does (`IMPORT_COOKE` for the Cooke, `IMPORT_BOOLEAN` otherwise; `Params::default()`) and returns each solid's `SurfaceMesh` with the model; the boundary check (equal tag maps as node-index sets, Steiner list empty). Changes `Cargo.lock`, so the item's gate is the full gate | forced (`workflow.md`, TDD: the first item writes them skipped); a helper of W's own because plan [#1208] lists `rumi-mesh-surf/tests/*` and `gap.step` is refused by `read` (row W); considered globbing `fixtures/step/*.step`, which reaches `gap.step` | `crates/rumi-mesh-tet/Cargo.toml`, `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `bar_recovers_without_steiner_points` (ignored); helper test: the bar reads as one solid with six tags, 8 nodes and 12 triangles, every node in a triangle | [#1312] |
+| [#1314] | Flips on the tet store: 2-3, 3-2 and 4-4, ghost tets included, each keeping adjacency two-sided, every finite tet `Positive` and every ghost facet `Negative` against its live vertex; `#[allow(dead_code)] mod flip;` until the carve item calls it | a 4-4 of its own because the bar's coplanar hull quad makes the composite 2-3-then-3-2's middle tet flat (`Zero`, refused); flips on the existing store because the ghost tets make hull flips ordinary; considered rebuilding a local Delaunay patch per missing edge, which needs a second store | `crates/rumi-mesh-tet/src/flip.rs`, `crates/rumi-mesh-tet/src/lib.rs` (module declaration) | `flip.rs` unit: a 2-3 on a bipyramid gives three tets around the apex edge and a 3-2 undoes it (closed form); a 4-4 on an octahedron swaps its diagonal; on the cube's 8 corners a 4-4 with two ghost tets swaps a hull face's diagonal, `is_closed()` holds and every ghost facet is `Negative` against its live vertex | [#1311] |
+| [#1315] | Edge recovery: each surface edge missing from the triangulation is recovered by flipping away the facets its segment crosses (crossing by `orient3d` signs); an edge flips cannot recover is returned as missing; `dead_code` allowed until the carve item | flips first because the policy puts no Steiner point on a protected edge, so flips are the only means there; considered splitting every missing edge, which breaks the policy on protected faces | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a five-point bipyramid whose apex edge is missing gets it by one 2-3 flip; a box's 8 corners with a fixed face triangulation have all 18 surface edges after | [#1314], [#1312] |
+| [#1316] | Facet recovery: each surface triangle whose three edges are present but which is not a facet is recovered by flipping away the edges that cross it; one that flips cannot recover is returned as missing | edges then facets because Si 2015 orders them so: a missing edge leaves its facets unrecoverable by flips; considered recovering facets directly, which fails on those | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a surface triangle crossed by one tet edge is recovered by a 3-2 flip (closed form) | [#1315] |
+| [#1317] | Carve and tag: flood from the ghost shell across every facet that is not a recovered surface triangle; the tets left are the volume; `to_mesh` keeps the surface's nodes, one region, the boundary by the surface's tags, and the debug hook runs once per call; the `dead_code` allowances go; unskip O2 | a flood from the ghost shell because the recovered surface separates inside from outside and the shell is already outside; considered a point-in-solid test per tet, a ray cast per tet and a second geometric decision | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `bar_recovers_without_steiner_points` unskipped | [#1316], [#1313] |
+
+### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
+
+Demo: `cargo test -p rumi-mesh-tet --test recovery -- --nocapture` all green (bar, triplet, Cooke): each solid
+recovered, its Steiner points printed with coordinates and tag, none on an `opt:` face. Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1318] | O3 acceptance tests, skipped: the helper renames the `brep:<i>` key of the face nearest each `faces.json` probe (by `rumi_brep::query::closest_point`, over every solid of the model) to its `opt:<k>`; the boundary check replays the reported Steiner points in order, splitting each input triangle by closed form, and compares tag maps; each test prints every solid's Steiner list | forced (`workflow.md`, TDD: the first item writes them skipped); the split in the test because an oracle is never the code under test; considered comparing triangle counts, which passes a wrong split | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `triplet_solids_recover_under_the_policy`, `cooke_solids_recover_under_the_policy` (ignored); helper test: the triplet's six probes rename six distinct keys, the Cooke's four rename four | [#1317] |
+| [#1319] | Steiner points: a missing edge whose tags are all unprotected gets a node at its chord midpoint, put in by a located split (1-4, 2-6 or n-2n) that keeps every other facet, splitting the surface triangles on both sides (the halves then recovered as any other edge); a missing triangle splits the edge the spec names; a missing edge or triangle needing a point on a protected tag is the spec's typed error naming the tag; every point reported in insertion order | at the chord midpoint because the policy fixes it and it lies on the surface mesh (row W, finding 11); a located split because Bowyer–Watson's cavity would remove recovered facets; considered projecting onto the B-rep, which is E4-10's and needs the B-rep in the API | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/flip.rs` | `recover.rs` unit: Schönhardt's twisted prism with every tag protected returns the typed error (closed form: no tetrahedralization without a Steiner point; Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers gets one Steiner point at its midpoint, reported with its tag | [#1318] |
+| [#1320] | Unskip O3 triplet | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-tet/tests/recovery.rs` | `triplet_solids_recover_under_the_policy` | [#1319] |
+| [#1321] | Unskip O3 Cooke | forced (`workflow.md`, TDD: the last item unskips them); its own item so a Cooke failure leaves the triplet green | `crates/rumi-mesh-tet/tests/recovery.rs` | `cooke_solids_recover_under_the_policy` | [#1320] |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| A surface triangle of the triplet or the Cooke stays unrecovered under the policy (a Schönhardt-like configuration on an `opt:` face) | O3 fails | Kill criterion W / R6: after one CR on the Steiner policy or the recovery order, escalate (Steiner points on optical faces, a conforming Delaunay, keep `rumi-mesh-gmsh`, or continue) |
+| Flip recovery cycles (a flip undoes an earlier one) on curved faces with thin triangles | recovery does not terminate | The spec bounds the flips and names the error; a cycle is a work-item bug, found by the triplet test |
+| The Cooke's surfaces are large (B-spline faces at `MESH_CHORD`) | the test runs long in debug | Throughput is no constraint (roadmap Facts: 5.4e7 tets/min); a slow debug run is a CR |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-10-29 headless: plan critic (fable) findings 1–14 applied: `tetrahedralize` split so `recover` reuses the store (1); ghost validity and a hull 4-4 test (2, 13); Steiner points by a located split in `flip.rs`, not `insert` (3); missing triangles split a named edge, report in insertion order (4); `opt:` keys renamed after meshing over every solid (5); no interior Steiner point (6); `dead_code` allowances and the full gate for the `Cargo.lock` item (7); Steiner lists printed (8); [#1290] moved to M1 and the Cooke folded into M2, two milestones (9); Schönhardt as the refusal oracle (10); the reference lines' sections (11); every node in a triangle (12); the [#1290] choice stated (14) (row: Choose, add or reorder rows).
+- 2026-10-29 headless: contested Approach cell, the protected tags: kept a `&[&str]` slice over the critic's `Fn(&str) -> bool` (finding 15), because the typed error and the docs name the protected tags from data (row: Choose, add or reorder rows).
+- 2026-10-29 headless: plan approved; acceptance tests and oracles O1–O3 as above (row: Choose, add or reorder rows).
+
+[#94]: https://github.com/ELEOptics/rumi/issues/94
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#1077]: https://github.com/ELEOptics/rumi/issues/1077
+[#1122]: https://github.com/ELEOptics/rumi/issues/1122
+[#1208]: https://github.com/ELEOptics/rumi/issues/1208
+[#1213]: https://github.com/ELEOptics/rumi/issues/1213
+[#1220]: https://github.com/ELEOptics/rumi/issues/1220
+[#1254]: https://github.com/ELEOptics/rumi/issues/1254
+[#1280]: https://github.com/ELEOptics/rumi/issues/1280
+[#1290]: https://github.com/ELEOptics/rumi/issues/1290
+[#1294]: https://github.com/ELEOptics/rumi/issues/1294
+[#1310]: https://github.com/ELEOptics/rumi/issues/1310
+[#1311]: https://github.com/ELEOptics/rumi/issues/1311
+[#1312]: https://github.com/ELEOptics/rumi/issues/1312
+[#1313]: https://github.com/ELEOptics/rumi/issues/1313
+[#1314]: https://github.com/ELEOptics/rumi/issues/1314
+[#1315]: https://github.com/ELEOptics/rumi/issues/1315
+[#1316]: https://github.com/ELEOptics/rumi/issues/1316
+[#1317]: https://github.com/ELEOptics/rumi/issues/1317
+[#1318]: https://github.com/ELEOptics/rumi/issues/1318
+[#1319]: https://github.com/ELEOptics/rumi/issues/1319
+[#1320]: https://github.com/ELEOptics/rumi/issues/1320
+[#1321]: https://github.com/ELEOptics/rumi/issues/1321
