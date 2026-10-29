@@ -28,7 +28,9 @@ coordinates as concatenated `x, y, z` triplets (it returns 1-based point indices
 sets of sorted quadruples:
 
 ```python
+import sys
 import gmsh
+d = sys.argv[1]
 pts = [float(v) for line in open(f"{d}/points.txt") for v in line.split()]
 mine = {tuple(sorted(map(int, l.split()))) for l in open(f"{d}/tets.txt")}
 gmsh.initialize()
@@ -38,7 +40,7 @@ theirs = {tuple(sorted(i - 1 for i in tets[k:k + 4])) for k in range(0, len(tets
 print(mine == theirs, len(mine), len(theirs), len(steiner))
 ```
 
-Run it with `python3 -I`. Equal sets and no Steiner points is agreement.
+Save it as `compare.py` and run `python3 -I compare.py <out-dir>`. Equal sets and no Steiner points is agreement.
 
 Measured line: not yet measured (the orchestrator records it at the M3 demo, with its date).
 Gmsh comparison result: not yet measured.
