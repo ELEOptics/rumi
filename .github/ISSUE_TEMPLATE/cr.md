@@ -16,7 +16,7 @@ The behaviour that is impossible or wrong without it.
 
 ## Invariant touched
 
-Quote the line from the `CLAUDE.md` invariants or the ADR, or write "none". Anything but "none" is decided by the user.
+Quote the line from the `CLAUDE.md` invariants or the ADR, or write "none". Plan scope, or an invariant other than "none", is decided by the user.
 
 ## Proof
 
