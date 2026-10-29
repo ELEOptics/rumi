@@ -3,6 +3,9 @@
 #[allow(dead_code)] // no caller until #1230
 mod triangulation;
 
+#[allow(dead_code)] // no caller until #1235
+mod locate;
+
 use rumi_core::Point3;
 use rumi_mesh::VolumeMesh;
 
