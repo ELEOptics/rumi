@@ -114,7 +114,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1279] | Backlog: `link_leaves_the_skipped_facets_alone`'s skip-1 comment says why the shared facet pairs (it is opposite slot 0), and a new test checks `tets[1].adj` there | a comment fix and a new test because no committed assertion is edited (ADR-0011); considered removing the repeated assertion, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::skipping_slot_1_still_pairs_both_sides` | [#1278] |
 | [#1285] | CR [#1284]: `last`'s doc comment says the last fresh finite tet of the latest insertion, as spec E4-06 step 6 and [#1278] have it | forced (the doc is false since [#1278]) | `crates/rumi-mesh-tet/src/triangulation.rs` | none (comment-only; `last_is_the_last_fresh_finite_tet` checks the behaviour) | [#1279] |
 
-### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
+### M3: Degenerate sets, refusals and evidence ✅ done 2026-10-29 GitHub: `P1220 M3: Degenerate sets and evidence`
 
 Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, cube with centre, refusals); then
 `cargo run --release -p rumi-mesh-tet --example random_points -- 100000 1 <dir>` prints `tets/min`, and the
@@ -176,6 +176,8 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: review M3 round 1: 1 blocking, filed as CR [#1293] (`tetrahedralize`'s rustdoc stale after [#1235]) and accepted (not Core, keeps every invariant), fixed by [#1296] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1295] into M3 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1294] (the spec's debug assert of finite, below-1e9 mm coordinates) stays a plain issue: the bound would be a new constant in `rumi-core::tolerance`, which is Core (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M3 round 2: 0 blocking, nothing pulled in; carried [#1286], [#1288], [#1291], [#1293] resolved; its one backlog finding is [#1290], already filed, which stays a plain issue: its criterion is O3's oracle, the user's (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: M3 demo run (release build, on MacMini2): `random_points` 200 1: 1131 tets; 10^4 1: 66410 tets; 10^5 1: 672699 tets in 0.746 s, 54084570 tets/min. Gmsh 4.15.2 `tetrahedralize` on the same points: 1048 tets (200) and 65357 (10^4), no Steiner points, Gmsh's set a strict subset of rumi's in both (rumi has 83 and 1053 extra tets); O3's "equal sets" fails as [#1290] found, so M3's acceptance goes to the user as a demo request (row: milestone acceptance within the plan).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
