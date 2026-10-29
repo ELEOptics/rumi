@@ -1365,6 +1365,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-tet"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rumi-core",
+ "rumi-mesh",
+ "rumi-predicates",
+ "rumi-validate",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rumi-nurbs"
 version = "0.1.0"
 dependencies = [
