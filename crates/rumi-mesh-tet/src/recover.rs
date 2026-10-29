@@ -220,6 +220,113 @@ pub(crate) fn recover_edges(tri: &mut Triangulation, edges: &[[u32; 2]]) -> Vec<
     missing
 }
 
+impl Triangulation {
+    /// Whether some tet holds all three of `tri`, so they are a facet of the store.
+    fn has_facet(&self, tri: [u32; 3]) -> bool {
+        self.tets
+            .iter()
+            .any(|t| tri.iter().all(|x| t.v.contains(x)))
+    }
+
+    /// The edges of finite tets that cross the interior of triangle `abc` properly: the endpoints are
+    /// strictly on opposite sides of its plane and the segment is strictly inside each of its edges.
+    fn triangle_crossings(&self, [a, b, c]: [u32; 3]) -> Vec<[u32; 2]> {
+        let mut out = Vec::new();
+        for tet in self.tets.iter().filter(|t| !t.is_ghost()) {
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    let (d, e) = (tet.v[i].min(tet.v[j]), tet.v[i].max(tet.v[j]));
+                    if [a, b, c].contains(&d) || [a, b, c].contains(&e) {
+                        continue;
+                    }
+                    if !opposite(self.side([a, b, c, d]), self.side([a, b, c, e])) {
+                        continue;
+                    }
+                    let s = [
+                        self.side([d, e, a, b]),
+                        self.side([d, e, b, c]),
+                        self.side([d, e, c, a]),
+                    ];
+                    if s[0] != Orientation::Zero && s[1] == s[0] && s[2] == s[0] {
+                        out.push([d, e]);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// One 3-2 or 4-4 flip that removes an edge crossing `tri`; `false` if none applies.
+    fn flip_one_triangle_crossing(&mut self, tri: [u32; 3], marked: &HashSet<[u32; 2]>) -> bool {
+        for [d, e] in self.triangle_crossings(tri) {
+            if marked.contains(&[d, e]) {
+                continue;
+            }
+            let Some(start) = self.find_edge(d, e) else {
+                continue;
+            };
+            let Some((ring, verts)) = self.edge_ring(start, d, e) else {
+                continue;
+            };
+            match ring.len() {
+                3 if self.flip32(start, d, e) => return true,
+                4 => {
+                    for k in 0..2 {
+                        if self.flip44(start, d, e, [verts[k], verts[k + 2]]) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Recover the triangle `tri` by flips that spare the `marked` edges; `true` if it is a facet after.
+    fn recover_facet(&mut self, tri: [u32; 3], marked: &HashSet<[u32; 2]>) -> bool {
+        if self.has_facet(tri) {
+            return true;
+        }
+        let mut tets: HashSet<TetId> = HashSet::new();
+        for [d, e] in self.triangle_crossings(tri) {
+            if let Some((ring, _)) = self.find_edge(d, e).and_then(|s| self.edge_ring(s, d, e)) {
+                tets.extend(ring);
+            }
+        }
+        tets.retain(|&t| !self.tets[t as usize].is_ghost());
+        let bound = FLIPS_PER_TET * tets.len() + FLIPS_BASE;
+        for _ in 0..bound {
+            if self.has_facet(tri) {
+                return true;
+            }
+            if !self.flip_one_triangle_crossing(tri, marked) {
+                return false;
+            }
+        }
+        self.has_facet(tri)
+    }
+}
+
+/// Recover each of `triangles` (node-index triples) in `tri` by flips, in order, once every one of `edges`
+/// (the surface's edges, all present) is in `tri`; the triangles flips cannot recover, in input order. Edges
+/// are never flipped away. No Steiner point is added.
+#[allow(dead_code)] // called by the carve item (#1317)
+pub(crate) fn recover_facets(
+    tri: &mut Triangulation,
+    triangles: &[[u32; 3]],
+    edges: &[[u32; 2]],
+) -> Vec<[u32; 3]> {
+    let marked: HashSet<[u32; 2]> = edges.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
+    triangles
+        .iter()
+        .copied()
+        .filter(|&t| !tri.recover_facet(t, &marked))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +450,28 @@ mod tests {
         assert_eq!(missing, vec![[0, 5]]);
         assert!(tri.find_edge(3, 4).is_some());
         assert!(tri.is_closed());
+    }
+
+    // oracle: closed-form. After the apex edge 3-4 is recovered the equator triangle 0-1-2 is no longer a
+    // facet: edge 3-4 crosses it with three tets around it, so one 3-2 flip makes 0-1-2 a facet again.
+    #[test]
+    fn a_triangle_crossed_by_one_tet_edge_is_recovered_by_a_32_flip() {
+        let pts = vec![
+            p(1., 0., 0.),
+            p(-0.5, 0.75_f64.sqrt(), 0.),
+            p(-0.5, -(0.75_f64.sqrt()), 0.),
+            p(0., 0., 2.),
+            p(0., 0., -2.),
+        ];
+        let mut tri = crate::delaunay(&pts).unwrap();
+        assert!(recover_edges(&mut tri, &[[3, 4]]).is_empty());
+        assert_eq!(tri.live_count(), 3);
+        assert!(!tri.has_facet([0, 1, 2]));
+        let edges = [[0, 1], [0, 2], [1, 2]];
+        assert!(recover_facets(&mut tri, &[[0, 1, 2]], &edges).is_empty());
+        assert_eq!(tri.live_count(), 2);
+        assert!(tri.is_closed());
+        assert!(tri.has_facet([0, 1, 2]));
+        assert!(tri.find_edge(3, 4).is_none());
     }
 }
