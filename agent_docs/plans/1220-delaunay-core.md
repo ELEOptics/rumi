@@ -102,6 +102,12 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1231] | Remembering stochastic walk from the last inserted tet, every step by `orient3d` | the walk because it needs no extra structure and is the spec's; considered a point-location grid, a second index to keep in step | `crates/rumi-mesh-tet/src/locate.rs`, `crates/rumi-mesh-tet/src/lib.rs` (module declaration, [#1263]) | `locate.rs` unit: on a hand-built 5-tet star, each query point is located in the tet that contains it | above |
 | [#1232] | `tetrahedralize` builds the `VolumeMesh` (live tets as positively oriented Tet4, the ghost facets as the boundary under one tag) and runs the `rumi-validate` debug hook once per call; unskip `uniform_random_is_delaunay` | build `VolumeMesh` straight from the live tets because the store keeps them rumi-positive and the ghost facets are the hull; considered building a `SurfaceMesh` first and tets beside it, two conversions for one output; the hook once per call as `rumi-mesh-surf`'s (ADR-0026) | `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/tests/acceptance.rs` | `uniform_random_is_delaunay` unskipped | above |
 | [#1265] | CR \[#1264\]: `rumi-mesh-tet` README states what `tetrahedralize` does (general-position sets meshed, `TooFewPoints` and `Coplanar` returned, `NotImplemented` no longer) | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1232] |
+| [#1268] | CR [#1266]: `insert` seeds its cavity with the walk from `last`, the first fresh finite tet of the latest insertion, not a scan over every tet | the walk because spec E4-06 step 3 names it and the scan is quadratic (review M2 round 1); considered keeping the scan to M3, which would make O3 measure it | `crates/rumi-mesh-tet/src/triangulation.rs`, `crates/rumi-mesh-tet/src/lib.rs` | `triangulation.rs` unit: after each insertion `last` is a live finite tet with the inserted point as a vertex | [#1265] |
+| [#1269] | CR [#1267]: the region is `"delaunay"` and the boundary tag `"hull"`, as spec E4-06 names them | forced (the approved spec names them) | `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | `lib.rs` unit: five points give region `"delaunay"` and one boundary tag `"hull"` | [#1268] |
+| [#1270] | Backlog: `insert` marks its cavity by a per-tet stamp, not a fresh flag array per call | a stamp because it is never cleared, so each insertion costs its cavity only; considered clearing a reused `Vec<bool>` over the cavity, a second pass for the same result | `crates/rumi-mesh-tet/src/triangulation.rs` | none new (the existing units and `uniform_random_is_delaunay`) | [#1269] |
+| [#1271] | Backlog: `insert` debug-asserts each new finite tet is `Positive` by `orient3d` (spec step 6) | forced (spec E4-06 step 6) | `crates/rumi-mesh-tet/src/triangulation.rs` | none new (debug build of the existing units) | [#1270] |
+| [#1272] | Backlog: a new test checks the ghost count `2 * hull_vertices - 4` and finite `adj[3]` after the hull grows | a new test because the committed one is not edited (ADR-0011); considered deleting its vacuous loop, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::growing_the_hull_keeps_the_shell_euler` | [#1271] |
+| [#1273] | Backlog: one `link(ids, skip)` helper pairs facets for the first tet and for `insert` | one helper because both build the same facet-key map; considered leaving both loops, two copies to keep in step | `crates/rumi-mesh-tet/src/triangulation.rs` | none new (the existing units and `uniform_random_is_delaunay`) | [#1272] |
 
 ### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
 
@@ -144,6 +150,9 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: M1 accepted: O1's oracle is the machine `reference` `num-rational` `BigRational`, and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-28 headless: CR [#1263] accepted: [#1229] and [#1231] add `crates/rumi-mesh-tet/src/lib.rs` to Files for their module declarations (a new module compiles only once `lib.rs` declares it); not Core and keeps every invariant, so the items are re-scoped instead of getting a separate item that could not land alone (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: stale doc from [#1232]'s worker filed as CR [#1264] and accepted (not Core, keeps every invariant), fixed by [#1265] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: review M2 round 1: 2 blocking, filed as CRs [#1266] (the walk never called) and [#1267] (tags off spec) and accepted (not Core, keep every invariant: the code is brought to the approved spec), fixed by [#1268] and [#1269] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: backlog [#1270], [#1271], [#1272], [#1273] into M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: backlog [#1274] (degenerate sets panic or mesh wrongly) stays a plain issue: M3's [#1234] and [#1235] own those cases (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -181,4 +190,13 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1263]: https://github.com/ELEOptics/rumi/issues/1263
 [#1264]: https://github.com/ELEOptics/rumi/issues/1264
 [#1265]: https://github.com/ELEOptics/rumi/issues/1265
+[#1266]: https://github.com/ELEOptics/rumi/issues/1266
+[#1267]: https://github.com/ELEOptics/rumi/issues/1267
+[#1268]: https://github.com/ELEOptics/rumi/issues/1268
+[#1269]: https://github.com/ELEOptics/rumi/issues/1269
+[#1270]: https://github.com/ELEOptics/rumi/issues/1270
+[#1271]: https://github.com/ELEOptics/rumi/issues/1271
+[#1272]: https://github.com/ELEOptics/rumi/issues/1272
+[#1273]: https://github.com/ELEOptics/rumi/issues/1273
+[#1274]: https://github.com/ELEOptics/rumi/issues/1274
 [#362]: https://github.com/ELEOptics/rumi/issues/362
