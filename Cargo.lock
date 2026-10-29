@@ -1369,9 +1369,12 @@ name = "rumi-mesh-tet"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "rumi-brep",
  "rumi-core",
  "rumi-mesh",
+ "rumi-mesh-surf",
  "rumi-predicates",
+ "rumi-step",
  "rumi-validate",
  "thiserror 2.0.21",
 ]
