@@ -102,6 +102,7 @@ no Steiner point. Proves: O1, O2
 | [#1315] | Edge recovery: each surface edge missing from the triangulation is recovered by flipping away the facets its segment crosses (crossing by `orient3d` signs); an edge flips cannot recover is returned as missing; `dead_code` allowed until the carve item | flips first because the policy puts no Steiner point on a protected edge, so flips are the only means there; considered splitting every missing edge, which breaks the policy on protected faces | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a five-point bipyramid whose apex edge is missing gets it by one 2-3 flip; a box's 8 corners with a fixed face triangulation have all 18 surface edges after | [#1314], [#1312] |
 | [#1316] | Facet recovery: each surface triangle whose three edges are present but which is not a facet is recovered by flipping away the edges that cross it; one that flips cannot recover is returned as missing | edges then facets because Si 2015 orders them so: a missing edge leaves its facets unrecoverable by flips; considered recovering facets directly, which fails on those | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a surface triangle crossed by one tet edge is recovered by a 3-2 flip (closed form) | [#1315] |
 | [#1317] | Carve and tag: flood from the ghost shell across every facet that is not a recovered surface triangle; the tets left are the volume; `to_mesh` keeps the surface's nodes, one region, the boundary by the surface's tags, and the debug hook runs once per call; the `dead_code` allowances go; unskip O2 | a flood from the ghost shell because the recovered surface separates inside from outside and the shell is already outside; considered a point-in-solid test per tet, a ray cast per tet and a second geometric decision | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `bar_recovers_without_steiner_points` unskipped | [#1316], [#1313] |
+| [#1331] | CR \[#1330\]: the `rumi-mesh-tet` README's `recover` line says what is built (flips, carve, region `"solid"`, typed errors on a protected tag, `NotImplemented` for a Steiner point until [#1319]); the `dead_code` allowance on `mod flip;` goes | the README in its own item because [#1317]'s Files left it out; the `lib.rs` line with it because the plan's [#1317] drops every `dead_code` allowance; considered leaving both to M2's items, which leaves the README wrong at the M1 demo | `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/src/lib.rs` | none (clippy `-D warnings`, the site build) | [#1317] |
 
 ### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
 
@@ -131,6 +132,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: contested Approach cell, the protected tags: kept a `&[&str]` slice over the critic's `Fn(&str) -> bool` (finding 15), because the typed error and the docs name the protected tags from data (row: Choose, add or reorder rows).
 - 2026-10-29 headless: plan approved; acceptance tests and oracles O1–O3 as above (row: Choose, add or reorder rows).
 - 2026-10-29 [#1324] (user): approve
+- 2026-10-29 CR [#1330] (stale doc, from [#1317]'s worker): accepted as [#1331] in M1, not Core.
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -155,5 +157,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1321]: https://github.com/ELEOptics/rumi/issues/1321
 [#1323]: https://github.com/ELEOptics/rumi/pull/1323
 [#1324]: https://github.com/ELEOptics/rumi/issues/1324
+[#1330]: https://github.com/ELEOptics/rumi/issues/1330
+[#1331]: https://github.com/ELEOptics/rumi/issues/1331
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
