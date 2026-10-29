@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use rumi_core::Point3;
-use rumi_predicates::{Orientation, orient3d};
+use rumi_predicates::{Orientation, insphere, orient3d};
 
 /// The vertex id of the point at infinity.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -106,6 +106,120 @@ impl Triangulation {
         }
     }
 
+    /// Insert `p` by Bowyer-Watson: the cavity is every tet that conflicts with `p` (a finite tet whose
+    /// circumsphere holds `p`, a ghost tet whose facet has `p` strictly outside), and each boundary facet
+    /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. Finds the first
+    /// conflicting tet by a scan (the walk is #1231). A `Zero` predicate is not a conflict; that is M3.
+    ///
+    /// # Panics
+    /// If no tet conflicts with `p`, which a point in general position never causes.
+    pub(crate) fn insert(&mut self, p: Point3) {
+        let x = self.points.len() as u32;
+        self.points.push(p);
+        let seed = (0..self.tets.len())
+            .find(|&t| self.conflicts(t as TetId, p))
+            .expect("a point in general position conflicts with some tet")
+            as TetId;
+        // Flood the cavity through adjacency.
+        let mut in_cavity = vec![false; self.tets.len()];
+        let mut cavity = vec![seed];
+        in_cavity[seed as usize] = true;
+        let mut k = 0;
+        while k < cavity.len() {
+            let t = self.tets[cavity[k] as usize];
+            k += 1;
+            for n in t.adj {
+                if !in_cavity[n as usize] && self.conflicts(n, p) {
+                    in_cavity[n as usize] = true;
+                    cavity.push(n);
+                }
+            }
+        }
+        // The boundary: (cavity tet, slot, outside tet, outside tet's slot back).
+        let mut boundary = Vec::new();
+        for &t in &cavity {
+            for i in 0..4 {
+                let n = self.tets[t as usize].adj[i];
+                if !in_cavity[n as usize] {
+                    let j = (0..4)
+                        .find(|&j| self.tets[n as usize].adj[j] == t)
+                        .expect("adjacency is symmetric");
+                    boundary.push((t, i, n, j));
+                }
+            }
+        }
+        // Slots: reuse the cavity's, push the rest.
+        let mut slots = cavity.clone();
+        slots.sort_unstable();
+        // Read every vertex list first: a reused slot overwrites a cavity tet a later facet still needs.
+        let verts: Vec<[u32; 4]> = boundary
+            .iter()
+            .map(|&(t, i, _, _)| {
+                let mut v = self.tets[t as usize].v;
+                v[i] = x;
+                v
+            })
+            .collect();
+        let mut fresh = Vec::with_capacity(boundary.len());
+        for (m, &(_, i, n, j)) in boundary.iter().enumerate() {
+            let v = verts[m];
+            let id = if m < slots.len() {
+                slots[m]
+            } else {
+                self.tets.push(Tet { v, adj: [0; 4] });
+                (self.tets.len() - 1) as TetId
+            };
+            let mut adj = [TetId::MAX; 4];
+            adj[i] = n;
+            self.tets[id as usize] = Tet { v, adj };
+            self.tets[n as usize].adj[j] = id;
+            fresh.push(id);
+        }
+        // Link the new tets to each other across the facets that hold `x`.
+        let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+        for &id in &fresh {
+            for i in 0..4 {
+                if self.tets[id as usize].v[i] == x {
+                    continue;
+                }
+                let key = self.tets[id as usize].facet_key(i);
+                if let Some((other, j)) = open.remove(&key) {
+                    self.tets[id as usize].adj[i] = other;
+                    self.tets[other as usize].adj[j] = id;
+                } else {
+                    open.insert(key, (id, i));
+                }
+            }
+        }
+        // Cavity slots beyond the new tets are dead: fill each from the end of the list.
+        for &f in slots.iter().skip(boundary.len()).rev() {
+            let last = (self.tets.len() - 1) as TetId;
+            if f != last {
+                let moved = self.tets[last as usize];
+                self.tets[f as usize] = moved;
+                for n in moved.adj {
+                    for j in 0..4 {
+                        if self.tets[n as usize].adj[j] == last {
+                            self.tets[n as usize].adj[j] = f;
+                        }
+                    }
+                }
+            }
+            self.tets.pop();
+        }
+    }
+
+    /// Whether tet `t` is in conflict with the new point `p`.
+    fn conflicts(&self, t: TetId, p: Point3) -> bool {
+        let tet = &self.tets[t as usize];
+        let [a, b, c, d] = tet.v.map(|i| self.points.get(i as usize).copied());
+        if tet.is_ghost() {
+            orient3d(a.unwrap(), b.unwrap(), c.unwrap(), p) == Orientation::Positive
+        } else {
+            insphere(a.unwrap(), b.unwrap(), c.unwrap(), d.unwrap(), p) == Orientation::Positive
+        }
+    }
+
     /// Number of finite tets.
     pub(crate) fn live_count(&self) -> usize {
         self.tets.iter().filter(|t| !t.is_ghost()).count()
@@ -175,6 +289,94 @@ mod tests {
         let [a, b, c, d] = t.tets[0].v.map(|i| pts[i as usize]);
         assert_eq!(orient3d(a, b, c, d), Orientation::Positive);
         assert!(t.is_closed());
+    }
+
+    /// Triangle of circumradius 1 in z = 0 with apexes on its axis at +-h.
+    fn bipyramid(h: f64) -> Vec<Point3> {
+        vec![
+            p(1., 0., 0.),
+            p(-0.5, 0.75_f64.sqrt(), 0.),
+            p(-0.5, -(0.75_f64.sqrt()), 0.),
+            p(0., 0., h),
+            p(0., 0., -h),
+        ]
+    }
+
+    fn built(pts: &[Point3]) -> Triangulation {
+        let mut t = Triangulation::from_first_tet(&pts[..4]).unwrap();
+        for &q in &pts[4..] {
+            t.insert(q);
+        }
+        t
+    }
+
+    /// No point lies strictly inside the circumsphere of a live tet.
+    fn assert_empty_spheres(t: &Triangulation) {
+        for tet in t.tets.iter().filter(|x| !x.is_ghost()) {
+            let [a, b, c, d] = tet.v.map(|i| t.points[i as usize]);
+            assert_eq!(orient3d(a, b, c, d), Orientation::Positive);
+            for (i, &q) in t.points.iter().enumerate() {
+                if !tet.v.contains(&(i as u32)) {
+                    assert_ne!(insphere(a, b, c, d, q), Orientation::Positive);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn five_points_give_two_or_three_tets_by_the_closed_form() {
+        // The sphere of (a, b, c, +h) holds the other apex exactly when h < 1: then the axis edge is Delaunay.
+        let flat = built(&bipyramid(0.5));
+        assert_eq!(flat.live_count(), 3);
+        let tall = built(&bipyramid(2.0));
+        assert_eq!(tall.live_count(), 2);
+        for t in [&flat, &tall] {
+            assert!(t.is_closed());
+            assert_eq!(t.tets.len(), t.live_count() + t.ghost_count());
+            assert_empty_spheres(t);
+        }
+    }
+
+    #[test]
+    fn an_interior_point_splits_one_tet_into_four() {
+        let t = built(&[
+            p(0., 0., 0.),
+            p(4., 0., 0.),
+            p(0., 4., 0.),
+            p(0., 0., 4.),
+            p(1., 1., 1.),
+        ]);
+        assert_eq!((t.live_count(), t.ghost_count()), (4, 4));
+        assert!(t.is_closed());
+        assert_empty_spheres(&t);
+    }
+
+    #[test]
+    fn a_point_outside_the_hull_grows_it_with_the_shell_closed() {
+        let t = built(&[
+            p(0., 0., 0.),
+            p(1., 0., 0.),
+            p(0., 1., 0.),
+            p(0., 0., 1.),
+            p(2., 2., 2.),
+            p(-1., -1., 3.),
+            p(3., -1., -1.),
+        ]);
+        assert!(t.is_closed());
+        assert_empty_spheres(&t);
+        for i in 0..t.points.len() as u32 {
+            assert!(
+                t.tets.iter().any(|x| x.v.contains(&i)),
+                "point {i} is not a vertex"
+            );
+        }
+        // Euler on the closed shell: live + ghost tets are all paired; every ghost sits on a hull facet.
+        for g in t.tets.iter().filter(|g| g.is_ghost()) {
+            assert_eq!(g.v[3], INFINITE);
+            assert!(
+                !t.tets[g.adj[3] as usize].is_ghost() || t.tets[g.adj[3] as usize].v[3] == INFINITE
+            );
+        }
     }
 
     #[test]
