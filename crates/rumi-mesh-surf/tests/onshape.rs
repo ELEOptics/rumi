@@ -239,7 +239,6 @@ fn meshes_match_onshape_tessellation() {
 ///
 /// oracle: fixture Onshape `tessellatedfaces`, `fixtures/step/Cooke Triplet Barrel Demo.tess.json`
 #[test]
-#[ignore = "#1216: unskipped there; read_healed refuses the Cooke at IMPORT_BOOLEAN (an edge needs 1.247e-3 mm, ceiling 1e-3 mm), see #1215"]
 fn healed_cooke_matches_onshape_tessellation() {
     let stem = "Cooke Triplet Barrel Demo";
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
@@ -251,7 +250,7 @@ fn healed_cooke_matches_onshape_tessellation() {
     let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
     let healed = rumi_step::read_healed(
         &bytes,
-        IMPORT_BOOLEAN,
+        IMPORT_COOKE,
         rumi_core::tolerance::IMPORT_HEAL,
         BrepChecks,
     )

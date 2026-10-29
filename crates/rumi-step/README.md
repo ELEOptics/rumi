@@ -51,6 +51,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
   Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
+- `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the ceiling (the Cooke reads at `IMPORT_COOKE`); each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is `rumi_brep::query::bbox` (knot-grid samples of edges and non-planar faces kept

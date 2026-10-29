@@ -29,7 +29,6 @@ fn dot(a: V, b: V) -> f64 {
 }
 
 #[test]
-#[ignore = "#1216: unskipped there"]
 fn healed_gap_fixture_meshes_watertight() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let bytes = std::fs::read(dir.join("gap.step")).unwrap();

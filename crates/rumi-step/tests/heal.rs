@@ -1,5 +1,5 @@
-//! Plan #1208 O4: `read_healed` closes the gap fixture's vertex gap by a move, and the Cooke by a widening,
-//! without moving a surface or an optical face.
+//! Plan #1208 O4: `read_healed` closes the gap fixture's vertex gap by a move, and heals the Cooke at
+//! `IMPORT_COOKE`, without moving a surface or a B-spline curve.
 //!
 //! oracle: fixture `fixtures/step/gap.py` (a 10 mm cube, one vertex moved 10 um); measurement #1153 (the
 //! Cooke's largest edge-to-face gap, 1.253 um); metamorphic, the healed geometry against the unhealed read's
@@ -125,7 +125,6 @@ fn assert_same_geometry(what: &str, healed: &Brep, unhealed: &Brep, slack: f64) 
 }
 
 #[test]
-#[ignore = "#1216: unskipped there"]
 fn gap_fixture_heals_and_reports() {
     let bytes = fixture("gap.step");
     let healed = rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
@@ -158,11 +157,10 @@ fn gap_fixture_heals_and_reports() {
 }
 
 #[test]
-#[ignore = "#1216: unskipped there; read_healed refuses the Cooke at IMPORT_BOOLEAN (an edge needs 1.247e-3 mm, ceiling 1e-3 mm), see #1215"]
 fn cooke_heals_without_moving_a_surface() {
     let bytes = fixture("Cooke Triplet Barrel Demo.step");
-    // As plan O4 states it. `read_healed` refuses it today: an edge needs 1.247e-3 mm, past the 1e-3 mm ceiling (#1215).
-    let healed = rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+    // Plan O4 (CR #1343): the Cooke is healed at `IMPORT_COOKE`, the ceiling `read` uses for it (#1155).
+    let healed = rumi_step::read_healed(&bytes, IMPORT_COOKE, IMPORT_HEAL, BrepChecks)
         .unwrap_or_else(|e| panic!("{e}"));
     let unhealed =
         rumi_step::read(&bytes, IMPORT_COOKE, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
@@ -180,6 +178,18 @@ fn cooke_heals_without_moving_a_surface() {
                 m.distance.value()
             );
         }
+        // No edge or vertex tolerance past the ceiling.
+        let brep = &s.brep;
+        let ceiling = IMPORT_COOKE.length().value();
+        for (i, v) in brep.vertices().iter().enumerate() {
+            let t = v.tolerance.length().value();
+            assert!(t <= ceiling, "solid {k}: vertex {i} tolerance {t} mm");
+        }
+        for (i, e) in brep.edges().iter().enumerate() {
+            let t = e.tolerance.length().value();
+            assert!(t <= ceiling, "solid {k}: edge {i} tolerance {t} mm");
+        }
+        // The Cooke has no `LINE` (CR #1343), so its slack is zero: surfaces, 3D curves and pcurves equal the unhealed read's.
         assert_same_geometry(
             &format!("solid {k}"),
             &s.brep,
@@ -187,11 +197,4 @@ fn cooke_heals_without_moving_a_surface() {
             0.0,
         );
     }
-    // #1153: solid 3's edge 0 lies 1.253 um off its face, so it is widened to at least that.
-    let edge0 = healed.reports[2]
-        .widened
-        .iter()
-        .find(|w| w.entity == "edge" && w.id == 0)
-        .expect("solid 3's edge 0 is widened");
-    assert!(edge0.to.length().value() >= 1.253e-3, "{edge0:?}");
 }

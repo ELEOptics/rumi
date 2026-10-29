@@ -276,14 +276,13 @@ fn triplet_and_cooke_solids_mesh() {
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`Cooke Triplet Barrel Demo.mass.json`, ADR-0004);
 /// property the surface checks, node-on-face and centroid-sag by `query::closest_point`
 #[test]
-#[ignore = "#1216: unskipped there; read_healed refuses the Cooke at IMPORT_BOOLEAN (an edge needs 1.247e-3 mm, ceiling 1e-3 mm), see #1215"]
 fn healed_cooke_meshes_watertight_within_chord() {
     let stem = "Cooke Triplet Barrel Demo";
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
     let healed = rumi_step::read_healed(
         &bytes,
-        IMPORT_BOOLEAN,
+        IMPORT_COOKE,
         rumi_core::tolerance::IMPORT_HEAL,
         BrepChecks,
     )
