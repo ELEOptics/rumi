@@ -1,0 +1,201 @@
+# E4-07 ([#1311]): Boundary recovery
+
+- Status: draft (the user approves it on [#1311], ADR-0012; plan [#1310])
+- Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
+  paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
+  Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
+  polyhedron with no tetrahedralization without a Steiner point); ch. 4, the Delaunay lemma, as in E4-06. The
+  exact-predicate framework and the Delaunay store are those of E4-06 ([#1226]). Papers and textbooks only
+  (`07-references.md`); no TetGen (AGPL), Gmsh, CGAL or Netgen source is read (ADR-0002, ADR-0013, ADR-0016). Section
+  numbers of the two sources are filled in `07-references.md` by the item that reads them; this spec cites steps.
+- Crate: `rumi-mesh-tet`; public entry points (ADR-0009, no bare `f64`):
+  - `recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`
+  - `Recovered { mesh: VolumeMesh, steiner: Vec<Steiner> }`, `Steiner { at: Point3, tag: String }`
+  - `TetError` gains `UnrecoverableEdge { a: usize, b: usize, tag: String }`, `UnrecoverableFacet { nodes: [usize; 3], tag: String }`
+    and `InvalidSurface { detail: String }` (the enum is `#[non_exhaustive]`).
+  - Predicates used, from `rumi-predicates`: `orient3d`, `insphere_sos` (E4-06). No new predicate.
+
+## Purpose
+
+Turn one solid's closed outward `SurfaceMesh` (E4-05) into a conforming tetrahedral `VolumeMesh` of its inside: every
+surface triangle is a facet of the mesh, tagged as in the surface, and the tets cover exactly the solid. It is the
+middle of the in-house volume mesher (ADR-0005, proposed): E4-06 gives the Delaunay tetrahedralization of the surface
+nodes, which fills the convex hull and may miss surface edges and triangles; this item recovers them by flips and, where
+the caller's policy allows, by Steiner points, then removes the tets outside. It does no refinement, sizing or quality
+control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
+
+## Inputs and preconditions
+
+- `surface`: the `SurfaceMesh` of one solid, as `rumi_mesh_surf::mesh` returns it: `nodes` in mm, `boundary` by face
+  tag, triangles outward, one node set across all faces, closed and manifold (passes `Check::SURFACE`), exactly one
+  shell (`shells.len() == 1`). An inner void shell is refused (`InvalidSurface`; issue [#1122] keeps the surface mesher
+  refusing it too). A debug build asserts every coordinate is finite and of magnitude below 1e9 mm (E4-06).
+- `protected`: face tags the caller forbids a Steiner point on. Tags are opaque strings (ADR-0014, ADR-0032): the crate
+  matches no prefix; the caller (the tests, later the volume mesher) lists the tags, for instance every `opt:` tag. A
+  tag in `protected` that the surface lacks is ignored.
+- Tolerance: only `COINCIDENT`, for the refusal of a coincident pair of nodes and of a Steiner point that falls on an
+  existing node (step 6). No new constant. Every other decision is a predicate sign.
+- Node `i < surface.nodes.len()` of the result is the surface's node `i` at its coordinates.
+
+## Outputs and postconditions
+
+`Recovered`:
+
+- `mesh`: a `VolumeMesh`, Tet4, each positively oriented.
+  - `nodes`: the surface nodes at their indices, then the Steiner points in insertion order (the same order as `steiner`).
+  - `regions`: `"solid"` for every tet (one region; opaque, `CONVENTIONS.md`, Meshes).
+  - `boundary`: the facets of the tets that face outside, each under the tag of the surface triangle it is, outward. Two
+    triangles of the surface that a Steiner point split are replaced by their halves, with the original's tag. For a run
+    that adds no Steiner point the boundary equals the surface's, as sets of node triples per tag.
+  - `tet_mids`, `boundary_mids`: empty (Tet4; ADR-0024).
+  - It passes `rumi-validate`'s `VolumeMesh` checks (index, orientation, conformity, watertightness, manifoldness,
+    Euler) and its boundary is the surface (after the splits).
+- `steiner`: every Steiner point in insertion order, with its coordinates and the tag it lies on. A point splits an
+  edge; the tag is the least, by string order, of the tags of the triangles incident to that edge, which are all
+  unprotected. The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
+- Errors, all returned with no partial mesh:
+  - `TooFewPoints`, `Coincident`, `Coplanar`: from the Delaunay store of the surface nodes (E4-06 semantics).
+  - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
+    reaches a tet of the volume across a facet of the surface from the wrong side (the surface is not outward or
+    self-intersects); a Steiner point that falls on an existing node or on a recovered surface triangle.
+  - `UnrecoverableEdge { a, b, tag }`: surface edge `a < b` (surface node indices) is missing after flips and needs a
+    Steiner point, but one of its tags is protected; `tag` is the least protected tag of the edge.
+  - `UnrecoverableFacet { nodes, tag }`: surface triangle `nodes` (sorted) is missing after flips with all its edges
+    present, and every one of its edges has a protected tag; `tag` is the triangle's own tag.
+  - `NotImplemented`: returned by the skeleton ([#1312]) until `recover` is built ([#1317]); no path of the finished
+    crate returns it.
+
+## Algorithm
+
+1. **Check the surface.** One shell; every edge of the triangles shared by exactly two triangles (a `BTreeMap` keyed on
+   the sorted pair); else `InvalidSurface`. Build the *working surface*: the triangle list with tags, and for each edge
+   the set of its tags.
+2. **Store.** Build the Delaunay `Triangulation` of the surface nodes with E4-06's refusals, seed and insertion, in
+   node order (`delaunay(points)`, factored out of `tetrahedralize`; the debug hook of E4-06 does not run here). Node
+   `i` has id `i`.
+3. **Flips.** Three local moves on the store, each applied only if the new tets are all `Positive` by `orient3d` and
+   every new ghost facet `(a, b, c, INF)` is `Negative` against its live vertex across it (the ghost validity rule:
+   the ghost lies outside, so the live vertex is on the negative side of its facet), and never if it removes a
+   recovered surface edge or facet (step 4, 5) from the store:
+   - **2-3**: two tets sharing facet `f = (a, b, c)` with apexes `d`, `e`, when segment `de` crosses `f`'s interior
+     (`orient3d` signs of `d`, `e` against the three edges of `f`), become three tets around `de`.
+   - **3-2**: the inverse, for three tets around an edge `de` whose link is a triangle.
+   - **4-4**: four tets around an edge whose link is a planar quadrilateral (the two diagonals coplanar, the flat
+     middle tet of a 2-3 then 3-2 would be `Zero` and refused) swap the diagonal. It includes hull flips with two ghost
+     tets: the bar's coplanar hull quads need it.
+   Each keeps adjacency two-sided, so the ghost shell stays closed (`is_closed()`).
+4. **Edge recovery** (Si 2015, edge recovery by flips). For each surface edge `ab` in a fixed order (sorted node pair),
+   in the store or not. If missing: find the tets crossed by segment `ab` and the facets and edges they cross, by
+   `orient3d` signs (a facet is crossed by a segment when its endpoints are on opposite sides and the segment is on the
+   inner side of each edge of the facet; an edge is crossed when the segment passes through it, all four signs `Zero`
+   or opposite as the case needs). Remove crossing edges by 3-2 or 4-4 flips and crossing facets by 2-3 flips, a work
+   list of crossing elements, until `ab` is an edge. **Flip bound**: at most `8 * k + 32` flips per missing edge or
+   facet, `k` the number of tets crossed at the start; reaching it leaves the item missing (never an infinite loop and
+   not an error by itself). Recovered edges are marked and never flipped away again.
+5. **Facet recovery** (Si 2015, facet recovery by flips; after all edges, because a missing edge leaves its triangles
+   unrecoverable by flips). For each surface triangle `abc` whose three edges are present but which is not a facet of
+   the store, flip away the tet edges that cross it (3-2, 4-4; a 2-3 only where the crossing is a facet) with the
+   same bound; recovered facets are marked. A triangle that flips cannot recover is missing.
+6. **Steiner points** (Si 2015, the fall-back on edges and facets that flips cannot recover). Only a missing item the
+   policy allows. In this order, repeating steps 4 and 5 after each point until nothing is missing, with at most one
+   point per missing item and a total of `4 * (number of surface triangles)` points (more is `UnrecoverableEdge`/
+   `Facet` of the item being tried):
+   a. A missing edge `ab` with all its tags unprotected gets a point at its chord midpoint (the rounded midpoint of
+      the two endpoints, on the surface mesh, not projected onto the B-rep: E4-10). A missing edge with a protected tag
+      is `UnrecoverableEdge`. No point is put inside the volume or on a protected tag, ever.
+   b. A missing triangle whose edges are all present: its *longest edge whose tags are all unprotected* (ties to the
+      lowest sorted node pair) is split at its midpoint, as in (a); a triangle none of whose edges is unprotected is
+      `UnrecoverableFacet`. The split of an edge also splits the triangle it is a part of.
+   c. **Located split**, never Bowyer–Watson `insert` (its cavity would remove recovered facets). Locate the point in
+      the store (E4-06's walk). In a tet interior: **1-4**. On a facet interior: **2-6** (the two tets sharing it).
+      On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one:
+      `InvalidSurface`. Every other facet of the store is kept; a facet that is a recovered surface triangle on which
+      the point lies (a 2-6 on one) is `InvalidSurface` (the chord crosses the surface: self-intersection). Each tet
+      is `Positive`; the new node gets the next id; the point and its tag are appended to `steiner`.
+   d. **Update the working surface**: every surface triangle incident to the split edge is replaced by its two halves
+      (same tag); the edge's two halves are new surface edges, recovered by steps 4 and 5 as any other.
+7. **Carve.** All surface triangles are now facets of the store. Flood from the ghost tets across every facet that is
+   not a surface triangle (a set of sorted triples). The tets reached are outside and are dropped; the tets left are
+   the volume, with the ghosts dropped too. Check the boundary: each surface triangle is a facet between a kept tet
+   and a dropped one, wound as the surface winds it (the outward side is the dropped tet's); else `InvalidSurface`.
+   The recovered surface separates inside from outside and the ghost shell is already outside, so no point-in-solid
+   test is needed. (The surface has one shell, so no tet is unreachable from outside and wrongly kept.)
+8. **Tag.** The boundary of the volume mesh is the list of surface triangles (after the splits) under their tags. Node
+   order: surface nodes, then Steiner points.
+9. **Debug hook.** `#[cfg(debug_assertions)]`, **once per `recover` call** (not per flip or point), after step 8: run
+   `rumi_validate::Validate` on the `VolumeMesh` and `assert!` the report passes (ADR-0026, as E4-06). A failure is
+   a defect of this crate, not a refusal.
+
+Degenerate cases, once each:
+
+| Case | Where | Handling |
+| -- | -- | -- |
+| cospherical surface nodes (a box's corners, a cylinder's rings) | step 2 | `insphere_sos` by node index; the Delaunay diagonals may differ from the surface's, which is what recovery fixes |
+| a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `InvalidSurface` via the Steiner step's node check |
+| coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
+| flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
+| Schönhardt-like configuration | step 6 | with every tag protected, `UnrecoverableEdge`/`Facet` |
+| a Steiner point on a recovered triangle or a node | step 6c | `InvalidSurface` |
+| the chord midpoint rounds off the segment | step 6a | allowed: the point is a node of the working surface by definition; conformity is of the working surface |
+
+## Conventions touched
+
+- `CONVENTIONS.md`, Meshes: VTK node order, every Tet4 positively oriented, boundary triangles outward, face tags
+  opaque strings (the surface's tags are kept, never renumbered).
+- Right-handed frames, mm (`Point3`); no new convention, so no ADR.
+
+## Complexity and performance budget
+
+Delaunay store as E4-06 (O(n log n) expected). Each recovery step is local to the tets crossed by the segment or facet:
+O(k) per item with the bound above, `k` small on a surface mesh. Memory O(n). No gated time budget; the debug runs of
+the Cooke solids must stay tolerable (plan [#1310], Risks).
+
+## Test plan
+
+- Unit: `recover.rs` (box surface returns `NotImplemented` in the skeleton; five-point bipyramid whose apex edge is
+  missing gets it by one 2-3 flip; a box's 8 corners with fixed faces have all 18 edges after; a triangle crossed by one
+  tet edge is recovered by a 3-2); `flip.rs` (2-3 on a bipyramid then 3-2 undoes it; 4-4 on an octahedron; 4-4 with two
+  ghost tets on the cube; `is_closed()` and every ghost facet `Negative` after each).
+- Property: none new; the Delaunay generators of E4-06 cover the store.
+- Metamorphic: none.
+- Oracle: O2 `property` (the bar: boundary facets equal the surface's per tag, no Steiner point); O3 `property`
+  (triplet and Cooke solids: the boundary equals the surface with the reported Steiner points replayed, closed form
+  in the test, none of them on a protected tag); Schönhardt's twisted prism with every tag protected returns the typed
+  error (closed form, Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers
+  gets one Steiner point at its midpoint.
+- Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
+  `tests/recovery.rs`.
+- Corpus impact: none.
+
+## Decisions for approval
+
+1. **The Steiner policy**: none on a protected tag, none inside the volume; on an edge with all tags unprotected, at its
+   chord midpoint, not projected; a missing triangle splits its longest unprotected edge. Alternatives: a point inside a
+   triangle (breaks the "none on a protected tag" for unprotected triangles' neighbours less often but leaves a point
+   off every edge, harder to mirror across solids), or interior points as a conforming Delaunay would add (the kill
+   row's alternative, not W's policy).
+2. **`protected` is a tag list** (`&[&str]`), not a predicate and not an `opt:` prefix match: the crate knows no optics
+   (ADR-0014), and the error and the docs name the tags from data.
+3. **Located split, not `insert`**, so recovered facets survive; flips and the split live beside `Triangulation`, which
+   is unchanged ([#1280] stays deferred).
+4. **The flip bound** `8 * k + 32` per item and `4 * triangles` Steiner points per call: generous, finite, and a cycle
+   is a work-item bug the triplet test finds.
+5. **Region `"solid"`**, one region; a void shell is `InvalidSurface` ([#1122]).
+6. **The debug hook is an assertion**, as E4-06, not a `TetError` variant.
+
+## Out of scope
+
+- Refinement, sizing, sliver removal, Tet10, min dihedral (E4-08 onward); the corpus and scoreboard.
+- Cross-solid conformity (mirroring a Steiner point onto the neighbouring solid): row "Volume mesher".
+- Projecting a Steiner point onto the B-rep: E4-10.
+- Steiner points inside the volume; a void (inner shell); multiple solids in one call.
+- A `Mesher` implementation, a `rumi` tool, an MCP tool, a `rumi-jobs` run.
+- A new tolerance constant or a new predicate.
+
+[#1122]: https://github.com/ELEOptics/rumi/issues/1122
+[#1226]: https://github.com/ELEOptics/rumi/issues/1226
+[#1280]: https://github.com/ELEOptics/rumi/issues/1280
+[#1310]: https://github.com/ELEOptics/rumi/issues/1310
+[#1311]: https://github.com/ELEOptics/rumi/issues/1311
+[#1312]: https://github.com/ELEOptics/rumi/issues/1312
+[#1317]: https://github.com/ELEOptics/rumi/issues/1317
