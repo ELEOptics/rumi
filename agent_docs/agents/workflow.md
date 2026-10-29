@@ -33,7 +33,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
 | ADR | `agent_docs/adr/NNNN-slug.md`, from `0000-template.md` |
-| Gate | `scripts/check.sh`: the full gate. `scripts/push.sh`: the one way to push, it runs the full gate and pushes only when it is green. `scripts/check.sh --fast`: only what the uncommitted change affects. Both repo-specific. CI workflows are off (`workflow_dispatch`) until you turn them on. CI is read where it ran (`gh pr view`, `gh run view`), never started: a headless run does not rerun or dispatch a workflow |
+| Gate | `scripts/check.sh`: the full gate. `scripts/push.sh`: the one way to push, it runs the full gate and pushes only when it is green. `scripts/check.sh --fast`: only what the uncommitted change affects. `check.sh` (both forms) is repo-specific; `push.sh` is the same everywhere. CI workflows are off (`workflow_dispatch`) until you turn them on. CI is read where it ran (`gh pr view`, `gh run view`), never started: a headless run does not rerun or dispatch a workflow |
 | Agent entry | `CLAUDE.md`: commands, invariants, core paths |
 
 ## Flow
@@ -113,6 +113,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
     claim whose key is no row's and no open plan's. Text that is not the whole cell (`next, waits on mac-b`) is not a row pin. A near-miss cell, `<word> (<context>) on <host>` (the context optional, nesting and a stray `on` inside it are context, spaces around it optional and more than one before `<host>`), where the word is not `done` and `<host>` is on the Director line in any case (`next(after V) on mac-b`, `next (after V)  on mac-b`, `next on Mac-B`), is read as a pin to the host in the Director line's spelling all the same and logged `malformed pin`: write the strict form, `<word> on <host>`, with the context elsewhere in the row.
     To pin a row, end its Status cell with ` on <host>` in a commit to the default branch; to unpin it, delete that. The tag
     stays through every Status write (`/plan`'s `active`, `/orchestrate`'s `done`), and `/roadmap` leaves a pinned row's cell alone. Re-pin an `active` row only while no Mac runs it (`status.sh`).
+    A hand run (`/plan` or `/orchestrate`) on a row, on a host the Director line names, pins the row to that host first, as a `Roadmap: <row> row-pinned to <host>` commit on the default branch in the session's own tree, no worktree (§0 of `/plan`, Start step 0 of `/orchestrate`), after reading the claims: a claim or pin held by another host stops it, and unreadable claims ask first. An interview that publishes nothing offers to unpin the row it pinned (`Roadmap: <row> unpinned`; a row already pinned to this host is left pinned).
 - **Between plans**: no open plan and no `next` row runs `/roadmap headless`, which picks the next row itself
   and commits the roadmap; a low push names the pick with its Change log line, and the next tick plans it. A
   run that picks nothing is not repeated at the same HEAD (one low push): edit or push the roadmap to wake it.
@@ -312,7 +313,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 - Write review and critic finding numbers without `#` (`finding 9`): a bare `#<n>` is an issue.
 - Only the orchestrator commits. Push after each wave with `scripts/push.sh`, which runs the full gate and pushes only when it is green.
 - Issues close when the PR merges, and only through the PR body: GitHub links and closes issues listed
-  there (`Closes #<n>`), not ones named in commit messages. The PR body has one `Closes #<n>` line for
+  there (`Closes #<n>`), not ones named in commit messages. The `commit-msg` hook refuses a closing keyword with an issue reference (`Closes #12`) in any commit message as git stores it (with `-m` or `-F`, `#` lines too). The PR body has one `Closes #<n>` line for
   the plan issue, every work item, every accepted CR, and every absorbed or superseded issue. The orchestrator keeps that list current. A
   committed item is labelled `done`; it stays open until the merge.
 
