@@ -49,7 +49,7 @@ Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take
 above the ceiling (`with_ceiling`, default `IMPORT_BOOLEAN`; `ToleranceAboveCeiling`). `BrepBuilder::widened()` lists
 what would be widened (call it before `build()`, which consumes the builder); it is empty while an id is unresolved and when an edge's gap to a face cannot be measured (no sample evaluates), where `build()` returns `Mismatch`. A trim's `ParamTol` is its edge's (a
 singular trim: its vertex's) tolerance over the maximum `|S_u|`, `|S_v|` on a 5 x 5 grid, not below `KNOT_ROUND_OFF`.
-`move_vertex` is the only mutator.
+`BrepBuilder::heal(heal)` (spec E3-10, before `build()`) moves each vertex whose edges' ends lie within `heal` of each other, but outside the vertex's tolerance, to their centroid. It keeps the vertex tolerance, moves no curve, pcurve or surface, and returns a `HealReport` (`moved`: one `Moved` per vertex, in vertex order; `widened`: left empty for the caller to fill from `build()`). `move_vertex` is the only mutator on a built `Brep`.
 
 ## Test
 `cargo test -p rumi-brep`.
