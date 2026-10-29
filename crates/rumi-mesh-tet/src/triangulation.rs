@@ -295,8 +295,8 @@ mod tests {
             (t.tets[0].adj, t.tets[1].adj),
             ([1, none, none, none], [0, none, none, none])
         );
-        // Skipping vertex 1 leaves each facet opposite it (slot 1) at the sentinel; the shared facet
-        // does not hold slot 1's vertex, so it still pairs.
+        // Skipping vertex 1 skips the facet opposite slot 1 in each tet; the shared facet {1,2,3} is
+        // opposite slot 0 in both, so it is not skipped and still pairs.
         let mut t = make();
         t.link(&[0, 1], Some(1));
         assert_eq!(t.tets[0].adj, [1, none, none, none]);
@@ -305,6 +305,22 @@ mod tests {
         let mut t = make();
         t.link(&[0, 1], Some(0));
         assert_eq!((t.tets[0].adj, t.tets[1].adj), ([none; 4], [none; 4]));
+    }
+
+    #[test]
+    fn skipping_slot_1_still_pairs_both_sides() {
+        let none = TetId::MAX;
+        let tet = |v| Tet { v, adj: [none; 4] };
+        let mut t = Triangulation {
+            points: Vec::new(),
+            tets: vec![tet([0, 1, 2, 3]), tet([4, 1, 2, 3])],
+            last: 0,
+            stamp: Vec::new(),
+            insertions: 0,
+        };
+        t.link(&[0, 1], Some(1));
+        assert_eq!(t.tets[0].adj, [1, none, none, none]);
+        assert_eq!(t.tets[1].adj, [0, none, none, none]);
     }
 
     #[test]
