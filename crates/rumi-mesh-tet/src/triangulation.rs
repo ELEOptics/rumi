@@ -97,21 +97,26 @@ impl Triangulation {
             stamp: Vec::new(),
             insertions: 0,
         };
-        t.link_by_facets();
+        let ids: Vec<TetId> = (0..t.tets.len() as TetId).collect();
+        t.link(&ids, None);
         Some(t)
     }
 
-    /// Set every `adj` by matching sorted facet keys.
-    fn link_by_facets(&mut self) {
+    /// Set `adj` between the tets `ids` by matching sorted facet keys. A facet opposite the vertex
+    /// `skip` is left alone: for `insert` it is the facet already joined to the outside.
+    fn link(&mut self, ids: &[TetId], skip: Option<u32>) {
         let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
-        for id in 0..self.tets.len() {
+        for &id in ids {
             for i in 0..4 {
-                let key = self.tets[id].facet_key(i);
+                if Some(self.tets[id as usize].v[i]) == skip {
+                    continue;
+                }
+                let key = self.tets[id as usize].facet_key(i);
                 if let Some((other, j)) = open.remove(&key) {
-                    self.tets[id].adj[i] = other;
-                    self.tets[other as usize].adj[j] = id as TetId;
+                    self.tets[id as usize].adj[i] = other;
+                    self.tets[other as usize].adj[j] = id;
                 } else {
-                    open.insert(key, (id as TetId, i));
+                    open.insert(key, (id, i));
                 }
             }
         }
@@ -198,21 +203,7 @@ impl Triangulation {
             .find(|&&id| !self.tets[id as usize].is_ghost())
             .expect("a new point makes a finite tet");
         // Link the new tets to each other across the facets that hold `x`.
-        let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
-        for &id in &fresh {
-            for i in 0..4 {
-                if self.tets[id as usize].v[i] == x {
-                    continue;
-                }
-                let key = self.tets[id as usize].facet_key(i);
-                if let Some((other, j)) = open.remove(&key) {
-                    self.tets[id as usize].adj[i] = other;
-                    self.tets[other as usize].adj[j] = id;
-                } else {
-                    open.insert(key, (id, i));
-                }
-            }
-        }
+        self.link(&fresh, Some(x));
         // Cavity slots beyond the new tets are dead: fill each from the end of the list.
         for &f in slots.iter().skip(boundary.len()).rev() {
             let last = (self.tets.len() - 1) as TetId;
@@ -279,6 +270,36 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    #[test]
+    fn link_leaves_the_skipped_facets_alone() {
+        let none = TetId::MAX;
+        let tet = |v| Tet { v, adj: [none; 4] };
+        let make = || Triangulation {
+            points: Vec::new(),
+            tets: vec![tet([0, 1, 2, 3]), tet([4, 1, 2, 3])],
+            last: 0,
+            stamp: Vec::new(),
+            insertions: 0,
+        };
+        // They share the facet {1,2,3}, opposite slot 0 in both: no skip pairs it both ways.
+        let mut t = make();
+        t.link(&[0, 1], None);
+        assert_eq!(
+            (t.tets[0].adj, t.tets[1].adj),
+            ([1, none, none, none], [0, none, none, none])
+        );
+        // Skipping vertex 1 leaves each facet opposite it (slot 1) at the sentinel; the shared facet
+        // does not hold slot 1's vertex, so it still pairs.
+        let mut t = make();
+        t.link(&[0, 1], Some(1));
+        assert_eq!(t.tets[0].adj, [1, none, none, none]);
+        assert_eq!(t.tets[0].adj[1], none);
+        // Skipping vertex 0 skips tet 0's slot 0, the shared facet: it stays unpaired both ways.
+        let mut t = make();
+        t.link(&[0, 1], Some(0));
+        assert_eq!((t.tets[0].adj, t.tets[1].adj), ([none; 4], [none; 4]));
     }
 
     #[test]
