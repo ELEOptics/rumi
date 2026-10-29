@@ -178,6 +178,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: backlog [#1294] (the spec's debug assert of finite, below-1e9 mm coordinates) stays a plain issue: the bound would be a new constant in `rumi-core::tolerance`, which is Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M3 round 2: 0 blocking, nothing pulled in; carried [#1286], [#1288], [#1291], [#1293] resolved; its one backlog finding is [#1290], already filed, which stays a plain issue: its criterion is O3's oracle, the user's (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: M3 demo run (release build, on MacMini2): `random_points` 200 1: 1131 tets; 10^4 1: 66410 tets; 10^5 1: 672699 tets in 0.746 s, 54084570 tets/min. Gmsh 4.15.2 `tetrahedralize` on the same points: 1048 tets (200) and 65357 (10^4), no Steiner points, Gmsh's set a strict subset of rumi's in both (rumi has 83 and 1053 extra tets); O3's "equal sets" fails as [#1290] found, so M3's acceptance goes to the user as a demo request (row: milestone acceptance within the plan).
+- 2026-10-29 [#1297] (user): go
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -243,3 +244,4 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1296]: https://github.com/ELEOptics/rumi/issues/1296
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1293]: https://github.com/ELEOptics/rumi/issues/1293
+[#1297]: https://github.com/ELEOptics/rumi/issues/1297
