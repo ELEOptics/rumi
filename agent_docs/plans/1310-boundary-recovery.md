@@ -1,7 +1,7 @@
 # Plan [#1310]: Boundary recovery
 
 Status: approved 2026-10-29
-Branch: `plan/1310-boundary-recovery` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row W
+Branch: `plan/1310-boundary-recovery` PR: [#1323] Depends on: none Roadmap: `agent_docs/roadmap.md`, row W
 
 ## Problem
 
@@ -154,3 +154,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1319]: https://github.com/ELEOptics/rumi/issues/1319
 [#1320]: https://github.com/ELEOptics/rumi/issues/1320
 [#1321]: https://github.com/ELEOptics/rumi/issues/1321
+[#1323]: https://github.com/ELEOptics/rumi/pull/1323
