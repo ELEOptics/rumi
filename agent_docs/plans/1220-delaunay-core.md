@@ -101,6 +101,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1230] | Bowyer–Watson insertion: the cavity by `insphere` (a ghost tet by `orient3d` of its facet), re-triangulation of the cavity boundary star-shaped from the new point, the ghost shell kept closed | cavity re-triangulation because it is the spec's and keeps adjacency local; considered insertion by 1-4 split and flips, which needs a flip queue and the same predicates | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs` unit: five points in general position give 2 or 3 tets by the closed-form configuration; a point outside the hull grows it, the ghost shell still closed | above |
 | [#1231] | Remembering stochastic walk from the last inserted tet, every step by `orient3d` | the walk because it needs no extra structure and is the spec's; considered a point-location grid, a second index to keep in step | `crates/rumi-mesh-tet/src/locate.rs`, `crates/rumi-mesh-tet/src/lib.rs` (module declaration, [#1263]) | `locate.rs` unit: on a hand-built 5-tet star, each query point is located in the tet that contains it | above |
 | [#1232] | `tetrahedralize` builds the `VolumeMesh` (live tets as positively oriented Tet4, the ghost facets as the boundary under one tag) and runs the `rumi-validate` debug hook once per call; unskip `uniform_random_is_delaunay` | build `VolumeMesh` straight from the live tets because the store keeps them rumi-positive and the ghost facets are the hull; considered building a `SurfaceMesh` first and tets beside it, two conversions for one output; the hook once per call as `rumi-mesh-surf`'s (ADR-0026) | `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/tests/acceptance.rs` | `uniform_random_is_delaunay` unskipped | above |
+| [#1265] | CR \[#1264\]: `rumi-mesh-tet` README states what `tetrahedralize` does (general-position sets meshed, `TooFewPoints` and `Coplanar` returned, `NotImplemented` no longer) | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1232] |
 
 ### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
 
@@ -142,6 +143,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: review M1 round 3: 0 blocking, nothing pulled in.
 - 2026-10-28 headless: M1 accepted: O1's oracle is the machine `reference` `num-rational` `BigRational`, and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-28 headless: CR [#1263] accepted: [#1229] and [#1231] add `crates/rumi-mesh-tet/src/lib.rs` to Files for their module declarations (a new module compiles only once `lib.rs` declares it); not Core and keeps every invariant, so the items are re-scoped instead of getting a separate item that could not land alone (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-28 headless: stale doc from [#1232]'s worker filed as CR [#1264] and accepted (not Core, keeps every invariant), fixed by [#1265] (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -177,4 +179,6 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1261]: https://github.com/ELEOptics/rumi/issues/1261
 [#1262]: https://github.com/ELEOptics/rumi/issues/1262
 [#1263]: https://github.com/ELEOptics/rumi/issues/1263
+[#1264]: https://github.com/ELEOptics/rumi/issues/1264
+[#1265]: https://github.com/ELEOptics/rumi/issues/1265
 [#362]: https://github.com/ELEOptics/rumi/issues/362
