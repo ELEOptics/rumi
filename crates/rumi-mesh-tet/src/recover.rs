@@ -7,10 +7,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::Point3;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_predicates::{Orientation, orient3d};
+use rumi_predicates::Orientation;
 
 use crate::TetError;
-use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
+use crate::flip::facet;
+use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The flip bound per missing edge (spec E4-07 step 4): `FLIPS_PER_TET * k + FLIPS_BASE`, `k` the tets the
 /// segment crosses at the start. Reaching it leaves the edge missing, so a flip cycle ends and never hangs.
@@ -144,20 +145,6 @@ fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetE
     }
 }
 
-/// The sorted key of the facet opposite slot `i`.
-fn facet_of(tet: &Tet, i: usize) -> [u32; 3] {
-    let mut k = [0; 3];
-    let mut n = 0;
-    for (j, &v) in tet.v.iter().enumerate() {
-        if j != i {
-            k[n] = v;
-            n += 1;
-        }
-    }
-    k.sort_unstable();
-    k
-}
-
 /// The finite tets not reached by a flood from the ghost tets across every facet that is not one of
 /// `tris`, as node-index quadruples. Each surface triangle must separate one kept tet from one dropped
 /// tet, the kept one on its inner side (`Negative` against the outward winding); else `InvalidSurface`.
@@ -183,7 +170,7 @@ fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetE
         let t = &tri.tets[id as usize];
         for i in 0..4 {
             let n = t.adj[i];
-            if !outside[n as usize] && !surface.contains(&facet_of(t, i)) {
+            if !outside[n as usize] && !surface.contains(&facet(t.v, i)) {
                 outside[n as usize] = true;
                 stack.push(n);
             }
@@ -192,7 +179,7 @@ fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetE
     let mut sides: HashMap<[u32; 3], Vec<(TetId, usize)>> = HashMap::new();
     for (id, t) in tri.tets.iter().enumerate() {
         for i in 0..4 {
-            let k = facet_of(t, i);
+            let k = facet(t.v, i);
             if surface.contains(&k) {
                 sides.entry(k).or_default().push((id as TetId, i));
             }
@@ -209,7 +196,7 @@ fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetE
             )));
         };
         if s.len() != 2
-            || tri.side([t[0], t[1], t[2], tri.tets[*id as usize].v[*slot]])
+            || tri.orientation([t[0], t[1], t[2], tri.tets[*id as usize].v[*slot]])
                 != Orientation::Negative
         {
             return Err(invalid(format!(
@@ -254,11 +241,6 @@ fn opposite(x: Orientation, y: Orientation) -> bool {
 }
 
 impl Triangulation {
-    fn side(&self, v: [u32; 4]) -> Orientation {
-        let [a, b, c, d] = v.map(|i| self.points[i as usize]);
-        orient3d(a, b, c, d)
-    }
-
     /// What the segment `a`-`b` crosses in the finite tets: facets it passes through (`(tet, slot)`) and
     /// edges it meets, found by `orient3d` signs. An edge is met properly (the segment is not an end of
     /// it and is not through a vertex of it).
@@ -269,34 +251,32 @@ impl Triangulation {
                 continue;
             }
             for i in 0..4 {
-                let [p, q, r] = {
-                    let mut f = [0; 3];
-                    let mut n = 0;
-                    for (s, &x) in tet.v.iter().enumerate() {
-                        if s != i {
-                            f[n] = x;
-                            n += 1;
-                        }
-                    }
-                    f
-                };
+                let [p, q, r] = facet(tet.v, i);
                 let w = tet.v[i];
-                let (sa, sb) = (self.side([p, q, r, a]), self.side([p, q, r, b]));
+                let (sa, sb) = (
+                    self.orientation([p, q, r, a]),
+                    self.orientation([p, q, r, b]),
+                );
                 if sa == Orientation::Zero && sb == Orientation::Zero {
                     // Segment in the facet's plane: an edge of the facet it crosses, sides taken against `w`.
                     for (x, y) in [(p, q), (q, r), (r, p)] {
-                        let across_edge =
-                            opposite(self.side([x, y, a, w]), self.side([x, y, b, w]));
-                        let across_seg = opposite(self.side([a, b, x, w]), self.side([a, b, y, w]));
+                        let across_edge = opposite(
+                            self.orientation([x, y, a, w]),
+                            self.orientation([x, y, b, w]),
+                        );
+                        let across_seg = opposite(
+                            self.orientation([a, b, x, w]),
+                            self.orientation([a, b, y, w]),
+                        );
                         if across_edge && across_seg {
                             edges.push([x.min(y), x.max(y)]);
                         }
                     }
                 } else if opposite(sa, sb) {
                     let ss = [
-                        self.side([a, b, p, q]),
-                        self.side([a, b, q, r]),
-                        self.side([a, b, r, p]),
+                        self.orientation([a, b, p, q]),
+                        self.orientation([a, b, q, r]),
+                        self.orientation([a, b, r, p]),
                     ];
                     let (pos, neg, zero) = (
                         ss.iter().filter(|&&s| s == Orientation::Positive).count(),
@@ -427,13 +407,16 @@ impl Triangulation {
                     if [a, b, c].contains(&d) || [a, b, c].contains(&e) {
                         continue;
                     }
-                    if !opposite(self.side([a, b, c, d]), self.side([a, b, c, e])) {
+                    if !opposite(
+                        self.orientation([a, b, c, d]),
+                        self.orientation([a, b, c, e]),
+                    ) {
                         continue;
                     }
                     let s = [
-                        self.side([d, e, a, b]),
-                        self.side([d, e, b, c]),
-                        self.side([d, e, c, a]),
+                        self.orientation([d, e, a, b]),
+                        self.orientation([d, e, b, c]),
+                        self.orientation([d, e, c, a]),
                     ];
                     if s[0] != Orientation::Zero && s[1] == s[0] && s[2] == s[0] {
                         out.push([d, e]);

@@ -26,7 +26,7 @@ fn key(mut f: [u32; 3]) -> [u32; 3] {
 }
 
 /// The facet of `v` opposite slot `i`, as a sorted key.
-fn facet(v: [u32; 4], i: usize) -> [u32; 3] {
+pub(crate) fn facet(v: [u32; 4], i: usize) -> [u32; 3] {
     let mut f = [0; 3];
     let mut n = 0;
     for (s, &x) in v.iter().enumerate() {
@@ -40,7 +40,7 @@ fn facet(v: [u32; 4], i: usize) -> [u32; 3] {
 
 impl Triangulation {
     /// Orientation of the vertex list `v`, all finite.
-    fn orientation(&self, v: [u32; 4]) -> Orientation {
+    pub(crate) fn orientation(&self, v: [u32; 4]) -> Orientation {
         let [a, b, c, d] = v.map(|i| self.points[i as usize]);
         orient3d(a, b, c, d)
     }
@@ -495,5 +495,15 @@ mod tests {
         let (d, e, diag) = swapped.expect("the cube has a hull diagonal with a four-tet ring");
         assert!(!has_edge(&t, d, e) && has_edge(&t, diag[0], diag[1]));
         assert_valid(&t);
+    }
+
+    // oracle: closed-form the facet opposite slot i is the other three vertices, sorted
+    #[test]
+    fn facet_is_sorted_vertices_without_slot() {
+        let v = [9, 2, 7, 4];
+        assert_eq!(super::facet(v, 0), [2, 4, 7]);
+        assert_eq!(super::facet(v, 1), [4, 7, 9]);
+        assert_eq!(super::facet(v, 2), [2, 4, 9]);
+        assert_eq!(super::facet(v, 3), [2, 7, 9]);
     }
 }
