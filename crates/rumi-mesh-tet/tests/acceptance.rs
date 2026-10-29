@@ -32,7 +32,6 @@ fn uniform(seed: u8, count: usize) -> Vec<Point3> {
 }
 
 #[test]
-#[ignore = "#1232: tetrahedralize is not implemented until M2's last item"]
 fn uniform_random_is_delaunay() {
     for seed in SEEDS {
         let points = uniform(seed, COUNT);
