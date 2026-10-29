@@ -174,3 +174,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-28 headless: CR #1246 (review M1 round 3, blocking: spec E3-05:45 ties `INVERT_COSINE` to the edge Newton) accepted, within the E3-05 change the Decisions approve; work item #1248, which also takes backlog #1247 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: review M1 round 4: 0 blocking, nothing pulled in; rounds 1/2/3/4 counted 2/1/1/0 (blocking plus pulled in); CR #1246 resolved (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-28 headless: M1 ticked; its acceptance waits on the user's demo go, since O2's oracle is `user` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-29 #1249 (user): go
+- 2026-10-29 headless: M1 accepted on #1249's `go` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
