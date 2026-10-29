@@ -112,6 +112,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance uniform_random_is_delaunay`
 | [#1277] | Backlog: `insert` debug-asserts that the walk's seed conflicts with the new point | a `debug_assert!` because a non-conflicting seed is M3's degenerate input ([#1274]), caught in debug as [#1271]'s assert is; considered a `Result`, an error path for what [#1234] refuses up front | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::a_non_conflicting_walk_seed_panics_in_debug` | [#1276] |
 | [#1278] | Backlog: `last` is the last fresh finite tet, as spec E4-06 step 6 says | forced (the approved spec names the last) | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::last_is_the_last_fresh_finite_tet` | [#1277] |
 | [#1279] | Backlog: `link_leaves_the_skipped_facets_alone`'s skip-1 comment says why the shared facet pairs (it is opposite slot 0), and a new test checks `tets[1].adj` there | a comment fix and a new test because no committed assertion is edited (ADR-0011); considered removing the repeated assertion, an edit of a committed test | `crates/rumi-mesh-tet/src/triangulation.rs` | `triangulation.rs::skipping_slot_1_still_pairs_both_sides` | [#1278] |
+| [#1285] | CR [#1284]: `last`'s doc comment says the last fresh finite tet of the latest insertion, as spec E4-06 step 6 and [#1278] have it | forced (the doc is false since [#1278]) | `crates/rumi-mesh-tet/src/triangulation.rs` | none (comment-only; `last_is_the_last_fresh_finite_tet` checks the behaviour) | [#1279] |
 
 ### M3: Degenerate sets, refusals and evidence GitHub: `P1220 M3: Degenerate sets and evidence`
 
@@ -161,6 +162,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-28 headless: [#1273] gets a new unit test (the commit hook refuses a source change with none; adding a test keeps ADR-0011), Test cell updated (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M2 round 2: 0 blocking, carried [#1263], [#1264], [#1266], [#1267] fixed; backlog [#1276], [#1277], [#1278], [#1279] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1280] (stamp by point id, drop `insertions`) stays a plain issue: it removes a field a committed assertion reads (ADR-0011) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M2 round 3: 1 blocking, filed as CR [#1284] (`last`'s doc says first after [#1278]) and accepted: a doc fix within M2, item [#1285]; carried [#1263], [#1264], [#1266], [#1267] resolved (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -212,4 +214,6 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1278]: https://github.com/ELEOptics/rumi/issues/1278
 [#1279]: https://github.com/ELEOptics/rumi/issues/1279
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
+[#1284]: https://github.com/ELEOptics/rumi/issues/1284
+[#1285]: https://github.com/ELEOptics/rumi/issues/1285
 [#362]: https://github.com/ELEOptics/rumi/issues/362
