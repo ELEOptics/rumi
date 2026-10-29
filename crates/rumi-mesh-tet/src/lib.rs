@@ -4,6 +4,9 @@
 mod triangulation;
 
 mod locate;
+mod recover;
+
+pub use recover::{Recovered, Steiner, recover};
 
 use std::collections::HashMap;
 
@@ -40,6 +43,36 @@ pub enum TetError {
     /// The path exists in the API but has no implementation yet.
     #[error("not implemented: rumi_mesh_tet::tetrahedralize")]
     NotImplemented,
+    /// A surface edge `a < b` (surface node indices) is missing after flips and needs a Steiner point,
+    /// but one of its tags is protected; `tag` is the least protected tag of the edge.
+    #[error(
+        "surface edge ({a}, {b}) cannot be recovered without a Steiner point on protected tag {tag}"
+    )]
+    UnrecoverableEdge {
+        /// Lower surface node index of the edge.
+        a: usize,
+        /// Higher surface node index of the edge.
+        b: usize,
+        /// The least protected tag of the edge.
+        tag: String,
+    },
+    /// A surface triangle (sorted node indices) is missing after flips, all its edges are present, and
+    /// every one of its edges has a protected tag; `tag` is the triangle's own tag.
+    #[error(
+        "surface triangle {nodes:?} cannot be recovered without a Steiner point on a protected edge (tag {tag})"
+    )]
+    UnrecoverableFacet {
+        /// The triangle's node indices, sorted.
+        nodes: [usize; 3],
+        /// The triangle's own tag.
+        tag: String,
+    },
+    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent.
+    #[error("invalid surface: {detail}")]
+    InvalidSurface {
+        /// What was wrong.
+        detail: String,
+    },
 }
 
 /// The Delaunay tetrahedralization of `points` as a `VolumeMesh`.
@@ -51,6 +84,12 @@ pub enum TetError {
 /// Other degenerate sets (cospherical points, a point on a facet or edge) are meshed: ties are broken by
 /// `insphere_sos`, ordered by input index.
 pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
+    let tri = delaunay(points)?;
+    Ok(to_mesh(tri))
+}
+
+/// The Delaunay triangulation of `points`, with the refusals of `tetrahedralize`.
+pub(crate) fn delaunay(points: &[Point3]) -> Result<Triangulation, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
     }
@@ -62,6 +101,12 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     for x in (0..points.len()).filter(|i| !seed.contains(i)) {
         tri.insert_at(x as u32);
     }
+    Ok(tri)
+}
+
+/// The `VolumeMesh` of a triangulation: finite tets, the ghost facets as the `hull` boundary. The
+/// `rumi-validate` hook runs here, once, in debug builds.
+pub(crate) fn to_mesh(tri: Triangulation) -> VolumeMesh {
     let mut tets = Vec::new();
     let mut hull = Vec::new();
     for t in &tri.tets {
@@ -86,7 +131,7 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
         let report = mesh.validate();
         assert!(report.is_pass(), "tet mesh check: {report}");
     }
-    Ok(mesh)
+    mesh
 }
 
 /// The pair `(a, b)`, `a < b`, with `b` the first point that has a partner within `COINCIDENT` and `a`

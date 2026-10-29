@@ -13,7 +13,11 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `rumi_mesh::VolumeMesh`.
 - `TetError`: `TooFewPoints` (under four points), `Coincident { a, b }` (input indices of two points
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
-  before insertion. `NotImplemented` stays in the enum; `tetrahedralize` no longer returns it.
+  before insertion. `NotImplemented` stays in the enum; `tetrahedralize` no longer returns it. It also has
+  `UnrecoverableEdge`, `UnrecoverableFacet` and `InvalidSurface` for `recover` (spec E4-07).
+- `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
+  surface, with no Steiner point on a face whose tag is in `protected`; `Recovered { mesh, steiner }`, `Steiner { at, tag }`.
+  Skeleton (plan #1310, M1): returns `NotImplemented` until the algorithm lands.
 
 ## Throughput and the Gmsh comparison
 
