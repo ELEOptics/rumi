@@ -108,6 +108,7 @@ no Steiner point. Proves: O1, O2
 | [#1337] | Review M1 round 1, finding 7: the edge-use count is a `BTreeMap`, so `InvalidSurface` names the least bad edge | a `BTreeMap` because the spec's step 1 names it and the error is then reproducible; considered sorting the bad edges after a `HashMap` count | `crates/rumi-mesh-tet/src/recover.rs` | `recover.rs` unit: a box with two triangles removed names the least bad edge | [#1331] |
 | [#1338] | Review M1 round 1, finding 5: a `flip.rs` test that reaches the flat-or-inverted refusal (a 2-3 on an off-axis bipyramid returns false, store unchanged); the old test renamed to what it checks | a new test because the old one returns at `edge_ring == None`; considered dropping the old test, which loses the absent-edge case | `crates/rumi-mesh-tet/src/flip.rs` | `flip.rs` unit: the off-axis 2-3 is refused | [#1331] |
 | [#1339] | Review M1 round 1, findings 6 and 10: the `NotImplemented` message names `recover (Steiner points)`; the crate doc, `TetError`'s doc and the README's opening and Status name `recover` | one item because both are the crate's own descriptions of E4-07; considered two items, the same two files | `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | none (docs and a message) | [#1331] |
+| [#1345] | CR [#1333] (review M1 round 1, findings 1 and 8): spec E4-07's `NotImplemented` line says `recover` returns it for a Steiner point until [#1319]; its 1e9 mm coordinate-bound line defers the assertion to [#1294] | wording only, because the user accepted the CR as two stale lines ([#1342]); considered implementing the bound, which needs a Core tolerance constant and is a Non-goal | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the site build) | [#1331] |
 
 ### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
 
@@ -141,6 +142,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 review M1 round 1: 2 blocking. CR [#1333] (findings 1 and 8, spec E4-07 is Core) goes to the user; CR [#1334] (finding 2) accepted as [#1335]; findings 4 and 9 are backlog [#1340], [#1341] for [#1319].
 - 2026-10-29 headless: backlog [#1336], [#1337], [#1338], [#1339] into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 [#1342] (user): accept
+- 2026-10-29 CR [#1333] accepted on [#1342] as [#1345] in M1 (spec E4-07 is Core; wording only).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -177,5 +179,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
 [#1341]: https://github.com/ELEOptics/rumi/issues/1341
 [#1342]: https://github.com/ELEOptics/rumi/issues/1342
+[#1345]: https://github.com/ELEOptics/rumi/issues/1345
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
