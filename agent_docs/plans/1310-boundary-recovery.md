@@ -86,7 +86,7 @@ and by Steiner points where the policy allows them), carves away the tets outsid
 
 ## Milestones
 
-### M1: Spec and walking skeleton: the bar GitHub: `P1310 M1: Spec and the bar`
+### M1: Spec and walking skeleton: the bar ✅ done 2026-10-29 GitHub: `P1310 M1: Spec and the bar`
 
 Demo: the approved spec on its issue; `cargo test -p rumi-mesh-tet --test recovery bar_recovers_without_steiner_points`
 green: the bar's surface tetrahedralized, every face recovered by flips, the outside carved, six tags on the boundary,
@@ -146,6 +146,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 CR [#1333] accepted on [#1342] as [#1345] in M1 (spec E4-07 is Core; wording only).
 - 2026-10-29 review M1 round 2: 0 blocking; carried CRs [#1330], [#1333], [#1334] fixed; finding 1 (backlog) is [#1346].
 - 2026-10-29 headless: backlog [#1346] into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M1 round 3: 0 blocking, nothing pulled in.
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
