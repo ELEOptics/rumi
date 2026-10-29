@@ -70,7 +70,12 @@ pub fn insphere(a: Point3, b: Point3, c: Point3, d: Point3, e: Point3) -> Orient
 /// dominates every later one. The determinant's derivative along the height of point `i` is, up to sign, the
 /// `orient3d` of the other four points, so the answer is the first non-zero such term in id order.
 /// `Zero` only when `abcd` is flat (`abcd` must otherwise be positively oriented, as for `insphere`).
+/// `ids` must be pairwise distinct, checked by `debug_assert!`.
 pub fn insphere_sos(points: [Point3; 5], ids: [usize; 5]) -> Orientation {
+    debug_assert!(
+        (0..5).all(|i| (i + 1..5).all(|j| ids[i] != ids[j])),
+        "insphere_sos ids must be pairwise distinct"
+    );
     let [a, b, c, d, e] = points;
     if orient3d(a, b, c, d) == Orientation::Zero {
         return Orientation::Zero;
@@ -158,6 +163,14 @@ mod tests {
             let ids2 = [ids[0], ids[2], ids[3], ids[1], ids[4]];
             assert_eq!(insphere_sos(pts, ids2), want);
         }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "pairwise distinct")]
+    fn insphere_sos_equal_ids_panic_in_debug() {
+        let (o, x, y, z) = (p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.));
+        let _ = insphere_sos([o, x, y, z, p(1., 1., 1.)], [0, 1, 2, 3, 3]);
     }
 
     fn heap(v: &mut [usize; 5], k: usize, f: &mut impl FnMut(&mut [usize; 5])) {
