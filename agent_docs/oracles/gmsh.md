@@ -72,8 +72,8 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    each fixture and compares (counts exactly, boxes within `rumi_core::tolerance::ORACLE_BBOX`), so a pin
    change shows as a diff. Re-record with the venv's `bin` on `PATH`: run `step_import` on the fixture and
    copy the run's `summary.json` over its `.oracle.json`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
-   as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `recorded_masses_reproduce`
-   re-runs each fixture and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
+   as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `tests/step_import.rs`
+   re-runs each fixture's `mass.json` and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
 
 ## Face-map errors
 
