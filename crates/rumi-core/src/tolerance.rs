@@ -116,6 +116,13 @@ pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 /// It is above `PROBE`, which is a typed-point radius and unrelated to an export's gap.
 pub const IMPORT_COOKE: DistTol = DistTol(Length::new(2e-3));
 
+/// The heal tolerance: the largest distance healing moves a vertex (spec E3-10). 2e-2 mm (distance).
+/// Above the 10 um vertex gap of `fixtures/step/gap.py` (so that fixture heals with margin) and above
+/// `IMPORT_COOKE`; half of `FACET_SAG`, so a healed vertex never moves a facet's chord by more than the sag
+/// the mesher already allows. A ceiling on a move, not a target: a vertex within the import tolerance of its
+/// edges is not moved.
+pub const IMPORT_HEAL: DistTol = DistTol(Length::new(2e-2));
+
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
@@ -354,6 +361,14 @@ mod tests {
         assert!(IMPORT_BOOLEAN < IMPORT_COOKE);
         assert!(IMPORT_COOKE.length().value() > 1.253e-3);
         assert!(IMPORT_COOKE < FACET_SAG);
+    }
+
+    #[test]
+    fn import_heal_is_above_the_gap_fixture_and_the_cooke_and_below_the_facet_sag() {
+        // oracle: spec E3-10: IMPORT_COOKE < IMPORT_HEAL < FACET_SAG, above gap.py's 10 um vertex gap
+        assert!(IMPORT_COOKE < IMPORT_HEAL);
+        assert!(IMPORT_HEAL < FACET_SAG);
+        assert!(IMPORT_HEAL.length().value() > 1e-2);
     }
 
     #[test]
