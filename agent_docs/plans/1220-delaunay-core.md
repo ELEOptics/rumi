@@ -128,6 +128,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 | [#1235] | The cavity test goes through `insphere_sos` with the input indices as `ids`; a ghost tet on `Zero` conflicts iff the finite tet across its facet does (the spec's rule); the walk resolves a `Zero` `orient3d` (a point on a facet or edge) by the same order; unskip the grid, sphere and cube tests | the input index as the perturbation order because any fixed total order is valid and the index is free; considered the insertion order, which a later spatial sort would change, and with it the output on cospherical sets | `crates/rumi-mesh-tet/src/triangulation.rs`, `crates/rumi-mesh-tet/src/locate.rs` | `grid_is_delaunay`, `sphere_is_delaunay`, `cube_with_centre_is_delaunay` unskipped | [#1234], [#1289] |
 | [#1236] | `examples/random_points.rs` (points from `proptest`'s `TestRng::from_seed(RngAlgorithm::ChaCha, ..)`): `cargo run --release -p rumi-mesh-tet --example random_points -- 1220 <seed> <out-dir>` writes `points.txt` (one `x y z` per line) and `tets.txt` (four 0-based point indices per line) and prints `points 1220 tets <m> seconds <s> tets/min <r>`; the README gives the Gmsh comparison (`gmsh.algorithm.tetrahedralize` on `points.txt` in the pinned venv, both tet lists as sets of sorted quadruples, compared) and records the measured line and the comparison result with its date | an example because the measurement is a release run, not a gated test (row V: no oracle script); considered a `criterion` bench, a new dependency for one number (`cargo bench`'s built-in harness is nightly-only) | `crates/rumi-mesh-tet/examples/random_points.rs`, `crates/rumi-mesh-tet/README.md` | none gated (examples build under `cargo test`); at the M3 demo the orchestrator runs the example at 200, 10^4 and 10^5 points and the README's Gmsh comparison, and records both in this plan's Change log | above |
 | [#1287] | CR [#1286]: `rumi-mesh-tet` README states [#1234]'s refusals (`TooFewPoints`, `Coincident` by the hash grid, `Coplanar` over the whole set) | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1234] |
+| [#1292] | CR [#1291]: `rumi-mesh-tet` README's Status says degenerate sets (cospherical, a point on a facet or edge) are meshed, ties broken by `insphere_sos` ordered by input index | forced (the README is false) | `crates/rumi-mesh-tet/README.md` | none (the site build) | [#1235] |
 
 ## Risks and spikes
 
@@ -169,6 +170,7 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 - 2026-10-29 headless: M2 accepted: O2's oracle is a machine `property` (the Delaunay lemma with `rumi-validate`'s checkers); `uniform_random_is_delaunay` green (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-29 headless: stale doc from [#1234]'s worker filed as CR [#1286] and accepted (not Core, keeps every invariant), fixed by [#1287] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: CR [#1288] accepted: `tetrahedralize` seeded with the first four input points, so the grid (collinear prefix) and the cube with centre (a face first) return `Coplanar` ([#1274]'s case); the seed choice is [#1289], before [#1235]. Not Core, keeps every invariant; a CR on the seed tet, not on the perturbation scheme or the point location, so kill criterion V does not trip (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: stale doc from [#1235]'s worker filed as CR [#1291] and accepted (not Core, keeps every invariant), fixed by [#1292] (row: Split, CR triage, commit order, wave dispatch).
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1208]: https://github.com/ELEOptics/rumi/issues/1208
@@ -227,3 +229,5 @@ Demo: `cargo test -p rumi-mesh-tet --test acceptance` all green (grid, sphere, c
 [#1286]: https://github.com/ELEOptics/rumi/issues/1286
 [#1288]: https://github.com/ELEOptics/rumi/issues/1288
 [#1289]: https://github.com/ELEOptics/rumi/issues/1289
+[#1291]: https://github.com/ELEOptics/rumi/issues/1291
+[#1292]: https://github.com/ELEOptics/rumi/issues/1292
