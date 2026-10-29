@@ -415,8 +415,10 @@ mod tests {
 
     #[test]
     fn a_23_whose_apex_segment_misses_the_shared_triangle_is_refused() {
-        // Apexes at (3, 0, +-1): the segment between them meets z = 0 at (3, 0, 0), outside the
-        // triangle of circumradius 1, so a 2-3 would make a flat or inverted tet.
+        // Apexes at (3, 0, +-1). Node 0 = (1, 0, 0) lies inside tet {1, 2, 3, 4}, so the Delaunay
+        // store is four tets around node 0, not two sharing the triangle of circumradius 1. The
+        // `.find` takes the first shared facet (012, 014 or 024), but the union of any two tets
+        // in that star is non-convex, so a 2-3 on any facet they share is refused.
         let mut pts = bipyramid(1.);
         pts[3] = p(3., 0., 1.);
         pts[4] = p(3., 0., -1.);
