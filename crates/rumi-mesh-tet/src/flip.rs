@@ -405,12 +405,32 @@ mod tests {
     }
 
     #[test]
-    fn a_flip_that_would_make_a_flat_or_inverted_tet_is_refused() {
-        // Flat: the apexes are so close that the segment between them misses the triangle's interior
-        // for a 2-3 only when it does not cross; here it does, so a 3-2 of a two-tet store has no ring.
+    fn a_32_on_an_edge_the_store_does_not_have_is_refused() {
+        // Apexes 3 and 4 share no edge in a two-tet store, so `edge_ring` has no ring to return.
         let mut t = delaunay(&bipyramid(2.)).unwrap();
         let before = t.tets.clone();
         assert!(!t.flip32(0, 3, 4));
+        assert_eq!(t.tets, before);
+    }
+
+    #[test]
+    fn a_23_whose_apex_segment_misses_the_shared_triangle_is_refused() {
+        // Apexes at (3, 0, +-1): the segment between them meets z = 0 at (3, 0, 0), outside the
+        // triangle of circumradius 1, so a 2-3 would make a flat or inverted tet.
+        let mut pts = bipyramid(1.);
+        pts[3] = p(3., 0., 1.);
+        pts[4] = p(3., 0., -1.);
+        let mut t = delaunay(&pts).unwrap();
+        let (id, i) = (0..t.tets.len())
+            .filter(|&id| !t.tets[id].is_ghost())
+            .flat_map(|id| (0..4).map(move |i| (id, i)))
+            .find(|&(id, i)| {
+                let u = &t.tets[t.tets[id].adj[i] as usize];
+                !u.is_ghost() && u.v.contains(&3) != t.tets[id].v.contains(&3)
+            })
+            .expect("two finite tets share a facet");
+        let before = t.tets.clone();
+        assert!(!t.flip23(id as TetId, i));
         assert_eq!(t.tets, before);
     }
 
