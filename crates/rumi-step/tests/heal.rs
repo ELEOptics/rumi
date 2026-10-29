@@ -147,6 +147,15 @@ fn gap_fixture_heals_and_reports() {
         "moved {} mm, gap.py moved {MOVED_MM} mm",
         moved.distance.value()
     );
+    // It is the vertex gap.py moved: the cube's (0, 0, 10) corner, shifted MOVED_MM in +z.
+    let expected = [0.0, 0.0, 10.0 + MOVED_MM];
+    let before = [moved.before.x, moved.before.y, moved.before.z].map(|c| c.value());
+    for (axis, (b, e)) in before.iter().zip(expected).enumerate() {
+        assert!(
+            (b - e).abs() <= eps,
+            "moved.before axis {axis} is {b} mm, gap.py's shifted corner has {e} mm"
+        );
+    }
     // The vertex keeps the import tolerance: it was moved, not widened.
     let v = &brep.vertices()[moved.vertex as usize];
     assert_eq!(
