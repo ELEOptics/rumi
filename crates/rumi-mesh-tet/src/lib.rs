@@ -48,7 +48,8 @@ pub enum TetError {
 /// Refused before insertion: fewer than four points is `TooFewPoints`, two points within `COINCIDENT`
 /// is `Coincident`, and a set with no volume is `Coplanar`. The seed tet is the first affinely independent
 /// quadruple in input order and the rest are inserted in input order; node `i` of the mesh is `points[i]`.
-/// Other degenerate sets are M3's.
+/// Other degenerate sets (cospherical points, a point on a facet or edge) are meshed: ties are broken by
+/// `insphere_sos`, ordered by input index.
 pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
