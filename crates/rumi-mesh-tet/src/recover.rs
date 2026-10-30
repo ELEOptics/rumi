@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rumi_core::Point3;
+use rumi_core::tolerance::PLANAR_SNAP;
+use rumi_core::{Length, Point3};
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_predicates::Orientation;
 
@@ -68,8 +69,9 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     if let Some((e, n)) = uses.iter().find(|(_, n)| **n != 2) {
         return Err(invalid(format!("edge {e:?} is in {n} triangles, not 2")));
     }
-    let mut tri = crate::delaunay(&surface.nodes)?;
     let mut work = surface.clone();
+    planarize(&mut work);
+    let mut tri = crate::delaunay(&work.nodes)?;
     let mut steiner: Vec<Steiner> = Vec::new();
     let cap = 4 * tris.len();
     let mut st = EdgeState::default();
@@ -189,6 +191,52 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
     Ok(Recovered { mesh, steiner })
+}
+
+/// Spec E4-07 step 1: per tag in string order and per axis, when the tag's nodes spread over at most
+/// `PLANAR_SNAP` on that axis and are not all equal, set them to the majority value (ties to the least). A node
+/// already snapped on that axis by an earlier tag keeps its value. Indices are kept.
+fn planarize(surface: &mut SurfaceMesh) {
+    let get = |p: &Point3, axis: usize| [p.x, p.y, p.z][axis].value();
+    let mut snapped = vec![[false; 3]; surface.nodes.len()];
+    for tris in surface.boundary.values() {
+        let nodes: BTreeSet<usize> = tris.iter().flatten().copied().collect();
+        for axis in [0, 1, 2] {
+            let vals: Vec<f64> = nodes
+                .iter()
+                .map(|&n| get(&surface.nodes[n], axis))
+                .collect();
+            let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if hi == lo || hi - lo > PLANAR_SNAP.length().value() {
+                continue;
+            }
+            // Majority by exact value; the sorted order makes a tie fall to the least.
+            let mut sorted = vals.clone();
+            sorted.sort_by(f64::total_cmp);
+            let (mut best, mut best_n) = (sorted[0], 0);
+            let mut i = 0;
+            while i < sorted.len() {
+                let n = sorted[i..].iter().take_while(|&&v| v == sorted[i]).count();
+                if n > best_n {
+                    (best, best_n) = (sorted[i], n);
+                }
+                i += n;
+            }
+            for &n in &nodes {
+                if snapped[n][axis] {
+                    continue;
+                }
+                snapped[n][axis] = true;
+                let q = &mut surface.nodes[n];
+                match axis {
+                    0 => q.x = Length::new(best),
+                    1 => q.y = Length::new(best),
+                    _ => q.z = Length::new(best),
+                }
+            }
+        }
+    }
 }
 
 /// Whether none of the tags on the edge `a`-`b` is protected.
@@ -768,7 +816,6 @@ pub(crate) fn recover_facets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::Length;
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -1130,5 +1177,26 @@ mod tests {
         }
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
+    }
+
+    // oracle: spec E4-07 step 1 and the ulp-flat table row (triplet solid 0, z = -1.914: z values a few ulps apart).
+    // The bottom face's four nodes carry three z values within 1e-15 mm; planarize puts them on the majority.
+    #[test]
+    fn an_ulp_flat_axis_face_is_planarized() {
+        let z0 = -1.914_f64;
+        let up = f64::from_bits(z0.to_bits() - 1); // next toward +0 for a negative value
+        let up2 = f64::from_bits(z0.to_bits() - 2);
+        let mut s = box_surface();
+        for (n, z) in [(0, z0), (2, z0), (6, up), (4, up2)] {
+            s.nodes[n].z = Length::new(z);
+        }
+        for n in [1, 3, 5, 7] {
+            s.nodes[n].z = Length::new(1.0);
+        }
+        let r = recover(&s, &[]).unwrap();
+        for n in [0, 2, 4, 6] {
+            assert_eq!(r.mesh.nodes[n].z.value(), z0, "node {n}");
+        }
+        assert!(r.steiner.is_empty());
     }
 }

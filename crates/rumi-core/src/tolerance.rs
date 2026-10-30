@@ -146,6 +146,13 @@ pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 /// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
 pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 
+/// The planarize snap of boundary recovery (spec E4-07, step 1): the largest spread of one coordinate over the
+/// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
+/// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about
+/// 1e-13 mm, so an ulp-flat face is caught), and far below `COINCIDENT` (1e-6 mm) and `MESH_CHORD` (0.01 mm), so
+/// no real feature is flattened.
+pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
+
 /// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
 /// of one triangle. 0.3 rad (angle). For chord s and radius R the sag rule gives a corner angle
 /// theta = sqrt(8 s / R), which equals 0.3 rad only at R = 0.9 mm, so the angle binds on the finest features
@@ -360,6 +367,14 @@ mod tests {
     fn facet_sag_is_between_probe_and_a_millimetre() {
         assert!(PROBE < FACET_SAG);
         assert!(FACET_SAG.length().value() < 1.0);
+    }
+
+    #[test]
+    fn planar_snap_is_between_float_noise_and_coincident() {
+        // Above the round-off of a coordinate on a 1 m part (about 1e-13 mm), far below COINCIDENT and MESH_CHORD.
+        assert!(PLANAR_SNAP.length().value() > 1e-13);
+        assert!(PLANAR_SNAP.length().value() * 100.0 < COINCIDENT.length().value());
+        assert!(PLANAR_SNAP < MESH_CHORD);
     }
 
     #[test]
