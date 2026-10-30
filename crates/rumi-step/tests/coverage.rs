@@ -58,21 +58,17 @@ fn json<T: for<'de> Deserialize<'de>>(name: &str) -> T {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// Plan #1366 O1: the boss (two `TOROIDAL_SURFACE`s, the concave (6, 1) and the convex (4, 1)) reads, passes
-/// `validate()`, matches the oracle's counts and both box tiers (spec E3-06 "Bounding box"), and its area, volume and
-/// centroid match OCCT; the volume also matches the Pappus closed form. The solid's planar faces bounded by circles
-/// have fitted pcurves, so the mass tier is `MASS_OCCT_BSPLINE_REL` (ADR-0029).
-#[test]
-fn boss_matches_the_oracle() {
-    let stem = "boss";
-    let bytes = std::fs::read(fixtures().join("boss.step")).unwrap();
+/// Reads `fixtures/step/<stem>.step` and checks it against `<stem>.oracle.json` and `<stem>.mass.json`: validate,
+/// counts, both box tiers, and area, volume and centroid at `MASS_OCCT_BSPLINE_REL`. Returns rumi's volume.
+fn matches_oracle(stem: &str) -> f64 {
+    let bytes = std::fs::read(fixtures().join(format!("{stem}.step"))).unwrap();
     let model =
         rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
     for s in &model.solids {
         let report = s.brep.validate();
         assert!(report.is_pass(), "{stem}: {report}");
     }
-    let r: Record = json("boss.oracle.json");
+    let r: Record = json(&format!("{stem}.oracle.json"));
     let summary = model.summary().unwrap();
     assert_eq!(summary.free_curves, r.free_curves, "{stem}");
     assert_eq!(r.free_curves, 0, "{stem}");
@@ -113,11 +109,9 @@ fn boss_matches_the_oracle() {
             m.centroid.z.value(),
         ],
     };
-    let occt = &json::<MassRecord>("boss.mass.json").volumes[0];
-    let pi = std::f64::consts::PI;
-    let closed = 2000.0 + 760.0 * pi / 3.0 - pi * pi;
+    let occt = &json::<MassRecord>(&format!("{stem}.mass.json")).volumes[0];
     println!(
-        "boss\n  area     rumi {:.9} OCCT {:.9}\n  volume   rumi {:.9} OCCT {:.9} closed form {closed:.9}\n  centroid rumi {:?} OCCT {:?}",
+        "{stem}\n  area     rumi {:.9} OCCT {:.9}\n  volume   rumi {:.9} OCCT {:.9}\n  centroid rumi {:?} OCCT {:?}",
         got.area, occt.area, got.volume, occt.volume, got.centroid, occt.centroid
     );
     let rel = MASS_OCCT_BSPLINE_REL.ratio().value();
@@ -142,11 +136,34 @@ fn boss_matches_the_oracle() {
             occt.centroid
         );
     }
+    got.volume
+}
+
+/// Plan #1366 O1: the boss (two `TOROIDAL_SURFACE`s, the concave (6, 1) and the convex (4, 1)) reads, passes
+/// `validate()`, matches the oracle's counts and both box tiers (spec E3-06 "Bounding box"), and its area, volume and
+/// centroid match OCCT; the volume also matches the Pappus closed form. The solid's planar faces bounded by circles
+/// have fitted pcurves, so the mass tier is `MASS_OCCT_BSPLINE_REL` (ADR-0029).
+#[test]
+fn boss_matches_the_oracle() {
+    let volume = matches_oracle("boss");
+    let pi = std::f64::consts::PI;
+    let closed = 2000.0 + 760.0 * pi / 3.0 - pi * pi;
+    let rel = MASS_OCCT_BSPLINE_REL.ratio().value();
+    println!("boss closed form {closed:.9}");
     assert!(
-        near(got.volume, closed),
-        "volume {} vs closed form {closed}",
-        got.volume
+        (volume - closed).abs() <= rel * closed.abs().max(1.0),
+        "volume {volume} vs closed form {closed}"
     );
+}
+
+/// Plan #1366 O3: a rational B-spline surface and curve (complex instances) read and match OCCT, counts and both box
+/// tiers included.
+///
+/// oracle: reference OCCT `step_import` (`fixtures/step/rational.oracle.json`, `rational.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1378: rational complex instances are not read yet"]
+fn rational_matches_the_oracle() {
+    matches_oracle("rational");
 }
 
 /// Gmsh 4.15.2 (OCCT 7.8.1), `gmsh.model.occ.addTorus(0, 0, 0, 10, 2)` then `gmsh.write("t.step")`: one face closed
