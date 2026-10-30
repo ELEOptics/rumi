@@ -43,7 +43,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
 rumi_step::read(bytes: &[u8], tolerance: DistTol, checker: impl BrepChecker + Clone + 'static)
     -> Result<StepModel, Error>
 StepModel { solids: Vec<StepSolid>, free_curves: Vec<FreeCurveSet> }
-StepSolid { brep: Brep, product: String, instance: u64 /* MANIFOLD_SOLID_BREP id */, occurrence: Option<u64> /* NAUO id */ }
+StepSolid { brep: Brep, product: String, instance: u64 /* MANIFOLD_SOLID_BREP id */, occurrence: Option<u64> /* NAUO id */,
+  reversed_loops: Vec<u64> /* FACE_BOUND ids the edge-use repair reversed */ }
 FreeCurveSet { id: u64, curves: usize }
 StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary and the oracle comparison"
 ```
@@ -139,6 +140,12 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
 | `ADVANCED_FACE(bounds, surface, same_sense)` | `Face { reversed: !same_sense }`, loops outer first |
 | `CLOSED_SHELL` | `Shell { genus }` ("Genus") |
 | `MANIFOLD_SOLID_BREP` | `Solid { shells: [shell] }`, one `Brep` |
+
+Edge-use repair (shell-wide, CR #1389, #1397). ISO 10303-42 has a closed shell use each edge once each way; a use's
+direction is its `ORIENTED_EDGE` flag against its `FACE_BOUND`'s. Before a shell's faces are built, a loop is
+reversed only when the shell has at least two edges used the same way twice, the loop holds all of them, reversing it
+leaves none, and it is the only such loop. Anything else stays a typed error. `StepSolid::reversed_loops` lists the
+reversed `FACE_BOUND`s (empty for a consistent shell).
 
 - Outer loop. No fixture has a `FACE_OUTER_BOUND`, so the outer loop is decided from the loops. One bound: that
   loop is `Outer`. Several: STEP orients the outer bound counter-clockwise and inner bounds clockwise in the face's
