@@ -134,6 +134,7 @@ closed-form area, volume and centroid side by side, and the whole torus's `Unsup
 | [#1408] | From CR [#1402] (review M1 round 1): `rumi-step` README's Covered line names fillet tori | forced (the README contradicts itself) | `crates/rumi-step/README.md` | review: the site build in the gate |  |
 | [#1403] | Review M1 round 1, backlog pulled in: `11-quirks.md` appends a line correcting [#1369]'s quirk, the concave fillet's plate edge at tube angle +π/2 | append-only file, so a correcting line; considered editing the line, which the append-only rule forbids | `agent_docs/knowledge/11-quirks.md` | review: the site build (oracle: `coords` of (6, 0, 5), atan2(1, 0) = π/2) |  |
 | [#1405] | Review M1 round 1, backlog pulled in: a test that `read` fills `StepSolid::reversed_loops` with `[169]` on `boss.step` | a unit test beside the repair's own because it reads the shipped path end to end; considered asserting in `coverage.rs`, an acceptance file | `crates/rumi-step/src/topology.rs` (tests) | `read_reports_the_boss_reversed_loop` (oracle: CR [#1389]'s count from the file) |  |
+| [#1410] | From CR [#1401] (review M1 round 1; accepted, the user on [#1409]): spec E3-06's `StepSolid` line gains `reversed_loops`, and its Topology section states the shell-wide edge-use repair rule ([#1396], CR [#1397]) | forced (the approved spec no longer matches the shipped API; Core, so the user's `accept`) | `agent_docs/specs/E3-06-step-reader.md` | review: the site build in the gate (oracle: the shipped rule in `topology.rs`, [#1396]) |  |
 
 ### M2: The rational patch reads GitHub: `P1366 M2: Rational B-splines`
 
@@ -186,6 +187,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: review M1 round 1, 4 blocking: CRs [#1399], [#1400], [#1402] accepted as work items [#1406], [#1407], [#1408] in M1; CR [#1401] (spec E3-06 lacks `reversed_loops` and the edge-use repair rule) is Core, escalated to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1403] into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: backlog [#1405] into M1 (row: Split, CR triage, commit order, wave dispatch); backlog [#1404] stays a plain issue (needs a fixture).
+- 2026-10-30 [#1409] (user): accept
+- 2026-10-30 headless: CR [#1401] accepted through [#1409]'s answer, work item [#1410] (spec E3-06: `reversed_loops` and the edge-use repair rule) added to M1 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -232,3 +235,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#1406]: https://github.com/ELEOptics/rumi/issues/1406
 [#1407]: https://github.com/ELEOptics/rumi/issues/1407
 [#1408]: https://github.com/ELEOptics/rumi/issues/1408
+[#1409]: https://github.com/ELEOptics/rumi/issues/1409
+[#1410]: https://github.com/ELEOptics/rumi/issues/1410
