@@ -297,8 +297,8 @@ impl<'a> Geometry<'a> {
         let degree = Self::degree(id, E, base.get(1))?;
         let points = self.point_list(id, E, base.get(2))?;
         let knots = Self::knots(id, E, knotted.get(6), knotted.get(7))?;
-        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_CURVE", 7) {
-            Some(r) => Some(Self::weight_list(id, E, r.get(8), points.len())?),
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_CURVE") {
+            Some(r) => Some(Self::weight_list(id, E, r.first(), points.len())?),
             None => None,
         };
         Curve3D::new(degree, knots, points, weights).map_err(|e| bad(e.to_string()))
@@ -339,8 +339,8 @@ impl<'a> Geometry<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let ku = Self::knots(id, E, knotted.get(8), knotted.get(10))?;
         let kv = Self::knots(id, E, knotted.get(9), knotted.get(11))?;
-        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_SURFACE", 7) {
-            Some(r) => Some(Self::weight_net(id, E, r.get(8), &net)?),
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_SURFACE") {
+            Some(r) => Some(Self::weight_net(id, E, r.first(), &net)?),
             None => None,
         };
         Surface::new(du, dv, ku, kv, net, weights).map_err(|e| bad(e.to_string()))
@@ -382,14 +382,11 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The complex-instance part `name` of `id`, if it has one (`skip` as in [`Geometry::part`]).
-    fn optional_part(&self, id: u64, name: &str, skip: usize) -> Option<Fields<'a>> {
+    /// The parameters of the complex-instance part `name` of `id`, if it has one.
+    fn optional_part(&self, id: u64, name: &str) -> Option<&'a [P]> {
         let inst = self.by_id.get(&id)?;
         let p = inst.parts.iter().find(|p| p.name == name)?;
-        Some(Fields {
-            params: &p.params,
-            shift: skip + 1,
-        })
+        Some(&p.params)
     }
 
     /// One weight per control point of a curve; a count different from `n` or a weight <= 0 is
@@ -1093,6 +1090,22 @@ mod tests {
             g.bspline_surface(2).err(),
             Some(Error::BadParameter { id: 2, .. })
         ));
+    }
+
+    // oracle: STEP complex-instance syntax (ISO 10303-21): a part's parameters are listed without a name
+    // parameter, so the RATIONAL_B_SPLINE_CURVE part of #5 carries the weights list as its only parameter.
+    #[test]
+    fn optional_part_returns_the_named_parts_params() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #5=(BOUNDED_CURVE() RATIONAL_B_SPLINE_CURVE((1.,2.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let r = g.optional_part(5, "RATIONAL_B_SPLINE_CURVE").unwrap();
+        assert!(matches!(r.first(), Some(P::List(w)) if w.len() == 3));
+        assert!(g.optional_part(5, "RATIONAL_B_SPLINE_SURFACE").is_none());
+        assert!(g.optional_part(2, "RATIONAL_B_SPLINE_CURVE").is_none());
+        assert!(g.optional_part(99, "RATIONAL_B_SPLINE_CURVE").is_none());
     }
 
     // oracle: closed-form a degree-2 rational arc with weights (1, sqrt(2)/2, 1) over (1,0), (1,1), (0,1) is
