@@ -1225,7 +1225,7 @@ mod tests {
         );
     }
 
-    // oracle: spec E3-06 error kinds: Dangling is a reference to no instance; an instance that exists but lacks a part is malformed.
+    // oracle: #1433 Behaviour (a complex instance lacking the asked part is BadParameter naming the part; spec E3-06: Dangling is a reference to a missing instance)
     #[test]
     fn complex_instance_missing_a_part_is_bad_parameter() {
         let f = file(
