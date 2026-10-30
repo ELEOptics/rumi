@@ -154,6 +154,8 @@ area, volume and centroid side by side. Proves: O3
 | [#1432] | Review M2 round 1, backlog pulled in: tests for a weight ≤ 0 and a curve weight-count mismatch, each matching `BadParameter`'s detail | tests in `geometry.rs`'s test module beside the rational tests; considered `coverage.rs`, which reads fixtures only | `crates/rumi-step/src/geometry.rs` | `rational_weight_not_positive_is_bad_parameter`, `rational_weight_count_mismatch_is_bad_parameter` | [#1437] |
 | [#1433] | Review M2 round 1, backlog pulled in: a complex instance lacking the asked part is `BadParameter` naming the part, not `Dangling`; an absent id stays `Dangling` | `part()` tells the two cases apart, because it already has the instance; considered a new error variant, which changes `rumi-core`'s error type (Core) | `crates/rumi-step/src/geometry.rs` | `complex_instance_missing_a_part_is_bad_parameter` | [#1432] |
 | [#1434] | Review M2 round 1, backlog pulled in: `rumi-step` README's Test section names `tests/coverage.rs` (O1–O3) | the reviewer's sentence | `crates/rumi-step/README.md` | review: the site build in the gate | none |
+| [#1438] | Review M2 round 2, backlog pulled in (findings 1 and 3): a wrong-kind instance in `geometry.rs` (`get`, `part()`'s simple arm) is `Unsupported` naming its first part, as spec E3-06's error table and `topology.rs::entity` say; an absent id stays `Dangling`; `part()`'s leftover `dangling` binding goes | `topology.rs::entity`'s form, because the spec names it; considered `BadParameter`, which the spec keeps for a parameter outside its domain | `crates/rumi-step/src/geometry.rs` | `wrong_kind_instance_is_unsupported` | none |
+| [#1439] | Review M2 round 2, backlog pulled in (finding 2): `complex_instance_missing_a_part_is_bad_parameter`'s `oracle:` line names #1433's Behaviour, not a spec rule E3-06 lacks | the reviewer's line | `crates/rumi-step/src/geometry.rs` (comment) | review: the line names #1433 | none |
 
 ## Risks and spikes
 
@@ -203,6 +205,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: CR [#1424] accepted through [#1428]'s answer, work item [#1429] (spec E3-06's B-spline rows name the rational complex instances) added to M2 before [#1378] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: review M2 round 1, 2 blocking: CRs [#1430], [#1431] accepted as work items [#1436], [#1437] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: backlog [#1432], [#1433], [#1434] into M2 (row: Split, CR triage, commit order, wave dispatch); backlog [#1435] (spec E3-06 wording, Core) stays a plain issue.
+- 2026-10-30 headless: review M2 round 2, 0 blocking; CRs [#1423], [#1424], [#1430], [#1431] fixed. Backlog findings 1 and 3 into M2 as [#1438], finding 2 as [#1439] (row: Split, CR triage, commit order, wave dispatch); M2 stays unticked until a round pulls nothing in.
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -264,3 +267,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#1435]: https://github.com/ELEOptics/rumi/issues/1435
 [#1436]: https://github.com/ELEOptics/rumi/issues/1436
 [#1437]: https://github.com/ELEOptics/rumi/issues/1437
+[#1438]: https://github.com/ELEOptics/rumi/issues/1438
+[#1439]: https://github.com/ELEOptics/rumi/issues/1439
