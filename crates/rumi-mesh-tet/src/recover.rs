@@ -72,6 +72,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     let mut work = surface.clone();
     let mut steiner: Vec<Steiner> = Vec::new();
     let cap = 4 * tris.len();
+    let mut st = EdgeState::default();
     loop {
         let tris: Vec<[u32; 3]> = work
             .boundary
@@ -80,7 +81,14 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
             .map(|t| t.map(|i| i as u32))
             .collect();
         let edges = surface_edges(&work);
-        let missing = recover_edges(&mut tri, &edges);
+        // A Steiner split keeps every recovered edge but the one it splits, so only the unmarked ones are
+        // recovered again; the rest stay marked.
+        let todo: Vec<[u32; 2]> = edges
+            .iter()
+            .copied()
+            .filter(|e| !st.marked.contains(e))
+            .collect();
+        let missing = recover_edges_marked(&mut tri, &todo, &mut st);
         let split = if missing.is_empty() {
             let missing = recover_facets(&mut tri, &tris, &edges);
             let Some(&first) = missing.first() else {
@@ -148,6 +156,9 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
                 "Steiner point on {a}-{b} cannot be inserted: it lies on a node, a recovered surface triangle or edge, or makes a tet flat"
             )));
         }
+        st.marked.remove(&[a, b]);
+        st.stuck.remove(&[a, b]);
+        st.split();
         work.nodes.push(at);
         for tris in work.boundary.values_mut() {
             *tris = tris
@@ -377,10 +388,43 @@ impl Triangulation {
     /// it and is not through a vertex of it).
     fn crossings(&self, a: u32, b: u32) -> (Vec<(TetId, usize)>, Vec<[u32; 2]>) {
         let (mut facets, mut edges) = (Vec::new(), Vec::new());
+        // The tets the segment passes through form a chain from the star of `a`: start there and go on
+        // across the facets of every tet that has a crossing, rather than testing every tet of the store.
+        let mut seen: HashSet<TetId> = HashSet::new();
+        let mut work: Vec<TetId> = Vec::new();
         for (id, tet) in self.tets.iter().enumerate() {
-            if tet.is_ghost() {
-                continue;
+            if tet.v.contains(&a) && !tet.is_ghost() {
+                seen.insert(id as TetId);
+                work.push(id as TetId);
             }
+        }
+        while let Some(id) = work.pop() {
+            if self.scan_tet(id, a, b, &mut facets, &mut edges) {
+                for n in self.tets[id as usize].adj {
+                    if !self.tets[n as usize].is_ghost() && seen.insert(n) {
+                        work.push(n);
+                    }
+                }
+            }
+        }
+        facets.sort_unstable();
+        edges.sort_unstable();
+        edges.dedup();
+        (facets, edges)
+    }
+
+    /// Record what the segment `a`-`b` crosses in finite tet `id`; whether it crosses anything.
+    fn scan_tet(
+        &self,
+        id: TetId,
+        a: u32,
+        b: u32,
+        facets: &mut Vec<(TetId, usize)>,
+        edges: &mut Vec<[u32; 2]>,
+    ) -> bool {
+        let tet = &self.tets[id as usize];
+        let (n_facets, n_edges) = (facets.len(), edges.len());
+        {
             for i in 0..4 {
                 let [p, q, r] = facet(tet.v, i);
                 let w = tet.v[i];
@@ -415,7 +459,7 @@ impl Triangulation {
                         ss.iter().filter(|&&s| s == Orientation::Zero).count(),
                     );
                     if pos == 3 || neg == 3 {
-                        facets.push((id as TetId, i));
+                        facets.push((id, i));
                     } else if zero == 1 && (pos == 2 || neg == 2) {
                         let k = ss.iter().position(|&s| s == Orientation::Zero).unwrap();
                         let (x, y) = [(p, q), (q, r), (r, p)][k];
@@ -424,9 +468,7 @@ impl Triangulation {
                 }
             }
         }
-        edges.sort_unstable();
-        edges.dedup();
-        (facets, edges)
+        facets.len() > n_facets || edges.len() > n_edges
     }
 
     /// One flip that removes something the segment `a`-`b` crosses; `false` if none applies.
@@ -459,9 +501,9 @@ impl Triangulation {
         facets.into_iter().any(|(t, i)| self.flip23(t, i))
     }
 
-    /// The number of distinct finite tets the segment `a`-`b` passes through: those across a crossed
+    /// The distinct finite tets the segment `a`-`b` passes through: those across a crossed
     /// facet or around a crossed edge.
-    fn crossed_tets(&self, a: u32, b: u32) -> usize {
+    fn crossed_set(&self, a: u32, b: u32) -> HashSet<TetId> {
         let (facets, edges) = self.crossings(a, b);
         let mut tets: HashSet<TetId> = HashSet::new();
         for (t, i) in facets {
@@ -474,12 +516,39 @@ impl Triangulation {
             }
         }
         tets.retain(|&t| !self.tets[t as usize].is_ghost());
-        tets.len()
+        tets
+    }
+
+    /// The number of distinct finite tets the segment `a`-`b` passes through.
+    fn crossed_tets(&self, a: u32, b: u32) -> usize {
+        self.crossed_set(a, b).len()
+    }
+
+    /// The tets the segment `a`-`b` passes through, as sorted vertex quadruples (stable across the id
+    /// reuse of flips), sorted.
+    fn crossed_keys(&self, a: u32, b: u32) -> Vec<[u32; 4]> {
+        let mut keys: Vec<[u32; 4]> = self
+            .crossed_set(a, b)
+            .into_iter()
+            .map(|t| {
+                let mut v = self.tets[t as usize].v;
+                v.sort_unstable();
+                v
+            })
+            .collect();
+        keys.sort_unstable();
+        keys
     }
 
     /// Recover the edge `a`-`b` by flips that spare the `marked` edges; `true` if it is in the
     /// triangulation after.
-    fn recover_edge(&mut self, a: u32, b: u32, marked: &HashSet<[u32; 2]>) -> bool {
+    fn recover_edge(
+        &mut self,
+        a: u32,
+        b: u32,
+        marked: &HashSet<[u32; 2]>,
+        version: &mut u64,
+    ) -> bool {
         if self.find_edge(a, b).is_some() {
             return true;
         }
@@ -491,6 +560,7 @@ impl Triangulation {
             if !self.flip_one_crossing(a, b, marked) {
                 return false;
             }
+            *version += 1;
         }
         self.find_edge(a, b).is_some()
     }
@@ -499,17 +569,80 @@ impl Triangulation {
 /// Recover each of `edges` (sorted node-index pairs) in `tri` by flips, in order, retrying the missing ones
 /// while a pass recovers any; the edges flips cannot recover, in input order. Every edge present or recovered is marked and no later flip removes it. No
 /// Steiner point is added.
+#[cfg(test)]
 pub(crate) fn recover_edges(tri: &mut Triangulation, edges: &[[u32; 2]]) -> Vec<[u32; 2]> {
-    let mut marked = HashSet::new();
+    recover_edges_marked(tri, edges, &mut EdgeState::default())
+}
+
+/// What `recover` keeps between its rounds of edge recovery: a Steiner split keeps every recovered edge
+/// but the one it splits, so a recovered edge stays marked and is not recovered again; and an edge flips
+/// failed on is retried only once a tet it crosses is gone, because the same tets give the same flips.
+#[derive(Default)]
+struct EdgeState {
+    /// Edges recovered or present: never flipped away.
+    marked: HashSet<[u32; 2]>,
+    /// Counts the changes to the store made through this state.
+    version: u64,
+    /// Per failed edge: the tets (vertex quadruples) it crossed when it failed.
+    stuck: HashMap<[u32; 2], Vec<[u32; 4]>>,
+    /// The finite tets as vertex quadruples at `live_version`.
+    live: HashSet<[u32; 4]>,
+    live_version: Option<u64>,
+}
+
+impl EdgeState {
+    /// Whether every tet `edge` crossed when flips failed on it is still in the store.
+    fn unchanged(&mut self, tri: &Triangulation, edge: [u32; 2]) -> bool {
+        let Some(sig) = self.stuck.get(&edge) else {
+            return false;
+        };
+        if self.live_version != Some(self.version) {
+            self.live = tri
+                .tets
+                .iter()
+                .filter(|t| !t.is_ghost())
+                .map(|t| {
+                    let mut v = t.v;
+                    v.sort_unstable();
+                    v
+                })
+                .collect();
+            self.live_version = Some(self.version);
+        }
+        sig.iter().all(|k| self.live.contains(k))
+    }
+
+    /// A Steiner split changed the store.
+    fn split(&mut self) {
+        self.version += 1;
+    }
+}
+
+/// [`recover_edges`] with the state kept by the caller across calls.
+fn recover_edges_marked(
+    tri: &mut Triangulation,
+    edges: &[[u32; 2]],
+    st: &mut EdgeState,
+) -> Vec<[u32; 2]> {
     let mut missing: Vec<[u32; 2]> = edges.to_vec();
     // A flip that recovers one edge can unblock an earlier one (a 4-4 shortens another edge's ring), so the
     // missing edges are retried in order until a pass recovers none.
     loop {
         let before = missing.len();
         missing.retain(|&[a, b]| {
-            let ok = tri.recover_edge(a, b, &marked);
+            let e = [a.min(b), a.max(b)];
+            if st.unchanged(tri, e) {
+                return true;
+            }
+            let ok = tri.recover_edge(a, b, &st.marked, &mut st.version);
             if ok {
-                marked.insert([a.min(b), a.max(b)]);
+                st.marked.insert(e);
+                st.stuck.remove(&e);
+            } else {
+                let keys = tri.crossed_keys(a, b);
+                if !keys.is_empty() {
+                    st.stuck.insert(e, keys);
+                }
             }
             !ok
         });
