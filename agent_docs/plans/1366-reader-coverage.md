@@ -1,6 +1,6 @@
 # Plan [#1366]: Reader coverage: the torus and rational B-splines
 
-Status: approved 2026-10-29
+Status: done 2026-10-30
 Branch: `plan/1366-reader-coverage` PR: [#1379] Depends on: none Roadmap: `agent_docs/roadmap.md`, row Y
 
 ## Problem
@@ -208,6 +208,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: review M2 round 2, 0 blocking; CRs [#1423], [#1424], [#1430], [#1431] fixed. Backlog findings 1 and 3 into M2 as [#1438], finding 2 as [#1439] (row: Split, CR triage, commit order, wave dispatch); M2 stays unticked until a round pulls nothing in.
 - 2026-10-30 headless: review M2 round 3: 0 blocking, nothing pulled in; [#1438], [#1439] done.
 - 2026-10-30 headless: M2 accepted, every acceptance test's oracle is a machine oracle (`reference` OCCT, `spec` E3-06) (row: milestone acceptance within the plan).
+- 2026-10-30 headless: plan end. `CLAUDE.md` commands re-verified: `scripts/setup.sh`, `scripts/check.sh` (full gate green, and `--fast` exists), `scripts/push.sh`, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py`, `docs/agent-guide.md` exist, and `rumi tools` lists the tools; roadmap row Y marked done.
+- 2026-10-30 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060

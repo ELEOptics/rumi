@@ -1,11 +1,11 @@
 # ADR-0033: Rational B-splines read; rational_bspline_is_unsupported expects BadParameter
 
-Status: proposed
+Status: accepted
 Date: 2026-10-30
 
 Plan: #1366 (reader coverage), milestone M2; spec E3-06 as amended (#1368). This is ADR-0011's ADR for the changed
 expected value of `rational_bspline_is_unsupported`; accepted when the user applies `tests-changed-approved` to the
-plan PR.
+plan PR. Accepted: the user applied it to PR #1379 on 2026-10-30.
 
 ## Context
 
