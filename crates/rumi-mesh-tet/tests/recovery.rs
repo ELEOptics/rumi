@@ -3,32 +3,20 @@
 //!
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 5, with `rumi-validate`'s checkers
 //! fixture fixtures/step/bar.step
+//!
+//! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
+//! protected, every Steiner point the chord midpoint of an unprotected edge.
+//! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
 
 mod surface;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use rumi_mesh::SurfaceMesh;
 use rumi_mesh_tet::recover;
 use rumi_validate::Validate;
 
-/// The triangles of each tag as sets of sorted node triples.
-fn tag_sets(boundary: &BTreeMap<String, Vec<[usize; 3]>>) -> BTreeMap<&str, BTreeSet<[usize; 3]>> {
-    boundary
-        .iter()
-        .map(|(tag, tris)| {
-            let set = tris
-                .iter()
-                .map(|t| {
-                    let mut t = *t;
-                    t.sort_unstable();
-                    t
-                })
-                .collect();
-            (tag.as_str(), set)
-        })
-        .collect()
-}
+use surface::{refine, rename_opt, tag_sets};
 
 fn bar() -> SurfaceMesh {
     let (_, mut surfaces) = surface::read("bar");
@@ -54,4 +42,90 @@ fn bar_recovers_without_steiner_points() {
     assert!(report.is_pass(), "{:?}", report.violations());
     assert!(r.steiner.is_empty(), "{:?}", r.steiner);
     assert_eq!(tag_sets(&r.mesh.boundary), tag_sets(&s.boundary));
+}
+
+#[test]
+fn the_triplet_probes_rename_six_distinct_keys() {
+    let (model, mut surfaces) = surface::read("triplet");
+    let renamed = rename_opt("triplet", &model, &mut surfaces);
+    assert_eq!(renamed.len(), 6);
+    let distinct: BTreeSet<_> = renamed.iter().map(|r| (r.solid, r.from.as_str())).collect();
+    assert_eq!(distinct.len(), 6, "{renamed:?}");
+}
+
+#[test]
+fn the_cooke_probes_rename_four_distinct_keys() {
+    let (model, mut surfaces) = surface::read("Cooke Triplet Barrel Demo");
+    let renamed = rename_opt("Cooke Triplet Barrel Demo", &model, &mut surfaces);
+    assert_eq!(renamed.len(), 4);
+    let distinct: BTreeSet<_> = renamed.iter().map(|r| (r.solid, r.from.as_str())).collect();
+    assert_eq!(distinct.len(), 4, "{renamed:?}");
+}
+
+/// Recovers every solid of `stem` with every `opt:` tag protected and checks it against the policy; prints
+/// each solid's Steiner list.
+fn recovers_under_the_policy(stem: &str) {
+    let (model, mut surfaces) = surface::read(stem);
+    rename_opt(stem, &model, &mut surfaces);
+    for (k, s) in surfaces.iter().enumerate() {
+        let protected: Vec<&str> = s
+            .boundary
+            .keys()
+            .map(String::as_str)
+            .filter(|t| t.starts_with("opt:"))
+            .collect();
+        let r = recover(s, &protected).unwrap_or_else(|e| panic!("{stem} solid {k}: {e}"));
+        println!("{stem} solid {k}: {} Steiner points", r.steiner.len());
+        for (i, p) in r.steiner.iter().enumerate() {
+            println!("  {i}: {:?} on {}", p.at, p.tag);
+        }
+        let report = r.mesh.validate();
+        assert!(
+            report.is_pass(),
+            "{stem} solid {k}: {:?}",
+            report.violations()
+        );
+        let refined = refine(s, &r.steiner);
+        assert_eq!(
+            tag_sets(&r.mesh.boundary),
+            tag_sets(&refined),
+            "{stem} solid {k}: boundary is not the input refined by the Steiner points"
+        );
+        let n = s.nodes.len();
+        assert_eq!(
+            r.mesh.nodes.len(),
+            n + r.steiner.len(),
+            "{stem} solid {k}: node count"
+        );
+        for (i, p) in r.steiner.iter().enumerate() {
+            assert_eq!(
+                r.mesh.nodes[n + i],
+                p.at,
+                "{stem} solid {k}: Steiner node {i}"
+            );
+        }
+        for (tag, tris) in r
+            .mesh
+            .boundary
+            .iter()
+            .filter(|(t, _)| t.starts_with("opt:"))
+        {
+            assert!(
+                tris.iter().flatten().all(|&v| v < n),
+                "{stem} solid {k}: {tag} has a Steiner node"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "#1320: recover has no Steiner points until #1319"]
+fn triplet_solids_recover_under_the_policy() {
+    recovers_under_the_policy("triplet");
+}
+
+#[test]
+#[ignore = "#1321: recover has no Steiner points until #1319"]
+fn cooke_solids_recover_under_the_policy() {
+    recovers_under_the_policy("Cooke Triplet Barrel Demo");
 }
