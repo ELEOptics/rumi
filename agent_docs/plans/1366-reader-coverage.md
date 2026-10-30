@@ -149,6 +149,11 @@ area, volume and centroid side by side. Proves: O3
 | [#1377] | Rational complex instances: a `part(id, name)` accessor beside `get` that finds a named part in a simple or complex instance (a complex part has no name parameter, so the offsets shift by one); `bspline_curve` and `bspline_surface` read the `B_SPLINE_*` part's degree and points, the `*_WITH_KNOTS` part's multiplicities and knots, and the `RATIONAL_*` part's weights, which they pass to `Curve3D::new` and `Surface::new`; simple instances as today; a weight list whose shape differs from the control net, or a weight ≤ 0, is `BadParameter`, checked before the constructor; `rational_bspline_is_unsupported` expects `BadParameter` and its oracle comment cites ADR-0033 | a by-name part accessor (critic finding 13) because the curve and surface then read their parts with no separate complex-instance reader; considered a flag on `bspline_params`, which cannot reach a complex instance's split parameters (Constraints) | `crates/rumi-step/src/geometry.rs` | `rational_quarter_circle_reads` (oracle: closed-form a degree-2 arc with weights (1, √2/2, 1) and points (1,0), (1,1), (0,1): its midpoint is (√2/2, √2/2)), `rational_surface_reads_its_weights` (oracle: closed-form a quarter-cylinder patch as a complex instance: points at r = 1), `rational_bspline_is_unsupported` changed | [#1375], [#1368]; the PR carries `tests-changed-approved` |
 | [#1429] | Spec E3-06 (CR [#1424]): the `B_SPLINE_CURVE_WITH_KNOTS` and `B_SPLINE_SURFACE_WITH_KNOTS` rows say non-rational as a simple instance, a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row | the CR's wording, one qualifier per row, because the `RATIONAL_B_SPLINE_*` row already states the reading; considered merging the rows, which rewrites approved text beyond the contradiction | `agent_docs/specs/E3-06-step-reader.md` | review: `grep -n "non-rational"` shows both rows qualified; the site build in the full gate | none |
 | [#1378] | Unskip O3; `rumi-step` README: the rational lines (CR [#1423]: lines 7, 45 and 54 still call them unsupported) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/coverage.rs`, `crates/rumi-step/README.md` | `rational_matches_the_oracle` | all above |
+| [#1436] | From CR [#1430] (review M2 round 1): `fixtures/README.md`'s `<stem>.props.json` row excepts `gap`, `boss` and `rational`, which have no Onshape part | the reviewer's wording, because it names the files as they are | `fixtures/README.md` | review: `ls fixtures/step/*.props.json` matches the row; the site build in the gate | none |
+| [#1437] | From CR [#1431] (review M2 round 1): `optional_part(id, name)` returns the part's params with no `skip`; the curve and surface read the weights from `r.first()` | the reviewer's sketch, because it removes the 7/8 offsets that break `Fields`' contract and adds nothing; considered `skip` 5 and `get(6)`, which keeps the offsets | `crates/rumi-step/src/geometry.rs` | refactor under `rational_quarter_circle_reads`, `rational_surface_reads_its_weights`, `rational_bspline_is_unsupported`, `rational_matches_the_oracle` | none |
+| [#1432] | Review M2 round 1, backlog pulled in: tests for a weight ≤ 0 and a curve weight-count mismatch, each matching `BadParameter`'s detail | tests in `geometry.rs`'s test module beside the rational tests; considered `coverage.rs`, which reads fixtures only | `crates/rumi-step/src/geometry.rs` | `rational_weight_not_positive_is_bad_parameter`, `rational_weight_count_mismatch_is_bad_parameter` | [#1437] |
+| [#1433] | Review M2 round 1, backlog pulled in: a complex instance lacking the asked part is `BadParameter` naming the part, not `Dangling`; an absent id stays `Dangling` | `part()` tells the two cases apart, because it already has the instance; considered a new error variant, which changes `rumi-core`'s error type (Core) | `crates/rumi-step/src/geometry.rs` | `complex_instance_missing_a_part_is_bad_parameter` | [#1432] |
+| [#1434] | Review M2 round 1, backlog pulled in: `rumi-step` README's Test section names `tests/coverage.rs` (O1–O3) | the reviewer's sentence | `crates/rumi-step/README.md` | review: the site build in the gate | none |
 
 ## Risks and spikes
 
@@ -196,6 +201,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: [#1377] done; stale-doc CR [#1423] (README calls rational B-splines unsupported) accepted into [#1378], which already lists the README; stale-doc CR [#1424] (spec E3-06's B-spline rows say non-rational) is Core, escalated to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1428] (user): accept
 - 2026-10-30 headless: CR [#1424] accepted through [#1428]'s answer, work item [#1429] (spec E3-06's B-spline rows name the rational complex instances) added to M2 before [#1378] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 headless: review M2 round 1, 2 blocking: CRs [#1430], [#1431] accepted as work items [#1436], [#1437] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 headless: backlog [#1432], [#1433], [#1434] into M2 (row: Split, CR triage, commit order, wave dispatch); backlog [#1435] (spec E3-06 wording, Core) stays a plain issue.
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -249,3 +256,11 @@ One bullet per entry (bare lines render as one paragraph).
 [#1424]: https://github.com/ELEOptics/rumi/issues/1424
 [#1428]: https://github.com/ELEOptics/rumi/issues/1428
 [#1429]: https://github.com/ELEOptics/rumi/issues/1429
+[#1430]: https://github.com/ELEOptics/rumi/issues/1430
+[#1431]: https://github.com/ELEOptics/rumi/issues/1431
+[#1432]: https://github.com/ELEOptics/rumi/issues/1432
+[#1433]: https://github.com/ELEOptics/rumi/issues/1433
+[#1434]: https://github.com/ELEOptics/rumi/issues/1434
+[#1435]: https://github.com/ELEOptics/rumi/issues/1435
+[#1436]: https://github.com/ELEOptics/rumi/issues/1436
+[#1437]: https://github.com/ELEOptics/rumi/issues/1437
