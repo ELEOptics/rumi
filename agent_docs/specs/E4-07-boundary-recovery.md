@@ -1,10 +1,12 @@
 # E4-07 ([#1311]): Boundary recovery
 
-- Status: approved 2026-10-29 (the user on [#1324], ADR-0012; plan [#1310])
+- Status: approved 2026-10-29 (the user on [#1324], ADR-0012; plan [#1310]). Amended 2026-10-30: step 3 gains edge
+  removal and steps 4 and 5 use it (CR [#1413], accepted by the user on [#1414], option a; item [#1416]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
-  polyhedron with no tetrahedralization without a Steiner point); ch. 4, the Delaunay lemma, as in E4-06. The
+  polyhedron with no tetrahedralization without a Steiner point); Shewchuk, "Two discrete optimization algorithms for
+  the topological improvement of tetrahedral meshes" (2002), the paper only: edge removal; ch. 4, the Delaunay lemma, as in E4-06. The
   exact-predicate framework and the Delaunay store are those of E4-06 ([#1226]). Papers and textbooks only
   (`07-references.md`); no TetGen (AGPL), Gmsh, CGAL or Netgen source is read (ADR-0002, ADR-0013, ADR-0016). Section
   numbers of the two sources are filled in `07-references.md` by the item that reads them; this spec cites steps.
@@ -87,7 +89,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
 2. **Store.** Build the Delaunay `Triangulation` of the surface nodes with E4-06's refusals, seed and insertion, in
    node order (`delaunay(points)`, factored out of `tetrahedralize`; the debug hook of E4-06 does not run here). Node
    `i` has id `i`.
-3. **Flips.** Three local moves on the store, each applied only if the new tets are all `Positive` by `orient3d` and
+3. **Flips.** Four local moves on the store, each applied only if the new tets are all `Positive` by `orient3d` and
    every new ghost facet `(a, b, c, INF)` is `Negative` against its live vertex across it (the ghost validity rule:
    the ghost lies outside, so the live vertex is on the negative side of its facet), and never if it removes a
    recovered surface edge or facet (step 4, 5) from the store:
@@ -97,18 +99,32 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    - **4-4**: four tets around an edge whose link is a planar quadrilateral (the two diagonals coplanar, the flat
      middle tet of a 2-3 then 3-2 would be `Zero` and refused) swap the diagonal. It includes hull flips with two ghost
      tets: the bar's coplanar hull quads need it.
+   - **Edge removal** (Shewchuk 2002): the `n` tets around an interior edge `de`, whose link is a closed polygon
+     `v0 .. v(n-1)` of `n` vertices, become `2n - 4` tets: `d` and `e` are each joined to the `n - 2` triangles of one
+     triangulation of the link (`(d, vi, vj, vk)` and `(e, vi, vk, vj)` for each triangle `vi vj vk`, oriented so each
+     is `Positive`). 3-2 is its `n = 3` case; 4-4 stays for a planar-link ring of 4 and for hull edges. Rules:
+     - *Interior edges only*: no ghost tet in the ring (a hull edge keeps 4-4 and is never removed by this move).
+     - *Ring bound*: `3 <= n <= 8` (a larger ring is refused, the store unchanged).
+     - *Validity*: step 3's rule, every new tet `Positive` by `orient3d`; a triangulation of the link with any new tet
+       not `Positive` is invalid. The edge `de` must not be a recovered surface edge, and no recovered facet is
+       removed (none contains `de`; the ring facets `(d, vi, v(i+1))` and `(e, vi, v(i+1))` are kept).
+     - *Deterministic choice*: the link is rotated to start at its least node id and oriented as the tets around `de`
+       wind; the triangulations are enumerated by taking the base edge `(v0, v(n-1))` and the apex `vk` for `k`
+       ascending, then recursing on the two sub-polygons, left first; the first triangulation whose `2n - 4` tets are
+       all `Positive` is applied. None valid: refused, the store unchanged.
    Each keeps adjacency two-sided, so the ghost shell stays closed (`is_closed()`).
 4. **Edge recovery** (Si 2015, edge recovery by flips). For each surface edge `ab` in a fixed order (sorted node pair),
    in the store or not. If missing: find the tets crossed by segment `ab` and the facets and edges they cross, by
    `orient3d` signs (a facet is crossed by a segment when its endpoints are on opposite sides and the segment is on the
    inner side of each edge of the facet; an edge is crossed when the segment passes through it, all four signs `Zero`
-   or opposite as the case needs). Remove crossing edges by 3-2 or 4-4 flips and crossing facets by 2-3 flips, a work
+   or opposite as the case needs). Remove crossing edges by edge removal first (3-2 is its `n = 3` case), then by 4-4 (a planar-link ring of 4,
+   and hull edges), and crossing facets by 2-3 flips, a work
    list of crossing elements, until `ab` is an edge. **Flip bound**: at most `8 * k + 32` flips per missing edge or
    facet, `k` the number of tets crossed at the start; reaching it leaves the item missing (never an infinite loop and
    not an error by itself). Recovered edges are marked and never flipped away again.
 5. **Facet recovery** (Si 2015, facet recovery by flips; after all edges, because a missing edge leaves its triangles
    unrecoverable by flips). For each surface triangle `abc` whose three edges are present but which is not a facet of
-   the store, flip away the tet edges that cross it (3-2, 4-4; a 2-3 only where the crossing is a facet) with the
+   the store, flip away the tet edges that cross it (edge removal, then 4-4; a 2-3 only where the crossing is a facet) with the
    same bound; recovered facets are marked. A triangle that flips cannot recover is missing.
 6. **Steiner points** (Si 2015, the fall-back on edges and facets that flips cannot recover). Only a missing item the
    policy allows. In this order, repeating steps 4 and 5 after each point until nothing is missing, with at most one
@@ -150,6 +166,7 @@ Degenerate cases, once each:
 | a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `NoProgress` via the Steiner step's node check |
 | a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6c | axis-aligned: planarized in step 1, so the hull 4-4 applies; tilted: left as is, and the midpoint splits converge, so `NoProgress` |
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
+| a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the item stay missing, and then the Steiner point (step 6) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
 | Schönhardt-like configuration | step 6 | with every tag protected, `UnrecoverableEdge`/`Facet` |
 | a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
@@ -221,3 +238,6 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1317]: https://github.com/ELEOptics/rumi/issues/1317
 [#1319]: https://github.com/ELEOptics/rumi/issues/1319
 [#1324]: https://github.com/ELEOptics/rumi/issues/1324
+[#1413]: https://github.com/ELEOptics/rumi/issues/1413
+[#1414]: https://github.com/ELEOptics/rumi/issues/1414
+[#1416]: https://github.com/ELEOptics/rumi/issues/1416
