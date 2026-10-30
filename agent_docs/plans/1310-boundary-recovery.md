@@ -192,6 +192,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 [#1444] (user): accept b
 - 2026-10-30 CR [#1443] (from [#1442]'s diagnosis: triplet solid 1's `opt:0` edge (0, 5) crosses 68 facets and no edge, no flip clears it and no unprotected edge is left; the fifth CR on the Steiner policy, kill criterion W / R6) accepted on [#1444] (user, option b: Steiner points on protected tags) as [#1445] (ADR-0033), [#1446] (spec E4-07, Core), [#1447] (`recover`) and [#1448] (O3's check) in M2, before [#1320]; O3, Constraints and Decisions amended. [#1447] and [#1448] change existing assertions, so they need the user's `tests-changed-approved` label on [#1323] (ADR-0011).
 - 2026-10-30 headless: [#1442] split into [#1445]–[#1448] rather than unparked, because its stop (a diagnosis or a `cr`) is met, as [#1412] was; ADR-0033 recorded `accepted` on [#1444]'s answer, since the user chose it there (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1451] (user): labelled
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -248,12 +249,11 @@ One bullet per entry (bare lines render as one paragraph).
 [#1395]: https://github.com/ELEOptics/rumi/issues/1395
 [#1411]: https://github.com/ELEOptics/rumi/issues/1411
 [#1412]: https://github.com/ELEOptics/rumi/issues/1412
+[#1413]: https://github.com/ELEOptics/rumi/issues/1413
 [#1414]: https://github.com/ELEOptics/rumi/issues/1414
 [#1416]: https://github.com/ELEOptics/rumi/issues/1416
 [#1417]: https://github.com/ELEOptics/rumi/issues/1417
 [#1418]: https://github.com/ELEOptics/rumi/issues/1418
-[#696]: https://github.com/ELEOptics/rumi/issues/696
-[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#1419]: https://github.com/ELEOptics/rumi/issues/1419
 [#1420]: https://github.com/ELEOptics/rumi/issues/1420
 [#1421]: https://github.com/ELEOptics/rumi/issues/1421
@@ -261,12 +261,15 @@ One bullet per entry (bare lines render as one paragraph).
 [#1425]: https://github.com/ELEOptics/rumi/issues/1425
 [#1426]: https://github.com/ELEOptics/rumi/issues/1426
 [#1427]: https://github.com/ELEOptics/rumi/issues/1427
-[#1441]: https://github.com/ELEOptics/rumi/issues/1441
 [#1440]: https://github.com/ELEOptics/rumi/issues/1440
+[#1441]: https://github.com/ELEOptics/rumi/issues/1441
 [#1442]: https://github.com/ELEOptics/rumi/issues/1442
-[#1444]: https://github.com/ELEOptics/rumi/issues/1444
 [#1443]: https://github.com/ELEOptics/rumi/issues/1443
+[#1444]: https://github.com/ELEOptics/rumi/issues/1444
 [#1445]: https://github.com/ELEOptics/rumi/issues/1445
 [#1446]: https://github.com/ELEOptics/rumi/issues/1446
 [#1447]: https://github.com/ELEOptics/rumi/issues/1447
 [#1448]: https://github.com/ELEOptics/rumi/issues/1448
+[#1451]: https://github.com/ELEOptics/rumi/issues/1451
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#94]: https://github.com/ELEOptics/rumi/issues/94
