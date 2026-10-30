@@ -92,6 +92,9 @@ const POLYGON_SAMPLES: usize = 16;
 const BOX_MARGIN: f64 = 1.0;
 /// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
 const EDGE_SAMPLES: usize = 16;
+/// Segments of a torus seam's pcurve laid along the fitted `v`: 1/64 of the arc keeps a straight chord within
+/// 1e-4 of the tube radius at most, well inside the import tolerance.
+const FIT_STEPS: usize = 64;
 
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
@@ -1733,7 +1736,23 @@ impl Solid<'_> {
                 Run::Vertical { v0, v1 } => ([u, v(*v0)], [u, v(*v1)]),
                 Run::Other => unreachable!("handled above"),
             };
-            pcs.push(segment(from, to)?);
+            let (t, _, _, reversed, _, run) = &trims[(first + k) % n];
+            if matches!(run, Run::Vertical { .. }) && matches!(q.shape, Shape::Torus(..)) {
+                // The patch's `v` is a rational quadratic, not uniform in angle, so a straight pcurve leaves
+                // the edge between its ends: lay the fitted `v` along the seam's own `u` (the fit would
+                // return `u` modulo the period and lose the wrap).
+                let fit = pcurve::fit(&Trim {
+                    surface,
+                    edge: &self.edges[&t.edge].curve,
+                    reversed: *reversed,
+                    tolerance: self.tol.length(),
+                    face,
+                    edge_id: t.edge,
+                })?;
+                pcs.push(along(&fit, from[0], from[1], to[1])?);
+            } else {
+                pcs.push(segment(from, to)?);
+            }
             u = to[0];
             if matches!(run, Run::Vertical { .. })
                 && matches!(q.shape, Shape::Sphere(_))
@@ -1837,6 +1856,32 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
     };
     let knots = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
     Ok(Curve2D::new(1, knots, vec![p(from), p(to)], None)?)
+}
+
+/// A polyline of `FIT_STEPS + 1` points at the constant `u`, with the `v` of `fit` at the same fractions
+/// (the ends pinned to `v0` and `v1`, which the fit reaches to a tolerance).
+fn along(fit: &Curve2D, u: f64, v0: f64, v1: f64) -> Result<Curve2D, Error> {
+    let (a, b) = fit.domain();
+    let mut pts = Vec::new();
+    for k in 0..=FIT_STEPS {
+        let y = match k {
+            0 => v0,
+            FIT_STEPS => v1,
+            _ => {
+                let t = a.value() + (b.value() - a.value()) * k as f64 / FIT_STEPS as f64;
+                fit.evaluate(Param::new(t)).map_err(nurbs)?.y.value()
+            }
+        };
+        pts.push(Point2 {
+            x: Length::new(u),
+            y: Length::new(y),
+        });
+    }
+    let mut knots = vec![0.0];
+    knots.extend((0..=FIT_STEPS).map(|k| k as f64 / FIT_STEPS as f64));
+    knots.push(1.0);
+    let knots = knots.into_iter().map(Param::new).collect();
+    Ok(Curve2D::new(1, knots, pts, None)?)
 }
 
 /// The angle `a` (radians) wrapped into `(-pi, pi]`.
@@ -2829,6 +2874,16 @@ END-ISO-10303-21;
         assert_eq!(repair_of(&file, shell), Vec::<u64>::new());
         let e = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(matches!(e, Error::LoopNotClosed { face: 115, .. }), "{e:?}");
+    }
+
+    #[test]
+    fn boss_reads_and_validates() {
+        // oracle: spec E3-06, a trim's pcurve lies on its edge within the import tolerance; reference OCCT
+        // reads the same file to 10 faces and 19 edges (fixtures/step/boss.oracle.json).
+        let m = read_fixture("boss");
+        let b = &m.solids[0].brep;
+        passes("boss", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 19));
     }
 
     #[test]
