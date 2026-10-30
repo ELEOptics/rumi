@@ -277,7 +277,6 @@ pub fn sphere_patch(
     longitude: (Param, Param),
     latitude: (Param, Param),
 ) -> Result<Surface, Error> {
-    let (o, [x, y, z]) = axes(frame)?;
     let r = check_radius(radius)?;
     let (l0, l1) = (latitude.0.value(), latitude.1.value());
     if l0 < -FRAC_PI_2 || l1 > FRAC_PI_2 {
@@ -285,8 +284,42 @@ pub fn sphere_patch(
             "latitude [{l0}, {l1}] is outside [-pi/2, pi/2]"
         )));
     }
-    let lon = unit_arc(longitude.0.value(), longitude.1.value())?;
-    let lat = unit_arc(l0, l1)?;
+    revolved_arc_patch(frame, 0.0, r, longitude, latitude)
+}
+
+/// A torus patch about the frame's z axis: tube circle of radius `minor` centred `major` from the
+/// axis. `u` is the angle about `z_axis` over `angle` (radians from `x_axis`), `v` the tube angle
+/// over `tube` (radians from the xy plane, outward at 0); each sweep is in `(0, 2 pi]`. `major`
+/// must exceed `minor`.
+pub fn torus_patch(
+    frame: &Frame,
+    major: Length,
+    minor: Length,
+    angle: (Param, Param),
+    tube: (Param, Param),
+) -> Result<Surface, Error> {
+    let big = check_radius(major)?;
+    let small = check_radius(minor)?;
+    if big <= small {
+        return Err(bad(format!(
+            "major radius {big} does not exceed minor radius {small}"
+        )));
+    }
+    revolved_arc_patch(frame, big, small, angle, tube)
+}
+
+/// A8.1 net shared by the sphere and the torus: the arc of radius `r` about `(offset, 0)` in the
+/// meridian half plane (`rho = offset + r q[0]`, `z = r q[1]`) revolved about the frame's z axis.
+fn revolved_arc_patch(
+    frame: &Frame,
+    offset: f64,
+    r: f64,
+    revolution: (Param, Param),
+    arc: (Param, Param),
+) -> Result<Surface, Error> {
+    let (o, [x, y, z]) = axes(frame)?;
+    let lon = unit_arc(revolution.0.value(), revolution.1.value())?;
+    let lat = unit_arc(arc.0.value(), arc.1.value())?;
     let net = lon
         .points
         .iter()
@@ -294,8 +327,9 @@ pub fn sphere_patch(
             lat.points
                 .iter()
                 .map(|q| {
-                    // q = (rho, z) of the meridian arc; p = (cos, sin) of the longitude arc.
-                    let (a, b, c) = (r * q[0] * p[0], r * q[0] * p[1], r * q[1]);
+                    // q = (rho, z) of the meridian arc; p = (cos, sin) of the revolution arc.
+                    let rho = offset + r * q[0];
+                    let (a, b, c) = (rho * p[0], rho * p[1], r * q[1]);
                     pt3([
                         o[0] + a * x[0] + b * y[0] + c * z[0],
                         o[1] + a * x[1] + b * y[1] + c * z[1],
@@ -457,5 +491,38 @@ mod tests {
         }
         // A cone that closes before the top of the range is refused.
         assert!(cone_patch(&f, l(1.0), p(-0.5), (p(0.0), p(1.0)), (l(0.0), l(5.0))).is_err());
+    }
+
+    #[test]
+    fn torus_patch_points_lie_on_the_torus() {
+        let f = frame();
+        let (rr, r) = (5.0_f64, 1.5_f64);
+        let cases = [
+            ((0.0, TAU), (-PI, PI)),
+            ((0.3, 2.0), (-0.4, 1.0)),
+            ((-1.0, 4.5), (2.0, 2.0 + 3.0)),
+            ((0.0, 1.0), (-PI - 0.5, -0.5)),
+        ];
+        for ((a0, a1), (b0, b1)) in cases {
+            let s = torus_patch(&f, l(rr), l(r), (p(a0), p(a1)), (p(b0), p(b1))).unwrap();
+            assert_eq!(s.domains(), ((p(a0), p(a1)), (p(b0), p(b1))));
+            for u in samples(p(a0), p(a1)) {
+                for v in samples(p(b0), p(b1)) {
+                    let q = local(&f, s.evaluate(u, v).unwrap());
+                    let d = (q[0] * q[0] + q[1] * q[1]).sqrt() - rr;
+                    assert!(near(d * d + q[2] * q[2], r * r));
+                }
+            }
+            for (u, v) in [(a0, b0), (a1, b1), (a0, b1)] {
+                let q = local(&f, s.evaluate(p(u), p(v)).unwrap());
+                let rho = rr + r * v.cos();
+                assert!(near(q[0], rho * u.cos()) && near(q[1], rho * u.sin()));
+                assert!(near(q[2], r * v.sin()));
+            }
+        }
+        assert!(torus_patch(&f, l(1.5), l(1.5), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(1.0), l(2.0), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(5.0), l(0.0), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(5.0), l(1.0), (p(0.0), p(TAU + 0.1)), (p(0.0), p(1.0))).is_err());
     }
 }
