@@ -136,6 +136,21 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         let node = tri.points.len();
         // The rounded midpoint of a chord on a hull face can lie an ulp outside the hull: a hull split.
         let (t, place) = tri.place(at);
+        // A midpoint that rounds onto a node makes no progress (spec E4-07 step 6c): not an invalid surface.
+        // Within `COINCIDENT` of a node of the tet holding the point or of an end of the edge: the same.
+        let near = tri.tets[t as usize]
+            .v
+            .iter()
+            .map(|&v| v as usize)
+            .chain([a as usize, b as usize])
+            .any(|v| v < tri.points.len() && crate::within_coincident(&at, &tri.points[v]));
+        if place == Place::Node || near {
+            return Err(TetError::NoProgress {
+                a: a as usize,
+                b: b as usize,
+                tag,
+            });
+        }
         // The point must lie in the interior of the edge it splits: on a surface edge or triangle already
         // recovered, or on a node, the chord crosses the surface or a node.
         let ok = match place {
@@ -150,7 +165,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
                 })
             }
             Place::Inside => true,
-            Place::Node => false,
+            Place::Node => unreachable!("returned NoProgress above"),
             Place::Outside => true,
         };
         if !ok || !tri.split(t, place, at) {
@@ -898,6 +913,35 @@ mod tests {
                 }
                 other => panic!("expected InvalidSurface, got {other:?}"),
             }
+        }
+    }
+
+    // oracle: spec E4-07 Errors and degenerate table, `NoProgress`. A node c at the midpoint of the box edge
+    // between nodes 0 = (0,0,0) and 1 = (0,0,1) lies on that edge, so the edge [0, 1] is missing and its midpoint
+    // split lands exactly on c: no progress. The least tag of the edge [0, 1] is "-x" ("-x" < "-y" < "-z").
+    #[test]
+    fn a_node_at_an_edge_midpoint_gives_no_progress_naming_the_edge() {
+        let mut s = box_surface();
+        s.nodes.push(p(0., 0., 0.5));
+        match recover(&s, &[]) {
+            Err(TetError::NoProgress { a, b, tag }) => {
+                assert_eq!((a, b, tag.as_str()), (0, 1, "-x"))
+            }
+            other => panic!("expected NoProgress, got {:?}", other.map(|r| r.steiner)),
+        }
+    }
+
+    // oracle: spec E4-07 step 6c. A node on the box edge 0-1, 3e-7 mm past its midpoint, is within COINCIDENT (1e-6) of
+    // the midpoint but not on it: the split makes no progress, as for an exact hit.
+    #[test]
+    fn a_node_within_coincident_of_a_midpoint_gives_no_progress() {
+        let mut s = box_surface();
+        s.nodes.push(p(0., 0., 0.5000003));
+        match recover(&s, &[]) {
+            Err(TetError::NoProgress { a, b, tag }) => {
+                assert_eq!((a, b, tag.as_str()), (0, 1, "-x"))
+            }
+            other => panic!("expected NoProgress, got {:?}", other.map(|r| r.steiner)),
         }
     }
 

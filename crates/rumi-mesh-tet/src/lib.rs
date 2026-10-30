@@ -69,6 +69,20 @@ pub enum TetError {
         /// The triangle's own tag.
         tag: String,
     },
+    /// `recover` found a Steiner point (spec E4-07 step 6c) within `COINCIDENT` of an existing node, so the split
+    /// makes no progress. `a < b` are the node ids of the missing working-surface edge being split and `tag` is
+    /// its least tag. The input can be valid, e.g. a tilted face whose nodes are coplanar only to an ulp.
+    #[error(
+        "no progress: a Steiner point on edge ({a}, {b}) (tag {tag}) falls on an existing node"
+    )]
+    NoProgress {
+        /// Lower node id of the edge being split.
+        a: usize,
+        /// Higher node id of the edge being split.
+        b: usize,
+        /// The least tag of the edge.
+        tag: String,
+    },
     /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent.
     #[error("invalid surface: {detail}")]
     InvalidSurface {
@@ -136,6 +150,15 @@ pub(crate) fn to_mesh(tri: Triangulation) -> VolumeMesh {
     mesh
 }
 
+/// Whether `p` and `q` are within `COINCIDENT` of each other (the `Coincident` test).
+pub(crate) fn within_coincident(p: &Point3, q: &Point3) -> bool {
+    let h = COINCIDENT.length().value();
+    let d2 = (p.x.value() - q.x.value()).powi(2)
+        + (p.y.value() - q.y.value()).powi(2)
+        + (p.z.value() - q.z.value()).powi(2);
+    d2 <= h * h
+}
+
 /// The pair `(a, b)`, `a < b`, with `b` the first point that has a partner within `COINCIDENT` and `a`
 /// the lowest-indexed partner. A hash grid of that cell size: a partner is in the point's cell or a
 /// neighbour.
@@ -153,11 +176,7 @@ fn find_coincident(points: &[Point3]) -> Option<(usize, usize)> {
                         continue;
                     };
                     for &i in ids {
-                        let q = &points[i];
-                        let d2 = (p.x.value() - q.x.value()).powi(2)
-                            + (p.y.value() - q.y.value()).powi(2)
-                            + (p.z.value() - q.z.value()).powi(2);
-                        if d2 <= h * h && best.is_none_or(|b| i < b) {
+                        if within_coincident(p, &points[i]) && best.is_none_or(|b| i < b) {
                             best = Some(i);
                         }
                     }
