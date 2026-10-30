@@ -124,11 +124,8 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
             .to_string();
         let at = midpoint(tri.points[a as usize], tri.points[b as usize]);
         let node = tri.points.len();
-        let Some((t, place)) = tri.place(at) else {
-            return Err(invalid(format!(
-                "Steiner point on {a}-{b} is outside the hull"
-            )));
-        };
+        // The rounded midpoint of a chord on a hull face can lie an ulp outside the hull: a hull split.
+        let (t, place) = tri.place(at);
         // The point must lie in the interior of the edge it splits: on a surface edge or triangle already
         // recovered, or on a node, the chord crosses the surface or a node.
         let ok = match place {
@@ -144,6 +141,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
             }
             Place::Inside => true,
             Place::Node => false,
+            Place::Outside => true,
         };
         if !ok || !tri.split(t, place, at) {
             return Err(invalid(format!(
@@ -951,5 +949,53 @@ mod tests {
         assert_eq!(r.mesh.nodes.len(), 7);
         assert_eq!(r.mesh.nodes[6], r.steiner[0].at);
         assert_eq!(r.mesh.boundary["s2"].len(), 4);
+    }
+
+    // oracle: property. A parallelepiped whose faces are exactly coplanar (every coordinate a multiple of 2^-52 in
+    // [1, 2), checked by `orient3d`) has, on the hull, quad faces whose surface diagonal the Delaunay hull does not
+    // use, so the diagonal is recovered by a Steiner point at its midpoint. The midpoint of 1-7 rounds to a
+    // point an ulp outside the +z face; it is inserted as is, by a hull split, and the mesh checker holds.
+    #[test]
+    fn a_hull_chords_rounded_midpoint_outside_the_hull_is_inserted_by_a_hull_split() {
+        let o = [1.1646044061867815, 1.057652327043019, 1.296886309341072];
+        let e = [
+            [
+                0.07717866846399457,
+                0.02449063652809036,
+                0.011598595204214357,
+            ],
+            [
+                0.0038774283677149857,
+                0.05715187854436432,
+                0.021646045061864738,
+            ],
+            [
+                0.005034824895525203,
+                0.013105490683527954,
+                0.06474160577518262,
+            ],
+        ];
+        let mut nodes = Vec::new();
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    let v = [0, 1, 2].map(|c| {
+                        o[c] + x as f64 * e[0][c] + y as f64 * e[1][c] + z as f64 * e[2][c]
+                    });
+                    nodes.push(p(v[0], v[1], v[2]));
+                }
+            }
+        }
+        let mut s = box_surface();
+        s.nodes = nodes;
+        let r = recover(&s, &[]).unwrap();
+        assert!(!r.steiner.is_empty());
+        for st in &r.steiner {
+            let on_a_chord =
+                (0..8).any(|i| (0..8).any(|j| midpoint(s.nodes[i], s.nodes[j]) == st.at));
+            assert!(on_a_chord, "{:?}", st.at);
+        }
+        use rumi_validate::Validate;
+        assert!(r.mesh.validate().is_pass());
     }
 }

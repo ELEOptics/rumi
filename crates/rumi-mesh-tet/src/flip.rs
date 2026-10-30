@@ -340,16 +340,19 @@ pub(crate) enum Place {
     Edge([u32; 2]),
     /// On a vertex.
     Node,
+    /// Strictly outside the hull: the tet is the ghost whose facet `p` sees.
+    Outside,
 }
 
 impl Triangulation {
     /// The finite tet holding `p` (inside or on its boundary) and where in it `p` is, by `orient3d`
-    /// against each facet. `None` if `p` is outside the hull.
-    pub(crate) fn place(&self, p: Point3) -> Option<(TetId, Place)> {
+    /// against each facet. A point outside the hull is in the ghost tet that [`crate::locate::locate`] ends
+    /// in, at [`Place::Outside`].
+    pub(crate) fn place(&self, p: Point3) -> (TetId, Place) {
         let t = crate::locate::locate(&self.points, &self.tets, self.last, p);
         let tet = self.tets[t as usize];
         if tet.is_ghost() {
-            return None;
+            return (t, Place::Outside);
         }
         let zero: Vec<usize> = (0..4)
             .filter(|&i| {
@@ -373,18 +376,47 @@ impl Triangulation {
                 }
             }
         };
-        Some((t, at))
+        (t, at)
     }
 
     /// A located split (spec E4-07 step 6c): the point `p`, at `at` in tet `t`, becomes the next node and
     /// the tets around the place are cut to it, keeping every other facet: 1-4 inside a tet, 2-6 on a
-    /// facet, n-2n on an edge. `false`, with the store untouched, on a node, or if a new tet would not be
-    /// `Positive` or the ring is too long.
+    /// facet, n-2n on an edge. Outside the hull, a hull split: every hull facet `p` sees (`orient3d`
+    /// `Positive`, found from the ghost `t` across ghosts) becomes a finite tet with `p`, and new ghosts close
+    /// the hull; no finite tet is removed. `false`, with the store untouched, on a node, or if a new tet
+    /// would not be `Positive` or the ring is too long.
     pub(crate) fn split(&mut self, t: TetId, at: Place, p: Point3) -> bool {
         let x = self.points.len() as u32;
         let with = |v: [u32; 4], from: u32| v.map(|y| if y == from { x } else { y });
         let (old, news): (Vec<TetId>, Vec<[u32; 4]>) = match at {
             Place::Node => return false,
+            Place::Outside => {
+                let mut seen = vec![t];
+                let mut news = Vec::new();
+                let mut k = 0;
+                while k < seen.len() {
+                    let g = self.tets[seen[k] as usize];
+                    k += 1;
+                    let [a, b, c] = [0, 1, 2].map(|s| g.v[s]);
+                    news.push([a, b, c, x]);
+                    for i in 0..3 {
+                        let n = g.adj[i];
+                        if seen.contains(&n) {
+                            continue;
+                        }
+                        let nv = self.tets[n as usize].v;
+                        let [d, e, f] = [0, 1, 2].map(|s| self.points[nv[s] as usize]);
+                        if orient3d(d, e, f, p) == Orientation::Positive {
+                            seen.push(n);
+                        } else {
+                            let (u, w) = ((i + 1) % 3, (i + 2) % 3);
+                            let [u, w] = [g.v[u], g.v[w]];
+                            news.push([u, w, x, INFINITE]);
+                        }
+                    }
+                }
+                (seen, news)
+            }
             Place::Inside => {
                 let v = self.tets[t as usize].v;
                 (vec![t], v.iter().map(|&y| with(v, y)).collect())
@@ -616,6 +648,29 @@ mod tests {
         let (d, e, diag) = swapped.expect("the cube has a hull diagonal with a four-tet ring");
         assert!(!has_edge(&t, d, e) && has_edge(&t, diag[0], diag[1]));
         assert_valid(&t);
+    }
+
+    // oracle: closed-form. The tet (0,0,0),(8,0,0),(0,8,0),(0,0,8) has the four facets x=0, y=0, z=0 and
+    // x+y+z=8. (3,3,3) is beyond only the last; (-1,-1,5) is beyond x=0 and y=0 only. A hull split adds one finite
+    // tet per visible facet, keeps the old tet, and closes the hull with ghosts: 4-v+(horizon edges) of them,
+    // 3 for one visible facet, 4 for two sharing an edge.
+    #[test]
+    fn a_hull_split_adds_a_tet_per_visible_facet_and_keeps_the_store_valid() {
+        for (q, visible, ghosts) in [(p(3., 3., 3.), 1, 6), (p(-1., -1., 5.), 2, 6)] {
+            let mut t = Triangulation::from_first_tet(&[
+                p(0., 0., 0.),
+                p(8., 0., 0.),
+                p(0., 8., 0.),
+                p(0., 0., 8.),
+            ])
+            .unwrap();
+            let (g, at) = t.place(q);
+            assert_eq!(at, Place::Outside);
+            assert!(t.tets[g as usize].is_ghost());
+            assert!(t.split(g, at, q));
+            assert_eq!((t.live_count(), t.ghost_count()), (1 + visible, ghosts));
+            assert_valid(&t);
+        }
     }
 
     // oracle: closed-form the facet opposite slot i is the other three vertices, sorted
