@@ -70,8 +70,10 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
 4. The client parses it into `StepSummary` (`mass.json` too: each `StepVolume.mass`, with `Area` and `Volume`). Each `<stem>.oracle.json` in `fixtures/step/` (listed in `fixtures/README.md`) is `summary.json` as
    recorded; `rumi-step`'s tests read them and need no Gmsh, and `rumi-mesh-gmsh`'s `tests/step_import.rs` re-runs
    each fixture and compares (counts exactly, boxes within `rumi_core::tolerance::ORACLE_BBOX`), so a pin
-   change shows as a diff. Re-record with the venv's `bin` on `PATH`: run `step_import` on the fixture and
-   copy the run's `summary.json` over its `.oracle.json`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
+   change shows as a diff. Record with the venv's `bin` on `PATH`: `cargo run -p rumi-mesh-gmsh --example record_oracle -- <dir>`
+   (`rumi_mesh_gmsh::record_oracle`) runs `step_import` on every `.stp`/`.step` in `<dir>` and writes `<stem>.oracle.json` and
+   `<stem>.mass.json` beside it, or `<stem>.occt-refused.json` with the error when OCCT refuses the file; to re-record, run it on
+   `fixtures/step`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
    as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `tests/step_import.rs`
    re-runs each fixture's `mass.json` and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
 
