@@ -2923,6 +2923,13 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn read_reports_the_boss_reversed_loop() {
+        // oracle: CR #1389's count from the file: FACE_BOUND #169 (loop #170) of the concave fillet face #168.
+        let m = read_fixture("boss");
+        assert_eq!(m.solids[0].reversed_loops, vec![169]);
+    }
+
+    #[test]
     fn boss_reads_and_validates() {
         // oracle: spec E3-06, a trim's pcurve lies on its edge within the import tolerance; reference OCCT
         // reads the same file to 10 faces and 19 edges (fixtures/step/boss.oracle.json).
