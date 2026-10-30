@@ -78,6 +78,8 @@ pub struct StepSolid {
     pub instance: u64,
     /// The `NEXT_ASSEMBLY_USAGE_OCCURRENCE` that placed it, if any.
     pub occurrence: Option<u64>,
+    /// The `FACE_BOUND` ids whose loops the edge-use repair reversed (empty for a consistent shell; spec E3-06).
+    pub reversed_loops: Vec<u64>,
 }
 
 type Ix<'a> = &'a HashMap<u64, &'a Instance>;
@@ -215,7 +217,7 @@ fn read_with(
                     _ => continue,
                 }
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let (brep, report) = match tr {
+                    let (brep, report, reversed_loops) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::new(&moved)?;
@@ -229,6 +231,7 @@ fn read_with(
                         product: product.clone(),
                         instance: item,
                         occurrence,
+                        reversed_loops,
                     });
                     Ok(())
                 };
@@ -557,6 +560,89 @@ fn place(file: &File, t: &Placement) -> File {
 
 // ---- one solid ----
 
+/// A bound's `FACE_BOUND` sense and its loop's `(EDGE_CURVE, ORIENTED_EDGE sense)` uses, in file order.
+fn loop_uses(
+    ix: Ix,
+    id: u64,
+    entity_name: &'static str,
+) -> Result<(bool, Vec<(u64, bool)>), Error> {
+    let ps = entity(ix, id, entity_name)?;
+    let lp = Geometry::reference(id, entity_name, ps, 1)?;
+    let bound_ori = boolean(id, entity_name, ps, 2)?;
+    let lps = entity(ix, lp, "EDGE_LOOP")?;
+    let mut uses = Vec::new();
+    for oe in references(lp, "EDGE_LOOP", lps, 1)? {
+        const OE: &str = "ORIENTED_EDGE";
+        let ops = entity(ix, oe, OE)?;
+        uses.push((
+            Geometry::reference(oe, OE, ops, 3)?,
+            boolean(oe, OE, ops, 4)?,
+        ));
+    }
+    Ok((bound_ori, uses))
+}
+
+/// The shell-wide edge-use repair (CR #1389): ISO 10303-42 has a closed shell use each edge once each way, and
+/// OCCT 7.8.1 writes a concave fillet torus's loop running the same way as its neighbours over two edges. A
+/// use's direction is its `ORIENTED_EDGE` flag against its bound's. A loop is reversed only when it holds every edge
+/// used the same way twice, reversing it leaves none of its edges used the same way twice, and no other loop
+/// does the same. Returns the reversed loops' `FACE_BOUND` ids. Anything else
+/// inconsistent is left for the build to refuse.
+fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
+    let mut loops: Vec<(u64, Vec<(u64, bool)>)> = Vec::new();
+    for f in faces {
+        for b in references(*f, "ADVANCED_FACE", entity(ix, *f, "ADVANCED_FACE")?, 1)? {
+            let name = match name_of(ix, b)? {
+                "FACE_OUTER_BOUND" => "FACE_OUTER_BOUND",
+                _ => "FACE_BOUND",
+            };
+            let lp = Geometry::reference(b, name, entity(ix, b, name)?, 1)?;
+            if name_of(ix, lp)? != "EDGE_LOOP" {
+                continue;
+            }
+            let (bound_ori, uses) = loop_uses(ix, b, name)?;
+            loops.push((
+                b,
+                uses.into_iter().map(|(e, o)| (e, o == bound_ori)).collect(),
+            ));
+        }
+    }
+    // Per edge, its uses forward and backward.
+    let mut counts: HashMap<u64, [usize; 2]> = HashMap::new();
+    for (_, uses) in &loops {
+        for (e, fwd) in uses {
+            counts.entry(*e).or_default()[usize::from(*fwd)] += 1;
+        }
+    }
+    let doubled = |e: &u64| counts[e].iter().any(|c| *c >= 2);
+    // A candidate holds every edge of the shell used the same way twice, and flipped leaves none of its edges
+    // used the same way twice. Exactly one candidate is the loop to reverse; none or several is ambiguous. One
+    // such edge alone is ambiguous too: it says nothing about which of its two loops is the wrong one.
+    let bad: Vec<u64> = counts.keys().copied().filter(|e| doubled(e)).collect();
+    let candidates: Vec<u64> = loops
+        .iter()
+        .filter(|(_, uses)| {
+            bad.len() >= 2
+                && bad.iter().all(|b| uses.iter().any(|(e, _)| e == b))
+                && uses.iter().all(|(e, _)| {
+                    let mut c = counts[e];
+                    for (_, fwd) in uses.iter().filter(|(x, _)| x == e) {
+                        c[usize::from(*fwd)] -= 1;
+                        c[usize::from(!*fwd)] += 1;
+                    }
+                    c.iter().all(|n| *n <= 1)
+                })
+        })
+        .map(|(b, _)| *b)
+        .collect();
+    let out = if let [only] = candidates.as_slice() {
+        vec![*only]
+    } else {
+        Vec::new()
+    };
+    Ok(out)
+}
+
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
@@ -614,6 +700,8 @@ struct Solid<'a> {
     used_vertices: HashSet<usize>,
     used_edges: HashSet<usize>,
     inner_loops: usize,
+    /// `FACE_BOUND`s whose loops the edge-use repair reverses.
+    reversed: HashSet<u64>,
 }
 
 fn solid(
@@ -622,7 +710,7 @@ fn solid(
     tol: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<(Brep, HealReport), Error> {
+) -> Result<(Brep, HealReport, Vec<u64>), Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -638,7 +726,10 @@ fn solid(
         used_vertices: HashSet::new(),
         used_edges: HashSet::new(),
         inner_loops: 0,
+        reversed: HashSet::new(),
     };
+    let reversed_loops = edge_use_repair(ix, &faces)?;
+    s.reversed = reversed_loops.iter().copied().collect();
     if let Some(h) = heal {
         s.healed = healed_points(g, &faces, tol, h)?;
     }
@@ -667,7 +758,7 @@ fn solid(
     if heal.is_some() {
         report.widened = s.b.widened();
     }
-    Ok((s.b.build()?, report))
+    Ok((s.b.build()?, report, reversed_loops))
 }
 
 /// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
@@ -832,21 +923,18 @@ impl Solid<'_> {
             "FACE_OUTER_BOUND" => ("FACE_OUTER_BOUND", true),
             _ => ("FACE_BOUND", false),
         };
-        let ps = entity(self.ix, id, entity_name)?;
-        let lp = Geometry::reference(id, entity_name, ps, 1)?;
-        let bound_ori = boolean(id, entity_name, ps, 2)?;
-        let lps = entity(self.ix, lp, "EDGE_LOOP")?;
-        let mut trims = Vec::new();
-        for oe in references(lp, "EDGE_LOOP", lps, 1)? {
-            const OE: &str = "ORIENTED_EDGE";
-            let ops = entity(self.ix, oe, OE)?;
-            let ec = Geometry::reference(oe, OE, ops, 3)?;
-            let ori = boolean(oe, OE, ops, 4)?;
-            trims.push(RawTrim {
-                edge: ec,
-                forward: ori == bound_ori,
-            });
+        let (mut bound_ori, uses) = loop_uses(self.ix, id, entity_name)?;
+        // The edge-use repair reverses the loop: the other bound sense runs every use the other way.
+        if self.reversed.contains(&id) {
+            bound_ori = !bound_ori;
         }
+        let mut trims: Vec<RawTrim> = uses
+            .into_iter()
+            .map(|(edge, ori)| RawTrim {
+                edge,
+                forward: ori == bound_ori,
+            })
+            .collect();
         if !bound_ori {
             trims.reverse();
         }
@@ -2503,6 +2591,7 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
+            reversed: HashSet::new(),
         }
     }
 
@@ -2633,6 +2722,7 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
+            reversed: HashSet::new(),
         };
         // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
         s.face(120).unwrap();
@@ -2681,6 +2771,64 @@ END-ISO-10303-21;
             matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
             "{e:?}"
         );
+    }
+
+    fn shell_faces(text: &str) -> (File, u64) {
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let shell = file
+            .instances
+            .iter()
+            .find(|i| i.parts.iter().any(|p| p.name == "CLOSED_SHELL"))
+            .unwrap()
+            .id;
+        (file, shell)
+    }
+
+    fn repair_of(file: &File, shell: u64) -> Vec<u64> {
+        let g = Geometry::new(file).unwrap();
+        let ix = g.instances();
+        let faces = references(
+            shell,
+            "CLOSED_SHELL",
+            entity(ix, shell, "CLOSED_SHELL").unwrap(),
+            1,
+        )
+        .unwrap();
+        edge_use_repair(ix, &faces).unwrap()
+    }
+
+    #[test]
+    fn boss_shell_repair_reverses_the_concave_fillet_loop() {
+        // oracle: spec ISO 10303-42 / E3-06, each edge of a closed shell is used once in each direction; CR
+        // #1389's count from the file: loop #170 (bound #169) runs the same way as its neighbours over
+        // EDGE_CURVE #21 and #196.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let (file, shell) = shell_faces(&text);
+        assert_eq!(repair_of(&file, shell), vec![169]);
+    }
+
+    #[test]
+    fn edge_use_repair_leaves_an_ambiguous_shell_refused() {
+        // oracle: spec E3-06 as CR #1389 decides it. The triplet's first cylinder face with one circle's use
+        // flipped (as `loop_not_closed_is_reported`): one edge used the same way twice does not say which
+        // of its two loops is wrong (flipping the plane's circle or the cylinder's loop), so nothing is reversed and the
+        // build refuses the loop with its typed error.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let text = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let (file, shell) = shell_faces(&text);
+        assert_eq!(repair_of(&file, shell), Vec::<u64>::new());
+        let e = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::LoopNotClosed { face: 115, .. }), "{e:?}");
     }
 
     #[test]
