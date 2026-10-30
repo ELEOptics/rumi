@@ -865,7 +865,7 @@ impl Solid<'_> {
         if self.g.is_bspline_surface(sid) {
             return self.bspline_face(id, sid, same_sense, bound_ids);
         }
-        let quadric = self.g.quadric(sid)?;
+        let mut quadric = self.g.quadric(sid)?;
         if let [b] = bound_ids.as_slice()
             && let (lp, "VERTEX_LOOP") = self.loop_name(*b)?
         {
@@ -878,6 +878,7 @@ impl Solid<'_> {
         if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
+        self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
             samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
@@ -1469,6 +1470,25 @@ impl Solid<'_> {
         Ok(out)
     }
 
+    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc, so the face's `v` samples never
+    /// straddle the cut. Other shapes are untouched.
+    fn set_tube_cut(&mut self, q: &mut Quadric, bounds: &[Bound]) -> Result<(), Error> {
+        if !matches!(q.shape, Shape::Torus(..)) {
+            return Ok(());
+        }
+        let mut seen = HashSet::new();
+        let seam = bounds
+            .iter()
+            .flat_map(|b| &b.trims)
+            .find(|t| !seen.insert(t.edge))
+            .map(|t| t.edge);
+        if let Some(e) = seam {
+            let mid = trim_point(&self.edge(e)?.curve, false, 0.5)?;
+            q.tube_cut = q.coords(mid)[1] + PI;
+        }
+        Ok(())
+    }
+
     /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
     /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
     /// `u` and `v` ranges.
@@ -1528,6 +1548,15 @@ impl Solid<'_> {
                 "ADVANCED_FACE",
                 "face spans no height or latitude".into(),
             ));
+        }
+        // A torus face whose samples reach round the whole tube is closed in `v`: the patch would need a seam
+        // in `v` too. The samples are `EDGE_SAMPLES` steps per edge, so a full circle reaches within one step
+        // of 2 pi; two steps is the margin.
+        if matches!(q.shape, Shape::Torus(..)) && hi - lo > TAU - 2.0 * TAU / EDGE_SAMPLES as f64 {
+            return Err(Error::Unsupported {
+                entity: name_of(self.ix, surface)?.to_string(),
+                id: surface,
+            });
         }
         let (lo, hi) = match q.shape {
             Shape::Sphere(_) => (lo.max(-FRAC_PI_2), hi.min(FRAC_PI_2)),
@@ -1600,13 +1629,15 @@ impl Solid<'_> {
                 Run::Horizontal { v: h, dir } => {
                     let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
                     if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
-                        let (Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r)) = q.shape
-                        else {
-                            unreachable!("periodic_trims runs on a cylinder or sphere")
+                        // Mm of the rim's circle round the axis: a torus's radius there is `major + minor cos v`.
+                        let r = match q.shape {
+                            Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r) => r.value(),
+                            Shape::Torus(major, minor) => major.value() + minor.value() * h.cos(),
+                            Shape::Plane => unreachable!("periodic_trims runs off a plane"),
                         };
                         return Err(Error::LoopNotClosed {
                             face,
-                            gap: Length::new(r.value() * (u - near).abs()),
+                            gap: Length::new(r * (u - near).abs()),
                         });
                     }
                     ([near, v(*h)], [far, v(*h)])
@@ -2457,6 +2488,119 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("seamless cylinder", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    /// A `Solid` over `g`, to run one face of it.
+    fn solid_over<'a>(g: &'a Geometry) -> Solid<'a> {
+        Solid {
+            g,
+            ix: g.instances(),
+            b: BrepBuilder::new(BrepChecks),
+            tol: IMPORT_BOOLEAN,
+            healed: HashMap::new(),
+            vertices: HashMap::new(),
+            edges: HashMap::new(),
+            used_vertices: HashSet::new(),
+            used_edges: HashSet::new(),
+            inner_loops: 0,
+        }
+    }
+
+    #[test]
+    fn concave_fillet_face_reads_across_the_tube_cut() {
+        // oracle: spec E3-06 as amended; fixture boss.step's concave fillet face #168 (torus R 6, r 1, axis -Z
+        // at z = 6; tube arc from v = pi/2 at (6, 0, 5) to v = pi at (5, 0, 6), its rim exactly on the default
+        // cut). Both rims are circles of constant v and the seam is an arc of constant u, so the pcurves are
+        // exact Horizontal and Vertical segments.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        // (face, surface, bound, face reversed): the concave fillet `.F.`, the convex one `.T.`.
+        for (face, surf, bound, reversed) in [(168, 43, 169, true), (485, 465, 486, false)] {
+            solid_over(&g).face(face).unwrap();
+            let mut s = solid_over(&g);
+            let mut q = g.quadric(surf).unwrap();
+            let bounds = vec![s.bound(bound).unwrap()];
+            s.set_tube_cut(&mut q, &bounds).unwrap();
+            let mut samples = Vec::new();
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
+            }
+            let (surface, urange, vrange) = s
+                .periodic_surface(face, surf, &q, &bounds, &samples)
+                .unwrap();
+            let built = s
+                .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], reversed)
+                .unwrap();
+            let near = |a: f64, b: f64| {
+                (a - b).abs() <= rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
+            };
+            let (mut horizontal, mut vertical) = (0, 0);
+            for b in &built {
+                let (a, z) = b.pc.domain();
+                let (p, r) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
+                let (px, py, rx, ry) = (p.x.value(), p.y.value(), r.x.value(), r.y.value());
+                if near(py, ry) {
+                    horizontal += 1;
+                } else if near(px, rx) {
+                    vertical += 1;
+                } else {
+                    panic!("face {face}: pcurve ({px}, {py}) to ({rx}, {ry}) is neither");
+                }
+            }
+            assert_eq!((horizontal, vertical), (2, 2));
+            assert!(vrange.1 - vrange.0 < PI, "v range {vrange:?}");
+        }
+    }
+
+    #[test]
+    fn torus_face_closed_in_v_is_unsupported() {
+        // oracle: spec E3-06 as amended; a hand-written torus face (the boss's concave torus R 6, r 1) whose
+        // only edge is the full tube circle at u = 0, run forward then back. Its v samples cover the whole
+        // tube, so no cut leaves a patch: refused, naming the surface (TOROIDAL_SURFACE #5).
+        let text = r####"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('x'),'2;1');
+FILE_NAME('t','2026-10-29T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = CARTESIAN_POINT('',(0.,0.,6.));
+#2 = DIRECTION('',(0.,0.,-1.));
+#3 = DIRECTION('',(1.,0.,0.));
+#4 = AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5 = TOROIDAL_SURFACE('',#4,6.,1.);
+#6 = CARTESIAN_POINT('',(6.,0.,6.));
+#7 = DIRECTION('',(0.,1.,0.));
+#8 = DIRECTION('',(1.,0.,0.));
+#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);
+#10 = CIRCLE('',#9,1.);
+#11 = CARTESIAN_POINT('',(7.,0.,6.));
+#12 = VERTEX_POINT('',#11);
+#13 = EDGE_CURVE('',#12,#12,#10,.T.);
+#14 = ORIENTED_EDGE('',*,*,#13,.T.);
+#15 = ORIENTED_EDGE('',*,*,#13,.F.);
+#16 = EDGE_LOOP('',(#14,#15));
+#17 = FACE_BOUND('',#16,.T.);
+#18 = ADVANCED_FACE('',(#17),#5,.T.);
+#27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#28,#29,#30)) REPRESENTATION_CONTEXT('c','3D') );
+#28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#28,'distance_accuracy_value','x');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let e = solid_over(&g).face(18).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 5 } if entity == "TOROIDAL_SURFACE"),
+            "{e:?}"
+        );
     }
 
     #[test]
