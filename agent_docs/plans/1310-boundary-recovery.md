@@ -181,6 +181,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 [#1422] (user): accept
 - 2026-10-30 CR [#1419] (from [#1418]: hull rings of 5 left with no move on triplet solid 0, the third CR on the Steiner policy or the recovery order, kill criterion W / R6) accepted on [#1422] (user, option a: edge removal on hull edges) as [#1425] (spec E4-07, Core), [#1426] (`flip.rs`) and [#1427] (`recover`) in M2, before [#1320].
 - 2026-10-30 headless: [#1425] keeps 4-4's hull scope in steps 3, 4 and 5 and the new degenerate row ("hull rings of 4 included") where its Behaviour said to drop "and hull edges", because step 3's 4-4 bullet keeps hull flips with two ghost tets, the bar needs them, and CR [#1419] widens edge removal without narrowing 4-4; considered the issue's wording, which reads as taking hull rings of 4 from 4-4 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1441] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -250,3 +251,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1425]: https://github.com/ELEOptics/rumi/issues/1425
 [#1426]: https://github.com/ELEOptics/rumi/issues/1426
 [#1427]: https://github.com/ELEOptics/rumi/issues/1427
+[#1441]: https://github.com/ELEOptics/rumi/issues/1441
