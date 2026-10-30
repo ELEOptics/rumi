@@ -109,6 +109,7 @@ and the manifest with the stdlib fetch script; M3 the scoreboard and its Facts, 
   The premise check with `rumi_step::read` on the 33 NIST files reads 4 and refuses 29 (12 `Unsupported`): the
   kill row X / R5 fires again before any item, so the plan is published as a draft and the user is asked
   (deviating from the roadmap is the user's, Decision rights).
+- 2026-10-30 [#1450] (user): merge
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -116,6 +117,7 @@ and the manifest with the stdlib fetch script; M3 the scoreboard and its Facts, 
 [#1379]: https://github.com/ELEOptics/rumi/pull/1379
 [#1404]: https://github.com/ELEOptics/rumi/issues/1404
 [#1449]: https://github.com/ELEOptics/rumi/issues/1449
+[#1450]: https://github.com/ELEOptics/rumi/issues/1450
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
