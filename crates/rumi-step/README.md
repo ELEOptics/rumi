@@ -37,7 +37,8 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
-  Covered: planes, cylinders, cones, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
+  seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
   common vertex angle. A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
