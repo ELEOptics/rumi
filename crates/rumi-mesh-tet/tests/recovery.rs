@@ -5,7 +5,8 @@
 //! fixture fixtures/step/bar.step
 //!
 //! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
-//! protected, every Steiner point the chord midpoint of an unprotected edge.
+//! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
+//! (ADR-0033), so each reported point is a node of a boundary triangle of its tag.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
 
 mod surface;
@@ -104,17 +105,28 @@ fn recovers_under_the_policy(stem: &str) {
                 "{stem} solid {k}: Steiner node {i}"
             );
         }
-        for (tag, tris) in r
-            .mesh
-            .boundary
-            .iter()
-            .filter(|(t, _)| t.starts_with("opt:"))
-        {
+        // ADR-0033: a protected tag is the last resort, so a Steiner point may sit on an `opt:` tag; it must
+        // be a node of a boundary triangle of the tag it reports.
+        for (i, p) in r.steiner.iter().enumerate() {
+            let node = n + i;
             assert!(
-                tris.iter().flatten().all(|&v| v < n),
-                "{stem} solid {k}: {tag} has a Steiner node"
+                r.mesh
+                    .boundary
+                    .get(&p.tag)
+                    .is_some_and(|tris| tris.iter().any(|t| t.contains(&node))),
+                "{stem} solid {k}: Steiner node {i} is in no triangle of {}",
+                p.tag
             );
         }
+        let on_opt = r
+            .steiner
+            .iter()
+            .filter(|p| p.tag.starts_with("opt:"))
+            .count();
+        println!(
+            "{stem} solid {k}: {on_opt} Steiner points on opt: tags, {} off",
+            r.steiner.len() - on_opt
+        );
     }
 }
 
