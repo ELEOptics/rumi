@@ -534,6 +534,28 @@ impl Triangulation {
         facets.len() > n_facets || edges.len() > n_edges
     }
 
+    /// Remove the crossing tet edge `d`-`e` (`start` holds it, `n` tets around it with link `verts`): edge
+    /// removal first (3-2 is its `n = 3` case), then 4-4 for a ring of 4 that removal refused (a planar
+    /// link, a hull edge); `false` if neither applies (spec E4-07 step 4).
+    fn remove_crossing_edge(
+        &mut self,
+        start: TetId,
+        d: u32,
+        e: u32,
+        n: usize,
+        verts: &[u32],
+        marked: &HashSet<[u32; 2]>,
+    ) -> bool {
+        if self.remove_edge(start, d, e, marked) {
+            return true;
+        }
+        match n {
+            3 => self.flip32(start, d, e),
+            4 => (0..2).any(|k| self.flip44(start, d, e, [verts[k], verts[k + 2]])),
+            _ => false,
+        }
+    }
+
     /// One flip that removes something the segment `a`-`b` crosses; `false` if none applies.
     /// An edge in `marked` (already recovered) is never flipped away.
     fn flip_one_crossing(&mut self, a: u32, b: u32, marked: &HashSet<[u32; 2]>) -> bool {
@@ -548,17 +570,8 @@ impl Triangulation {
             let Some((ring, verts)) = self.edge_ring(start, d, e) else {
                 continue;
             };
-            match ring.len() {
-                3 if self.flip32(start, d, e) => return true,
-                4 => {
-                    for k in 0..2 {
-                        let diag = [verts[k], verts[k + 2]];
-                        if self.flip44(start, d, e, diag) {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
+            if self.remove_crossing_edge(start, d, e, ring.len(), &verts, marked) {
+                return true;
             }
         }
         facets.into_iter().any(|(t, i)| self.flip23(t, i))
@@ -768,16 +781,8 @@ impl Triangulation {
             let Some((ring, verts)) = self.edge_ring(start, d, e) else {
                 continue;
             };
-            match ring.len() {
-                3 if self.flip32(start, d, e) => return true,
-                4 => {
-                    for k in 0..2 {
-                        if self.flip44(start, d, e, [verts[k], verts[k + 2]]) {
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
+            if self.remove_crossing_edge(start, d, e, ring.len(), &verts, marked) {
+                return true;
             }
         }
         false
@@ -1242,5 +1247,122 @@ mod tests {
             assert_eq!(r.mesh.nodes[n].z.value(), z0, "node {n}");
         }
         assert!(r.steiner.is_empty());
+    }
+
+    /// A 4 x 4 box whose bottom has a 2 x 2 lobe hanging below it, so the bottom face "A" (an annulus at
+    /// z = 0, exactly planar) has nodes below its plane and its in-plane tet edges are interior to the hull.
+    /// The corners are off the grid, so no four are cospherical. Seed 147 of a search over random dyadic
+    /// jitters, with the annulus's 8 triangles as drawn (outer corners 0-3, top 4-7, lobe top 8-11, lobe
+    /// bottom 12-15; "A" is wound outward, -z).
+    fn lobed_box() -> SurfaceMesh {
+        let nodes = [
+            (0.375, 0.375, 0.0),
+            (4.125, 0.75, 0.0),
+            (4.0625, 4.0, 0.0),
+            (0.75, 4.25, 0.0),
+            (0.0, 0.0625, 1.0),
+            (4.0625, 0.0625, 1.0),
+            (4.0625, 4.0, 1.0),
+            (0.4375, 4.1875, 1.0),
+            (1.5625, 1.0625, 0.0),
+            (3.625, 1.25, 0.0),
+            (3.3125, 3.125, 0.0),
+            (1.5, 3.1875, 0.0),
+            (1.5, 1.375, -1.0),
+            (3.6875, 1.375, -1.0),
+            (3.5, 3.4375, -1.0),
+            (1.5625, 3.625, -1.0),
+        ]
+        .map(|(x, y, z)| p(x, y, z));
+        let a = vec![
+            [0, 8, 1],
+            [1, 8, 9],
+            [1, 9, 2],
+            [2, 9, 10],
+            [2, 10, 3],
+            [3, 10, 11],
+            [3, 11, 0],
+            [0, 11, 8],
+        ];
+        let (mut outer, mut lobe) = (vec![], vec![]);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            outer.push([i, j, j + 4]);
+            outer.push([i, j + 4, i + 4]);
+            lobe.push([8 + i, 12 + j, 8 + j]);
+            lobe.push([8 + i, 12 + i, 12 + j]);
+        }
+        let boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::from([
+            ("A".to_string(), a),
+            ("top".to_string(), vec![[4, 5, 6], [4, 6, 7]]),
+            ("bot".to_string(), vec![[12, 14, 13], [12, 15, 14]]),
+            ("outer".to_string(), outer),
+            ("lobe".to_string(), lobe),
+        ]);
+        SurfaceMesh {
+            nodes: nodes.to_vec(),
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        }
+    }
+
+    // oracle: property + closed-form. Spec E4-07 step 4 and the degenerate table (CR #1413): the face "A" is
+    // exactly planar, so its edges that the Delaunay mesh lacks cross in-plane tet edges, one of them with a ring
+    // of 5 and the other of 3; flips do not remove the ring of 5, so before edge removal this surface ended
+    // in `NoProgress` after Steiner bisection. With it, no Steiner point is needed, every surface edge is an
+    // edge of the mesh, and the tets fill the surface: their six-fold volumes sum to the divergence theorem's
+    // six-fold volume of the surface (both sums of dyadic products, so exact).
+    #[test]
+    fn a_planar_faces_edge_crossing_a_ring_of_5_is_recovered_without_a_steiner_point() {
+        let surface = lobed_box();
+        let r = recover(&surface, &[]).unwrap();
+        assert!(r.steiner.is_empty());
+        assert_eq!(r.mesh.nodes, surface.nodes);
+        let have: BTreeSet<[usize; 2]> = r
+            .mesh
+            .tets
+            .iter()
+            .flat_map(|t| {
+                (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
+            })
+            .collect();
+        for [a, b] in surface_edges(&surface) {
+            assert!(have.contains(&[a as usize, b as usize]), "edge {a}-{b}");
+        }
+        let det = |q: [Point3; 4]| {
+            let d = |a: Point3, b: Point3| {
+                [
+                    b.x.value() - a.x.value(),
+                    b.y.value() - a.y.value(),
+                    b.z.value() - a.z.value(),
+                ]
+            };
+            let (u, v, w) = (d(q[0], q[1]), d(q[0], q[2]), d(q[0], q[3]));
+            u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+                + u[2] * (v[0] * w[1] - v[1] * w[0])
+        };
+        let tets: f64 = r
+            .mesh
+            .tets
+            .iter()
+            .map(|t| det(t.map(|i| r.mesh.nodes[i])))
+            .sum();
+        // Six times the volume of the surface: the sum over its triangles of det(origin, a, b, c).
+        let origin = surface.nodes[0];
+        let closed: f64 = surface
+            .boundary
+            .values()
+            .flatten()
+            .map(|t| {
+                det([
+                    origin,
+                    surface.nodes[t[0]],
+                    surface.nodes[t[1]],
+                    surface.nodes[t[2]],
+                ])
+            })
+            .sum();
+        assert_eq!(tets, closed);
     }
 }
