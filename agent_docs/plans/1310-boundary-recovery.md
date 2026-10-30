@@ -175,6 +175,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: [#1412] split into [#1416], [#1417], [#1418] rather than unparked, because its stop (a diagnosis or a `cr`) is met, as [#1386] was (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: CR [#1420] (stale comment, from [#1418]'s worker) accepted as [#1421] in M2, not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 CR [#1419] (from [#1418]: triplet solid 0 still ends in `NoProgress`, now at Steiner edge 2132-2133, brep:2, after 1.5 s release; 817 of 851 stuck crossings are hull edges whose ring holds a ghost, which spec E4-07 step 3 keeps from edge removal; the third CR on the Steiner policy or the recovery order, kill criterion W / R6, and Core) escalated to the user; [#1320] waits on it.
+- 2026-10-30 [#1422] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -240,3 +241,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1419]: https://github.com/ELEOptics/rumi/issues/1419
 [#1420]: https://github.com/ELEOptics/rumi/issues/1420
 [#1421]: https://github.com/ELEOptics/rumi/issues/1421
+[#1422]: https://github.com/ELEOptics/rumi/issues/1422
