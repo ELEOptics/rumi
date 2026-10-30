@@ -169,6 +169,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless, critique applied: findings 1, 2, 3, 4, 5, 6, 7 (Files listed; split rejected: the records are the
   script's output), 8, 13. Rejected: 11 (the fitted route drops the exact segments ADR-0029's revisit needs; kept as the
   considered alternative). 9, 10, 12, 14, 15 needed no change (row: Choose, add or reorder rows).
+- 2026-10-29 #1380 (user): approve
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -188,6 +189,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1377]: https://github.com/ELEOptics/rumi/issues/1377
 [#1378]: https://github.com/ELEOptics/rumi/issues/1378
 [#1379]: https://github.com/ELEOptics/rumi/pull/1379
+[#1380]: https://github.com/ELEOptics/rumi/issues/1380
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
