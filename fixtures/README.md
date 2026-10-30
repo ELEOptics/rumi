@@ -16,10 +16,11 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `cutters.step` | solids `bar` (30 × 10 × 10 mm), `knife` (10 mm slab across `bar`'s section at x = 10 to 20) and `core`, a 2 mm cube inside `knife`, mm units, named by their `PRODUCT` lines; cutting `core` by `knife` consumes it and `bar` by `knife` splits it in two (#676, plan #659) | `cutters.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
 | `gap.step` | 10 mm cube, mm units, 6 faces, 12 edges: the top face a bicubic `B_SPLINE_SURFACE_WITH_KNOTS`, its four rim edges `B_SPLINE_CURVE_WITH_KNOTS`, the rest planes and lines (the shape of `bspline_cap_step` in `crates/rumi-step/src/topology.rs`); the `VERTEX_POINT` at (0, 0, 10) moved 10 µm to z = 10.01, a 10 µm gap to the two B-spline edges that meet there. `rumi-step` refuses it at `IMPORT_BOOLEAN` and `IMPORT_COOKE`; OCCT reads one closed cube of volume 1000 mm³ (O3, plan #1208) | `gap.py` | `python3 gap.py`, 2026-10-29 |
 | `boss.step` | 20 x 20 x 5 mm plate with a cylindrical boss (R = 5 mm, 10 mm tall) on its top face, mm units, one `PRODUCT` named `boss`; the boss's top rim filleted at 1 mm (convex, a `TOROIDAL_SURFACE` of major 4, minor 1) and its foot filleted at 1 mm (concave, major 6, minor 1). OCCT reads 10 faces, 19 edges, volume 2786.0005 mm³ (O1, plan #1366) | `boss.py` | `python3 boss.py`, Gmsh 4.15.2 Python API, 2026-10-29 |
+| `rational.step` | 10 x 10 x 10 mm box (z = 0 to 10) topped by a rational biquadratic patch over the 10 mm square, mm units, one `PRODUCT` named `rational`; the 3 x 3 net has the points at (5, 0) and (5, 5) lifted to z = 13, weights `[1,2,1, 1,2,1, 1,1,1]` (rows in y). The top face is a `RATIONAL_B_SPLINE_SURFACE`, its rim edges include a `RATIONAL_B_SPLINE_CURVE`. OCCT reads 6 faces, 12 edges, volume 1086.4861 mm³ (O3, plan #1366) | `rational.py` | `python3 rational.py`, Gmsh 4.15.2 Python API, 2026-10-30 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
-| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
+| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
 | `<stem>.props.json` (the `.oracle.json` stems except `gap`, which has no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
@@ -97,6 +98,16 @@ python3 boss.py
 As `sphere.py`: the script renames the lone `PRODUCT` to `boss` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `boss.step`: SHA-256 `3e6fe35081e4e3668eb3580262c7be46548ea45c0366acac7c7901bec70aae73`.
 `boss.oracle.json` and `boss.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`rational.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 rational.py
+```
+
+As `boss.py`: the script renames the lone `PRODUCT` to `rational` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `rational.step`: SHA-256 `fa72580b6c527fcad7a1cb22be514d4fcd9193644fab531a8c8778170bb4635f`.
+`rational.oracle.json` and `rational.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
 ## Cooke optical faces (before any heal)
 
