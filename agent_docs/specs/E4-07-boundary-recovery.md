@@ -12,7 +12,8 @@
   - `recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`
   - `Recovered { mesh: VolumeMesh, steiner: Vec<Steiner> }`, `Steiner { at: Point3, tag: String }`
   - `TetError` gains `UnrecoverableEdge { a: usize, b: usize, tag: String }`, `UnrecoverableFacet { nodes: [usize; 3], tag: String }`
-    and `InvalidSurface { detail: String }` (the enum is `#[non_exhaustive]`).
+    and `InvalidSurface { detail: String }`, `NoProgress { a: usize, b: usize, tag: String }` (the enum is
+    `#[non_exhaustive]`).
   - Predicates used, from `rumi-predicates`: `orient3d`, `insphere_sos` (E4-06). No new predicate.
 
 ## Purpose
@@ -34,9 +35,12 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
 - `protected`: face tags the caller forbids a Steiner point on. Tags are opaque strings (ADR-0014, ADR-0032): the crate
   matches no prefix; the caller (the tests, later the volume mesher) lists the tags, for instance every `opt:` tag. A
   tag in `protected` that the surface lacks is ignored.
-- Tolerance: only `COINCIDENT`, for the refusal of a coincident pair of nodes and of a Steiner point that falls on an
-  existing node (step 6). No new constant. Every other decision is a predicate sign.
-- Node `i < surface.nodes.len()` of the result is the surface's node `i` at its coordinates.
+- Tolerance: `COINCIDENT`, for the refusal of a coincident pair of nodes and of a Steiner point that falls on an
+  existing node (step 6); and a new `rumi-core::tolerance` constant, `PLANAR_SNAP` (distance, 1e-9 mm: a few decades
+  above the `f64` round-off of a coordinate on a part of 1 m or less, about 1e-13 mm, and far below `COINCIDENT` and
+  `MESH_CHORD`), for the planarize of step 1. Every other decision is a predicate sign.
+- Node `i < surface.nodes.len()` of the result is the surface's node `i` at its coordinates, except a coordinate
+  snapped by step 1's planarize (indices are always kept; a move is at most `PLANAR_SNAP`).
 
 ## Outputs and postconditions
 
@@ -58,7 +62,11 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   - `TooFewPoints`, `Coincident`, `Coplanar`: from the Delaunay store of the surface nodes (E4-06 semantics).
   - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
     reaches a tet of the volume across a facet of the surface from the wrong side (the surface is not outward or
-    self-intersects); a Steiner point that falls on an existing node or on a recovered surface triangle.
+    self-intersects); a Steiner point that falls on a recovered surface triangle.
+  - `NoProgress { a, b, tag }`: a Steiner point (step 6c) falls within `COINCIDENT` of an existing node, so the split
+    makes no progress; `a < b` are the node ids of the missing working-surface edge being split and `tag` is its least
+    tag. The input can be valid: an ulp-flat tilted face, whose midpoint splits converge on a point instead of
+    recovering the edge (planarize cannot fix it, step 1).
   - `UnrecoverableEdge { a, b, tag }`: surface edge `a < b` (surface node indices) is missing after flips and needs a
     Steiner point, but one of its tags is protected; `tag` is the least protected tag of the edge.
   - `UnrecoverableFacet { nodes, tag }`: surface triangle `nodes` (sorted) is missing after flips with all its edges
@@ -69,8 +77,13 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
 ## Algorithm
 
 1. **Check the surface.** One shell; every edge of the triangles shared by exactly two triangles (a `BTreeMap` keyed on
-   the sorted pair); else `InvalidSurface`. Build the *working surface*: the triangle list with tags, and for each edge
-   the set of its tags.
+   the sorted pair); else `InvalidSurface`. Then **planarize**, before anything is stored: for each tag in string
+   order, for each axis x, y, z: when every node of the tag's triangles has that coordinate within `PLANAR_SNAP` of the
+   others (max minus min) and they are not all equal, set that coordinate of each of those nodes to the value most of
+   them carry (ties to the least). A node already snapped on that axis by an earlier tag keeps its value. Node indices
+   are kept. Only an axis-aligned plane can be made exactly coplanar in `f64`; a tilted flat face is left as it is
+   (see step 6c). Build the *working surface* (from the planarized nodes): the triangle list with tags, and for each
+   edge the set of its tags.
 2. **Store.** Build the Delaunay `Triangulation` of the surface nodes with E4-06's refusals, seed and insertion, in
    node order (`delaunay(points)`, factored out of `tetrahedralize`; the debug hook of E4-06 does not run here). Node
    `i` has id `i`.
@@ -109,10 +122,12 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
       `UnrecoverableFacet`. The split of an edge also splits the triangle it is a part of.
    c. **Located split**, never Bowyer–Watson `insert` (its cavity would remove recovered facets). Locate the point in
       the store (E4-06's walk). In a tet interior: **1-4**. On a facet interior: **2-6** (the two tets sharing it).
-      On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one:
-      `InvalidSurface`. Every other facet of the store is kept; a facet that is a recovered surface triangle on which
-      the point lies (a 2-6 on one) is `InvalidSurface` (the chord crosses the surface: self-intersection). Each tet
-      is `Positive`; the new node gets the next id; the point and its tag are appended to `steiner`.
+      On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one: the **backstop**,
+      `NoProgress { a, b, tag }` (the edge being split, by node id, and its least tag), not `InvalidSurface`: the input
+      can be valid, and a split that lands on a node would repeat forever. Every other facet of the store is kept; a
+      facet that is a recovered surface triangle on which the point lies (a 2-6 on one) is `InvalidSurface` (the chord
+      crosses the surface: self-intersection). Each tet is `Positive`; the new node gets the next id; the point and its
+      tag are appended to `steiner`.
    d. **Update the working surface**: every surface triangle incident to the split edge is replaced by its two halves
       (same tag); the edge's two halves are new surface edges, recovered by steps 4 and 5 as any other.
 7. **Carve.** All surface triangles are now facets of the store. Flood from the ghost tets across every facet that is
@@ -132,11 +147,13 @@ Degenerate cases, once each:
 | Case | Where | Handling |
 | -- | -- | -- |
 | cospherical surface nodes (a box's corners, a cylinder's rings) | step 2 | `insphere_sos` by node index; the Delaunay diagonals may differ from the surface's, which is what recovery fixes |
-| a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `InvalidSurface` via the Steiner step's node check |
+| a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `NoProgress` via the Steiner step's node check |
+| a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6c | axis-aligned: planarized in step 1, so the hull 4-4 applies; tilted: left as is, and the midpoint splits converge, so `NoProgress` |
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
 | Schönhardt-like configuration | step 6 | with every tag protected, `UnrecoverableEdge`/`Facet` |
-| a Steiner point on a recovered triangle or a node | step 6c | `InvalidSurface` |
+| a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
+| a Steiner point within `COINCIDENT` of a node | step 6c | `NoProgress { a, b, tag }` |
 | the chord midpoint rounds off the segment | step 6a | allowed: the point is a node of the working surface by definition; conformity is of the working surface |
 
 ## Conventions touched
@@ -153,6 +170,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 
 ## Test plan
 
+- `PLANAR_SNAP` and the `NoProgress` backstop: tested by the items that implement step 1 and step 6c.
 - Unit: `recover.rs` (box surface returns `NotImplemented` in the skeleton; five-point bipyramid whose apex edge is
   missing gets it by one 2-3 flip; a box's 8 corners with fixed faces have all 18 edges after; a triangle crossed by one
   tet edge is recovered by a 3-2); `flip.rs` (2-3 on a bipyramid then 3-2 undoes it; 4-4 on an octahedron; 4-4 with two
@@ -191,7 +209,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Projecting a Steiner point onto the B-rep: E4-10.
 - Steiner points inside the volume; a void (inner shell); multiple solids in one call.
 - A `Mesher` implementation, a `rumi` tool, an MCP tool, a `rumi-jobs` run.
-- A new tolerance constant or a new predicate.
+- A new predicate; making a tilted flat face coplanar.
 
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
 [#1226]: https://github.com/ELEOptics/rumi/issues/1226
