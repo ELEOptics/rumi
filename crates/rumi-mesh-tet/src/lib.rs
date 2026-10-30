@@ -42,7 +42,7 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// `recover` needs a Steiner point, which is not implemented yet (plan #1310, M2).
+    /// `recover` hit the cap of `4 * triangles` Steiner points with an edge or facet still missing (plan #1310, M2).
     #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
     /// A surface edge `a < b` (surface node indices) is missing after flips and needs a Steiner point,

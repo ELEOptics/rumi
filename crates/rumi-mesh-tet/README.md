@@ -13,14 +13,15 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `rumi_mesh::VolumeMesh`.
 - `TetError`: `TooFewPoints` (under four points), `Coincident { a, b }` (input indices of two points
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
-  before insertion. `NotImplemented` is returned by `recover` only, when a Steiner point is needed (`tetrahedralize` never returns it). It also has
+  before insertion. `NotImplemented` is returned by `recover` only, past the cap of `4 * triangles` Steiner points, with an edge or facet still missing (`tetrahedralize` never returns it). It also has
   `UnrecoverableEdge`, `UnrecoverableFacet` and `InvalidSurface` for `recover` (spec E4-07).
 - `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
   surface, with no Steiner point on a face whose tag is in `protected`; `Recovered { mesh, steiner }`, `Steiner { at, tag }`.
-  Built (plan #1310, M1): the Delaunay mesh of the surface's nodes, edges then facets recovered by flips, then the
-  carve of the exterior; one region `solid`, the surface's nodes and face tags kept. A missing edge or facet with a
-  protected tag is `UnrecoverableEdge` or `UnrecoverableFacet`; one that would take a Steiner point returns
-  `NotImplemented` until M2 (#1319), so `steiner` is empty.
+  Built (plan #1310, M1, M2): the Delaunay mesh of the surface's nodes, edges then facets recovered by flips, then
+  the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. A missing edge or facet
+  takes a Steiner point at the chord midpoint of an unprotected edge, put in by a located split and reported in
+  `steiner` in insertion order. When only protected edges are left, the result is `UnrecoverableEdge` or
+  `UnrecoverableFacet`. `NotImplemented` is returned only past the cap of `4 * triangles` Steiner points, with an edge or facet still missing.
 
 ## Throughput and the Gmsh comparison
 
