@@ -2,7 +2,7 @@
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
-`CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
+`CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
 `Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges (non-rational). Rational B-splines
 and anything else outside the spec's coverage table are `Error::Unsupported`.
@@ -27,7 +27,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
   A circle on a plane is fitted, not `circle_arc_2d`.
-- `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence }`, and
+- `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence, reversed_loops }` (`reversed_loops`: the ids of the `FACE_BOUND`s the shell-wide edge-use repair reversed, as OCCT writes a concave fillet's loop running the same way as its neighbours over two edges), and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
   vertex's and edge's and the builder's ceiling; `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
@@ -40,7 +40,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
-  common vertex angle. Any other seamless periodic face is `Error::Unsupported` with the surface's own id.
+  common vertex angle. A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
   A non-rational `B_SPLINE_SURFACE_WITH_KNOTS` face reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends

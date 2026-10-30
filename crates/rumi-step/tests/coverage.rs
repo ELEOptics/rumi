@@ -63,7 +63,6 @@ fn json<T: for<'de> Deserialize<'de>>(name: &str) -> T {
 /// centroid match OCCT; the volume also matches the Pappus closed form. The solid's planar faces bounded by circles
 /// have fitted pcurves, so the mass tier is `MASS_OCCT_BSPLINE_REL` (ADR-0029).
 #[test]
-#[ignore = "#1373: boss.step is missing (#1369) and the reader refuses TOROIDAL_SURFACE until the torus lands"]
 fn boss_matches_the_oracle() {
     let stem = "boss";
     let bytes = std::fs::read(fixtures().join("boss.step")).unwrap();
@@ -259,11 +258,10 @@ END-ISO-10303-21;
 ";
 
 /// Plan #1366 O2: a whole torus (a face closed in `u` and `v`) is refused with the surface's id (`#31`), never read.
-/// The reader already refuses every `TOROIDAL_SURFACE` at `quadric` today, so this may pass under `--ignored` now.
+/// The fillet torus (closed in `u` only) reads; a torus closed in `v` too still has no seam to synthesise.
 ///
 /// oracle: spec E3-06 as amended (the coverage table's torus row names the refused forms)
 #[test]
-#[ignore = "#1373: passes today (every torus is refused at quadric); it must keep passing once the fillet torus reads"]
 fn whole_torus_is_unsupported() {
     match rumi_step::read(WHOLE_TORUS.as_bytes(), IMPORT_BOOLEAN, BrepChecks) {
         Err(rumi_step::Error::Unsupported { entity, id }) => {
