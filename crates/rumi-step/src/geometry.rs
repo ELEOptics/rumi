@@ -59,7 +59,11 @@ impl<'a> Geometry<'a> {
             .ok_or(Error::Dangling { id, expected })?;
         match inst.parts.as_slice() {
             [part] if part.name == expected => Ok((inst, &part.params)),
-            _ => Err(Error::Dangling { id, expected }),
+            [first, ..] => Err(Error::Unsupported {
+                entity: first.name.clone(),
+                id,
+            }),
+            [] => Err(Error::Dangling { id, expected }),
         }
     }
 
@@ -349,7 +353,7 @@ impl<'a> Geometry<'a> {
     /// The part of instance `id` named `name`, for a reader of entity `entity`. A simple instance has one
     /// part carrying every parameter of its entity, whatever `name` is the reader asks for; a complex
     /// instance has no name parameter in its parts, so each part's parameters start `skip` places later in
-    /// the simple entity's numbering (see [`Fields::get`]). A missing instance is [`Error::Dangling`]; a complex instance without the part is [`Error::BadParameter`].
+    /// the simple entity's numbering (see [`Fields::get`]). A missing instance is [`Error::Dangling`]; a simple instance of another kind is [`Error::Unsupported`]; a complex instance without the part is [`Error::BadParameter`].
     fn part(
         &self,
         id: u64,
@@ -357,10 +361,6 @@ impl<'a> Geometry<'a> {
         name: &str,
         skip: usize,
     ) -> Result<Fields<'a>, Error> {
-        let dangling = Error::Dangling {
-            id,
-            expected: entity,
-        };
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
             expected: entity,
@@ -370,7 +370,10 @@ impl<'a> Geometry<'a> {
                 params: &one.params,
                 shift: 0,
             }),
-            [_] => Err(dangling),
+            [other] => Err(Error::Unsupported {
+                entity: other.name.clone(),
+                id,
+            }),
             many => many
                 .iter()
                 .find(|p| p.name == name)
@@ -1234,6 +1237,36 @@ mod tests {
             Err(Error::BadParameter { id, detail, .. }) => {
                 assert_eq!(id, 6);
                 assert!(detail.contains("B_SPLINE_CURVE part"), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E3-06 error table (agent_docs/specs/E3-06-step-reader.md:62): an instance of the wrong kind is Unsupported, naming that instance; Dangling is an absent id.
+    #[test]
+    fn wrong_kind_instance_is_unsupported() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #6=(BOUNDED_CURVE() B_SPLINE_CURVE_WITH_KNOTS((4,4),(0.,1.),.UNSPECIFIED.) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        // part(): a simple instance of another kind.
+        match g.bspline_curve(2) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("CARTESIAN_POINT", 2));
+            }
+            other => panic!("{other:?}"),
+        }
+        // get(): a simple instance of another kind, and a complex instance.
+        match g.direction(2) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("CARTESIAN_POINT", 2));
+            }
+            other => panic!("{other:?}"),
+        }
+        match g.point(6) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("BOUNDED_CURVE", 6));
             }
             other => panic!("{other:?}"),
         }
