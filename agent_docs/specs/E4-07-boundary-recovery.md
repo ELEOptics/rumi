@@ -3,7 +3,9 @@
 - Status: approved 2026-10-29 (the user on [#1324], ADR-0012; plan [#1310]). Amended 2026-10-30: step 3 gains edge
   removal and steps 4 and 5 use it (CR [#1413], accepted by the user on [#1414], option a; item [#1416]). Amended
   2026-10-30: edge removal applies to hull edges too, the ghost tets joining the ring (CR [#1419], accepted by the user
-  on [#1422], option a; item [#1425]).
+  on [#1422], option a; item [#1425]). Amended 2026-10-30: step 6 puts a Steiner point on a protected tag as the last
+  resort ([ADR-0033](../adr/0033-steiner-points-on-protected-tags.md), CR [#1443] from the diagnosis in [#1442], accepted by
+  the user on [#1444], option b; item [#1446]); `UnrecoverableEdge`/`Facet` are the point-cap error only.
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -36,7 +38,8 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   shell (`shells.len() == 1`). An inner void shell is refused (`InvalidSurface`; issue [#1122] keeps the surface mesher
   refusing it too). The debug assertion that every coordinate is finite and of magnitude below 1e9 mm (E4-06) is
   deferred to [#1294] (it needs a Core constant in `rumi-core::tolerance`); nothing asserts it yet.
-- `protected`: face tags the caller forbids a Steiner point on. Tags are opaque strings (ADR-0014, ADR-0032): the crate
+- `protected`: face tags the caller wants kept unsplit: a Steiner point goes on one only as step 6's last resort
+  (ADR-0033). Tags are opaque strings (ADR-0014, ADR-0032): the crate
   matches no prefix; the caller (the tests, later the volume mesher) lists the tags, for instance every `opt:` tag. A
   tag in `protected` that the surface lacks is ignored.
 - Tolerance: `COINCIDENT`, for the refusal of a coincident pair of nodes and of a Steiner point that falls on an
@@ -60,8 +63,8 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   - It passes `rumi-validate`'s `VolumeMesh` checks (index, orientation, conformity, watertightness, manifoldness,
     Euler) and its boundary is the surface (after the splits).
 - `steiner`: every Steiner point in insertion order, with its coordinates and the tag it lies on. A point splits an
-  edge; the tag is the least, by string order, of the tags of the triangles incident to that edge, which are all
-  unprotected. The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
+  edge; the tag is the least, by string order, of the tags of the triangles incident to that edge (a protected tag
+  only in step 6's last resort). The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
 - Errors, all returned with no partial mesh:
   - `TooFewPoints`, `Coincident`, `Coplanar`: from the Delaunay store of the surface nodes (E4-06 semantics).
   - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
@@ -71,10 +74,10 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
     makes no progress; `a < b` are the node ids of the missing working-surface edge being split and `tag` is its least
     tag. The input can be valid: an ulp-flat tilted face, whose midpoint splits converge on a point instead of
     recovering the edge (planarize cannot fix it, step 1).
-  - `UnrecoverableEdge { a, b, tag }`: surface edge `a < b` (surface node indices) is missing after flips and needs a
-    Steiner point, but one of its tags is protected; `tag` is the least protected tag of the edge.
-  - `UnrecoverableFacet { nodes, tag }`: surface triangle `nodes` (sorted) is missing after flips with all its edges
-    present, and every one of its edges has a protected tag; `tag` is the triangle's own tag.
+  - `UnrecoverableEdge { a, b, tag }`: the point cap of step 6 is reached while surface edge `a < b` (surface node
+    indices) is missing; `tag` is the least tag of the edge. The only way to this error (ADR-0033).
+  - `UnrecoverableFacet { nodes, tag }`: the point cap of step 6 is reached while surface triangle `nodes` (sorted) is
+    missing with all its edges present; `tag` is the triangle's own tag. The only way to this error (ADR-0033).
   - `NotImplemented`: returned by the skeleton ([#1312]) and, after `recover` is built ([#1317]), for a missing edge or
     facet that needs a Steiner point until Steiner points land ([#1319]); no path of the finished crate returns it.
 
@@ -132,16 +135,23 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    unrecoverable by flips). For each surface triangle `abc` whose three edges are present but which is not a facet of
    the store, flip away the tet edges that cross it (edge removal, hull edges included, then 4-4 for a planar-link ring of 4, hull rings of 4 included; a 2-3 only where the crossing is a facet) with the
    same bound; recovered facets are marked. A triangle that flips cannot recover is missing.
-6. **Steiner points** (Si 2015, the fall-back on edges and facets that flips cannot recover). Only a missing item the
-   policy allows. In this order, repeating steps 4 and 5 after each point until nothing is missing, with at most one
-   point per missing item and a total of `4 * (number of surface triangles)` points (more is `UnrecoverableEdge`/
-   `Facet` of the item being tried):
-   a. A missing edge `ab` with all its tags unprotected gets a point at its chord midpoint (the rounded midpoint of
-      the two endpoints, on the surface mesh, not projected onto the B-rep: E4-10). A missing edge with a protected tag
-      is `UnrecoverableEdge`. No point is put inside the volume or on a protected tag, ever.
+6. **Steiner points** (Si 2015, the fall-back on edges and facets that flips cannot recover; the protected-tag
+   last resort is ADR-0033). Repeat until nothing is missing, with one point per round and a total of
+   `4 * (number of surface triangles)` points (a missing item when the cap is reached is `UnrecoverableEdge`/`Facet`,
+   the item being tried: the first of the order below). Each round picks the first of:
+   a. A missing edge `ab` with all its tags unprotected, in sorted node-pair order, gets a point at its chord midpoint
+      (the rounded midpoint of the two endpoints, on the surface mesh, not projected onto the B-rep: E4-10).
    b. A missing triangle whose edges are all present: its *longest edge whose tags are all unprotected* (ties to the
-      lowest sorted node pair) is split at its midpoint, as in (a); a triangle none of whose edges is unprotected is
-      `UnrecoverableFacet`. The split of an edge also splits the triangle it is a part of.
+      lowest sorted node pair) is split at its midpoint, as in (a). A triangle none of whose edges is unprotected
+      is not (b)'s.
+   (a) and (b) come first: while any missing item can be split on an unprotected tag, one is. Only when none can:
+   a'. A missing edge with a protected tag (lowest sorted node pair first) gets a point at its chord midpoint, as in
+      (a).
+   b'. Else a missing triangle none of whose edges is unprotected splits its longest edge (ties to the lowest sorted
+      node pair) at its midpoint.
+   Each point is reported with the least tag of the triangles incident to the split edge, protected or not. After a
+   point, steps 4 and 5 repeat as after any point. No point is put inside the volume, ever; on a protected tag only
+   as (a') and (b').
    c. **Located split**, never Bowyer–Watson `insert` (its cavity would remove recovered facets). Locate the point in
       the store (E4-06's walk). In a tet interior: **1-4**. On a facet interior: **2-6** (the two tets sharing it).
       On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one: the **backstop**,
@@ -175,7 +185,8 @@ Degenerate cases, once each:
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the item stay missing, and then the Steiner point (step 6) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
-| Schönhardt-like configuration | step 6 | with every tag protected, `UnrecoverableEdge`/`Facet` |
+| Schönhardt-like configuration | step 6 | with every tag protected: step 6a' puts one Steiner point at the chord midpoint of a protected diagonal (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
+| a missing edge on a protected tag that crosses many facets and no edge, no unprotected edge left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6 | the last resort, 6a': a Steiner point at its chord midpoint, reported with its tag; steps 4 and 5 repeat |
 | a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
 | a Steiner point within `COINCIDENT` of a node | step 6c | `NoProgress { a, b, tag }` |
 | the chord midpoint rounds off the segment | step 6a | allowed: the point is a node of the working surface by definition; conformity is of the working surface |
@@ -203,8 +214,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Metamorphic: none.
 - Oracle: O2 `property` (the bar: boundary facets equal the surface's per tag, no Steiner point); O3 `property`
   (triplet and Cooke solids: the boundary equals the surface with the reported Steiner points replayed, closed form
-  in the test, none of them on a protected tag); Schönhardt's twisted prism with every tag protected returns the typed
-  error (closed form, Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers
+  in the test; a point on a protected tag only when no unprotected split was left, ADR-0033); Schönhardt's twisted
+  prism with every tag protected recovers with one Steiner point at a diagonal's midpoint, reported with its tag
+  (closed form, Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers
   gets one Steiner point at its midpoint.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
@@ -212,10 +224,11 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 
 ## Decisions for approval
 
-1. **The Steiner policy**: none on a protected tag, none inside the volume; on an edge with all tags unprotected, at its
-   chord midpoint, not projected; a missing triangle splits its longest unprotected edge. Alternatives: a point inside a
-   triangle (breaks the "none on a protected tag" for unprotected triangles' neighbours less often but leaves a point
-   off every edge, harder to mirror across solids), or interior points as a conforming Delaunay would add (the kill
+1. **The Steiner policy** (amended by ADR-0033): none inside the volume; on an edge with all tags unprotected, at its
+   chord midpoint, not projected; a missing triangle splits its longest unprotected edge; on a protected tag only
+   as the last resort, when no unprotected split is left (a missing protected edge at its chord midpoint, a missing
+   triangle with no unprotected edge at its longest edge). Alternatives: a point inside a
+   triangle (leaves a point off every edge, harder to mirror across solids), or interior points as a conforming Delaunay would add (the kill
    row's alternative, not W's policy).
 2. **`protected` is a tag list** (`&[&str]`), not a predicate and not an `opt:` prefix match: the crate knows no optics
    (ADR-0014), and the error and the docs name the tags from data.
@@ -251,3 +264,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1419]: https://github.com/ELEOptics/rumi/issues/1419
 [#1422]: https://github.com/ELEOptics/rumi/issues/1422
 [#1425]: https://github.com/ELEOptics/rumi/issues/1425
+[#1442]: https://github.com/ELEOptics/rumi/issues/1442
+[#1443]: https://github.com/ELEOptics/rumi/issues/1443
+[#1444]: https://github.com/ELEOptics/rumi/issues/1444
+[#1446]: https://github.com/ELEOptics/rumi/issues/1446
