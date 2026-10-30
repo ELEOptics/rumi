@@ -1365,4 +1365,85 @@ mod tests {
             .sum();
         assert_eq!(tets, closed);
     }
+
+    /// A convex solid of six nodes: the exactly planar bottom quad `a, d, f, e` at z = 0 (outward -z), cut
+    /// by its diagonal `a`-`f` where the Delaunay mesh has `d`-`e`, and `b`, `c` above. `d`-`e` is then an
+    /// in-plane hull edge with a ring of 5 (two ghost tets, three finite), crossed by the missing `a`-`f`.
+    /// Nodes: d 0, e 1, a 2, f 3, b 4, c 5. Every triangle is wound away from the centroid.
+    fn hull_ring_5_solid() -> SurfaceMesh {
+        let nodes = vec![
+            p(0., -0.8, 0.),
+            p(0., 0.8, 0.),
+            p(-1., 0., 0.),
+            p(1., 0., 0.),
+            p(-0.3, 0., 1.),
+            p(0.3, 0., 1.),
+        ];
+        let (d, e, a, f, b, c) = (0, 1, 2, 3, 4, 5);
+        let faces = [
+            ("bot", [a, d, f]),
+            ("bot", [a, f, e]),
+            ("side", [a, d, b]),
+            ("side", [a, b, e]),
+            ("side", [d, f, c]),
+            ("side", [d, c, b]),
+            ("side", [f, e, c]),
+            ("side", [e, b, c]),
+        ];
+        let centroid = [0., 0., 0.4];
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        for (tag, t) in faces {
+            let q = t.map(|i| &nodes[i]);
+            let u = [
+                q[1].x.value() - q[0].x.value(),
+                q[1].y.value() - q[0].y.value(),
+                q[1].z.value() - q[0].z.value(),
+            ];
+            let v = [
+                q[2].x.value() - q[0].x.value(),
+                q[2].y.value() - q[0].y.value(),
+                q[2].z.value() - q[0].z.value(),
+            ];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let out = n[0] * (q[0].x.value() - centroid[0])
+                + n[1] * (q[0].y.value() - centroid[1])
+                + n[2] * (q[0].z.value() - centroid[2]);
+            let t = if out > 0. { t } else { [t[0], t[2], t[1]] };
+            boundary.entry(tag.to_string()).or_default().push(t);
+        }
+        SurfaceMesh {
+            nodes,
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form + property. Spec E4-07 step 4 (CR #1419): the bottom face is exactly planar and on
+    // the hull, its missing edge a-f crosses the in-plane hull tet edge d-e, whose ring is 5 (two ghost
+    // tets); flips and 4-4 do not apply, so before edge removal on hull edges this took Steiner points.
+    // With it, no Steiner point is needed and every surface edge is a mesh edge.
+    #[test]
+    fn a_planar_hull_faces_edge_crossing_a_hull_ring_of_5_is_recovered_without_a_steiner_point() {
+        let surface = hull_ring_5_solid();
+        let r = recover(&surface, &[]).unwrap();
+        assert!(r.steiner.is_empty());
+        assert_eq!(r.mesh.nodes, surface.nodes);
+        let have: BTreeSet<[usize; 2]> = r
+            .mesh
+            .tets
+            .iter()
+            .flat_map(|t| {
+                (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
+            })
+            .collect();
+        for [a, b] in surface_edges(&surface) {
+            assert!(have.contains(&[a as usize, b as usize]), "edge {a}-{b}");
+        }
+        assert!(!have.contains(&[0, 1]));
+    }
 }
