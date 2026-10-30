@@ -136,7 +136,7 @@ closed-form area, volume and centroid side by side, and the whole torus's `Unsup
 | [#1405] | Review M1 round 1, backlog pulled in: a test that `read` fills `StepSolid::reversed_loops` with `[169]` on `boss.step` | a unit test beside the repair's own because it reads the shipped path end to end; considered asserting in `coverage.rs`, an acceptance file | `crates/rumi-step/src/topology.rs` (tests) | `read_reports_the_boss_reversed_loop` (oracle: CR [#1389]'s count from the file) |  |
 | [#1410] | From CR [#1401] (review M1 round 1; accepted, the user on [#1409]): spec E3-06's `StepSolid` line gains `reversed_loops`, and its Topology section states the shell-wide edge-use repair rule ([#1396], CR [#1397]) | forced (the approved spec no longer matches the shipped API; Core, so the user's `accept`) | `agent_docs/specs/E3-06-step-reader.md` | review: the site build in the gate (oracle: the shipped rule in `topology.rs`, [#1396]) |  |
 
-### M2: The rational patch reads GitHub: `P1366 M2: Rational B-splines`
+### M2: The rational patch reads ✅ done 2026-10-30 GitHub: `P1366 M2: Rational B-splines`
 
 Demo: `cargo test -p rumi-step --test coverage -- --nocapture rational` prints the rational solid's rumi and OCCT
 area, volume and centroid side by side. Proves: O3
@@ -206,6 +206,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: review M2 round 1, 2 blocking: CRs [#1430], [#1431] accepted as work items [#1436], [#1437] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: backlog [#1432], [#1433], [#1434] into M2 (row: Split, CR triage, commit order, wave dispatch); backlog [#1435] (spec E3-06 wording, Core) stays a plain issue.
 - 2026-10-30 headless: review M2 round 2, 0 blocking; CRs [#1423], [#1424], [#1430], [#1431] fixed. Backlog findings 1 and 3 into M2 as [#1438], finding 2 as [#1439] (row: Split, CR triage, commit order, wave dispatch); M2 stays unticked until a round pulls nothing in.
+- 2026-10-30 headless: review M2 round 3: 0 blocking, nothing pulled in; [#1438], [#1439] done.
+- 2026-10-30 headless: M2 accepted, every acceptance test's oracle is a machine oracle (`reference` OCCT, `spec` E3-06) (row: milestone acceptance within the plan).
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
