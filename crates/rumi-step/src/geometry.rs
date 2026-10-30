@@ -1,14 +1,14 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
 //! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
 //! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
-//! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]); a rational one
-//! and any other entity named is [`Error::Unsupported`].
+//! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]), rational ones with their weights;
+//! any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use rumi_core::units::{Length, Param, Point3, Vector3};
+use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
     Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch, torus_patch,
 };
@@ -17,6 +17,20 @@ use crate::Error;
 use crate::part21::{File, Instance, Param as P};
 
 type V = [f64; 3];
+
+/// The parameters of one part of an instance, indexed as in the simple entity (name parameter at 0).
+struct Fields<'a> {
+    params: &'a [P],
+    /// Subtracted from a simple-entity index: 0 for a simple instance, the part's offset plus its absent
+    /// name parameter for a complex one.
+    shift: usize,
+}
+
+impl<'a> Fields<'a> {
+    fn get(&self, i: usize) -> Option<&'a P> {
+        self.params.get(i.checked_sub(self.shift)?)
+    }
+}
 
 /// A file's instances by number, and its length unit.
 pub struct Geometry<'a> {
@@ -267,21 +281,27 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` as a non-rational `Curve3D` in mm, knots expanded from their
-    /// multiplicities. A rational complex instance is [`Error::Unsupported`]; a malformed list is
+    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` (simple, or a complex instance with the `B_SPLINE_CURVE` and
+    /// `B_SPLINE_CURVE_WITH_KNOTS` parts) as a `Curve3D` in mm, knots expanded from their multiplicities;
+    /// a `RATIONAL_B_SPLINE_CURVE` part supplies the weights. A malformed list or weight is
     /// [`Error::BadParameter`].
     pub fn bspline_curve(&self, id: u64) -> Result<Curve3D, Error> {
         const E: &str = "B_SPLINE_CURVE_WITH_KNOTS";
-        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_CURVE")?;
+        let base = self.part(id, E, "B_SPLINE_CURVE", 0)?;
+        let knotted = self.part(id, E, E, 5)?;
         let bad = |detail: String| Error::BadParameter {
             id,
             entity: E,
             detail,
         };
-        let degree = Self::degree(id, E, ps.get(1))?;
-        let points = self.point_list(id, E, ps.get(2))?;
-        let knots = Self::knots(id, E, ps.get(6), ps.get(7))?;
-        Curve3D::new(degree, knots, points, None).map_err(|e| bad(e.to_string()))
+        let degree = Self::degree(id, E, base.get(1))?;
+        let points = self.point_list(id, E, base.get(2))?;
+        let knots = Self::knots(id, E, knotted.get(6), knotted.get(7))?;
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_CURVE", 7) {
+            Some(r) => Some(Self::weight_list(id, E, r.get(8), points.len())?),
+            None => None,
+        };
+        Curve3D::new(degree, knots, points, weights).map_err(|e| bad(e.to_string()))
     }
 
     /// Whether `id` is a `B_SPLINE_SURFACE_WITH_KNOTS` (simple or complex), read by [`Geometry::bspline_surface`].
@@ -293,52 +313,135 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` as a non-rational `Surface` in mm, knots expanded from their
-    /// multiplicities; the control net is indexed `[u][v]` as STEP lists it. A rational complex instance is
-    /// [`Error::Unsupported`]; a malformed list is [`Error::BadParameter`].
+    /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` (simple, or a complex instance with the `B_SPLINE_SURFACE` and
+    /// `B_SPLINE_SURFACE_WITH_KNOTS` parts) as a `Surface` in mm, knots expanded from their multiplicities;
+    /// the control net is indexed `[u][v]` as STEP lists it. A `RATIONAL_B_SPLINE_SURFACE` part supplies the
+    /// weights. A malformed list or weight is [`Error::BadParameter`].
     pub fn bspline_surface(&self, id: u64) -> Result<Surface, Error> {
         const E: &str = "B_SPLINE_SURFACE_WITH_KNOTS";
-        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_SURFACE")?;
+        let base = self.part(id, E, "B_SPLINE_SURFACE", 0)?;
+        let knotted = self.part(id, E, E, 7)?;
         let bad = |detail: String| Error::BadParameter {
             id,
             entity: E,
             detail,
         };
         let (du, dv) = (
-            Self::degree(id, E, ps.get(1))?,
-            Self::degree(id, E, ps.get(2))?,
+            Self::degree(id, E, base.get(1))?,
+            Self::degree(id, E, base.get(2))?,
         );
-        let Some(P::List(rows)) = ps.get(3) else {
+        let Some(P::List(rows)) = base.get(3) else {
             return Err(bad("control points are not a list".into()));
         };
         let net = rows
             .iter()
             .map(|r| self.point_list(id, E, Some(r)))
             .collect::<Result<Vec<_>, _>>()?;
-        let ku = Self::knots(id, E, ps.get(8), ps.get(10))?;
-        let kv = Self::knots(id, E, ps.get(9), ps.get(11))?;
-        Surface::new(du, dv, ku, kv, net, None).map_err(|e| bad(e.to_string()))
+        let ku = Self::knots(id, E, knotted.get(8), knotted.get(10))?;
+        let kv = Self::knots(id, E, knotted.get(9), knotted.get(11))?;
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_SURFACE", 7) {
+            Some(r) => Some(Self::weight_net(id, E, r.get(8), &net)?),
+            None => None,
+        };
+        Surface::new(du, dv, ku, kv, net, weights).map_err(|e| bad(e.to_string()))
     }
 
-    /// The parameters of the simple instance `id` named `entity`. A complex instance with a `rational`
-    /// part is [`Error::Unsupported`] naming that part.
-    fn bspline_params(
+    /// The part of instance `id` named `name`, for a reader of entity `entity`. A simple instance has one
+    /// part carrying every parameter of its entity, whatever `name` is the reader asks for; a complex
+    /// instance has no name parameter in its parts, so each part's parameters start `skip` places later in
+    /// the simple entity's numbering (see [`Fields::get`]). A missing instance or part is [`Error::Dangling`].
+    fn part(
         &self,
         id: u64,
         entity: &'static str,
-        rational: &'static str,
-    ) -> Result<&'a [P], Error> {
+        name: &str,
+        skip: usize,
+    ) -> Result<Fields<'a>, Error> {
+        let dangling = Error::Dangling {
+            id,
+            expected: entity,
+        };
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
             expected: entity,
         })?;
-        if inst.parts.iter().any(|p| p.name == rational) {
-            return Err(Error::Unsupported {
-                entity: rational.into(),
+        match inst.parts.as_slice() {
+            [one] if one.name == entity => Ok(Fields {
+                params: &one.params,
+                shift: 0,
+            }),
+            [_] => Err(dangling),
+            many => many
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| Fields {
+                    params: &p.params,
+                    shift: skip + 1,
+                })
+                .ok_or(dangling),
+        }
+    }
+
+    /// The complex-instance part `name` of `id`, if it has one (`skip` as in [`Geometry::part`]).
+    fn optional_part(&self, id: u64, name: &str, skip: usize) -> Option<Fields<'a>> {
+        let inst = self.by_id.get(&id)?;
+        let p = inst.parts.iter().find(|p| p.name == name)?;
+        Some(Fields {
+            params: &p.params,
+            shift: skip + 1,
+        })
+    }
+
+    /// One weight per control point of a curve; a count different from `n` or a weight <= 0 is
+    /// [`Error::BadParameter`], before the constructor sees it.
+    fn weight_list(
+        id: u64,
+        entity: &'static str,
+        p: Option<&P>,
+        n: usize,
+    ) -> Result<Vec<Ratio>, Error> {
+        let bad = |detail: String| Error::BadParameter { id, entity, detail };
+        let Some(P::List(items)) = p else {
+            return Err(bad("weights are not a list".into()));
+        };
+        if items.len() != n {
+            return Err(bad(format!("{} weights for {n} points", items.len())));
+        }
+        items
+            .iter()
+            .map(|q| match q {
+                P::Real(x) if *x > 0.0 => Ok(Ratio::new(*x)),
+                P::Int(i) if *i > 0 => Ok(Ratio::new(*i as f64)),
+                _ => Err(bad("weight is not a positive number".into())),
+            })
+            .collect()
+    }
+
+    /// The weight net of a surface, the shape of the control `net`.
+    fn weight_net(
+        id: u64,
+        entity: &'static str,
+        p: Option<&P>,
+        net: &[Vec<Point3>],
+    ) -> Result<Vec<Vec<Ratio>>, Error> {
+        let Some(P::List(rows)) = p else {
+            return Err(Error::BadParameter {
                 id,
+                entity,
+                detail: "weights are not a list".into(),
+            });
+        };
+        if rows.len() != net.len() {
+            return Err(Error::BadParameter {
+                id,
+                entity,
+                detail: format!("{} weight rows for {} point rows", rows.len(), net.len()),
             });
         }
-        self.get(id, entity).map(|(_, ps)| ps)
+        rows.iter()
+            .zip(net)
+            .map(|(r, n)| Self::weight_list(id, entity, Some(r), n.len()))
+            .collect()
     }
 
     fn degree(id: u64, entity: &'static str, p: Option<&P>) -> Result<usize, Error> {
@@ -975,7 +1078,9 @@ mod tests {
         );
     }
 
-    // oracle: spec E3-06 coverage table: rational complex instances are Unsupported.
+    // oracle: ADR-0033 and spec E3-06 (as amended, #1368): a weight list whose shape differs from the control
+    // net is BadParameter. Here the net is empty (`((),())`) against 2x2 weights, so the check fires before
+    // the constructor.
     #[test]
     fn rational_bspline_is_unsupported() {
         let f = file(
@@ -984,12 +1089,60 @@ mod tests {
              RATIONAL_B_SPLINE_SURFACE(((1.,1.),(1.,1.))) SURFACE());",
         );
         let g = Geometry::new(&f).unwrap();
-        assert_eq!(
+        assert!(matches!(
             g.bspline_surface(2).err(),
-            Some(Error::Unsupported {
-                entity: "RATIONAL_B_SPLINE_SURFACE".into(),
-                id: 2
-            })
+            Some(Error::BadParameter { id: 2, .. })
+        ));
+    }
+
+    // oracle: closed-form a degree-2 rational arc with weights (1, sqrt(2)/2, 1) over (1,0), (1,1), (0,1) is
+    // the unit quarter circle; at t = 1/2 its point is (sqrt(2)/2, sqrt(2)/2).
+    #[test]
+    fn rational_quarter_circle_reads() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let c = g.bspline_curve(5).unwrap();
+        assert!(c.is_rational());
+        let p = c.evaluate(Param::new(0.5)).unwrap();
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value() - h).abs() < tol && (p.y.value() - h).abs() < tol,
+            "{p:?}"
+        );
+    }
+
+    // oracle: closed-form a quarter-cylinder patch of radius 1 and height 1: degree (2, 1), weights
+    // ((1,1),(sqrt(2)/2,sqrt(2)/2),(1,1)); at (u, v) = (1/2, 1/2) the point is (sqrt(2)/2, sqrt(2)/2, 1/2),
+    // so its distance from the axis is 1.
+    #[test]
+    fn rational_surface_reads_its_weights() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,1.));\n\
+             #4=CARTESIAN_POINT('',(1.,1.,0.));\n#5=CARTESIAN_POINT('',(1.,1.,1.));\n\
+             #6=CARTESIAN_POINT('',(0.,1.,0.));\n#7=CARTESIAN_POINT('',(0.,1.,1.));\n\
+             #8=(BOUNDED_SURFACE() B_SPLINE_SURFACE(2,1,((#2,#3),(#4,#5),(#6,#7)),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS((3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) \
+             RATIONAL_B_SPLINE_SURFACE(((1.,1.),(0.7071067811865476,0.7071067811865476),(1.,1.))) \
+             REPRESENTATION_ITEM('') SURFACE());",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g.bspline_surface(8).unwrap();
+        assert!(s.is_rational());
+        let p = s.evaluate(Param::new(0.5), Param::new(0.5)).unwrap();
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value() - h).abs() < tol
+                && (p.y.value() - h).abs() < tol
+                && (p.z.value() - 0.5).abs() < tol,
+            "{p:?}"
         );
     }
 
