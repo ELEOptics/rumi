@@ -1,7 +1,8 @@
 //! Boundary recovery: a conforming tetrahedral mesh of one solid's surface (spec E4-07, plan #1310).
 //!
 //! The Delaunay store of the surface's nodes, edge and facet recovery by flips, then the carve: a flood
-//! from the ghost shell. Steiner points are not added yet: a surface flips cannot recover is a typed error or `NotImplemented`.
+//! from the ghost shell. A surface flips cannot recover gets Steiner points at chord midpoints on unprotected
+//! tags, by a located split, or a typed error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -10,7 +11,7 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_predicates::Orientation;
 
 use crate::TetError;
-use crate::flip::facet;
+use crate::flip::{Place, facet};
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The flip bound per missing edge (spec E4-07 step 4): `FLIPS_PER_TET * k + FLIPS_BASE`, `k` the tets the
@@ -43,8 +44,9 @@ const REGION: &str = "solid";
 /// whose tag is in `protected`. Tags are opaque strings.
 ///
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
-/// surface's triangles under their tags. Steiner points are not added yet: a surface flips cannot recover is
-/// `UnrecoverableEdge` or `UnrecoverableFacet` when protected tags forbid the point, else `NotImplemented`.
+/// surface's triangles under their tags, a triangle a Steiner point split replaced by its halves. A surface
+/// flips cannot recover gets a Steiner point on an unprotected edge, else `UnrecoverableEdge` or
+/// `UnrecoverableFacet`.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
@@ -67,21 +69,108 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         return Err(invalid(format!("edge {e:?} is in {n} triangles, not 2")));
     }
     let mut tri = crate::delaunay(&surface.nodes)?;
-    let edges = surface_edges(surface);
-    let missing = recover_edges(&mut tri, &edges);
-    if let Some(&[a, b]) = missing.first() {
-        return Err(missing_edge(surface, protected, a, b));
+    let mut work = surface.clone();
+    let mut steiner: Vec<Steiner> = Vec::new();
+    let cap = 4 * tris.len();
+    loop {
+        let tris: Vec<[u32; 3]> = work
+            .boundary
+            .values()
+            .flatten()
+            .map(|t| t.map(|i| i as u32))
+            .collect();
+        let edges = surface_edges(&work);
+        let missing = recover_edges(&mut tri, &edges);
+        let split = if missing.is_empty() {
+            let missing = recover_facets(&mut tri, &tris, &edges);
+            let Some(&first) = missing.first() else {
+                break;
+            };
+            // The longest edge of a missing triangle with no protected tag; ties to the lowest pair.
+            let pick = missing.iter().find_map(|&t| {
+                [(0, 1), (1, 2), (2, 0)]
+                    .map(|(i, j)| [t[i].min(t[j]), t[i].max(t[j])])
+                    .into_iter()
+                    .filter(|&[a, b]| unprotected(&work, protected, a, b))
+                    .min_by(|x, y| {
+                        let (lx, ly) = (chord2(&tri, *x), chord2(&tri, *y));
+                        ly.total_cmp(&lx).then(x.cmp(y))
+                    })
+            });
+            match pick {
+                Some(e) => (e, true),
+                None => return Err(missing_facet(&work, protected, first)),
+            }
+        } else {
+            match missing
+                .iter()
+                .find(|&&[a, b]| unprotected(&work, protected, a, b))
+            {
+                Some(&e) => (e, false),
+                None => return Err(missing_edge(&work, protected, missing[0][0], missing[0][1])),
+            }
+        };
+        let ([a, b], present) = split;
+        if steiner.len() >= cap {
+            return Err(match present {
+                true => TetError::NotImplemented,
+                false => missing_edge(&work, protected, a, b),
+            });
+        }
+        let tag = edge_tags(&work, a, b)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let at = midpoint(tri.points[a as usize], tri.points[b as usize]);
+        let node = tri.points.len();
+        let Some((t, place)) = tri.place(at) else {
+            return Err(invalid(format!(
+                "Steiner point on {a}-{b} is outside the hull"
+            )));
+        };
+        // The point must lie in the interior of the edge it splits: on a surface edge or triangle already
+        // recovered, or on a node, the chord crosses the surface or a node.
+        let ok = match place {
+            Place::Edge(e) => (present && e == [a, b]) || (!present && !edges.contains(&e)),
+            Place::Facet(f) => {
+                let mut k = f;
+                k.sort_unstable();
+                !tris.iter().any(|t| {
+                    let mut x = *t;
+                    x.sort_unstable();
+                    x == k
+                })
+            }
+            Place::Inside => true,
+            Place::Node => false,
+        };
+        if !ok || !tri.split(t, place, at) {
+            return Err(invalid(format!(
+                "Steiner point on {a}-{b} cannot be inserted: it lies on a node, a recovered surface triangle or edge, or makes a tet flat"
+            )));
+        }
+        work.nodes.push(at);
+        for tris in work.boundary.values_mut() {
+            *tris = tris
+                .iter()
+                .flat_map(|t| split_triangle(*t, a as usize, b as usize, node))
+                .collect();
+        }
+        steiner.push(Steiner { at, tag });
     }
-    let missing = recover_facets(&mut tri, &tris, &edges);
-    if let Some(&t) = missing.first() {
-        return Err(missing_facet(surface, protected, t));
-    }
+    let tris: Vec<[u32; 3]> = work
+        .boundary
+        .values()
+        .flatten()
+        .map(|t| t.map(|i| i as u32))
+        .collect();
     let tets = carve(&tri, &tris)?;
     let mesh = VolumeMesh {
         nodes: tri.points,
         regions: vec![REGION.to_string(); tets.len()],
         tets,
-        boundary: surface.boundary.clone(),
+        boundary: work.boundary,
         ..Default::default()
     };
     #[cfg(debug_assertions)]
@@ -90,10 +179,48 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         let report = mesh.validate();
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
-    Ok(Recovered {
-        mesh,
-        steiner: Vec::new(),
-    })
+    Ok(Recovered { mesh, steiner })
+}
+
+/// Whether none of the tags on the edge `a`-`b` is protected.
+fn unprotected(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> bool {
+    !edge_tags(surface, a, b)
+        .iter()
+        .any(|t| protected.contains(t))
+}
+
+/// The squared length of the chord `a`-`b`.
+fn chord2(tri: &Triangulation, [a, b]: [u32; 2]) -> f64 {
+    let (p, q) = (tri.points[a as usize], tri.points[b as usize]);
+    [(p.x, q.x), (p.y, q.y), (p.z, q.z)]
+        .iter()
+        .map(|(u, v)| (u.value() - v.value()).powi(2))
+        .sum()
+}
+
+/// The rounded midpoint of `p` and `q`.
+fn midpoint(p: Point3, q: Point3) -> Point3 {
+    let m = |u: rumi_core::Length, v: rumi_core::Length| {
+        rumi_core::Length::new((u.value() + v.value()) / 2.)
+    };
+    Point3 {
+        x: m(p.x, q.x),
+        y: m(p.y, q.y),
+        z: m(p.z, q.z),
+    }
+}
+
+/// `t` with its edge `a`-`b` split at the new node `m`: the two halves, same winding; `t` itself if it
+/// lacks the edge.
+fn split_triangle(t: [usize; 3], a: usize, b: usize, m: usize) -> Vec<[usize; 3]> {
+    if t.contains(&a) && t.contains(&b) {
+        vec![
+            t.map(|x| if x == b { m } else { x }),
+            t.map(|x| if x == a { m } else { x }),
+        ]
+    } else {
+        vec![t]
+    }
 }
 
 /// The tags of the triangles that hold the edge `a`-`b`, ascending.
@@ -108,7 +235,7 @@ fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
 }
 
 /// Why the missing edge `a`-`b` ends the call: a protected tag on it is `UnrecoverableEdge` (the least
-/// protected tag); otherwise it would take a Steiner point, which is not built yet.
+/// protected tag); otherwise it would take a Steiner point (`NotImplemented` here means only that the tags allow one).
 fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> TetError {
     let (a, b) = (a.min(b), a.max(b));
     match edge_tags(surface, a, b)
@@ -125,7 +252,7 @@ fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> Te
 }
 
 /// Why the missing triangle `t` ends the call: every edge with a protected tag is `UnrecoverableFacet`
-/// (tagged by the triangle's own tag); otherwise it would take a Steiner point, which is not built yet.
+/// (tagged by the triangle's own tag); otherwise it would take a Steiner point (`NotImplemented` here means only that the tags allow one).
 fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetError {
     let mut nodes = t.map(|i| i as usize);
     nodes.sort_unstable();
@@ -756,5 +883,73 @@ mod tests {
         assert!(tri.is_closed());
         assert!(tri.has_facet([0, 1, 2]));
         assert!(tri.find_edge(3, 4).is_none());
+    }
+
+    /// Schönhardt's twisted prism: a regular triangle at z = 0 and its copy at z = 1 twisted by 30 degrees, each
+    /// side quad `i` (tag `s<i>`) split along the diagonal from bottom node `i` to top node `i + 1`, which is
+    /// the reflex one. Bottom nodes 0..3, top nodes 3..6.
+    fn schoenhardt() -> SurfaceMesh {
+        let ang = |k: usize, twist: f64| (k as f64 * 120. + twist).to_radians();
+        let mut nodes = Vec::new();
+        for (z, twist) in [(0., 0.), (1., 30.)] {
+            for k in 0..3 {
+                nodes.push(p(ang(k, twist).cos(), ang(k, twist).sin(), z));
+            }
+        }
+        let mut boundary = BTreeMap::new();
+        boundary.insert("bot".to_string(), vec![[0, 2, 1]]);
+        boundary.insert("top".to_string(), vec![[3, 4, 5]]);
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            boundary.insert(format!("s{i}"), vec![[i, j, 3 + j], [i, 3 + j, 3 + i]]);
+        }
+        SurfaceMesh {
+            nodes,
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed form. Schönhardt's polyhedron has no tetrahedralization without a Steiner point (Cheng, Dey
+    // and Shewchuk 2012, ch. 5), so with every tag protected `recover` is a typed error and never a mesh.
+    #[test]
+    fn schoenhardts_prism_with_every_tag_protected_is_a_typed_error() {
+        let s = schoenhardt();
+        let all: Vec<&str> = s.boundary.keys().map(String::as_str).collect();
+        match recover(&s, &all) {
+            Err(
+                TetError::UnrecoverableEdge { tag, .. } | TetError::UnrecoverableFacet { tag, .. },
+            ) => {
+                assert!(all.contains(&tag.as_str()), "{tag}")
+            }
+            other => panic!("expected a typed error, got {other:?}"),
+        }
+    }
+
+    // oracle: closed form. The prism needs a Steiner point (above); only "s2" is unprotected, so the point
+    // splits the diagonal of quad 2, the edge from node 2 to node 3 that Delaunay lacks, at its midpoint, and one point is
+    // enough. The mesh then has the 7th node there and a boundary of 8 + 2 triangles (both s2 triangles on the edge split in two).
+    #[test]
+    fn an_edge_no_flip_recovers_gets_one_steiner_point_at_its_midpoint() {
+        let s = schoenhardt();
+        let r = recover(&s, &["bot", "top", "s0", "s1"]).expect("one Steiner point is enough");
+        assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
+        let (a, b) = (s.nodes[2], s.nodes[3]);
+        let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
+        assert_eq!(
+            r.steiner[0],
+            Steiner {
+                at: Point3 {
+                    x: mid(a.x, b.x),
+                    y: mid(a.y, b.y),
+                    z: mid(a.z, b.z)
+                },
+                tag: "s2".into()
+            }
+        );
+        assert_eq!(r.mesh.nodes.len(), 7);
+        assert_eq!(r.mesh.nodes[6], r.steiner[0].at);
+        assert_eq!(r.mesh.boundary["s2"].len(), 4);
     }
 }

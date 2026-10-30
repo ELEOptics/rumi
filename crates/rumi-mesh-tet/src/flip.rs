@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use rumi_core::Point3;
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::triangulation::{INFINITE, TetId, Triangulation};
@@ -324,6 +325,104 @@ impl Triangulation {
         }
         if let Some(k) = keep {
             self.last = k;
+        }
+    }
+}
+
+/// Where a point sits in the store, in the tet `locate` ends in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Strictly inside the tet.
+    Inside,
+    /// In the interior of this (sorted) facet.
+    Facet([u32; 3]),
+    /// In the interior of this (sorted) edge.
+    Edge([u32; 2]),
+    /// On a vertex.
+    Node,
+}
+
+impl Triangulation {
+    /// The finite tet holding `p` (inside or on its boundary) and where in it `p` is, by `orient3d`
+    /// against each facet. `None` if `p` is outside the hull.
+    pub(crate) fn place(&self, p: Point3) -> Option<(TetId, Place)> {
+        let t = crate::locate::locate(&self.points, &self.tets, self.last, p);
+        let tet = self.tets[t as usize];
+        if tet.is_ghost() {
+            return None;
+        }
+        let zero: Vec<usize> = (0..4)
+            .filter(|&i| {
+                let mut v = tet.v.map(|j| self.points[j as usize]);
+                v[i] = p;
+                orient3d(v[0], v[1], v[2], v[3]) == Orientation::Zero
+            })
+            .collect();
+        let at = match zero.as_slice() {
+            [] => Place::Inside,
+            [i] => Place::Facet(facet(tet.v, *i)),
+            _ => {
+                let mut rest: Vec<u32> = (0..4)
+                    .filter(|i| !zero.contains(i))
+                    .map(|i| tet.v[i])
+                    .collect();
+                rest.sort_unstable();
+                match rest.as_slice() {
+                    [d, e] => Place::Edge([*d, *e]),
+                    _ => Place::Node,
+                }
+            }
+        };
+        Some((t, at))
+    }
+
+    /// A located split (spec E4-07 step 6c): the point `p`, at `at` in tet `t`, becomes the next node and
+    /// the tets around the place are cut to it, keeping every other facet: 1-4 inside a tet, 2-6 on a
+    /// facet, n-2n on an edge. `false`, with the store untouched, on a node, or if a new tet would not be
+    /// `Positive` or the ring is too long.
+    pub(crate) fn split(&mut self, t: TetId, at: Place, p: Point3) -> bool {
+        let x = self.points.len() as u32;
+        let with = |v: [u32; 4], from: u32| v.map(|y| if y == from { x } else { y });
+        let (old, news): (Vec<TetId>, Vec<[u32; 4]>) = match at {
+            Place::Node => return false,
+            Place::Inside => {
+                let v = self.tets[t as usize].v;
+                (vec![t], v.iter().map(|&y| with(v, y)).collect())
+            }
+            Place::Facet(k) => {
+                let u = self.tets[t as usize]
+                    .adj
+                    .into_iter()
+                    .find(|&n| (0..4).any(|j| facet(self.tets[n as usize].v, j) == k));
+                let Some(u) = u else {
+                    return false;
+                };
+                let mut news = Vec::new();
+                for w in [t, u] {
+                    let v = self.tets[w as usize].v;
+                    news.extend(k.iter().map(|&y| with(v, y)));
+                }
+                (vec![t, u], news)
+            }
+            Place::Edge([d, e]) => {
+                let Some((ring, _)) = self.edge_ring(t, d, e) else {
+                    return false;
+                };
+                let mut news = Vec::new();
+                for &w in &ring {
+                    let v = self.tets[w as usize].v;
+                    news.push(with(v, d));
+                    news.push(with(v, e));
+                }
+                (ring, news)
+            }
+        };
+        self.points.push(p);
+        if self.replace(&old, &news) {
+            true
+        } else {
+            self.points.pop();
+            false
         }
     }
 }
