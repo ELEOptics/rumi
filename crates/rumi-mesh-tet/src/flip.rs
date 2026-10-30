@@ -186,13 +186,16 @@ impl Triangulation {
         self.replace(&ring, &news)
     }
 
-    /// Edge removal (spec E4-07 step 3, Shewchuk 2002): the `n` tets around the interior edge `d`-`e`
-    /// (`start` holds it) become `2n - 4` tets, `d` and `e` each joined to the triangles of one
-    /// triangulation of the ring's link polygon. The link is rotated to start at its least node id and
+    /// Edge removal (spec E4-07 step 3, Shewchuk 2002): the `n` tets around the edge `d`-`e` (`start`
+    /// holds it) become `2n - 4` tets, `d` and `e` each joined to the triangles of one triangulation of the
+    /// ring's link polygon. A hull edge's ring holds ghost tets and its link the infinite vertex: the new
+    /// tets of a triangle holding it are ghosts, so the hull stays closed. The link is rotated to start at its least node id and
     /// wound as `orient3d` of `d, e, v0, v1` says; triangulations are tried by base edge `(v0, v(n-1))` and
     /// apex ascending, left sub-polygon first, and the first whose tets are all `Positive` is applied.
-    /// Refused (`false`, store untouched) when the ring holds a ghost, has fewer than 3 or more than 8 tets,
-    /// no triangulation is valid, or `d`-`e` is in `marked` (a recovered edge, as a sorted pair).
+    /// Every new finite tet must be `Positive` and every new ghost facet `Negative` against its live vertex
+    /// (so a convex hull edge, whose removal would fold the hull, is refused). Refused (`false`, store
+    /// untouched) when the ring has fewer than 3 or more than 8 tets, no triangulation is valid, or `d`-`e`
+    /// is in `marked` (a recovered edge, as a sorted pair).
     pub(crate) fn remove_edge(
         &mut self,
         start: TetId,
@@ -207,13 +210,15 @@ impl Triangulation {
             return false;
         };
         let n = link.len();
-        if n > MAX_REMOVAL_RING
-            || link.contains(&INFINITE)
-            || ring.iter().any(|&t| self.tets[t as usize].is_ghost())
-        {
+        if n > MAX_REMOVAL_RING {
             return false;
         }
-        match self.orientation([d, e, link[0], link[1]]) {
+        // Wind the link by a finite consecutive pair (at most one node is the infinite vertex).
+        let Some(k0) = (0..n).find(|&k| link[k] != INFINITE && link[(k + 1) % n] != INFINITE)
+        else {
+            return false;
+        };
+        match self.orientation([d, e, link[k0], link[(k0 + 1) % n]]) {
             Orientation::Zero => return false,
             Orientation::Negative => link.reverse(),
             Orientation::Positive => {}
@@ -301,10 +306,44 @@ impl Triangulation {
             1 => outside.contains_key(k),
             _ => false,
         }) && outside.keys().all(|k| seen.get(k) == Some(&1));
-        if !closes {
+        if !closes || !self.hull_stays_convex(&wound_news, &outside) {
             return false;
         }
         self.write_cluster(old, &wound_news, &outside);
+        true
+    }
+
+    /// Every new ghost facet `(a, b, c)` has, across each of its edges, the third vertex of the neighbouring
+    /// hull facet (a new ghost, or an outside ghost recorded in `outside`) not strictly on its outer side:
+    /// the hull is locally convex there. A fold would add or remove volume at the hull.
+    fn hull_stays_convex(
+        &self,
+        news: &[[u32; 4]],
+        outside: &HashMap<[u32; 3], (TetId, usize)>,
+    ) -> bool {
+        let ghosts: Vec<[u32; 3]> = news
+            .iter()
+            .filter(|v| v[3] == INFINITE)
+            .map(|v| [v[0], v[1], v[2]])
+            .collect();
+        for &[a, b, c] in &ghosts {
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                let across = ghosts
+                    .iter()
+                    .find(|g| g.contains(&x) && g.contains(&y) && **g != [a, b, c])
+                    .and_then(|g| g.iter().copied().find(|&w| w != x && w != y))
+                    .or_else(|| {
+                        let &(n, j) = outside.get(&key([x, y, INFINITE]))?;
+                        Some(self.tets[n as usize].v[j])
+                    });
+                let Some(w) = across else {
+                    continue;
+                };
+                if w != INFINITE && self.orientation([a, b, c, w]) == Orientation::Positive {
+                    return false;
+                }
+            }
+        }
         true
     }
 
@@ -803,6 +842,55 @@ mod tests {
     fn edge_removal_of_a_hull_edge_is_refused() {
         let mut t = delaunay(&bipyramid(2.)).unwrap();
         let start = t.find_edge(0, 1).unwrap();
+        let before = t.tets.clone();
+        assert!(!t.remove_edge(start, 0, 1, &HashSet::new()));
+        assert_eq!(t.tets, before);
+    }
+
+    /// d = 0, e = 1 on the y axis, a = 2, f = 3 on the x axis, and b = 4, c = 5 above: the hull edge `d`-`e`
+    /// has the ring `a, b, c, f` plus the infinite vertex. `fz` lifts `f` off the plane z = 0 of `d`, `e`, `a`.
+    fn hull_edge_store(fz: f64) -> Triangulation {
+        delaunay(&[
+            p(0., -0.8, 0.),
+            p(0., 0.8, 0.),
+            p(-1., 0., 0.),
+            p(1., 0., fz),
+            p(-0.3, 0., 1.),
+            p(0.3, 0., 1.),
+        ])
+        .unwrap()
+    }
+
+    // oracle: closed-form (the hull faces d-e-a and d-e-f are one plane, so the hull edge d-e is a flat
+    // diagonal; its ring of 5 tets, two ghosts, becomes 2n - 4 = 6, the hull face's diagonal now a-f)
+    #[test]
+    fn edge_removal_of_a_flat_hull_edge_turns_a_ring_of_5_into_6_tets() {
+        let mut t = hull_edge_store(0.);
+        let start = t.find_edge(0, 1).unwrap();
+        let (ring, verts) = t.edge_ring(start, 0, 1).unwrap();
+        assert_eq!(ring.len(), 5);
+        assert!(verts.contains(&INFINITE));
+        assert_eq!(
+            ring.iter()
+                .filter(|&&r| t.tets[r as usize].is_ghost())
+                .count(),
+            2
+        );
+        let before = t.tets.len();
+        assert!(t.remove_edge(start, 0, 1, &HashSet::new()));
+        assert_eq!(t.tets.len(), before + 1);
+        assert!(!has_edge(&t, 0, 1));
+        assert_valid(&t);
+    }
+
+    // oracle: closed-form (f off the plane of d, e, a makes d-e a convex hull edge; every triangulation of
+    // the link would fold the hull)
+    #[test]
+    fn edge_removal_of_a_convex_hull_edge_is_refused_and_leaves_the_store() {
+        let mut t = hull_edge_store(0.4);
+        let start = t.find_edge(0, 1).unwrap();
+        let (ring, verts) = t.edge_ring(start, 0, 1).unwrap();
+        assert!(verts.contains(&INFINITE) && ring.len() <= MAX_REMOVAL_RING);
         let before = t.tets.clone();
         assert!(!t.remove_edge(start, 0, 1, &HashSet::new()));
         assert_eq!(t.tets, before);
