@@ -160,6 +160,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: CR [#1381] (from [#1320]'s second run: `recover` does not return on triplet solid 0 in 45+ CPU minutes) accepted as [#1382] in M2, before [#1320]; Risks names it (a cycle is a work-item bug; a slow debug run is a CR), not the kill criterion W / R6 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: CR [#1385] (from [#1382]'s worker: triplet solid 0 now returns, in 202 s debug, but `InvalidSurface` at Steiner chord 37-1912, a node at its midpoint) accepted as [#1386] in M2, before [#1320]: a diagnosis that fixes a defect or returns a policy gap as a CR for the user; not yet a CR on the Steiner policy, so not yet the kill criterion W / R6 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: CR [#1390] (from [#1386]'s diagnosis: triplet solid 0's z = -1.914 flat face is coplanar only to about 9e-16 mm, so exact predicates see sliver tets no flip removes and the chord-midpoint splits converge without end; a policy gap of spec E4-07, not a defect) is the kill criterion W / R6 and Core: escalated to the user as [#1391]; [#1386] parked, [#1320] waits on it.
+- 2026-10-29 [#1391] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
