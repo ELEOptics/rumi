@@ -42,14 +42,14 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// `recover` hit the cap of `4 * triangles` Steiner points with an edge or facet still missing (plan #1310, M2).
+    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0033: the point cap is
+    /// `UnrecoverableEdge`/`UnrecoverableFacet`).
     #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
-    /// A surface edge `a < b` (surface node indices) is missing after flips and needs a Steiner point,
-    /// but one of its tags is protected; `tag` is the least protected tag of the edge.
-    #[error(
-        "surface edge ({a}, {b}) cannot be recovered without a Steiner point on protected tag {tag}"
-    )]
+    /// `recover` hit the cap of `4 * triangles` Steiner points while surface edge `a < b` (surface node indices)
+    /// was still missing; `tag` is the least tag of the edge. A protected tag is no cause: it takes a Steiner
+    /// point as the last resort, after the unprotected ones (ADR-0033).
+    #[error("surface edge ({a}, {b}) (tag {tag}) is still missing at the Steiner point cap")]
     UnrecoverableEdge {
         /// Lower surface node index of the edge.
         a: usize,
@@ -58,11 +58,9 @@ pub enum TetError {
         /// The least protected tag of the edge.
         tag: String,
     },
-    /// A surface triangle (sorted node indices) is missing after flips, all its edges are present, and
-    /// every one of its edges has a protected tag; `tag` is the triangle's own tag.
-    #[error(
-        "surface triangle {nodes:?} cannot be recovered without a Steiner point on a protected edge (tag {tag})"
-    )]
+    /// `recover` hit the cap of `4 * triangles` Steiner points while a surface triangle (sorted node indices) was
+    /// still missing with all its edges present; `tag` is the triangle's own tag (ADR-0033).
+    #[error("surface triangle {nodes:?} (tag {tag}) is still missing at the Steiner point cap")]
     UnrecoverableFacet {
         /// The triangle's node indices, sorted.
         nodes: [usize; 3],

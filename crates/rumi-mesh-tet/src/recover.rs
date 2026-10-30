@@ -41,13 +41,14 @@ pub struct Recovered {
 /// The region of every tet (spec E4-07).
 const REGION: &str = "solid";
 
-/// The conforming tetrahedral mesh of the solid bounded by `surface`, with no Steiner point on a face
-/// whose tag is in `protected`. Tags are opaque strings.
+/// The conforming tetrahedral mesh of the solid bounded by `surface`, with a Steiner point on a face
+/// whose tag is in `protected` only as the last resort. Tags are opaque strings.
 ///
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
 /// surface's triangles under their tags, a triangle a Steiner point split replaced by its halves. A surface
-/// flips cannot recover gets a Steiner point on an unprotected edge, else `UnrecoverableEdge` or
-/// `UnrecoverableFacet`.
+/// flips cannot recover gets a Steiner point on an unprotected edge first and, when none is left, on a
+/// protected one as the last resort (ADR-0033); `UnrecoverableEdge` or `UnrecoverableFacet` only past the
+/// point cap.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
@@ -96,35 +97,39 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
             let Some(&first) = missing.first() else {
                 break;
             };
-            // The longest edge of a missing triangle with no protected tag; ties to the lowest pair.
-            let pick = missing.iter().find_map(|&t| {
+            // The longest edge of a missing triangle with no protected tag; ties to the lowest pair. When no
+            // missing triangle has one, the longest edge of the first (ADR-0033, the last resort).
+            let longest = |t: [u32; 3], only_unprotected: bool| {
                 [(0, 1), (1, 2), (2, 0)]
                     .map(|(i, j)| [t[i].min(t[j]), t[i].max(t[j])])
                     .into_iter()
-                    .filter(|&[a, b]| unprotected(&work, protected, a, b))
+                    .filter(|&[a, b]| !only_unprotected || unprotected(&work, protected, a, b))
                     .min_by(|x, y| {
                         let (lx, ly) = (chord2(&tri, *x), chord2(&tri, *y));
                         ly.total_cmp(&lx).then(x.cmp(y))
                     })
-            });
-            match pick {
-                Some(e) => (e, true),
-                None => return Err(missing_facet(&work, protected, first)),
-            }
+            };
+            let pick = missing
+                .iter()
+                .find_map(|&t| longest(t, true))
+                .or_else(|| longest(first, false));
+            (pick.expect("a triangle has three edges"), Some(first))
         } else {
-            match missing
+            // An unprotected edge first; else the first missing edge, on its protected tag (ADR-0033).
+            let e = missing
                 .iter()
                 .find(|&&[a, b]| unprotected(&work, protected, a, b))
-            {
-                Some(&e) => (e, false),
-                None => return Err(missing_edge(&work, protected, missing[0][0], missing[0][1])),
-            }
+                .unwrap_or(&missing[0]);
+            (*e, None)
         };
-        let ([a, b], present) = split;
+        let ([a, b], facet) = split;
+        let present = facet.is_some();
         if steiner.len() >= cap {
-            return Err(match present {
-                true => TetError::NotImplemented,
-                false => missing_edge(&work, protected, a, b),
+            // Past the cap every tag counts as protected, so the error is always the typed one.
+            let all: Vec<&str> = work.boundary.keys().map(String::as_str).collect();
+            return Err(match facet {
+                Some(t) => missing_facet(&work, &all, t),
+                None => missing_edge(&work, &all, a, b),
             });
         }
         let tag = edge_tags(&work, a, b)
@@ -306,8 +311,8 @@ fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Why the missing edge `a`-`b` ends the call: a protected tag on it is `UnrecoverableEdge` (the least
-/// protected tag); otherwise it would take a Steiner point (`NotImplemented` here means only that the tags allow one).
+/// The point-cap error for the missing edge `a`-`b`, called with every tag protected: `UnrecoverableEdge` on its
+/// least protected tag (`NotImplemented` only if none of its tags is in `protected`).
 fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> TetError {
     let (a, b) = (a.min(b), a.max(b));
     match edge_tags(surface, a, b)
@@ -323,8 +328,8 @@ fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> Te
     }
 }
 
-/// Why the missing triangle `t` ends the call: every edge with a protected tag is `UnrecoverableFacet`
-/// (tagged by the triangle's own tag); otherwise it would take a Steiner point (`NotImplemented` here means only that the tags allow one).
+/// The point-cap error for the missing triangle `t`, called with every tag protected: `UnrecoverableFacet`,
+/// tagged by the triangle's own tag (`NotImplemented` if an edge has no protected tag).
 fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetError {
     let mut nodes = t.map(|i| i as usize);
     nodes.sort_unstable();
@@ -1138,22 +1143,6 @@ mod tests {
         }
     }
 
-    // oracle: closed form. Schönhardt's polyhedron has no tetrahedralization without a Steiner point (Cheng, Dey
-    // and Shewchuk 2012, ch. 5), so with every tag protected `recover` is a typed error and never a mesh.
-    #[test]
-    fn schoenhardts_prism_with_every_tag_protected_is_a_typed_error() {
-        let s = schoenhardt();
-        let all: Vec<&str> = s.boundary.keys().map(String::as_str).collect();
-        match recover(&s, &all) {
-            Err(
-                TetError::UnrecoverableEdge { tag, .. } | TetError::UnrecoverableFacet { tag, .. },
-            ) => {
-                assert!(all.contains(&tag.as_str()), "{tag}")
-            }
-            other => panic!("expected a typed error, got {other:?}"),
-        }
-    }
-
     // oracle: closed form. The prism needs a Steiner point (above); only "s2" is unprotected, so the point
     // splits the diagonal of quad 2, the edge from node 2 to node 3 that Delaunay lacks, at its midpoint, and one point is
     // enough. The mesh then has the 7th node there and a boundary of 8 + 2 triangles (both s2 triangles on the edge split in two).
@@ -1178,6 +1167,35 @@ mod tests {
         assert_eq!(r.mesh.nodes.len(), 7);
         assert_eq!(r.mesh.nodes[6], r.steiner[0].at);
         assert_eq!(r.mesh.boundary["s2"].len(), 4);
+    }
+
+    // oracle: closed form. Schönhardt's polyhedron has no tetrahedralization without a Steiner point (Cheng, Dey
+    // and Shewchuk 2012, ch. 5), so with every tag protected the last resort (ADR-0033) puts exactly one point at
+    // the chord midpoint of a quad diagonal Delaunay lacks, under that quad's tag, and the mesh passes the checks.
+    #[test]
+    fn schoenhardts_prism_with_every_tag_protected_gets_one_steiner_point_as_the_last_resort() {
+        let s = schoenhardt();
+        let all: Vec<&str> = s.boundary.keys().map(String::as_str).collect();
+        let r = recover(&s, &all).expect("a protected tag is the last resort, not a ban");
+        assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
+        let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
+        let diagonals: Vec<Steiner> = (0..3)
+            .map(|i| {
+                let (a, b) = (s.nodes[i], s.nodes[3 + (i + 1) % 3]);
+                Steiner {
+                    at: Point3 {
+                        x: mid(a.x, b.x),
+                        y: mid(a.y, b.y),
+                        z: mid(a.z, b.z),
+                    },
+                    tag: format!("s{i}"),
+                }
+            })
+            .collect();
+        assert!(diagonals.contains(&r.steiner[0]), "{:?}", r.steiner[0]);
+        assert_eq!(r.mesh.nodes.len(), 7);
+        use rumi_validate::Validate;
+        assert!(r.mesh.validate().is_pass());
     }
 
     // oracle: property. A parallelepiped whose faces are exactly coplanar (every coordinate a multiple of 2^-52 in
