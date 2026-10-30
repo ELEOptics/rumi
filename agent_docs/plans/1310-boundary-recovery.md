@@ -184,6 +184,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: [#1425] keeps 4-4's hull scope in steps 3, 4 and 5 and the new degenerate row ("hull rings of 4 included") where its Behaviour said to drop "and hull edges", because step 3's 4-4 bullet keeps hull flips with two ghost tets, the bar needs them, and CR [#1419] widens edge removal without narrowing 4-4; considered the issue's wording, which reads as taking hull rings of 4 from 4-4 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1441] (user): accept
 - 2026-10-30 CR [#1440] (from [#1320]'s fifth run, after [#1427]: triplet solid 0 now passes, solid 1 ends in `ProtectedEdge` at edge (0, 5), `opt:0`) accepted on [#1441] (user) as diagnosis item [#1442] in M2, before [#1320], as [#1412] for [#1411]: a defect is fixed there, a policy gap or a test change returns as a CR for the user.
+- 2026-10-30 [#1444] (user): accept b
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -256,3 +257,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1441]: https://github.com/ELEOptics/rumi/issues/1441
 [#1440]: https://github.com/ELEOptics/rumi/issues/1440
 [#1442]: https://github.com/ELEOptics/rumi/issues/1442
+[#1444]: https://github.com/ELEOptics/rumi/issues/1444
