@@ -461,7 +461,8 @@ impl<'a> Geometry<'a> {
     }
 
     /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
-    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`].
+    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`]; a torus whose major
+    /// radius is not above its minor is [`Error::Unsupported`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
@@ -488,7 +489,17 @@ impl<'a> Geometry<'a> {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
             "CONICAL_SURFACE" => Shape::Cone(radius()?, Self::semi_angle(id, ps.get(3))?),
-            "TOROIDAL_SURFACE" => Shape::Torus(radius()?, self.radius(id, kind, ps.get(3))?),
+            "TOROIDAL_SURFACE" => {
+                let (major, minor) = (radius()?, self.radius(id, kind, ps.get(3))?);
+                // Spec E3-06: a self-intersecting torus (major <= minor) is not read.
+                if major.value() <= minor.value() {
+                    return Err(Error::Unsupported {
+                        entity: kind.to_string(),
+                        id,
+                    });
+                }
+                Shape::Torus(major, minor)
+            }
             _ => Shape::Sphere(radius()?),
         };
         Ok(Quadric::new(shape, frame))
@@ -771,6 +782,26 @@ mod tests {
                 id: 4
             })
         );
+    }
+
+    // oracle: spec E3-06 torus row as amended (#1368): a torus with major radius not above its minor radius is Unsupported.
+    #[test]
+    fn toroidal_surface_with_major_not_above_minor_is_unsupported() {
+        for radii in ["1.,1.", "0.5,1."] {
+            let f = file(&format!(
+                "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+                 #4=TOROIDAL_SURFACE('',#3,{radii});"
+            ));
+            let g = Geometry::new(&f).unwrap();
+            assert_eq!(
+                g.quadric(4).err(),
+                Some(Error::Unsupported {
+                    entity: "TOROIDAL_SURFACE".into(),
+                    id: 4
+                }),
+                "radii {radii}"
+            );
+        }
     }
 
     // oracle: spec ISO 10303-42 toroidal_surface: P(u, v) = O + (R + r cos v)(cos u X + sin u Y) + r sin v Z,
