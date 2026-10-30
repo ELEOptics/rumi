@@ -96,6 +96,28 @@ pub struct Widened {
     pub to: DistTol,
 }
 
+/// A vertex `heal` moved to where its edges end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moved {
+    /// The vertex index.
+    pub vertex: u32,
+    /// Its point before.
+    pub before: Point3,
+    /// Its point after.
+    pub after: Point3,
+    /// `|after - before|`, at most the heal tolerance.
+    pub distance: Length,
+}
+
+/// What `BrepBuilder::heal` changed (spec E3-10); `widened` is filled by the caller from `build()`'s widenings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HealReport {
+    /// One entry per moved vertex, in vertex order.
+    pub moved: Vec<Moved>,
+    /// What `build()` widened after the move.
+    pub widened: Vec<Widened>,
+}
+
 /// Collects entities; ids may be given before their targets are added, `build()` checks them.
 #[derive(Debug)]
 pub struct BrepBuilder {
@@ -380,6 +402,70 @@ impl BrepBuilder {
     /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
     pub fn widened(&self) -> Vec<Widened> {
         widenings(&self.brep).unwrap_or_default()
+    }
+
+    /// Move each vertex whose edges' ends lie within `heal` of each other, but not within the vertex's tolerance
+    /// of its point, to the centroid of those ends (spec E3-10). Tolerances, curves, pcurves and surfaces are
+    /// untouched; call it before `build()`, which widens what is left.
+    pub fn heal(&mut self, heal: DistTol) -> Result<HealReport, BrepError> {
+        if heal < BREP_FLOOR {
+            return Err(BrepError::ToleranceBelowFloor {
+                entity: "heal",
+                id: 0,
+                value: heal,
+            });
+        }
+        let b = &self.brep;
+        let mut ends: Vec<Vec<Point3>> = vec![Vec::new(); b.vertices.len()];
+        for e in &b.edges {
+            dangling("curve3d", e.curve.0, b.curves3d.len())?;
+            for v in e.vertices {
+                dangling("vertex", v.0, b.vertices.len())?;
+            }
+            let c = b.curve3d(e.curve);
+            let (Ok(p0), Ok(p1)) = (c.evaluate(e.domain.0), c.evaluate(e.domain.1)) else {
+                continue;
+            };
+            ends[e.vertices[0].index()].push(p0);
+            ends[e.vertices[1].index()].push(p1);
+        }
+        let h = heal.length().value();
+        let mut moves = Vec::new();
+        for (i, (v, pts)) in b.vertices.iter().zip(&ends).enumerate() {
+            let tol = v.tolerance.length().value();
+            if pts.iter().all(|p| dist(v.point, *p) <= tol) {
+                continue;
+            }
+            let n = pts.len() as f64;
+            let mean = |f: fn(&Point3) -> f64| pts.iter().map(f).sum::<f64>() / n;
+            let after = Point3 {
+                x: Length::new(mean(|p| p.x.value())),
+                y: Length::new(mean(|p| p.y.value())),
+                z: Length::new(mean(|p| p.z.value())),
+            };
+            let apart = pts.iter().any(|p| pts.iter().any(|q| dist(*p, *q) > h));
+            let far = pts
+                .iter()
+                .any(|p| dist(*p, v.point) > h || dist(*p, after) > tol);
+            if !apart && !far {
+                moves.push((i, after));
+            }
+        }
+        let mut moved = Vec::new();
+        for (i, after) in moves {
+            let before = self.brep.vertices[i].point;
+            self.brep.vertices[i].point = after;
+            moved.push(Moved {
+                vertex: u32::try_from(i).expect("arena index fits u32"),
+                before,
+                after,
+                distance: Length::new(dist(before, after)),
+            });
+        }
+        Ok(HealReport {
+            moved,
+            widened: Vec::new(),
+        })
     }
 
     /// Add a vertex with the programmatic default tolerance, `BREP_DEFAULT`.
@@ -990,6 +1076,87 @@ mod tests {
             Err(BrepError::ToleranceAboveCeiling { entity, .. }) => assert_eq!(entity, "edge"),
             other => panic!("wanted ToleranceAboveCeiling under 1 um, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn heal_moves_a_vertex_within_the_heal_tolerance_and_keeps_its_tolerance() {
+        // oracle: closed-form (the vertex goes to the edge end, 1e-2 mm away)
+        let tol = DistTol::new(Length::new(1e-3));
+        let heal = DistTol::new(Length::new(2e-2));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let (_, v1, _, _) = one_edge(&mut b, p3(1. + 1e-2, 0., 0.), 1.0, Some(tol));
+        let r = b.heal(heal).expect("heals");
+        assert_eq!(r.moved.len(), 1);
+        let m = r.moved[0];
+        assert_eq!(m.vertex, v1.0);
+        assert!((m.distance.value() - 1e-2).abs() <= BREP_DEFAULT.length().value());
+        assert!(dist(m.after, p3(1., 0., 0.)) <= BREP_DEFAULT.length().value());
+        assert!(b.widened().is_empty());
+        let brep = b.build().expect("builds at the 1e-3 mm ceiling");
+        assert_eq!(brep.vertex(v1).tolerance, tol);
+    }
+
+    #[test]
+    fn heal_leaves_a_vertex_past_the_heal_tolerance() {
+        // oracle: closed-form (3e-2 mm is past the 2e-2 mm heal tolerance)
+        let tol = DistTol::new(Length::new(1e-3));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        one_edge(&mut b, p3(1. + 3e-2, 0., 0.), 1.0, Some(tol));
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("runs");
+        assert!(r.moved.is_empty());
+        assert!(matches!(
+            b.build(),
+            Err(BrepError::ToleranceAboveCeiling { .. })
+        ));
+    }
+
+    /// Three line edges ending at one vertex, as at a cube corner; edge `k` ends at `ends[k]`, the vertex at `at`.
+    fn corner(at: Point3, ends: [Point3; 3], tol: DistTol) -> (BrepBuilder, VertexId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let v = b.add_vertex_tol(at, tol);
+        let starts = [p3(0., 0., 0.), p3(1., 1., 0.), p3(1., 0., 1.)];
+        for (s, end) in starts.into_iter().zip(ends) {
+            let k = vec![
+                Param::new(0.0),
+                Param::new(0.0),
+                Param::new(1.0),
+                Param::new(1.0),
+            ];
+            let c = b.add_curve3d(Curve3D::new(1, k, vec![s, end], None).unwrap());
+            let w = b.add_vertex_tol(s, tol);
+            b.add_edge_tol(c, DOM, [w, v], tol);
+        }
+        (b, v)
+    }
+
+    #[test]
+    fn heal_moves_a_vertex_shared_by_three_edges_to_their_common_end() {
+        // oracle: closed-form (three ends at (1,0,0); the vertex is 1e-2 mm off)
+        let tol = DistTol::new(Length::new(1e-3));
+        let end = p3(1., 0., 0.);
+        let (mut b, v) = corner(p3(1. + 1e-2, 0., 0.), [end; 3], tol);
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("heals");
+        assert_eq!(r.moved.len(), 1);
+        let m = r.moved[0];
+        assert_eq!(m.vertex, v.0);
+        assert!((m.distance.value() - 1e-2).abs() <= BREP_DEFAULT.length().value());
+        assert!(dist(m.after, end) <= BREP_DEFAULT.length().value());
+        let brep = b.build().expect("builds at the 1e-3 mm ceiling");
+        assert_eq!(brep.vertex(v).tolerance, tol);
+    }
+
+    #[test]
+    fn heal_leaves_a_shared_vertex_whose_edge_ends_are_past_the_heal_tolerance_apart() {
+        // oracle: closed-form (one end 3e-2 mm from the others, past the 2e-2 mm heal tolerance)
+        let tol = DistTol::new(Length::new(1e-3));
+        let end = p3(1., 0., 0.);
+        let (mut b, _) = corner(
+            p3(1. + 1e-2, 0., 0.),
+            [end, end, p3(1. + 3e-2, 0., 0.)],
+            tol,
+        );
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("runs");
+        assert!(r.moved.is_empty());
     }
 
     #[test]

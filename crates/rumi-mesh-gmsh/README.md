@@ -51,7 +51,7 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   an optional `StepMass` (`Area`, `Volume`, centroid from OCCT's `getMass` and `getCenterOfMass`, parsed from
   `mass.json` by `StepSummary::with_masses_json`), plus the free-curve count and the Gmsh and OCCT versions (`StepSummary`, parsed from `summary.json` by
   `StepSummary::from_json`). It is the reference `rumi-step` is tested against: `fixtures/step/<stem>.oracle.json`
-  records it for the seven fixtures, and `<stem>.mass.json` the masses (`agent_docs/oracles/gmsh.md`, "step_import").
+  records it for each fixture in `fixtures/step/` (listed in `fixtures/README.md`), and `<stem>.mass.json` the masses (`agent_docs/oracles/gmsh.md`, "step_import").
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.

@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use rumi_brep::{Brep, BrepBuilder, BrepChecker, EdgeId, LoopKind, TrimInput, VertexId};
+use rumi_brep::{
+    Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId,
+};
 use rumi_core::tolerance::{COINCIDENT, DistTol, KNOT_ROUND_OFF};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
 use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
@@ -97,12 +99,45 @@ pub fn read(
     tolerance: DistTol,
     checker: impl BrepChecker + Clone + 'static,
 ) -> Result<StepModel, Error> {
+    read_with(bytes, tolerance, None, checker).map(|h| h.model)
+}
+
+/// A model read with healing (spec E3-10).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct HealedModel {
+    /// The solids, as [`read`] returns them.
+    pub model: StepModel,
+    /// One report per solid of `model.solids`, in the same order.
+    pub reports: Vec<HealReport>,
+}
+
+/// [`read`] with healing (spec E3-10): each solid is built with ceiling `import`, its vertices' healed points
+/// are computed from their B-spline edge ends and its `LINE` edges built through them, then
+/// `BrepBuilder::heal(heal)` moves each vertex within `heal` of its edges' ends before `build()`. The reports
+/// list what moved and what `build()` widened.
+pub fn read_healed(
+    bytes: &[u8],
+    import: DistTol,
+    heal: DistTol,
+    checker: impl BrepChecker + Clone + 'static,
+) -> Result<HealedModel, Error> {
+    read_with(bytes, import, Some(heal), checker)
+}
+
+fn read_with(
+    bytes: &[u8],
+    tolerance: DistTol,
+    heal: Option<DistTol>,
+    checker: impl BrepChecker + Clone + 'static,
+) -> Result<HealedModel, Error> {
     let file = part21::parse(bytes)?;
     let g = Geometry::new(&file)?;
     let ix = g.instances();
     let placements = placements(&g, &file)?;
     let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
+    let mut reports = Vec::new();
     // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
     let mut built_absrs: HashSet<u64> = HashSet::new();
     // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
@@ -180,14 +215,15 @@ pub fn read(
                     _ => continue,
                 }
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let brep = match tr {
+                    let (brep, report) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::new(&moved)?;
-                            solid(&g, item, tolerance, checker.clone())?
+                            solid(&g, item, tolerance, heal, checker.clone())?
                         }
-                        _ => solid(&g, item, tolerance, checker.clone())?,
+                        _ => solid(&g, item, tolerance, heal, checker.clone())?,
                     };
+                    reports.push(report);
                     solids.push(StepSolid {
                         brep,
                         product: product.clone(),
@@ -232,9 +268,12 @@ pub fn read(
             id: inst.id,
         });
     }
-    Ok(StepModel {
-        solids,
-        free_curves: free_curve_sets(&file),
+    Ok(HealedModel {
+        model: StepModel {
+            solids,
+            free_curves: free_curve_sets(&file),
+        },
+        reports,
     })
 }
 
@@ -569,6 +608,8 @@ struct Solid<'a> {
     b: BrepBuilder,
     tol: DistTol,
     vertices: HashMap<u64, (VertexId, Point3)>,
+    /// Per `VERTEX_POINT`, the point the pre-pass heals it to (spec E3-10); a `LINE` is built through these.
+    healed: HashMap<u64, Point3>,
     edges: HashMap<u64, EdgeInfo>,
     used_vertices: HashSet<usize>,
     used_edges: HashSet<usize>,
@@ -579,8 +620,9 @@ fn solid(
     g: &Geometry,
     id: u64,
     tol: DistTol,
+    heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<Brep, Error> {
+) -> Result<(Brep, HealReport), Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -590,12 +632,16 @@ fn solid(
         ix,
         b: BrepBuilder::new(checker).with_ceiling(tol),
         tol,
+        healed: HashMap::new(),
         vertices: HashMap::new(),
         edges: HashMap::new(),
         used_vertices: HashSet::new(),
         used_edges: HashSet::new(),
         inner_loops: 0,
     };
+    if let Some(h) = heal {
+        s.healed = healed_points(g, &faces, tol, h)?;
+    }
     let mut ids = Vec::with_capacity(faces.len());
     for f in &faces {
         ids.push(s.face(*f)?);
@@ -613,7 +659,100 @@ fn solid(
     }
     let sh = s.b.add_shell(ids, genus as u32);
     s.b.add_solid(vec![sh]);
-    Ok(s.b.build()?)
+    // Plain `read` drops the report, and `build()` widens again: skip the discarded pass.
+    let mut report = match heal {
+        Some(h) => s.b.heal(h)?,
+        None => HealReport::default(),
+    };
+    if heal.is_some() {
+        report.widened = s.b.widened();
+    }
+    Ok((s.b.build()?, report))
+}
+
+/// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
+/// centroid rule of `BrepBuilder::heal` gives from the ends of its curve-defined (B-spline) edges, for a vertex
+/// that rule would move. A `LINE` is built through these, since `heal` never moves a 3D curve.
+fn healed_points(
+    g: &Geometry,
+    faces: &[u64],
+    tol: DistTol,
+    heal: DistTol,
+) -> Result<HashMap<u64, Point3>, Error> {
+    let ix = g.instances();
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut ends: HashMap<u64, Vec<Point3>> = HashMap::new();
+    for f in faces {
+        const F: &str = "ADVANCED_FACE";
+        let fps = entity(ix, *f, F)?;
+        for bound in references(*f, F, fps, 1)? {
+            let ps = match name_of(ix, bound)? {
+                "FACE_OUTER_BOUND" => entity(ix, bound, "FACE_OUTER_BOUND")?,
+                _ => entity(ix, bound, "FACE_BOUND")?,
+            };
+            let lp = Geometry::reference(bound, "FACE_BOUND", ps, 1)?;
+            if name_of(ix, lp)? != "EDGE_LOOP" {
+                continue;
+            }
+            for oe in references(lp, "EDGE_LOOP", entity(ix, lp, "EDGE_LOOP")?, 1)? {
+                let ops = entity(ix, oe, "ORIENTED_EDGE")?;
+                let ec = Geometry::reference(oe, "ORIENTED_EDGE", ops, 3)?;
+                if !seen.insert(ec) {
+                    continue;
+                }
+                const E: &str = "EDGE_CURVE";
+                let ps = entity(ix, ec, E)?;
+                let (a, z) = (
+                    Geometry::reference(ec, E, ps, 1)?,
+                    Geometry::reference(ec, E, ps, 2)?,
+                );
+                let same_sense = boolean(ec, E, ps, 4)?;
+                let mut geom = Geometry::reference(ec, E, ps, 3)?;
+                if let Some(p) = ix.get(&geom).and_then(|i| i.parts.first())
+                    && (p.name == "SURFACE_CURVE" || p.name == "SEAM_CURVE")
+                {
+                    geom = Geometry::reference(geom, "SURFACE_CURVE", &p.params, 1)?;
+                }
+                if !ix.get(&geom).is_some_and(|i| {
+                    i.parts
+                        .iter()
+                        .any(|p| p.name == "B_SPLINE_CURVE_WITH_KNOTS")
+                }) {
+                    continue;
+                }
+                let curve = g.bspline_curve(geom)?;
+                let (d0, d1) = curve.domain();
+                let (Ok(p0), Ok(p1)) = (curve.evaluate(d0), curve.evaluate(d1)) else {
+                    continue;
+                };
+                let (at_a, at_z) = if same_sense { (p0, p1) } else { (p1, p0) };
+                ends.entry(a).or_default().push(at_a);
+                ends.entry(z).or_default().push(at_z);
+            }
+        }
+    }
+    let (t, h) = (tol.length().value(), heal.length().value());
+    let mut out = HashMap::new();
+    for (v, pts) in ends {
+        let vps = entity(ix, v, "VERTEX_POINT")?;
+        let at = g.point(Geometry::reference(v, "VERTEX_POINT", vps, 1)?)?;
+        if pts.iter().all(|p| dist(at, *p) <= t) {
+            continue;
+        }
+        let n = pts.len() as f64;
+        let mean = |f: fn(&Point3) -> f64| pts.iter().map(f).sum::<f64>() / n;
+        let after = Point3 {
+            x: Length::new(mean(|p| p.x.value())),
+            y: Length::new(mean(|p| p.y.value())),
+            z: Length::new(mean(|p| p.z.value())),
+        };
+        let apart = pts.iter().any(|p| pts.iter().any(|q| dist(*p, *q) > h));
+        let far = pts.iter().any(|p| dist(*p, at) > h || dist(*p, after) > t);
+        if !apart && !far {
+            out.insert(v, after);
+        }
+    }
+    Ok(out)
 }
 
 impl Solid<'_> {
@@ -634,8 +773,12 @@ impl Solid<'_> {
         if !self.edges.contains_key(&id) {
             const E: &str = "EDGE_CURVE";
             let ps = entity(self.ix, id, E)?;
-            let (a, pa) = self.vertex(Geometry::reference(id, E, ps, 1)?)?;
-            let (z, pz) = self.vertex(Geometry::reference(id, E, ps, 2)?)?;
+            let (a_id, z_id) = (
+                Geometry::reference(id, E, ps, 1)?,
+                Geometry::reference(id, E, ps, 2)?,
+            );
+            let (a, pa) = self.vertex(a_id)?;
+            let (z, pz) = self.vertex(z_id)?;
             let same_sense = boolean(id, E, ps, 4)?;
             let mut geom = Geometry::reference(id, E, ps, 3)?;
             if let Some(p) = self.ix.get(&geom).and_then(|i| i.parts.first())
@@ -648,7 +791,22 @@ impl Solid<'_> {
             } else {
                 (z, a, [pz, pa])
             };
-            let curve = self.g.curve(geom, points[0], points[1])?;
+            // A `LINE` runs through the healed points (`healed_points`); any other curve is its own.
+            let is_line = self
+                .ix
+                .get(&geom)
+                .and_then(|i| i.parts.first())
+                .is_some_and(|p| p.name == "LINE");
+            let healed = |v: u64, at: Point3| {
+                self.healed
+                    .get(&v)
+                    .copied()
+                    .filter(|_| is_line)
+                    .unwrap_or(at)
+            };
+            let (ha, hz) = (healed(a_id, pa), healed(z_id, pz));
+            let through = if same_sense { [ha, hz] } else { [hz, ha] };
+            let curve = self.g.curve(geom, through[0], through[1])?;
             let cid = self.b.add_curve3d(curve.clone());
             let eid = self
                 .b
@@ -2036,6 +2194,66 @@ END-ISO-10303-21;
         assert_eq!((b.faces().len(), b.edges().len()), (6, 12));
     }
 
+    #[test]
+    fn bspline_cap_with_a_vertex_moved_is_refused_by_read_and_healed_by_read_healed() {
+        // oracle: closed-form. Vertex #31 (0,0,10) moves 1e-2 mm along the vertical edge #125's line, so the
+        // cap's B-spline edges still end at (0,0,10): a 1e-2 mm vertex gap, ten times the import tolerance.
+        use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_HEAL};
+        let moved = bspline_cap_step().replacen(
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.));",
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.01));",
+            1,
+        );
+        assert!(matches!(
+            read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks),
+            Err(Error::Brep(
+                rumi_brep::BrepError::ToleranceAboveCeiling { .. }
+            ))
+        ));
+        let h = read_healed(moved.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let b = &h.model.solids[0].brep;
+        passes("bspline_cap_healed", b);
+        assert_eq!(h.reports.len(), 1);
+        let [m] = h.reports[0].moved.as_slice() else {
+            panic!("wanted one Moved, got {:?}", h.reports[0].moved);
+        };
+        assert!((m.distance.value() - 0.01).abs() <= BREP_DEFAULT.length().value());
+        assert!((m.before.z.value() - 10.01).abs() <= BREP_DEFAULT.length().value());
+        assert!((m.after.z.value() - 10.0).abs() <= BREP_DEFAULT.length().value());
+        assert_eq!(b.vertices().len(), 8);
+        let v = b
+            .vertices()
+            .iter()
+            .find(|v| v.point == m.after)
+            .expect("moved vertex");
+        assert_eq!(v.tolerance, IMPORT_BOOLEAN, "moved, not widened");
+    }
+
+    #[test]
+    fn read_skips_the_widening_report_but_builds_what_read_healed_reports() {
+        // oracle: closed-form. Vertex #21 (0,0,10) moves 5e-4 mm, under IMPORT_BOOLEAN (1e-3 mm): the gap is
+        // covered by the import tolerance every entity is read at, so nothing widens and nothing moves.
+        // `read` (which skips the report) and `read_healed` (which keeps it) must build the same tolerances.
+        use rumi_core::tolerance::IMPORT_HEAL;
+        let off = bspline_cap_step().replacen(
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.));",
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.0005));",
+            1,
+        );
+        let plain =
+            read(off.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        let h = read_healed(off.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(h.reports[0].moved.is_empty() && h.reports[0].widened.is_empty());
+        let tols = |b: &rumi_brep::Brep| {
+            let mut t: Vec<_> = b.vertices().iter().map(|v| v.tolerance).collect();
+            t.extend(b.edges().iter().map(|e| e.tolerance));
+            t
+        };
+        assert_eq!(tols(&plain.solids[0].brep), tols(&h.model.solids[0].brep));
+    }
+
     /// The control points of a closed cubic B-spline rim of radius `r` at height `z`: two Bezier halves
     /// of a circle, `P0 == P6`, as points `#base+1..#base+7` and the curve `#base`.
     fn rim(base: u32, r: f64, z: f64) -> String {
@@ -2265,6 +2483,7 @@ END-ISO-10303-21;
             ix: g.instances(),
             b: BrepBuilder::new(BrepChecks),
             tol,
+            healed: HashMap::new(),
             vertices: HashMap::new(),
             edges: HashMap::new(),
             used_vertices: HashSet::new(),

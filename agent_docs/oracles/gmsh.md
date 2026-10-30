@@ -67,13 +67,13 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    It also writes `mass.json`, `{"volumes": [...]}` ascending by tag, each with `tag`, `area` (the sum of
    `occ.getMass(2, f)` over its faces, mm²), `volume` (`occ.getMass(3, tag)`, mm³) and `centroid`
    (`occ.getCenterOfMass(3, tag)`, mm).
-4. The client parses it into `StepSummary` (`mass.json` too: each `StepVolume.mass`, with `Area` and `Volume`). The seven `fixtures/step/<stem>.oracle.json` are `summary.json` as
+4. The client parses it into `StepSummary` (`mass.json` too: each `StepVolume.mass`, with `Area` and `Volume`). Each `<stem>.oracle.json` in `fixtures/step/` (listed in `fixtures/README.md`) is `summary.json` as
    recorded; `rumi-step`'s tests read them and need no Gmsh, and `rumi-mesh-gmsh`'s `tests/step_import.rs` re-runs
    each fixture and compares (counts exactly, boxes within `rumi_core::tolerance::ORACLE_BBOX`), so a pin
    change shows as a diff. Re-record with the venv's `bin` on `PATH`: run `step_import` on the fixture and
    copy the run's `summary.json` over its `.oracle.json`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
-   as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `recorded_masses_reproduce`
-   re-runs each fixture and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
+   as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `tests/step_import.rs`
+   re-runs each fixture's `mass.json` and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
 
 ## Face-map errors
 

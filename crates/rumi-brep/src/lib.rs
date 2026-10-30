@@ -8,7 +8,7 @@ mod builder;
 pub mod mass;
 pub mod query;
 
-pub use builder::{BrepBuilder, BrepError, TrimInput, Widened};
+pub use builder::{BrepBuilder, BrepError, HealReport, Moved, TrimInput, Widened};
 
 use rumi_core::tolerance::{DistTol, ParamTol};
 use rumi_core::units::{Param, Point3};
