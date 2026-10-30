@@ -1,16 +1,16 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
-//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
+//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
 //! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
 //! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]); a rational one
 //! and any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch,
+    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch, torus_patch,
 };
 
 use crate::Error;
@@ -460,7 +460,7 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
+    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
     /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
@@ -473,6 +473,7 @@ impl<'a> Geometry<'a> {
             "CYLINDRICAL_SURFACE" => "CYLINDRICAL_SURFACE",
             "CONICAL_SURFACE" => "CONICAL_SURFACE",
             "SPHERICAL_SURFACE" => "SPHERICAL_SURFACE",
+            "TOROIDAL_SURFACE" => "TOROIDAL_SURFACE",
             _ => {
                 return Err(Error::Unsupported {
                     entity: name.to_string(),
@@ -487,6 +488,7 @@ impl<'a> Geometry<'a> {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
             "CONICAL_SURFACE" => Shape::Cone(radius()?, Self::semi_angle(id, ps.get(3))?),
+            "TOROIDAL_SURFACE" => Shape::Torus(radius()?, self.radius(id, kind, ps.get(3))?),
             _ => Shape::Sphere(radius()?),
         };
         Ok(Quadric::new(shape, frame))
@@ -512,6 +514,8 @@ pub(crate) enum Shape {
     /// Radius at the placement and semi-angle (radians).
     Cone(Length, Param),
     Sphere(Length),
+    /// Major and minor radius.
+    Torus(Length, Length),
 }
 
 /// An analytic surface and its frame in mm.
@@ -519,6 +523,8 @@ pub(crate) enum Shape {
 pub(crate) struct Quadric {
     pub shape: Shape,
     pub frame: Frame,
+    /// A torus's tube angle is read into `(tube_cut - 2 pi, tube_cut]`; the default is pi.
+    pub tube_cut: f64,
     o: V,
     axes: [V; 3],
 }
@@ -535,6 +541,7 @@ impl Quadric {
         Self {
             shape,
             frame,
+            tube_cut: PI,
             o,
             axes: [x, cross(z, x), z],
         }
@@ -567,20 +574,28 @@ impl Quadric {
     }
 
     /// The surface parameters `(u, v)` of `p` as the patches below take them: a plane's mm along X and Y; a
-    /// cylinder's or cone's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude.
+    /// cylinder's or cone's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude; a torus's angle in `[0, 2 pi)` and tube angle in
+    /// `(tube_cut - 2 pi, tube_cut]`.
     pub(crate) fn coords(&self, p: Point3) -> [f64; 2] {
         let l = self.local(p);
         match self.shape {
             Shape::Plane => [l[0], l[1]],
             Shape::Cylinder(_) | Shape::Cone(..) => [self.angle(p), l[2]],
             Shape::Sphere(_) => [self.angle(p), l[2].atan2(l[0].hypot(l[1]))],
+            Shape::Torus(major, _) => {
+                let tube = l[2].atan2(l[0].hypot(l[1]) - major.value());
+                [
+                    self.angle(p),
+                    self.tube_cut - (self.tube_cut - tube).rem_euclid(TAU),
+                ]
+            }
         }
     }
 
-    /// Mm of surface per unit of `v` (a cylinder's and a plane's `v` is already mm; a sphere's is radians).
+    /// Mm of surface per unit of `v` (a cylinder's and a plane's `v` is already mm; a sphere's and a torus's is radians).
     pub(crate) fn v_scale(&self) -> f64 {
         match self.shape {
-            Shape::Sphere(r) => r.value(),
+            Shape::Sphere(r) | Shape::Torus(_, r) => r.value(),
             _ => 1.0,
         }
     }
@@ -617,6 +632,13 @@ impl Quadric {
                     Param::new(lo_hi.0.max(-FRAC_PI_2)),
                     Param::new(lo_hi.1.min(FRAC_PI_2)),
                 ),
+            )?,
+            Shape::Torus(major, minor) => torus_patch(
+                &self.frame,
+                major,
+                minor,
+                u,
+                (Param::new(lo_hi.0), Param::new(lo_hi.1)),
             )?,
             Shape::Plane => {
                 return Err(Error::Unsupported {
@@ -749,6 +771,53 @@ mod tests {
                 id: 4
             })
         );
+    }
+
+    // oracle: spec ISO 10303-42 toroidal_surface: P(u, v) = O + (R + r cos v)(cos u X + sin u Y) + r sin v Z,
+    // on a hand-written instance (R 10, r 2, origin (1, 2, 3)); the tube angle is read into (cut - 2 pi, cut].
+    #[test]
+    fn toroidal_surface_reads_as_a_torus_quadric() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,2.,3.));\n#5=DIRECTION('',(0.,0.,1.));\n\
+             #6=DIRECTION('',(1.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n\
+             #4=TOROIDAL_SURFACE('',#3,10.,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let q = g.quadric(4).unwrap();
+        assert_eq!(q.shape, Shape::Torus(Length::new(10.0), Length::new(2.0)));
+        assert_eq!(q.v_scale(), 2.0);
+        let at = |u: f64, v: f64| {
+            let rho = 10.0 + 2.0 * v.cos();
+            Point3 {
+                x: Length::new(1.0 + rho * u.cos()),
+                y: Length::new(2.0 + rho * u.sin()),
+                z: Length::new(3.0 + 2.0 * v.sin()),
+            }
+        };
+        let near =
+            |a: f64, b: f64| (a - b).abs() < rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        for (u, v, cut, want) in [
+            (1.0, 3.0, PI, 3.0),
+            (1.0, -2.5, PI, -2.5),
+            (1.0, 3.0, 0.0, 3.0 - TAU),
+            (1.0, -2.5, 0.0, -2.5),
+            (4.0, 0.5, 0.0, 0.5 - TAU),
+        ] {
+            let mut qc = q;
+            qc.tube_cut = cut;
+            let c = qc.coords(at(u, v));
+            assert!(near(c[0], u) && near(c[1], want), "{c:?} for {u} {v} {cut}");
+            let s = qc
+                .patch(4, (u - 0.2, u + 0.2), (want - 0.2, want + 0.2))
+                .unwrap();
+            let e = s.evaluate(Param::new(c[0]), Param::new(c[1])).unwrap();
+            let w = at(u, v);
+            assert!(
+                dist(e, w) < rumi_core::tolerance::COINCIDENT.length().value(),
+                "{e:?} vs {w:?}"
+            );
+        }
+        assert_eq!(q.tube_cut, PI);
     }
 
     #[test]
