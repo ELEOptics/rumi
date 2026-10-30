@@ -22,5 +22,6 @@ nav = [
     { "ADR-0030 Mass Onshape B-spline routing" = "adr/0030-mass-onshape-bspline-routing.md" },
     { "ADR-0031 Spade CDT predicates" = "adr/0031-spade-cdt-predicates.md" },
     { "ADR-0032 Untagged face tags" = "adr/0032-untagged-face-tags.md" },
+    { "ADR-0033 Steiner points on protected tags" = "adr/0033-steiner-points-on-protected-tags.md" },
   ] },
 ]
