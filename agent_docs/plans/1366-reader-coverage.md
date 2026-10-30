@@ -174,6 +174,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 #1380 (user): approve
 - 2026-10-29 headless: CR [#1383] accepted, work item [#1384] added to M1 before [#1373] (unskipped, `boss_matches_the_oracle` fails `BrepChecks`' trim-sense check inside the reader) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: [#1384] split into [#1387] (the `.F.` torus face's loop sense) and [#1388] (torus tube-direction pcurves off their edges), two defects behind one check; [#1373] after both (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 [#1392] (user): accept
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -198,6 +199,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1384]: https://github.com/ELEOptics/rumi/issues/1384
 [#1387]: https://github.com/ELEOptics/rumi/issues/1387
 [#1388]: https://github.com/ELEOptics/rumi/issues/1388
+[#1392]: https://github.com/ELEOptics/rumi/issues/1392
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
