@@ -20,7 +20,7 @@ One sentence. What is true after this item that was not before.
 
 ## Stop condition
 
-The test passes, `scripts/check.sh` is green, and nothing outside Files changed.
+The test passes, `scripts/check.sh --fast` is green, and nothing outside Files changed.
 
 ## Out of scope
 

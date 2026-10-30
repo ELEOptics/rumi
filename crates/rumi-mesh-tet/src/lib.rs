@@ -1,0 +1,230 @@
+//! The Delaunay tetrahedralization of a finite point set (E4-06, plan #1220).
+
+#[allow(dead_code)] // the store's counts and closure check are used by its tests only
+mod triangulation;
+
+mod locate;
+
+use std::collections::HashMap;
+
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::{Length, Point3};
+use rumi_mesh::VolumeMesh;
+use rumi_predicates::{Orientation, orient3d};
+
+use triangulation::Triangulation;
+
+/// The face tag of the hull, the one boundary of the mesh.
+const HULL_TAG: &str = "hull";
+/// The region of every tet.
+const REGION: &str = "delaunay";
+
+/// Why a point set was not tetrahedralized.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TetError {
+    /// Fewer than four points: no tetrahedron exists.
+    #[error("too few points: a tetrahedralization needs at least four")]
+    TooFewPoints,
+    /// Two points within `COINCIDENT`, by their indices in the input.
+    #[error("points {a} and {b} coincide")]
+    Coincident {
+        /// Index of the first point.
+        a: usize,
+        /// Index of the second point.
+        b: usize,
+    },
+    /// Every point lies in one plane: the set has no volume.
+    #[error("all points are coplanar")]
+    Coplanar,
+    /// The path exists in the API but has no implementation yet.
+    #[error("not implemented: rumi_mesh_tet::tetrahedralize")]
+    NotImplemented,
+}
+
+/// The Delaunay tetrahedralization of `points` as a `VolumeMesh`.
+///
+/// Every tet is a positively oriented Tet4 in one region; the hull facets are the boundary under one tag.
+/// Refused before insertion: fewer than four points is `TooFewPoints`, two points within `COINCIDENT`
+/// is `Coincident`, and a set with no volume is `Coplanar`. The seed tet is the first affinely independent
+/// quadruple in input order and the rest are inserted in input order; node `i` of the mesh is `points[i]`.
+/// Other degenerate sets (cospherical points, a point on a facet or edge) are meshed: ties are broken by
+/// `insphere_sos`, ordered by input index.
+pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
+    if points.len() < 4 {
+        return Err(TetError::TooFewPoints);
+    }
+    if let Some((a, b)) = find_coincident(points) {
+        return Err(TetError::Coincident { a, b });
+    }
+    let seed = seed(points).ok_or(TetError::Coplanar)?;
+    let mut tri = Triangulation::from_seed(points, seed).ok_or(TetError::Coplanar)?;
+    for x in (0..points.len()).filter(|i| !seed.contains(i)) {
+        tri.insert_at(x as u32);
+    }
+    let mut tets = Vec::new();
+    let mut hull = Vec::new();
+    for t in &tri.tets {
+        let v = t.v.map(|i| i as usize);
+        if t.is_ghost() {
+            // [a, b, c, INFINITE], (a, b, c) wound outward.
+            hull.push([v[0], v[1], v[2]]);
+        } else {
+            tets.push(v);
+        }
+    }
+    let mesh = VolumeMesh {
+        nodes: tri.points,
+        regions: vec![REGION.to_string(); tets.len()],
+        tets,
+        boundary: [(HULL_TAG.to_string(), hull)].into(),
+        ..Default::default()
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = mesh.validate();
+        assert!(report.is_pass(), "tet mesh check: {report}");
+    }
+    Ok(mesh)
+}
+
+/// The pair `(a, b)`, `a < b`, with `b` the first point that has a partner within `COINCIDENT` and `a`
+/// the lowest-indexed partner. A hash grid of that cell size: a partner is in the point's cell or a
+/// neighbour.
+fn find_coincident(points: &[Point3]) -> Option<(usize, usize)> {
+    let h = COINCIDENT.length().value();
+    let cell = |p: &Point3| [p.x, p.y, p.z].map(|c: Length| (c.value() / h).floor() as i64);
+    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    for (j, p) in points.iter().enumerate() {
+        let c = cell(p);
+        let mut best: Option<usize> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(ids) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                        continue;
+                    };
+                    for &i in ids {
+                        let q = &points[i];
+                        let d2 = (p.x.value() - q.x.value()).powi(2)
+                            + (p.y.value() - q.y.value()).powi(2)
+                            + (p.z.value() - q.z.value()).powi(2);
+                        if d2 <= h * h && best.is_none_or(|b| i < b) {
+                            best = Some(i);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(i) = best {
+            return Some((i, j));
+        }
+        grid.entry(c).or_default().push(j);
+    }
+    None
+}
+
+/// A coordinate different from `v`, to displace a probe point along one axis.
+fn displaced(v: Length) -> Length {
+    let x = v.value();
+    Length::new(if x == 0.0 { 1.0 } else { 2.0 * x })
+}
+
+/// Whether `a`, `b`, `c` are collinear. A probe equal to `a` on two axes makes `orient3d(a, b, c, probe)`
+/// the third-axis offset times the 2D orientation of the projection, so its sign is exact.
+fn collinear(a: Point3, b: Point3, c: Point3) -> bool {
+    let probes = [
+        Point3 {
+            x: displaced(a.x),
+            ..a
+        },
+        Point3 {
+            y: displaced(a.y),
+            ..a
+        },
+        Point3 {
+            z: displaced(a.z),
+            ..a
+        },
+    ];
+    probes
+        .iter()
+        .all(|&d| orient3d(a, b, c, d) == Orientation::Zero)
+}
+
+/// The indices of the first affinely independent quadruple in input order: `0`, `1`, the first point not
+/// collinear with them, then the first point whose `orient3d` against that triple is not `Zero`. `None` if
+/// every point lies in one plane (or one line). Needs distinct points, so it runs after `find_coincident`.
+fn seed(points: &[Point3]) -> Option<[usize; 4]> {
+    let (a, b) = (points[0], points[1]);
+    let c = (2..points.len()).find(|&i| !collinear(a, b, points[i]))?;
+    let d = (c + 1..points.len())
+        .find(|&i| orient3d(a, b, points[c], points[i]) != Orientation::Zero)?;
+    Some([0, 1, c, d])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::Length;
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    #[test]
+    fn tags_are_the_specs_hull_and_delaunay() {
+        let pts = [
+            p(0., 0., 0.),
+            p(1., 0.1, 0.2),
+            p(0.1, 1., 0.3),
+            p(0.2, 0.3, 1.),
+            p(0.3, 0.35, 0.3),
+        ];
+        let mesh = tetrahedralize(&pts).unwrap();
+        assert!(mesh.regions.iter().all(|r| r == "delaunay"));
+        let tags: Vec<&String> = mesh.boundary.keys().collect();
+        assert_eq!(tags, vec!["hull"]);
+    }
+
+    #[test]
+    fn fewer_than_four_points_are_refused() {
+        let pts = [p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.)];
+        assert_eq!(tetrahedralize(&pts).unwrap_err(), TetError::TooFewPoints);
+    }
+
+    #[test]
+    fn the_seed_is_the_first_affinely_independent_quadruple() {
+        // The cube's corners in x-y-z loop order: the first four lie on one face.
+        let mut cube = Vec::new();
+        for x in [0., 10.] {
+            for y in [0., 10.] {
+                for z in [0., 10.] {
+                    cube.push(p(x, y, z));
+                }
+            }
+        }
+        assert_eq!(seed(&cube), Some([0, 1, 2, 4]));
+        // A grid whose first four points are collinear.
+        let mut grid = Vec::new();
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..4 {
+                    grid.push(p(f64::from(x) * 2., f64::from(y) * 2., f64::from(z) * 2.));
+                }
+            }
+        }
+        // z runs fastest: 0..4 are on a line, 4 is the first off it, and the first off that plane is 8.
+        assert_eq!(seed(&grid), Some([0, 1, 4, 8]));
+        // A planar set has no seed.
+        assert_eq!(
+            seed(&[p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(1., 1., 0.)]),
+            None
+        );
+    }
+}
