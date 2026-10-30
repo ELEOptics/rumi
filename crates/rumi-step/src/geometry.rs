@@ -1131,6 +1131,46 @@ mod tests {
         );
     }
 
+    // oracle: spec E3-06 `RATIONAL_B_SPLINE_*` row and #1377: a weight that is not positive is BadParameter
+    // from the weight check, not from the constructor.
+    #[test]
+    fn rational_weight_not_positive_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(5).err() {
+            Some(Error::BadParameter { id: 5, detail, .. }) => {
+                assert_eq!(detail, "weight is not a positive number");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E3-06 `RATIONAL_B_SPLINE_*` row and #1377: a weight count different from the point count
+    // is BadParameter from the weight check.
+    #[test]
+    fn rational_weight_count_mismatch_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(5).err() {
+            Some(Error::BadParameter { id: 5, detail, .. }) => {
+                assert_eq!(detail, "2 weights for 3 points");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     // oracle: closed-form a quarter-cylinder patch of radius 1 and height 1: degree (2, 1), weights
     // ((1,1),(sqrt(2)/2,sqrt(2)/2),(1,1)); at (u, v) = (1/2, 1/2) the point is (sqrt(2)/2, sqrt(2)/2, 1/2),
     // so its distance from the axis is 1.
