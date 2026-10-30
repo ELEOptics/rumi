@@ -3,8 +3,9 @@
 Every fixture records its source and how it was made (`agent_docs/testing/README.md`, Fixture layout).
 
 ## `step/`
+
 | File | What | Source | Made with |
-|---|---|---|---|
+| -- | -- | -- | -- |
 | `bar.step` | box 10 × 10 × 100 mm at the origin, mm units, 6 faces (O1, plan #4) | `bar.geo` | Gmsh 4.15.2 (`pip install gmsh==4.15.2`), 2026-09-26 |
 | `two_slab.step` | 10 × 10 × 30 mm solid `metal` under 10 × 10 × 20 mm solid `glass`, touching on z = 30 mm, mm units; solids named by their `PRODUCT` lines, faces unnamed (O1, plan #60) | `two_slab.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-05 |
 | `two_slab.faces.json` | face map for `two_slab.step` (`crates/rumi-mesh-gmsh/README.md`): `glass:top` at (5, 5, 50) mm, `metal:bottom` at (5, 5, 0) mm | the slab geometry above | by hand, 2026-10-05 |
@@ -22,7 +23,7 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
 | `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
-| `<stem>.props.json` (the `.oracle.json` stems except `gap`, which has no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
+| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss` and `rational`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -123,7 +124,7 @@ surface within `PROBE`. Its distance to the sphere through rim and apex is the l
 `FACET_SAG` (0.04 mm), so O2's bound holds.
 
 | Tag | Face | A_CAD (mm²) | a (mm) | rim z (mm) | apex z (mm) | R (mm) | probe point (mm) | off the sphere (mm) |
-|---|---|---|---|---|---|---|---|---|
+| -- | -- | -- | -- | -- | -- | -- | -- | -- |
 | `opt:0` | Lens 1, 2 | 297.970369 | 9.498 | 2.1554 | -0.0012 | 22.0 | (0, 4.748798, 0.519372) | 0.0018 |
 | `opt:1` | Lens 1, 3 | 283.461435 | 9.498 | 3.1554 | 3.2492 | 481 | (0, 4.749182, 3.225423) | 0.0003 |
 | `opt:4` | Lens 3, 6 | 177.023019 | 7.499 | 15.3706 | 15.0268 | 81.9 | (0, 3.749304, 15.11375) | 0.0011 |
