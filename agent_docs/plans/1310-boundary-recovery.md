@@ -167,6 +167,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 CR [#1390] accepted on [#1391] (user) as [#1393] (spec E4-07, Core), [#1394] (`PLANAR_SNAP`, Core, and planarize) and [#1395] (the `NoProgress` backstop) in M2, before [#1320]; [#1386] closed as split into them, its diagnosis delivered as [#1390].
 - 2026-10-29 headless: [#1386] split rather than re-dispatched after the fix items, because its stop (a diagnosis or a `cr`) is met and a re-run would have no red test (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: CR [#1411] (from [#1320]'s third run: triplet solid 0 now ends in `NoProgress` at Steiner edge 3228-3533, brep:8, after 53 s debug) accepted as diagnosis item [#1412] in M2, before [#1320], as [#1386] for [#1385]: a defect is fixed there, a policy gap or a test change returns as a CR for the user; undiagnosed, so not yet a second CR on the Steiner policy and not yet the kill criterion W / R6 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1414] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -223,5 +224,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1395]: https://github.com/ELEOptics/rumi/issues/1395
 [#1411]: https://github.com/ELEOptics/rumi/issues/1411
 [#1412]: https://github.com/ELEOptics/rumi/issues/1412
+[#1414]: https://github.com/ELEOptics/rumi/issues/1414
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
