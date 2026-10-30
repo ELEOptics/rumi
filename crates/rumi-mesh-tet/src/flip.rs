@@ -10,7 +10,7 @@
 //! volume. 4-4 keeps the volume when the link quadrilateral is planar, so it also covers a hull flip, where
 //! the infinite vertex is a ring vertex: two ghost tets swap a coplanar hull quadrilateral's diagonal.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, orient3d};
@@ -19,6 +19,9 @@ use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The longest ring of tets around an edge searched for: more than any flip needs.
 const MAX_RING: usize = 64;
+
+/// The longest ring edge removal takes (spec E4-07 step 3): a longer one is refused.
+const MAX_REMOVAL_RING: usize = 8;
 
 /// A facet key: its three vertex ids, sorted.
 fn key(mut f: [u32; 3]) -> [u32; 3] {
@@ -181,6 +184,55 @@ impl Triangulation {
             })
             .collect();
         self.replace(&ring, &news)
+    }
+
+    /// Edge removal (spec E4-07 step 3, Shewchuk 2002): the `n` tets around the interior edge `d`-`e`
+    /// (`start` holds it) become `2n - 4` tets, `d` and `e` each joined to the triangles of one
+    /// triangulation of the ring's link polygon. The link is rotated to start at its least node id and
+    /// wound as `orient3d` of `d, e, v0, v1` says; triangulations are tried by base edge `(v0, v(n-1))` and
+    /// apex ascending, left sub-polygon first, and the first whose tets are all `Positive` is applied.
+    /// Refused (`false`, store untouched) when the ring holds a ghost, has fewer than 3 or more than 8 tets,
+    /// no triangulation is valid, or `d`-`e` is in `marked` (a recovered edge, as a sorted pair).
+    #[allow(dead_code)] // called by `recover` in #1418
+    pub(crate) fn remove_edge(
+        &mut self,
+        start: TetId,
+        d: u32,
+        e: u32,
+        marked: &HashSet<[u32; 2]>,
+    ) -> bool {
+        if d == INFINITE || e == INFINITE || marked.contains(&[d.min(e), d.max(e)]) {
+            return false;
+        }
+        let Some((ring, mut link)) = self.edge_ring(start, d, e) else {
+            return false;
+        };
+        let n = link.len();
+        if n > MAX_REMOVAL_RING
+            || link.contains(&INFINITE)
+            || ring.iter().any(|&t| self.tets[t as usize].is_ghost())
+        {
+            return false;
+        }
+        match self.orientation([d, e, link[0], link[1]]) {
+            Orientation::Zero => return false,
+            Orientation::Negative => link.reverse(),
+            Orientation::Positive => {}
+        }
+        let least = (0..n).min_by_key(|&k| link[k]).unwrap_or(0);
+        link.rotate_left(least);
+        for tris in triangulations(0, n - 1) {
+            let mut news = Vec::with_capacity(2 * n - 4);
+            for [i, j, k] in tris {
+                let (a, b, c) = (link[i], link[j], link[k]);
+                news.push([d, a, b, c]);
+                news.push([e, a, c, b]);
+            }
+            if self.replace(&ring, &news) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The orientation all of `tets` (finite vertex lists) share, if it is one and not `Zero`.
@@ -459,6 +511,26 @@ impl Triangulation {
     }
 }
 
+/// Every triangulation of the polygon `lo ..= hi` (indices, base edge `lo`-`hi`) as triangles `[i, j, k]`
+/// with `i < j < k`: apex ascending, then the left sub-polygon's choices, then the right's.
+fn triangulations(lo: usize, hi: usize) -> Vec<Vec<[usize; 3]>> {
+    if hi - lo < 2 {
+        return vec![Vec::new()];
+    }
+    let mut out = Vec::new();
+    for k in lo + 1..hi {
+        for left in triangulations(lo, k) {
+            for right in triangulations(k, hi) {
+                let mut t = left.clone();
+                t.push([lo, k, hi]);
+                t.extend(right);
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
 /// `v` as a positive tet: unchanged if `sign` is `Positive`, two vertices swapped if `Negative`.
 fn wound(v: [u32; 4], sign: Orientation) -> [u32; 4] {
     if sign == Orientation::Positive {
@@ -671,6 +743,70 @@ mod tests {
             assert_eq!((t.live_count(), t.ghost_count()), (1 + visible, ghosts));
             assert_valid(&t);
         }
+    }
+
+    /// A regular `n`-gon of circumradius 1 in z = 0 (ids 0..n) with apexes d = n, e = n + 1 at z = -+0.6.
+    fn n_bipyramid(n: usize) -> Triangulation {
+        let mut pts: Vec<Point3> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                p(a.cos(), a.sin(), 0.)
+            })
+            .collect();
+        pts.push(p(0., 0., -0.6));
+        pts.push(p(0., 0., 0.6));
+        delaunay(&pts).unwrap()
+    }
+
+    // oracle: closed-form (a convex link with the apexes on opposite sides takes any triangulation; n
+    // tets around the axis become 2n - 4)
+    #[test]
+    fn edge_removal_turns_a_ring_of_n_into_2n_minus_4_positive_tets() {
+        for n in [5usize, 6] {
+            let mut t = n_bipyramid(n);
+            let (d, e) = (n as u32, n as u32 + 1);
+            let start = t.find_edge(d, e).unwrap();
+            assert_eq!(t.edge_ring(start, d, e).unwrap().0.len(), n);
+            assert!(t.remove_edge(start, d, e, &HashSet::new()));
+            assert_eq!(t.live_count(), 2 * n - 4);
+            assert!(!has_edge(&t, d, e));
+            assert_valid(&t);
+        }
+    }
+
+    // oracle: closed-form node 0 inside tet {1, 2, 3, 4}: edge 0-1 has a ring of 3 whose link triangle
+    // 2-3-4 does not separate 0 from 1, so no triangulation is valid.
+    #[test]
+    fn edge_removal_with_no_valid_triangulation_is_refused() {
+        let mut pts = bipyramid(1.);
+        pts[3] = p(3., 0., 1.);
+        pts[4] = p(3., 0., -1.);
+        let mut t = delaunay(&pts).unwrap();
+        let start = t.find_edge(0, 1).unwrap();
+        assert_eq!(t.edge_ring(start, 0, 1).unwrap().0.len(), 3);
+        let before = t.tets.clone();
+        assert!(!t.remove_edge(start, 0, 1, &HashSet::new()));
+        assert_eq!(t.tets, before);
+    }
+
+    #[test]
+    fn edge_removal_of_a_recovered_edge_is_refused() {
+        let mut t = n_bipyramid(5);
+        let start = t.find_edge(5, 6).unwrap();
+        let before = t.tets.clone();
+        assert!(!t.remove_edge(start, 5, 6, &HashSet::from([[5, 6]])));
+        assert!(!t.remove_edge(start, 6, 5, &HashSet::from([[5, 6]])));
+        assert_eq!(t.tets, before);
+    }
+
+    // oracle: closed-form a hull edge's ring holds a ghost
+    #[test]
+    fn edge_removal_of_a_hull_edge_is_refused() {
+        let mut t = delaunay(&bipyramid(2.)).unwrap();
+        let start = t.find_edge(0, 1).unwrap();
+        let before = t.tets.clone();
+        assert!(!t.remove_edge(start, 0, 1, &HashSet::new()));
+        assert_eq!(t.tets, before);
     }
 
     // oracle: closed-form the facet opposite slot i is the other three vertices, sorted
