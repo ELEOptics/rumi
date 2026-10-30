@@ -129,6 +129,11 @@ closed-form area, volume and centroid side by side, and the whole torus's `Unsup
 | [#1396] | From CR [#1389] (accepted, the user on [#1392]; supersedes [#1387], whose per-face sense rule was shown wrong): a shell-wide edge-use repair pass before a shell's faces are built reverses a loop only when the shell has at least two edges used the same way twice, the loop holds all of them, reversing it leaves none, and it is the only such loop (CR [#1397]); anything else stays a typed error; `StepSolid` reports the reversed `FACE_BOUND`s; `11-quirks.md`: OCCT's concave fillet loop | shell-wide because the fault is in OCCT's file (loop #170 of face #168), not in any per-face flag rule, and no rule from the flags separates #168 from `triplet`'s correct `.F.` cylinders; considered a rule keyed on `Shape::Torus` and `!same_sense` (declined on [#1387]: it fits one file) and refusing the shell and refixturing (CR [#1389]'s option 2; the user's `accept` took option 1) | `crates/rumi-step/src/topology.rs`, `agent_docs/knowledge/11-quirks.md`, `crates/rumi-step/src/summary.rs` (CR [#1397]: the test `StepSolid` literal) | `boss_shell_repair_reverses_the_concave_fillet_loop`, `edge_use_repair_leaves_an_ambiguous_shell_refused` (oracle: spec ISO 10303-42 / E3-06, each edge of a closed shell used once in each direction; CR [#1389]'s count from the file) | [#1372] |
 | [#1388] | Split from [#1384] (CR [#1383]): a torus face's `Run::Vertical` pcurves lie on their edges (today 1.1e-2 mm off: the patch's `v` is a rational quadratic, not uniform in angle), keeping the seam's `u` and its 2π wrap; `boss.step` builds and passes `BrepChecks` | in `periodic_trims`, so the patch and `rumi-nurbs` stay as they are; considered the fitted `Run::Other` route, which loses the seam's 2π wrap (tried on [#1384]), and a reparametrised `torus_patch`, which would be a CR on `rumi-nurbs` | `crates/rumi-step/src/topology.rs` | `boss_reads_and_validates` (oracle: spec E3-06, a pcurve lies on its edge within the import tolerance; OCCT's 10 faces, 19 edges in `boss.oracle.json`) | [#1396] |
 | [#1373] | Unskip O1 and O2; `rumi-step` README: the torus line, and `StepSolid`'s `reversed_loops` (CR [#1398]) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/coverage.rs`, `crates/rumi-step/README.md` | `boss_matches_the_oracle`, `whole_torus_is_unsupported` | all above |
+| [#1406] | From CR [#1399] (review M1 round 1): a `TOROIDAL_SURFACE` with major ≤ minor is `Unsupported` naming the surface, checked in `quadric`'s torus arm before `Shape::Torus` | forced (spec E3-06's torus row, [#1368]) | `crates/rumi-step/src/geometry.rs` | `toroidal_surface_with_major_not_above_minor_is_unsupported` (oracle: spec E3-06 as amended) |  |
+| [#1407] | From CR [#1400] (review M1 round 1): a torus `Run::Vertical` pcurve through `pcurve::fit_from(.., Some(from))`, deleting `along` and `FIT_STEPS` | `fit_from` keeps the seam's 2π wrap with no new code, as the reviewer's scratch run showed (all tests green, mass unchanged); considered keeping [#1388]'s 64-step polyline, about 30 lines more | `crates/rumi-step/src/topology.rs` | the existing `boss_reads_and_validates`, `boss_matches_the_oracle` (oracle: spec E3-06; OCCT's mass) |  |
+| [#1408] | From CR [#1402] (review M1 round 1): `rumi-step` README's Covered line names fillet tori | forced (the README contradicts itself) | `crates/rumi-step/README.md` | review: the site build in the gate |  |
+| [#1403] | Review M1 round 1, backlog pulled in: `11-quirks.md` appends a line correcting [#1369]'s quirk, the concave fillet's plate edge at tube angle +π/2 | append-only file, so a correcting line; considered editing the line, which the append-only rule forbids | `agent_docs/knowledge/11-quirks.md` | review: the site build (oracle: `coords` of (6, 0, 5), atan2(1, 0) = π/2) |  |
+| [#1405] | Review M1 round 1, backlog pulled in: a test that `read` fills `StepSolid::reversed_loops` with `[169]` on `boss.step` | a unit test beside the repair's own because it reads the shipped path end to end; considered asserting in `coverage.rs`, an acceptance file | `crates/rumi-step/src/topology.rs` (tests) | `read_reports_the_boss_reversed_loop` (oracle: CR [#1389]'s count from the file) |  |
 
 ### M2: The rational patch reads GitHub: `P1366 M2: Rational B-splines`
 
@@ -178,6 +183,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: CR [#1389] accepted through [#1392]'s answer, work item [#1396] (the shell-wide edge-use repair pass) added to M1 before [#1388]; [#1387] closed as wrong, its premise shown wrong by [#1389], its scope carried by [#1396] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: CR [#1397] accepted: [#1396] takes `summary.rs` (the test module's `StepSolid` literal gains the new field) and the tightened repair rule (one doubled edge alone stays refused, so `loop_not_closed_is_reported` stands); no new item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: [#1396] done; stale-doc CR [#1398] (README's `StepSolid` line lacks `reversed_loops`) accepted into [#1373], which already lists the README (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: review M1 round 1, 4 blocking: CRs [#1399], [#1400], [#1402] accepted as work items [#1406], [#1407], [#1408] in M1; CR [#1401] (spec E3-06 lacks `reversed_loops` and the edge-use repair rule) is Core, escalated to the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: backlog [#1403] into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-29 headless: backlog [#1405] into M1 (row: Split, CR triage, commit order, wave dispatch); backlog [#1404] stays a plain issue (needs a fixture).
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -214,3 +222,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#886]: https://github.com/ELEOptics/rumi/issues/886
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#955]: https://github.com/ELEOptics/rumi/issues/955
+[#1399]: https://github.com/ELEOptics/rumi/issues/1399
+[#1400]: https://github.com/ELEOptics/rumi/issues/1400
+[#1401]: https://github.com/ELEOptics/rumi/issues/1401
+[#1402]: https://github.com/ELEOptics/rumi/issues/1402
+[#1403]: https://github.com/ELEOptics/rumi/issues/1403
+[#1404]: https://github.com/ELEOptics/rumi/issues/1404
+[#1405]: https://github.com/ELEOptics/rumi/issues/1405
+[#1406]: https://github.com/ELEOptics/rumi/issues/1406
+[#1407]: https://github.com/ELEOptics/rumi/issues/1407
+[#1408]: https://github.com/ELEOptics/rumi/issues/1408
