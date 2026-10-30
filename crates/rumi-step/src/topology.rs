@@ -78,6 +78,8 @@ pub struct StepSolid {
     pub instance: u64,
     /// The `NEXT_ASSEMBLY_USAGE_OCCURRENCE` that placed it, if any.
     pub occurrence: Option<u64>,
+    /// The `FACE_BOUND` ids whose loops the edge-use repair reversed (empty for a consistent shell; spec E3-06).
+    pub reversed_loops: Vec<u64>,
 }
 
 type Ix<'a> = &'a HashMap<u64, &'a Instance>;
@@ -90,7 +92,6 @@ const POLYGON_SAMPLES: usize = 16;
 const BOX_MARGIN: f64 = 1.0;
 /// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
 const EDGE_SAMPLES: usize = 16;
-
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
 /// An unreached solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
@@ -215,7 +216,7 @@ fn read_with(
                     _ => continue,
                 }
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let (brep, report) = match tr {
+                    let (brep, report, reversed_loops) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::new(&moved)?;
@@ -229,6 +230,7 @@ fn read_with(
                         product: product.clone(),
                         instance: item,
                         occurrence,
+                        reversed_loops,
                     });
                     Ok(())
                 };
@@ -557,6 +559,89 @@ fn place(file: &File, t: &Placement) -> File {
 
 // ---- one solid ----
 
+/// A bound's `FACE_BOUND` sense and its loop's `(EDGE_CURVE, ORIENTED_EDGE sense)` uses, in file order.
+fn loop_uses(
+    ix: Ix,
+    id: u64,
+    entity_name: &'static str,
+) -> Result<(bool, Vec<(u64, bool)>), Error> {
+    let ps = entity(ix, id, entity_name)?;
+    let lp = Geometry::reference(id, entity_name, ps, 1)?;
+    let bound_ori = boolean(id, entity_name, ps, 2)?;
+    let lps = entity(ix, lp, "EDGE_LOOP")?;
+    let mut uses = Vec::new();
+    for oe in references(lp, "EDGE_LOOP", lps, 1)? {
+        const OE: &str = "ORIENTED_EDGE";
+        let ops = entity(ix, oe, OE)?;
+        uses.push((
+            Geometry::reference(oe, OE, ops, 3)?,
+            boolean(oe, OE, ops, 4)?,
+        ));
+    }
+    Ok((bound_ori, uses))
+}
+
+/// The shell-wide edge-use repair (CR #1389): ISO 10303-42 has a closed shell use each edge once each way, and
+/// OCCT 7.8.1 writes a concave fillet torus's loop running the same way as its neighbours over two edges. A
+/// use's direction is its `ORIENTED_EDGE` flag against its bound's. A loop is reversed only when it holds every edge
+/// used the same way twice, reversing it leaves none of its edges used the same way twice, and no other loop
+/// does the same. Returns the reversed loops' `FACE_BOUND` ids. Anything else
+/// inconsistent is left for the build to refuse.
+fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
+    let mut loops: Vec<(u64, Vec<(u64, bool)>)> = Vec::new();
+    for f in faces {
+        for b in references(*f, "ADVANCED_FACE", entity(ix, *f, "ADVANCED_FACE")?, 1)? {
+            let name = match name_of(ix, b)? {
+                "FACE_OUTER_BOUND" => "FACE_OUTER_BOUND",
+                _ => "FACE_BOUND",
+            };
+            let lp = Geometry::reference(b, name, entity(ix, b, name)?, 1)?;
+            if name_of(ix, lp)? != "EDGE_LOOP" {
+                continue;
+            }
+            let (bound_ori, uses) = loop_uses(ix, b, name)?;
+            loops.push((
+                b,
+                uses.into_iter().map(|(e, o)| (e, o == bound_ori)).collect(),
+            ));
+        }
+    }
+    // Per edge, its uses forward and backward.
+    let mut counts: HashMap<u64, [usize; 2]> = HashMap::new();
+    for (_, uses) in &loops {
+        for (e, fwd) in uses {
+            counts.entry(*e).or_default()[usize::from(*fwd)] += 1;
+        }
+    }
+    let doubled = |e: &u64| counts[e].iter().any(|c| *c >= 2);
+    // A candidate holds every edge of the shell used the same way twice, and flipped leaves none of its edges
+    // used the same way twice. Exactly one candidate is the loop to reverse; none or several is ambiguous. One
+    // such edge alone is ambiguous too: it says nothing about which of its two loops is the wrong one.
+    let bad: Vec<u64> = counts.keys().copied().filter(|e| doubled(e)).collect();
+    let candidates: Vec<u64> = loops
+        .iter()
+        .filter(|(_, uses)| {
+            bad.len() >= 2
+                && bad.iter().all(|b| uses.iter().any(|(e, _)| e == b))
+                && uses.iter().all(|(e, _)| {
+                    let mut c = counts[e];
+                    for (_, fwd) in uses.iter().filter(|(x, _)| x == e) {
+                        c[usize::from(*fwd)] -= 1;
+                        c[usize::from(!*fwd)] += 1;
+                    }
+                    c.iter().all(|n| *n <= 1)
+                })
+        })
+        .map(|(b, _)| *b)
+        .collect();
+    let out = if let [only] = candidates.as_slice() {
+        vec![*only]
+    } else {
+        Vec::new()
+    };
+    Ok(out)
+}
+
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
@@ -614,6 +699,8 @@ struct Solid<'a> {
     used_vertices: HashSet<usize>,
     used_edges: HashSet<usize>,
     inner_loops: usize,
+    /// `FACE_BOUND`s whose loops the edge-use repair reverses.
+    reversed: HashSet<u64>,
 }
 
 fn solid(
@@ -622,7 +709,7 @@ fn solid(
     tol: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<(Brep, HealReport), Error> {
+) -> Result<(Brep, HealReport, Vec<u64>), Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -638,7 +725,10 @@ fn solid(
         used_vertices: HashSet::new(),
         used_edges: HashSet::new(),
         inner_loops: 0,
+        reversed: HashSet::new(),
     };
+    let reversed_loops = edge_use_repair(ix, &faces)?;
+    s.reversed = reversed_loops.iter().copied().collect();
     if let Some(h) = heal {
         s.healed = healed_points(g, &faces, tol, h)?;
     }
@@ -667,7 +757,7 @@ fn solid(
     if heal.is_some() {
         report.widened = s.b.widened();
     }
-    Ok((s.b.build()?, report))
+    Ok((s.b.build()?, report, reversed_loops))
 }
 
 /// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
@@ -832,21 +922,18 @@ impl Solid<'_> {
             "FACE_OUTER_BOUND" => ("FACE_OUTER_BOUND", true),
             _ => ("FACE_BOUND", false),
         };
-        let ps = entity(self.ix, id, entity_name)?;
-        let lp = Geometry::reference(id, entity_name, ps, 1)?;
-        let bound_ori = boolean(id, entity_name, ps, 2)?;
-        let lps = entity(self.ix, lp, "EDGE_LOOP")?;
-        let mut trims = Vec::new();
-        for oe in references(lp, "EDGE_LOOP", lps, 1)? {
-            const OE: &str = "ORIENTED_EDGE";
-            let ops = entity(self.ix, oe, OE)?;
-            let ec = Geometry::reference(oe, OE, ops, 3)?;
-            let ori = boolean(oe, OE, ops, 4)?;
-            trims.push(RawTrim {
-                edge: ec,
-                forward: ori == bound_ori,
-            });
+        let (mut bound_ori, uses) = loop_uses(self.ix, id, entity_name)?;
+        // The edge-use repair reverses the loop: the other bound sense runs every use the other way.
+        if self.reversed.contains(&id) {
+            bound_ori = !bound_ori;
         }
+        let mut trims: Vec<RawTrim> = uses
+            .into_iter()
+            .map(|(edge, ori)| RawTrim {
+                edge,
+                forward: ori == bound_ori,
+            })
+            .collect();
         if !bound_ori {
             trims.reverse();
         }
@@ -865,7 +952,7 @@ impl Solid<'_> {
         if self.g.is_bspline_surface(sid) {
             return self.bspline_face(id, sid, same_sense, bound_ids);
         }
-        let quadric = self.g.quadric(sid)?;
+        let mut quadric = self.g.quadric(sid)?;
         if let [b] = bound_ids.as_slice()
             && let (lp, "VERTEX_LOOP") = self.loop_name(*b)?
         {
@@ -878,6 +965,7 @@ impl Solid<'_> {
         if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
+        self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
             samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
@@ -1469,6 +1557,25 @@ impl Solid<'_> {
         Ok(out)
     }
 
+    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc, so the face's `v` samples never
+    /// straddle the cut. Other shapes are untouched.
+    fn set_tube_cut(&mut self, q: &mut Quadric, bounds: &[Bound]) -> Result<(), Error> {
+        if !matches!(q.shape, Shape::Torus(..)) {
+            return Ok(());
+        }
+        let mut seen = HashSet::new();
+        let seam = bounds
+            .iter()
+            .flat_map(|b| &b.trims)
+            .find(|t| !seen.insert(t.edge))
+            .map(|t| t.edge);
+        if let Some(e) = seam {
+            let mid = trim_point(&self.edge(e)?.curve, false, 0.5)?;
+            q.tube_cut = q.coords(mid)[1] + PI;
+        }
+        Ok(())
+    }
+
     /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
     /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
     /// `u` and `v` ranges.
@@ -1528,6 +1635,15 @@ impl Solid<'_> {
                 "ADVANCED_FACE",
                 "face spans no height or latitude".into(),
             ));
+        }
+        // A torus face whose samples reach round the whole tube is closed in `v`: the patch would need a seam
+        // in `v` too. The samples are `EDGE_SAMPLES` steps per edge, so a full circle reaches within one step
+        // of 2 pi; two steps is the margin.
+        if matches!(q.shape, Shape::Torus(..)) && hi - lo > TAU - 2.0 * TAU / EDGE_SAMPLES as f64 {
+            return Err(Error::Unsupported {
+                entity: name_of(self.ix, surface)?.to_string(),
+                id: surface,
+            });
         }
         let (lo, hi) = match q.shape {
             Shape::Sphere(_) => (lo.max(-FRAC_PI_2), hi.min(FRAC_PI_2)),
@@ -1600,13 +1716,15 @@ impl Solid<'_> {
                 Run::Horizontal { v: h, dir } => {
                     let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
                     if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
-                        let (Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r)) = q.shape
-                        else {
-                            unreachable!("periodic_trims runs on a cylinder or sphere")
+                        // Mm of the rim's circle round the axis: a torus's radius there is `major + minor cos v`.
+                        let r = match q.shape {
+                            Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r) => r.value(),
+                            Shape::Torus(major, minor) => major.value() + minor.value() * h.cos(),
+                            Shape::Plane => unreachable!("periodic_trims runs off a plane"),
                         };
                         return Err(Error::LoopNotClosed {
                             face,
-                            gap: Length::new(r.value() * (u - near).abs()),
+                            gap: Length::new(r * (u - near).abs()),
                         });
                     }
                     ([near, v(*h)], [far, v(*h)])
@@ -1614,7 +1732,24 @@ impl Solid<'_> {
                 Run::Vertical { v0, v1 } => ([u, v(*v0)], [u, v(*v1)]),
                 Run::Other => unreachable!("handled above"),
             };
-            pcs.push(segment(from, to)?);
+            let (t, _, _, reversed, _, run) = &trims[(first + k) % n];
+            if matches!(run, Run::Vertical { .. }) && matches!(q.shape, Shape::Torus(..)) {
+                // The patch's `v` is a rational quadratic, not uniform in angle, so a straight pcurve leaves
+                // the edge between its ends: fit it, started at `from` so the seam keeps its wrap in `u`.
+                pcs.push(pcurve::fit_from(
+                    &Trim {
+                        surface,
+                        edge: &self.edges[&t.edge].curve,
+                        reversed: *reversed,
+                        tolerance: self.tol.length(),
+                        face,
+                        edge_id: t.edge,
+                    },
+                    Some(from),
+                )?);
+            } else {
+                pcs.push(segment(from, to)?);
+            }
             u = to[0];
             if matches!(run, Run::Vertical { .. })
                 && matches!(q.shape, Shape::Sphere(_))
@@ -2459,6 +2594,195 @@ END-ISO-10303-21;
         assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
     }
 
+    /// A `Solid` over `g`, to run one face of it.
+    fn solid_over<'a>(g: &'a Geometry) -> Solid<'a> {
+        Solid {
+            g,
+            ix: g.instances(),
+            b: BrepBuilder::new(BrepChecks),
+            tol: IMPORT_BOOLEAN,
+            healed: HashMap::new(),
+            vertices: HashMap::new(),
+            edges: HashMap::new(),
+            used_vertices: HashSet::new(),
+            used_edges: HashSet::new(),
+            inner_loops: 0,
+            reversed: HashSet::new(),
+        }
+    }
+
+    #[test]
+    fn concave_fillet_face_reads_across_the_tube_cut() {
+        // oracle: spec E3-06 as amended; fixture boss.step's concave fillet face #168 (torus R 6, r 1, axis -Z
+        // at z = 6; tube arc from v = pi/2 at (6, 0, 5) to v = pi at (5, 0, 6), its rim exactly on the default
+        // cut). Both rims are circles of constant v and the seam is an arc of constant u, so the pcurves are
+        // exact Horizontal and Vertical segments.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        // (face, surface, bound, face reversed): the concave fillet `.F.`, the convex one `.T.`.
+        for (face, surf, bound, reversed) in [(168, 43, 169, true), (485, 465, 486, false)] {
+            solid_over(&g).face(face).unwrap();
+            let mut s = solid_over(&g);
+            let mut q = g.quadric(surf).unwrap();
+            let bounds = vec![s.bound(bound).unwrap()];
+            s.set_tube_cut(&mut q, &bounds).unwrap();
+            let mut samples = Vec::new();
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
+            }
+            let (surface, urange, vrange) = s
+                .periodic_surface(face, surf, &q, &bounds, &samples)
+                .unwrap();
+            let built = s
+                .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], reversed)
+                .unwrap();
+            let near = |a: f64, b: f64| {
+                (a - b).abs() <= rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
+            };
+            let (mut horizontal, mut vertical) = (0, 0);
+            for b in &built {
+                let (a, z) = b.pc.domain();
+                let (p, r) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
+                let (px, py, rx, ry) = (p.x.value(), p.y.value(), r.x.value(), r.y.value());
+                if near(py, ry) {
+                    horizontal += 1;
+                } else if near(px, rx) {
+                    vertical += 1;
+                } else {
+                    panic!("face {face}: pcurve ({px}, {py}) to ({rx}, {ry}) is neither");
+                }
+            }
+            assert_eq!((horizontal, vertical), (2, 2));
+            assert!(vrange.1 - vrange.0 < PI, "v range {vrange:?}");
+        }
+    }
+
+    #[test]
+    fn torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap() {
+        // oracle: spec E3-06 (a pcurve lies on its edge within the import tolerance); property: the loop of a
+        // torus face closes in uv with no jump of 2 pi, so each seam pcurve starts at the u its neighbour
+        // ends at (boss.step's fillet faces #168 and #485), not at that u modulo the period.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let tol = IMPORT_BOOLEAN.length().value();
+        let near = |a: f64, b: f64| (a - b).abs() <= KNOT_ROUND_OFF.param().value();
+        for (face, surf, bound, reversed) in [(168, 43, 169, true), (485, 465, 486, false)] {
+            solid_over(&g).face(face).unwrap();
+            let mut s = solid_over(&g);
+            let mut q = g.quadric(surf).unwrap();
+            let bounds = vec![s.bound(bound).unwrap()];
+            s.set_tube_cut(&mut q, &bounds).unwrap();
+            let mut samples = Vec::new();
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
+            }
+            let (surface, urange, vrange) = s
+                .periodic_surface(face, surf, &q, &bounds, &samples)
+                .unwrap();
+            let built = s
+                .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], reversed)
+                .unwrap();
+            let ends: Vec<([f64; 2], [f64; 2])> = built
+                .iter()
+                .map(|b| {
+                    let (a, z) = b.pc.domain();
+                    let (p, r) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
+                    ([p.x.value(), p.y.value()], [r.x.value(), r.y.value()])
+                })
+                .collect();
+            let mut vertical = 0;
+            for (i, b) in built.iter().enumerate() {
+                let (from, to) = ends[i];
+                // The loop closes in uv: each pcurve starts where the previous one ended, wrap included.
+                let prev = ends[(i + ends.len() - 1) % ends.len()].1;
+                assert!(
+                    (prev[0] - from[0]).abs() <= tol && (prev[1] - from[1]).abs() <= tol,
+                    "face {face}: pcurve {i} starts at {from:?}, its predecessor ends at {prev:?}"
+                );
+                if !near(from[0], to[0]) {
+                    continue;
+                }
+                vertical += 1;
+                let edge = &s.edge(bounds[0].trims[i].edge).unwrap().curve;
+                let (c, d) = edge.domain();
+                let on_edge: Vec<Point3> = (0..=2000)
+                    .map(|k| {
+                        let t = c.value() + (d.value() - c.value()) * k as f64 / 2000.0;
+                        edge.evaluate(Param::new(t)).unwrap()
+                    })
+                    .collect();
+                let (a, z) = b.pc.domain();
+                for k in 0..=8 {
+                    let t = a.value() + (z.value() - a.value()) * k as f64 / 8.0;
+                    let uv = b.pc.evaluate(Param::new(t)).unwrap();
+                    let p = surface.evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()));
+                    let p = p.unwrap();
+                    let gap = on_edge.iter().map(|e| dist(*e, p)).fold(f64::MAX, f64::min);
+                    assert!(
+                        gap <= tol,
+                        "face {face}: seam point {k} is {gap} mm off its edge"
+                    );
+                }
+            }
+            assert_eq!(vertical, 2, "face {face}");
+        }
+    }
+
+    #[test]
+    fn torus_face_closed_in_v_is_unsupported() {
+        // oracle: spec E3-06 as amended; a hand-written torus face (the boss's concave torus R 6, r 1) whose
+        // only edge is the full tube circle at u = 0, run forward then back. Its v samples cover the whole
+        // tube, so no cut leaves a patch: refused, naming the surface (TOROIDAL_SURFACE #5).
+        let text = r####"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('x'),'2;1');
+FILE_NAME('t','2026-10-29T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = CARTESIAN_POINT('',(0.,0.,6.));
+#2 = DIRECTION('',(0.,0.,-1.));
+#3 = DIRECTION('',(1.,0.,0.));
+#4 = AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5 = TOROIDAL_SURFACE('',#4,6.,1.);
+#6 = CARTESIAN_POINT('',(6.,0.,6.));
+#7 = DIRECTION('',(0.,1.,0.));
+#8 = DIRECTION('',(1.,0.,0.));
+#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);
+#10 = CIRCLE('',#9,1.);
+#11 = CARTESIAN_POINT('',(7.,0.,6.));
+#12 = VERTEX_POINT('',#11);
+#13 = EDGE_CURVE('',#12,#12,#10,.T.);
+#14 = ORIENTED_EDGE('',*,*,#13,.T.);
+#15 = ORIENTED_EDGE('',*,*,#13,.F.);
+#16 = EDGE_LOOP('',(#14,#15));
+#17 = FACE_BOUND('',#16,.T.);
+#18 = ADVANCED_FACE('',(#17),#5,.T.);
+#27 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#31)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#28,#29,#30)) REPRESENTATION_CONTEXT('c','3D') );
+#28 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#29 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#30 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#31 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#28,'distance_accuracy_value','x');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let e = solid_over(&g).face(18).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 5 } if entity == "TOROIDAL_SURFACE"),
+            "{e:?}"
+        );
+    }
+
     #[test]
     fn circle_rim_classifies_horizontal() {
         // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": a full
@@ -2489,6 +2813,7 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
+            reversed: HashSet::new(),
         };
         // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
         s.face(120).unwrap();
@@ -2537,6 +2862,81 @@ END-ISO-10303-21;
             matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
             "{e:?}"
         );
+    }
+
+    fn shell_faces(text: &str) -> (File, u64) {
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let shell = file
+            .instances
+            .iter()
+            .find(|i| i.parts.iter().any(|p| p.name == "CLOSED_SHELL"))
+            .unwrap()
+            .id;
+        (file, shell)
+    }
+
+    fn repair_of(file: &File, shell: u64) -> Vec<u64> {
+        let g = Geometry::new(file).unwrap();
+        let ix = g.instances();
+        let faces = references(
+            shell,
+            "CLOSED_SHELL",
+            entity(ix, shell, "CLOSED_SHELL").unwrap(),
+            1,
+        )
+        .unwrap();
+        edge_use_repair(ix, &faces).unwrap()
+    }
+
+    #[test]
+    fn boss_shell_repair_reverses_the_concave_fillet_loop() {
+        // oracle: spec ISO 10303-42 / E3-06, each edge of a closed shell is used once in each direction; CR
+        // #1389's count from the file: loop #170 (bound #169) runs the same way as its neighbours over
+        // EDGE_CURVE #21 and #196.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let (file, shell) = shell_faces(&text);
+        assert_eq!(repair_of(&file, shell), vec![169]);
+    }
+
+    #[test]
+    fn edge_use_repair_leaves_an_ambiguous_shell_refused() {
+        // oracle: spec E3-06 as CR #1389 decides it. The triplet's first cylinder face with one circle's use
+        // flipped (as `loop_not_closed_is_reported`): one edge used the same way twice does not say which
+        // of its two loops is wrong (flipping the plane's circle or the cylinder's loop), so nothing is reversed and the
+        // build refuses the loop with its typed error.
+        let path = format!(
+            "{}/../../fixtures/step/triplet.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#118 = ORIENTED_EDGE('',*,*,#87,.T.);";
+        assert!(text.contains(from));
+        let text = text.replace(from, "#118 = ORIENTED_EDGE('',*,*,#87,.F.);");
+        let (file, shell) = shell_faces(&text);
+        assert_eq!(repair_of(&file, shell), Vec::<u64>::new());
+        let e = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::LoopNotClosed { face: 115, .. }), "{e:?}");
+    }
+
+    #[test]
+    fn read_reports_the_boss_reversed_loop() {
+        // oracle: CR #1389's count from the file: FACE_BOUND #169 (loop #170) of the concave fillet face #168.
+        let m = read_fixture("boss");
+        assert_eq!(m.solids[0].reversed_loops, vec![169]);
+    }
+
+    #[test]
+    fn boss_reads_and_validates() {
+        // oracle: spec E3-06, a trim's pcurve lies on its edge within the import tolerance; reference OCCT
+        // reads the same file to 10 faces and 19 edges (fixtures/step/boss.oracle.json).
+        let m = read_fixture("boss");
+        let b = &m.solids[0].brep;
+        passes("boss", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 19));
     }
 
     #[test]

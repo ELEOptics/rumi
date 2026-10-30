@@ -243,3 +243,115 @@ fn gap_recorded_summary_and_mass_reproduce() {
         );
     }
 }
+
+/// `boss` is not in `STEMS` either (ADR-0011), so this re-runs it: a plate and boss with a convex and a concave fillet.
+/// oracle: metamorphic a re-run of `boss.step` reproduces `boss.oracle.json` and `boss.mass.json`
+#[test]
+fn boss_recorded_summary_and_mass_reproduce() {
+    let stem = "boss";
+    let read = |ext: &str| {
+        let path = fixtures().join(format!("{stem}.{ext}"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let recorded = StepSummary::from_json(&read("oracle.json"))
+        .and_then(|s| s.with_masses_json(&read("mass.json")))
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    let got = run("boss_recorded_summary_and_mass_reproduce", stem);
+    assert_eq!(got.gmsh_version, recorded.gmsh_version, "{stem}");
+    assert_eq!(got.occt_version, recorded.occt_version, "{stem}");
+    assert_eq!(got.free_curves, recorded.free_curves, "{stem}");
+    assert_eq!(got.volumes.len(), recorded.volumes.len(), "{stem}");
+    for (g, r) in got.volumes.iter().zip(&recorded.volumes) {
+        assert_eq!(g.tag, r.tag, "{stem}");
+        assert_eq!(
+            (g.faces, g.edges, g.degenerate_edges),
+            (r.faces, r.edges, r.degenerate_edges),
+            "{stem} volume {}",
+            g.tag
+        );
+        for (gb, rb, what) in [
+            (&g.bbox, &r.bbox, "bbox"),
+            (
+                &g.tessellation_bbox,
+                &r.tessellation_bbox,
+                "tessellation bbox",
+            ),
+        ] {
+            assert_bbox(
+                gb,
+                [rb.min.x.value(), rb.min.y.value(), rb.min.z.value()],
+                [rb.max.x.value(), rb.max.y.value(), rb.max.z.value()],
+                &format!("{stem} volume {} {what}", g.tag),
+            );
+        }
+        let (gm, rm) = (g.mass.expect("mass"), r.mass.expect("recorded mass"));
+        assert!(rel_close(gm.area.value(), rm.area.value()), "{stem} area");
+        assert!(
+            rel_close(gm.volume.value(), rm.volume.value()),
+            "{stem} volume"
+        );
+        let (gc, rc) = (gm.centroid, rm.centroid);
+        assert_bbox(
+            &StepBbox { min: gc, max: gc },
+            [rc.x.value(), rc.y.value(), rc.z.value()],
+            [rc.x.value(), rc.y.value(), rc.z.value()],
+            &format!("{stem} centroid"),
+        );
+    }
+}
+
+/// `rational` is not in `STEMS` either (ADR-0011), so this re-runs it: a box cut by a weighted biquadratic patch.
+/// oracle: metamorphic a re-run of `rational.step` reproduces `rational.oracle.json` and `rational.mass.json`
+#[test]
+fn rational_recorded_summary_and_mass_reproduce() {
+    let stem = "rational";
+    let read = |ext: &str| {
+        let path = fixtures().join(format!("{stem}.{ext}"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let recorded = StepSummary::from_json(&read("oracle.json"))
+        .and_then(|s| s.with_masses_json(&read("mass.json")))
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    let got = run("rational_recorded_summary_and_mass_reproduce", stem);
+    assert_eq!(got.gmsh_version, recorded.gmsh_version, "{stem}");
+    assert_eq!(got.occt_version, recorded.occt_version, "{stem}");
+    assert_eq!(got.free_curves, recorded.free_curves, "{stem}");
+    assert_eq!(got.volumes.len(), recorded.volumes.len(), "{stem}");
+    for (g, r) in got.volumes.iter().zip(&recorded.volumes) {
+        assert_eq!(g.tag, r.tag, "{stem}");
+        assert_eq!(
+            (g.faces, g.edges, g.degenerate_edges),
+            (r.faces, r.edges, r.degenerate_edges),
+            "{stem} volume {}",
+            g.tag
+        );
+        for (gb, rb, what) in [
+            (&g.bbox, &r.bbox, "bbox"),
+            (
+                &g.tessellation_bbox,
+                &r.tessellation_bbox,
+                "tessellation bbox",
+            ),
+        ] {
+            assert_bbox(
+                gb,
+                [rb.min.x.value(), rb.min.y.value(), rb.min.z.value()],
+                [rb.max.x.value(), rb.max.y.value(), rb.max.z.value()],
+                &format!("{stem} volume {} {what}", g.tag),
+            );
+        }
+        let (gm, rm) = (g.mass.expect("mass"), r.mass.expect("recorded mass"));
+        assert!(rel_close(gm.area.value(), rm.area.value()), "{stem} area");
+        assert!(
+            rel_close(gm.volume.value(), rm.volume.value()),
+            "{stem} volume"
+        );
+        let (gc, rc) = (gm.centroid, rm.centroid);
+        assert_bbox(
+            &StepBbox { min: gc, max: gc },
+            [rc.x.value(), rc.y.value(), rc.z.value()],
+            [rc.x.value(), rc.y.value(), rc.z.value()],
+            &format!("{stem} centroid"),
+        );
+    }
+}

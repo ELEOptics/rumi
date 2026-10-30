@@ -177,6 +177,7 @@ mod tests {
                 product: "sphere".into(),
                 instance: 1,
                 occurrence: None,
+                reversed_loops: Vec::new(),
             }],
             free_curves: Vec::new(),
         }

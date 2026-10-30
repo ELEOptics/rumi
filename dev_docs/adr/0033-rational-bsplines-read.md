@@ -1,0 +1,1 @@
+../../agent_docs/adr/0033-rational-bsplines-read.md

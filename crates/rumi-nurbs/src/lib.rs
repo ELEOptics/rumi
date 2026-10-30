@@ -17,7 +17,9 @@ mod curve;
 mod inversion;
 mod surface;
 
-pub use analytic::{Frame, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch};
+pub use analytic::{
+    Frame, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch, torus_patch,
+};
 
 use rumi_core::Error as CoreError;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector2, Vector3};
