@@ -1,6 +1,7 @@
 # E3-06 ([#839]): STEP reader: AP214 and AP242 B-reps into `rumi-brep`
 
 - Status: approved 2026-10-16 ([#868])
+- Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -87,6 +88,8 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `PLANE` | all but sphere | degree-1 bilinear `Surface` over the face's uv box ("Surface extent") |
 | `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1), `SPHERICAL_SURFACE` | triplet, sphere, Cooke | `cylinder_patch`, `cone_patch` (radius at the placement, `semi_angle`), `sphere_patch`: one full-revolution patch whose v range covers the face |
 | `B_SPLINE_SURFACE_WITH_KNOTS` | Cooke 8 | `Surface::new`, non-rational, knots expanded |
+| `TOROIDAL_SURFACE` | `boss.step` (plan [#1366] O1) | `torus_patch` (placement, major, minor): `u` the angle about the axis, `v` the tube angle as ISO 10303-42 parameterises it (0 at the outer equator, increasing toward the axis direction). The `v` cut is per face, opposite its seam's tube angle, so the face's `v` values unwrap into one interval of length 2 pi and the tube seam is never crossed. A face closed in `v` too (a whole torus), or a major radius not above the minor, is `Unsupported { entity: "TOROIDAL_SURFACE", id }` naming the surface |
+| `RATIONAL_B_SPLINE_CURVE`, `RATIONAL_B_SPLINE_SURFACE` (complex instances: `B_SPLINE_*`, `*_WITH_KNOTS` and `RATIONAL_B_SPLINE_*` parts) | `rational.step` (plan [#1366] O3) | `Curve3D::new`, `Surface::new` with one weight per control point; degree and points from the `B_SPLINE_*` part, multiplicities and knots from the `*_WITH_KNOTS` part, weights from the `RATIONAL_B_SPLINE_*` part. A weight list whose shape differs from the control net, or a weight <= 0, is `BadParameter` (checked before the constructor) |
 | `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
 | `VERTEX_LOOP` | sphere | only as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
@@ -95,10 +98,10 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, `REPRESENTATION_RELATIONSHIP` + `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (complex), `ITEM_DEFINED_TRANSFORMATION` | two_slab, cutters, overlap3, triplet (the OCCT chain) | "Units and placements" |
 | `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain, to a curve-set representation; to an ABSR see the row above) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
 | `GEOMETRIC_REPRESENTATION_CONTEXT` complexes: `GLOBAL_UNIT_ASSIGNED_CONTEXT`, `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, `LENGTH_UNIT`, `PLANE_ANGLE_UNIT`, `SOLID_ANGLE_UNIT`, `SI_UNIT`, `NAMED_UNIT`, `UNCERTAINTY_MEASURE_WITH_UNIT` | all | "Units and placements" |
-| everything else reached, among them `TOROIDAL_SURFACE`, `ELLIPSE`, `SURFACE_OF_REVOLUTION`, `RATIONAL_B_SPLINE_SURFACE` and `RATIONAL_B_SPLINE_CURVE` (complex instances), `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
+| everything else reached, among them `ELLIPSE`, `SURFACE_OF_REVOLUTION`, `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
 
-Two things in the table differ from what plan [#834] assumed, both measured on the files: (1) no fixture has a
-rational B-spline complex instance (the Cooke's 180 complex instances are all contexts and units), so the table does
+Two things in the table differ from what plan [#834] assumed, both measured on the files: (1) none of the seven fixtures has a
+rational B-spline complex instance (plan [#1366]'s `rational.step` adds one; the Cooke's 180 complex instances are all contexts and units), so the table does
 not cover one and the plan item [#848]'s rational test has no fixture to stand on; (2) no fixture has a
 `FACE_OUTER_BOUND` (every face uses `FACE_BOUND`), and the Cooke has no `NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` or `ITEM_DEFINED_TRANSFORMATION`: its five solids are already placed
@@ -347,9 +350,10 @@ files each under 0.5 s. No corpus budget (no corpus reaches the reader yet).
 ## Test plan
 
 - Unit: `part21::tests::{bar_has_its_instance_count, complex_instance_lists_its_parts}`;
-  `geometry::tests::{plane_frame_is_right_handed, toroidal_surface_is_unsupported}`;
+  `geometry::tests::{plane_frame_is_right_handed, toroidal_surface_is_unsupported, toroidal_surface_reads_as_a_torus_quadric, rational_quarter_circle_reads, rational_surface_reads_its_weights, rational_bspline_is_unsupported}`;
   `pcurve::tests::{edge_on_plane_fits_one_segment, arc_on_cylinder_meets_pcurve_on_edge}`;
-  `topology::tests::{bar_builds_one_solid, two_slab_places_its_second_solid}`; a minimal-STEP test for each
+  `topology::tests::{bar_builds_one_solid, two_slab_places_its_second_solid, concave_fillet_face_reads_across_the_tube_cut, torus_face_closed_in_v_is_unsupported}`;
+  `rumi_nurbs` (cross-crate, the torus patch the reader calls): `torus_patch_points_lie_on_the_torus`; a minimal-STEP test for each
   `Error` variant that has a producer in the item that adds it; an `orientation`/`same_sense` table test
   for `reversed` over the four combinations.
 - Property: every fixture's solids pass `Check::BREP` through `rumi_validate` in every build profile (the test calls
@@ -362,12 +366,13 @@ files each under 0.5 s. No corpus budget (no corpus reaches the reader yet).
 - Checkers run: `Check::BREP` on every solid of every fixture.
 - Corpus impact: none.
 - Acceptance tests: plan [#834] O3 (`planar_fixtures_match_the_oracle`), O4 (`analytic_fixtures_match_the_oracle`), O5
-  (`cooke_matches_the_oracle`), O6.
+  (`cooke_matches_the_oracle`), O6; plan [#1366] O1 (`boss_matches_the_oracle`), O2 (`whole_torus_is_unsupported`),
+  O3 (`rational_matches_the_oracle`).
 
 ## Out of scope
 
 Code; area, volume and centroid (E3-05); face names and colours (E3-09); healing (E3-10: a part whose gaps exceed the
-tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; rational B-splines, tori, ellipses, surfaces of
+tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; ellipses, surfaces of
 revolution and extrusion, offsets, `BREP_WITH_VOIDS`, `OPEN_SHELL`, nested assemblies, degree units, other length
 units (each a typed error, added with the fixture that needs it); STEP writing; switching any consumer from the
 Gmsh path to `rumi-step`.
@@ -382,6 +387,8 @@ Gmsh path to `rumi-step`.
 [#839]: https://github.com/ELEOptics/rumi/issues/839
 [#848]: https://github.com/ELEOptics/rumi/issues/848
 [#868]: https://github.com/ELEOptics/rumi/issues/868
+[#1366]: https://github.com/ELEOptics/rumi/issues/1366
+[#1368]: https://github.com/ELEOptics/rumi/issues/1368
 [#943]: https://github.com/ELEOptics/rumi/issues/943
 [#883]: https://github.com/ELEOptics/rumi/issues/883
 [#912]: https://github.com/ELEOptics/rumi/issues/912
