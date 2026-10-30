@@ -1,33 +1,42 @@
 # Plan [#1449]: Corpus
 
-Status: draft
-Branch: `plan/1449-corpus` PR: none yet Depends on: none Roadmap: `agent_docs/roadmap.md`, row X
+Status: approved 2026-10-30
+Branch: `plan/1449-corpus` PR: see plan issue [#1449] Depends on: none Roadmap: `agent_docs/roadmap.md`, row X
 
 ## Problem
 
 R5's E3 exit asks the in-house STEP reader to match OCCT "on the fixtures and 90% of the corpus", and there is
 no corpus: only the fixtures in `fixtures/step/`. Row X builds one (E0-05's policy ADR, E1-08's fetch, E3-08's
 corpus half) and measures `rumi_step::read` on it against `rumi_mesh_gmsh::step_import`. Plan [#1359] stopped at
-its premise check (torus and rational B-splines, [#1363]); row Y (PR [#1379]) read both, and the row asks this
-re-plan to repeat the premise check with the reader itself, by `Error` variant and entity, before anything is built.
+its premise check (torus and rational B-splines, [#1363]); row Y (PR [#1379]) read both. This re-plan's premise
+check fired the kill row again (29 of 33 NIST files refused, Ground truth), and the user answered `merge` on
+[#1450]: the committed tier and the scoreboard, plus the reader fixes for the two largest refusal classes, inch and
+degree units (8 + 1 files) and the solids the reader finds no product for (7 files).
 
 ## Ground truth
 
-- **No corpus yet.** `fixtures/` is 2.4 MB (`du -sh`), so the committed tier has about 2.6 MB under E0-05's
-  5 MB. `agent_docs/testing/README.md` ("Corpus policy") still names `fixtures/corpus.toml`, a nightly
-  `corpus.yml` and a 20-model PR smoke run; CI is off (`CLAUDE.md`), so those lines are stale.
+- **No corpus yet.** `fixtures/` is 2.4 MB (`du -sk`: 2416 KiB), so the committed tier has about 2.5 MB under
+  E0-05's 5 MB. `agent_docs/testing/README.md` ("Corpus policy", lines 46-57) still names `fixtures/corpus.toml`,
+  a nightly `corpus.yml` and a 20-model PR smoke run; CI is off (`CLAUDE.md`), so those lines are stale.
 
-- **The oracle exists.** `rumi_mesh_gmsh::step_import` writes a `rumi-jobs` run whose `summary.json` and
-  `mass.json` are the fixtures' `<stem>.oracle.json` and `<stem>.mass.json`, copied in by hand: there is no
-  recorder, and the `rumi` CLI does not expose `step_import` (plan [#1359], Ground truth).
+- **The oracle exists.** `rumi_mesh_gmsh::step_import(step, runs_root)` (`crates/rumi-mesh-gmsh/src/step_import.rs:170`)
+  writes a `rumi-jobs` run whose `summary.json` and `mass.json` are the fixtures' `<stem>.oracle.json` and
+  `<stem>.mass.json`, copied in by hand: there is no recorder, and the `rumi` CLI does not expose `step_import`.
+  An OCCT refusal is `Error::GmshFailed`.
 
 - **The comparison exists.** `crates/rumi-step/tests/fixtures.rs` reads `<stem>.oracle.json` from a hard-coded
-  `fixtures/step` (`fn fixtures`, line 42) and compares counts, bbox, area and volume at E3-08's tolerances;
-  `crates/rumi-step/tests/coverage.rs` (row Y) repeats the same record types.
+  `fixtures/step` (`fn fixtures`, line 42), matches solids greedily on face and edge counts and bbox at
+  `ORACLE_BBOX` (`planar_fixtures_match_the_oracle`), and area and volume at `MASS_OCCT_REL` or
+  `MASS_OCCT_BSPLINE_REL` (`mass_of`, `has_bspline`, `mass_within`, lines 240-298). `rumi-step` has no dependency on
+  `rumi-mesh-gmsh`: it reads the records as JSON.
 
-- **NIST MBE PMI test cases.** Re-downloaded 2026-10-30: `NIST-PMI-STEP-Files.zip`, 13,976,599 bytes, sha256
-  `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (as plan [#1359] recorded), 33 STEP files.
-  Terms "can be used without any restrictions"; every `FILE_NAME` has an empty `originating_system`.
+- **NIST MBE PMI test cases.** `NIST-PMI-STEP-Files.zip` (https://www.nist.gov/document/nist-pmi-step-files),
+  re-downloaded 2026-10-30: 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911`
+  (as plan [#1359] recorded), 33 STEP files: 11 parts geometry-only (`AP203 geometry only/`, 4.43 MB, 7.6 KB to
+  1.15 MB), 5 AP203 with PMI (9.0 MB), 17 AP242 (40.8 MB). Terms "can be used without any restrictions"; every
+  `FILE_NAME` has an empty `originating_system` (the README removes the CAD names). Geometry-only without CTC 2 rc
+  (1.15 MB), CTC 4 rd (0.79 MB) and FTC 8 rc (0.45 MB): 8 files, 2,034,597 bytes, which with today's fixtures is
+  4.5 MB.
 
 - **Premise check with the reader, measured by the planner** (2026-10-30, MacMini1, `main` at d6799f2, a
   throwaway binary outside the tree calling `rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks)` once per file,
@@ -35,73 +44,177 @@ re-plan to repeat the premise check with the reader itself, by `Error` variant a
   (`nist_ctc_03_asme1_ap242-e2` 120 faces, `nist_ftc_09_asme1_ap242-e1` 158, `nist_stc_09_asme1_ap242-e3` 125,
   no reversed loops), the 4th (`nist_ftc_08_asme1_ap242-e1-tg`, a tessellated copy) holds none. 29 are refused:
 
-  | Refusal (`Error` variant: what it names) | Files | Which | Likely cause, from the file |
+  | Refusal (`Error` variant: what it names) | Files | Which | Cause, from the file |
   | -- | -- | -- | -- |
-  | `Units`: "length unit is not SI_UNIT" | 8 | CTC 3 (rc, AP203), CTC 5 (rd, AP203, AP242), FTC 6 rd, FTC 9 rd, FTC 8 AP242-e2 | `CONVERSION_BASED_UNIT('INCH', …)`; [#882] |
-  | `Unsupported`: `ADVANCED_BREP_SHAPE_REPRESENTATION`, or `PRESENTATION_LAYER_ASSIGNMENT`, with a solid's id | 7 | FTC 7 (rd, AP242), FTC 10 (rb, AP242), FTC 11 rb, CTC 4 AP242, STC 6 | the named id is a `MANIFOLD_SOLID_BREP` (FTC 11 rb `#189`, STC 6 `#4078`): a solid the reader finds no product for, reported under its holder's name ([#902]) |
+  | `Units`: "length unit is not SI_UNIT" | 8 | CTC 3 (rc, AP203), CTC 5 (rd, AP203, AP242), FTC 6 rd, FTC 9 rd, FTC 8 AP242-e2 | `(CONVERSION_BASED_UNIT('INCH',#m) LENGTH_UNIT() NAMED_UNIT(#d))`, `#m = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#mm)` (CTC 3 rc `#5565`); [#882] |
+  | `Unsupported`: `ADVANCED_BREP_SHAPE_REPRESENTATION`, or `PRESENTATION_LAYER_ASSIGNMENT`, with a solid's id | 7 | FTC 7 (rd, AP242), FTC 10 (rb, AP242), FTC 11 rb, CTC 4 AP242, STC 6 | diagnosed below; the name is [#902]'s |
   | `PcurveFit` (64 spans, gap 1.1e-3 to 5.4e-3 mm) | 5 | CTC 1 (rd, AP203, AP242), FTC 11 AP242, STC 10 | not diagnosed |
   | `TOROIDAL_SURFACE` `Unsupported` | 3 | FTC 8 rc, FTC 6 AP242, STC 8 | not diagnosed: a whole torus or [#1404]'s partial-turn concave face |
   | `BadParameter` `CONICAL_SURFACE` "radius is not a positive number" | 2 | CTC 4 rd, CTC 2 AP242 | `CONICAL_SURFACE('Cone', #37, 0., …)`: a cone given at its apex, radius 0 (legal in Part 42) |
   | `Nurbs(Analytic)` | 2 | CTC 2 rc ("half angle 59"), STC 7 (radius -1.1e-12 at a height) | CTC 2 rc's plane angle unit is `DEGREE` ([#882]'s angle half); STC 7's apex cone again |
   | `Unsupported` `ELLIPSE`, `CYLINDRICAL_SURFACE` | 2 | CTC 2 AP203, CTC 4 AP203 | not diagnosed |
 
-  By part: 2 of 11 parts (CTC 3, FTC 9) and 1 of 5 STC models (STC 9) read to a solid in at least one form. The row's kill test is "over 10%
-  of the candidate models carrying an `Unsupported` entity class": 12 of 33 (36%) are `Unsupported`, 29 of 33
-  (88%) are refused, so the premise half of kill row X / R5 fires again, on causes other than the two Y read.
+  By part: 2 of 11 parts (CTC 3, FTC 9) and 1 of 5 STC models (STC 9) read to a solid in at least one form.
   Not measured: whether OCCT (`step_import`) reads these 33 files, the scoreboard's denominator.
+
+- **The seven unreached solids, diagnosed by the planner** (2026-10-30, the files' instances). Two chains the
+  reader does not follow:
+
+  | Chain | Files | Example |
+  | -- | -- | -- |
+  | `SHAPE_REPRESENTATION_RELATIONSHIP` naming the ABSR as `rep_1` and the SDR's `SHAPE_REPRESENTATION` as `rep_2` | 6: FTC 7 (rd, AP242), FTC 10 (rb, AP242), FTC 11 rb, CTC 4 AP242 | FTC 11 rb: `#199=ADVANCED_BREP_SHAPE_REPRESENTATION('ABSR',(#189),#36)`, `#200=SHAPE_REPRESENTATION_RELATIONSHIP('SRR','None',#199,#41)`, `#43=SHAPE_DEFINITION_REPRESENTATION(#42,#41)` |
+  | A `MANIFOLD_SOLID_BREP` listed directly in the SDR's plain `SHAPE_REPRESENTATION`, no ABSR | 1: STC 6 | `#5079=SHAPE_REPRESENTATION('',(#5078,#4078,…),#5)`, `#4078=MANIFOLD_SOLID_BREP('Body',#4077)`, `#5081=SHAPE_DEFINITION_REPRESENTATION(#12,#5079)` |
+
+  `joined_representations` (`crates/rumi-step/src/topology.rs:285-307`) keeps an SRR only when `rep_2` is the
+  ABSR; the SDR loop (`:148-163`) takes a `SHAPE_REPRESENTATION` only through that map. The unreached-solid check
+  (`:246-273`) then names the first instance listing the solid ([#902]). Part 43 gives a
+  `REPRESENTATION_RELATIONSHIP` no direction for this use: either order joins the two.
+
+- **Units.** `length_scale` (`crates/rumi-step/src/geometry.rs:780-805`) takes the first `LENGTH_UNIT` complex in
+  file order and requires an `SI_UNIT` part. A conversion-based unit and the SI unit its measure names are both
+  `LENGTH_UNIT` complexes, so "first in file order" picks either, by the writer's numbering: binding the unit
+  through the solid's `GLOBAL_UNIT_ASSIGNED_CONTEXT` (spec E3-06, "Units and placements", line 113) is what makes
+  the inch read right, not a refinement. It already goes wrong silently: STC 9, one of the three
+  files that read to a solid today, binds `#16=(CONVERSION_BASED_UNIT('INCH',#15)…)`, `#15` 25.4 of `#12`, but
+  `#12=(LENGTH_UNIT()…SI_UNIT(.MILLI.,.METRE.))` comes first, so it reads at 1/25.4 (plan critic, 2026-10-30).
+  FTC 9 AP242 binds `CONVERSION_BASED_UNIT('MILLIMETRE',#15)`, factor 1.0 of mm; FTC 7 rd binds an inch given as
+  2.54 of a `.CENTI.` metre (`#34`) in context `#42`, beside an unused mm context `#73`, and FTC 10 rb and FTC 11 rb
+  carry two mm contexts: an "every context agrees" check over the whole file would refuse FTC 7 rd, so the check
+  runs over the contexts of the solid-holding representations only, which `read_with` knows only after the
+  representations are found (`Geometry::new` runs at `topology.rs:136`). No angle unit is read; `semi_angle`
+  (`:544`) is taken as radians. 21 of the 33 files declare `CONVERSION_BASED_UNIT('DEGREE', …)` as their plane angle
+  unit, CTC 3 AP242 among the three that read today (FTC 9 AP242 and STC 9 use `SI_UNIT($,.RADIAN.)`).
+  Spec E3-06 (approved, Core) says a `CONVERSION_BASED_UNIT` and degrees are `Units` (lines 115-117), so both
+  fixes amend it first. The only `Units` test, `units_is_reported` (`topology.rs:3637`, micrometres), stands.
+
+- **Tests that touch the changed paths.** `unreached_brep_with_voids_is_unsupported` (`topology.rs:2986`) puts a
+  `BREP_WITH_VOIDS` in a plain `SHAPE_REPRESENTATION` no SDR names and asserts only the id (901): it stands under
+  both fixes (no SDR reaches it, and the solid's own id is kept).
 
 ## Outcomes
 
-Proposed, as the row writes them; written only after the escalation's answer (Change log).
-
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
-| O1 | The premise check is recorded | given the 33 NIST files, when read, then Facts holds the counts by `Error` variant and entity | `measurement` the NIST zip by sha256 above | Facts line |
-| O2 | E0-05's ADR is accepted with the source and the tiers | given the ADR, when the user decides, then it is `accepted` | `user` | ADR status |
-| O3 | The committed tier reads and matches OCCT in `scripts/check.sh` | given `fixtures/step/` with the tier, when `cargo test -p rumi-step`, then each model matches its record or is counted refused | `reference` OCCT through `step_import` (recorded) | `crates/rumi-step/tests/fixtures.rs` |
-| O4 | The fetched tier downloads, verifies and records | given the manifest, when the fetch script runs, then each model's checksum matches and its records sit beside it | `fixture` the manifest's checksums | script test |
-| O5 | The scoreboard's totals stand in Facts | given the corpus, when the scoreboard runs, then one summary JSON counts refused by OCCT, matched, refused by variant | `reference` OCCT through `step_import` | scoreboard test |
+| O1 | The premise check is recorded | given the 33 NIST files, when read, then roadmap Facts holds the refusal counts by `Error` variant and entity (this plan's Ground truth, measured 2026-10-30) | `measurement` the NIST zip by sha256 above | the Facts paragraph (M3's last item) |
+| O2 | E0-05's ADR is accepted with the source and the tiers | given the ADR drafted `proposed`, when the user decides, then it is `accepted` with its source, tiers, manifest and fetch tool | `user` | ADR status line |
+| O3 | The committed tier is scored against OCCT in `scripts/check.sh` | given `fixtures/step/nist/` with `step_import` records, when `cargo test -p rumi-step --test corpus`, then every model OCCT reads is matched (face and edge counts, bbox, area, volume at E3-08's constants) or refused with a typed `Error`, none reads and mismatches, and one scoreboard JSON counts OCCT-refused, matched, and refused by variant and entity, also per originating system | `reference` OCCT through `step_import` (recorded) | `crates/rumi-step/tests/corpus.rs::committed_tier_scores` |
+| O4 | Inch and degree units and the two unreached-solid chains read | given the scored tier, when the scoreboard runs, then no model is refused with `Error::Units` for a conversion-based length or angle unit, nor `Unsupported` for a solid under an ABSR-first SRR or an SDR's plain `SHAPE_REPRESENTATION`; unit tests read an inch copy of `bar` at 25.4 times its bbox, a degree cone at its radian angle, both chains as `two_slab` reads, and refuse mixed length units across solids with `Units` | `reference` OCCT through `step_import` (recorded); `metamorphic` the unit rewrite (spec E3-06, Tests) | `crates/rumi-step/tests/corpus.rs::no_unit_or_chain_refusals` |
+| O5 | The fetched tier downloads, verifies and records | given `fixtures/corpus.toml`, when `python3 tools/corpus/fetch.py` runs, then the archive's sha256 matches, its STEP files land in the gitignored `fixtures/fetched/`, each with its `step_import` record; a wrong checksum or an unknown argument is refused | `fixture` the manifest's checksum (a local test archive in the script test) | `scripts/tests/corpus-fetch.test.sh` |
+| O6 | The scoreboard's totals stand in Facts and R5's verdict is asked | given the fetched tier, when `RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus`, then Facts holds its totals with date, machine and Gmsh version; at 90% of the models OCCT reads R5's E3 exit is met, below it the kill row X / R5 has asked | `reference` OCCT through `step_import` | the Facts paragraph and the escalation |
 
 ## Non-goals
 
-- Reader coverage for the refusals above: a row picked from the counts (roadmap row X: "a row that measures").
+- Reader coverage for the other refusals (pcurve fit 5, torus 3, cone at its apex 3, ellipse and cylinder 2): the
+  next row, picked from the scoreboard's counts (`merge` named units and the unreached solids only).
+- E1-08's 200 ABC models, or Onshape public documents: the ADR records them as considered; a later row if the
+  user wants a second source after the NIST verdict.
+- Per-solid unit scales (a file whose solids use different length units reads each at its own): refused with a
+  typed `Units` instead; no file in the corpus has one ([#882]'s first half closes as a typed refusal).
+- A `rumi` CLI tool for `step_import`: the recorder is an example binary (a test measurement is no tool result,
+  ADR-0010).
 - E4-11, the mesher's scoreboard: stays on "Volume mesher".
+- A nightly or CI corpus run: CI is off (`CLAUDE.md`); the fetched tier runs by hand under `RUMI_CORPUS`.
 
 ## Existing issues
 
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
-| [#882] | related | the inch and degree units the count reaches (9 files); a coverage row's, not a measuring row's |
-| [#902] | related | the holder's name on a solid's id (7 files); same |
-| [#1404] | related | possibly the 3 torus refusals; same |
+| [#882] | absorb (reuse) | M2's units item: the unit bound through the solids' contexts, conversion-based length and angle units, the angle unit checked |
+| [#902] | absorb (reuse) | M2's chain item: the unreached solid named by its own entity and id, and the `MAPPED_ITEM` arm named with its own id, carried with the two chains it is reported for |
+| [#1404] | related | possibly the 3 torus refusals; the next coverage row's |
 | [#875], [#884], [#932], [#955], [#988], [#1353] | related | Deferred; the count reaches none of them by name |
 
 ## Constraints and assumptions
 
-- No new dependency: the fetch is Python's standard library (`urllib.request`, `hashlib`), as
-  `tools/oracle-onshape/mass.py` is.
-- `rumi-step` gains no dependency (`Cargo.lock` unchanged).
+- No new dependency: the fetch is Python's standard library (`urllib.request`, `hashlib`, `zipfile`, `tomllib`), as
+  `tools/oracle-onshape/mass.py` is; the recorder uses `rumi-mesh-gmsh`'s existing dependencies.
+- `rumi-step` gains no dependency (`Cargo.lock` unchanged): the scoreboard reads records with `serde_json`, already
+  a dev-dependency of its tests.
 - A tool that calls a live service refuses every unknown argument (roadmap Facts).
+- The committed tier stays under E0-05's 5 MB for all of `fixtures/` (assumption: 8 geometry-only files, 4.5 MB in
+  all; the ADR fixes the list).
+- Assumption: the 8 files score in the debug `cargo test` of `scripts/check.sh` well within a minute
+  (`cargo test -p rumi-step --test fixtures`, debug, 10 fixtures with the 501 KB Cooke: 4.25 s, plan critic,
+  MacMini1, 2026-10-30); the scoreboard item measures it (Risks).
+- O3's "matched or refused with a typed `Error`" reads the row's "the committed tier reads and matches OCCT" as no
+  silent mismatch and every refusal typed: `merge` left pcurve fit out, so CTC 1 rd stays refused.
 
 ## Decisions
 
-- E0-05 \[ADR\]: the corpus source and tiers, the user's (row X). Drafted `proposed`, decided before the fetch.
-- Core: a new ADR (`agent_docs/adr/`).
-- Waiting on the kill row X / R5 (escalation, Change log) before milestones are written.
+- E0-05 [ADR], new (next free number, `agent_docs/adr/`): the corpus source and tiers, the user's (row X). Drafted
+  `proposed` with NIST as the source: the committed tier the 8 geometry-only files in `fixtures/step/nist/`, the
+  fetched tier the whole zip (33 files) by one sha256 into gitignored `fixtures/fetched/`, manifest
+  `fixtures/corpus.toml`, stdlib fetch `tools/corpus/fetch.py`; ABC and Onshape public documents as considered.
+  Decided by the user before the tier is committed (M1).
+- E3-06 amendment [SPEC] (approved spec, Core, ADR-0012): "Units and placements" reads a
+  `CONVERSION_BASED_UNIT` through its measure to an SI unit (length and plane angle, one level), binds the units
+  through the context of each solid-holding representation and refuses disagreeing contexts with `Units`, and
+  converts every plane angle the reader reads (the cone's `semi_angle`); the coverage table adds the ABSR-first
+  SRR and a `MANIFOLD_SOLID_BREP` in an SDR's `SHAPE_REPRESENTATION`, and names an unreached solid by its own
+  entity and id ([#902]); "Out of scope" loses "degree units, other length units". The user approves it on its issue.
+- Core changes, approved with the plan: the new ADR (`agent_docs/adr/`); the E3-06 amendment
+  (`agent_docs/specs/`); `scripts/tests/corpus-fetch.test.sh` (new, `scripts/`); `agent_docs/oracles/gmsh.md`
+  §step_import (the re-record protocol, lines 73-76, becomes the recorder's command).
+- Public API (phos-core consumes `rumi-step`'s): additive only. `rumi_mesh_gmsh::record_oracle` is new; no
+  signature changes.
+- No test changes an assertion (ADR-0011): `units_is_reported` and `unreached_brep_with_voids_is_unsupported` stand.
 
 ## Milestones
 
-Not written: the premise check fired again before the plan was scoped. If the answer is `scoreboard`, the
-sketch is: M1 the committed tier (NIST geometry-only files under the 2.6 MB headroom) recorded by `step_import`
-and counted by `fixtures.rs` made generic over the directory, refusals as counts, not failures; M2 E0-05's ADR
-and the manifest with the stdlib fetch script; M3 the scoreboard and its Facts, the kill row's scoreboard half.
+### M1: The committed tier, scored GitHub: `P1449 M1: Committed tier`
+
+Demo: `cargo test -p rumi-step --test corpus -- --nocapture` prints one line per NIST file (OCCT refused, matched,
+or refused by variant and entity) and the totals, and writes `corpus-scoreboard.json` under
+`CARGO_TARGET_TMPDIR`; `scripts/check.sh` runs it green. Proves: O2, O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1452] | M1 acceptance tests, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/corpus.rs` | `corpus::committed_tier_scores` |  |
+| [#1453] | E0-05 ADR, `proposed`, decided by the user | forced (row X: E0-05's decision is the user's; `workflow.md`, Docs: an ADR is linked under `dev_docs/adr/` with a nav line). Stop: the user's decision, escalated | `agent_docs/adr/<next>-corpus-tiers.md`, `zensical.toml` (and the `dev_docs/adr/` symlink) | `zensical build --strict` (full gate) |  |
+| [#1454] | Recorder: `record_oracle(step, out_dir)` writes `<stem>.oracle.json` and `<stem>.mass.json` from a `step_import` run, or `<stem>.occt-refused.json` with the error, and an example runs it over a directory: `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` prints `<stem>: recorded` or `<stem>: occt refused: <error>` per file | a library function plus a 10-line example because the function is what the test calls (an example is TDD-exempt and untested); considered a `rumi` CLI tool, ruled out because a recorded oracle is a test fixture, not a tool result (ADR-0010) and the CLI's request JSON adds a schema for one path | `crates/rumi-mesh-gmsh/src/record.rs` (and its `mod` line), `crates/rumi-mesh-gmsh/examples/record_oracle.rs`, `agent_docs/oracles/gmsh.md` (§step_import: re-record with the example) | `record::records_bar_as_committed` (bar's record equals `fixtures/step/bar.oracle.json`'s counts and bbox) |  |
+| [#1455] | Committed tier: the ADR's 8 NIST geometry-only files in `fixtures/step/nist/`, recorded by the recorder, each row in `fixtures/README.md` (source, zip sha256, terms, NIST's acknowledgement) and NIST in `06-licenses.md` (Allowed use: "data, redistributed in `fixtures/`, unrestricted"); the recorder's line in `crates/rumi-mesh-gmsh/README.md` | forced (the accepted ADR names the files; `fixtures/README.md`: every fixture records its source) | `fixtures/step/nist/*`, `fixtures/README.md`, `agent_docs/knowledge/06-licenses.md`, `crates/rumi-mesh-gmsh/README.md` | `corpus::nist_records_cover_every_file` | [#1453], [#1454] |
+| [#1456] | Scoreboard: `corpus.rs` scores every `.stp`/`.step` in `RUMI_CORPUS` (default `fixtures/step/nist`) against its record: OCCT refused (apart, outside the denominator), matched, mismatched (the field), or refused by `Error` variant and entity; per `FILE_NAME` originating system; `serde_json` summary to `CARGO_TARGET_TMPDIR/corpus-scoreboard.json` and a printed table | `fixtures.rs`'s record types and comparison helpers (`Record`, `Volume`, `Bbox`, the mass record, `mass_within`, `has_bspline`, lines 16-60 and 235-298) moved to `tests/common/mod.rs`, made generic over the directory, because one record schema and one tolerance routing (`MASS_OCCT_BSPLINE_REL`) cannot then split between the two tests (row X, finding 9); `check-immutable.sh` passes a move (no assertion line removed); considered own copies in `corpus.rs`, ruled out as about 100 duplicated lines. Stop: the tier takes over 5 minutes in the debug gate (CR: a smaller tier) | `crates/rumi-step/tests/common/mod.rs`, `crates/rumi-step/tests/fixtures.rs` (`mod common;` and `use` lines only), `crates/rumi-step/tests/corpus.rs`, `crates/rumi-step/README.md` | `corpus::scores_a_tier_of_fixtures` (a temp tier of `bar` and `gap`: `bar` matched, `gap` refused by `Error::Brep`, as `tests/gap.rs` asserts) | [#1455] |
+| [#1457] | Unskip M1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` | `corpus::committed_tier_scores` | all above |
+
+### M2: Inch, degree and the two chains read GitHub: `P1449 M2: Units and chains`
+
+Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no unreached-solid `Unsupported`
+(FTC 11 rb, CTC 3 rc, CTC 5 rd, FTC 6 rd, FTC 9 rd, FTC 7 rd, FTC 10 rb move to matched or to another refusal);
+`cargo test -p rumi-step` runs the hand-written unit and chain tests. Proves: O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1458] | M2 acceptance tests, skipped | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/corpus.rs` | `corpus::no_unit_or_chain_refusals` | M1 |
+| [#1459] | E3-06 amendment \[SPEC\]: "Units and placements", the coverage table and "Out of scope", as Decisions says; the user approves it on its issue | forced (approved specs are Core; ADR-0012). Stop: the user's approval | `agent_docs/specs/E3-06-step-reader.md` | the spec's Tests section names the new tests | M1 |
+| [#882] reuse | Units: the length and plane angle units come from the `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each solid-holding representation (each ABSR built, and each SDR `SHAPE_REPRESENTATION` that lists a solid), bound in `read_with` once those are found, and handed to `Geometry`; a `CONVERSION_BASED_UNIT` scales by its measure times its SI unit, through the existing prefix path (25.4 mm, 2.54 cm, 1.0 mm; one level, else `Units`); solid-holding contexts that disagree are `Units`, an unused context is ignored; `semi_angle` is converted to radians | the file-wide scale kept, checked equal across the solids' contexts, because no corpus file mixes units and a per-solid scale would thread a context through every `Geometry` call; considered the per-solid scale (Non-goals) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `geometry::tests::{inch_bar_is_scaled, centimetre_inch_beside_unused_mm_context_reads, factor_one_millimetre_reads, degree_cone_reads_in_radians, mixed_length_units_are_refused}` | [#902] |
+| [#902] reuse | Chains: `joined_representations` joins an SRR in either order; an SDR's plain `SHAPE_REPRESENTATION` that lists a `MANIFOLD_SOLID_BREP` yields it (with that representation's placements); (the `build` closure at `:189` takes the representation, not only an ABSR); an unreached solid is `Unsupported` with its own entity and id, and an ABSR's `MAPPED_ITEM` with `MAPPED_ITEM` and its own id (`:212`, [#902]'s second half) | both chains and the name in one item because all three are the unreached-solid path of `topology.rs` (`:148-163`, `:189-212`, `:246-273`, `:285-307`) and the name is what the two chains are reported under; considered three items, ruled out as three sequential edits of the same 30 lines | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::{reversed_srr_reads_as_two_slab, solid_in_shape_representation_reads, unreached_solid_names_itself}` | [#1459] |
+| [#1460] | Unskip M2 acceptance tests | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/corpus.rs` | `corpus::no_unit_or_chain_refusals` | all above |
+
+### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
+
+Demo: `python3 tools/corpus/fetch.py` prints `nist: 13976599 bytes, sha256 ok, 33 files, 33 sha256 ok`;
+`cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist` prints `<stem>: recorded` (or
+`occt refused: <error>`) per file; `RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture`
+prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1461] | M3 acceptance test, skipped (`exit 77`, `skip: #<issue>: why`) | forced (`workflow.md`, TDD; `scripts/test-scripts.sh`'s skip form) | `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | M2 |
+| [#1462] | Fetch: `fixtures/corpus.toml` (url, size, sha256, licence, and one path and sha256 per STEP file, 33 rows: row X's "one checksum per model") and `tools/corpus/fetch.py` (stdlib; refuses every unknown argument; downloads to a temp file, checks size and sha256 before unzipping, extracts the STEP files into `fixtures/fetched/nist/` and checks each file's sha256; it does not record (the recorder example does, second command), so its test needs no Rust build or Gmsh; `--manifest` and `--dest` for the test); `fixtures/fetched/` gitignored | stdlib because the ADR names no package and a verified fetch is 60 lines of `urllib` and `hashlib`; considered `pooch` (BSD-3), ruled out as a new dependency for one archive | `tools/corpus/fetch.py`, `tools/corpus/test_fetch.py`, `fixtures/corpus.toml`, `.gitignore` | `test_fetch` (a local `file://` zip: sha256 ok, wrong archive or file sha refused, unknown argument refused) | M2 |
+| [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
+| [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
+
+15 items.
 
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
-| OCCT refuses some NIST files too | the denominator shrinks; the 88% overstates the gap | M1 records `step_import` on each file first |
-| The fetched tier's share differs from NIST's | the 90% is judged on the wrong source | a premise check on the fetched source in the ADR's item |
+| OCCT refuses some NIST files too | the denominator shrinks | the recorder writes `occt-refused` first; the scoreboard lists them apart |
+| The tier is slow in the debug gate (`rumi-validate` after every mutation) | `scripts/check.sh` slows for every plan | the scoreboard item measures it and stops past 5 minutes (CR: a smaller committed tier) |
+| A file that reads today is mis-scaled (STC 9, inch read at 1/25.4) or holds a degree cone (CTC 3 AP242) | its totals move after M2 | STC 9 and CTC 3 AP242 are fetched-tier files: M3's totals, not the M2 demo, show the wrong read made right; the amendment states it |
+| The scoreboard reads and matches under 90% after M2 (expected: about 13 of 33 refusals remain by the premise table) | R5's exit not met | the kill row asks at M3's last item; the counts pick the next coverage row |
+| A mismatched (read but not matching) model fails the committed tier's gate | M1 or M2 red on a real reader bug | the item stops and reports it as a CR with the file and field; never loosen a tolerance |
 
 ## Change log
 
@@ -110,6 +223,20 @@ and the manifest with the stdlib fetch script; M3 the scoreboard and its Facts, 
   kill row X / R5 fires again before any item, so the plan is published as a draft and the user is asked
   (deviating from the roadmap is the user's, Decision rights).
 - 2026-10-30 [#1450] (user): merge
+- 2026-10-30 headless: scope under `merge`: the units and solid-with-no-product fixes are [#882] and [#902], each
+  reused as the M2 item that delivers it; the cone at its apex, pcurve fit, torus and ellipse stay out (the answer
+  names two classes) (row: Choose, add or reorder rows).
+- 2026-10-30 headless: the committed tier is 8 of the 11 geometry-only files (2.03 MB, `fixtures/` to 4.5 MB), the
+  ADR's to confirm (row: Choose, add or reorder rows).
+- 2026-10-30 headless: plan critic (Fable) applied: STC 9's silent inch mis-read and FTC 7 rd's unused mm context
+  (units bound in `read_with` over solid-holding contexts, `topology.rs` added, units After chains); `fixtures.rs`'s
+  helpers moved to `tests/common/mod.rs` (a move passes `check-immutable.sh`); the fetch neither builds nor records
+  (the recorder is the second command); one sha256 per file in the manifest; O3's reading of "reads and matches";
+  `agent_docs/oracles/gmsh.md` added as Core; [#902]'s `MAPPED_ITEM` half; the licence row's cell. Rejected: an
+  example-only recorder (the example is untested; the library function is what the test calls) (row: Choose, add or
+  reorder rows).
+- 2026-10-30 headless: approved, with the outcomes' oracles as the Outcomes table gives them; no Approach cell
+  contested after the critic's findings were applied (row: Choose, add or reorder rows).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -125,3 +252,16 @@ and the manifest with the stdlib fetch script; M3 the scoreboard and its Facts, 
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#1452]: https://github.com/ELEOptics/rumi/issues/1452
+[#1453]: https://github.com/ELEOptics/rumi/issues/1453
+[#1454]: https://github.com/ELEOptics/rumi/issues/1454
+[#1455]: https://github.com/ELEOptics/rumi/issues/1455
+[#1456]: https://github.com/ELEOptics/rumi/issues/1456
+[#1457]: https://github.com/ELEOptics/rumi/issues/1457
+[#1458]: https://github.com/ELEOptics/rumi/issues/1458
+[#1459]: https://github.com/ELEOptics/rumi/issues/1459
+[#1460]: https://github.com/ELEOptics/rumi/issues/1460
+[#1461]: https://github.com/ELEOptics/rumi/issues/1461
+[#1462]: https://github.com/ELEOptics/rumi/issues/1462
+[#1463]: https://github.com/ELEOptics/rumi/issues/1463
+[#1464]: https://github.com/ELEOptics/rumi/issues/1464
