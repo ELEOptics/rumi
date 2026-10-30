@@ -349,7 +349,7 @@ impl<'a> Geometry<'a> {
     /// The part of instance `id` named `name`, for a reader of entity `entity`. A simple instance has one
     /// part carrying every parameter of its entity, whatever `name` is the reader asks for; a complex
     /// instance has no name parameter in its parts, so each part's parameters start `skip` places later in
-    /// the simple entity's numbering (see [`Fields::get`]). A missing instance or part is [`Error::Dangling`].
+    /// the simple entity's numbering (see [`Fields::get`]). A missing instance is [`Error::Dangling`]; a complex instance without the part is [`Error::BadParameter`].
     fn part(
         &self,
         id: u64,
@@ -378,7 +378,11 @@ impl<'a> Geometry<'a> {
                     params: &p.params,
                     shift: skip + 1,
                 })
-                .ok_or(dangling),
+                .ok_or_else(|| Error::BadParameter {
+                    id,
+                    entity,
+                    detail: format!("complex instance has no {name} part"),
+                }),
         }
     }
 
@@ -1216,5 +1220,22 @@ mod tests {
             (p.x.value() - 3.0).abs() < rumi_core::tolerance::COINCIDENT.length().value(),
             "{p:?}"
         );
+    }
+
+    // oracle: spec E3-06 error kinds: Dangling is a reference to no instance; an instance that exists but lacks a part is malformed.
+    #[test]
+    fn complex_instance_missing_a_part_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #6=(BOUNDED_CURVE() B_SPLINE_CURVE_WITH_KNOTS((4,4),(0.,1.),.UNSPECIFIED.) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(6) {
+            Err(Error::BadParameter { id, detail, .. }) => {
+                assert_eq!(id, 6);
+                assert!(detail.contains("B_SPLINE_CURVE part"), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
