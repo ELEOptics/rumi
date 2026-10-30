@@ -1,7 +1,7 @@
 # Plan [#1366]: Reader coverage: the torus and rational B-splines
 
 Status: approved 2026-10-29
-Branch: `plan/1366-reader-coverage` PR: (draft, below) Depends on: none Roadmap: `agent_docs/roadmap.md`, row Y
+Branch: `plan/1366-reader-coverage` PR: [#1379] Depends on: none Roadmap: `agent_docs/roadmap.md`, row Y
 
 ## Problem
 
@@ -187,6 +187,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1376]: https://github.com/ELEOptics/rumi/issues/1376
 [#1377]: https://github.com/ELEOptics/rumi/issues/1377
 [#1378]: https://github.com/ELEOptics/rumi/issues/1378
+[#1379]: https://github.com/ELEOptics/rumi/pull/1379
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
