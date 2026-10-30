@@ -113,7 +113,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: The filleted boss reads GitHub: `P1366 M1: The torus`
+### M1: The filleted boss reads ✅ done 2026-10-30 GitHub: `P1366 M1: The torus`
 
 Demo: `cargo test -p rumi-step --test coverage -- --nocapture boss whole_torus` prints the boss's rumi, OCCT and
 closed-form area, volume and centroid side by side, and the whole torus's `Unsupported` error. Proves: O1, O2
@@ -189,6 +189,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: backlog [#1405] into M1 (row: Split, CR triage, commit order, wave dispatch); backlog [#1404] stays a plain issue (needs a fixture).
 - 2026-10-30 [#1409] (user): accept
 - 2026-10-30 headless: CR [#1401] accepted through [#1409]'s answer, work item [#1410] (spec E3-06: `reversed_loops` and the edge-use repair rule) added to M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 headless: review M1 round 2: 0 blocking, nothing pulled in; CRs [#1399]–[#1402] fixed by [#1406], [#1407], [#1410], [#1408].
+- 2026-10-30 headless: M1 accepted, every acceptance test's oracle is a machine oracle (`reference` OCCT, `spec` E3-06) and no `proposed` ADR was exercised (row: milestone acceptance within the plan).
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
