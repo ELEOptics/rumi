@@ -147,6 +147,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 review M1 round 2: 0 blocking; carried CRs [#1330], [#1333], [#1334] fixed; finding 1 (backlog) is [#1346].
 - 2026-10-29 headless: backlog [#1346] into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M1 round 3: 0 blocking, nothing pulled in.
+- 2026-10-29 [#1347] (user): go
+- 2026-10-29 M1 accepted on [#1347] (demo go; ADR-0005 verdict left to the "Volume mesher" row, per Constraints).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -185,5 +187,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1342]: https://github.com/ELEOptics/rumi/issues/1342
 [#1345]: https://github.com/ELEOptics/rumi/issues/1345
 [#1346]: https://github.com/ELEOptics/rumi/issues/1346
+[#1347]: https://github.com/ELEOptics/rumi/issues/1347
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
