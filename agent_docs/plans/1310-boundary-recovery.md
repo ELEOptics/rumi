@@ -193,6 +193,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 CR [#1443] (from [#1442]'s diagnosis: triplet solid 1's `opt:0` edge (0, 5) crosses 68 facets and no edge, no flip clears it and no unprotected edge is left; the fifth CR on the Steiner policy, kill criterion W / R6) accepted on [#1444] (user, option b: Steiner points on protected tags) as [#1445] (ADR-0033), [#1446] (spec E4-07, Core), [#1447] (`recover`) and [#1448] (O3's check) in M2, before [#1320]; O3, Constraints and Decisions amended. [#1447] and [#1448] change existing assertions, so they need the user's `tests-changed-approved` label on [#1323] (ADR-0011).
 - 2026-10-30 headless: [#1442] split into [#1445]–[#1448] rather than unparked, because its stop (a diagnosis or a `cr`) is met, as [#1412] was; ADR-0033 recorded `accepted` on [#1444]'s answer, since the user chose it there (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1451] (user): labelled
+- 2026-10-30 headless: [#1447]'s worker's `stale doc: crates/rumi-mesh-tet/tests/recovery.rs:7` (the O3 module doc's "no Steiner node on an `opt:` triangle") filed as no CR, because [#1448] already lists that file and its module doc; its other note, triplet solid 1 not finishing in release after 9 CPU minutes (solid 0: 47 Steiner points), goes to [#1448]'s triplet run (row: Split, CR triage, commit order, wave dispatch).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
