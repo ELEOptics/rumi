@@ -118,7 +118,7 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1318] | O3 acceptance tests, skipped: the helper renames the `brep:<i>` key of the face nearest each `faces.json` probe (by `rumi_brep::query::closest_point`, over every solid of the model) to its `opt:<k>`; the boundary check replays the reported Steiner points in order, splitting each input triangle by closed form, and compares tag maps; each test prints every solid's Steiner list | forced (`workflow.md`, TDD: the first item writes them skipped); the split in the test because an oracle is never the code under test; considered comparing triangle counts, which passes a wrong split | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `triplet_solids_recover_under_the_policy`, `cooke_solids_recover_under_the_policy` (ignored); helper test: the triplet's six probes rename six distinct keys, the Cooke's four rename four | [#1317] |
+| [#1318] | O3 acceptance tests, skipped: the helper renames the `brep:<i>` key of the face nearest each `faces.json` probe (by `rumi_brep::query::closest_point`, over every solid of the model) to its `opt:<k>`; the boundary check replays the reported Steiner points in order, splitting each input triangle by closed form, and compares tag maps; each test prints every solid's Steiner list | forced (`workflow.md`, TDD: the first item writes them skipped); the split in the test because an oracle is never the code under test; considered comparing triangle counts, which passes a wrong split | `crates/rumi-mesh-tet/Cargo.toml` (CR [#1358]: dev-dependency `serde_json`, so the full gate), `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` | `triplet_solids_recover_under_the_policy`, `cooke_solids_recover_under_the_policy` (ignored); helper test: the triplet's six probes rename six distinct keys, the Cooke's four rename four | [#1317] |
 | [#1319] | Steiner points: a missing edge whose tags are all unprotected gets a node at its chord midpoint, put in by a located split (1-4, 2-6 or n-2n) that keeps every other facet, splitting the surface triangles on both sides (the halves then recovered as any other edge); a missing triangle splits the edge the spec names; a missing edge or triangle needing a point on a protected tag is the spec's typed error naming the tag; every point reported in insertion order | at the chord midpoint because the policy fixes it and it lies on the surface mesh (row W, finding 11); a located split because Bowyer–Watson's cavity would remove recovered facets; considered projecting onto the B-rep, which is E4-10's and needs the B-rep in the API | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/flip.rs` | `recover.rs` unit: Schönhardt's twisted prism with every tag protected returns the typed error (closed form: no tetrahedralization without a Steiner point; Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers gets one Steiner point at its midpoint, reported with its tag | [#1318] |
 | [#1320] | Unskip O3 triplet | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-tet/tests/recovery.rs` | `triplet_solids_recover_under_the_policy` | [#1319] |
 | [#1321] | Unskip O3 Cooke | forced (`workflow.md`, TDD: the last item unskips them); its own item so a Cooke failure leaves the triplet green | `crates/rumi-mesh-tet/tests/recovery.rs` | `cooke_solids_recover_under_the_policy` | [#1320] |
@@ -149,6 +149,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: review M1 round 3: 0 blocking, nothing pulled in.
 - 2026-10-29 [#1347] (user): go
 - 2026-10-29 M1 accepted on [#1347] (demo go; ADR-0005 verdict left to the "Volume mesher" row, per Constraints).
+- 2026-10-29 headless: CR [#1358] (from [#1318]'s worker: a JSON reader for `faces.json`) accepted by re-scoping [#1318]'s Files to add `crates/rumi-mesh-tet/Cargo.toml` (dev-dependency `serde_json`, already a workspace dependency); considered a one-line item of its own (row: Split, CR triage, commit order, wave dispatch).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -188,5 +189,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1345]: https://github.com/ELEOptics/rumi/issues/1345
 [#1346]: https://github.com/ELEOptics/rumi/issues/1346
 [#1347]: https://github.com/ELEOptics/rumi/issues/1347
+[#1358]: https://github.com/ELEOptics/rumi/issues/1358
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
