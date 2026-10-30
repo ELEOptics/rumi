@@ -4,8 +4,8 @@ STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
 `Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
-A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges (non-rational). Rational B-splines
-and anything else outside the spec's coverage table are `Error::Unsupported`.
+A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
+constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
 ## Key types
 - `part21::parse(bytes) -> Result<File, Error>` (`src/part21.rs`, the one module that knows the file syntax, so
@@ -42,7 +42,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
   common vertex angle. A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
-  A non-rational `B_SPLINE_SURFACE_WITH_KNOTS` face reads on its own surface, its bounds fitted as a plane's are; a
+  A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
   match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
@@ -51,7 +51,7 @@ and anything else outside the spec's coverage table are `Error::Unsupported`.
   `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a sketch's curve-set representation yields none. Seam synthesis
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
-  Anything else (rational B-splines, any other entity) is `Error::Unsupported`.
+  Anything else (any other entity) is `Error::Unsupported`.
 - `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the ceiling (the Cooke reads at `IMPORT_COOKE`); each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not

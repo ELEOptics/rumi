@@ -161,7 +161,6 @@ fn boss_matches_the_oracle() {
 ///
 /// oracle: reference OCCT `step_import` (`fixtures/step/rational.oracle.json`, `rational.mass.json`, ADR-0004)
 #[test]
-#[ignore = "#1378: rational complex instances are not read yet"]
 fn rational_matches_the_oracle() {
     matches_oracle("rational");
 }
