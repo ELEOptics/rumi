@@ -193,6 +193,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: M1 accepted, every acceptance test's oracle is a machine oracle (`reference` OCCT, `spec` E3-06) and no `proposed` ADR was exercised (row: milestone acceptance within the plan).
 - 2026-10-30 [#1415] (user): go
 - 2026-10-30 headless: [#1377] done; stale-doc CR [#1423] (README calls rational B-splines unsupported) accepted into [#1378], which already lists the README; stale-doc CR [#1424] (spec E3-06's B-spline rows say non-rational) is Core, escalated to the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1428] (user): accept
 
 [#1019]: https://github.com/ELEOptics/rumi/issues/1019
 [#1060]: https://github.com/ELEOptics/rumi/issues/1060
@@ -244,3 +245,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1415]: https://github.com/ELEOptics/rumi/issues/1415
 [#1423]: https://github.com/ELEOptics/rumi/issues/1423
 [#1424]: https://github.com/ELEOptics/rumi/issues/1424
+[#1428]: https://github.com/ELEOptics/rumi/issues/1428
