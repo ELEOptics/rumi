@@ -193,7 +193,6 @@ impl Triangulation {
     /// apex ascending, left sub-polygon first, and the first whose tets are all `Positive` is applied.
     /// Refused (`false`, store untouched) when the ring holds a ghost, has fewer than 3 or more than 8 tets,
     /// no triangulation is valid, or `d`-`e` is in `marked` (a recovered edge, as a sorted pair).
-    #[allow(dead_code)] // called by `recover` in #1418
     pub(crate) fn remove_edge(
         &mut self,
         start: TetId,
