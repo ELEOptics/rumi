@@ -66,6 +66,8 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
 ## Test
 `cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
 `Check::BREP`, then faces, edges and bbox matched one to one per solid)
-and reads the recorded `fixtures/step/<stem>.oracle.json`. Depends on `rumi-brep`, `rumi-core`, `rumi-nurbs`,
+and reads the recorded `fixtures/step/<stem>.oracle.json`. `tests/coverage.rs` holds plan #1366's O1-O3:
+`boss` and `rational` match `<stem>.oracle.json` and `<stem>.mass.json`; a whole torus (closed in `u` and `v`) is refused as
+`Unsupported` `TOROIDAL_SURFACE` with the surface's id. Depends on `rumi-brep`, `rumi-core`, `rumi-nurbs`,
 `rumi-predicates`, `thiserror`; `rumi-validate` (for `Check::BREP` in the tests), `serde` and `serde_json` are
 dev-dependencies.
