@@ -194,6 +194,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: [#1442] split into [#1445]–[#1448] rather than unparked, because its stop (a diagnosis or a `cr`) is met, as [#1412] was; ADR-0033 recorded `accepted` on [#1444]'s answer, since the user chose it there (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1451] (user): labelled
 - 2026-10-30 headless: [#1447]'s worker's `stale doc: crates/rumi-mesh-tet/tests/recovery.rs:7` (the O3 module doc's "no Steiner node on an `opt:` triangle") filed as no CR, because [#1448] already lists that file and its module doc; its other note, triplet solid 1 not finishing in release after 9 CPU minutes (solid 0: 47 Steiner points), goes to [#1448]'s triplet run (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 headless: [#1448] done; its triplet run in release: solid 0 recovered with 47 Steiner points (0 on `opt:` tags, 47 on brep:8 and brep:12); solid 1 did not finish within about 26 CPU minutes (killed), so solids 2 and up never ran; [#1320] (unskip the triplet) runs next and meets it (row: Split, CR triage, commit order, wave dispatch).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
