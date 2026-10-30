@@ -1,6 +1,6 @@
 # Plan #1208: B-rep healing
 
-Status: approved 2026-10-27
+Status: done 2026-10-29
 Branch: `plan/1208-brep-healing` PR: opened after the approval commit (plan issue #1208) Depends on: plan #1077 Roadmap: `agent_docs/roadmap.md`, row U
 
 ## Problem
@@ -211,3 +211,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-29 headless: #1351's Test cell names the unit test the pre-commit hook needed (`check-tests-touched.sh` refuses a source change without a test); worker note filed as #1356 (`HealReport::widened` may be always empty on the STEP path) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: review M3 round 2: 0 blocking, nothing pulled in; rounds 1/2 counted 4/0 (blocking plus pulled in); CRs #1325, #1328, #1343, #1348 and #1349 resolved; finding 1 (the #1351 unit test pins nothing) left as backlog #1357 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-29 headless: M3 accepted, since every oracle of O4, O5 and O6 is a machine oracle (`fixture`, `measurement`, `metamorphic`, `reference`, `property`) (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-29 headless: caught up with `origin/main` (`catchup.sh`: `roadmap`, resolved by rule, merge e2a2724, no review); `scripts/check.sh` green on the merge.
+- 2026-10-29 headless: `CLAUDE.md` commands re-verified: `scripts/check.sh` and `--fast` green, `rumi tools` lists the tools, the scripts, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py`, `docs/agent-guide.md` and the three `rumi-mcp-*` binaries exist.
+- 2026-10-29 headless: plan done; roadmap row U done 2026-10-29 with a Change log line (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-29 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
