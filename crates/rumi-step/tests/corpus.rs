@@ -405,10 +405,10 @@ fn tolerance_follows_the_solid_not_the_name() {
 }
 
 /// `bspline_class` is read per solid: false on every solid of the analytic fixtures, true on every solid of
-/// the B-spline ones, whatever else the file holds.
+/// the B-spline-class ones (a B-spline face or fitted pcurves), whatever else the file holds.
 ///
-/// oracle: fixture `fixtures/step` (`bar`, `cutters`, `sphere`, `two_slab` analytic; `triplet`, `boss`,
-/// `rational` with a B-spline face), classes as `has_bspline` and `coverage.rs` record them
+/// oracle: fixture `fixtures/step` (`bar`, `cutters`, `sphere`, `two_slab` analytic; `rational` with a
+/// B-spline face; `triplet` and `boss` with fitted pcurves on analytic faces), classes as `has_bspline` and `coverage.rs` record them
 #[test]
 fn bspline_class_follows_each_solid() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
