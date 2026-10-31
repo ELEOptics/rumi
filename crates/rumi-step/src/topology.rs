@@ -1710,15 +1710,24 @@ impl Solid<'_> {
         let v = |x: f64| x.clamp(v_lo, v_hi);
         if trims.iter().any(|t| matches!(t.5, Run::Other)) {
             let mut fitted = Vec::new();
+            // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
+            // at the far end of the knot range is followed by one that starts there, not at the near end.
+            let mut hint = None;
             for (t, eid, vertices, reversed, points, _) in trims {
-                let pc = pcurve::fit(&Trim {
-                    surface,
-                    edge: &self.edges[&t.edge].curve,
-                    reversed,
-                    tolerance: self.tol.length(),
-                    face,
-                    edge_id: t.edge,
-                })?;
+                let pc = pcurve::fit_from(
+                    &Trim {
+                        surface,
+                        edge: &self.edges[&t.edge].curve,
+                        reversed,
+                        tolerance: self.tol.length(),
+                        face,
+                        edge_id: t.edge,
+                    },
+                    hint,
+                )?;
+                let (_, d) = pc.domain();
+                let e = pc.evaluate(d).map_err(nurbs)?;
+                hint = Some([e.x.value(), e.y.value()]);
                 fitted.push(Built {
                     edge: Some(eid),
                     vertices,
@@ -2507,6 +2516,66 @@ END-ISO-10303-21;
         /// The uv hints `closed_seam_trims` passed to `fit_from`, in call order.
         pub(super) static SEAM_HINTS: std::cell::RefCell<Vec<Option<[f64; 2]>>> =
             const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A closed rational quadratic B-spline circle of radius `r` at height `z`, from angle 0, as points
+    /// `#base+1..#base+9` and the curve `#base`. Its knots (0, .2, .5, .8, 1) are not uniform in angle, so the
+    /// reader classifies it as no horizontal run and fits it.
+    fn exact_rim(base: u32, r: f64, z: f64) -> String {
+        let pts = [
+            (r, 0.0),
+            (r, r),
+            (0.0, r),
+            (-r, r),
+            (-r, 0.0),
+            (-r, -r),
+            (0.0, -r),
+            (r, -r),
+            (r, 0.0),
+        ];
+        let mut s = String::new();
+        for (i, (x, y)) in pts.iter().enumerate() {
+            s += &format!(
+                "#{} = CARTESIAN_POINT('',({x:?},{y:?},{z:?}));\n",
+                base + 1 + i as u32
+            );
+        }
+        let refs: Vec<String> = (1..=9).map(|i| format!("#{}", base + i)).collect();
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        s += &format!(
+            "#{base} = ( BOUNDED_CURVE() B_SPLINE_CURVE(2,({}),.UNSPECIFIED.,.T.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.2,0.5,0.8,1.),.UNSPECIFIED.) CURVE() \
+             GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,{w:?},1.,{w:?},1.,{w:?},1.,{w:?},1.)) \
+             REPRESENTATION_ITEM('') );\n",
+            refs.join(",")
+        );
+        s
+    }
+
+    #[test]
+    fn periodic_seam_loop_closes() {
+        // oracle: fixture NIST FTC 9 rd (`nist_ftc_09_asme1_rd.stp`): a cylinder face whose loop has a trim
+        // that is not a uniform circle, so every pcurve is fitted, ending on the seam at u = 2 pi with the
+        // next trim starting at u = 0. Here a cylinder wall of radius 10 and height 5: the rims are closed
+        // B-spline circles from angle 0 and one `LINE` seam joins them, so the loop is rim, seam, rim, seam.
+        // The reader must unwrap u across the seam, so the brep passes the debug checker (loop closure).
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        passes("periodic seam loop", &m.solids[0].brep);
     }
 
     #[test]
