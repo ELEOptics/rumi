@@ -184,6 +184,7 @@ or refused by variant and entity) and the totals, and writes `corpus-scoreboard.
 | [#1494] | Review M1 round 2, finding 2: a mass mismatch names the first failing field, `area`, `volume` or `centroid` | forced (the plan's "mismatched (the field)"; `mass_within` checks the centroid too) | `crates/rumi-step/tests/corpus.rs` | `corpus::mismatch_names_the_centroid` |  |
 | [#1495] | Review M1 round 2, finding 4: `scores_a_tier_of_fixtures`' comment names `bar`, `gap`, `triplet` and `boss` | forced (the comment describes the tier [#1476] widened) | `crates/rumi-step/tests/corpus.rs` (the doc comment) | doc only | [#1494] |
 | [#1496] | Review M1 round 2, finding 5: `record_oracle` ignores only `NotFound` when it removes a stale record | forced (a stale `.occt-refused.json` is read first by the scorer) | `crates/rumi-mesh-gmsh/src/record.rs` | `record::a_stale_record_that_cannot_be_removed_is_an_error` |  |
+| [#1498] | CR [#1474], review M1 round 2: the mass tolerance class comes from the solid (a B-spline face or a fitted pcurve), not the stem; `triplet` as `lens` and `boss` as `part` score matched | forced (E3-08's routing, ADR-0029, ADR-0030; the user's `accept` on [#1497]); `has_bspline` kept for `fixtures.rs` because its callers are outside the item | `crates/rumi-step/tests/corpus.rs`, `crates/rumi-step/tests/common/mod.rs` | `corpus::tolerance_follows_the_solid_not_the_name` | [#1494] |
 
 ### M2: Inch, degree and the two chains read GitHub: `P1449 M2: Units and chains`
 
@@ -253,6 +254,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-30 headless: CR [#1488] accepted on [#1489]: fix item [#1492] in M1, comment only (row: user, on [#1489]).
 - 2026-10-30 headless: review M1 round 2: 1 blocking (carried [#1474] still open, escalated to the user as a dispute); backlog [#1494], [#1495], [#1496] into M1; [#1493] (scoreboard write) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 [#1497] (user): accept
+- 2026-10-31 headless: dispute [#1497] applied: CR [#1474] stays `cr:accepted`; new fix item [#1498] in M1; M1 is reviewed again after it lands (row: user, on [#1497]).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -296,6 +298,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1494]: https://github.com/ELEOptics/rumi/issues/1494
 [#1495]: https://github.com/ELEOptics/rumi/issues/1495
 [#1496]: https://github.com/ELEOptics/rumi/issues/1496
+[#1498]: https://github.com/ELEOptics/rumi/issues/1498
 [#1480]: https://github.com/ELEOptics/rumi/issues/1480
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
 [#1497]: https://github.com/ELEOptics/rumi/issues/1497
