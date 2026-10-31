@@ -940,20 +940,19 @@ pub(crate) fn dist(a: Point3, b: Point3) -> f64 {
 /// Scale of an `SI_UNIT`'s parameters `(prefix, name)`: mm per unit for a metre (milli, centi, kilo or no
 /// prefix), radians per unit for a radian with no prefix.
 fn si_scale(params: &[P], angle: bool) -> Result<f64, Error> {
-    let units = |detail: &str| Error::Units {
-        detail: detail.into(),
-    };
     match (params, angle) {
         ([prefix, P::Enum(unit)], false) if unit == "METRE" => match prefix {
             P::Enum(p) if p == "MILLI" => Ok(1.0),
             P::Enum(p) if p == "CENTI" => Ok(10.0),
             P::Enum(p) if p == "KILO" => Ok(1.0e6),
             P::Null => Ok(1000.0),
-            _ => Err(units("length prefix is not milli, centi, kilo or none")),
+            _ => Err(Geometry::units_err(
+                "length prefix is not milli, centi, kilo or none",
+            )),
         },
         ([P::Null, P::Enum(unit)], true) if unit == "RADIAN" => Ok(1.0),
-        (_, false) => Err(units("length unit is not a metre")),
-        (_, true) => Err(units("angle unit is not a radian")),
+        (_, false) => Err(Geometry::units_err("length unit is not a metre")),
+        (_, true) => Err(Geometry::units_err("angle unit is not a radian")),
     }
 }
 
@@ -1132,6 +1131,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(e, Error::Units { .. }), "{e:?}");
+    }
+
+    // oracle: by construction, si_scale's three refusal arms (#1513)
+    #[test]
+    fn si_scale_errors_are_units() {
+        let detail = |params: &[P], angle: bool| match si_scale(params, angle).unwrap_err() {
+            Error::Units { detail } => detail,
+            e => panic!("{e:?}"),
+        };
+        let en = |s: &str| P::Enum(s.into());
+        assert_eq!(
+            detail(&[en("MEGA"), en("METRE")], false),
+            "length prefix is not milli, centi, kilo or none"
+        );
+        assert_eq!(
+            detail(&[P::Null, en("FOOT")], false),
+            "length unit is not a metre"
+        );
+        assert_eq!(
+            detail(&[P::Null, en("STERADIAN")], true),
+            "angle unit is not a radian"
+        );
     }
 
     // oracle: closed-form the 3-4-5 right triangle has hypotenuse 5.
