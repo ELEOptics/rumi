@@ -169,7 +169,6 @@ fn score_tier(dir: &Path) -> Vec<Entry> {
 }
 
 /// The tier to score: `RUMI_CORPUS`, else `fixtures/step/nist`.
-#[allow(dead_code)] // read by `committed_tier_scores` (#1457)
 fn corpus_dir() -> PathBuf {
     std::env::var_os("RUMI_CORPUS").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist"),
@@ -256,9 +255,19 @@ fn scores_a_tier_of_fixtures() {
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
 /// none reads and mismatches, and the scoreboard JSON is written.
 #[test]
-#[ignore = "#1457: the scoreboard (#1456) and the committed tier (#1455) land first"]
 fn committed_tier_scores() {
-    unimplemented!("scored by #1456 over the tier #1455 commits");
+    let entries = score_tier(&corpus_dir());
+    let json = scoreboard(&entries);
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-scoreboard.json");
+    std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    assert!(!entries.is_empty(), "no STEP file in the tier");
+    let mismatched: Vec<_> = entries
+        .iter()
+        .filter(|e| matches!(e.outcome, Outcome::Mismatched(_)))
+        .map(|e| (&e.file, &e.outcome))
+        .collect();
+    assert!(mismatched.is_empty(), "read but mismatched: {mismatched:?}");
+    assert!(out.exists());
 }
 
 /// Every STEP file of `fixtures/step/nist/` has its `step_import` record (`.oracle.json` and `.mass.json`) or the
