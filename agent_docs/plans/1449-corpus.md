@@ -264,6 +264,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: M1 demo escalated, not accepted: O2's oracle is `user` and M1 exercised ADR-0034 (`proposed`) (row: milestone acceptance within the plan).
 - 2026-10-31 [#1505] (user): go
 - 2026-10-31 headless: M1 accepted under `go` on [#1505]: ADR-0034 `accepted` with a Verdict section (Decision as built: points 1, 3, 4 land in M3); closes [#1480] (row: milestone acceptance within the plan).
+- 2026-10-31 [#1506] (user): approve
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -318,3 +319,4 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
 [#1497]: https://github.com/ELEOptics/rumi/issues/1497
 [#1505]: https://github.com/ELEOptics/rumi/issues/1505
+[#1506]: https://github.com/ELEOptics/rumi/issues/1506
