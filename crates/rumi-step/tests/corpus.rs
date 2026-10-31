@@ -310,10 +310,12 @@ fn write_scoreboard(entries: &[Entry]) -> PathBuf {
     out
 }
 
-/// A tier of `bar` and `gap` (copied from `fixtures/step`): `bar` is matched and `gap` is refused by
-/// `Error::Brep`, as `tests/gap.rs` asserts; its table is printed, its JSON not written.
+/// A tier of `bar`, `gap`, `triplet` and `boss` (copied from `fixtures/step`): `bar`, `triplet` and
+/// `boss` are matched and `gap` is refused by `Error::Brep`, as `tests/gap.rs` asserts; its table is
+/// printed, its JSON not written.
 ///
-/// oracle: reference OCCT `step_import` (`bar.oracle.json`, `bar.mass.json`; `gap.*`)
+/// oracle: reference OCCT `step_import` (`bar.*`, `gap.*`, `triplet.*`, `boss.*`: each `.oracle.json`
+/// and `.mass.json`)
 #[test]
 fn scores_a_tier_of_fixtures() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
