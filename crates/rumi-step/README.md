@@ -36,7 +36,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
-  solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
+  solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
   seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
@@ -46,7 +46,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
   match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
-  The AP242 solid chain is read: an SDR's `SHAPE_REPRESENTATION` joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+  The AP242 solid chain is read: an SDR's `SHAPE_REPRESENTATION` that lists a `MANIFOLD_SOLID_BREP` yields it, and one joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP` (either order)
   to an `ADVANCED_BREP_SHAPE_REPRESENTATION` yields that ABSR's solids, named from the SDR's product (also through
   `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a sketch's curve-set representation yields none. Seam synthesis
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted

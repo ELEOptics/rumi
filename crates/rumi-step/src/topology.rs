@@ -158,7 +158,17 @@ fn read_with(
         // `SHAPE_REPRESENTATION` joins to a curve-set representation instead: free curves, never a solid.
         let absrs: Vec<u64> = match name_of(ix, rep)? {
             "ADVANCED_BREP_SHAPE_REPRESENTATION" => vec![rep],
-            "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
+            "SHAPE_REPRESENTATION" => {
+                // The representation itself when it lists a solid (a plain `SHAPE_REPRESENTATION` as an
+                // SDR's representation), then each ABSR an SRR joins to it.
+                let items = entity(ix, rep, "SHAPE_REPRESENTATION")?;
+                let lists_solid = references(rep, "SHAPE_REPRESENTATION", items, 1)?
+                    .into_iter()
+                    .any(|i| name_of(ix, i).is_ok_and(|n| n == "MANIFOLD_SOLID_BREP"));
+                let mut v: Vec<u64> = lists_solid.then_some(rep).into_iter().collect();
+                v.extend(joined.get(&rep).into_iter().flatten());
+                v
+            }
             _ => return Ok(None),
         };
         Ok(Some((rep, product_ref, absrs)))
@@ -186,7 +196,13 @@ fn read_with(
             if !built_absrs.insert(rep) {
                 continue;
             }
-            let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
+            let is_absr = name_of(ix, rep)? == "ADVANCED_BREP_SHAPE_REPRESENTATION";
+            let kind = if is_absr {
+                "ADVANCED_BREP_SHAPE_REPRESENTATION"
+            } else {
+                "SHAPE_REPRESENTATION"
+            };
+            let items = entity(ix, rep, kind)?;
             // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
             // placements"). The placements of every representation that reaches the ABSR, and of the ABSR id
             // itself, are merged by NAUO.
@@ -198,7 +214,7 @@ fn read_with(
                     }
                 }
             }
-            for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
+            for item in references(rep, kind, items, 1)? {
                 match name_of(ix, item)? {
                     "MANIFOLD_SOLID_BREP" => {}
                     n @ ("BREP_WITH_VOIDS" | "FACETED_BREP") => {
@@ -207,9 +223,9 @@ fn read_with(
                             id: item,
                         });
                     }
-                    "MAPPED_ITEM" => {
+                    "MAPPED_ITEM" if is_absr => {
                         return Err(Error::Unsupported {
-                            entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
+                            entity: "MAPPED_ITEM".into(),
                             id: item,
                         });
                     }
@@ -256,17 +272,8 @@ fn read_with(
         {
             continue;
         }
-        let holder = file.instances.iter().find_map(|h| {
-            let [hp] = h.parts.as_slice() else {
-                return None;
-            };
-            hp.params
-                .iter()
-                .any(|p| matches!(p, P::List(l) if l.iter().any(|x| matches!(x, P::Ref(r) if *r == inst.id))))
-                .then(|| hp.name.clone())
-        });
         return Err(Error::Unsupported {
-            entity: holder.unwrap_or_else(|| part.name.clone()),
+            entity: part.name.clone(),
             id: inst.id,
         });
     }
@@ -297,10 +304,20 @@ fn joined_representations(file: &File) -> Result<HashMap<u64, Vec<u64>>, Error> 
         if part.name != SRR {
             continue;
         }
-        let rep_1 = Geometry::reference(inst.id, SRR, &part.params, 2)?;
-        let rep_2 = Geometry::reference(inst.id, SRR, &part.params, 3)?;
-        if name.get(&rep_2) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION") {
-            out.entry(rep_1).or_default().push(rep_2);
+        let ends = [
+            Geometry::reference(inst.id, SRR, &part.params, 2)?,
+            Geometry::reference(inst.id, SRR, &part.params, 3)?,
+        ];
+        // In either order: the ABSR end is joined to the other end.
+        for [sr, absr] in [ends, [ends[1], ends[0]]] {
+            if name.get(&absr) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION")
+                && name.get(&sr) != Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION")
+            {
+                let v = out.entry(sr).or_default();
+                if !v.contains(&absr) {
+                    v.push(absr);
+                }
+            }
         }
     }
     Ok(out)
@@ -3098,6 +3115,95 @@ END-ISO-10303-21;
         let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
         assert_eq!(got.occurrence, want.occurrence);
         assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    /// two_slab with part "metal" moved to a `SHAPE_REPRESENTATION` #900 (SDR #29 and the CDSR name it), plus `extra`.
+    fn metal_in_900(extra: &str) -> (String, StepSolid) {
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let want = read_fixture("two_slab").solids.remove(0);
+        assert_eq!(want.product, "metal");
+        let mut s = text
+            .replace(
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);",
+            )
+            .replace(
+                "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+                "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+            );
+        assert_ne!(s, text);
+        let end = s.rfind("ENDSEC;").unwrap();
+        s.insert_str(end, extra);
+        (s, want)
+    }
+
+    #[test]
+    fn reversed_srr_reads_as_two_slab() {
+        // oracle: as ap242_chain_part_keeps_its_placement, but the SRR lists the ABSR first and the
+        // SHAPE_REPRESENTATION second; the expected solid comes from reading the original file.
+        let (text, want) = metal_in_900(
+            "#900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#36,#900);\n",
+        );
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
+        assert_eq!(got.occurrence, want.occurrence);
+        assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn solid_in_shape_representation_reads() {
+        // oracle: as ap242_chain_part_keeps_its_placement, but #900 lists the MANIFOLD_SOLID_BREP #37 itself and
+        // no SRR joins an ABSR; the expected solid comes from reading the original file.
+        let (text, want) = metal_in_900("#900 = SHAPE_REPRESENTATION('',(#11,#37),#367);\n");
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let metal: Vec<_> = m.solids.iter().filter(|s| s.product == "metal").collect();
+        assert_eq!(metal.len(), 1);
+        assert_eq!(metal[0].instance, want.instance);
+        assert_eq!(metal[0].occurrence, want.occurrence);
+        assert_eq!(bbox(&metal[0].brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn unreached_solid_names_itself() {
+        // oracle: the issue's example: a solid listed by a presentation entity and an ABSR no SDR reaches is
+        // `Unsupported` with its own entity and number, not the holder's; an ABSR's `MAPPED_ITEM` likewise.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        let extra = format!(
+            "{}#903 = PRESENTATION_LAYER_ASSIGNMENT('L','',(#904));\n#904 = MANIFOLD_SOLID_BREP('',#38);\n\
+             #905 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#904),$);\n{}",
+            &text[..at],
+            &text[at..]
+        );
+        let e = read(extra.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "MANIFOLD_SOLID_BREP" && *id == 904),
+            "{e:?}"
+        );
+        let mapped = text
+            .replace(
+                "#36 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#37),#367);",
+                "#36 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#37,#906),#367);",
+            )
+            .replace(
+                "ENDSEC;\nEND-ISO",
+                "#906 = MAPPED_ITEM('',#11,#11);\nENDSEC;\nEND-ISO",
+            );
+        assert_ne!(mapped, text);
+        let e = read(mapped.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "MAPPED_ITEM" && *id == 906),
+            "{e:?}"
+        );
     }
 
     #[test]
