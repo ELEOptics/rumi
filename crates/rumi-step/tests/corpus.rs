@@ -218,8 +218,27 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
     })
 }
 
+/// Write the scoreboard JSON of `entries` to `CARGO_TARGET_TMPDIR/corpus-scoreboard.json`; only the
+/// committed tier's tests call this. The write is atomic (a per-call temp file in the same directory,
+/// renamed onto the target), so a parallel reader never sees an empty or partial file.
+fn write_scoreboard(entries: &[Entry]) -> PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let json = scoreboard(entries);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let out = dir.join("corpus-scoreboard.json");
+    let tmp = dir.join(format!(
+        "corpus-scoreboard.json.{}.{}.tmp",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    std::fs::rename(&tmp, &out).unwrap();
+    out
+}
+
 /// A tier of `bar` and `gap` (copied from `fixtures/step`): `bar` is matched and `gap` is refused by
-/// `Error::Brep`, as `tests/gap.rs` asserts; the scoreboard JSON is written.
+/// `Error::Brep`, as `tests/gap.rs` asserts; its table is printed, its JSON not written.
 ///
 /// oracle: reference OCCT `step_import` (`bar.oracle.json`, `bar.mass.json`; `gap.*`)
 #[test]
@@ -235,9 +254,7 @@ fn scores_a_tier_of_fixtures() {
         }
     }
     let entries = score_tier(&tier);
-    let json = scoreboard(&entries);
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-scoreboard.json");
-    std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    scoreboard(&entries);
 
     let outcomes: Vec<(&str, &Outcome)> = entries
         .iter()
@@ -249,7 +266,6 @@ fn scores_a_tier_of_fixtures() {
         matches!(outcomes[1], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
         "{outcomes:?}"
     );
-    assert!(out.exists());
 }
 
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
@@ -257,9 +273,7 @@ fn scores_a_tier_of_fixtures() {
 #[test]
 fn committed_tier_scores() {
     let entries = score_tier(&corpus_dir());
-    let json = scoreboard(&entries);
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-scoreboard.json");
-    std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    let out = write_scoreboard(&entries);
     assert!(!entries.is_empty(), "no STEP file in the tier");
     let mismatched: Vec<_> = entries
         .iter()
@@ -268,6 +282,29 @@ fn committed_tier_scores() {
         .collect();
     assert!(mismatched.is_empty(), "read but mismatched: {mismatched:?}");
     assert!(out.exists());
+}
+
+/// The scoreboard JSON the committed tier writes names every file of `fixtures/step/nist/` and no other.
+#[test]
+fn scoreboard_is_the_committed_tier() {
+    let out = write_scoreboard(&score_tier(&corpus_dir()));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let mut named: Vec<String> = json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap().to_owned())
+        .collect();
+    named.sort();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".stp") || n.ends_with(".step"))
+        .collect();
+    on_disk.sort();
+    assert_eq!(named, on_disk);
 }
 
 /// Every STEP file of `fixtures/step/nist/` has its `step_import` record (`.oracle.json` and `.mass.json`) or the
