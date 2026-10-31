@@ -33,16 +33,81 @@ struct Entry {
     outcome: Outcome,
 }
 
-/// The originating system of a Part 21 header: `FILE_NAME`'s last-but-one string.
+/// The originating system of a Part 21 header: `FILE_NAME`'s 6th parameter (Part 21 fixes the order:
+/// name, time_stamp, author, organization, preprocessor_version, originating_system, authorization).
+/// Skips `/* */` comments, reads `''` inside a string as a quote, and counts parameters at depth 1.
 fn originating_system(text: &str) -> String {
-    let Some(at) = text.find("FILE_NAME") else {
+    let b = text.as_bytes();
+    // Skip a comment starting at `i`; returns the index after it.
+    let skip_comment = |i: usize| text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+    // Skip a string starting at `i` (the opening quote); returns the index after the closing one.
+    let skip_string = |mut i: usize| {
+        i += 1;
+        while i < b.len() {
+            if b[i] == b'\'' {
+                if b.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i += 1;
+        }
+        b.len()
+    };
+    let mut i = 0;
+    let mut open = None;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => i = skip_comment(i),
+            b'\'' => i = skip_string(i),
+            b'F' if text[i..].starts_with("FILE_NAME") => {
+                let rest = &text[i + 9..];
+                let j = i + 9 + (rest.len() - rest.trim_start().len());
+                if b.get(j) == Some(&b'(') {
+                    open = Some(j + 1);
+                    break;
+                }
+                i += 9;
+            }
+            _ => i += 1,
+        }
+    }
+    let Some(mut i) = open else {
         return "(none)".into();
     };
-    let end = text[at..].find(");").map_or(text.len(), |e| at + e);
-    // Odd segments of a split at `'` are the string values.
-    let strings: Vec<&str> = text[at..end].split('\'').skip(1).step_by(2).collect();
-    match strings.len().checked_sub(2).map(|k| strings[k].trim()) {
-        Some(s) if !s.is_empty() => s.to_string(),
+    let (mut depth, mut index, mut value) = (1usize, 0usize, None::<String>);
+    while i < b.len() && depth > 0 {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => i = skip_comment(i),
+            b'\'' => {
+                let end = skip_string(i);
+                if depth == 1 && index == 5 {
+                    let raw = &text[i + 1..end.saturating_sub(1).max(i + 1)];
+                    value = Some(raw.replace("''", "'"));
+                }
+                i = end;
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+            }
+            b',' if depth == 1 => {
+                if index == 5 {
+                    break;
+                }
+                index += 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    match value.map(|s| s.trim().to_string()) {
+        Some(s) if !s.is_empty() => s,
         _ => "(unknown)".into(),
     }
 }
@@ -393,4 +458,20 @@ fn scores_occt_refused_and_mismatched() {
         ("triplet.step".into(), Outcome::Mismatched("area"))
     );
     assert_eq!(outcomes[2], ("x.step".into(), Outcome::OcctRefused));
+}
+
+#[test]
+fn originating_system_is_the_sixth_parameter() {
+    assert_eq!(
+        originating_system("FILE_NAME('n','t',('a'),('o'),'pre','sys',$)"),
+        "sys"
+    );
+    // A header comment with a `'`, and a `''` inside a name, do not shift the count.
+    let text = "/* it's a header */ FILE_NAME('o''n, x','t',('a','b'),('o'),'pre','sys',$);";
+    assert_eq!(originating_system(text), "sys");
+    assert_eq!(
+        originating_system("FILE_NAME('n','t',('a'),('o'),'pre','',$)"),
+        "(unknown)"
+    );
+    assert_eq!(originating_system("no header"), "(none)");
 }
