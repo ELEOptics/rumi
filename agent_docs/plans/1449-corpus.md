@@ -187,6 +187,7 @@ or refused by variant and entity) and the totals, and writes `corpus-scoreboard.
 | [#1498] | CR [#1474], review M1 round 2: the mass tolerance class comes from the solid (a B-spline face or a fitted pcurve), not the stem; `triplet` as `lens` and `boss` as `part` score matched | forced (E3-08's routing, ADR-0029, ADR-0030; the user's `accept` on [#1497]); `has_bspline` kept for `fixtures.rs` because its callers are outside the item | `crates/rumi-step/tests/corpus.rs`, `crates/rumi-step/tests/common/mod.rs` | `corpus::tolerance_follows_the_solid_not_the_name` | [#1494] |
 | [#1499] | Review M1 round 3, findings 1, 2, 6: `bspline_class` reads the solid's pcurves only (no file-wide `B_SPLINE_SURFACE` scan); both sides of the class tested; `Outcome::Matched`'s doc names the centroid | pcurves only because `pcurve::fit_from` cubic-fits every trim but a (1,1) surface's straight edges, so the scan is redundant and routes analytic siblings loose; considered passing the precomputed per-file bool, which keeps the per-file routing | `crates/rumi-step/tests/common/mod.rs`, `crates/rumi-step/tests/corpus.rs` | `corpus::bspline_class_follows_each_solid` |  |
 | [#1500] | Review M1 round 3, findings 3, 4: `record_oracle` removes its run directory on every path; the stale-record test asserts the io error, not any `Err` | forced (the header says the run is removed; Gmsh tests fail, never skip) | `crates/rumi-mesh-gmsh/src/record.rs` | `record::a_failed_record_removes_its_run_dir` |  |
+| [#1504] | CR [#1502], review M1 round 4: `bspline_class`'s doc and `bspline_class_follows_each_solid`'s doc name fitted pcurves on analytic faces (`triplet`, `boss`) beside B-spline faces (`rational`) | forced (the CR's fix: doc comments only) | `crates/rumi-step/tests/common/mod.rs`, `crates/rumi-step/tests/corpus.rs` (doc comments) | doc only |  |
 
 ### M2: Inch, degree and the two chains read GitHub: `P1449 M2: Units and chains`
 
@@ -258,6 +259,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 [#1497] (user): accept
 - 2026-10-31 headless: dispute [#1497] applied: CR [#1474] stays `cr:accepted`; new fix item [#1498] in M1; M1 is reviewed again after it lands (row: user, on [#1497]).
 - 2026-10-31 headless: review M1 round 3: 0 blocking, carried [#1473], [#1474], [#1488] resolved; backlog [#1499] (findings 1, 2, 6) and [#1500] (findings 3, 4) into M1; [#1501] (`fixtures.rs` routing) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 headless: review M1 round 4: 1 blocking, CR [#1502] (doc comments name the wrong reason for `triplet` and `boss`) accepted: test doc only, every invariant kept; fix item [#1504]; [#1503] (duplicate Gmsh test setup) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -305,6 +307,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1499]: https://github.com/ELEOptics/rumi/issues/1499
 [#1500]: https://github.com/ELEOptics/rumi/issues/1500
 [#1501]: https://github.com/ELEOptics/rumi/issues/1501
+[#1502]: https://github.com/ELEOptics/rumi/issues/1502
+[#1503]: https://github.com/ELEOptics/rumi/issues/1503
+[#1504]: https://github.com/ELEOptics/rumi/issues/1504
 [#1480]: https://github.com/ELEOptics/rumi/issues/1480
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
 [#1497]: https://github.com/ELEOptics/rumi/issues/1497
