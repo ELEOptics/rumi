@@ -1,10 +1,10 @@
 # ADR-0034: Corpus source and tiers: NIST MBE PMI, a committed tier and a fetched tier
 
-Status: proposed
+Status: accepted
 Date: 2026-10-30
 
-Plan: #1449 (Corpus), milestone M1; E0-05's fixture policy and the corpus half of E1-08. The user decides it
-(escalated); the M1 demo gives the verdict. No fixture is committed before it is accepted.
+Plan: #1449 (Corpus), milestone M1; E0-05's fixture policy and the corpus half of E1-08. The user approved the draft
+on #1466, so the committed tier could land; accepted at M1's demo (#1505, see Verdict).
 
 ## Context
 
@@ -48,3 +48,16 @@ every `FILE_NAME` has an empty `originating_system`, so no CAD vendor's name or 
   off. It is rewritten by M3's docs item (#1463), after the fetch lands.
 - Revisit if the archive's url or terms change, if the NIST models prove unrepresentative of the STOP use, or when
   a second source is wanted.
+
+## Verdict
+
+M1 of plan #1449 built the committed tier as decided: the 8 geometry-only NIST files in `fixtures/step/nist/`
+(2,034,597 bytes), each with its `<stem>.oracle.json` and `<stem>.mass.json` written by
+`rumi_mesh_gmsh::record_oracle` from an OCCT `step_import` run, and scored offline by
+`crates/rumi-step/tests/corpus.rs` (`committed_tier_scores`) in the default `cargo test`. OCCT reads all 8; rumi
+refuses all 8 with a typed `Error` (4 `Units`, 3 `Unsupported` `ADVANCED_BREP_SHAPE_REPRESENTATION`, 1 `PcurveFit`),
+none reads and mismatches. Every `FILE_NAME` has an empty originating system, as the Context says. Go (user, #1505).
+
+Decision as built: points 2 and 5 unchanged. Points 1, 3 and 4 (`fixtures/corpus.toml` with the licence line,
+`tools/corpus/fetch.py` and the fetched tier) are built by M3 of the same plan (#1462); until then the source and
+terms are recorded in `fixtures/README.md` and `agent_docs/knowledge/06-licenses.md`.
