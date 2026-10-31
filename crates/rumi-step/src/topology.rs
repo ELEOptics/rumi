@@ -1733,33 +1733,85 @@ impl Solid<'_> {
         }
         let v = |x: f64| x.clamp(v_lo, v_hi);
         if trims.iter().any(|t| matches!(t.5, Run::Other)) {
-            let mut fitted = Vec::new();
             // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
             // at the far end of the knot range is followed by one that starts there, not at the near end.
-            let mut hint = None;
-            for (t, eid, vertices, reversed, points, _) in trims {
-                let pc = pcurve::fit_from(
-                    &Trim {
-                        surface,
-                        edge: &self.edges[&t.edge].curve,
-                        reversed,
-                        tolerance: self.tol.length(),
-                        face,
-                        edge_id: t.edge,
-                    },
-                    hint,
-                )?;
-                let (_, d) = pc.domain();
-                let e = pc.evaluate(d).map_err(nurbs)?;
-                hint = Some([e.x.value(), e.y.value()]);
-                fitted.push(Built {
+            let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
+                let mut hint = first;
+                let mut pcs = Vec::new();
+                for (t, _, _, reversed, _, _) in &trims {
+                    let pc = pcurve::fit_from(
+                        &Trim {
+                            surface,
+                            edge: &this.edges[&t.edge].curve,
+                            reversed: *reversed,
+                            tolerance: this.tol.length(),
+                            face,
+                            edge_id: t.edge,
+                        },
+                        hint,
+                    )?;
+                    let (_, d) = pc.domain();
+                    let e = pc.evaluate(d).map_err(nurbs)?;
+                    hint = Some([e.x.value(), e.y.value()]);
+                    pcs.push(pc);
+                }
+                Ok(pcs)
+            };
+            // The last end meets the first start, as a gap in mm round the surface.
+            let closure = |pcs: &[Curve2D]| -> Result<(f64, [f64; 2]), Error> {
+                let at = |c: &Curve2D, end: bool| {
+                    let (a, z) = c.domain();
+                    c.evaluate(if end { z } else { a }).map_err(nurbs)
+                };
+                let (s0, e1) = (at(&pcs[0], false)?, at(&pcs[pcs.len() - 1], true)?);
+                let r = match q.shape {
+                    Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
+                    // A cone's `v` is the height along the axis, so its radius there is `r + v tan(half)`.
+                    Shape::Cone(r, half) => r.value() + s0.y.value() * half.value().tan(),
+                    Shape::Torus(major, minor) => {
+                        major.value() + minor.value() * s0.y.value().cos()
+                    }
+                    Shape::Plane => unreachable!("periodic_trims runs off a plane"),
+                };
+                // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
+                let gap = (r * (e1.x.value() - s0.x.value()))
+                    .hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
+                Ok((gap, [s0.x.value(), s0.y.value()]))
+            };
+            // A loop that starts on a seam, or on a reversed rim, has no previous end to start from: the
+            // unhinted fit starts at the near end of the knot range, and a pcurve cannot leave the range, so
+            // a rim that turns the other way closes only from the far end. Try both.
+            let mut pcs = chain(self, None)?;
+            let (mut gap, start) = closure(&pcs)?;
+            if gap > self.tol.length().value() {
+                let far = if start[0] - lo < hi - start[0] {
+                    hi
+                } else {
+                    lo
+                };
+                let again = chain(self, Some([far, start[1]]))?;
+                let (g2, _) = closure(&again)?;
+                if g2 < gap {
+                    (pcs, gap) = (again, g2);
+                }
+            }
+            if gap > self.tol.length().value() {
+                return Err(Error::LoopNotClosed {
+                    face,
+                    gap: Length::new(gap),
+                });
+            }
+            let fitted: Vec<Built> = trims
+                .into_iter()
+                .zip(pcs)
+                .map(|((_, eid, vertices, reversed, points, _), pc)| Built {
                     edge: Some(eid),
                     vertices,
                     points,
                     reversed,
                     pc,
-                });
-            }
+                })
+                .collect();
             return Ok(fitted);
         }
         // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
@@ -2600,6 +2652,59 @@ END-ISO-10303-21;
             );
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
         passes("periodic seam loop", &m.solids[0].brep);
+    }
+
+    #[test]
+    fn periodic_seam_first_loop_closes() {
+        // oracle: CR #1517 review evidence: `periodic_seam_loop_closes`'s face with its loop rotated to start on
+        // the seam; the same geometry must read. Fixture, as there: a cylinder face whose loop has a trim
+        // that is not a uniform circle, so every pcurve is fitted, ending on the seam at u = 2 pi with the
+        // next trim starting at u = 0. Here a cylinder wall of radius 10 and height 5: the rims are closed
+        // B-spline circles from angle 0 and one `LINE` seam joins them, so the loop is rim, seam, rim, seam.
+        // The reader must unwrap u across the seam, so the brep passes the debug checker (loop closure).
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#127,#126,#128,#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        passes("periodic seam loop", &m.solids[0].brep);
+    }
+
+    #[test]
+    fn unclosable_periodic_loop_is_loop_not_closed() {
+        // oracle: CR #1517: a fitted periodic loop that cannot close is `LoopNotClosed`, never a checker panic.
+        // Fixture: the cylinder wall of radius 10 and height 5 with B-spline rims from angle 0, but the one
+        // `LINE` seam runs along z at x = -10 (angle pi) between its own vertices. The rims start at angle 0,
+        // so the loop rim, seam, rim, seam cannot close at either end of the knot range, and the reader
+        // returns `LoopNotClosed` for face #120.
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#56,#57,#65,.T.);\n#65 = LINE('',#54,#66);\n#54 = CARTESIAN_POINT('',(-10.,0.,0.));\n#55 = CARTESIAN_POINT('',(-10.,0.,5.));\n#56 = VERTEX_POINT('',#54);\n#57 = VERTEX_POINT('',#55);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::LoopNotClosed { face: 120, .. }), "{e:?}");
     }
 
     #[test]
