@@ -180,6 +180,7 @@ or refused by variant and entity) and the totals, and writes `corpus-scoreboard.
 | [#1477] | Review finding 7: mass paired by the matched volume's index; `OcctRefused` and `Mismatched` covered | forced (`mass.json` is in `.oracle.json`'s order) | `crates/rumi-step/tests/corpus.rs` | `corpus::scores_occt_refused_and_mismatched` | [#1476] |
 | [#1478] | Review finding 6: `originating_system` reads `FILE_NAME`'s 6th parameter by position, skipping comments and `''` | positional because Part 21 fixes `FILE_NAME`'s order; considered a regex on the 6th quoted string, which a `$` shifts | `crates/rumi-step/tests/corpus.rs` | `corpus::originating_system_is_the_sixth_parameter` | [#1477] |
 | [#1479] | Review finding 4: `record_oracle` removes the other outcome's stale files; `.*.record-run/` gitignored | forced (the scorer reads `.occt-refused.json` first) | `crates/rumi-mesh-gmsh/src/record.rs`, `.gitignore` | `record::recording_removes_a_stale_refusal` |  |
+| [#1492] | CR [#1488]: `MASS_OCCT_BSPLINE_REL`'s comment names `boss` and `rational` with their measured residuals; the value stays | forced (the CR's fix: comment only, stop if a residual exceeds half the value) | `crates/rumi-core/src/tolerance.rs` (the doc comment) | doc only (rustdoc gate) |  |
 
 ### M2: Inch, degree and the two chains read GitHub: `P1449 M2: Units and chains`
 
@@ -246,6 +247,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-30 headless: CRs [#1473] and [#1474] (review M1 round 1, blocking) accepted: test code only, every invariant kept; fix items [#1475], [#1476] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: backlog [#1477], [#1478], [#1479] into M1; [#1480] (ADR-0034 status, at M1's verdict) and [#1481] (oracle script) stay plain issues (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1489] (user): accept
+- 2026-10-30 headless: CR [#1488] accepted on [#1489]: fix item [#1492] in M1, comment only (row: user, on [#1489]).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -283,5 +285,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1478]: https://github.com/ELEOptics/rumi/issues/1478
 [#1479]: https://github.com/ELEOptics/rumi/issues/1479
 [#1489]: https://github.com/ELEOptics/rumi/issues/1489
+[#1488]: https://github.com/ELEOptics/rumi/issues/1488
+[#1492]: https://github.com/ELEOptics/rumi/issues/1492
 [#1480]: https://github.com/ELEOptics/rumi/issues/1480
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
