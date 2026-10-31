@@ -81,7 +81,8 @@ pub enum Error {
         /// surface's `u` range: the cursor `u` only ever holds an end of that range, so this is not a measured
         /// distance. Both ends are the same 3D point; the fault is the circle's direction. On the fitted
         /// (`Run::Other`) path of `periodic_trims`, the measured gap in mm from the last pcurve's end to the
-        /// first one's start, with `u` scaled by the radius at the start and `v` by `v_scale`.
+        /// first one's start, with `u` scaled by the radius at the start (for a sphere, by the sphere's
+        /// radius) and `v` by `v_scale`.
         gap: rumi_core::units::Length,
     },
     /// Zero or several candidate outer loops on a face (spec E3-06, "Topology").
