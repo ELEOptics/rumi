@@ -68,9 +68,10 @@ pub struct MassVolume {
     pub centroid: [f64; 3],
 }
 
-/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030).
+/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030). `boss` and `rational` are in the
+/// class: `coverage.rs` compares both at `MASS_OCCT_BSPLINE_REL`.
 pub fn has_bspline(stem: &str) -> bool {
-    stem == "triplet" || stem.starts_with("Cooke")
+    stem == "triplet" || stem == "boss" || stem == "rational" || stem.starts_with("Cooke")
 }
 
 /// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.

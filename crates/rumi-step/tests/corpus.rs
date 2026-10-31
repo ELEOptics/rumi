@@ -10,7 +10,9 @@ use rumi_core::tolerance::{
 use rumi_validate::BrepChecks;
 
 mod common;
-use common::{MassRecord, MassVolume, Record, Volume, mass_of, read_json, xyz};
+use common::{
+    Mass, MassRecord, MassVolume, Record, Volume, has_bspline, mass_of, mass_within, read_json, xyz,
+};
 
 /// How one STEP file scored against its record.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +97,7 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         ORACLE_BBOX_TESS.length().value(),
         ORACLE_BBOX.length().value(),
     );
-    let rel = if bspline {
+    let rel = if has_bspline(stem) {
         MASS_OCCT_BSPLINE_REL
     } else {
         MASS_OCCT_REL
@@ -128,11 +130,16 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         };
         free.remove(at);
         let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
-        let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
+        let want = |m: &&MassVolume| Mass {
+            area: m.area,
+            volume: m.volume,
+            centroid: m.centroid,
+        };
         let Some(at) = free_mass
             .iter()
-            .position(|m| near(got.area, m.area) && near(got.volume, m.volume))
+            .position(|m| mass_within(&got, &want(m), rel))
         else {
+            let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
             let area_ok = free_mass.iter().any(|m| near(got.area, m.area));
             return Outcome::Mismatched(if area_ok { "volume" } else { "area" });
         };
@@ -246,7 +253,7 @@ fn scores_a_tier_of_fixtures() {
     let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-tier");
     let _ = std::fs::remove_dir_all(&tier);
     std::fs::create_dir_all(&tier).unwrap();
-    for stem in ["bar", "gap"] {
+    for stem in ["bar", "gap", "triplet", "boss"] {
         for ext in ["step", "oracle.json", "mass.json"] {
             let name = format!("{stem}.{ext}");
             std::fs::copy(src.join(&name), tier.join(&name)).unwrap();
@@ -259,12 +266,14 @@ fn scores_a_tier_of_fixtures() {
         .iter()
         .map(|e| (e.file.as_str(), &e.outcome))
         .collect();
-    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert_eq!(outcomes.len(), 4, "{outcomes:?}");
     assert_eq!(outcomes[0], ("bar.step", &Outcome::Matched));
+    assert_eq!(outcomes[1], ("boss.step", &Outcome::Matched));
     assert!(
-        matches!(outcomes[1], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
+        matches!(outcomes[2], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
         "{outcomes:?}"
     );
+    assert_eq!(outcomes[3], ("triplet.step", &Outcome::Matched));
 }
 
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
