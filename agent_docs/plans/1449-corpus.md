@@ -252,6 +252,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-30 [#1489] (user): accept
 - 2026-10-30 headless: CR [#1488] accepted on [#1489]: fix item [#1492] in M1, comment only (row: user, on [#1489]).
 - 2026-10-30 headless: review M1 round 2: 1 blocking (carried [#1474] still open, escalated to the user as a dispute); backlog [#1494], [#1495], [#1496] into M1; [#1493] (scoreboard write) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 [#1497] (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -297,3 +298,4 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1496]: https://github.com/ELEOptics/rumi/issues/1496
 [#1480]: https://github.com/ELEOptics/rumi/issues/1480
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
+[#1497]: https://github.com/ELEOptics/rumi/issues/1497
