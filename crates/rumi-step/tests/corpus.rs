@@ -19,7 +19,7 @@ use common::{
 enum Outcome {
     /// OCCT refused it (`.occt-refused.json`): apart, outside the denominator.
     OcctRefused,
-    /// Counts, bbox, area and volume match the record.
+    /// Counts, bbox, area, volume and centroid match the record.
     Matched,
     /// rumi read it and this field differs: `solids`, `free_curves`, `counts`, `bbox`, `area`, `volume` or `centroid`.
     Mismatched(&'static str),
@@ -190,8 +190,8 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
             return Outcome::Mismatched("bbox");
         };
         let (index, _) = free.remove(at);
-        // The class follows the solid (its pcurves, the file's surfaces), never the file name.
-        let rel = if bspline_class(&solid.brep, &text) {
+        // The class follows the solid (its pcurves), never the file name or the rest of the file.
+        let rel = if bspline_class(&solid.brep) {
             MASS_OCCT_BSPLINE_REL
         } else {
             MASS_OCCT_REL
@@ -402,6 +402,32 @@ fn tolerance_follows_the_solid_not_the_name() {
             ("part.step".to_string(), Outcome::Matched)
         ]
     );
+}
+
+/// `bspline_class` is read per solid: false on every solid of the analytic fixtures, true on every solid of
+/// the B-spline ones, whatever else the file holds.
+///
+/// oracle: fixture `fixtures/step` (`bar`, `cutters`, `sphere`, `two_slab` analytic; `triplet`, `boss`,
+/// `rational` with a B-spline face), classes as `has_bspline` and `coverage.rs` record them
+#[test]
+fn bspline_class_follows_each_solid() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    for (stem, want) in [
+        ("bar", false),
+        ("cutters", false),
+        ("sphere", false),
+        ("two_slab", false),
+        ("triplet", true),
+        ("boss", true),
+        ("rational", true),
+    ] {
+        let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert!(!model.solids.is_empty(), "{stem}");
+        for solid in &model.solids {
+            assert_eq!(bspline_class(&solid.brep), want, "{stem}");
+        }
+    }
 }
 
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,

@@ -75,10 +75,10 @@ pub fn has_bspline(stem: &str) -> bool {
 }
 
 /// The solid-based form of [`has_bspline`] (ADR-0029, ADR-0030): the B-rep has a curved pcurve (degree above 1:
-/// `rumi-step` fits one for a trim it cannot read as a straight uv segment), or the file has a
-/// `B_SPLINE_SURFACE` entity. The file name is never read.
-pub fn bspline_class(brep: &rumi_brep::Brep, text: &str) -> bool {
-    brep.curves2d().iter().any(|c| c.degree() > 1) || text.contains("B_SPLINE_SURFACE")
+/// `rumi-step` fits one for every trim of a B-spline face but a non-rational (1,1) surface's straight edges).
+/// Neither the file name nor the rest of the file is read.
+pub fn bspline_class(brep: &rumi_brep::Brep) -> bool {
+    brep.curves2d().iter().any(|c| c.degree() > 1)
 }
 
 /// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
