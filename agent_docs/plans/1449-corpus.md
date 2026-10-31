@@ -202,6 +202,9 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 | [#882] reuse | Units: the length and plane angle units come from the `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each solid-holding representation (each ABSR built, and each SDR `SHAPE_REPRESENTATION` that lists a solid), bound in `read_with` once those are found, and handed to `Geometry`; a `CONVERSION_BASED_UNIT` scales by its measure times its SI unit, through the existing prefix path (25.4 mm, 2.54 cm, 1.0 mm; one level, else `Units`); solid-holding contexts that disagree are `Units`, an unused context is ignored; `semi_angle` is converted to radians | the file-wide scale kept, checked equal across the solids' contexts, because no corpus file mixes units and a per-solid scale would thread a context through every `Geometry` call; considered the per-solid scale (Non-goals) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `geometry::tests::{inch_bar_is_scaled, centimetre_inch_beside_unused_mm_context_reads, factor_one_millimetre_reads, degree_cone_reads_in_radians, mixed_length_units_are_refused}` | [#902] |
 | [#902] reuse | Chains: `joined_representations` joins an SRR in either order; an SDR's plain `SHAPE_REPRESENTATION` that lists a `MANIFOLD_SOLID_BREP` yields it (with that representation's placements); (the `build` closure at `:189` takes the representation, not only an ABSR); an unreached solid is `Unsupported` with its own entity and id, and an ABSR's `MAPPED_ITEM` with `MAPPED_ITEM` and its own id (`:212`, [#902]'s second half) | both chains and the name in one item because all three are the unreached-solid path of `topology.rs` (`:148-163`, `:189-212`, `:246-273`, `:285-307`) and the name is what the two chains are reported under; considered three items, ruled out as three sequential edits of the same 30 lines | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::{reversed_srr_reads_as_two_slab, solid_in_shape_representation_reads, unreached_solid_names_itself}` | [#1459] |
 | [#1460] | Unskip M2 acceptance tests | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/corpus.rs` | `corpus::no_unit_or_chain_refusals` | all above |
+| [#1511] | CR [#1509], review M2 round 1: `sdr_absrs` takes an SDR only when its `definition` is a `PRODUCT_DEFINITION_SHAPE` (a validation-property SDR on a `SHAPE_ASPECT` is skipped); CTC 5 rd and FTC 9 rd read their product chain | forced (the CR's fix; the definition's type is what separates a product's shape from a validation property). Stop: a reader bug the skip uncovers (FTC 9 rd's loop closure) is a CR, never a looser tolerance | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/corpus.rs` (a new test) | `topology::tests::validation_sdr_is_skipped`, `corpus::no_validation_sdr_refusals` | [#1460] |
+| [#1512] | CR [#1510], review M2 round 1: a solid listed by an SR and by an SRR-joined ABSR is built once (dedupe on the solid item per occurrence, `placed` merged) | forced (the CR's fix: the duplicate is in the item, not the representation) | `crates/rumi-step/src/topology.rs` | `topology::tests::solid_in_sr_and_absr_is_built_once` | [#1511] |
+| [#1513] | Review M2 round 1, finding 4: `si_scale` calls `Geometry::units_err`; its `units` closure is deleted | forced (one constructor of the same error) | `crates/rumi-step/src/geometry.rs` | refactor: the existing `geometry::tests` stay green | [#1512] |
 
 ### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
 
@@ -217,7 +220,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
 
-20 items.
+23 items.
 
 ## Risks and spikes
 
@@ -267,6 +270,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 [#1506] (user): approve
 - 2026-10-31 [#1508] (user): accept
 - 2026-10-31 headless: CR [#1507] accepted on [#1508]: no new item, [#1460] re-dispatched to remove the `#[ignore]` with an exact-guard Edit (row: user, on [#1508]).
+- 2026-10-31 headless: review M2 round 1: 2 blocking, CRs [#1509] (validation-property SDR read as a product chain) and [#1510] (a solid built twice) accepted: reader fix and new tests in `topology.rs`, every invariant kept; fix items [#1511], [#1512]; backlog [#1513] (finding 4) into M2; [#1514] (unit-context fallback vs the spec, Core) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -324,3 +328,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1505]: https://github.com/ELEOptics/rumi/issues/1505
 [#1506]: https://github.com/ELEOptics/rumi/issues/1506
 [#1508]: https://github.com/ELEOptics/rumi/issues/1508
+[#1509]: https://github.com/ELEOptics/rumi/issues/1509
+[#1510]: https://github.com/ELEOptics/rumi/issues/1510
+[#1511]: https://github.com/ELEOptics/rumi/issues/1511
+[#1512]: https://github.com/ELEOptics/rumi/issues/1512
+[#1513]: https://github.com/ELEOptics/rumi/issues/1513
+[#1514]: https://github.com/ELEOptics/rumi/issues/1514
