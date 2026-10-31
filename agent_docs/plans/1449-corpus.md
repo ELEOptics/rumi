@@ -206,6 +206,9 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 | [#1511] | CR [#1509], review M2 round 1: `sdr_absrs` takes an SDR only when its `definition` is a `PRODUCT_DEFINITION_SHAPE` (a validation-property SDR on a `SHAPE_ASPECT` is skipped); CTC 5 rd and FTC 9 rd read their product chain | forced (the CR's fix; the definition's type is what separates a product's shape from a validation property). Stop: a reader bug the skip uncovers (FTC 9 rd's loop closure) is a CR, never a looser tolerance | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/corpus.rs` (a new test) | `topology::tests::validation_sdr_is_skipped`, `corpus::no_validation_sdr_refusals` | [#1516] |
 | [#1512] | CR [#1510], review M2 round 1: a solid listed by an SR and by an SRR-joined ABSR is built once (dedupe on the solid item per occurrence, `placed` merged) | forced (the CR's fix: the duplicate is in the item, not the representation) | `crates/rumi-step/src/topology.rs` | `topology::tests::solid_in_sr_and_absr_is_built_once` | [#1511] |
 | [#1513] | Review M2 round 1, finding 4: `si_scale` calls `Geometry::units_err`; its `units` closure is deleted | forced (one constructor of the same error) | `crates/rumi-step/src/geometry.rs` | refactor: the existing `geometry::tests` stay green | [#1512] |
+| [#1521] | CR [#1517], review M2 round 2: a fitted periodic loop (`periodic_trims`' `Run::Other` branch) closes from whichever trim its `EDGE_LOOP` starts on, the seam included (the chain anchored at a rim trim, or the pcurves shifted by whole periods); a gap still over the tolerance is `LoopNotClosed`, never a debug-checker panic | forced (the CR's fix: [#1516]'s Behaviour, its second half). Stop: never a looser tolerance | `crates/rumi-step/src/topology.rs` | `topology::tests::{periodic_seam_first_loop_closes, unclosable_periodic_loop_is_loop_not_closed}` | [#1513] |
+| [#1522] | CR [#1518], review M2 round 2: `crates/rumi-step/README.md` says an SDR yields a solid only when its definition is a `PRODUCT_DEFINITION_SHAPE` (a validation-property SDR is skipped), and a solid listed by an SR and its SRR-joined ABSR is built once, placements merged | forced (the CR's fix; the README describes [#1511] and [#1512]) | `crates/rumi-step/README.md` | doc only (the gate's site build) | [#1521] |
+| [#1519] | Review M2 round 2, finding 3: `context_units` builds its `Error::Units` with `Geometry::units_err` | forced (one constructor of the same error, as [#1513]) | `crates/rumi-step/src/geometry.rs` | refactor: a pinning test of `context_units`' refusal detail (the pre-commit hook needs a test) | [#1522] |
 
 ### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
 
@@ -221,7 +224,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
 
-24 items.
+27 items.
 
 ## Risks and spikes
 
@@ -273,6 +276,8 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: CR [#1507] accepted on [#1508]: no new item, [#1460] re-dispatched to remove the `#[ignore]` with an exact-guard Edit (row: user, on [#1508]).
 - 2026-10-31 headless: review M2 round 1: 2 blocking, CRs [#1509] (validation-property SDR read as a product chain) and [#1510] (a solid built twice) accepted: reader fix and new tests in `topology.rs`, every invariant kept; fix items [#1511], [#1512]; backlog [#1513] (finding 4) into M2; [#1514] (unit-context fallback vs the spec, Core) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: [#1511] returned `cr`: with the validation SDR skipped, FTC 9 rd panics in the debug checker at a periodic seam (brep trim 273, `rumi-brep/src/lib.rs:308`). CR [#1515] accepted (reader fix, every invariant kept), fix item [#1516] added to M2, [#1511] now `After` [#1516] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 headless: [#1516], [#1511], [#1512], [#1513] done. Review M2 round 2: 2 blocking. CRs [#1517] (a fitted periodic loop starting on its seam still panics; no `LoopNotClosed` path) and [#1518] (README stale after [#1511], [#1512]) accepted: every invariant kept, the README is not Core; fix items [#1521], [#1522] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 headless: backlog [#1519] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1520] (a solid under two products, fix undecided) stays a plain issue. Breaker: rounds 1 and 2 both count 3 (2 blocking + 1 pulled in), one round without a fall.
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -338,3 +343,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1514]: https://github.com/ELEOptics/rumi/issues/1514
 [#1515]: https://github.com/ELEOptics/rumi/issues/1515
 [#1516]: https://github.com/ELEOptics/rumi/issues/1516
+[#1517]: https://github.com/ELEOptics/rumi/issues/1517
+[#1518]: https://github.com/ELEOptics/rumi/issues/1518
+[#1519]: https://github.com/ELEOptics/rumi/issues/1519
+[#1520]: https://github.com/ELEOptics/rumi/issues/1520
+[#1521]: https://github.com/ELEOptics/rumi/issues/1521
+[#1522]: https://github.com/ELEOptics/rumi/issues/1522
