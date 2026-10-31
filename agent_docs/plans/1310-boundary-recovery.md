@@ -197,6 +197,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: [#1447]'s worker's `stale doc: crates/rumi-mesh-tet/tests/recovery.rs:7` (the O3 module doc's "no Steiner node on an `opt:` triangle") filed as no CR, because [#1448] already lists that file and its module doc; its other note, triplet solid 1 not finishing in release after 9 CPU minutes (solid 0: 47 Steiner points), goes to [#1448]'s triplet run (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: [#1448] done; its triplet run in release: solid 0 recovered with 47 Steiner points (0 on `opt:` tags, 47 on brep:8 and brep:12); solid 1 did not finish within about 26 CPU minutes (killed), so solids 2 and up never ran; [#1320] (unskip the triplet) runs next and meets it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 headless: CR [#1467] (from [#1320]'s sixth run, after [#1447] and [#1448]: triplet solid 0 recovers with 47 Steiner points, solid 1 does not return in 12 to 26+ release CPU minutes) accepted as [#1468] in M2, before [#1320], as [#1381] for solid 0: a cycle or slowness is a defect fixed there; a last-resort Steiner step that never converges returns as a CR for the user (kill criterion W / R6) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1471] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -279,3 +280,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1468]: https://github.com/ELEOptics/rumi/issues/1468
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
+[#1471]: https://github.com/ELEOptics/rumi/issues/1471
