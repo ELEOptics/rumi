@@ -19,7 +19,7 @@ enum Outcome {
     OcctRefused,
     /// Counts, bbox, area and volume match the record.
     Matched,
-    /// rumi read it and this field differs: `solids`, `free_curves`, `counts`, `bbox`, `area` or `volume`.
+    /// rumi read it and this field differs: `solids`, `free_curves`, `counts`, `bbox`, `area`, `volume` or `centroid`.
     Mismatched(&'static str),
     /// `rumi_step::read` returned this `Error` variant, on this entity (empty when the variant names none).
     Refused { variant: String, entity: String },
@@ -203,10 +203,12 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         };
         if !mass_within(&got, &want, rel) {
             let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
-            return Outcome::Mismatched(if near(got.area, m.area) {
+            return Outcome::Mismatched(if !near(got.area, m.area) {
+                "area"
+            } else if !near(got.volume, m.volume) {
                 "volume"
             } else {
-                "area"
+                "centroid"
             });
         }
     }
@@ -339,6 +341,29 @@ fn scores_a_tier_of_fixtures() {
         "{outcomes:?}"
     );
     assert_eq!(outcomes[3], ("triplet.step", &Outcome::Matched));
+}
+
+/// A solid whose area and volume pass and whose centroid x is 1 mm off scores `Mismatched("centroid")`.
+///
+/// oracle: reference OCCT `step_import` (`bar.mass.json`), centroid x shifted by 1 mm
+#[test]
+fn mismatch_names_the_centroid() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-centroid");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for ext in ["step", "oracle.json"] {
+        let name = format!("bar.{ext}");
+        std::fs::copy(src.join(&name), tier.join(&name)).unwrap();
+    }
+    let mut mass: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(src.join("bar.mass.json")).unwrap()).unwrap();
+    let x = mass["volumes"][0]["centroid"][0].as_f64().unwrap();
+    mass["volumes"][0]["centroid"][0] = serde_json::json!(x + 1.0);
+    std::fs::write(tier.join("bar.mass.json"), mass.to_string()).unwrap();
+    let entries = score_tier(&tier);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
 }
 
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
