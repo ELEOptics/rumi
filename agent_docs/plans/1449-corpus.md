@@ -189,7 +189,7 @@ or refused by variant and entity) and the totals, and writes `corpus-scoreboard.
 | [#1500] | Review M1 round 3, findings 3, 4: `record_oracle` removes its run directory on every path; the stale-record test asserts the io error, not any `Err` | forced (the header says the run is removed; Gmsh tests fail, never skip) | `crates/rumi-mesh-gmsh/src/record.rs` | `record::a_failed_record_removes_its_run_dir` |  |
 | [#1504] | CR [#1502], review M1 round 4: `bspline_class`'s doc and `bspline_class_follows_each_solid`'s doc name fitted pcurves on analytic faces (`triplet`, `boss`) beside B-spline faces (`rational`) | forced (the CR's fix: doc comments only) | `crates/rumi-step/tests/common/mod.rs`, `crates/rumi-step/tests/corpus.rs` (doc comments) | doc only |  |
 
-### M2: Inch, degree and the two chains read GitHub: `P1449 M2: Units and chains`
+### M2: Inch, degree and the two chains read ✅ done 2026-10-31 GitHub: `P1449 M2: Units and chains`
 
 Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no unreached-solid `Unsupported`
 (FTC 11 rb, CTC 3 rc, CTC 5 rd, FTC 6 rd, FTC 9 rd, FTC 7 rd, FTC 10 rb move to matched or to another refusal);
@@ -282,6 +282,8 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: backlog [#1519] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1520] (a solid under two products, fix undecided) stays a plain issue. Breaker: rounds 1 and 2 both count 3 (2 blocking + 1 pulled in), one round without a fall.
 - 2026-10-31 headless: [#1521] done; its stale doc (`LoopNotClosed`'s `gap`) filed as CR [#1523], accepted (not Core), fix item [#1525]; `snap_into`'s whole-period clamp filed as plain issue [#1524] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: [#1522], [#1519], [#1525] done. Review M2 round 3: 0 blocking, 2 backlog; backlog [#1526] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1527] (the retry's error hides the first `LoopNotClosed`; its test waits on [#1524]) stays a plain issue. Breaker counts: 3, 3, 1 (0 blocking + 1 pulled in).
+- 2026-10-31 headless: [#1526] done. Review M2 round 4: 0 blocking, nothing pulled in.
+- 2026-10-31 headless: M2 accepted: O4's oracle is a machine one (`reference` OCCT through `step_import`, `metamorphic` the unit rewrite), `corpus::no_unit_or_chain_refusals` unskipped and green, committed tier 1 matched / 7 refused with no `Units` and no unreached-solid `Unsupported` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
