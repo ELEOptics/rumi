@@ -52,8 +52,8 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
    `Review M<k> stuck: <table>`. Then you demo and say go.
 4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator first
-   catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge or a
-   roadmap-only conflict is resolved by rule; a code conflict gets one review round; a Core path or a resolution outside
+   catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge needs nothing, and
+   the roadmap's conflicts, and a purely additive conflict in a top-level `tests/` file, are resolved by rule, beside any other conflict (`check` exempts such a file only when HEAD's copy equals the union of both sides' additions recomputed from the parents); a code conflict gets one review round; a Core path or a resolution outside
    the plan's files goes to you), then takes the PR out of draft and marks it ready for review. You review and merge it with a merge commit or a rebase. Never
    squash: that erases the issue-to-commit trail. Headless, when the base branch's roadmap (not the plan branch's)
    gives "Merge a plan PR that `director/merge.sh` accepts" to `director` in its Decision rights, the orchestrator
