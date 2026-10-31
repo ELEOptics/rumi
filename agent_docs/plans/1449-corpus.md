@@ -266,6 +266,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: M1 accepted under `go` on [#1505]: ADR-0034 `accepted` with a Verdict section (Decision as built: points 1, 3, 4 land in M3); closes [#1480] (row: milestone acceptance within the plan).
 - 2026-10-31 [#1506] (user): approve
 - 2026-10-31 [#1508] (user): accept
+- 2026-10-31 headless: CR [#1507] accepted on [#1508]: no new item, [#1460] re-dispatched to remove the `#[ignore]` with an exact-guard Edit (row: user, on [#1508]).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -316,6 +317,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1502]: https://github.com/ELEOptics/rumi/issues/1502
 [#1503]: https://github.com/ELEOptics/rumi/issues/1503
 [#1504]: https://github.com/ELEOptics/rumi/issues/1504
+[#1507]: https://github.com/ELEOptics/rumi/issues/1507
 [#1480]: https://github.com/ELEOptics/rumi/issues/1480
 [#1481]: https://github.com/ELEOptics/rumi/issues/1481
 [#1497]: https://github.com/ELEOptics/rumi/issues/1497
