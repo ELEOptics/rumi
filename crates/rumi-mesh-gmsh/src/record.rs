@@ -29,8 +29,7 @@ pub fn record_oracle(step: &Path, out_dir: &Path) -> Result<Recorded, Error> {
         .into_owned();
     let root = out_dir.join(format!(".{stem}.record-run"));
     let _ = std::fs::remove_dir_all(&root);
-    let result = step_import(step, &root);
-    let out = match result {
+    let out = (|| match step_import(step, &root) {
         Ok((run, _)) => {
             std::fs::copy(
                 run.dir.join("summary.json"),
@@ -56,7 +55,7 @@ pub fn record_oracle(step: &Path, out_dir: &Path) -> Result<Recorded, Error> {
             Ok(Recorded::OcctRefused(text))
         }
         Err(e) => Err(e),
-    };
+    })();
     let _ = std::fs::remove_dir_all(&root);
     out
 }
@@ -127,6 +126,23 @@ mod tests {
         std::fs::copy(fixtures.join("bar.step"), out.join("bar.step")).unwrap();
         // A directory in the stale file's place: `remove_file` fails, and not with NotFound.
         std::fs::create_dir(out.join("bar.occt-refused.json")).unwrap();
+        let r = record_oracle(&out.join("bar.step"), &out);
+        assert!(
+            matches!(&r, Err(Error::Io(e)) if e.kind() != std::io::ErrorKind::NotFound),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_record_removes_its_run_dir() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+        let out = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("rumi-record-oracle-failed-run-dir");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::copy(fixtures.join("bar.step"), out.join("bar.step")).unwrap();
+        std::fs::create_dir(out.join("bar.occt-refused.json")).unwrap();
         assert!(record_oracle(&out.join("bar.step"), &out).is_err());
+        assert!(!out.join(".bar.record-run").exists());
     }
 }
