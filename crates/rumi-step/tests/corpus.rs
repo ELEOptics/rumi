@@ -475,6 +475,21 @@ fn no_unit_or_chain_refusals() {
     assert!(refused.is_empty(), "unit or chain refusals: {refused:?}");
 }
 
+/// No committed-tier file is refused on `PROPERTY_DEFINITION`: a geometric-validation-property SDR is not a product's
+/// solid chain (CR #1509).
+#[test]
+fn no_validation_sdr_refusals() {
+    // oracle: fixture NIST CTC 5 rd and FTC 9 rd, whose validation SDRs (#6622, #5802) name a `PROPERTY_DEFINITION`
+    let entries = score_tier(&corpus_dir());
+    assert!(!entries.is_empty(), "no STEP file in the tier");
+    let refused: Vec<_> = entries
+        .iter()
+        .filter(|e| matches!(&e.outcome, Outcome::Refused { entity, .. } if entity == "PROPERTY_DEFINITION"))
+        .map(|e| (&e.file, &e.outcome))
+        .collect();
+    assert!(refused.is_empty(), "validation SDR refusals: {refused:?}");
+}
+
 /// The scoreboard JSON the committed tier writes names every file of `fixtures/step/nist/` and no other.
 #[test]
 fn scoreboard_is_the_committed_tier() {

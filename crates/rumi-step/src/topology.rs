@@ -153,6 +153,11 @@ fn read_with(
         }
         let product_ref =
             Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?;
+        // A geometric-validation-property SDR names a `PROPERTY_DEFINITION` of a `SHAPE_ASPECT`, not a product's
+        // shape: its representation repeats the solid, and the product chain is another SDR (CR #1509).
+        if !name_of(ix, product_ref).is_ok_and(|n| n == "PRODUCT_DEFINITION_SHAPE") {
+            return Ok(None);
+        }
         let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
         // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
         // `SHAPE_REPRESENTATION_RELATIONSHIP` joins to it (spec E3-06, coverage table). A sketch's
@@ -3239,6 +3244,34 @@ END-ISO-10303-21;
         let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
         assert_eq!(got.occurrence, want.occurrence);
         assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn validation_sdr_is_skipped() {
+        // oracle: metamorphic: two_slab plus a geometric-validation-property SDR (a `PROPERTY_DEFINITION` of a
+        // `SHAPE_ASPECT`, as NIST CTC 5 rd #6622 has) whose `SHAPE_REPRESENTATION` lists the solid #37 reads
+        // as the unmodified file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        text.insert_str(
+            at,
+            "#910 = SHAPE_ASPECT('','solid data',#30,.F.);\n\
+             #911 = PROPERTY_DEFINITION('geometric validation property','',#910);\n\
+             #912 = SHAPE_REPRESENTATION('',(#37),#367);\n\
+             #913 = SHAPE_DEFINITION_REPRESENTATION(#911,#912);\n",
+        );
+        let want = read_fixture("two_slab");
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), want.solids.len());
+        for (g, w) in m.solids.iter().zip(&want.solids) {
+            assert_eq!(g.product, w.product);
+            assert_eq!(g.occurrence, w.occurrence);
+            assert_eq!(bbox(&g.brep), bbox(&w.brep));
+        }
     }
 
     #[test]
