@@ -74,6 +74,13 @@ pub fn has_bspline(stem: &str) -> bool {
     stem == "triplet" || stem == "boss" || stem == "rational" || stem.starts_with("Cooke")
 }
 
+/// The solid-based form of [`has_bspline`] (ADR-0029, ADR-0030): the B-rep has a curved pcurve (degree above 1:
+/// `rumi-step` fits one for a trim it cannot read as a straight uv segment), or the file has a
+/// `B_SPLINE_SURFACE` entity. The file name is never read.
+pub fn bspline_class(brep: &rumi_brep::Brep, text: &str) -> bool {
+    brep.curves2d().iter().any(|c| c.degree() > 1) || text.contains("B_SPLINE_SURFACE")
+}
+
 /// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
 pub fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
     let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);

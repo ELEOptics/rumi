@@ -10,7 +10,9 @@ use rumi_core::tolerance::{
 use rumi_validate::BrepChecks;
 
 mod common;
-use common::{Mass, MassRecord, Record, Volume, has_bspline, mass_of, mass_within, read_json, xyz};
+use common::{
+    Mass, MassRecord, Record, Volume, bspline_class, mass_of, mass_within, read_json, xyz,
+};
 
 /// How one STEP file scored against its record.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,18 +157,12 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         return Outcome::Mismatched("solids");
     }
     // A B-spline face is compared at the tessellation box (spec E3-06), as `cooke_matches_the_oracle` does.
-    let bspline = String::from_utf8_lossy(bytes).contains("B_SPLINE_SURFACE");
+    let text = String::from_utf8_lossy(bytes);
+    let bspline = text.contains("B_SPLINE_SURFACE");
     let (tess, loose) = (
         ORACLE_BBOX_TESS.length().value(),
         ORACLE_BBOX.length().value(),
     );
-    let rel = if has_bspline(stem) {
-        MASS_OCCT_BSPLINE_REL
-    } else {
-        MASS_OCCT_REL
-    }
-    .ratio()
-    .value();
     // `mass.json` lists volumes in `.oracle.json`'s order: a matched volume pairs with the entry at its index.
     let mut free: Vec<(usize, &Volume)> = record.volumes.iter().enumerate().collect();
     for (s, solid) in summary.solids.iter().zip(&model.solids) {
@@ -194,6 +190,14 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
             return Outcome::Mismatched("bbox");
         };
         let (index, _) = free.remove(at);
+        // The class follows the solid (its pcurves, the file's surfaces), never the file name.
+        let rel = if bspline_class(&solid.brep, &text) {
+            MASS_OCCT_BSPLINE_REL
+        } else {
+            MASS_OCCT_REL
+        }
+        .ratio()
+        .value();
         let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
         let m = &masses.volumes[index];
         let want = Mass {
@@ -366,6 +370,38 @@ fn mismatch_names_the_centroid() {
     let entries = score_tier(&tier);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
+}
+
+/// The mass tolerance follows the solid, not the file name: `triplet` copied as `lens` and `boss` copied as
+/// `part` (records renamed with them) score `Matched`, as under their own names.
+///
+/// oracle: reference OCCT `step_import` (`triplet.*` and `boss.*`, copied under other names)
+#[test]
+fn tolerance_follows_the_solid_not_the_name() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-renamed");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for (from, to) in [("triplet", "lens"), ("boss", "part")] {
+        for ext in ["step", "oracle.json", "mass.json"] {
+            std::fs::copy(
+                src.join(format!("{from}.{ext}")),
+                tier.join(format!("{to}.{ext}")),
+            )
+            .unwrap();
+        }
+    }
+    let outcomes: Vec<(String, Outcome)> = score_tier(&tier)
+        .into_iter()
+        .map(|e| (e.file, e.outcome))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("lens.step".to_string(), Outcome::Matched),
+            ("part.step".to_string(), Outcome::Matched)
+        ]
+    );
 }
 
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
