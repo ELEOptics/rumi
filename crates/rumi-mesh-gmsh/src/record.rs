@@ -40,12 +40,12 @@ pub fn record_oracle(step: &Path, out_dir: &Path) -> Result<Recorded, Error> {
                 run.dir.join("mass.json"),
                 out_dir.join(format!("{stem}.mass.json")),
             )?;
-            let _ = std::fs::remove_file(out_dir.join(format!("{stem}.occt-refused.json")));
+            remove_stale(&out_dir.join(format!("{stem}.occt-refused.json")))?;
             Ok(Recorded::Recorded)
         }
         Err(e @ Error::GmshFailed { .. }) => {
             for ext in ["oracle", "mass"] {
-                let _ = std::fs::remove_file(out_dir.join(format!("{stem}.{ext}.json")));
+                remove_stale(&out_dir.join(format!("{stem}.{ext}.json")))?;
             }
             let text = e.to_string();
             let json = serde_json::json!({ "error": text });
@@ -59,6 +59,14 @@ pub fn record_oracle(step: &Path, out_dir: &Path) -> Result<Recorded, Error> {
     };
     let _ = std::fs::remove_dir_all(&root);
     out
+}
+
+/// Removes a stale record; a file that is already absent is fine, any other failure is an error.
+fn remove_stale(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -107,5 +115,18 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["bar.mass.json", "bar.oracle.json"]);
+    }
+
+    #[test]
+    fn a_stale_record_that_cannot_be_removed_is_an_error() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+        let out = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("rumi-record-oracle-unremovable");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::copy(fixtures.join("bar.step"), out.join("bar.step")).unwrap();
+        // A directory in the stale file's place: `remove_file` fails, and not with NotFound.
+        std::fs::create_dir(out.join("bar.occt-refused.json")).unwrap();
+        assert!(record_oracle(&out.join("bar.step"), &out).is_err());
     }
 }
