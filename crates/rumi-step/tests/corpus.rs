@@ -451,7 +451,6 @@ fn committed_tier_scores() {
 /// The refusal's entity is the holding representation today and the solid's own entity (`MANIFOLD_SOLID_BREP`) or
 /// an ABSR's `MAPPED_ITEM` once #902 lands: all four count.
 #[test]
-#[ignore = "#1460: the reader fixes of M2 are not in yet"]
 fn no_unit_or_chain_refusals() {
     let entries = score_tier(&corpus_dir());
     assert!(!entries.is_empty(), "no STEP file in the tier");
