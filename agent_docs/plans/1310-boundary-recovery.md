@@ -200,6 +200,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: CR [#1467] (from [#1320]'s sixth run, after [#1447] and [#1448]: triplet solid 0 recovers with 47 Steiner points, solid 1 does not return in 12 to 26+ release CPU minutes) accepted as [#1468] in M2, before [#1320], as [#1381] for solid 0: a cycle or slowness is a defect fixed there; a last-resort Steiner step that never converges returns as a CR for the user (kill criterion W / R6) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1471] (user): accept
 - 2026-10-30 headless: CR [#1470] (from [#1468]'s measurement: on triplet solid 1 the last-resort Steiner step diverges, missing edges rising by about one per point from 5101 of 12717 before any point) accepted on [#1471]'s answer as [#1472] in M2, a diagnosis of the 5101 missing edges within the current spec; [#1468] now runs after it; a spec, ADR or oracle change returns as its own question with that evidence (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-30 [#1483] (user): accept d
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -285,3 +286,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1471]: https://github.com/ELEOptics/rumi/issues/1471
 [#1470]: https://github.com/ELEOptics/rumi/issues/1470
 [#1472]: https://github.com/ELEOptics/rumi/issues/1472
+[#1483]: https://github.com/ELEOptics/rumi/issues/1483
