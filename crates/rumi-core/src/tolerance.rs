@@ -268,9 +268,12 @@ pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
 /// of 8 is off by 2.3e-10, with 2 by 1.5e-7, with none by 9e-5.
 pub const MASS_OCCT_REL: RelTol = RelTol(Ratio::new(1e-10));
 
-/// The same comparison for a solid with a B-spline face or a fitted pcurve, which includes `triplet`.
-/// 1e-2 (dimensionless), twice the worst residual measured (5.0e-3, a Cooke lens centroid coordinate;
-/// 7.8e-4 in volume). Two causes (CR #1018, ADR-0029): `rumi-step`'s cubic fit of a planar face's circle
+/// The same comparison for a solid with a B-spline face or a fitted pcurve, which includes `triplet`, `boss`
+/// and `rational`. 1e-2 (dimensionless), twice the worst residual measured (5.0e-3, a Cooke lens centroid
+/// coordinate; 7.8e-4 in volume). `boss` and `rational` are far under it, in the same form
+/// `|rumi - occt| / max(1, |occt|)` against `fixtures/step/<stem>.mass.json`: `boss` worst 3.5e-5 (centroid z;
+/// 4.8e-6 in area, 2.6e-6 in volume), `rational` worst 2.7e-7 (area; 1.3e-8 in volume, 5.4e-8 in centroid z).
+/// Two causes (CR #1018, ADR-0029): `rumi-step`'s cubic fit of a planar face's circle
 /// pcurves on `triplet` (about 5e-4 mm off the circle), and OCCT's default GProp on the Cooke lenses, the
 /// less accurate side (lens 1: a Gmsh surface mesh extrapolated as h^2 gives 606.712 mm^3, rumi 606.715,
 /// OCCT 607.140).
