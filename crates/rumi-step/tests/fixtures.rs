@@ -12,32 +12,10 @@ use rumi_core::tolerance::{
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
-/// The fields of `<stem>.oracle.json` the comparison reads (`rumi-mesh-gmsh`'s `StepSummary` writes it).
-#[derive(Debug, Deserialize)]
-struct Record {
-    free_curves: usize,
-    volumes: Vec<Volume>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Volume {
-    faces: usize,
-    edges: usize,
-    degenerate_edges: usize,
-    bbox: Bbox,
-    #[serde(default)]
-    tessellation_bbox: Option<Bbox>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Bbox {
-    min: [f64; 3],
-    max: [f64; 3],
-}
-
-fn xyz(p: rumi_core::units::Point3) -> [f64; 3] {
-    [p.x.value(), p.y.value(), p.z.value()]
-}
+mod common;
+use common::{
+    Mass, MassRecord, MassVolume, Record, Volume, has_bspline, mass_of, mass_within, xyz,
+};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
@@ -229,40 +207,6 @@ fn cooke_matches_the_oracle() {
 // Plan #965 O4 and O5: mass properties against OCCT and Onshape (`<stem>.mass.json` from `step_import`, #976;
 // `<stem>.props.json` from the user's Onshape, #978).
 
-/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm) as plain numbers.
-#[derive(Debug, Clone, Copy)]
-struct Mass {
-    area: f64,
-    volume: f64,
-    centroid: [f64; 3],
-}
-
-fn mass_of(brep: &rumi_brep::Brep, solid: rumi_brep::SolidId) -> Mass {
-    let m = rumi_brep::mass::properties(brep, solid).expect("mass properties");
-    Mass {
-        area: m.area.value(),
-        volume: m.volume.value(),
-        centroid: [
-            m.centroid.x.value(),
-            m.centroid.y.value(),
-            m.centroid.z.value(),
-        ],
-    }
-}
-
-/// `<stem>.mass.json`, recorded by `step_import` (#976): one entry per OCCT volume, in `.oracle.json`'s order.
-#[derive(Debug, Deserialize)]
-struct MassRecord {
-    volumes: Vec<MassVolume>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MassVolume {
-    area: f64,
-    volume: f64,
-    centroid: [f64; 3],
-}
-
 /// `<stem>.props.json` entry (`agent_docs/oracles/onshape-manual.md` step 4).
 #[derive(Debug, Deserialize)]
 struct Props {
@@ -280,19 +224,6 @@ const STEMS: [&str; 7] = [
     "sphere",
     "Cooke Triplet Barrel Demo",
 ];
-
-/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030).
-fn has_bspline(stem: &str) -> bool {
-    stem == "triplet" || stem.starts_with("Cooke")
-}
-
-/// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
-fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
-    let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
-    near(got.area, want.area)
-        && near(got.volume, want.volume)
-        && (0..3).all(|a| near(got.centroid[a], want.centroid[a]))
-}
 
 /// The table of the demo: rumi, OCCT, Onshape, one block per fixture solid (printed under `--nocapture`).
 fn print_row(stem: &str, product: &str, source: &str, got: &Mass, want: &Mass) {

@@ -2,6 +2,257 @@
 //!
 //! oracle: reference OCCT through `step_import` (rumi-mesh-gmsh), recorded beside each model
 
+use std::path::{Path, PathBuf};
+
+use rumi_core::tolerance::{
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_TESS,
+};
+use rumi_validate::BrepChecks;
+
+mod common;
+use common::{MassRecord, MassVolume, Record, Volume, mass_of, read_json, xyz};
+
+/// How one STEP file scored against its record.
+#[derive(Debug, Clone, PartialEq)]
+enum Outcome {
+    /// OCCT refused it (`.occt-refused.json`): apart, outside the denominator.
+    OcctRefused,
+    /// Counts, bbox, area and volume match the record.
+    Matched,
+    /// rumi read it and this field differs: `solids`, `free_curves`, `counts`, `bbox`, `area` or `volume`.
+    Mismatched(&'static str),
+    /// `rumi_step::read` returned this `Error` variant, on this entity (empty when the variant names none).
+    Refused { variant: String, entity: String },
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    file: String,
+    /// `FILE_NAME`'s originating system.
+    system: String,
+    outcome: Outcome,
+}
+
+/// The originating system of a Part 21 header: `FILE_NAME`'s last-but-one string.
+fn originating_system(text: &str) -> String {
+    let Some(at) = text.find("FILE_NAME") else {
+        return "(none)".into();
+    };
+    let end = text[at..].find(");").map_or(text.len(), |e| at + e);
+    // Odd segments of a split at `'` are the string values.
+    let strings: Vec<&str> = text[at..end].split('\'').skip(1).step_by(2).collect();
+    match strings.len().checked_sub(2).map(|k| strings[k].trim()) {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => "(unknown)".into(),
+    }
+}
+
+/// `Error`'s variant name and the entity it names.
+fn describe(e: &rumi_step::Error) -> (String, String) {
+    let dbg = format!("{e:?}");
+    let variant = dbg
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let entity = match e {
+        rumi_step::Error::Unsupported { entity, .. } => entity.clone(),
+        rumi_step::Error::BadParameter { entity, .. } => (*entity).to_string(),
+        rumi_step::Error::Brep(b) => format!("{b:?}")
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    };
+    (variant, entity)
+}
+
+/// Score one readable model against `<stem>.oracle.json` and `<stem>.mass.json` in `dir`.
+fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
+    let model = match rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks) {
+        Ok(m) => m,
+        Err(e) => {
+            let (variant, entity) = describe(&e);
+            return Outcome::Refused { variant, entity };
+        }
+    };
+    let record: Record = read_json(dir, &format!("{stem}.oracle.json"));
+    let masses: MassRecord = read_json(dir, &format!("{stem}.mass.json"));
+    let Ok(summary) = model.summary() else {
+        return Outcome::Mismatched("counts");
+    };
+    if summary.free_curves != record.free_curves {
+        return Outcome::Mismatched("free_curves");
+    }
+    if summary.solids.len() != record.volumes.len() || summary.solids.len() != masses.volumes.len()
+    {
+        return Outcome::Mismatched("solids");
+    }
+    // A B-spline face is compared at the tessellation box (spec E3-06), as `cooke_matches_the_oracle` does.
+    let bspline = String::from_utf8_lossy(bytes).contains("B_SPLINE_SURFACE");
+    let (tess, loose) = (
+        ORACLE_BBOX_TESS.length().value(),
+        ORACLE_BBOX.length().value(),
+    );
+    let rel = if bspline {
+        MASS_OCCT_BSPLINE_REL
+    } else {
+        MASS_OCCT_REL
+    }
+    .ratio()
+    .value();
+    let mut free: Vec<&Volume> = record.volumes.iter().collect();
+    let mut free_mass: Vec<&MassVolume> = masses.volumes.iter().collect();
+    for (s, solid) in summary.solids.iter().zip(&model.solids) {
+        let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+        let counts = |v: &&Volume| v.faces == s.faces && v.edges - v.degenerate_edges == s.edges;
+        let boxed = |v: &&Volume| {
+            (0..3).all(|a| {
+                if bspline {
+                    let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
+                    (lo[a] - t.min[a]).abs() <= tess
+                        && (hi[a] - t.max[a]).abs() <= tess
+                        && lo[a] >= v.bbox.min[a] - loose
+                        && hi[a] <= v.bbox.max[a] + loose
+                } else {
+                    (lo[a] - v.bbox.min[a]).abs() <= loose && (hi[a] - v.bbox.max[a]).abs() <= loose
+                }
+            })
+        };
+        if !free.iter().any(counts) {
+            return Outcome::Mismatched("counts");
+        }
+        let Some(at) = free.iter().position(|v| counts(v) && boxed(v)) else {
+            return Outcome::Mismatched("bbox");
+        };
+        free.remove(at);
+        let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
+        let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
+        let Some(at) = free_mass
+            .iter()
+            .position(|m| near(got.area, m.area) && near(got.volume, m.volume))
+        else {
+            let area_ok = free_mass.iter().any(|m| near(got.area, m.area));
+            return Outcome::Mismatched(if area_ok { "volume" } else { "area" });
+        };
+        free_mass.remove(at);
+    }
+    Outcome::Matched
+}
+
+/// Score every `.stp`/`.step` in `dir`, in file-name order.
+fn score_tier(dir: &Path) -> Vec<Entry> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|e| e.unwrap().path())
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("stp" | "step")))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let outcome = if dir.join(format!("{stem}.occt-refused.json")).exists() {
+                Outcome::OcctRefused
+            } else {
+                score_model(dir, &stem, &bytes)
+            };
+            Entry {
+                file: path.file_name().unwrap().to_string_lossy().into_owned(),
+                system: originating_system(&String::from_utf8_lossy(&bytes)),
+                outcome,
+            }
+        })
+        .collect()
+}
+
+/// The tier to score: `RUMI_CORPUS`, else `fixtures/step/nist`.
+#[allow(dead_code)] // read by `committed_tier_scores` (#1457)
+fn corpus_dir() -> PathBuf {
+    std::env::var_os("RUMI_CORPUS").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist"),
+        PathBuf::from,
+    )
+}
+
+/// The summary as JSON (per file, and per originating system) and as a printed table.
+fn scoreboard(entries: &[Entry]) -> serde_json::Value {
+    use serde_json::json;
+    let kind = |o: &Outcome| match o {
+        Outcome::OcctRefused => "occt_refused",
+        Outcome::Matched => "matched",
+        Outcome::Mismatched(_) => "mismatched",
+        Outcome::Refused { .. } => "refused",
+    };
+    let mut systems = std::collections::BTreeMap::<&str, [usize; 4]>::new();
+    for e in entries {
+        let row = systems.entry(&e.system).or_default();
+        row[["matched", "mismatched", "refused", "occt_refused"]
+            .iter()
+            .position(|k| *k == kind(&e.outcome))
+            .unwrap()] += 1;
+    }
+    println!(
+        "{:<28} {:>7} {:>10} {:>8} {:>12}",
+        "system", "matched", "mismatched", "refused", "occt-refused"
+    );
+    for (s, r) in &systems {
+        println!("{s:<28} {:>7} {:>10} {:>8} {:>12}", r[0], r[1], r[2], r[3]);
+    }
+    for e in entries {
+        println!("{:<44} {:?}", e.file, e.outcome);
+    }
+    json!({
+        "systems": systems.iter().map(|(s, r)| json!({
+            "system": s, "matched": r[0], "mismatched": r[1], "refused": r[2], "occt_refused": r[3],
+        })).collect::<Vec<_>>(),
+        "files": entries.iter().map(|e| {
+            let detail = match &e.outcome {
+                Outcome::Mismatched(f) => json!({ "field": f }),
+                Outcome::Refused { variant, entity } => json!({ "variant": variant, "entity": entity }),
+                _ => json!({}),
+            };
+            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "detail": detail })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// A tier of `bar` and `gap` (copied from `fixtures/step`): `bar` is matched and `gap` is refused by
+/// `Error::Brep`, as `tests/gap.rs` asserts; the scoreboard JSON is written.
+///
+/// oracle: reference OCCT `step_import` (`bar.oracle.json`, `bar.mass.json`; `gap.*`)
+#[test]
+fn scores_a_tier_of_fixtures() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-tier");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for stem in ["bar", "gap"] {
+        for ext in ["step", "oracle.json", "mass.json"] {
+            let name = format!("{stem}.{ext}");
+            std::fs::copy(src.join(&name), tier.join(&name)).unwrap();
+        }
+    }
+    let entries = score_tier(&tier);
+    let json = scoreboard(&entries);
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-scoreboard.json");
+    std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+
+    let outcomes: Vec<(&str, &Outcome)> = entries
+        .iter()
+        .map(|e| (e.file.as_str(), &e.outcome))
+        .collect();
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert_eq!(outcomes[0], ("bar.step", &Outcome::Matched));
+    assert!(
+        matches!(outcomes[1], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
+        "{outcomes:?}"
+    );
+    assert!(out.exists());
+}
+
 /// Every model of `fixtures/step/nist/` OCCT reads is matched or refused with a typed `Error`,
 /// none reads and mismatches, and the scoreboard JSON is written.
 #[test]

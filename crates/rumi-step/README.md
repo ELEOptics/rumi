@@ -64,7 +64,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   through its `pub(crate)` instance map).
 
 ## Test
-`cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
+`cargo test -p rumi-step`. `tests/corpus.rs` scores every `.stp`/`.step` of a tier (`RUMI_CORPUS`, default `fixtures/step/nist`) against its `step_import` records: OCCT-refused (apart), matched, mismatched (the field), or refused by `Error` variant and entity, per `FILE_NAME` originating system; it prints a table and writes `corpus-scoreboard.json` to `CARGO_TARGET_TMPDIR` (`target/tmp`). `tests/common/mod.rs` holds the record types and comparison helpers `fixtures.rs` and `corpus.rs` share. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
 `Check::BREP`, then faces, edges and bbox matched one to one per solid)
 and reads the recorded `fixtures/step/<stem>.oracle.json`. `tests/coverage.rs` holds plan #1366's O1-O3:
 `boss` and `rational` match `<stem>.oracle.json` and `<stem>.mass.json`; a whole torus (closed in `u` and `v`) is refused as
