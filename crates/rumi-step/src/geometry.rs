@@ -90,11 +90,9 @@ impl<'a> Geometry<'a> {
             };
             match found {
                 Some((first, v)) if v != u => {
-                    return Err(Error::Units {
-                        detail: format!(
-                            "solid-holding contexts #{first} and #{ctx} declare different units"
-                        ),
-                    });
+                    return Err(Geometry::units_err(&format!(
+                        "solid-holding contexts #{first} and #{ctx} declare different units"
+                    )));
                 }
                 Some(_) => {}
                 None => found = Some((ctx, u)),
@@ -1131,6 +1129,30 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(e, Error::Units { .. }), "{e:?}");
+    }
+
+    // oracle: by construction, context_units' refusal names both contexts (#1519)
+    #[test]
+    fn context_units_mixed_detail() {
+        let slab = fixture("two_slab.step");
+        let mm = "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+        let text = slab.replace(
+            mm,
+            "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );",
+        );
+        let e = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap_err();
+        let Error::Units { detail } = e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(
+            detail,
+            "solid-holding contexts #367 and #716 declare different units"
+        );
     }
 
     // oracle: by construction, si_scale's three refusal arms (#1513)
