@@ -140,8 +140,9 @@ fn read_with(
     let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
     let mut reports = Vec::new();
-    // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
-    let mut built_absrs: HashSet<u64> = HashSet::new();
+    // A solid item listed by two representations (an SR and the ABSR an SRR joins to it, or an ABSR reached by
+    // two SDRs) is one solid: built once, with the placements of every representation that lists it (CR #1510).
+    let mut built_items: HashSet<u64> = HashSet::new();
     // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
     // to it). The placement belongs to those, not to the first SDR in file order.
     let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, u64, Vec<u64>)>, Error> {
@@ -190,6 +191,26 @@ fn read_with(
             }
         }
     }
+    let rep_kind = |rep: u64| -> Result<&'static str, Error> {
+        Ok(
+            if name_of(ix, rep)? == "ADVANCED_BREP_SHAPE_REPRESENTATION" {
+                "ADVANCED_BREP_SHAPE_REPRESENTATION"
+            } else {
+                "SHAPE_REPRESENTATION"
+            },
+        )
+    };
+    // Per listed item, the representations that list it, in representation order.
+    let mut listing: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut listers: Vec<u64> = reaching.keys().copied().collect();
+    listers.sort_unstable();
+    for rep in listers {
+        let kind = rep_kind(rep)?;
+        let items = entity(ix, rep, kind)?;
+        for item in references(rep, kind, items, 1)? {
+            listing.entry(item).or_default().push(rep);
+        }
+    }
     // The units of the solid-holding representations' contexts (spec E3-06, "Units and placements"), in
     // representation order so a disagreement names the same context every time.
     let mut holders: Vec<u64> = reaching.keys().copied().collect();
@@ -215,27 +236,9 @@ fn read_with(
         }
         let product = product_name(ix, product_ref)?;
         for rep in absrs {
-            if !built_absrs.insert(rep) {
-                continue;
-            }
             let is_absr = name_of(ix, rep)? == "ADVANCED_BREP_SHAPE_REPRESENTATION";
-            let kind = if is_absr {
-                "ADVANCED_BREP_SHAPE_REPRESENTATION"
-            } else {
-                "SHAPE_REPRESENTATION"
-            };
+            let kind = rep_kind(rep)?;
             let items = entity(ix, rep, kind)?;
-            // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
-            // placements"). The placements of every representation that reaches the ABSR, and of the ABSR id
-            // itself, are merged by NAUO.
-            let mut placed: Vec<&(Placement, u64)> = Vec::new();
-            for key in reaching[&rep].iter().chain(std::iter::once(&rep)) {
-                for p in placements.get(key).into_iter().flatten() {
-                    if !placed.iter().any(|q| q.1 == p.1) {
-                        placed.push(p);
-                    }
-                }
-            }
             for item in references(rep, kind, items, 1)? {
                 match name_of(ix, item)? {
                     "MANIFOLD_SOLID_BREP" => {}
@@ -252,6 +255,22 @@ fn read_with(
                         });
                     }
                     _ => continue,
+                }
+                if !built_items.insert(item) {
+                    continue;
+                }
+                // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
+                // placements"). The placements of every representation that reaches a representation listing
+                // the item, and of those representations themselves, are merged by NAUO.
+                let mut placed: Vec<&(Placement, u64)> = Vec::new();
+                for lister in &listing[&item] {
+                    for key in reaching[lister].iter().chain(std::iter::once(lister)) {
+                        for p in placements.get(key).into_iter().flatten() {
+                            if !placed.iter().any(|q| q.1 == p.1) {
+                                placed.push(p);
+                            }
+                        }
+                    }
                 }
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops) = match tr {
@@ -3152,6 +3171,27 @@ END-ISO-10303-21;
                 assert!((got - want).abs() <= tol, "{}: {lo:?} {hi:?}", s.product);
             }
         }
+    }
+
+    #[test]
+    fn solid_in_sr_and_absr_is_built_once() {
+        // oracle: CR #1510, by construction: two_slab's SDR #29 names SR #900 listing the same MSB #37 as
+        // the ABSR #36 an SRR joins it to; real writers list one MSB in both. One metal solid, not two.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let bad = text.replace(
+            "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+            "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#11,#37),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);",
+        );
+        assert_ne!(bad, text);
+        let m = read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let names: Vec<_> = m.solids.iter().map(|s| s.product.as_str()).collect();
+        assert_eq!(names, ["metal", "glass"]);
     }
 
     #[test]
