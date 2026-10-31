@@ -446,6 +446,36 @@ fn committed_tier_scores() {
     assert!(out.exists());
 }
 
+/// On the scored tier no model is refused with `Error::Units` (a conversion-based length or angle unit), nor with
+/// `Unsupported` for a solid no product reaches under an ABSR-first SRR or an SDR's plain `SHAPE_REPRESENTATION`.
+/// The refusal's entity is the holding representation today and the solid's own entity (`MANIFOLD_SOLID_BREP`) or
+/// an ABSR's `MAPPED_ITEM` once #902 lands: all four count.
+#[test]
+#[ignore = "#1460: the reader fixes of M2 are not in yet"]
+fn no_unit_or_chain_refusals() {
+    let entries = score_tier(&corpus_dir());
+    assert!(!entries.is_empty(), "no STEP file in the tier");
+    let refused: Vec<_> = entries
+        .iter()
+        .filter(|e| match &e.outcome {
+            Outcome::Refused { variant, entity } => {
+                variant == "Units"
+                    || (variant == "Unsupported"
+                        && matches!(
+                            entity.as_str(),
+                            "ADVANCED_BREP_SHAPE_REPRESENTATION"
+                                | "SHAPE_REPRESENTATION"
+                                | "MANIFOLD_SOLID_BREP"
+                                | "MAPPED_ITEM"
+                        ))
+            }
+            _ => false,
+        })
+        .map(|e| (&e.file, &e.outcome))
+        .collect();
+    assert!(refused.is_empty(), "unit or chain refusals: {refused:?}");
+}
+
 /// The scoreboard JSON the committed tier writes names every file of `fixtures/step/nist/` and no other.
 #[test]
 fn scoreboard_is_the_committed_tier() {
