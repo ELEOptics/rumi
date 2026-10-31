@@ -10,9 +10,7 @@ use rumi_core::tolerance::{
 use rumi_validate::BrepChecks;
 
 mod common;
-use common::{
-    Mass, MassRecord, MassVolume, Record, Volume, has_bspline, mass_of, mass_within, read_json, xyz,
-};
+use common::{Mass, MassRecord, Record, Volume, has_bspline, mass_of, mass_within, read_json, xyz};
 
 /// How one STEP file scored against its record.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,12 +102,14 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
     }
     .ratio()
     .value();
-    let mut free: Vec<&Volume> = record.volumes.iter().collect();
-    let mut free_mass: Vec<&MassVolume> = masses.volumes.iter().collect();
+    // `mass.json` lists volumes in `.oracle.json`'s order: a matched volume pairs with the entry at its index.
+    let mut free: Vec<(usize, &Volume)> = record.volumes.iter().enumerate().collect();
     for (s, solid) in summary.solids.iter().zip(&model.solids) {
         let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
-        let counts = |v: &&Volume| v.faces == s.faces && v.edges - v.degenerate_edges == s.edges;
-        let boxed = |v: &&Volume| {
+        let counts = |&(_, v): &(usize, &Volume)| {
+            v.faces == s.faces && v.edges - v.degenerate_edges == s.edges
+        };
+        let boxed = |&(_, v): &(usize, &Volume)| {
             (0..3).all(|a| {
                 if bspline {
                     let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
@@ -128,22 +128,22 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         let Some(at) = free.iter().position(|v| counts(v) && boxed(v)) else {
             return Outcome::Mismatched("bbox");
         };
-        free.remove(at);
+        let (index, _) = free.remove(at);
         let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
-        let want = |m: &&MassVolume| Mass {
+        let m = &masses.volumes[index];
+        let want = Mass {
             area: m.area,
             volume: m.volume,
             centroid: m.centroid,
         };
-        let Some(at) = free_mass
-            .iter()
-            .position(|m| mass_within(&got, &want(m), rel))
-        else {
+        if !mass_within(&got, &want, rel) {
             let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
-            let area_ok = free_mass.iter().any(|m| near(got.area, m.area));
-            return Outcome::Mismatched(if area_ok { "volume" } else { "area" });
-        };
-        free_mass.remove(at);
+            return Outcome::Mismatched(if near(got.area, m.area) {
+                "volume"
+            } else {
+                "area"
+            });
+        }
     }
     Outcome::Matched
 }
@@ -349,4 +349,48 @@ fn nist_records_cover_every_file() {
         }
     }
     assert!(steps > 0, "no STEP file in {}", dir.display());
+}
+
+/// A copied tier scores `OcctRefused` for a model with a `.occt-refused.json`, `Mismatched("counts")` for a
+/// record with one face count off by one, and `Mismatched` for a `mass.json` whose entries 2 and 3 are
+/// swapped (each volume pairs with the entry at its own index, not with any free one).
+///
+/// oracle: metamorphic (an edited copy of the OCCT record in `fixtures/step`; the edit decides the expected outcome)
+#[test]
+fn scores_occt_refused_and_mismatched() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-tier-edited");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    let copy = |from: &str, to: &str| std::fs::copy(src.join(from), tier.join(to)).unwrap();
+    let edit = |name: &str, f: &dyn Fn(&mut serde_json::Value)| {
+        let path = tier.join(name);
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        f(&mut json);
+        std::fs::write(&path, json.to_string()).unwrap();
+    };
+    copy("bar.step", "x.step");
+    std::fs::write(tier.join("x.occt-refused.json"), "{}").unwrap();
+    for ext in ["step", "oracle.json", "mass.json"] {
+        copy(&format!("bar.{ext}"), &format!("bar.{ext}"));
+        copy(&format!("triplet.{ext}"), &format!("triplet.{ext}"));
+    }
+    edit("bar.oracle.json", &|j| j["volumes"][0]["faces"] = 7.into());
+    edit("triplet.mass.json", &|j| {
+        j["volumes"].as_array_mut().unwrap().swap(1, 2)
+    });
+    let outcomes: Vec<(String, Outcome)> = score_tier(&tier)
+        .into_iter()
+        .map(|e| (e.file, e.outcome))
+        .collect();
+    assert_eq!(
+        outcomes[0],
+        ("bar.step".into(), Outcome::Mismatched("counts"))
+    );
+    assert_eq!(
+        outcomes[1],
+        ("triplet.step".into(), Outcome::Mismatched("area"))
+    );
+    assert_eq!(outcomes[2], ("x.step".into(), Outcome::OcctRefused));
 }
