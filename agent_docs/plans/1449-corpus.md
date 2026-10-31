@@ -210,6 +210,7 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 | [#1522] | CR [#1518], review M2 round 2: `crates/rumi-step/README.md` says an SDR yields a solid only when its definition is a `PRODUCT_DEFINITION_SHAPE` (a validation-property SDR is skipped), and a solid listed by an SR and its SRR-joined ABSR is built once, placements merged | forced (the CR's fix; the README describes [#1511] and [#1512]) | `crates/rumi-step/README.md` | doc only (the gate's site build) | [#1521] |
 | [#1519] | Review M2 round 2, finding 3: `context_units` builds its `Error::Units` with `Geometry::units_err` | forced (one constructor of the same error, as [#1513]) | `crates/rumi-step/src/geometry.rs` | refactor: a pinning test of `context_units`' refusal detail (the pre-commit hook needs a test) | [#1522] |
 | [#1525] | CR [#1523], stale doc found by [#1521]: `Error::LoopNotClosed`'s `gap` doc names both meanings, the circle paths' full turn and the fitted path's measured gap in mm | forced (the CR's fix; the doc describes [#1521]) | `crates/rumi-step/src/lib.rs` (doc comments only) | doc only (rustdoc `-D warnings`) | [#1519] |
+| [#1526] | Review M2 round 3, finding 1: `LoopNotClosed`'s `gap` doc says a sphere's `u` is scaled by the sphere's radius (an upper bound), not the radius at the start | the doc follows the code because the checker refuses any real uv gap, so only the reported number differs; considered `r cos(lat)` in `periodic_trims`, ruled out as a code change and a test for a number no decision reads | `crates/rumi-step/src/lib.rs` (doc comments only) | doc only (rustdoc `-D warnings`) | [#1525] |
 
 ### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
 
@@ -225,7 +226,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
 
-28 items.
+29 items.
 
 ## Risks and spikes
 
@@ -280,6 +281,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: [#1516], [#1511], [#1512], [#1513] done. Review M2 round 2: 2 blocking. CRs [#1517] (a fitted periodic loop starting on its seam still panics; no `LoopNotClosed` path) and [#1518] (README stale after [#1511], [#1512]) accepted: every invariant kept, the README is not Core; fix items [#1521], [#1522] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: backlog [#1519] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1520] (a solid under two products, fix undecided) stays a plain issue. Breaker: rounds 1 and 2 both count 3 (2 blocking + 1 pulled in), one round without a fall.
 - 2026-10-31 headless: [#1521] done; its stale doc (`LoopNotClosed`'s `gap`) filed as CR [#1523], accepted (not Core), fix item [#1525]; `snap_into`'s whole-period clamp filed as plain issue [#1524] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 headless: [#1522], [#1519], [#1525] done. Review M2 round 3: 0 blocking, 2 backlog; backlog [#1526] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1527] (the retry's error hides the first `LoopNotClosed`; its test waits on [#1524]) stays a plain issue. Breaker counts: 3, 3, 1 (0 blocking + 1 pulled in).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -354,3 +356,5 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1523]: https://github.com/ELEOptics/rumi/issues/1523
 [#1524]: https://github.com/ELEOptics/rumi/issues/1524
 [#1525]: https://github.com/ELEOptics/rumi/issues/1525
+[#1526]: https://github.com/ELEOptics/rumi/issues/1526
+[#1527]: https://github.com/ELEOptics/rumi/issues/1527
