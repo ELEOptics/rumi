@@ -161,7 +161,7 @@ degree units (8 + 1 files) and the solids the reader finds no product for (7 fil
 
 ## Milestones
 
-### M1: The committed tier, scored GitHub: `P1449 M1: Committed tier`
+### M1: The committed tier, scored ✅ done 2026-10-31 GitHub: `P1449 M1: Committed tier`
 
 Demo: `cargo test -p rumi-step --test corpus -- --nocapture` prints one line per NIST file (OCCT refused, matched,
 or refused by variant and entity) and the totals, and writes `corpus-scoreboard.json` under
@@ -260,6 +260,8 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: dispute [#1497] applied: CR [#1474] stays `cr:accepted`; new fix item [#1498] in M1; M1 is reviewed again after it lands (row: user, on [#1497]).
 - 2026-10-31 headless: review M1 round 3: 0 blocking, carried [#1473], [#1474], [#1488] resolved; backlog [#1499] (findings 1, 2, 6) and [#1500] (findings 3, 4) into M1; [#1501] (`fixtures.rs` routing) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: review M1 round 4: 1 blocking, CR [#1502] (doc comments name the wrong reason for `triplet` and `boss`) accepted: test doc only, every invariant kept; fix item [#1504]; [#1503] (duplicate Gmsh test setup) stays a plain issue (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 headless: review M1 round 5: 0 blocking, nothing pulled in; CRs [#1473], [#1474], [#1488], [#1502] resolved (fixed by [#1475], [#1476] and [#1498], [#1492], [#1504]).
+- 2026-10-31 headless: M1 demo escalated, not accepted: O2's oracle is `user` and M1 exercised ADR-0034 (`proposed`) (row: milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
