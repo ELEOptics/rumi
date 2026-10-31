@@ -209,6 +209,7 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 | [#1521] | CR [#1517], review M2 round 2: a fitted periodic loop (`periodic_trims`' `Run::Other` branch) closes from whichever trim its `EDGE_LOOP` starts on, the seam included (the chain anchored at a rim trim, or the pcurves shifted by whole periods); a gap still over the tolerance is `LoopNotClosed`, never a debug-checker panic | forced (the CR's fix: [#1516]'s Behaviour, its second half). Stop: never a looser tolerance | `crates/rumi-step/src/topology.rs` | `topology::tests::{periodic_seam_first_loop_closes, unclosable_periodic_loop_is_loop_not_closed}` | [#1513] |
 | [#1522] | CR [#1518], review M2 round 2: `crates/rumi-step/README.md` says an SDR yields a solid only when its definition is a `PRODUCT_DEFINITION_SHAPE` (a validation-property SDR is skipped), and a solid listed by an SR and its SRR-joined ABSR is built once, placements merged | forced (the CR's fix; the README describes [#1511] and [#1512]) | `crates/rumi-step/README.md` | doc only (the gate's site build) | [#1521] |
 | [#1519] | Review M2 round 2, finding 3: `context_units` builds its `Error::Units` with `Geometry::units_err` | forced (one constructor of the same error, as [#1513]) | `crates/rumi-step/src/geometry.rs` | refactor: a pinning test of `context_units`' refusal detail (the pre-commit hook needs a test) | [#1522] |
+| [#1525] | CR [#1523], stale doc found by [#1521]: `Error::LoopNotClosed`'s `gap` doc names both meanings, the circle paths' full turn and the fitted path's measured gap in mm | forced (the CR's fix; the doc describes [#1521]) | `crates/rumi-step/src/lib.rs` (doc comments only) | doc only (rustdoc `-D warnings`) | [#1519] |
 
 ### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
 
@@ -224,7 +225,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
 
-27 items.
+28 items.
 
 ## Risks and spikes
 
@@ -278,6 +279,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: [#1511] returned `cr`: with the validation SDR skipped, FTC 9 rd panics in the debug checker at a periodic seam (brep trim 273, `rumi-brep/src/lib.rs:308`). CR [#1515] accepted (reader fix, every invariant kept), fix item [#1516] added to M2, [#1511] now `After` [#1516] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: [#1516], [#1511], [#1512], [#1513] done. Review M2 round 2: 2 blocking. CRs [#1517] (a fitted periodic loop starting on its seam still panics; no `LoopNotClosed` path) and [#1518] (README stale after [#1511], [#1512]) accepted: every invariant kept, the README is not Core; fix items [#1521], [#1522] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: backlog [#1519] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1520] (a solid under two products, fix undecided) stays a plain issue. Breaker: rounds 1 and 2 both count 3 (2 blocking + 1 pulled in), one round without a fall.
+- 2026-10-31 headless: [#1521] done; its stale doc (`LoopNotClosed`'s `gap`) filed as CR [#1523], accepted (not Core), fix item [#1525]; `snap_into`'s whole-period clamp filed as plain issue [#1524] (row: Split, CR triage, commit order, wave dispatch).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -349,3 +351,6 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1520]: https://github.com/ELEOptics/rumi/issues/1520
 [#1521]: https://github.com/ELEOptics/rumi/issues/1521
 [#1522]: https://github.com/ELEOptics/rumi/issues/1522
+[#1523]: https://github.com/ELEOptics/rumi/issues/1523
+[#1524]: https://github.com/ELEOptics/rumi/issues/1524
+[#1525]: https://github.com/ELEOptics/rumi/issues/1525
