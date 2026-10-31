@@ -133,9 +133,10 @@ fn read_with(
     checker: impl BrepChecker + Clone + 'static,
 ) -> Result<HealedModel, Error> {
     let file = part21::parse(bytes)?;
-    let g = Geometry::new(&file)?;
-    let ix = g.instances();
-    let placements = placements(&g, &file)?;
+    // Unbound until the solid-holding representations are known: the units come from their contexts.
+    let index = Geometry::indexed(&file);
+    let ix = index.instances();
+    let placements = placements(&index, &file)?;
     let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
     let mut reports = Vec::new();
@@ -184,6 +185,22 @@ fn read_with(
             }
         }
     }
+    // The units of the solid-holding representations' contexts (spec E3-06, "Units and placements"), in
+    // representation order so a disagreement names the same context every time.
+    let mut holders: Vec<u64> = reaching.keys().copied().collect();
+    holders.sort_unstable();
+    let contexts: Vec<Option<u64>> = holders
+        .iter()
+        .map(|rep| {
+            let params = ix.get(rep).and_then(|i| i.parts.first()).map(|p| &p.params);
+            match params.and_then(|p| p.get(2)) {
+                Some(P::Ref(c)) => Some(*c),
+                _ => None,
+            }
+        })
+        .collect();
+    let units = index.context_units(&file, &contexts)?;
+    let g = Geometry::indexed(&file).bound(units);
     for inst in &file.instances {
         let Some((_, product_ref, absrs)) = sdr_absrs(inst)? else {
             continue;
@@ -235,7 +252,7 @@ fn read_with(
                     let (brep, report, reversed_loops) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
-                            let g = Geometry::new(&moved)?;
+                            let g = Geometry::indexed(&moved).bound(units);
                             solid(&g, item, tolerance, heal, checker.clone())?
                         }
                         _ => solid(&g, item, tolerance, heal, checker.clone())?,

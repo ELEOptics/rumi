@@ -32,19 +32,179 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// A file's instances by number, and its length unit.
+/// The scales a file's units give: mm per file length unit, radians per file angle unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Units {
+    pub length: f64,
+    pub angle: f64,
+}
+
+/// A file's instances by number, and its length and angle units.
 pub struct Geometry<'a> {
     by_id: HashMap<u64, &'a Instance>,
     scale: f64,
+    /// Radians per file angle unit.
+    angle: f64,
 }
 
 impl<'a> Geometry<'a> {
-    /// Indexes `file` and reads its length unit (`SI_UNIT` with `.METRE.` and no, `.MILLI.`, `.CENTI.`
-    /// or `.KILO.` prefix; anything else is [`Error::Units`]).
+    /// Indexes `file` and reads its units from the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT` complex in file
+    /// order (radians when there is none): for a fragment with no solid-holding representation. A reader of
+    /// solids binds the units of their contexts instead. A length unit is an
+    /// `SI_UNIT` metre with no, `.MILLI.`, `.CENTI.` or `.KILO.` prefix, or a `CONVERSION_BASED_UNIT` of one
+    /// (one level); anything else is [`Error::Units`].
     pub fn new(file: &'a File) -> Result<Self, Error> {
-        let by_id = file.instances.iter().map(|i| (i.id, i)).collect();
-        let scale = length_scale(file)?;
-        Ok(Self { by_id, scale })
+        let g = Self::indexed(file);
+        let units = g.first_units(file)?;
+        Ok(g.bound(units))
+    }
+
+    /// The index alone: units are 1 until [`Geometry::bound`].
+    pub(crate) fn indexed(file: &'a File) -> Self {
+        Self {
+            by_id: file.instances.iter().map(|i| (i.id, i)).collect(),
+            scale: 1.0,
+            angle: 1.0,
+        }
+    }
+
+    pub(crate) fn bound(mut self, units: Units) -> Self {
+        self.scale = units.length;
+        self.angle = units.angle;
+        self
+    }
+
+    /// The units of the representation contexts `contexts` (ids, in the order given): each context's
+    /// `GLOBAL_UNIT_ASSIGNED_CONTEXT` names a length and a plane angle unit. A context without one (`$`, or
+    /// not a unit-assigning complex) is skipped; contexts that disagree are [`Error::Units`] naming the
+    /// second. With no context to read, the first units in `file` ([`Geometry::new`]).
+    pub(crate) fn context_units(
+        &self,
+        file: &File,
+        contexts: &[Option<u64>],
+    ) -> Result<Units, Error> {
+        let mut found: Option<(u64, Units)> = None;
+        for &ctx in contexts.iter().flatten() {
+            let Some(u) = self.context(ctx)? else {
+                continue;
+            };
+            match found {
+                Some((first, v)) if v != u => {
+                    return Err(Error::Units {
+                        detail: format!(
+                            "solid-holding contexts #{first} and #{ctx} declare different units"
+                        ),
+                    });
+                }
+                Some(_) => {}
+                None => found = Some((ctx, u)),
+            }
+        }
+        match found {
+            Some((_, u)) => Ok(u),
+            None => self.first_units(file),
+        }
+    }
+
+    fn units_err(detail: &str) -> Error {
+        Error::Units {
+            detail: detail.into(),
+        }
+    }
+
+    /// The units a `GLOBAL_UNIT_ASSIGNED_CONTEXT` complex `ctx` lists, or `None` when `ctx` has none.
+    fn context(&self, ctx: u64) -> Result<Option<Units>, Error> {
+        let Some(inst) = self.by_id.get(&ctx) else {
+            return Ok(None);
+        };
+        let Some(part) = inst
+            .parts
+            .iter()
+            .find(|p| p.name == "GLOBAL_UNIT_ASSIGNED_CONTEXT")
+        else {
+            return Ok(None);
+        };
+        let Some(P::List(refs)) = part.params.first() else {
+            return Err(Self::units_err("context's units are not a list"));
+        };
+        let (mut length, mut angle) = (None, None);
+        for r in refs {
+            let P::Ref(id) = r else { continue };
+            let Some(u) = self.by_id.get(id) else {
+                continue;
+            };
+            let has = |n: &str| u.parts.iter().any(|p| p.name == n);
+            if has("LENGTH_UNIT") {
+                length = Some(self.unit_scale(u, false)?);
+            } else if has("PLANE_ANGLE_UNIT") {
+                angle = Some(self.unit_scale(u, true)?);
+            }
+        }
+        match (length, angle) {
+            (Some(length), Some(angle)) => Ok(Some(Units { length, angle })),
+            (None, _) => Err(Self::units_err("context has no LENGTH_UNIT")),
+            (_, None) => Err(Self::units_err("context has no PLANE_ANGLE_UNIT")),
+        }
+    }
+
+    /// The units of the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT` instances of `file` (angle: radians when none).
+    fn first_units(&self, file: &File) -> Result<Units, Error> {
+        let first = |n: &str| {
+            file.instances
+                .iter()
+                .find(|i| i.parts.iter().any(|p| p.name == n))
+        };
+        let length = first("LENGTH_UNIT").ok_or_else(|| Self::units_err("no LENGTH_UNIT"))?;
+        let angle = match first("PLANE_ANGLE_UNIT") {
+            Some(a) => self.unit_scale(a, true)?,
+            None => 1.0,
+        };
+        Ok(Units {
+            length: self.unit_scale(length, false)?,
+            angle,
+        })
+    }
+
+    /// The scale of the unit instance `inst`: mm per unit for a length, radians per unit for an angle. An
+    /// `SI_UNIT`, or a `CONVERSION_BASED_UNIT` whose measure's value times the scale of the `SI_UNIT` it
+    /// names (one level; a positive value).
+    fn unit_scale(&self, inst: &Instance, angle: bool) -> Result<f64, Error> {
+        fn part<'i>(i: &'i Instance, n: &str) -> Option<&'i crate::part21::Part> {
+            i.parts.iter().find(|p| p.name == n)
+        }
+        let Some(conv) = part(inst, "CONVERSION_BASED_UNIT") else {
+            let si = part(inst, "SI_UNIT").ok_or_else(|| {
+                Self::units_err("unit is not an SI_UNIT or a CONVERSION_BASED_UNIT")
+            })?;
+            return si_scale(&si.params, angle);
+        };
+        let bad = || Self::units_err("conversion-based unit is not a measure on an SI_UNIT");
+        let Some(P::Ref(m)) = conv.params.get(1) else {
+            return Err(bad());
+        };
+        let measure = self.by_id.get(m).ok_or_else(bad)?;
+        let [mp] = measure.parts.as_slice() else {
+            return Err(bad());
+        };
+        let (Some(P::Typed(_, v)), Some(P::Ref(u))) = (mp.params.first(), mp.params.get(1)) else {
+            return Err(bad());
+        };
+        let factor = match v.as_slice() {
+            [P::Real(x)] => *x,
+            [P::Int(x)] => *x as f64,
+            _ => return Err(bad()),
+        };
+        if !(factor.is_finite() && factor > 0.0) {
+            return Err(Self::units_err("conversion factor is not positive"));
+        }
+        let si = self.by_id.get(u).ok_or_else(bad)?;
+        if part(si, "CONVERSION_BASED_UNIT").is_some() {
+            return Err(Self::units_err(
+                "conversion-based unit nested past one level",
+            ));
+        }
+        let si = part(si, "SI_UNIT").ok_or_else(bad)?;
+        Ok(factor * si_scale(&si.params, angle)?)
     }
 
     /// The instances by number, for the topology layer (it reads entities `Geometry` does not map).
@@ -533,7 +693,7 @@ impl<'a> Geometry<'a> {
         let (_, ps) = self.get(id, E)?;
         let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
         let radius = self.radius(id, E, ps.get(2))?;
-        let half = Self::semi_angle(id, ps.get(3))?;
+        let half = self.semi_angle(id, ps.get(3))?;
         cone_patch(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
             id,
             entity: E,
@@ -541,11 +701,11 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The `semi_angle` parameter of a `CONICAL_SURFACE` (`REAL` or `INTEGER`, radians).
-    fn semi_angle(id: u64, p: Option<&P>) -> Result<Param, Error> {
+    /// The `semi_angle` parameter of a `CONICAL_SURFACE` (`REAL` or `INTEGER`) in radians, by the file's angle unit.
+    fn semi_angle(&self, id: u64, p: Option<&P>) -> Result<Param, Error> {
         match p {
-            Some(P::Real(a)) => Ok(Param::new(*a)),
-            Some(P::Int(a)) => Ok(Param::new(*a as f64)),
+            Some(P::Real(a)) => Ok(Param::new(*a * self.angle)),
+            Some(P::Int(a)) => Ok(Param::new(*a as f64 * self.angle)),
             _ => Err(Error::BadParameter {
                 id,
                 entity: "CONICAL_SURFACE",
@@ -595,7 +755,7 @@ impl<'a> Geometry<'a> {
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
-            "CONICAL_SURFACE" => Shape::Cone(radius()?, Self::semi_angle(id, ps.get(3))?),
+            "CONICAL_SURFACE" => Shape::Cone(radius()?, self.semi_angle(id, ps.get(3))?),
             "TOROIDAL_SURFACE" => {
                 let (major, minor) = (radius()?, self.radius(id, kind, ps.get(3))?);
                 // Spec E3-06: a self-intersecting torus (major <= minor) is not read.
@@ -777,30 +937,23 @@ pub(crate) fn dist(a: Point3, b: Point3) -> f64 {
     dot(d, d).sqrt()
 }
 
-/// Millimetres per file length unit, from the first `LENGTH_UNIT` complex instance.
-fn length_scale(file: &File) -> Result<f64, Error> {
+/// Scale of an `SI_UNIT`'s parameters `(prefix, name)`: mm per unit for a metre (milli, centi, kilo or no
+/// prefix), radians per unit for a radian with no prefix.
+fn si_scale(params: &[P], angle: bool) -> Result<f64, Error> {
     let units = |detail: &str| Error::Units {
         detail: detail.into(),
     };
-    let inst = file
-        .instances
-        .iter()
-        .find(|i| i.parts.iter().any(|p| p.name == "LENGTH_UNIT"))
-        .ok_or_else(|| units("no LENGTH_UNIT"))?;
-    let si = inst
-        .parts
-        .iter()
-        .find(|p| p.name == "SI_UNIT")
-        .ok_or_else(|| units("length unit is not SI_UNIT"))?;
-    match si.params.as_slice() {
-        [prefix, P::Enum(unit)] if unit == "METRE" => match prefix {
+    match (params, angle) {
+        ([prefix, P::Enum(unit)], false) if unit == "METRE" => match prefix {
             P::Enum(p) if p == "MILLI" => Ok(1.0),
             P::Enum(p) if p == "CENTI" => Ok(10.0),
             P::Enum(p) if p == "KILO" => Ok(1.0e6),
             P::Null => Ok(1000.0),
             _ => Err(units("length prefix is not milli, centi, kilo or none")),
         },
-        _ => Err(units("length unit is not a metre")),
+        ([P::Null, P::Enum(unit)], true) if unit == "RADIAN" => Ok(1.0),
+        (_, false) => Err(units("length unit is not a metre")),
+        (_, true) => Err(units("angle unit is not a radian")),
     }
 }
 
@@ -846,6 +999,139 @@ mod tests {
              #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
         );
         parse(text.as_bytes()).unwrap()
+    }
+
+    /// A fixture's text from `fixtures/step`.
+    fn fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(name);
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// `text` read to the extent of its one solid: (min, max) over the vertices, in mm.
+    fn read_extent(text: &str) -> Result<([f64; 3], [f64; 3]), Error> {
+        let m = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )?;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in m.solids[0].brep.vertices() {
+            let p = [v.point.x.value(), v.point.y.value(), v.point.z.value()];
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        Ok((lo, hi))
+    }
+
+    const BAR_MM: &str = "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+
+    /// bar.step with its length unit #346 replaced by a conversion-based unit of `factor` `prefix`-metres.
+    fn bar_with_conversion(factor: &str, prefix: &str) -> String {
+        let unit = format!(
+            "#346 = ( CONVERSION_BASED_UNIT('UNIT',#9001) LENGTH_UNIT() NAMED_UNIT(#9002) );\n\
+             #9001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({factor}),#9003);\n\
+             #9002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+             #9003 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({prefix},.METRE.) );"
+        );
+        let bar = fixture("bar.step");
+        assert!(bar.contains(BAR_MM));
+        bar.replace(BAR_MM, &unit)
+    }
+
+    fn assert_extent(got: ([f64; 3], [f64; 3]), hi: [f64; 3]) {
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        for (k, want) in hi.iter().enumerate() {
+            assert!(got.0[k].abs() <= tol, "{got:?}");
+            assert!((got.1[k] - want).abs() <= tol, "{got:?}");
+        }
+    }
+
+    // oracle: fixture bar.step is 10 x 10 x 100 mm (bar.oracle.json); an inch is 25.4 mm (spec E3-06,
+    // "Units and placements"), so the same coordinates in inches span 254 x 254 x 2540 mm.
+    #[test]
+    fn inch_bar_is_scaled() {
+        let got = read_extent(&bar_with_conversion("25.4", ".MILLI.")).unwrap();
+        assert_extent(got, [254.0, 254.0, 2540.0]);
+    }
+
+    // oracle: spec E3-06, "Units and placements": 2.54 of .CENTI. is 25.4 mm, and a context no solid
+    // representation uses (here a first-in-file one in micrometres, which alone would be refused) is ignored.
+    #[test]
+    fn centimetre_inch_beside_unused_mm_context_reads() {
+        let unused = "#9101 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#9102)) \
+                      REPRESENTATION_CONTEXT('unused','3D') );\n\
+                      #9102 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MICRO.,.METRE.) );\n";
+        let text = bar_with_conversion("2.54", ".CENTI.").replacen(
+            "DATA;\n",
+            &format!("DATA;\n{unused}"),
+            1,
+        );
+        assert!(text.contains("#9101"));
+        let got = read_extent(&text).unwrap();
+        assert_extent(got, [254.0, 254.0, 2540.0]);
+    }
+
+    // oracle: spec E3-06, "Units and placements": 1.0 of a millimetre is a millimetre, so bar.step reads as
+    // 10 x 10 x 100 mm.
+    #[test]
+    fn factor_one_millimetre_reads() {
+        let got = read_extent(&bar_with_conversion("1.0", ".MILLI.")).unwrap();
+        assert_extent(got, [10.0, 10.0, 100.0]);
+    }
+
+    // oracle: spec ISO 10303-42 `conical_surface` (radius grows by tan(semi_angle) per mm) and spec E3-06
+    // "Units and placements": a semi_angle of 45 in a degree unit (pi / 180 radians) is 45 degrees, so the
+    // radius at height 3 over a base radius of 2 is 5.
+    #[test]
+    fn degree_cone_reads_in_radians() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,45.);\n\
+             #5=(CONVERSION_BASED_UNIT('DEGREE',#6) NAMED_UNIT(#7) PLANE_ANGLE_UNIT());\n\
+             #6=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.017453292519943295),#8);\n\
+             #7=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);\n\
+             #8=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g
+            .cone(
+                4,
+                (Param::new(0.0), Param::new(TAU)),
+                (Length::new(0.0), Length::new(3.0)),
+            )
+            .unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(3.0)).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value().hypot(p.y.value()) - 5.0).abs() < tol && (p.z.value() - 3.0).abs() < tol,
+            "{p:?}"
+        );
+    }
+
+    // oracle: spec E3-06, "Units and placements": solid-holding contexts that declare different length
+    // scales are `Units`. two_slab.step holds a solid in each of two contexts; the second's unit is made
+    // centimetres.
+    #[test]
+    fn mixed_length_units_are_refused() {
+        let slab = fixture("two_slab.step");
+        let mm = "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+        assert!(slab.contains(mm));
+        let text = slab.replace(
+            mm,
+            "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );",
+        );
+        let e = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap_err();
+        assert!(matches!(e, Error::Units { .. }), "{e:?}");
     }
 
     // oracle: closed-form the 3-4-5 right triangle has hypotenuse 5.

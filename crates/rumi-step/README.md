@@ -15,8 +15,13 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
 - Subset: one `HEADER` and one `DATA` section, `/* */` comments, string encodings apostrophe doubling, `\\`, `\X\`,
   `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number, parameter lists nested past
   64 levels (`MAX_NESTING`) or anything else outside the grammar is `Error::Parse { offset, detail }`.
-- `geometry::Geometry::new(&File)` indexes instances and reads the length unit (`SI_UNIT` metre with no, milli, centi
-  or kilo prefix; else `Error::Units`). `point`, `frame` (right-handed: Z = `axis`, X =
+- `geometry::Geometry::new(&File)` indexes instances and reads the units of the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT`
+  complexes (for a fragment with no solids). `read` binds the units of the `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each
+  solid-holding representation instead: an unused context is ignored, contexts that disagree are `Error::Units`, and a
+  representation whose context is `$` falls back to the first units in the file. A length is an `SI_UNIT` metre
+  (no, milli, centi or kilo prefix) or a `CONVERSION_BASED_UNIT` of one (measure value times the SI scale, one level);
+  an angle is radians or a `CONVERSION_BASED_UNIT` on radians (degrees); else `Error::Units`. A cone's `semi_angle`
+  is converted to radians. `point`, `frame` (right-handed: Z = `axis`, X =
   `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
