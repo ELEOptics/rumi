@@ -6,7 +6,10 @@
 //!
 //! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
 //! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
-//! (ADR-0033), so each reported point is a node of a boundary triangle of its tag.
+//! (ADR-0033), so each reported point is a node of a boundary triangle of its tag. The replay applies
+//! `Recovered`'s pre-flips to the input surface (ADR-0034), checking each (surface edge of two triangles of
+//! its tag, the quad's other diagonal, the hull's side by `orient3d`), then refines by the Steiner points and
+//! compares with `r.mesh.boundary` per tag; the flip counts per solid and per tag are printed.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
 
 mod surface;
@@ -17,7 +20,7 @@ use rumi_mesh::SurfaceMesh;
 use rumi_mesh_tet::recover;
 use rumi_validate::Validate;
 
-use surface::{refine, rename_opt, tag_sets};
+use surface::{apply_flips, refine, rename_opt, tag_sets};
 
 fn bar() -> SurfaceMesh {
     let (_, mut surfaces) = surface::read("bar");
@@ -76,7 +79,22 @@ fn recovers_under_the_policy(stem: &str) {
             .filter(|t| t.starts_with("opt:"))
             .collect();
         let r = recover(s, &protected).unwrap_or_else(|e| panic!("{stem} solid {k}: {e}"));
-        println!("{stem} solid {k}: {} Steiner points", r.steiner.len());
+        let (flipped, per_tag) = apply_flips(s, &r.flips);
+        let edges: BTreeSet<[usize; 2]> = s
+            .boundary
+            .values()
+            .flatten()
+            .flat_map(|t| (0..3).map(|j| [t[j].min(t[(j + 1) % 3]), t[j].max(t[(j + 1) % 3])]))
+            .collect();
+        println!(
+            "{stem} solid {k}: {} flips over {} edges, {} Steiner points",
+            r.flips.len(),
+            edges.len(),
+            r.steiner.len()
+        );
+        for (tag, c) in &per_tag {
+            println!("  flips on {tag}: {c}");
+        }
         for (i, p) in r.steiner.iter().enumerate() {
             println!("  {i}: {:?} on {}", p.at, p.tag);
         }
@@ -86,11 +104,11 @@ fn recovers_under_the_policy(stem: &str) {
             "{stem} solid {k}: {:?}",
             report.violations()
         );
-        let refined = refine(s, &r.steiner);
+        let refined = refine(s, flipped, &r.steiner);
         assert_eq!(
             tag_sets(&r.mesh.boundary),
             tag_sets(&refined),
-            "{stem} solid {k}: boundary is not the input refined by the Steiner points"
+            "{stem} solid {k}: boundary is not the input flipped by the reported flips, then refined by the Steiner points"
         );
         let n = s.nodes.len();
         assert_eq!(

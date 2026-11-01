@@ -12,7 +12,8 @@ use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE};
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::SurfaceMesh;
 use rumi_mesh_surf::{Params, mesh};
-use rumi_mesh_tet::Steiner;
+use rumi_mesh_tet::{Flip, Steiner};
+use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
 use rumi_validate::BrepChecks;
 
@@ -132,7 +133,113 @@ pub fn tag_sets(
         .collect()
 }
 
-/// The input surface refined by `steiner` replayed in report order, checking each point as it goes: it is
+/// A surface's triangles per tag.
+pub type Boundary = BTreeMap<String, Vec<[usize; 3]>>;
+
+/// The input surface after `flips` applied in report order, checking each as it goes: its old edge is an edge
+/// of exactly two triangles of the current surface, both of the flip's tag; its new edge is the quad's other
+/// diagonal and not yet an edge; the quad's far node is on the outer side of the triangle it leaves
+/// (`orient3d` positive, so the new diagonal is the hull's) and both new triangles keep the outward winding.
+/// Returns the boundary and the flip count per tag.
+///
+/// oracle: property, ADR-0034 and spec E4-07 step 1: the flip is checked against the predicates, not read
+/// from `recover`'s code
+pub fn apply_flips(surface: &SurfaceMesh, flips: &[Flip]) -> (Boundary, BTreeMap<String, usize>) {
+    let key = |a: usize, b: usize| [a.min(b), a.max(b)];
+    let mut tris: Vec<(String, [usize; 3])> = Vec::new();
+    for (tag, ts) in &surface.boundary {
+        tris.extend(ts.iter().map(|&t| (tag.clone(), t)));
+    }
+    let mut edges: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
+    for (i, (_, t)) in tris.iter().enumerate() {
+        for j in 0..3 {
+            edges.entry(key(t[j], t[(j + 1) % 3])).or_default().push(i);
+        }
+    }
+    let n = &surface.nodes;
+    let mut per_tag: BTreeMap<String, usize> = BTreeMap::new();
+    for (f, flip) in flips.iter().enumerate() {
+        let users = edges.get(&flip.old).cloned().unwrap_or_default();
+        let [i, j] = users[..] else {
+            panic!(
+                "flip {f} {flip:?}: old edge has {} triangles, not 2",
+                users.len()
+            )
+        };
+        assert!(
+            tris[i].0 == flip.tag && tris[j].0 == flip.tag,
+            "flip {f} {flip:?}: its triangles carry {} and {}",
+            tris[i].0,
+            tris[j].0
+        );
+        let rot = |t: [usize; 3]| {
+            let k = (0..3)
+                .find(|&k| key(t[k], t[(k + 1) % 3]) == flip.old)
+                .expect("the triangle holds the edge");
+            (t[k], t[(k + 1) % 3], t[(k + 2) % 3])
+        };
+        let (a, b, c) = rot(tris[i].1);
+        let (b2, a2, d) = rot(tris[j].1);
+        assert_eq!((a, b), (a2, b2), "flip {f} {flip:?}: inconsistent winding");
+        assert!(c != d, "flip {f} {flip:?}: degenerate quad");
+        assert_eq!(
+            flip.new,
+            key(c, d),
+            "flip {f} {flip:?}: not the other diagonal"
+        );
+        assert!(
+            edges.get(&flip.new).is_none_or(Vec::is_empty),
+            "flip {f} {flip:?}: new edge exists"
+        );
+        let o = |p: usize, q: usize, r: usize, s: usize| orient3d(n[p], n[q], n[r], n[s]);
+        assert_eq!(
+            o(a, b, c, d),
+            Orientation::Positive,
+            "flip {f} {flip:?}: not on the hull's side"
+        );
+        assert_eq!(
+            o(a, d, c, b),
+            Orientation::Negative,
+            "flip {f} {flip:?}: adc is wound inward"
+        );
+        assert_eq!(
+            o(b, c, d, a),
+            Orientation::Negative,
+            "flip {f} {flip:?}: bcd is wound inward"
+        );
+        tris[i].1 = [a, d, c];
+        tris[j].1 = [b, c, d];
+        edges.remove(&flip.old);
+        for (x, y, z) in [(a, d, c), (b, c, d)] {
+            for (p, q) in [(x, y), (y, z), (z, x)] {
+                if let Some(u) = edges.get_mut(&key(p, q)) {
+                    u.retain(|&w| w != i && w != j);
+                }
+            }
+        }
+        for idx in [i, j] {
+            let t = tris[idx].1;
+            for e in 0..3 {
+                edges
+                    .entry(key(t[e], t[(e + 1) % 3]))
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        *per_tag.entry(flip.tag.clone()).or_default() += 1;
+    }
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = surface
+        .boundary
+        .keys()
+        .map(|t| (t.clone(), Vec::new()))
+        .collect();
+    for (tag, t) in tris {
+        boundary.get_mut(&tag).expect("tag").push(t);
+    }
+    (boundary, per_tag)
+}
+
+/// `boundary` (the input after the flips) refined by `steiner` replayed in report order, checking each point as it goes: it is
 /// the chord midpoint (within `COINCIDENT`) of exactly one edge of the refined surface, the edge's triangles
 /// all carry unprotected tags (none starts with `opt:`), and the reported tag is one of them. The edge's two
 /// triangles are each replaced under their own tag by the two halves, orientation kept. The Steiner point
@@ -140,9 +247,13 @@ pub fn tag_sets(
 ///
 /// oracle: closed-form split of a triangle at its edge midpoint; the policy of plan #1310 (chord midpoint,
 /// no point on a protected tag)
-pub fn refine(surface: &SurfaceMesh, steiner: &[Steiner]) -> BTreeMap<String, Vec<[usize; 3]>> {
+pub fn refine(
+    surface: &SurfaceMesh,
+    boundary: BTreeMap<String, Vec<[usize; 3]>>,
+    steiner: &[Steiner],
+) -> BTreeMap<String, Vec<[usize; 3]>> {
     let mut nodes = surface.nodes.clone();
-    let mut boundary = surface.boundary.clone();
+    let mut boundary = boundary;
     let dist = |a: Point3, b: Point3| {
         let (dx, dy, dz) = (
             a.x.value() - b.x.value(),
