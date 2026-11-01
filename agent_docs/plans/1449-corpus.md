@@ -225,8 +225,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1462] | Fetch: `fixtures/corpus.toml` (url, size, sha256, licence, and one path and sha256 per STEP file, 33 rows: row X's "one checksum per model") and `tools/corpus/fetch.py` (stdlib; refuses every unknown argument; downloads to a temp file, checks size and sha256 before unzipping, extracts the STEP files into `fixtures/fetched/nist/` and checks each file's sha256; it does not record (the recorder example does, second command), so its test needs no Rust build or Gmsh; `--manifest` and `--dest` for the test); `fixtures/fetched/` gitignored | stdlib because the ADR names no package and a verified fetch is 60 lines of `urllib` and `hashlib`; considered `pooch` (BSD-3), ruled out as a new dependency for one archive | `tools/corpus/fetch.py`, `tools/corpus/test_fetch.py`, `fixtures/corpus.toml`, `.gitignore` | `test_fetch` (a local `file://` zip: sha256 ok, wrong archive or file sha refused, unknown argument refused) | M2 |
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
+| [#1529] | CR [#1528], stale doc found by [#1464]: the corpus docs give `RUMI_CORPUS=$PWD/fixtures/fetched/nist`, run from the repo root | forced (the CR's fix: `cargo test` runs the test from `crates/rumi-step`, so a relative path fails) | `tools/corpus/README.md`, `agent_docs/testing/README.md` | doc only (the gate's site build) | [#1463] |
 
-29 items.
+30 items.
 
 ## Risks and spikes
 
@@ -284,6 +285,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: [#1522], [#1519], [#1525] done. Review M2 round 3: 0 blocking, 2 backlog; backlog [#1526] into M2 (row: Split, CR triage, commit order, wave dispatch); [#1527] (the retry's error hides the first `LoopNotClosed`; its test waits on [#1524]) stays a plain issue. Breaker counts: 3, 3, 1 (0 blocking + 1 pulled in).
 - 2026-10-31 headless: [#1526] done. Review M2 round 4: 0 blocking, nothing pulled in.
 - 2026-10-31 headless: M2 accepted: O4's oracle is a machine one (`reference` OCCT through `step_import`, `metamorphic` the unit rewrite), `corpus::no_unit_or_chain_refusals` unskipped and green, committed tier 1 matched / 7 refused with no `Units` and no unreached-solid `Unsupported` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-10-31 headless: [#1462], [#1463] done. [#1464] returned `cr`: the fetched tier scores 1 matched of 32 models OCCT reads (3%), below 90%; CR [#1530] filed, [#1464] parked, kill row X / R5 escalated on [#1531] (row: Kill criteria X / R5, the user's). Its stale doc (relative `RUMI_CORPUS`) filed as CR [#1528], accepted (not Core), fix item [#1529] (row: Split, CR triage, commit order, wave dispatch).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -360,3 +362,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1525]: https://github.com/ELEOptics/rumi/issues/1525
 [#1526]: https://github.com/ELEOptics/rumi/issues/1526
 [#1527]: https://github.com/ELEOptics/rumi/issues/1527
+[#1528]: https://github.com/ELEOptics/rumi/issues/1528
+[#1529]: https://github.com/ELEOptics/rumi/issues/1529
+[#1530]: https://github.com/ELEOptics/rumi/issues/1530
+[#1531]: https://github.com/ELEOptics/rumi/issues/1531
