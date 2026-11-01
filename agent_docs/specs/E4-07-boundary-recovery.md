@@ -9,7 +9,8 @@
   2026-10-30: step 1 gains the pre-flip of same-tag surface diagonals to the convex hull's, `Recovered` reports the
   flips and `boundary` is the surface after the flips then the splits
   ([ADR-0034](../adr/0034-recover-pre-flips-surface-diagonals.md), CR [#1482], decided by the user on [#1483],
-  option d; spec item [#1485], code item [#1486]).
+  option d; spec item [#1485], code item [#1486]). Amended 2026-11-01: the pre-flip applies to protected tags only
+  (ADR-0034 amended, CR [#1537], accepted by the user on [#1538]; item [#1539]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -103,7 +104,8 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    (see step 6c). Build the *working surface* (from the planarized nodes): the triangle list with tags, and for each
    edge the set of its tags.
    Then **pre-flip**, on the working surface (ADR-0034; before step 2, because no step 3 move changes a hull edge).
-   For each edge `ab` shared by exactly two triangles `abc`, `bad` (as wound) of one tag, in a fixed order (sorted
+   For each edge `ab` shared by exactly two triangles `abc`, `bad` (as wound) of one tag **named in `protected`** (an
+   edge inside an unprotected tag never pre-flips, even a valley; the rule is keyed on the tag, not the geometry), in a fixed order (sorted
    node pair), flip it to the quad's other diagonal `cd` (triangles `adc`, `bcd`) when all hold: the two triangles
    lie on the wrong side of `ab` for the convex hull, that is `orient3d` places `d` on the outer side of triangle
    `abc` (the side its outward normal points to; the edge is reflex seen from outside, so the hull's diagonal is
@@ -204,13 +206,14 @@ Degenerate cases, once each:
 | cospherical surface nodes (a box's corners, a cylinder's rings) | step 2 | `insphere_sos` by node index; the Delaunay diagonals may differ from the surface's, which is what recovery fixes |
 | a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `NoProgress` via the Steiner step's node check |
 | a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6c | axis-aligned: planarized in step 1, so the hull 4-4 applies; tilted: left as is, and the midpoint splits converge, so `NoProgress` |
+| two triangles of an unprotected tag, or a valley inside one | step 1 | no pre-flip: the rule is keyed on the tag (ADR-0034); steps 3 to 6 handle the edge. A valley inside a protected tag still flips |
 | a coplanar quad of two same-tag triangles (`orient3d` `Zero`) | step 1 | no flip: neither diagonal is the hull's |
 | a flip whose new edge is already an edge, or whose new triangles would not keep the tag's winding | step 1 | no flip; the edge stays and steps 3 to 6 handle it |
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the item stay missing, and then the Steiner point (step 6) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
-| Schönhardt-like configuration | step 6 | a prism whose side quads each carry one tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6, and with every tag protected: step 6a' puts one Steiner point at the chord midpoint of a protected diagonal (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
+| Schönhardt-like configuration | step 6 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6, and with every tag protected: step 6a' puts one Steiner point at the chord midpoint of a protected diagonal (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
 | a missing edge on a protected tag that crosses many facets and no edge, no unprotected edge left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6 | the last resort, 6a': a Steiner point at its chord midpoint, reported with its tag; steps 4 and 5 repeat |
 | a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
 | a Steiner point within `COINCIDENT` of a node | step 6c | `NoProgress { a, b, tag }` |
@@ -231,7 +234,8 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 ## Test plan
 
 - `PLANAR_SNAP` and the `NoProgress` backstop: tested by the items that implement step 1 and step 6c.
-- Unit: `recover.rs` pre-flip (a near-flat protected cap whose same-tag surface diagonals are not the hull's recovers
+- Unit: `recover.rs` pre-flip (a V-valley on a box's top face reports no flip under an unprotected tag and one flip
+  `ab` to `cd` under a protected tag; a near-flat protected cap whose same-tag surface diagonals are not the hull's recovers
   with no Steiner point, its flips reported in order; a coplanar quad is not flipped; a flip whose new edge already
   exists is refused; a surface with nothing to flip returns an empty `flips` and its boundary unchanged); `recover.rs` (box surface returns `NotImplemented` in the skeleton; five-point bipyramid whose apex edge is
   missing gets it by one 2-3 flip; a box's 8 corners with fixed faces have all 18 edges after; a triangle crossed by one
@@ -243,7 +247,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   (triplet and Cooke solids: the boundary equals the surface with the reported flips replayed in order, then the
   reported Steiner points, closed form in the test; a point on a protected tag only when no unprotected split was left, ADR-0033); Schönhardt's twisted
   prism with one tag per triangle and every tag protected recovers with one Steiner point at a diagonal's midpoint,
-  reported with its tag (closed form, Cheng, Dey and Shewchuk ch. 5); the same prism with single-tag side quads is
+  reported with its tag (closed form, Cheng, Dey and Shewchuk ch. 5); the same prism with single-tag side quads and every tag protected is
   pre-flipped at step 1 and recovers with no Steiner point; a constructed surface whose one unprotected edge no flip recovers
   gets one Steiner point at its midpoint.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
@@ -299,4 +303,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1482]: https://github.com/ELEOptics/rumi/issues/1482
 [#1483]: https://github.com/ELEOptics/rumi/issues/1483
 [#1485]: https://github.com/ELEOptics/rumi/issues/1485
+[#1537]: https://github.com/ELEOptics/rumi/issues/1537
+[#1538]: https://github.com/ELEOptics/rumi/issues/1538
+[#1539]: https://github.com/ELEOptics/rumi/issues/1539
 [#1486]: https://github.com/ELEOptics/rumi/issues/1486
