@@ -149,7 +149,6 @@ fn recovers_under_the_policy(stem: &str) {
 }
 
 #[test]
-#[ignore = "#1320: recover has no Steiner points until #1319"]
 fn triplet_solids_recover_under_the_policy() {
     recovers_under_the_policy("triplet");
 }
