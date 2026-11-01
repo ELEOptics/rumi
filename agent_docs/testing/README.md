@@ -44,9 +44,16 @@ Every numeric tolerance in a test is a named constant from `rumi-core::tolerance
 crate's `tests/tolerances.rs` with a justification comment. No inline numbers.
 
 ## Corpus policy
-- In repo: fixtures < 5 MB total.
-- Fetched: ABC subset (200 models) by checksum manifest in `fixtures/corpus.toml`.
-- Nightly `corpus.yml` runs the full subset; PR CI runs a 20-model smoke subset.
+Two tiers of NIST MBE PMI STEP files (ADR-0034). CI is off, so the fetched tier runs by hand.
+
+- Committed: 8 geometry-only files in `fixtures/step/nist/` with their recorded oracles; fixtures stay < 5 MB
+  total. The default `cargo test` scores them, no network.
+- Fetched: the whole archive (33 files) by the checksum manifest `fixtures/corpus.toml`, into the gitignored
+  `fixtures/fetched/`. Fetch, record the OCCT oracle, then score with `RUMI_CORPUS`:
+  `python3 tools/corpus/fetch.py`, then
+  `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist`, then
+  `RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture`.
+  See `tools/corpus/README.md`.
 
 ## Fixture layout
 - `fixtures/step/`: sample assembly (E1-07) and small adversarial parts (cylinder, torus, thin fin, sliver face).
@@ -54,4 +61,5 @@ crate's `tests/tolerances.rs` with a justification comment. No inline numbers.
 - `fixtures/msh/`: reference meshes and Onshape/OCCT tessellations.
 - `fixtures/optics/`: sample optical prescription for the assembly (format per phos-core).
 - `fixtures/repro/`: auto-minimized failure cases (E4-12); never deleted; each has a README line.
-- `fixtures/corpus.toml`: checksum manifest of the fetched ABC subset (E1-08).
+- `fixtures/corpus.toml`: checksum manifest of the NIST corpus, both tiers (ADR-0034).
+- `fixtures/fetched/`: the fetched tier (gitignored).

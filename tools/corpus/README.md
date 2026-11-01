@@ -1,0 +1,19 @@
+# tools/corpus
+
+Fetches the NIST MBE PMI STEP corpus named in `fixtures/corpus.toml` (ADR-0034). Python standard library only.
+
+- `fetch.py`: downloads each source, checks its size and sha256 and the sha256 of every listed file, then writes
+  the files flat into `fixtures/fetched/<name>/` (gitignored). It records no oracles. Options: `--manifest <toml>`,
+  `--dest <dir>`; any other argument is refused.
+- `test_fetch.py`: its tests (`python3 -I -m unittest discover -s tools/corpus -p 'test_fetch.py'`).
+
+Score the fetched tier by hand (needs the network once, and Gmsh on `PATH`, see `tools/oracle-gmsh/README.md`):
+
+```sh
+python3 tools/corpus/fetch.py
+cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist
+RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture
+```
+
+`RUMI_CORPUS` unset scores the committed tier, `fixtures/step/nist`. The tiers and policy are in
+`agent_docs/testing/README.md` ("Corpus policy").
