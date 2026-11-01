@@ -8,7 +8,7 @@ mod flip;
 mod locate;
 mod recover;
 
-pub use recover::{Recovered, Steiner, recover};
+pub use recover::{Flip, Recovered, Steiner, recover};
 
 use std::collections::HashMap;
 

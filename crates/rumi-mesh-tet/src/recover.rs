@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rumi_core::tolerance::PLANAR_SNAP;
 use rumi_core::{Length, Point3};
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_predicates::Orientation;
+use rumi_predicates::{Orientation, orient3d};
 
 use crate::TetError;
 use crate::flip::{Place, facet};
@@ -29,11 +29,27 @@ pub struct Steiner {
     pub tag: String,
 }
 
-/// The conforming mesh of a solid and the Steiner points it needed.
+/// One pre-flip of step 1 (spec E4-07, ADR-0034): the surface edge `old` shared by two triangles of one tag
+/// became the quad's other diagonal `new`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flip {
+    /// The removed edge, as a sorted pair of surface node indices.
+    pub old: [usize; 2],
+    /// The added edge, as a sorted pair of surface node indices.
+    pub new: [usize; 2],
+    /// The tag of the two triangles.
+    pub tag: String,
+}
+
+/// The conforming mesh of a solid, the pre-flips it made and the Steiner points it needed.
 #[derive(Debug, Clone)]
 pub struct Recovered {
-    /// Nodes: the surface's, then the Steiner points in insertion order.
+    /// Nodes: the surface's, then the Steiner points in insertion order. Its boundary is the surface after
+    /// `flips`, then the splits of `steiner` (ADR-0034).
     pub mesh: VolumeMesh,
+    /// Every pre-flip in the order made; applying them in order to the input surface gives the surface the
+    /// Steiner points then split. Empty when nothing flips. The geometry moves by the quad's sag.
+    pub flips: Vec<Flip>,
     /// Every Steiner point in insertion order.
     pub steiner: Vec<Steiner>,
 }
@@ -45,7 +61,9 @@ const REGION: &str = "solid";
 /// whose tag is in `protected` only as the last resort. Tags are opaque strings.
 ///
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
-/// surface's triangles under their tags, a triangle a Steiner point split replaced by its halves. A surface
+/// surface's triangles under their tags after the pre-flips of `flips` (spec E4-07 step 1, ADR-0034: a surface
+/// edge shared by two triangles of one tag that is reflex seen from outside becomes the quad's other
+/// diagonal), a triangle a Steiner point split replaced by its halves. A surface
 /// flips cannot recover gets a Steiner point on an unprotected edge first and, when none is left, on a
 /// protected one as the last resort (ADR-0033); `UnrecoverableEdge` or `UnrecoverableFacet` only past the
 /// point cap.
@@ -72,6 +90,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     }
     let mut work = surface.clone();
     planarize(&mut work);
+    let flips = preflip(&mut work);
     let mut tri = crate::delaunay(&work.nodes)?;
     let mut steiner: Vec<Steiner> = Vec::new();
     let cap = 4 * tris.len();
@@ -210,7 +229,11 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         let report = mesh.validate();
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
-    Ok(Recovered { mesh, steiner })
+    Ok(Recovered {
+        mesh,
+        flips,
+        steiner,
+    })
 }
 
 /// Spec E4-07 step 1: per tag in string order and per axis, when the tag's nodes spread over at most
@@ -257,6 +280,102 @@ fn planarize(surface: &mut SurfaceMesh) {
             }
         }
     }
+}
+
+/// Spec E4-07 step 1, the pre-flip (ADR-0034): an edge `ab` shared by two triangles `abc`, `bad` of one tag
+/// flips to `cd` (triangles `adc`, `bcd`) when `d` is on the outer side of `abc` (the edge is reflex seen from
+/// outside, so the hull's diagonal is `cd`), `cd` is not already an edge and both new triangles keep the
+/// outward winding. Passes over the edges in sorted order repeat until one flips none, at most `4 * triangles`.
+/// A coplanar quad is not flipped. Only triangles change, never nodes.
+fn preflip(work: &mut SurfaceMesh) -> Vec<Flip> {
+    // The triangles flat, in tag order: (tag index, nodes). A flip replaces both in place.
+    let tags: Vec<String> = work.boundary.keys().cloned().collect();
+    let mut tris: Vec<(usize, [usize; 3])> = Vec::new();
+    for (k, ts) in work.boundary.values().enumerate() {
+        tris.extend(ts.iter().map(|&t| (k, t)));
+    }
+    let key = |a: usize, b: usize| [a.min(b), a.max(b)];
+    let mut edges: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
+    for (i, (_, t)) in tris.iter().enumerate() {
+        for j in 0..3 {
+            edges.entry(key(t[j], t[(j + 1) % 3])).or_default().push(i);
+        }
+    }
+    let outer = |a: usize, b: usize, c: usize, d: usize, nodes: &[Point3]| {
+        orient3d(nodes[a], nodes[b], nodes[c], nodes[d])
+    };
+    let mut flips = Vec::new();
+    for _ in 0..4 * tris.len() {
+        let mut flipped = false;
+        let keys: Vec<[usize; 2]> = edges.keys().copied().collect();
+        for [lo, hi] in keys {
+            let Some(users) = edges.get(&[lo, hi]) else {
+                continue;
+            };
+            let [i, j] = users[..] else { continue };
+            if tris[i].0 != tris[j].0 {
+                continue;
+            }
+            // The triangle rotated to start with its edge `lo`-`hi` as wound: (from, to, apex).
+            let rot = |t: [usize; 3]| {
+                let k = (0..3)
+                    .find(|&k| key(t[k], t[(k + 1) % 3]) == [lo, hi])
+                    .expect("the triangle holds the edge");
+                (t[k], t[(k + 1) % 3], t[(k + 2) % 3])
+            };
+            let (a, b, c) = rot(tris[i].1);
+            let (b2, a2, d) = rot(tris[j].1);
+            if (a, b) != (a2, b2) || c == d || edges.contains_key(&key(c, d)) {
+                continue;
+            }
+            let n = &work.nodes;
+            // `d` on the outer side of `abc` is `Positive` (a normal-side point is positive for `orient3d`).
+            // The new triangles `adc` and `bcd` keep outward winding when the fourth node is on their inner side.
+            if outer(a, b, c, d, n) != Orientation::Positive
+                || outer(a, d, c, b, n) != Orientation::Negative
+                || outer(b, c, d, a, n) != Orientation::Negative
+            {
+                continue;
+            }
+            let tag = tris[i].0;
+            tris[i].1 = [a, d, c];
+            tris[j].1 = [b, c, d];
+            edges.remove(&[lo, hi]);
+            for (x, y, z) in [(a, d, c), (b, c, d)] {
+                for (p, q) in [(x, y), (y, z), (z, x)] {
+                    let users = edges.entry(key(p, q)).or_default();
+                    users.retain(|&u| u != i && u != j);
+                }
+            }
+            for (idx, t) in [(i, tris[i].1), (j, tris[j].1)] {
+                for e in 0..3 {
+                    let users = edges.entry(key(t[e], t[(e + 1) % 3])).or_default();
+                    if !users.contains(&idx) {
+                        users.push(idx);
+                    }
+                }
+            }
+            flips.push(Flip {
+                old: [lo, hi],
+                new: key(c, d),
+                tag: tags[tag].clone(),
+            });
+            flipped = true;
+        }
+        if !flipped {
+            break;
+        }
+    }
+    if flips.is_empty() {
+        return flips;
+    }
+    for ts in work.boundary.values_mut() {
+        ts.clear();
+    }
+    for (k, t) in tris {
+        work.boundary.get_mut(&tags[k]).unwrap().push(t);
+    }
+    flips
 }
 
 /// Whether none of the tags on the edge `a`-`b` is protected.
@@ -986,6 +1105,79 @@ mod tests {
         assert_eq!(sixfold, 6.0);
     }
 
+    /// A convex polytope: a unit square base and a top whose node 6 is raised, so the top's two triangles are
+    /// the hull's only when their diagonal is 2-6. `diagonal` is the one the surface uses: `[2, 4]` is the hull's
+    /// opposite (reflex seen from outside). Nodes: base 0 to 3 at z 0, top 4 to 7 at z 1 (6 raised).
+    fn warped_cap(diagonal: [usize; 2]) -> SurfaceMesh {
+        let nodes = vec![
+            p(0., 0., 0.),
+            p(1., 0., 0.),
+            p(1., 1., 0.),
+            p(0., 1., 0.),
+            p(0., 0., 1.),
+            p(1., 0., 1.),
+            p(1., 1., 1.25),
+            p(0., 1., 1.),
+        ];
+        // Top, outward (+z): 4 5 6 7 counter-clockwise from above. Diagonal 4-6 or 5-7.
+        let top = if diagonal == [4, 6] {
+            vec![[4, 5, 6], [4, 6, 7]]
+        } else {
+            vec![[4, 5, 7], [5, 6, 7]]
+        };
+        let boundary = BTreeMap::from([
+            ("base".to_string(), vec![[0, 2, 1], [0, 3, 2]]),
+            ("top".to_string(), top),
+            ("-y".to_string(), vec![[0, 1, 5], [0, 5, 4]]),
+            ("+x".to_string(), vec![[1, 2, 6], [1, 6, 5]]),
+            ("+y".to_string(), vec![[2, 3, 7], [2, 7, 6]]),
+            ("-x".to_string(), vec![[3, 0, 7], [0, 4, 7]]),
+        ]);
+        SurfaceMesh {
+            nodes,
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        }
+    }
+
+    // oracle: spec E4-07 step 1 and ADR-0034. The top's diagonal 5-7 is reflex seen from outside (node 6 is raised
+    // above the plane of 4, 5, 7), so the hull has 4-6 and the Delaunay mesh lacks 5-7 with nothing to flip: before
+    // the pre-flip a Steiner point went on the protected tag. After it, one flip, no Steiner point, and the
+    // boundary is the surface with that diagonal swapped.
+    #[test]
+    fn a_reflex_cap_diagonal_is_flipped_to_the_hulls_with_no_steiner_point() {
+        let surface = warped_cap([5, 7]);
+        let r = recover(&surface, &["top"]).unwrap();
+        assert!(r.steiner.is_empty(), "{:?} {:?}", r.steiner, r.flips);
+        let flip = Flip {
+            old: [5, 7],
+            new: [4, 6],
+            tag: "top".to_string(),
+        };
+        assert_eq!(r.flips, vec![flip]);
+        // The hull's own diagonal is left alone.
+        let own = recover(&warped_cap([4, 6]), &["top"]).unwrap();
+        assert!(own.flips.is_empty() && own.steiner.is_empty());
+        let mut want = surface.boundary.clone();
+        want.insert("top".to_string(), vec![[4, 5, 6], [4, 6, 7]]);
+        let sets =
+            |b: &BTreeMap<String, Vec<[usize; 3]>>| -> BTreeMap<String, BTreeSet<[usize; 3]>> {
+                b.iter()
+                    .map(|(k, v)| {
+                        let canon = |t: &[usize; 3]| {
+                            let i = (0..3).min_by_key(|&i| t[i]).unwrap();
+                            [t[i], t[(i + 1) % 3], t[(i + 2) % 3]]
+                        };
+                        (k.clone(), v.iter().map(canon).collect())
+                    })
+                    .collect()
+            };
+        assert_eq!(sets(&r.mesh.boundary), sets(&want));
+        use rumi_validate::Validate;
+        assert!(r.mesh.validate().is_pass());
+    }
+
     // oracle: spec E4-07 Errors: a missing item on a protected tag is typed, its tag the least protected one.
     #[test]
     fn a_missing_item_on_a_protected_tag_is_typed_else_not_implemented() {
@@ -1184,7 +1376,7 @@ mod tests {
         let s = schoenhardt();
         let all: Vec<&str> = s.boundary.keys().map(String::as_str).collect();
         let r = recover(&s, &all).expect("a protected tag is the last resort, not a ban");
-        assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
+        assert_eq!(r.steiner.len(), 1, "{:?} {:?}", r.steiner, r.flips);
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
         let diagonals: Vec<Steiner> = (0..3)
             .map(|i| {
@@ -1352,8 +1544,21 @@ mod tests {
                 (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
             })
             .collect();
-        for [a, b] in surface_edges(&surface) {
-            assert!(have.contains(&[a as usize, b as usize]), "edge {a}-{b}");
+        // The surface after the pre-flips (ADR-0034): each flip swaps its old edge for its new one.
+        let mut edges: BTreeSet<[usize; 2]> = surface_edges(&surface)
+            .into_iter()
+            .map(|[a, b]| [a as usize, b as usize])
+            .collect();
+        for f in &r.flips {
+            assert!(
+                edges.remove(&f.old),
+                "flipped edge {:?} is not there",
+                f.old
+            );
+            edges.insert(f.new);
+        }
+        for [a, b] in edges {
+            assert!(have.contains(&[a, b]), "edge {a}-{b}");
         }
         let det = |q: [Point3; 4]| {
             let d = |a: Point3, b: Point3| {
@@ -1375,16 +1580,18 @@ mod tests {
             .sum();
         // Six times the volume of the surface: the sum over its triangles of det(origin, a, b, c).
         let origin = surface.nodes[0];
-        let closed: f64 = surface
+        // The surface after the pre-flips is the result's boundary (no Steiner point).
+        let closed: f64 = r
+            .mesh
             .boundary
             .values()
             .flatten()
             .map(|t| {
                 det([
                     origin,
-                    surface.nodes[t[0]],
-                    surface.nodes[t[1]],
-                    surface.nodes[t[2]],
+                    r.mesh.nodes[t[0]],
+                    r.mesh.nodes[t[1]],
+                    r.mesh.nodes[t[2]],
                 ])
             })
             .sum();
