@@ -7,7 +7,7 @@
 //! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
 //! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
 //! (ADR-0033), so each reported point is a node of a boundary triangle of its tag. The replay applies
-//! `Recovered`'s pre-flips to the input surface (ADR-0034), checking each (surface edge of two triangles of
+//! `Recovered`'s pre-flips to the input surface (ADR-0034, only edges inside a protected tag), checking each (surface edge of two triangles of
 //! its tag, the quad's other diagonal, the hull's side by `orient3d`), then refines by the Steiner points and
 //! compares with `r.mesh.boundary` per tag; the flip counts per solid and per tag are printed.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json

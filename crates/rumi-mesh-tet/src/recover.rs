@@ -63,7 +63,7 @@ const REGION: &str = "solid";
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
 /// surface's triangles under their tags after the pre-flips of `flips` (spec E4-07 step 1, ADR-0034: a surface
 /// edge shared by two triangles of one tag that is reflex seen from outside becomes the quad's other
-/// diagonal), a triangle a Steiner point split replaced by its halves. A surface
+/// diagonal, only for a tag in `protected`), a triangle a Steiner point split replaced by its halves. A surface
 /// flips cannot recover gets a Steiner point on an unprotected edge first and, when none is left, on a
 /// protected one as the last resort (ADR-0033); `UnrecoverableEdge` or `UnrecoverableFacet` only past the
 /// point cap.
@@ -90,7 +90,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     }
     let mut work = surface.clone();
     planarize(&mut work);
-    let flips = preflip(&mut work);
+    let flips = preflip(&mut work, protected);
     let mut tri = crate::delaunay(&work.nodes)?;
     let mut steiner: Vec<Steiner> = Vec::new();
     let cap = 4 * tris.len();
@@ -286,8 +286,9 @@ fn planarize(surface: &mut SurfaceMesh) {
 /// flips to `cd` (triangles `adc`, `bcd`) when `d` is on the outer side of `abc` (the edge is reflex seen from
 /// outside, so the hull's diagonal is `cd`), `cd` is not already an edge and both new triangles keep the
 /// outward winding. Passes over the edges in sorted order repeat until one flips none, at most `4 * triangles`.
-/// A coplanar quad is not flipped. Only triangles change, never nodes.
-fn preflip(work: &mut SurfaceMesh) -> Vec<Flip> {
+/// A coplanar quad is not flipped. Only edges whose two triangles carry one tag named in `protected` are
+/// considered (ADR-0034 as amended): every other edge is left to the later steps. Only triangles change, never nodes.
+fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
     // The triangles flat, in tag order: (tag index, nodes). A flip replaces both in place.
     let tags: Vec<String> = work.boundary.keys().cloned().collect();
     let mut tris: Vec<(usize, [usize; 3])> = Vec::new();
@@ -313,7 +314,7 @@ fn preflip(work: &mut SurfaceMesh) -> Vec<Flip> {
                 continue;
             };
             let [i, j] = users[..] else { continue };
-            if tris[i].0 != tris[j].0 {
+            if tris[i].0 != tris[j].0 || !protected.contains(&tags[tris[i].0].as_str()) {
                 continue;
             }
             // The triangle rotated to start with its edge `lo`-`hi` as wound: (from, to, apex).
@@ -1176,6 +1177,14 @@ mod tests {
         assert_eq!(sets(&r.mesh.boundary), sets(&want));
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
+    }
+
+    // oracle: spec E4-07 step 1 as amended by ADR-0034 (#1539). The same reflex diagonal 5-7 under a tag not in
+    // `protected` is left to the later steps: no pre-flip is reported.
+    #[test]
+    fn a_reflex_edge_inside_an_unprotected_tag_is_not_pre_flipped() {
+        let r = recover(&warped_cap([5, 7]), &["-x"]).unwrap();
+        assert!(r.flips.is_empty(), "{:?}", r.flips);
     }
 
     // oracle: spec E4-07 Errors: a missing item on a protected tag is typed, its tag the least protected one.

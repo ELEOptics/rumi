@@ -20,7 +20,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   Built (plan #1310, M1, M2): first it planarizes the surface's axis-aligned flat faces (a tag whose nodes agree on
   an axis within `PLANAR_SNAP` get that coordinate's majority value, so the returned nodes may differ from the
   surface's by at most `PLANAR_SNAP`; indices kept); then it pre-flips the surface (spec E4-07 step 1, ADR-0034): an edge shared by two
-  triangles of one tag that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
+  triangles of one tag named in `protected` that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
   reported in `flips` in order (so `mesh.boundary` is the input surface after the flips, then the Steiner splits); then the Delaunay mesh of the surface's nodes, edges then facets recovered by flips (a crossing tet edge, a hull edge included (its ring holds ghost tets), is removed by edge removal first, 3-2 being its ring-of-3 case, then by 4-4; a crossed facet by 2-3), then
   the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. A missing edge or facet
   takes a Steiner point at the chord midpoint of an unprotected edge, put in by a located split and reported in
