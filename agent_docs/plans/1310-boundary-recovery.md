@@ -213,6 +213,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-31 headless: [#1486] done; triplet in release, every `opt:` tag protected: solid 1 flips 9464 of 12717 surface edges, 1 edge missing before any Steiner point, recovered with 1 Steiner point in 90 ms; solid 2 4541 flips, 3 missing, 3 points, 35 ms; solid 3 8357 flips, 2 missing, 2 points, 67 ms; solid 0 and the Cooke not measured. About three edges in four flip on solid 1, so [#1487]'s replay checks each flip and prints flip counts per tag for the milestone review (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-01 [#1535] (user): accept
 - 2026-11-01 headless: CR [#1534] (from [#1468]'s measurement: ADR-0034's pre-flip makes 2427 flips on triplet solid 0's six non-hull faces, 1147 of whose diagonals no flip recovers, so `recover` does not return; with it off, 47 Steiner points in 208 ms) accepted on [#1535]'s answer (option a: narrow the rule) as [#1536] in M2, an experiment that measures the candidate tests on all four triplet solids; the ADR-0034 and spec E4-07 amendment and the `preflip` change are filed from its winner, and no winner returns as a question; [#1468] now runs after [#1536] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-01 [#1538] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -311,3 +312,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1535]: https://github.com/ELEOptics/rumi/issues/1535
 [#1534]: https://github.com/ELEOptics/rumi/issues/1534
 [#1536]: https://github.com/ELEOptics/rumi/issues/1536
+[#1538]: https://github.com/ELEOptics/rumi/issues/1538
