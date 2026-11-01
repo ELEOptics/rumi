@@ -210,7 +210,7 @@ Degenerate cases, once each:
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the item stay missing, and then the Steiner point (step 6) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; policy decides Steiner or typed error |
-| Schönhardt-like configuration | step 6 | with every tag protected: step 6a' puts one Steiner point at the chord midpoint of a protected diagonal (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
+| Schönhardt-like configuration | step 6 | a prism whose side quads each carry one tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6, and with every tag protected: step 6a' puts one Steiner point at the chord midpoint of a protected diagonal (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
 | a missing edge on a protected tag that crosses many facets and no edge, no unprotected edge left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6 | the last resort, 6a': a Steiner point at its chord midpoint, reported with its tag; steps 4 and 5 repeat |
 | a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
 | a Steiner point within `COINCIDENT` of a node | step 6c | `NoProgress { a, b, tag }` |
@@ -242,8 +242,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Oracle: O2 `property` (the bar: boundary facets equal the surface's per tag, no Steiner point); O3 `property`
   (triplet and Cooke solids: the boundary equals the surface with the reported flips replayed in order, then the
   reported Steiner points, closed form in the test; a point on a protected tag only when no unprotected split was left, ADR-0033); Schönhardt's twisted
-  prism with every tag protected recovers with one Steiner point at a diagonal's midpoint, reported with its tag
-  (closed form, Cheng, Dey and Shewchuk ch. 5); a constructed surface whose one unprotected edge no flip recovers
+  prism with one tag per triangle and every tag protected recovers with one Steiner point at a diagonal's midpoint,
+  reported with its tag (closed form, Cheng, Dey and Shewchuk ch. 5); the same prism with single-tag side quads is
+  pre-flipped at step 1 and recovers with no Steiner point; a constructed surface whose one unprotected edge no flip recovers
   gets one Steiner point at its midpoint.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.

@@ -31,6 +31,11 @@ their quad when the two triangles lie on the convex hull's wrong side of it, dec
   label on the plan PR).
 - Spec E4-07 step 1 and its Outputs and degenerate table change (the next item, #1485); `recover` implements them
   after.
+- The pre-flip turns a single-tag Schönhardt side quad's reflex diagonal into the hull's, so a Schönhardt prism with
+  single-tag side quads needs no Steiner point; step 6's oracle is a prism with one tag per triangle.
+- The test is local, so it also flips a reflex (valley) edge of a nonconvex solid, not only an edge on the convex
+  hull's wrong side. Existing units that assert every input surface edge survives check against the surface after
+  the flips (ADR-0011, `tests-changed-approved` on #1323).
 - A consumer that reads `recover`'s boundary as the input surface reads the flip list.
 - Revisit if `rumi-mesh-surf` emits the hull diagonal itself, or if a step 3 move that changes a hull layer is found.
 
