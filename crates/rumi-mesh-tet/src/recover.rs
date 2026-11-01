@@ -1118,8 +1118,9 @@ mod tests {
     }
 
     /// Schönhardt's twisted prism: a regular triangle at z = 0 and its copy at z = 1 twisted by 30 degrees, each
-    /// side quad `i` (tag `s<i>`) split along the diagonal from bottom node `i` to top node `i + 1`, which is
-    /// the reflex one. Bottom nodes 0..3, top nodes 3..6.
+    /// side quad `i` split along the diagonal from bottom node `i` to top node `i + 1`, which is the reflex one.
+    /// Bottom nodes 0..3, top nodes 3..6. Each side triangle has its own tag (`s<i>a`, `s<i>b`), so no edge has
+    /// two triangles of one tag and ADR-0034's same-tag pre-flip leaves the prism alone: it stays step 6's oracle.
     fn schoenhardt() -> SurfaceMesh {
         let ang = |k: usize, twist: f64| (k as f64 * 120. + twist).to_radians();
         let mut nodes = Vec::new();
@@ -1133,7 +1134,8 @@ mod tests {
         boundary.insert("top".to_string(), vec![[3, 4, 5]]);
         for i in 0..3 {
             let j = (i + 1) % 3;
-            boundary.insert(format!("s{i}"), vec![[i, j, 3 + j], [i, 3 + j, 3 + i]]);
+            boundary.insert(format!("s{i}a"), vec![[i, j, 3 + j]]);
+            boundary.insert(format!("s{i}b"), vec![[i, 3 + j, 3 + i]]);
         }
         SurfaceMesh {
             nodes,
@@ -1143,13 +1145,15 @@ mod tests {
         }
     }
 
-    // oracle: closed form. The prism needs a Steiner point (above); only "s2" is unprotected, so the point
+    // oracle: closed form. The prism needs a Steiner point (above); only quad 2's two tags are unprotected, so the point
     // splits the diagonal of quad 2, the edge from node 2 to node 3 that Delaunay lacks, at its midpoint, and one point is
-    // enough. The mesh then has the 7th node there and a boundary of 8 + 2 triangles (both s2 triangles on the edge split in two).
+    // enough. The mesh then has the 7th node there and a boundary of 8 + 2 triangles (the edge's two triangles, s2a and s2b, split in two).
+    // The point's tag is the least tag of the triangles incident to the split edge (spec E4-07 step 6), s2a.
     #[test]
     fn an_edge_no_flip_recovers_gets_one_steiner_point_at_its_midpoint() {
         let s = schoenhardt();
-        let r = recover(&s, &["bot", "top", "s0", "s1"]).expect("one Steiner point is enough");
+        let r = recover(&s, &["bot", "top", "s0a", "s0b", "s1a", "s1b"])
+            .expect("one Steiner point is enough");
         assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
         let (a, b) = (s.nodes[2], s.nodes[3]);
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
@@ -1161,12 +1165,15 @@ mod tests {
                     y: mid(a.y, b.y),
                     z: mid(a.z, b.z)
                 },
-                tag: "s2".into()
+                tag: "s2a".into()
             }
         );
         assert_eq!(r.mesh.nodes.len(), 7);
         assert_eq!(r.mesh.nodes[6], r.steiner[0].at);
-        assert_eq!(r.mesh.boundary["s2"].len(), 4);
+        assert_eq!(
+            r.mesh.boundary["s2a"].len() + r.mesh.boundary["s2b"].len(),
+            4
+        );
     }
 
     // oracle: closed form. Schönhardt's polyhedron has no tetrahedralization without a Steiner point (Cheng, Dey
@@ -1188,7 +1195,7 @@ mod tests {
                         y: mid(a.y, b.y),
                         z: mid(a.z, b.z),
                     },
-                    tag: format!("s{i}"),
+                    tag: format!("s{i}a"),
                 }
             })
             .collect();
