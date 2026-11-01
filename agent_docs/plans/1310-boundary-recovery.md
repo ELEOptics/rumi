@@ -205,6 +205,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-30 headless: CR [#1470] (from [#1468]'s measurement: on triplet solid 1 the last-resort Steiner step diverges, missing edges rising by about one per point from 5101 of 12717 before any point) accepted on [#1471]'s answer as [#1472] in M2, a diagnosis of the 5101 missing edges within the current spec; [#1468] now runs after it; a spec, ADR or oracle change returns as its own question with that evidence (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-30 [#1483] (user): accept d
 - 2026-10-30 headless: CR [#1482] (from [#1472]'s diagnosis: triplet solid 1's 5101 missing edges are same-tag cap diagonals opposite the convex hull's, under a hull layer no E4-07 step 3 move changes; a pre-flip over the same nodes leaves 1, 3 and 2 on solids 1 to 3) accepted on [#1483]'s answer (option d) as [#1484] (ADR-0034), [#1485] (spec E4-07, Core), [#1486] (`recover`) and [#1487] (O3's replay, `tests-changed-approved`) in M2; [#1472] split into them, as [#1442] was; [#1468] now runs after [#1486] and [#1320] after [#1487]; solid 0's 47 crossing-edge cases stay [#1468]'s (row: Split, CR triage, commit order, wave dispatch).
+- 2026-10-31 [#1491] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -296,3 +297,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1485]: https://github.com/ELEOptics/rumi/issues/1485
 [#1486]: https://github.com/ELEOptics/rumi/issues/1486
 [#1487]: https://github.com/ELEOptics/rumi/issues/1487
+[#1491]: https://github.com/ELEOptics/rumi/issues/1491
