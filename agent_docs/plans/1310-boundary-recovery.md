@@ -210,6 +210,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-10-31 [#1491] (user): accept
 - 2026-10-31 headless: CR [#1490] (from [#1486]'s worker: ADR-0034's pre-flip, built as written, flips Schönhardt's single-tag side quads to the hull and `lobed_box`'s edge 2-7, breaking three existing `recover` units) accepted on [#1491]'s answer (option a: keep the rule) as [#1532] (ADR-0034 and spec E4-07, Core) and [#1533] (the Schönhardt fixture, `tests-changed-approved`) in M2; [#1486] runs after them and checks `lobed_box` against the surface after the flips (row: Split, CR triage, commit order, wave dispatch).
 - 2026-10-31 headless: [#1486] done; triplet in release, every `opt:` tag protected: solid 1 flips 9464 of 12717 surface edges, 1 edge missing before any Steiner point, recovered with 1 Steiner point in 90 ms; solid 2 4541 flips, 3 missing, 3 points, 35 ms; solid 3 8357 flips, 2 missing, 2 points, 67 ms; solid 0 and the Cooke not measured. About three edges in four flip on solid 1, so [#1487]'s replay checks each flip and prints flip counts per tag for the milestone review (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-01 [#1535] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -305,3 +306,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1490]: https://github.com/ELEOptics/rumi/issues/1490
 [#1532]: https://github.com/ELEOptics/rumi/issues/1532
 [#1533]: https://github.com/ELEOptics/rumi/issues/1533
+[#1535]: https://github.com/ELEOptics/rumi/issues/1535
