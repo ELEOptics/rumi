@@ -227,6 +227,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-01 CR [#1549] (from [#1547]'s second run: the shell rule built as spec E4-07 step 6 says and the triplet green, but Cooke solid 2 still rises from 104 to 905 missing edges over 1645 points in 1500 s release; 1374 of the splits are Steiner-to-Steiner midpoints the rule does not cover; the fifth CR on the Steiner policy or the recovery order, kill criterion W / R6, and Core) escalated to the user as [#1550]; [#1547] parked, [#1321] waits on it.
 - 2026-11-01 [#1550] (user): accept
 - 2026-11-01 headless: CR [#1549] accepted on [#1550]'s answer as [#1551] in M2, an experiment that measures CR [#1549]'s options (a) and (c) on Cooke solid 2 and the four triplet solids; the spec E4-07 / ADR-0033 amendment and the `recover` change are filed from its winner, and no winner returns as a question (kill criterion W / R6); [#1547] now runs after [#1551] and is unblocked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-02 [#1553] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -340,3 +341,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1549]: https://github.com/ELEOptics/rumi/issues/1549
 [#1550]: https://github.com/ELEOptics/rumi/issues/1550
 [#1551]: https://github.com/ELEOptics/rumi/issues/1551
+[#1553]: https://github.com/ELEOptics/rumi/issues/1553
