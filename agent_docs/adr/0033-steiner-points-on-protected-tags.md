@@ -31,6 +31,11 @@ unprotected edge split its longest edge. Each point is reported with its tag, as
 - O3's "no Steiner node on an `opt:` triangle" assertion and the Schönhardt unit's typed-error expectation change
   (ADR-0011: needs the user's `tests-changed-approved` label on the plan PR).
 - Plan #1310's Constraints (Steiner policy) and its Decisions line "No new ADR" are amended by this ADR.
+- Amended 2026-11-01 (CR #1543, accepted by the user on #1544, option a): midpoint splits did not converge on Cooke
+  solid 2 (1598 points, `NoProgress`, crowding node 749). Spec E4-07 step 6's split position is now Ruppert's and
+  Shewchuk's concentric shell for an edge between a surface node and a Steiner point, the chord midpoint otherwise;
+  the last-resort protected splits (6a', 6b') and the unprotected ones follow the same rule. O3's replay oracle
+  checks the shell position (an acceptance-helper change: `tests-changed-approved` on #1323).
 - Cross-solid conformity at interfaces is still not provided: a Steiner point on a shared `opt:` face is not mirrored.
 - Revisit if a consumer needs `opt:` faces unsplit, or if E4-10 projects Steiner points onto the B-rep.
 

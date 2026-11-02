@@ -10,7 +10,9 @@
   flips and `boundary` is the surface after the flips then the splits
   ([ADR-0034](../adr/0034-recover-pre-flips-surface-diagonals.md), CR [#1482], decided by the user on [#1483],
   option d; spec item [#1485], code item [#1486]). Amended 2026-11-01: the pre-flip applies to protected tags only
-  (ADR-0034 amended, CR [#1537], accepted by the user on [#1538]; item [#1539]).
+  (ADR-0034 amended, CR [#1537], accepted by the user on [#1538]; item [#1539]). Amended 2026-11-01: step 6 splits an
+  edge between a surface node and a Steiner point at a concentric shell (CR [#1543], accepted by the user on [#1544],
+  option a; spec item [#1545], code item [#1547]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -76,7 +78,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   geometry moves by the quad's sag (ADR-0034).
 - `steiner`: every Steiner point in insertion order, with its coordinates and the tag it lies on. A point splits an
   edge; the tag is the least, by string order, of the tags of the triangles incident to that edge (a protected tag
-  only in step 6's last resort). The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
+  only in step 6's last resort); its coordinates are the split position of step 6. The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
 - Errors, all returned with no partial mesh:
   - `TooFewPoints`, `Coincident`, `Coplanar`: from the Delaunay store of the surface nodes (E4-06 semantics).
   - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
@@ -163,19 +165,36 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    last resort is ADR-0033). Edges, triangles and tags here are those of the working surface after the flips. Repeat until nothing is missing, with one point per round and a total of
    `4 * (number of surface triangles)` points (a missing item when the cap is reached is `UnrecoverableEdge`/`Facet`,
    the item being tried: the first of the order below). Each round picks the first of:
-   a. A missing edge `ab` with all its tags unprotected, in sorted node-pair order, gets a point at its chord midpoint
-      (the rounded midpoint of the two endpoints, on the surface mesh, not projected onto the B-rep: E4-10).
+   a. A missing edge `ab` with all its tags unprotected, in sorted node-pair order, gets a point at its *split position*
+      (below; on the surface mesh, not projected onto the B-rep: E4-10).
    b. A missing triangle whose edges are all present: its *longest edge whose tags are all unprotected* (ties to the
-      lowest sorted node pair) is split at its midpoint, as in (a). A triangle none of whose edges is unprotected
+      lowest sorted node pair) is split at its split position, as in (a). A triangle none of whose edges is unprotected
       is not (b)'s.
    (a) and (b) come first: while any missing item can be split on an unprotected tag, one is. Only when none can:
-   a'. A missing edge with a protected tag (lowest sorted node pair first) gets a point at its chord midpoint, as in
+   a'. A missing edge with a protected tag (lowest sorted node pair first) gets a point at its split position, as in
       (a).
    b'. Else a missing triangle none of whose edges is unprotected splits its longest edge (ties to the lowest sorted
-      node pair) at its midpoint.
+      node pair) at its split position.
    Each point is reported with the least tag of the triangles incident to the split edge, protected or not. After a
    point, steps 4 and 5 repeat as after any point. No point is put inside the volume, ever; on a protected tag only
    as (a') and (b').
+
+   **Split position** (CR [#1543]; Ruppert 1995, Shewchuk's concentric shells; it makes splits toward one surface node
+   converge instead of crowding it). The edge being split is a working-surface edge `uv`. A *surface node* is a node
+   of the input surface (index below the input's node count); a *Steiner point* is a node `recover` added. All
+   arithmetic is `f64`, in mm, in the order written, with no fused multiply-add, so `recover` and O3's replay compute
+   the same point.
+   - *Both endpoints surface nodes, or both Steiner points*: the **rounded chord midpoint**, each coordinate
+     `(u.c + v.c) / 2`.
+   - *One endpoint a surface node `a`, the other a Steiner point `s`*: let `dc = s.c - a.c` for `c` in `x, y, z`,
+     `d = sqrt((dx*dx + dy*dy) + dz*dz)` (the chord length) and `h = d / 2`. Let `k` be the integer for which `2^k` is
+     nearest `h` (by `|2^k - h|`; exactly `2^k` for every `k`, so with `lo = 2^m`, `m = floor(log2 h)` taken exactly
+     (`lo <= h < 2 * lo`), `k = m + 1` when `h > 1.5 * lo` and `k = m` otherwise, a tie going to the smaller). The
+     point is `a.c + dc * (r / d)` per coordinate, `r = 2^k`; `r / d` lies in `[1/3, 2/3]`, so the point is on the chord,
+     within its middle third, `r` mm from `a` before rounding. The coordinates are the rounded results (no snap). A
+     chord with `d` zero is `NoProgress` (step 6c) before this is computed.
+   - The rule is by the endpoints' kinds only, in 6a, 6b, 6a' and 6b' alike; a point's tag and its report are as
+     before.
    c. **Located split**, never Bowyer–Watson `insert` (its cavity would remove recovered facets). Locate the point in
       the store (E4-06's walk). In a tet interior: **1-4**. On a facet interior: **2-6** (the two tets sharing it).
       On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one: the **backstop**,
@@ -217,6 +236,7 @@ Degenerate cases, once each:
 | a missing edge on a protected tag that crosses many facets and no edge, no unprotected edge left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6 | the last resort, 6a': a Steiner point at its chord midpoint, reported with its tag; steps 4 and 5 repeat |
 | a Steiner point on a recovered triangle | step 6c | `InvalidSurface` |
 | a Steiner point within `COINCIDENT` of a node | step 6c | `NoProgress { a, b, tag }` |
+| midpoint splits crowd one surface node at a small input angle (Cooke solid 2, node 749: 1598 midpoint points, split lengths falling to 0.0002 mm, ending in `NoProgress`; CR [#1543]) | step 6 | an edge between a surface node and a Steiner point splits at the concentric shell `2^k` mm from the surface node (the split position), so the splits around the node settle at fixed radii and the missing count falls |
 | the chord midpoint rounds off the segment | step 6a | allowed: the point is a node of the working surface by definition; conformity is of the working surface |
 
 ## Conventions touched
@@ -249,7 +269,10 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   prism with one tag per triangle and every tag protected recovers with one Steiner point at a diagonal's midpoint,
   reported with its tag (closed form, Cheng, Dey and Shewchuk ch. 5); the same prism with single-tag side quads and every tag protected is
   pre-flipped at step 1 and recovers with no Steiner point; a constructed surface whose one unprotected edge no flip recovers
-  gets one Steiner point at its midpoint.
+  gets one Steiner point at its midpoint. The split position (step 6): a unit test of the shell rule on a chord from a
+  surface node to a Steiner point (`d = 6` gives `h = 3`, `lo = 2`, `3 > 3` false so `k = 1`, `r = 2`, `r / d = 1/3`; `d = 6.2`
+  gives `k = 2`; a chord of two surface nodes gets the midpoint); the O3 replay recomputes it with the formula above
+  and compares the node within `COINCIDENT`; Cooke solid 2 recovers (acceptance, [#1321]).
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
 - Corpus impact: none.
@@ -307,3 +330,8 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1538]: https://github.com/ELEOptics/rumi/issues/1538
 [#1539]: https://github.com/ELEOptics/rumi/issues/1539
 [#1486]: https://github.com/ELEOptics/rumi/issues/1486
+[#1543]: https://github.com/ELEOptics/rumi/issues/1543
+[#1544]: https://github.com/ELEOptics/rumi/issues/1544
+[#1545]: https://github.com/ELEOptics/rumi/issues/1545
+[#1547]: https://github.com/ELEOptics/rumi/issues/1547
+[#1321]: https://github.com/ELEOptics/rumi/issues/1321
