@@ -218,6 +218,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-01 [#1538] (user): accept
 - 2026-11-01 headless: CR [#1537] (from [#1536]'s measurement: neither geometric narrowing of ADR-0034's pre-flip recovers all four triplet solids; pre-flipping only inside protected tags recovers solids 0 to 3 with 47, 1, 3 and 2 Steiner points, each under 200 ms) accepted on [#1538]'s answer as [#1539] (ADR-0034 and spec E4-07, Core) and [#1540] (`recover`) in M2; [#1536] split into them, as [#1472] was; [#1468] now runs after [#1540] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-01 headless: [#1320] done (fb7c00e): the triplet recovers with 47, 1, 3 and 2 Steiner points, in 2.78 s in release. CR [#1541] (from [#1321]'s first run: Cooke solids 0 and 1 recover with 4 and 3 flips and no Steiner point; `recover` does not return on solid 2 in 5+ release CPU minutes) accepted as [#1542] in M2, before [#1321], as [#1467] was: a cycle or slowness is a defect fixed there; a last-resort Steiner step that never converges returns as a CR for the user (kill criterion W / R6) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-01 [#1544] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -321,3 +322,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1540]: https://github.com/ELEOptics/rumi/issues/1540
 [#1541]: https://github.com/ELEOptics/rumi/issues/1541
 [#1542]: https://github.com/ELEOptics/rumi/issues/1542
+[#1544]: https://github.com/ELEOptics/rumi/issues/1544
