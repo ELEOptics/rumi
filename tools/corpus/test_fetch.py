@@ -6,10 +6,12 @@ Run: python3 -I -m unittest discover -s tools/corpus -p 'test_fetch.py'
 
 import hashlib
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 FETCH = pathlib.Path(__file__).with_name("fetch.py")
@@ -71,6 +73,14 @@ class Fetch(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("--record", r.stderr)
         self.assertFalse((self.dest / "nist").exists())
+
+
+class PythonGuard(unittest.TestCase):
+    def test_old_python_exits_with_one_line(self):
+        with unittest.mock.patch.object(sys, "version_info", (3, 10)):
+            with self.assertRaises(SystemExit) as cm:
+                runpy.run_path(str(FETCH))
+        self.assertEqual(cm.exception.code, "fetch.py needs Python 3.11 or later (tomllib)")
 
 
 if __name__ == "__main__":

@@ -13,9 +13,12 @@ import io
 import pathlib
 import sys
 import tempfile
-import tomllib
 import urllib.request
 import zipfile
+
+if sys.version_info < (3, 11):
+    sys.exit("fetch.py needs Python 3.11 or later (tomllib)")
+import tomllib  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 

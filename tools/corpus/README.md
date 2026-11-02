@@ -1,6 +1,6 @@
 # tools/corpus
 
-Fetches the NIST MBE PMI STEP corpus named in `fixtures/corpus.toml` (ADR-0034). Python standard library only.
+Fetches the NIST MBE PMI STEP corpus named in `fixtures/corpus.toml` (ADR-0034). `python3` 3.11 or later (`tomllib`), standard library only.
 
 - `fetch.py`: downloads each source, checks its size and sha256 and the sha256 of every listed file, then writes
   the files flat into `fixtures/fetched/<name>/` (gitignored). It records no oracles. Options: `--manifest <toml>`,
