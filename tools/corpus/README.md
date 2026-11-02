@@ -18,5 +18,9 @@ RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test -p rumi-step --test corpus -- 
 Run it from the repo root with `RUMI_CORPUS` absolute: `cargo test` runs the test from `crates/rumi-step`, so a
 relative path fails.
 
+Under `RUMI_CORPUS` the run ends `FAILED`: the two committed-tier tests (`committed_tier_scores`,
+`scoreboard_is_the_committed_tier`) fail there, because they assert what the committed tier holds. The printed scoreboard is the
+measurement.
+
 `RUMI_CORPUS` unset scores the committed tier, `fixtures/step/nist`. The tiers and policy are in
 `agent_docs/testing/README.md` ("Corpus policy").
