@@ -100,7 +100,7 @@ degree units (8 + 1 files) and the solids the reader finds no product for (7 fil
 | O3 | The committed tier is scored against OCCT in `scripts/check.sh` | given `fixtures/step/nist/` with `step_import` records, when `cargo test -p rumi-step --test corpus`, then every model OCCT reads is matched (face and edge counts, bbox, area, volume at E3-08's constants) or refused with a typed `Error`, none reads and mismatches, and one scoreboard JSON counts OCCT-refused, matched, and refused by variant and entity, also per originating system | `reference` OCCT through `step_import` (recorded) | `crates/rumi-step/tests/corpus.rs::committed_tier_scores` |
 | O4 | Inch and degree units and the two unreached-solid chains read | given the scored tier, when the scoreboard runs, then no model is refused with `Error::Units` for a conversion-based length or angle unit, nor `Unsupported` for a solid under an ABSR-first SRR or an SDR's plain `SHAPE_REPRESENTATION`; unit tests read an inch copy of `bar` at 25.4 times its bbox, a degree cone at its radian angle, both chains as `two_slab` reads, and refuse mixed length units across solids with `Units` | `reference` OCCT through `step_import` (recorded); `metamorphic` the unit rewrite (spec E3-06, Tests) | `crates/rumi-step/tests/corpus.rs::no_unit_or_chain_refusals` |
 | O5 | The fetched tier downloads, verifies and records | given `fixtures/corpus.toml`, when `python3 tools/corpus/fetch.py` runs, then the archive's sha256 matches, its STEP files land in the gitignored `fixtures/fetched/`, each with its `step_import` record; a wrong checksum or an unknown argument is refused | `fixture` the manifest's checksum (a local test archive in the script test) | `scripts/tests/corpus-fetch.test.sh` |
-| O6 | The scoreboard's totals stand in Facts and R5's verdict is asked | given the fetched tier, when `RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus`, then Facts holds its totals with date, machine and Gmsh version; at 90% of the models OCCT reads R5's E3 exit is met, below it the kill row X / R5 has asked | `reference` OCCT through `step_import` | the Facts paragraph and the escalation |
+| O6 | The scoreboard's totals stand in Facts and R5's verdict is asked | given the fetched tier, when `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test -p rumi-step --test corpus`, then Facts holds its totals with date, machine and Gmsh version; at 90% of the models OCCT reads R5's E3 exit is met, below it the kill row X / R5 has asked | `reference` OCCT through `step_import` | the Facts paragraph and the escalation |
 
 ## Non-goals
 
@@ -216,7 +216,7 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 
 Demo: `python3 tools/corpus/fetch.py` prints `nist: 13976599 bytes, sha256 ok, 33 files, 33 sha256 ok`;
 `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist` prints `<stem>: recorded` (or
-`occt refused: <error>`) per file; `RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture`
+`occt refused: <error>`) per file; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture`
 prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 
 | Issue | Work item | Approach | Files | Test | After |
