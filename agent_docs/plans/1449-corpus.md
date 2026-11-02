@@ -286,6 +286,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: [#1526] done. Review M2 round 4: 0 blocking, nothing pulled in.
 - 2026-10-31 headless: M2 accepted: O4's oracle is a machine one (`reference` OCCT through `step_import`, `metamorphic` the unit rewrite), `corpus::no_unit_or_chain_refusals` unskipped and green, committed tier 1 matched / 7 refused with no `Units` and no unreached-solid `Unsupported` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-31 headless: [#1462], [#1463] done. [#1464] returned `cr`: the fetched tier scores 1 matched of 32 models OCCT reads (3%), below 90%; CR [#1530] filed, [#1464] parked, kill row X / R5 escalated on [#1531] (row: Kill criteria X / R5, the user's). Its stale doc (relative `RUMI_CORPUS`) filed as CR [#1528], accepted (not Core), fix item [#1529] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-02 [#1531] (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -294,19 +295,11 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1404]: https://github.com/ELEOptics/rumi/issues/1404
 [#1449]: https://github.com/ELEOptics/rumi/issues/1449
 [#1450]: https://github.com/ELEOptics/rumi/issues/1450
-[#875]: https://github.com/ELEOptics/rumi/issues/875
-[#882]: https://github.com/ELEOptics/rumi/issues/882
-[#884]: https://github.com/ELEOptics/rumi/issues/884
-[#902]: https://github.com/ELEOptics/rumi/issues/902
-[#932]: https://github.com/ELEOptics/rumi/issues/932
-[#955]: https://github.com/ELEOptics/rumi/issues/955
-[#988]: https://github.com/ELEOptics/rumi/issues/988
 [#1452]: https://github.com/ELEOptics/rumi/issues/1452
 [#1453]: https://github.com/ELEOptics/rumi/issues/1453
 [#1454]: https://github.com/ELEOptics/rumi/issues/1454
 [#1455]: https://github.com/ELEOptics/rumi/issues/1455
 [#1456]: https://github.com/ELEOptics/rumi/issues/1456
-[#1466]: https://github.com/ELEOptics/rumi/issues/1466
 [#1457]: https://github.com/ELEOptics/rumi/issues/1457
 [#1458]: https://github.com/ELEOptics/rumi/issues/1458
 [#1459]: https://github.com/ELEOptics/rumi/issues/1459
@@ -315,6 +308,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1462]: https://github.com/ELEOptics/rumi/issues/1462
 [#1463]: https://github.com/ELEOptics/rumi/issues/1463
 [#1464]: https://github.com/ELEOptics/rumi/issues/1464
+[#1466]: https://github.com/ELEOptics/rumi/issues/1466
 [#1473]: https://github.com/ELEOptics/rumi/issues/1473
 [#1474]: https://github.com/ELEOptics/rumi/issues/1474
 [#1475]: https://github.com/ELEOptics/rumi/issues/1475
@@ -322,13 +316,16 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1477]: https://github.com/ELEOptics/rumi/issues/1477
 [#1478]: https://github.com/ELEOptics/rumi/issues/1478
 [#1479]: https://github.com/ELEOptics/rumi/issues/1479
-[#1489]: https://github.com/ELEOptics/rumi/issues/1489
+[#1480]: https://github.com/ELEOptics/rumi/issues/1480
+[#1481]: https://github.com/ELEOptics/rumi/issues/1481
 [#1488]: https://github.com/ELEOptics/rumi/issues/1488
+[#1489]: https://github.com/ELEOptics/rumi/issues/1489
 [#1492]: https://github.com/ELEOptics/rumi/issues/1492
 [#1493]: https://github.com/ELEOptics/rumi/issues/1493
 [#1494]: https://github.com/ELEOptics/rumi/issues/1494
 [#1495]: https://github.com/ELEOptics/rumi/issues/1495
 [#1496]: https://github.com/ELEOptics/rumi/issues/1496
+[#1497]: https://github.com/ELEOptics/rumi/issues/1497
 [#1498]: https://github.com/ELEOptics/rumi/issues/1498
 [#1499]: https://github.com/ELEOptics/rumi/issues/1499
 [#1500]: https://github.com/ELEOptics/rumi/issues/1500
@@ -336,12 +333,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1502]: https://github.com/ELEOptics/rumi/issues/1502
 [#1503]: https://github.com/ELEOptics/rumi/issues/1503
 [#1504]: https://github.com/ELEOptics/rumi/issues/1504
-[#1507]: https://github.com/ELEOptics/rumi/issues/1507
-[#1480]: https://github.com/ELEOptics/rumi/issues/1480
-[#1481]: https://github.com/ELEOptics/rumi/issues/1481
-[#1497]: https://github.com/ELEOptics/rumi/issues/1497
 [#1505]: https://github.com/ELEOptics/rumi/issues/1505
 [#1506]: https://github.com/ELEOptics/rumi/issues/1506
+[#1507]: https://github.com/ELEOptics/rumi/issues/1507
 [#1508]: https://github.com/ELEOptics/rumi/issues/1508
 [#1509]: https://github.com/ELEOptics/rumi/issues/1509
 [#1510]: https://github.com/ELEOptics/rumi/issues/1510
@@ -366,3 +360,10 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1529]: https://github.com/ELEOptics/rumi/issues/1529
 [#1530]: https://github.com/ELEOptics/rumi/issues/1530
 [#1531]: https://github.com/ELEOptics/rumi/issues/1531
+[#875]: https://github.com/ELEOptics/rumi/issues/875
+[#882]: https://github.com/ELEOptics/rumi/issues/882
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#902]: https://github.com/ELEOptics/rumi/issues/902
+[#932]: https://github.com/ELEOptics/rumi/issues/932
+[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#988]: https://github.com/ELEOptics/rumi/issues/988
