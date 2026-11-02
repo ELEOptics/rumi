@@ -287,6 +287,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: M2 accepted: O4's oracle is a machine one (`reference` OCCT through `step_import`, `metamorphic` the unit rewrite), `corpus::no_unit_or_chain_refusals` unskipped and green, committed tier 1 matched / 7 refused with no `Units` and no unreached-solid `Unsupported` (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-10-31 headless: [#1462], [#1463] done. [#1464] returned `cr`: the fetched tier scores 1 matched of 32 models OCCT reads (3%), below 90%; CR [#1530] filed, [#1464] parked, kill row X / R5 escalated on [#1531] (row: Kill criteria X / R5, the user's). Its stale doc (relative `RUMI_CORPUS`) filed as CR [#1528], accepted (not Core), fix item [#1529] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-02 [#1531] (user): accept
+- 2026-11-02 headless: CR [#1530] accepted on [#1531]: no new item, [#1464] unblocked and re-dispatched to finish as written (totals to Facts as measured; R5's E3 exit not met) (row: user, on [#1531]).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
