@@ -12,8 +12,11 @@ Score the fetched tier by hand (needs the network once, and Gmsh on `PATH`, see 
 ```sh
 python3 tools/corpus/fetch.py
 cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist
-RUMI_CORPUS=fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture
+RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture
 ```
+
+Run it from the repo root with `RUMI_CORPUS` absolute: `cargo test` runs the test from `crates/rumi-step`, so a
+relative path fails.
 
 `RUMI_CORPUS` unset scores the committed tier, `fixtures/step/nist`. The tiers and policy are in
 `agent_docs/testing/README.md` ("Corpus policy").
