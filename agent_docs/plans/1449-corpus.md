@@ -226,8 +226,12 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 | [#1463] | Docs: `agent_docs/testing/README.md`'s corpus lines (46-57) rewritten to the ADR's tiers, `RUMI_CORPUS` and the fetch command, the nightly and CI smoke lines dropped | forced (row X: the fetch item rewrites them; CI is off) | `agent_docs/testing/README.md`, `tools/corpus/README.md` | doc only (the gate's site build) | [#1462] |
 | [#1464] | Run and verdict: fetch, record, score the 33 files, write the totals (OCCT refused; matched; refused by variant and entity; per originating system) and the premise check's counts to roadmap Facts with date, machine and Gmsh version; unskip M3. Below 90% of the models OCCT reads, stop: the orchestrator escalates kill row X / R5 | forced (row X's exit and kill row; no fake numbers) | `agent_docs/roadmap.md` (Facts), `scripts/tests/corpus-fetch.test.sh` | `corpus-fetch.test.sh` | all above |
 | [#1529] | CR [#1528], stale doc found by [#1464]: the corpus docs give `RUMI_CORPUS=$PWD/fixtures/fetched/nist`, run from the repo root | forced (the CR's fix: `cargo test` runs the test from `crates/rumi-step`, so a relative path fails) | `tools/corpus/README.md`, `agent_docs/testing/README.md` | doc only (the gate's site build) | [#1463] |
+| [#1557] | CR [#1555], review M3 round 1: M3's Demo and O6 give `RUMI_CORPUS=$PWD/fixtures/fetched/nist`, run from the repo root | forced (the CR's fix, as [#1529] made the READMEs say) | `agent_docs/plans/1449-corpus.md` (the Demo line and O6's row) | doc only (the gate's site build) | [#1529] |
+| [#1558] | CR [#1556], review M3 round 1: testing README layer 6 names the NIST tiers (ADR-0034), the printed and written scoreboard, run by hand; no ABC, no CI artifact | forced (the CR's fix; "Corpus policy" in the same file already says so) | `agent_docs/testing/README.md` (layer 6) | doc only (the gate's site build) | [#1557] |
+| [#1559] | Review M3 round 1, finding 4: the corpus docs say the two committed-tier tests fail under `RUMI_CORPUS` and the printed scoreboard is the measurement | a doc sentence because skipping the tests under `RUMI_CORPUS` is a `rumi-step` test change outside M3's Files; considered that skip, left to a later row | `tools/corpus/README.md`, `agent_docs/testing/README.md` | doc only (the gate's site build) | [#1558] |
+| [#1560] | Review M3 round 1, finding 3: `fetch.py` exits with one line naming Python 3.11+ (`tomllib`) on an older interpreter; `tools/corpus/README.md` states it | a guard plus a README line because `scripts/setup.sh`'s Needs line is Core; considered dropping `tomllib` for a hand parser, ruled out as more code than the guard | `tools/corpus/fetch.py`, `tools/corpus/README.md` | `test_fetch` stays green (the guard cannot run under the gate's 3.11+ interpreter) | [#1559] |
 
-30 items.
+34 items.
 
 ## Risks and spikes
 
@@ -288,6 +292,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-10-31 headless: [#1462], [#1463] done. [#1464] returned `cr`: the fetched tier scores 1 matched of 32 models OCCT reads (3%), below 90%; CR [#1530] filed, [#1464] parked, kill row X / R5 escalated on [#1531] (row: Kill criteria X / R5, the user's). Its stale doc (relative `RUMI_CORPUS`) filed as CR [#1528], accepted (not Core), fix item [#1529] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-02 [#1531] (user): accept
 - 2026-11-02 headless: CR [#1530] accepted on [#1531]: no new item, [#1464] unblocked and re-dispatched to finish as written (totals to Facts as measured; R5's E3 exit not met) (row: user, on [#1531]).
+- 2026-11-02 headless: [#1529], [#1464] done (totals in roadmap Facts, `corpus-fetch.test.sh` unskipped). Review M3 round 1: 2 blocking, CRs [#1555] (the plan's Demo and O6 give a relative `RUMI_CORPUS`) and [#1556] (testing README layer 6 still ABC and CI) accepted: stale docs, not Core; fix items [#1557], [#1558]; backlog [#1559] (finding 4) and [#1560] (finding 3) into M3; [#1561] (`ci.yml`, Core) and [#1562] (`fetch.py` hardening) stay plain issues (row: Split, CR triage, commit order, wave dispatch). Breaker counts: 4 (2 blocking + 2 pulled in).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -361,6 +366,14 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1529]: https://github.com/ELEOptics/rumi/issues/1529
 [#1530]: https://github.com/ELEOptics/rumi/issues/1530
 [#1531]: https://github.com/ELEOptics/rumi/issues/1531
+[#1555]: https://github.com/ELEOptics/rumi/issues/1555
+[#1556]: https://github.com/ELEOptics/rumi/issues/1556
+[#1557]: https://github.com/ELEOptics/rumi/issues/1557
+[#1558]: https://github.com/ELEOptics/rumi/issues/1558
+[#1559]: https://github.com/ELEOptics/rumi/issues/1559
+[#1560]: https://github.com/ELEOptics/rumi/issues/1560
+[#1561]: https://github.com/ELEOptics/rumi/issues/1561
+[#1562]: https://github.com/ELEOptics/rumi/issues/1562
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
