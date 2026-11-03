@@ -212,7 +212,7 @@ Demo: the M1 scoreboard on the committed tier shows no `Units` refusal and no un
 | [#1525] | CR [#1523], stale doc found by [#1521]: `Error::LoopNotClosed`'s `gap` doc names both meanings, the circle paths' full turn and the fitted path's measured gap in mm | forced (the CR's fix; the doc describes [#1521]) | `crates/rumi-step/src/lib.rs` (doc comments only) | doc only (rustdoc `-D warnings`) | [#1519] |
 | [#1526] | Review M2 round 3, finding 1: `LoopNotClosed`'s `gap` doc says a sphere's `u` is scaled by the sphere's radius (an upper bound), not the radius at the start | the doc follows the code because the checker refuses any real uv gap, so only the reported number differs; considered `r cos(lat)` in `periodic_trims`, ruled out as a code change and a test for a number no decision reads | `crates/rumi-step/src/lib.rs` (doc comments only) | doc only (rustdoc `-D warnings`) | [#1525] |
 
-### M3: The fetched tier and R5's verdict GitHub: `P1449 M3: Fetched tier`
+### M3: The fetched tier and R5's verdict ✅ done 2026-11-02 GitHub: `P1449 M3: Fetched tier`
 
 Demo: `python3 tools/corpus/fetch.py` prints `nist: 13976599 bytes, sha256 ok, 33 files, 33 sha256 ok`;
 `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist` prints `<stem>: recorded` (or
@@ -297,6 +297,8 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-11-02 headless: [#1557], [#1558], [#1559], [#1560] done. Review M3 round 2: 1 blocking, carried CR [#1556] still open after its fix (layer 6 says both tiers run by hand; the committed tier runs in the default `cargo test`): a dispute, escalated to the user; carried [#1528], [#1530], [#1555] resolved; nothing pulled in. Breaker counts: 4, 1.
 - 2026-11-02 [#1564] (user): accept
 - 2026-11-02 headless: dispute on CR [#1556] (still open after its fix) accepted on [#1564]: new fix item [#1568] in M3 (row: user, on [#1564]).
+- 2026-11-02 headless: [#1568] done. Review M3 round 3: 0 blocking, nothing pulled in; carried CRs [#1528], [#1530], [#1555], [#1556] resolved. Breaker counts: 4, 1, 0.
+- 2026-11-02 headless: M3 accepted: O1, O5 and O6 have machine oracles (`measurement` the NIST zip by sha256, `fixture` the manifest's checksum, `reference` OCCT through `step_import`), `corpus-fetch.test.sh` unskipped and green (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
