@@ -28,7 +28,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | What | Where |
 | -- | -- |
 | Plan | `agent_docs/plans/<plan-issue>-<slug>.md`, from `agent_docs/plans/0000-template.md`. A plan that predates adoption keeps a date id, `YYYY-MM-DD-<slug>.md`, and has no plan issue |
-| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. A pinned row (` on <host>` ending the Status cell) is never marked `next`, so it keeps its short name unless it had a letter before; its row pin survives every Status write. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. A pipe inside a cell is written backslash-pipe (`\|`): the format hook refuses a row wider than its header. Refer to a plan as `C (#<n>)` |
+| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. A pinned row (` on <host>` ending the Status cell) is never marked `next`, so it keeps its short name unless it had a letter before; its row pin survives every Status write. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. A pipe inside a cell is written backslash-pipe (`\|`): the format hook refuses a row wider than its header. The Change log keeps its newest 10 bullets, and a done row, its outcome and its kill criterion are cut to a line, by each `/roadmap next` pick; `git log -p` is the history. Refer to a plan as `C (#<n>)` |
 | Plan issue | GitHub issue, label `plan`. Its number is the plan id `<n>` |
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
@@ -52,8 +52,8 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
    `Review M<k> stuck: <table>`. Then you demo and say go.
 4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator first
-   catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge or a
-   roadmap-only conflict is resolved by rule; a code conflict gets one review round; a Core path or a resolution outside
+   catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge needs nothing, and
+   the roadmap's conflicts, and a purely additive conflict in a top-level `tests/` file, are resolved by rule, beside any other conflict (`check` exempts such a file only when HEAD's copy equals the union of both sides' additions recomputed from the parents); a code conflict gets one review round; a Core path or a resolution outside
    the plan's files goes to you), then takes the PR out of draft and marks it ready for review. You review and merge it with a merge commit or a rebase. Never
    squash: that erases the issue-to-commit trail. Headless, when the base branch's roadmap (not the plan branch's)
    gives "Merge a plan PR that `director/merge.sh` accepts" to `director` in its Decision rights, the orchestrator
