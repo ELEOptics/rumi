@@ -10,7 +10,7 @@ Layers, bottom to top. Every work item says which layers it adds to.
    an exact or arbitrary-precision reference (OQ-11 chose `num-rational` for predicates, [#1221]); analytic benchmarks (docs in each solver crate).
 5. **Oracles** (subprocess): OCCT as Gmsh's `occ` kernel through `rumi_mesh_gmsh::step_import` (`agent_docs/oracles/gmsh.md`, "step_import"; ADR-0004); CalculiX 2.23 via `tools/oracle-calculix`
    and `rumi-ccx` (ADR-0016, E6-06); Onshape manual references stored as hashed goldens (ADR-guarded).
-6. **Corpus scoreboard**: NIST MBE PMI, committed and fetched tiers (ADR-0034); `crates/rumi-step/tests/corpus.rs` prints the totals and writes `corpus-scoreboard.json`; run by hand (see Corpus policy).
+6. **Corpus scoreboard**: NIST MBE PMI, committed and fetched tiers (ADR-0034); `crates/rumi-step/tests/corpus.rs` prints the totals and writes `corpus-scoreboard.json`; the committed tier in the default `cargo test`, the fetched tier by hand (see Corpus policy).
 7. **Mutation testing**: `cargo-mutants` weekly; score recorded in `agent_docs/testing/mutation-log.md` (created by the first run).
 8. **Fuzzing**: `cargo-fuzz` on `rumi-step` parser and mesh IO.
 9. **Contract tests**: every MCP tool schema round-trips; scripted end-to-end session in CI.
