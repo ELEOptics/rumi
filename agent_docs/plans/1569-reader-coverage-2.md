@@ -118,6 +118,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1574] | `apex.py` fixture with its `step_import` records | scripted as Y's (`addCone(0,0,0, 0,0,10, 0, 5)`, the timestamp pinned), because no committed file carries radius 0 at the placement and Gmsh writes exactly that form (checked 2026-11-03); considered a hand-written Part 21 file (no OCCT oracle) | `fixtures/step/apex.py`, `fixtures/step/apex.step` (+ `.oracle.json`, `.mass.json`) | `fixtures.rs::apex_fixture_is_a_cone_to_its_apex` (the file carries `CONICAL_SURFACE` radius 0; its records parse) | spec |
 | [#1575] | `rumi-nurbs` cone at its apex | `apex_cone_patch` beside `cone_patch`, calling the private `ruled_patch` relaxed to accept radius 0 on exactly one row (a degenerate ruled patch is an exact NURBS cone), because `cone_patch`'s public contract stays and the construction is reused; considered relaxing `cone_patch` itself (public API churn) and a `revolved_arc_patch` build as `sphere_patch` (a second construction for a ruled surface) | `crates/rumi-nurbs/src/analytic.rs` | `apex_cone_matches_closed_form` (apex and rim points, the half angle) | spec |
 | [#1576] | `rumi-step` reads the apex cone | `cone()` and `Shape::Cone` dispatch on "the face's height range reaches the apex row `h = -r / tan(half)`" (radius 0 at the placement, `\|r\| <= COINCIDENT`, or a positive radius whose `VERTEX_LOOP` face reaches the apex) to `apex_cone_patch` reframed at the apex; the apex vertex and the `VERTEX_LOOP` through the sphere's pole path in `topology.rs`, because the pole case already handles a singular trim and `cone_patch` refuses a non-positive radius at either row (`analytic.rs`, `ruled_patch`); considered a cone-only trim path (a second pole path) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline Part 21 fragments: radius 0 with a seam to the apex; a positive placement radius closed by a `VERTEX_LOOP` at the apex; radius −2.9e-11 | the two above |
+| [#1592] | `fixtures/README.md`: the `apex.step` section (CR [#1591]) | in the form of the other scripted fixtures' sections, because the README lists every fixture's stem, regenerate command and SHA-256; considered leaving it to a later README sweep (a stale list meanwhile) | `fixtures/README.md` | (doc: the SHA-256 matches the file) | [#1574] |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -170,6 +171,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: approved, 3 milestones and 20 items, over the 15-item guideline because the row's six classes, three reuse issues and the forced TDD items each need their own; no contested Approach cell (row: Choose, add or reorder rows).
 - 2026-11-03 headless: the two-circles item covers the cylinder and the torus `u` (CTC 3 rc and FTC 11 rb), one item instead of two (row: Choose, add or reorder rows).
 - 2026-11-03 [#1590] (user): approve
+- 2026-11-03 headless: stale-doc CR [#1591] (`fixtures/README.md` omits `apex`, from [#1574]) accepted as [#1592] in M1, since the README is not Core (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -208,6 +210,8 @@ Proves: O3, O4, O5
 [#1586]: https://github.com/ELEOptics/rumi/issues/1586
 [#1587]: https://github.com/ELEOptics/rumi/issues/1587
 [#1590]: https://github.com/ELEOptics/rumi/issues/1590
+[#1591]: https://github.com/ELEOptics/rumi/issues/1591
+[#1592]: https://github.com/ELEOptics/rumi/issues/1592
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
