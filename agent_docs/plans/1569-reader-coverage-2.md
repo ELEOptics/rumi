@@ -1,6 +1,6 @@
 # Plan [#1569]: Reader coverage 2
 
-Status: draft
+Status: approved 2026-11-03
 Branch: `plan/1569-reader-coverage-2` PR: none yet Depends on: plan [#1449] (done) Roadmap: `agent_docs/roadmap.md`, row Z
 
 ## Problem
@@ -28,91 +28,134 @@ The count by case is in the roadmap's Facts ("Row Z's count by case", 2026-11-03
 Read at 6e-3 and 2e-2 mm instead of 1e-3, the `PcurveFit` files refuse next on the apex cone (`VERTEX_LOOP`, radius 0,
 STC 7's negative radius), the torus and the cylinder: the classes below, so the first-refusal count understates them.
 
+Gmsh's `occ` `addCone(0,0,0, 0,0,10, 0, 5)` writes `CONICAL_SURFACE('',#32,0.,0.4636…)`: radius 0 at the placement,
+the apex a `VERTEX_POINT` at the end of a `SEAM_CURVE` `LINE` to the rim (checked 2026-11-03, Gmsh in
+`tools/oracle-gmsh/.venv`). `addCone(…, 5, 0)` writes radius 5 at the base instead, so the fixture takes the apex at the
+placement. No Gmsh cone writes the `VERTEX_LOOP` form: it is tested on the committed NIST files that carry it
+(CTC 1 rd and FTC 6 rd, 2 `VERTEX_LOOP`s each).
+
+Committed tier (`fixtures/step/nist/`, 8 files) by class, `grep -c` 2026-11-03: CTC 1 rd (`PcurveFit` first; 10
+`ELLIPSE`, 2 `VERTEX_LOOP`; declared uncertainty 0.0508 mm), CTC 3 rc (cylinders only), CTC 5 rd (7 tori), FTC 6 rd
+(6 tori, 4 ellipses, 2 `VERTEX_LOOP`), FTC 7 rd (24 tori, 70 ellipses), FTC 9 rd (cones only), FTC 10 rb (39 tori),
+FTC 11 rb (2 tori). So CTC 3 rc is the one file M2 alone can match; every other file needs M3. A file carries more than
+one representation context (FTC 7 rd, FTC 10 rb and FTC 11 rb declare two uncertainties each, 1e-6 and a coarser one):
+the uncertainty is read from the context the solid's units come from (the same lookup as [#1514]).
+
+`committed_tier_scores` accepts a refusal; no test today asserts that a committed file matches. The plan adds them.
+
 ## Outcomes
 
 Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
 
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
-| O1 | The E3-06 amendment (and ADR-0037 if the answer needs one) is approved by the user | given the amended spec, when the user answers on its issue, then Status approved | `user` the spec issue | (spec issue) |
-| O2 | A cone at its apex reads in both forms | given `fixtures/step/apex.step` (Gmsh `occ` `addCone` with one radius 0), when `rumi_step::read`, then it matches `step_import`'s counts, bbox, area and volume within `MASS_OCCT_REL` | `reference` OCCT through `step_import`, recorded | `rumi-step/tests/fixtures.rs::apex_matches_the_oracle` |
-| O3 | Ellipse edges, the seamless cylinders and the seamless tori read | given each committed NIST file of the class, when read, then it is matched by `score_model` (counts, bbox, area, volume) | `reference` OCCT, the committed tier's records | `rumi-step/tests/corpus.rs::committed_tier_matches` |
-| O4 | An edge off its surface by more than the import tolerance reads by the answered rule | pending the escalation | pending | pending |
-| O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | dated run, machine, Gmsh version | `measurement` the scoreboard print | (Facts) |
+| O1 | The E3-06 amendment and ADR-0037 are approved by the user | given the amended spec and ADR-0037, when the user answers on the spec issue, then the spec's Status reads approved with the date | `user` the spec issue | (spec issue) |
+| O2 | A cone with radius 0 at its placement reads | given `fixtures/step/apex.step` (Gmsh `occ` `addCone` with radius 0 at the base point), when `rumi_step::read` at `IMPORT_BOOLEAN`, then its face and edge counts, bbox, area and volume match `step_import`'s records within `MASS_OCCT_REL` and `ORACLE_BBOX`, and its `validate()` passes | `reference` OCCT through `step_import`, recorded | `rumi-step/tests/fixtures.rs::apex_matches_the_oracle` |
+| O3 | Ellipse edges, the seamless cylinders, the seamless tori and the `VERTEX_LOOP` apex read | given `fixtures/step/nist/nist_ctc_03_asme1_rc.stp` (M2), then every file of the committed tier (M3), when scored by `score_model`, then each is `Matched` (counts, bbox, area, volume) and every solid's `validate()` passes (the row's exit) | `reference` OCCT, the committed tier's records | `rumi-step/tests/corpus.rs::cylinder_file_matches`, `corpus.rs::committed_tier_matches` |
+| O4 | An edge off its surface by more than the import tolerance and within the file's declared uncertainty reads, its tolerance widened to the gap (#1570, `uncertainty`) | given `nist_ctc_01_asme1_rd.stp` (gap 5.4e-3 mm, declared 0.0508 mm), when read at `IMPORT_BOOLEAN`, then it is `Matched` and no edge's `DistTol` exceeds 0.0508 mm; given the same edge in an inline fragment that declares 1e-3 mm, then `PcurveFit` (the ceiling travels in `Trim`, so the refusal is the pcurve's, not the builder's `ToleranceAboveCeiling`) | `reference` OCCT, CTC 1 rd's records; `metamorphic` the declared uncertainty edited below the gap | `corpus.rs::off_surface_edges_widen_within_the_uncertainty` |
+| O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | given `RUMI_CORPUS` on the 33 files of `tools/corpus/fetch.py`, when `cargo test -p rumi-step --test corpus` runs, then roadmap Facts carries the date, machine, Gmsh version, the matched count and every new first refusal, and says whether R5's 90% is met | `measurement` the scoreboard print | (Facts) |
 
 ## Non-goals
 
 - Free-curve counting on the record side: the 3 mismatches are the record's ([#1481]'s oracle protocol, Core, Deferred).
-- [#1520], [#1501], [#1493], [#1503], [#1561]'s `ci.yml` half, [#1562]: as the row leaves them.
+- [#1520], [#1501], [#1493], [#1503], [#1561]'s `ci.yml` half, \[#1562\]: as the row leaves them.
 - A new scripted fixture other than `apex.step` (the row: every other class on its committed NIST file).
+- Moving a fetched file into the committed tier (edits `scoreboard_is_the_committed_tier`'s list, ADR-0011; row Z).
+- A first refusal on a class outside the row's six that the re-run finds: the next row's (kill criterion Z / R5, finding 5).
+- Using the declared uncertainty for anything but the builder's ceiling (vertex and edge tolerances still start at the
+  caller's and widen only where the geometry needs it, ADR-0027).
 
 ## Existing issues
 
 | Issue | Bucket | Where or why |
 | -- | -- | -- |
-| [#1404] | absorb | M3: the six concave tori |
-| [#932] | absorb | M2: CTC 5's seamless band |
-| [#1514] | absorb | M1: the spec amendment's Binding bullet |
+| [#1404] | absorb | M3 reuse: the six concave partial-turn tori |
+| [#932] | absorb | M2 reuse: CTC 5's seamless band |
+| [#1514] | absorb | M1: the spec amendment's Binding bullet; the code follows in M3's uncertainty item if the amendment says code |
 | [#1435] | absorb | M1: the spec amendment's tense |
-| [#1524] | absorb | M3, if the pcurve rule touches `snap_into` |
-| [#1527] | absorb | M3, after [#1524] |
+| [#1524] | absorb | M3 reuse: the off-surface rule rewrites `pcurve.rs` |
+| [#1527] | absorb | M3 reuse, after [#1524] |
 | [#1481] | related | the free-curve record side; Deferred |
 | [#955], [#988], [#875], [#884], [#1353], [#1356] | related | the count does not reach them |
 | [#885], [#886], [#1003], [#1102], [#1240] | related | pcurve and inversion hardening the rate does not need |
+| [#1567] | related | W's ADR renumbering; Z takes 0037 after it |
 
 ## Constraints and assumptions
 
-- No new `rumi-core::tolerance` constant without a CR (row Z), unless the answer to the escalation names one.
+- No new `rumi-core::tolerance` constant (row Z; #1570's answer names none): the ceiling is the wider of the caller's
+  tolerance and the file's declared uncertainty, both values the read already has. STC 7's radius −2.9e-11 mm reads as
+  0 against `COINCIDENT` (1e-6 mm), an existing constant.
 - `cone_patch`'s contract stays: the apex cone is an additive `rumi-nurbs` function (phos-core and phos call neither
   `cone_patch` nor `ruled_patch`, checked 2026-11-03).
-- ADR numbers: W's two renumber to 0035 and 0036 on [#1567]; Z's, if any, is 0037.
+- ADR numbers: W's two renumber to 0035 and 0036 on [#1567]; Z's is 0037.
+- `committed_tier_scores` fails on any `Mismatched`: a code item after which a committed file reads and mismatches stops at that item as a CR, never a red gate carried to the next item.
+- On Onshape's 1e-7 mm uncertainty the ceiling stays the caller's, so the Cooke and Onshape tests read as today
+  (`cooke_matches_the_oracle`, `mass_properties_match_onshape` unchanged).
 
 ## Decisions
 
-Waiting on the user (kill criterion Z / R5, escalation on this plan issue): how an edge off its surface by more than
-the import tolerance is read. The milestones below assume the recommended answer and are re-cut when it lands.
+- #1570 (user, `uncertainty`): the import ceiling becomes the wider of the caller's tolerance and the file's declared
+  `UNCERTAINTY_MEASURE_WITH_UNIT` (in mm, the solid's context); a pcurve whose edge lies off its surface by more than
+  the edge tolerance and within that ceiling widens the edge's tolerance to the measured gap (ADR-0027's widening).
+  Written as ADR-0037 (accepted on #1570, since the gaps are measured: the figure above) in M1's spec item.
+- Relies on ADR-0011 (tests immutable: only new tests), ADR-0012 (`[SPEC]` first), ADR-0027 (widening within a
+  ceiling), ADR-0034 (corpus tiers).
+- Core changes, approved with this plan: `agent_docs/specs/E3-06-step-reader.md` (the amendment) and
+  `agent_docs/adr/0037-import-uncertainty-ceiling.md` (new, with its `dev_docs/adr/` link and `zensical.toml` nav line). `rumi_step::read`'s signature is unchanged; its result
+  changes for files that declare an uncertainty coarser than the caller's tolerance (phos-core calls `read` with
+  `IMPORT_BOOLEAN` on Onshape exports: no change there).
 
 ## Milestones
 
 ### M1: Spec and the cone at its apex GitHub: `P1569 M1: Spec and the cone at its apex`
 
-Demo: `cargo test -p rumi-step --test fixtures apex` green; the amended spec approved. Proves: O1, O2
+Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec approved on its issue. Proves: O1, O2
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| # | O2 acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/fixtures.rs` | `apex_matches_the_oracle` |  |
-| # | E3-06 amendment [SPEC] (+ ADR-0037 if the answer needs one) | forced (ADR-0012: `[SPEC]` first; the spec is Core) | `agent_docs/specs/E3-06-step-reader.md` | (user approval) |  |
-| # | `apex.py` fixture with its `step_import` records | scripted as Y's, because no committed file carries radius 0 at the placement; considered a hand-written Part 21 file (no OCCT oracle) | `fixtures/step/apex.py`, `fixtures/step/apex.step` (+ records) | `records_read_and_are_consistent` | spec |
-| # | `rumi-nurbs` cone at its apex | additive function, the apex a pole as the sphere's, because `cone_patch` refuses radius 0 and its contract is public; considered relaxing `cone_patch` (public API churn) | `crates/rumi-nurbs/src/analytic.rs` | closed-form apex and rim points | spec |
-| # | `rumi-step` reads both apex forms | in `geometry.rs` and the pole path of `topology.rs` | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline Part 21 fragments | the two above |
-| # | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
+| [#1572] | O2 acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/fixtures.rs` | `apex_matches_the_oracle` |  |
+| [#1573] | E3-06 amendment [SPEC] and ADR-0037 | one amendment for the row (ADR-0012, row Z): `ELLIPSE` from Out of scope to `ellipse_arc_3d`; the apex cone (radius 0 at the placement, the `VERTEX_LOOP` apex, `\|r\| <= COINCIDENT` as 0); two closed circles at differing angles on a seamless periodic face (cylinder and torus `u`); the seamless band ([#932]); the partial-turn torus ([#1404]); "Inputs": the ceiling is `max(tolerance, declared uncertainty)`; "Pcurves" step 4: a fit measured against the edge points' projections onto the surface, the edge widened to the largest edge-to-projection distance within the ceiling, else `PcurveFit`; Free curves: the 3 PMI files count as written (the record's difference); [#1514]'s Binding bullet; [#1435]'s tense, because the spec is Core and every code item rests on it; considered one amendment per milestone (three user approvals for one row) | `agent_docs/specs/E3-06-step-reader.md`, `agent_docs/adr/0037-import-uncertainty-ceiling.md` (+ its `dev_docs/adr/` symlink and `zensical.toml` nav line, as ADR-0034) | (user approval; the docs site builds `--strict` in the gate) |  |
+| [#1574] | `apex.py` fixture with its `step_import` records | scripted as Y's (`addCone(0,0,0, 0,0,10, 0, 5)`, the timestamp pinned), because no committed file carries radius 0 at the placement and Gmsh writes exactly that form (checked 2026-11-03); considered a hand-written Part 21 file (no OCCT oracle) | `fixtures/step/apex.py`, `fixtures/step/apex.step` (+ `.oracle.json`, `.mass.json`) | `fixtures.rs::apex_fixture_is_a_cone_to_its_apex` (the file carries `CONICAL_SURFACE` radius 0; its records parse) | spec |
+| [#1575] | `rumi-nurbs` cone at its apex | `apex_cone_patch` beside `cone_patch`, calling the private `ruled_patch` relaxed to accept radius 0 on exactly one row (a degenerate ruled patch is an exact NURBS cone), because `cone_patch`'s public contract stays and the construction is reused; considered relaxing `cone_patch` itself (public API churn) and a `revolved_arc_patch` build as `sphere_patch` (a second construction for a ruled surface) | `crates/rumi-nurbs/src/analytic.rs` | `apex_cone_matches_closed_form` (apex and rim points, the half angle) | spec |
+| [#1576] | `rumi-step` reads the apex cone | `cone()` and `Shape::Cone` dispatch on "the face's height range reaches the apex row `h = -r / tan(half)`" (radius 0 at the placement, `\|r\| <= COINCIDENT`, or a positive radius whose `VERTEX_LOOP` face reaches the apex) to `apex_cone_patch` reframed at the apex; the apex vertex and the `VERTEX_LOOP` through the sphere's pole path in `topology.rs`, because the pole case already handles a singular trim and `cone_patch` refuses a non-positive radius at either row (`analytic.rs`, `ruled_patch`); considered a cone-only trim path (a second pole path) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline Part 21 fragments: radius 0 with a seam to the apex; a positive placement radius closed by a `VERTEX_LOOP` at the apex; radius −2.9e-11 | the two above |
+| [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
-### M2: Ellipse and the seamless cylinders GitHub: `P1569 M2: Ellipse and seamless cylinders`
+### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
 
-Demo: CTC 3 rc reads and matches. Proves: O3 (part)
+Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CTC 3 rc matched). Proves: O3 (part)
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| # | `ellipse_arc_3d` | `unit_arc`'s net mapped through two radii (affine invariance), as the row gives | `crates/rumi-nurbs/src/analytic.rs` | closed-form ellipse points | M1 |
-| # | `ELLIPSE` edge curve | trims on the `CIRCLE` path's angle over scaled coordinates | `crates/rumi-step/src/geometry.rs` | inline fragment | above |
-| # | two circles at differing angles | the seam at one circle's vertex, the other circle split there | `crates/rumi-step/src/topology.rs` | inline fragment | M1 |
-| [#932] reuse | seamless full-turn band | per the amended spec | `crates/rumi-step/src/topology.rs` | inline fragment | above |
+| [#1578] | O3 (M2 part) acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/corpus.rs` | `cylinder_file_matches` (CTC 3 rc `Matched`) | M1 |
+| [#1579] | `ellipse_arc_3d` | `unit_arc`'s net mapped through the two radii, the weights the circle's (NURBS are affine invariant; the row), because it reuses `circle_arc_3d`'s construction; considered a degree-2 fit (not exact) | `crates/rumi-nurbs/src/analytic.rs` | `ellipse_arc_matches_closed_form` (points at eccentric angles, both radii) | M1 |
+| [#1580] | `ELLIPSE` edge curve | trims classified on the `CIRCLE` path's angle over coordinates scaled by the two radii (STEP's eccentric angle), because the circle path already does the angle and the seam; considered a separate ellipse trim path | `crates/rumi-step/src/geometry.rs` | inline fragment: a closed ellipse and an arc on a plane bounded by a cylinder | above |
+| [#1581] | Two closed circles at differing angles on a seamless periodic face | the seam synthesised at one circle's vertex and the other circle split at the seam's far end, for any face periodic in `u` (cylinder and torus), because CTC 3 rc and FTC 11 rb are the same case on two surfaces; considered a cylinder-only rule (a second item for the torus) | `crates/rumi-step/src/topology.rs` | inline fragments: a cylinder band and a torus band with circle vertices 90° and 180° apart. Stop condition, first: count CTC 3 rc's seamless faces and check 390 `EDGE_CURVE` + the synthesised seams (+ splits) = the record's 410 edges (`score_model` matches `edges - degenerate_edges`); if a split edge does not fit the count, the seam runs between the two circles' existing vertices (a slanted seam) instead, and the spec item's wording is a CR | M1 |
+| [#932] reuse | Seamless full-turn band of several arcs | per the amended spec, the seam at the first arc's start vertex, because the arcs already share vertices with the closed circle beside them; considered refusing (the issue's state today) | `crates/rumi-step/src/topology.rs` | inline fragment: a 12-arc band beside a closed circle | above |
+| [#1582] | Unskip O3 (M2 part) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
 
-### M3: The seamless tori and edges off their surface GitHub: `P1569 M3: Tori and off-surface edges`
+### M3: Tori, off-surface edges and the scoreboard GitHub: `P1569 M3: Tori, off-surface edges and scoreboard`
 
-Proves: O3, O4. Items re-cut after the escalation's answer: [#1404] reuse (the tube cut opposite the samples' circular
-mean), the full-turn torus of two circles, the off-surface edge rule, [#1524] and [#1527] if the rule touches them.
+Demo: `cargo test -p rumi-step --test corpus -- committed_tier_matches off_surface` green; the re-run in roadmap Facts.
+Proves: O3, O4, O5
 
-### M4: Scoreboard GitHub: `P1569 M4: Scoreboard`
-
-Proves: O3 (`committed_tier_matches` unskipped), O5 (the re-run in Facts; the 90% verdict or the measured rate).
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1583] | O3 and O4 acceptance tests, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/corpus.rs` | `committed_tier_matches`, `off_surface_edges_widen_within_the_uncertainty` | M2 |
+| [#1584] | The declared uncertainty sets the ceiling | `read` takes `UNCERTAINTY_MEASURE_WITH_UNIT` from the solid's `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` (the context its units come from), converted by the context's length unit, and builds with `with_ceiling(max(tolerance, uncertainty))` in `read_with`, so `read` and `read_healed` both take it (`read_healed`'s ceiling is `max(import, uncertainty)`, said in the spec item); a context with no uncertainty, or the `first_units` fallback of [#1514], gives no uncertainty (the ceiling stays the caller's); the value stays unreported (spec "Inputs": no consumer), because ADR-0027 makes the ceiling a builder setting and #1570 chose the file's value (user); considered a per-call ceiling argument (public API change phos-core consumes) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline fragments: an inch context declaring 0.002 in gives a 0.0508 mm ceiling; 1e-7 mm leaves `IMPORT_BOOLEAN`; two contexts, the solid's wins; no uncertainty leaves the caller's | above |
+| [#1585] | Off-surface edges widen within the ceiling | `fit_from` measures the fit against the samples' projections `S(invert(p_k))` at `trim.tolerance`, and refuses `PcurveFit` only when the largest edge-to-projection distance `\|p_k − S(invert(p_k))\|` exceeds the ceiling, carried as a new `ceiling` field of `Trim` (`pcurve.rs`; no phos-core or phos use of `rumi_step::pcurve`, checked 2026-11-03); the edge's `DistTol` is widened by `BrepBuilder::build()`'s existing edge-to-face widening (`rumi-brep/src/builder.rs`, ADR-0027), because the fit must be measured against points the surface can reach, and the builder already widens per edge; considered accepting the fit against the edge at the ceiling (the fit converges to the projection, so the check would pass on the gap, not on the fit) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs` | inline fragment: a cylinder arc 5e-3 mm off, declared 1e-2 reads with the edge's `DistTol` widened to 5e-3; declared 1e-3 refuses `PcurveFit` | above |
+| [#1524] reuse | `snap_into` keeps a sample unwrapped by a whole period | per the issue, in the file the rule above rewrites | `crates/rumi-step/src/pcurve.rs` | the issue's test | above |
+| [#1527] reuse | `periodic_trims`' retry reports the first chain's `LoopNotClosed` | per the issue | `crates/rumi-step/src/topology.rs` | the issue's test | [#1524] |
+| [#1404] reuse | Seamless partial-turn concave torus | the tube cut placed opposite the samples' circular mean in `v`, because the six faces' `v` reaches ±π; considered a fixed cut at 0 (the faces' range crosses it) | `crates/rumi-step/src/topology.rs` | the issue's inline fragment | M2's periodic item |
+| [#1586] | Scoreboard re-run in Facts | `RUMI_CORPUS=<33 fetched> cargo test -p rumi-step --test corpus -- --nocapture`, its print summarised in roadmap Facts (date, machine, Gmsh version, matched of 32, each first refusal by class) and the learning in `crates/rumi-step/README.md`, because R5's verdict is a measurement (row Z); considered a `RUMI_CORPUS` CI job (`ci.yml` is Core and `workflow_dispatch` only, [#1561]) | `agent_docs/roadmap.md`, `crates/rumi-step/README.md` | (the dated run) | all above but the unskip |
+| [#1587] | Unskip O3 and O4 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
 
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
-| Behind each mapped class sits another first refusal | the rate rises less than the count | the re-run reports the new first refusals; a class outside the row's six is the next row's |
-| OCCT does not write `addCone(r=0)` as radius 0 at the placement | M1's fixture misses its form | the planner reads the written entities before committing the fixture (row Z) |
+| Behind each mapped class sits another first refusal | the rate rises less than the count; a committed file may refuse on a seventh class and keep `committed_tier_matches` red | the re-run names the new first refusals; a committed file refused outside the six classes stops the unskip item: a CR (drop that file from `committed_tier_matches`'s claim or a new row), the kill row's "refusal on another class is the count's" |
+| A file's widened edges push a vertex past the ceiling on the next check | the file refuses on `ToleranceExceeded`, not `PcurveFit` | ADR-0027 already widens vertices; the off-surface item's stop condition: a widened file that refuses on another tolerance check is a CR |
+| The coarse ceiling hides a real defect in a file that declares 0.1 mm | a dirty file reads | the widened edges are visible on the read `Brep`'s edge tolerances (ADR-0027) and O4 bounds them by the declared value; the declared value is the file's own claim (#1570) |
 
 ## Change log
 
@@ -120,6 +163,12 @@ Proves: O3 (`committed_tier_matches` unskipped), O5 (the re-run in Facts; the 90
 - 2026-11-03 headless: the pcurve spike the row planned is answered by the count (7 of 8 edges off their surface; STC 7 the same edge as FTC 7): kill criterion Z / R5 fires before any item, escalated on this plan issue.
 - 2026-11-03 headless: [#1404] and [#932] absorbed, since the count reaches them (row: Choose, add or reorder rows).
 - 2026-11-03 [#1570] (user): uncertainty
+- 2026-11-03 headless: M3 re-cut on the answer: ADR-0037 in M1's spec item, the ceiling item and the off-surface item in M3; M4 folded into M3's scoreboard item (row: Choose, add or reorder rows).
+- 2026-11-03 headless: the fixture risk closed: Gmsh `addCone` with radius 0 at the base writes `CONICAL_SURFACE` radius 0 at the placement; the `VERTEX_LOOP` form is tested on CTC 1 rd and FTC 6 rd, not scripted (row: Choose, add or reorder rows).
+- 2026-11-03 headless: critic (Fable) applied: the off-surface rule measures the fit against projections and leaves widening to `build()`, the ceiling in `Trim`; the apex dispatch on the height range reaching the apex; `apex_cone_patch` through `ruled_patch`; CTC 3 rc's edge count as the two-circles item's first stop condition; mismatch-at-an-item a CR; `read_healed` and the no-uncertainty case named; `validate()` in the acceptance tests; ADR-0037's docs wiring; the README out of the ceiling item; cargo demo syntax (row: Choose, add or reorder rows).
+- 2026-11-03 headless: critic rejected: `records_read_and_are_consistent` lists its stems, so `apex` is untouched by it (checked); no merge of [#932] with the two-circles item unless the edge count forces a slanted seam (row: Choose, add or reorder rows).
+- 2026-11-03 headless: approved, 3 milestones and 20 items, over the 15-item guideline because the row's six classes, three reuse issues and the forced TDD items each need their own; no contested Approach cell (row: Choose, add or reorder rows).
+- 2026-11-03 headless: the two-circles item covers the cylinder and the torus `u` (CTC 3 rc and FTC 11 rb), one item instead of two (row: Choose, add or reorder rows).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -149,3 +198,19 @@ Proves: O3 (`committed_tier_matches` unskipped), O5 (the re-run in Facts; the 90
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#1572]: https://github.com/ELEOptics/rumi/issues/1572
+[#1573]: https://github.com/ELEOptics/rumi/issues/1573
+[#1574]: https://github.com/ELEOptics/rumi/issues/1574
+[#1575]: https://github.com/ELEOptics/rumi/issues/1575
+[#1576]: https://github.com/ELEOptics/rumi/issues/1576
+[#1577]: https://github.com/ELEOptics/rumi/issues/1577
+[#1578]: https://github.com/ELEOptics/rumi/issues/1578
+[#1579]: https://github.com/ELEOptics/rumi/issues/1579
+[#1580]: https://github.com/ELEOptics/rumi/issues/1580
+[#1581]: https://github.com/ELEOptics/rumi/issues/1581
+[#1582]: https://github.com/ELEOptics/rumi/issues/1582
+[#1583]: https://github.com/ELEOptics/rumi/issues/1583
+[#1584]: https://github.com/ELEOptics/rumi/issues/1584
+[#1585]: https://github.com/ELEOptics/rumi/issues/1585
+[#1586]: https://github.com/ELEOptics/rumi/issues/1586
+[#1587]: https://github.com/ELEOptics/rumi/issues/1587
