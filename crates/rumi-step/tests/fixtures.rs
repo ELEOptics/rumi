@@ -496,3 +496,20 @@ fn apex_matches_the_oracle() {
         "{stem}: {got:?} vs {want:?}"
     );
 }
+
+/// Plan #1569 O2: `apex.step` is a cone to its apex: a `CONICAL_SURFACE` of radius 0 and records that parse.
+#[test]
+fn apex_fixture_is_a_cone_to_its_apex() {
+    let text = std::fs::read_to_string(fixtures().join("apex.step")).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.contains("CONICAL_SURFACE('',#") && l.contains(",0.,")),
+        "no CONICAL_SURFACE of radius 0"
+    );
+    let r = record("apex");
+    assert_eq!(r.volumes.len(), 1);
+    let mass: MassRecord =
+        serde_json::from_str(&std::fs::read_to_string(fixtures().join("apex.mass.json")).unwrap())
+            .unwrap();
+    assert_eq!(mass.volumes.len(), 1);
+}
