@@ -3,6 +3,7 @@
 - Status: approved 2026-10-16 ([#868])
 - Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
+- Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approves it on [#1573] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -27,9 +28,15 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
   reference (an error naming the byte offset).
 - `tolerance: DistTol`: the importer's tolerance (default `rumi_core::tolerance::IMPORT_BOOLEAN`, adjustable by the
   caller: the user 2026-10-14). It is every vertex's and edge's `DistTol` and the `BrepBuilder` ceiling (E1-06,
-  "Tolerances"). The file's own `UNCERTAINTY_MEASURE_WITH_UNIT` (1e-7 mm in the fixtures) is never used as a tolerance
-  and not reported (no consumer, [#883]): a CAD kernel's confusion value is not the part's accuracy (`12-cad-healing.md`:
-  the Cooke carries 1.2-1.6 um gaps).
+  "Tolerances"). The `BrepBuilder` ceiling is `max(tolerance, u)` (ADR-0037), `u` the `UNCERTAINTY_MEASURE_WITH_UNIT`
+  of the `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` of the solid's own representation context (the context its units come
+  from, "Units and placements"), converted to mm by that context's length unit. It holds for `read` and `read_healed`
+  alike (`read_healed`'s ceiling is `max(import tolerance, u)`). A context that declares no uncertainty, or whose
+  units came from the fallback below, gives no `u`: the ceiling stays the caller's tolerance. The value is never a
+  vertex's or an edge's starting tolerance (those start at `tolerance` and widen only where the geometry needs it,
+  ADR-0027) and is not reported (no consumer, [#883]): a CAD kernel's confusion value is not the part's accuracy
+  (`12-cad-healing.md`: the Cooke carries 1.2-1.6 um gaps), so it bounds a widening and measures nothing. On the
+  Onshape file's 1e-7 mm the ceiling stays the caller's.
 - `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
   crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
 - Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
@@ -65,7 +72,7 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `Units { id, detail }` | a length or angle unit outside "Units and placements", or solid-holding contexts whose units disagree |
 | `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
 | `LoopNotClosed { face, gap }` | a loop's pcurves do not close after unwrapping |
-| `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans or missed the edge tolerance |
+| `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans, missed the edge tolerance against the samples' projections, or the edge lies off its surface by more than the ceiling (`gap` that distance) |
 | `Genus { shell, v, e, f, r }` | `V - E + F - R` is odd or above 2 |
 | `Brep(BrepError)` | `build()` refused (including `ToleranceAboveCeiling`: the part needs healing, E3-10) |
 | `Nurbs(rumi_core::Error)` | a `rumi-nurbs` constructor refused |
@@ -85,16 +92,17 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `CARTESIAN_POINT`, `DIRECTION`, `VECTOR`, `AXIS2_PLACEMENT_3D` | all | points in mm after the unit scale; a frame is (origin, `axis` Z, `ref_direction` X, Y = Z x X); `axis` absent is +Z, `ref_direction` absent is any perpendicular; zero or parallel directions are `BadParameter` |
 | `AXIS2_PLACEMENT_2D`, `PCURVE`, `DEFINITIONAL_REPRESENTATION`, `PARAMETRIC_REPRESENTATION_CONTEXT` | six OCCT files | read past, never used: every pcurve is computed ("Pcurves") |
 | `LINE` | all | a degree-1 `Curve3D` over the edge's two vertices |
+| `ELLIPSE` (plan [#1569]) | CTC 1 rd, FTC 6 rd, FTC 7 rd (NIST corpus) | `ellipse_arc_3d` over the sweep between the edge's vertices in the ellipse's sense, the `CIRCLE` row's rule on the eccentric angle: the point at parameter `t` is `c + a cos t X + b sin t Y` (`a` = `semi_axis_1` along the frame's X, `b` = `semi_axis_2` along Y), so a trim's angle is read from the vertex's coordinates scaled by `1/a` and `1/b`; a closed edge sweeps 2 pi. The curve is the circle's net mapped through the two radii with the circle's weights (a NURBS is affine invariant). A semi-axis <= 0 is `BadParameter` |
 | `CIRCLE` | triplet 49, Cooke 16 | `circle_arc_3d` over the sweep between the edge's vertices in the circle's sense; a closed edge sweeps 2 pi; the edge's curve domain is the full knot range |
 | `B_SPLINE_CURVE_WITH_KNOTS` | Cooke 6 | `Curve3D::new`, knots expanded from (values, multiplicities); weights absent (non-rational) as a simple instance, a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row; `B_SPLINE_CURVE_FORM` ignored |
 | `PLANE` | all but sphere | degree-1 bilinear `Surface` over the face's uv box ("Surface extent") |
-| `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1), `SPHERICAL_SURFACE` | triplet, sphere, Cooke | `cylinder_patch`, `cone_patch` (radius at the placement, `semi_angle`), `sphere_patch`: one full-revolution patch whose v range covers the face |
+| `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1), `SPHERICAL_SURFACE` | triplet, sphere, Cooke | `cylinder_patch`, `cone_patch` (radius at the placement, `semi_angle`), `sphere_patch`: one full-revolution patch whose v range covers the face. An apex cone (plan [#1569]) is the exception: see "Poles, seams, the whole sphere" |
 | `B_SPLINE_SURFACE_WITH_KNOTS` | Cooke 8 | `Surface::new`, non-rational as a simple instance (a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row), knots expanded |
-| `TOROIDAL_SURFACE` | `boss.step` (plan [#1366] O1) | `torus_patch` (placement, major, minor): `u` the angle about the axis, `v` the tube angle as ISO 10303-42 parameterises it (0 at the outer equator, increasing toward the axis direction). The `v` cut is per face, opposite its seam's tube angle, so the face's `v` values unwrap into one interval of length 2 pi and the tube seam is never crossed. A face closed in `v` too (a whole torus), or a major radius not above the minor, is `Unsupported { entity: "TOROIDAL_SURFACE", id }` naming the surface |
+| `TOROIDAL_SURFACE` | `boss.step` (plan [#1366] O1) | `torus_patch` (placement, major, minor): `u` the angle about the axis, `v` the tube angle as ISO 10303-42 parameterises it (0 at the outer equator, increasing toward the axis direction). The `v` cut is per face, opposite its seam's tube angle, so the face's `v` values unwrap into one interval of length 2 pi and the tube seam is never crossed. A seamless face (no edge used twice) that spans a partial turn in `v`, such as a concave fillet along an arc whose rim lies on the default cut, puts the cut opposite the circular mean of the samples' tube angles, so the face's `v` values unwrap into one interval without a seam (plan [#1569], [#1404]). A face closed in `v` too (a whole torus), or a major radius not above the minor, is `Unsupported { entity: "TOROIDAL_SURFACE", id }` naming the surface |
 | `RATIONAL_B_SPLINE_CURVE`, `RATIONAL_B_SPLINE_SURFACE` (complex instances: `B_SPLINE_*`, `*_WITH_KNOTS` and `RATIONAL_B_SPLINE_*` parts) | `rational.step` (plan [#1366] O3) | `Curve3D::new`, `Surface::new` with one weight per control point; degree and points from the `B_SPLINE_*` part, multiplicities and knots from the `*_WITH_KNOTS` part, weights from the `RATIONAL_B_SPLINE_*` part. A weight list whose shape differs from the control net, or a weight <= 0, is `BadParameter` (checked before the constructor) |
 | `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
-| `VERTEX_LOOP` | sphere | only as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
+| `VERTEX_LOOP` | sphere | as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole, and (plan [#1569]) as the lone bound of a `CONICAL_SURFACE` face whose vertex is the cone's apex ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
 | `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`, `PRODUCT` | all; the `..._WITH_SPECIFIED_SOURCE` spelling is the Cooke's 45 formations | product name and the solids of a part; the `..._WITH_SPECIFIED_SOURCE` formation is read exactly as `PRODUCT_DEFINITION_FORMATION` (its extra `make_or_buy` parameter is read past) |
 | `SHAPE_REPRESENTATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) in the AP242 solid chain: `SHAPE_DEFINITION_REPRESENTATION` → `SHAPE_REPRESENTATION` → plain SRR → `ADVANCED_BREP_SHAPE_REPRESENTATION` | Cooke (#44-#48, e.g. `SHAPE_REPRESENTATION_RELATIONSHIP('','',#3837,#44)`) | an SRR from an SDR's `SHAPE_REPRESENTATION` to an ABSR yields that ABSR's solids, named from the SDR's product |
 | `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) whose `rep_1` is the `ADVANCED_BREP_SHAPE_REPRESENTATION` and `rep_2` the SDR's `SHAPE_REPRESENTATION` (ABSR first) | FTC 7 rd, FTC 10 rb, FTC 11 rb, CTC 4 AP242 (plan [#1449]) | the same join as the row above, in either order: ISO 10303-43 gives a `REPRESENTATION_RELATIONSHIP` no direction for this use, so whichever of `rep_1`, `rep_2` is the ABSR yields its solids, named from the SDR's product |
@@ -102,10 +110,10 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, `REPRESENTATION_RELATIONSHIP` + `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (complex), `ITEM_DEFINED_TRANSFORMATION` | two_slab, cutters, overlap3, triplet (the OCCT chain) | "Units and placements" |
 | `GEOMETRIC_CURVE_SET`, `TRIMMED_CURVE`, `SHAPE_REPRESENTATION` (a sketch's), `SHAPE_REPRESENTATION_RELATIONSHIP` (plain, to a curve-set representation; to an ABSR see the row above) | Cooke 40 sets, 279 trimmed curves | "Free curves" |
 | `GEOMETRIC_REPRESENTATION_CONTEXT` complexes: `GLOBAL_UNIT_ASSIGNED_CONTEXT`, `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, `LENGTH_UNIT`, `PLANE_ANGLE_UNIT`, `SOLID_ANGLE_UNIT`, `SI_UNIT`, `NAMED_UNIT`, `UNCERTAINTY_MEASURE_WITH_UNIT` | all | "Units and placements" |
-| everything else reached, among them `ELLIPSE`, `SURFACE_OF_REVOLUTION`, `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
+| everything else reached, among them `SURFACE_OF_REVOLUTION`, `OPEN_SHELL`, `BREP_WITH_VOIDS`, `FACETED_BREP`, a `TRIMMED_CURVE` inside a solid | none | `Unsupported { entity, id }` |
 
 Two things in the table differ from what plan [#834] assumed, both measured on the files: (1) none of the seven fixtures has a
-rational B-spline complex instance (plan [#1366]'s `rational.step` adds one; the Cooke's 180 complex instances are all contexts and units), so the table does
+rational B-spline complex instance (plan [#1366]'s `rational.step` adds one; the Cooke's 180 complex instances are all contexts and units), so the table did
 not cover one and the plan item [#848]'s rational test has no fixture to stand on; (2) no fixture has a
 `FACE_OUTER_BOUND` (every face uses `FACE_BOUND`), and the Cooke has no `NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` or `ITEM_DEFINED_TRANSFORMATION`: its five solids are already placed
@@ -119,8 +127,12 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
   file-wide: the solid-holding contexts must declare the same length scale and the same angle scale exactly (equal as
   computed: two contexts naming one unit compute one `f64`), else `Units` naming the second context. Contexts that
   spell one unit two ways (an inch as 25.4 mm beside an inch as 2.54 cm) are `Units`: a conservative refusal no corpus
-  file hits, and no tolerance is added for it. "First unit complex in file order" is never the rule: a
-  conversion-based unit and the SI unit its measure names are both `LENGTH_UNIT` complexes.
+  file hits, and no tolerance is added for it. "First unit complex in file order" is never the rule for a context
+  that assigns units: a conversion-based unit and the SI unit its measure names are both `LENGTH_UNIT` complexes.
+  One fallback (plan [#1569], [#1514]; the code's behaviour, stated; the user may instead order a `Units` refusal
+  on [#1573]): when every solid-holding representation's context is `$`, dangling or not unit-assigning, the
+  scale is that of the first `LENGTH_UNIT` complex in file order and the angle scale that of the first
+  `PLANE_ANGLE_UNIT`, and the read has no declared uncertainty (the ceiling stays the caller's).
 - Length: `SI_UNIT(.MILLI.,.METRE.)` scales by 1; `SI_UNIT($,.METRE.)` by 1000 (the Cooke is in metres); `.CENTI.` by
   10; `.KILO.` by 1e6. A `CONVERSION_BASED_UNIT(name, measure)` scales by its `LENGTH_MEASURE_WITH_UNIT`'s value times
   the scale of the SI unit that measure names, through the same prefix path: 25.4 of `SI_UNIT(.MILLI.,.METRE.)` is
@@ -185,6 +197,16 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   inserts a `Singular` trim between them: no edge, both `vertices` the pole vertex, a degree-1 `Curve2D` along the
   collapsed iso-curve from the end of trim `i` to the start of trim `i+1` (a spherical cap holding the pole has seam,
   pole, seam reversed).
+- The apex cone (plan [#1569]). A `CONICAL_SURFACE` face reaches the apex row `h = -r / tan(semi_angle)` (`h` the
+  height above the placement, `r` its radius there) in two forms, both read as a cone whose apex is a pole: radius 0
+  at the placement (Gmsh's `addCone(0,0,0, 0,0,10, 0, 5)`: two generator edges meeting at the apex vertex), or a
+  positive radius whose lone bound is a `VERTEX_LOOP` at the apex. A radius with `|r| <= COINCIDENT` (STC 7's
+  -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The patch is the exact NURBS
+  cone `rumi_nurbs` builds from the ruled patch with radius 0 on exactly one row; the apex row collapses, so the pole
+  rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
+  vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed (the rim
+  being the face's other bound, when present). A cone whose bound is a `VERTEX_LOOP` away from the apex is
+  `Unsupported`.
 - Seam side. A pcurve on a periodic direction is unwrapped along its loop so each trim starts where the last
   ended (continuity, within the trims' `ParamTol`). A seam trim is at the u-end of the knot range the loop's
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
@@ -199,9 +221,20 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
   surface at the circles' common vertex angle, between the two circles' vertices, and one loop of four trims in place
   of the two bounds: the first circle, the seam, the second circle reversed, the seam back. The seam's angle gives
-  `u_first`. It counts once. Circles whose vertices differ in angle (within the import tolerance of arc), or lie at one
-  height, or any other seamless face (one closed circle, or a bound of several edges with no seam) is `Unsupported`
-  with the `id` of the surface, not the face.
+  `u_first`. It counts once. Circles that lie at one height, or any other seamless face (one closed circle, or a bound
+  of several edges with no seam other than the band below) is `Unsupported` with the `id` of the surface, not the face.
+  Two closed circles at differing angles (plan [#1569]: CTC 3 rc, FTC 11 rb; their vertices 90 or 180 degrees apart),
+  on any face periodic in `u` (a cylinder, a cone, a torus's `u`), are the same face: the seam is synthesised at the
+  first circle's vertex angle, from that vertex to the point of the second circle at the same angle, which splits
+  the second circle there into two edges (its original vertex stays one end of each). The loop is the first circle,
+  the seam, the second circle's two parts reversed, the seam back. The seam and the split's new vertex count once, so
+  an `EDGE_CURVE` count plus the synthesised seams and splits equals the oracle's edge count (CTC 3 rc: 390 plus its
+  synthesised edges is the record's 410); if a split edge does not fit that count the amendment is a CR.
+- The seamless band (plan [#1569], [#932]). A bound of several circle arcs whose sweeps sum to a full turn, on a face
+  periodic in `u`, beside a closed circle and with no seam edge (CTC 5), gets the seam at the first arc's start
+  vertex: the arcs already share vertices with the closed circle. The loop is the closed circle, the seam, the arcs
+  in order, the seam back. A bound of arcs whose sweeps do not sum to a full turn, or that has no closed circle
+  beside it, is `Unsupported` with the `id` of the surface.
 - Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
   path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
   or neither) compare vertices and an edge's distance from its surface against the import tolerance `tolerance`
@@ -240,8 +273,14 @@ has none. One path serves every file. For each non-singular trim:
    unwrapped as above.
 3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
    a plane is `circle_arc_2d`), else global interpolation (A9.2, degree 3, uniform `s` parameters).
-4. Accept when `dist(surface(pcurve(t)), edge(e)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
-   (`N = 8`, `s = k/8`) and at the eight midpoints `s = (k + 1/2)/8`. Otherwise double `N0` (refit, reinvert) until it does.
+4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
+   (`N = 8`, `s = k/8`) and at the eight midpoints `s = (k + 1/2)/8`, where `q(t)` is the projection of the edge's
+   point at `t` onto the surface (the inverted point of step 2, mapped back through the surface: `S(invert(p))`), so
+   the fit is measured against points the surface can reach. Otherwise double `N0` (refit, reinvert) until it does.
+   The edge's own distance from the surface is a separate quantity, the largest `|p_k - S(invert(p_k))|`: when it
+   exceeds `edge.tolerance` the edge is widened to it, provided it does not exceed the ceiling of "Inputs and
+   preconditions" (ADR-0037); the widening is `BrepBuilder::build()`'s edge-to-face widening (ADR-0027), the reader
+   adding no tolerance of its own. When it exceeds the ceiling the trim is `PcurveFit`.
 5. More than 64 knot spans is `PcurveFit` (the fit is not converging; this is a CR, not a loosened tolerance).
 
 Expected, not required: a circle edge built by `circle_arc_3d` on a cylinder patch built from the same frame and start
@@ -269,7 +308,9 @@ A `GEOMETRIC_CURVE_SET` reached from a `SHAPE_REPRESENTATION` (Onshape's sketch 
 set; the Cooke has 40 sets of 279 `TRIMMED_CURVE`s in all. "Free curves: 40" below means 40 sets. They belong to no
 `StepSolid`, are excluded from every per-solid count and appear in `Summary::free_curves`. The oracle's own
 `free_curves` field is 0 on the Cooke (Gmsh drops them): the comparison for the Cooke's free curves is against the
-file (the count of `GEOMETRIC_CURVE_SET` instances, by `grep`), not the record.
+file (the count of `GEOMETRIC_CURVE_SET` instances, by `grep`), not the record. The same holds for the three NIST
+files whose PMI sets (CTC 3 e2, FTC 9 e1, STC 9) the reader counts as written: the record's 0 is Gmsh's difference,
+not the reader's, and the reader's count stands (plan [#1569]).
 
 ## Summary and the oracle comparison
 
@@ -396,7 +437,7 @@ files each under 0.5 s. No corpus budget (no corpus reaches the reader yet).
 ## Out of scope
 
 Code; area, volume and centroid (E3-05); face names and colours (E3-09); healing (E3-10: a part whose gaps exceed the
-tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; ellipses, surfaces of
+tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; surfaces of
 revolution and extrusion, offsets, `BREP_WITH_VOIDS`, `OPEN_SHELL`, nested assemblies (each a typed error, added with the fixture that needs it); STEP writing; switching any consumer from the
 Gmsh path to `rumi-step`.
 
@@ -422,3 +463,8 @@ Gmsh path to `rumi-step`.
 [#920]: https://github.com/ELEOptics/rumi/issues/920
 [#921]: https://github.com/ELEOptics/rumi/issues/921
 [#922]: https://github.com/ELEOptics/rumi/issues/922
+[#932]: https://github.com/ELEOptics/rumi/issues/932
+[#1404]: https://github.com/ELEOptics/rumi/issues/1404
+[#1514]: https://github.com/ELEOptics/rumi/issues/1514
+[#1569]: https://github.com/ELEOptics/rumi/issues/1569
+[#1573]: https://github.com/ELEOptics/rumi/issues/1573
