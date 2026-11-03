@@ -133,14 +133,16 @@ fn read_with(
     checker: impl BrepChecker + Clone + 'static,
 ) -> Result<HealedModel, Error> {
     let file = part21::parse(bytes)?;
-    let g = Geometry::new(&file)?;
-    let ix = g.instances();
-    let placements = placements(&g, &file)?;
+    // Unbound until the solid-holding representations are known: the units come from their contexts.
+    let index = Geometry::indexed(&file);
+    let ix = index.instances();
+    let placements = placements(&index, &file)?;
     let joined = joined_representations(&file)?;
     let mut solids = Vec::new();
     let mut reports = Vec::new();
-    // An ABSR reached by two SDRs (one directly, one through SR -> SRR) names one solid: built once.
-    let mut built_absrs: HashSet<u64> = HashSet::new();
+    // A solid item listed by two representations (an SR and the ABSR an SRR joins to it, or an ABSR reached by
+    // two SDRs) is one solid: built once, with the placements of every representation that lists it (CR #1510).
+    let mut built_items: HashSet<u64> = HashSet::new();
     // First pass: per ABSR, the representations that reach it (itself when an SDR names it, and each SR joined
     // to it). The placement belongs to those, not to the first SDR in file order.
     let sdr_absrs = |inst: &Instance| -> Result<Option<(u64, u64, Vec<u64>)>, Error> {
@@ -152,13 +154,28 @@ fn read_with(
         }
         let product_ref =
             Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 0)?;
+        // A geometric-validation-property SDR names a `PROPERTY_DEFINITION` of a `SHAPE_ASPECT`, not a product's
+        // shape: its representation repeats the solid, and the product chain is another SDR (CR #1509).
+        if !name_of(ix, product_ref).is_ok_and(|n| n == "PRODUCT_DEFINITION_SHAPE") {
+            return Ok(None);
+        }
         let rep = Geometry::reference(inst.id, "SHAPE_DEFINITION_REPRESENTATION", &part.params, 1)?;
         // The AP214 chain names the ABSR directly; the AP242 chain names a `SHAPE_REPRESENTATION` that a plain
         // `SHAPE_REPRESENTATION_RELATIONSHIP` joins to it (spec E3-06, coverage table). A sketch's
         // `SHAPE_REPRESENTATION` joins to a curve-set representation instead: free curves, never a solid.
         let absrs: Vec<u64> = match name_of(ix, rep)? {
             "ADVANCED_BREP_SHAPE_REPRESENTATION" => vec![rep],
-            "SHAPE_REPRESENTATION" => joined.get(&rep).cloned().unwrap_or_default(),
+            "SHAPE_REPRESENTATION" => {
+                // The representation itself when it lists a solid (a plain `SHAPE_REPRESENTATION` as an
+                // SDR's representation), then each ABSR an SRR joins to it.
+                let items = entity(ix, rep, "SHAPE_REPRESENTATION")?;
+                let lists_solid = references(rep, "SHAPE_REPRESENTATION", items, 1)?
+                    .into_iter()
+                    .any(|i| name_of(ix, i).is_ok_and(|n| n == "MANIFOLD_SOLID_BREP"));
+                let mut v: Vec<u64> = lists_solid.then_some(rep).into_iter().collect();
+                v.extend(joined.get(&rep).into_iter().flatten());
+                v
+            }
             _ => return Ok(None),
         };
         Ok(Some((rep, product_ref, absrs)))
@@ -174,6 +191,42 @@ fn read_with(
             }
         }
     }
+    let rep_kind = |rep: u64| -> Result<&'static str, Error> {
+        Ok(
+            if name_of(ix, rep)? == "ADVANCED_BREP_SHAPE_REPRESENTATION" {
+                "ADVANCED_BREP_SHAPE_REPRESENTATION"
+            } else {
+                "SHAPE_REPRESENTATION"
+            },
+        )
+    };
+    // Per listed item, the representations that list it, in representation order.
+    let mut listing: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut listers: Vec<u64> = reaching.keys().copied().collect();
+    listers.sort_unstable();
+    for rep in listers {
+        let kind = rep_kind(rep)?;
+        let items = entity(ix, rep, kind)?;
+        for item in references(rep, kind, items, 1)? {
+            listing.entry(item).or_default().push(rep);
+        }
+    }
+    // The units of the solid-holding representations' contexts (spec E3-06, "Units and placements"), in
+    // representation order so a disagreement names the same context every time.
+    let mut holders: Vec<u64> = reaching.keys().copied().collect();
+    holders.sort_unstable();
+    let contexts: Vec<Option<u64>> = holders
+        .iter()
+        .map(|rep| {
+            let params = ix.get(rep).and_then(|i| i.parts.first()).map(|p| &p.params);
+            match params.and_then(|p| p.get(2)) {
+                Some(P::Ref(c)) => Some(*c),
+                _ => None,
+            }
+        })
+        .collect();
+    let units = index.context_units(&file, &contexts)?;
+    let g = Geometry::indexed(&file).bound(units);
     for inst in &file.instances {
         let Some((_, product_ref, absrs)) = sdr_absrs(inst)? else {
             continue;
@@ -183,22 +236,10 @@ fn read_with(
         }
         let product = product_name(ix, product_ref)?;
         for rep in absrs {
-            if !built_absrs.insert(rep) {
-                continue;
-            }
-            let items = entity(ix, rep, "ADVANCED_BREP_SHAPE_REPRESENTATION")?;
-            // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
-            // placements"). The placements of every representation that reaches the ABSR, and of the ABSR id
-            // itself, are merged by NAUO.
-            let mut placed: Vec<&(Placement, u64)> = Vec::new();
-            for key in reaching[&rep].iter().chain(std::iter::once(&rep)) {
-                for p in placements.get(key).into_iter().flatten() {
-                    if !placed.iter().any(|q| q.1 == p.1) {
-                        placed.push(p);
-                    }
-                }
-            }
-            for item in references(rep, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, 1)? {
+            let is_absr = name_of(ix, rep)? == "ADVANCED_BREP_SHAPE_REPRESENTATION";
+            let kind = rep_kind(rep)?;
+            let items = entity(ix, rep, kind)?;
+            for item in references(rep, kind, items, 1)? {
                 match name_of(ix, item)? {
                     "MANIFOLD_SOLID_BREP" => {}
                     n @ ("BREP_WITH_VOIDS" | "FACETED_BREP") => {
@@ -207,19 +248,35 @@ fn read_with(
                             id: item,
                         });
                     }
-                    "MAPPED_ITEM" => {
+                    "MAPPED_ITEM" if is_absr => {
                         return Err(Error::Unsupported {
-                            entity: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
+                            entity: "MAPPED_ITEM".into(),
                             id: item,
                         });
                     }
                     _ => continue,
                 }
+                if !built_items.insert(item) {
+                    continue;
+                }
+                // The CDSR's `rep_1` is the SDR's own representation in both chains (spec E3-06, "Units and
+                // placements"). The placements of every representation that reaches a representation listing
+                // the item, and of those representations themselves, are merged by NAUO.
+                let mut placed: Vec<&(Placement, u64)> = Vec::new();
+                for lister in &listing[&item] {
+                    for key in reaching[lister].iter().chain(std::iter::once(lister)) {
+                        for p in placements.get(key).into_iter().flatten() {
+                            if !placed.iter().any(|q| q.1 == p.1) {
+                                placed.push(p);
+                            }
+                        }
+                    }
+                }
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
-                            let g = Geometry::new(&moved)?;
+                            let g = Geometry::indexed(&moved).bound(units);
                             solid(&g, item, tolerance, heal, checker.clone())?
                         }
                         _ => solid(&g, item, tolerance, heal, checker.clone())?,
@@ -256,17 +313,8 @@ fn read_with(
         {
             continue;
         }
-        let holder = file.instances.iter().find_map(|h| {
-            let [hp] = h.parts.as_slice() else {
-                return None;
-            };
-            hp.params
-                .iter()
-                .any(|p| matches!(p, P::List(l) if l.iter().any(|x| matches!(x, P::Ref(r) if *r == inst.id))))
-                .then(|| hp.name.clone())
-        });
         return Err(Error::Unsupported {
-            entity: holder.unwrap_or_else(|| part.name.clone()),
+            entity: part.name.clone(),
             id: inst.id,
         });
     }
@@ -297,10 +345,20 @@ fn joined_representations(file: &File) -> Result<HashMap<u64, Vec<u64>>, Error> 
         if part.name != SRR {
             continue;
         }
-        let rep_1 = Geometry::reference(inst.id, SRR, &part.params, 2)?;
-        let rep_2 = Geometry::reference(inst.id, SRR, &part.params, 3)?;
-        if name.get(&rep_2) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION") {
-            out.entry(rep_1).or_default().push(rep_2);
+        let ends = [
+            Geometry::reference(inst.id, SRR, &part.params, 2)?,
+            Geometry::reference(inst.id, SRR, &part.params, 3)?,
+        ];
+        // In either order: the ABSR end is joined to the other end.
+        for [sr, absr] in [ends, [ends[1], ends[0]]] {
+            if name.get(&absr) == Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION")
+                && name.get(&sr) != Some(&"ADVANCED_BREP_SHAPE_REPRESENTATION")
+            {
+                let v = out.entry(sr).or_default();
+                if !v.contains(&absr) {
+                    v.push(absr);
+                }
+            }
         }
     }
     Ok(out)
@@ -1675,24 +1733,85 @@ impl Solid<'_> {
         }
         let v = |x: f64| x.clamp(v_lo, v_hi);
         if trims.iter().any(|t| matches!(t.5, Run::Other)) {
-            let mut fitted = Vec::new();
-            for (t, eid, vertices, reversed, points, _) in trims {
-                let pc = pcurve::fit(&Trim {
-                    surface,
-                    edge: &self.edges[&t.edge].curve,
-                    reversed,
-                    tolerance: self.tol.length(),
+            // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
+            // at the far end of the knot range is followed by one that starts there, not at the near end.
+            let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
+                let mut hint = first;
+                let mut pcs = Vec::new();
+                for (t, _, _, reversed, _, _) in &trims {
+                    let pc = pcurve::fit_from(
+                        &Trim {
+                            surface,
+                            edge: &this.edges[&t.edge].curve,
+                            reversed: *reversed,
+                            tolerance: this.tol.length(),
+                            face,
+                            edge_id: t.edge,
+                        },
+                        hint,
+                    )?;
+                    let (_, d) = pc.domain();
+                    let e = pc.evaluate(d).map_err(nurbs)?;
+                    hint = Some([e.x.value(), e.y.value()]);
+                    pcs.push(pc);
+                }
+                Ok(pcs)
+            };
+            // The last end meets the first start, as a gap in mm round the surface.
+            let closure = |pcs: &[Curve2D]| -> Result<(f64, [f64; 2]), Error> {
+                let at = |c: &Curve2D, end: bool| {
+                    let (a, z) = c.domain();
+                    c.evaluate(if end { z } else { a }).map_err(nurbs)
+                };
+                let (s0, e1) = (at(&pcs[0], false)?, at(&pcs[pcs.len() - 1], true)?);
+                let r = match q.shape {
+                    Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
+                    // A cone's `v` is the height along the axis, so its radius there is `r + v tan(half)`.
+                    Shape::Cone(r, half) => r.value() + s0.y.value() * half.value().tan(),
+                    Shape::Torus(major, minor) => {
+                        major.value() + minor.value() * s0.y.value().cos()
+                    }
+                    Shape::Plane => unreachable!("periodic_trims runs off a plane"),
+                };
+                // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
+                let gap = (r * (e1.x.value() - s0.x.value()))
+                    .hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
+                Ok((gap, [s0.x.value(), s0.y.value()]))
+            };
+            // A loop that starts on a seam, or on a reversed rim, has no previous end to start from: the
+            // unhinted fit starts at the near end of the knot range, and a pcurve cannot leave the range, so
+            // a rim that turns the other way closes only from the far end. Try both.
+            let mut pcs = chain(self, None)?;
+            let (mut gap, start) = closure(&pcs)?;
+            if gap > self.tol.length().value() {
+                let far = if start[0] - lo < hi - start[0] {
+                    hi
+                } else {
+                    lo
+                };
+                let again = chain(self, Some([far, start[1]]))?;
+                let (g2, _) = closure(&again)?;
+                if g2 < gap {
+                    (pcs, gap) = (again, g2);
+                }
+            }
+            if gap > self.tol.length().value() {
+                return Err(Error::LoopNotClosed {
                     face,
-                    edge_id: t.edge,
-                })?;
-                fitted.push(Built {
+                    gap: Length::new(gap),
+                });
+            }
+            let fitted: Vec<Built> = trims
+                .into_iter()
+                .zip(pcs)
+                .map(|((_, eid, vertices, reversed, points, _), pc)| Built {
                     edge: Some(eid),
                     vertices,
                     points,
                     reversed,
                     pc,
-                });
-            }
+                })
+                .collect();
             return Ok(fitted);
         }
         // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
@@ -2475,6 +2594,119 @@ END-ISO-10303-21;
             const { std::cell::RefCell::new(Vec::new()) };
     }
 
+    /// A closed rational quadratic B-spline circle of radius `r` at height `z`, from angle 0, as points
+    /// `#base+1..#base+9` and the curve `#base`. Its knots (0, .2, .5, .8, 1) are not uniform in angle, so the
+    /// reader classifies it as no horizontal run and fits it.
+    fn exact_rim(base: u32, r: f64, z: f64) -> String {
+        let pts = [
+            (r, 0.0),
+            (r, r),
+            (0.0, r),
+            (-r, r),
+            (-r, 0.0),
+            (-r, -r),
+            (0.0, -r),
+            (r, -r),
+            (r, 0.0),
+        ];
+        let mut s = String::new();
+        for (i, (x, y)) in pts.iter().enumerate() {
+            s += &format!(
+                "#{} = CARTESIAN_POINT('',({x:?},{y:?},{z:?}));\n",
+                base + 1 + i as u32
+            );
+        }
+        let refs: Vec<String> = (1..=9).map(|i| format!("#{}", base + i)).collect();
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        s += &format!(
+            "#{base} = ( BOUNDED_CURVE() B_SPLINE_CURVE(2,({}),.UNSPECIFIED.,.T.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.2,0.5,0.8,1.),.UNSPECIFIED.) CURVE() \
+             GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,{w:?},1.,{w:?},1.,{w:?},1.,{w:?},1.)) \
+             REPRESENTATION_ITEM('') );\n",
+            refs.join(",")
+        );
+        s
+    }
+
+    #[test]
+    fn periodic_seam_loop_closes() {
+        // oracle: fixture NIST FTC 9 rd (`nist_ftc_09_asme1_rd.stp`): a cylinder face whose loop has a trim
+        // that is not a uniform circle, so every pcurve is fitted, ending on the seam at u = 2 pi with the
+        // next trim starting at u = 0. Here a cylinder wall of radius 10 and height 5: the rims are closed
+        // B-spline circles from angle 0 and one `LINE` seam joins them, so the loop is rim, seam, rim, seam.
+        // The reader must unwrap u across the seam, so the brep passes the debug checker (loop closure).
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        passes("periodic seam loop", &m.solids[0].brep);
+    }
+
+    #[test]
+    fn periodic_seam_first_loop_closes() {
+        // oracle: CR #1517 review evidence: `periodic_seam_loop_closes`'s face with its loop rotated to start on
+        // the seam; the same geometry must read. Fixture, as there: a cylinder face whose loop has a trim
+        // that is not a uniform circle, so every pcurve is fitted, ending on the seam at u = 2 pi with the
+        // next trim starting at u = 0. Here a cylinder wall of radius 10 and height 5: the rims are closed
+        // B-spline circles from angle 0 and one `LINE` seam joins them, so the loop is rim, seam, rim, seam.
+        // The reader must unwrap u across the seam, so the brep passes the debug checker (loop closure).
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#127,#126,#128,#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        passes("periodic seam loop", &m.solids[0].brep);
+    }
+
+    #[test]
+    fn unclosable_periodic_loop_is_loop_not_closed() {
+        // oracle: CR #1517: a fitted periodic loop that cannot close is `LoopNotClosed`, never a checker panic.
+        // Fixture: the cylinder wall of radius 10 and height 5 with B-spline rims from angle 0, but the one
+        // `LINE` seam runs along z at x = -10 (angle pi) between its own vertices. The rims start at angle 0,
+        // so the loop rim, seam, rim, seam cannot close at either end of the knot range, and the reader
+        // returns `LoopNotClosed` for face #120.
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#56,#57,#65,.T.);\n#65 = LINE('',#54,#66);\n#54 = CARTESIAN_POINT('',(-10.,0.,0.));\n#55 = CARTESIAN_POINT('',(-10.,0.,5.));\n#56 = VERTEX_POINT('',#54);\n#57 = VERTEX_POINT('',#55);\n\
+                #66 = VECTOR('',#42,5.);")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::LoopNotClosed { face: 120, .. }), "{e:?}");
+    }
+
     #[test]
     fn closed_seam_hint_carries_the_rim_v() {
         // oracle: by construction, the hint's v equals the rim's start v. The annulus wall's rims sit at
@@ -3047,6 +3279,27 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn solid_in_sr_and_absr_is_built_once() {
+        // oracle: CR #1510, by construction: two_slab's SDR #29 names SR #900 listing the same MSB #37 as
+        // the ABSR #36 an SRR joins it to; real writers list one MSB in both. One metal solid, not two.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let bad = text.replace(
+            "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+            "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);\n\
+             #900 = SHAPE_REPRESENTATION('',(#11,#37),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#900,#36);",
+        );
+        assert_ne!(bad, text);
+        let m = read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let names: Vec<_> = m.solids.iter().map(|s| s.product.as_str()).collect();
+        assert_eq!(names, ["metal", "glass"]);
+    }
+
+    #[test]
     fn absr_reached_twice_is_built_once() {
         // oracle: by construction, a minimal STEP with one ABSR holding one MANIFOLD_SOLID_BREP, reached by
         // two SDRs (#3 directly, #200 through SHAPE_REPRESENTATION #900 -> SRR #901); both name one solid.
@@ -3098,6 +3351,123 @@ END-ISO-10303-21;
         let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
         assert_eq!(got.occurrence, want.occurrence);
         assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    /// two_slab with part "metal" moved to a `SHAPE_REPRESENTATION` #900 (SDR #29 and the CDSR name it), plus `extra`.
+    fn metal_in_900(extra: &str) -> (String, StepSolid) {
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let want = read_fixture("two_slab").solids.remove(0);
+        assert_eq!(want.product, "metal");
+        let mut s = text
+            .replace(
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#36);",
+                "#29 = SHAPE_DEFINITION_REPRESENTATION(#30,#900);",
+            )
+            .replace(
+                "REPRESENTATION_RELATIONSHIP('','',#36,#10)",
+                "REPRESENTATION_RELATIONSHIP('','',#900,#10)",
+            );
+        assert_ne!(s, text);
+        let end = s.rfind("ENDSEC;").unwrap();
+        s.insert_str(end, extra);
+        (s, want)
+    }
+
+    #[test]
+    fn reversed_srr_reads_as_two_slab() {
+        // oracle: as ap242_chain_part_keeps_its_placement, but the SRR lists the ABSR first and the
+        // SHAPE_REPRESENTATION second; the expected solid comes from reading the original file.
+        let (text, want) = metal_in_900(
+            "#900 = SHAPE_REPRESENTATION('',(#11),#367);\n\
+             #901 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#36,#900);\n",
+        );
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let got = m.solids.iter().find(|s| s.product == "metal").unwrap();
+        assert_eq!(got.occurrence, want.occurrence);
+        assert_eq!(bbox(&got.brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn validation_sdr_is_skipped() {
+        // oracle: metamorphic: two_slab plus a geometric-validation-property SDR (a `PROPERTY_DEFINITION` of a
+        // `SHAPE_ASPECT`, as NIST CTC 5 rd #6622 has) whose `SHAPE_REPRESENTATION` lists the solid #37 reads
+        // as the unmodified file.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        text.insert_str(
+            at,
+            "#910 = SHAPE_ASPECT('','solid data',#30,.F.);\n\
+             #911 = PROPERTY_DEFINITION('geometric validation property','',#910);\n\
+             #912 = SHAPE_REPRESENTATION('',(#37),#367);\n\
+             #913 = SHAPE_DEFINITION_REPRESENTATION(#911,#912);\n",
+        );
+        let want = read_fixture("two_slab");
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        assert_eq!(m.solids.len(), want.solids.len());
+        for (g, w) in m.solids.iter().zip(&want.solids) {
+            assert_eq!(g.product, w.product);
+            assert_eq!(g.occurrence, w.occurrence);
+            assert_eq!(bbox(&g.brep), bbox(&w.brep));
+        }
+    }
+
+    #[test]
+    fn solid_in_shape_representation_reads() {
+        // oracle: as ap242_chain_part_keeps_its_placement, but #900 lists the MANIFOLD_SOLID_BREP #37 itself and
+        // no SRR joins an ABSR; the expected solid comes from reading the original file.
+        let (text, want) = metal_in_900("#900 = SHAPE_REPRESENTATION('',(#11,#37),#367);\n");
+        let m = read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let metal: Vec<_> = m.solids.iter().filter(|s| s.product == "metal").collect();
+        assert_eq!(metal.len(), 1);
+        assert_eq!(metal[0].instance, want.instance);
+        assert_eq!(metal[0].occurrence, want.occurrence);
+        assert_eq!(bbox(&metal[0].brep), bbox(&want.brep));
+    }
+
+    #[test]
+    fn unreached_solid_names_itself() {
+        // oracle: the issue's example: a solid listed by a presentation entity and an ABSR no SDR reaches is
+        // `Unsupported` with its own entity and number, not the holder's; an ABSR's `MAPPED_ITEM` likewise.
+        let path = format!(
+            "{}/../../fixtures/step/two_slab.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let at = text.rfind("ENDSEC;").unwrap();
+        let extra = format!(
+            "{}#903 = PRESENTATION_LAYER_ASSIGNMENT('L','',(#904));\n#904 = MANIFOLD_SOLID_BREP('',#38);\n\
+             #905 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#904),$);\n{}",
+            &text[..at],
+            &text[at..]
+        );
+        let e = read(extra.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "MANIFOLD_SOLID_BREP" && *id == 904),
+            "{e:?}"
+        );
+        let mapped = text
+            .replace(
+                "#36 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#37),#367);",
+                "#36 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#37,#906),#367);",
+            )
+            .replace(
+                "ENDSEC;\nEND-ISO",
+                "#906 = MAPPED_ITEM('',#11,#11);\nENDSEC;\nEND-ISO",
+            );
+        assert_ne!(mapped, text);
+        let e = read(mapped.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id } if entity == "MAPPED_ITEM" && *id == 906),
+            "{e:?}"
+        );
     }
 
     #[test]

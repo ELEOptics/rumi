@@ -71,14 +71,18 @@ pub enum Error {
         spans: usize,
     },
     /// A periodic face's loop does not close after unwrapping: `read` returns it when a circle of a
-    /// cylinder or sphere loop does not start at the seam its seams give (spec E3-06, "Topology").
+    /// cylinder or sphere loop does not start at the seam its seams give, or when a fitted loop's last
+    /// pcurve does not end where its first starts (spec E3-06, "Topology").
     #[error("face #{face}: loop not closed, gap {} mm", .gap.value())]
     LoopNotClosed {
         /// The `ADVANCED_FACE` instance number.
         face: u64,
-        /// The full turn at the surface's radius, `r * (hi - lo)` over the surface's `u` range: the cursor `u`
-        /// only ever holds an end of that range, so this is not a measured distance. Both ends are the same 3D
-        /// point; the fault is the circle's direction.
+        /// On the circle-cursor paths, the full turn at the surface's radius, `r * (hi - lo)` over the
+        /// surface's `u` range: the cursor `u` only ever holds an end of that range, so this is not a measured
+        /// distance. Both ends are the same 3D point; the fault is the circle's direction. On the fitted
+        /// (`Run::Other`) path of `periodic_trims`, the measured gap in mm from the last pcurve's end to the
+        /// first one's start, with `u` scaled by the radius at the start (for a sphere, by the sphere's
+        /// radius) and `v` by `v_scale`.
         gap: rumi_core::units::Length,
     },
     /// Zero or several candidate outer loops on a face (spec E3-06, "Topology").

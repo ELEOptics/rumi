@@ -1,8 +1,10 @@
 //! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
+mod record;
 mod step_import;
 
+pub use record::{Recorded, record_oracle};
 pub use step_import::{StepBbox, StepMass, StepSummary, StepVolume, step_import};
 
 use std::collections::{BTreeMap, BTreeSet};

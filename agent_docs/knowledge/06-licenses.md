@@ -30,4 +30,5 @@ rumi is ELEO-proprietary (ADR-0013): ported permissive code keeps its original n
 | weka, tritet | MIT-labelled, but a port of Triangle (weka) and a build of Triangle's C code (tritet) | Excluded: a port or binding of a restrictively licensed program is treated like the program (ADR-0016) |
 | MUMPS | CeCILL-C | Not used, not even as a subprocess (ADR-0016; revisit if faer's direct and CG solves stop fitting) |
 | rsparse | MIT label; README names CSparse (LGPL-2.1+) as a source | Not used. A provenance check against CSparse's public docs (never its source) is allowed if a row wants rsparse (ADR-0016) |
+| NIST MBE PMI test cases (`NIST-PMI-STEP-Files.zip`) | Published "without any restrictions" (nist.gov/document/nist-pmi-step-files, read 2026-10-30); `FILE_NAME` has no originating system | Data, redistributed in `fixtures/`, unrestricted (ADR-0034) |
 | ABC dataset | Per-model Onshape public-doc terms; check redistribution | Fetch in CI, do not redistribute |

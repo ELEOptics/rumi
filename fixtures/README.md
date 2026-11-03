@@ -110,6 +110,17 @@ As `boss.py`: the script renames the lone `PRODUCT` to `rational` and pins the `
 Committed `rational.step`: SHA-256 `fa72580b6c527fcad7a1cb22be514d4fcd9193644fab531a8c8778170bb4635f`.
 `rational.oracle.json` and `rational.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
+### `step/nist/`
+
+Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each with `<stem>.oracle.json` and
+`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example
+record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203
+geometry only/` directory.
+
+| File | What | Source | Terms |
+| -- | -- | -- | -- |
+| `nist_ctc_01_asme1_rd.stp`, `nist_ctc_03_asme1_rc.stp`, `nist_ctc_05_asme1_rd.stp`, `nist_ftc_06_asme1_rd.stp`, `nist_ftc_07_asme1_rd.stp`, `nist_ftc_09_asme1_rd.stp`, `nist_ftc_10_asme1_rb.stp`, `nist_ftc_11_asme1_rb.stp` (2,034,597 bytes together) | NIST's CTC and FTC test parts, geometry only | `NIST-PMI-STEP-Files.zip` from https://www.nist.gov/document/nist-pmi-step-files, 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (downloaded 2026-10-30) | Published for use without any restrictions. Acknowledgement (the archive's `README.txt`): "The STEP AP203 and AP242 files were generated from the CTC and FTC CAD models used in the NIST MBE PMI Validation and Conformance Testing project." Not reference-quality STEP: NIST says they may carry syntax errors. |
+
 ## Cooke optical faces (before any heal)
 
 Read from the unhealed STEP with Gmsh 4.15.2 by the script below (run it from a directory outside the repo as

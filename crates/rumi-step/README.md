@@ -15,8 +15,13 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
 - Subset: one `HEADER` and one `DATA` section, `/* */` comments, string encodings apostrophe doubling, `\\`, `\X\`,
   `\X2\`...`\X0\`, `\S\`. An `ANCHOR` or `REFERENCE` section, a repeated instance number, parameter lists nested past
   64 levels (`MAX_NESTING`) or anything else outside the grammar is `Error::Parse { offset, detail }`.
-- `geometry::Geometry::new(&File)` indexes instances and reads the length unit (`SI_UNIT` metre with no, milli, centi
-  or kilo prefix; else `Error::Units`). `point`, `frame` (right-handed: Z = `axis`, X =
+- `geometry::Geometry::new(&File)` indexes instances and reads the units of the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT`
+  complexes (for a fragment with no solids). `read` binds the units of the `GLOBAL_UNIT_ASSIGNED_CONTEXT` of each
+  solid-holding representation instead: an unused context is ignored, contexts that disagree are `Error::Units`, and a
+  representation whose context is `$` falls back to the first units in the file. A length is an `SI_UNIT` metre
+  (no, milli, centi or kilo prefix) or a `CONVERSION_BASED_UNIT` of one (measure value times the SI scale, one level);
+  an angle is radians or a `CONVERSION_BASED_UNIT` on radians (degrees); else `Error::Units`. A cone's `semi_angle`
+  is converted to radians. `point`, `frame` (right-handed: Z = `axis`, X =
   `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
@@ -36,7 +41,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
   `Error::Genus`. A placement (`NEXT_ASSEMBLY_USAGE_OCCURRENCE` + `ITEM_DEFINED_TRANSFORMATION`) is applied by
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
-  solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
+  solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
   seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
@@ -46,9 +51,12 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
   match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
-  The AP242 solid chain is read: an SDR's `SHAPE_REPRESENTATION` joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP`
+  The AP242 solid chain is read: only an SDR whose definition is a `PRODUCT_DEFINITION_SHAPE` yields a solid (a
+  geometric-validation-property SDR, on a `SHAPE_ASPECT`, is skipped silently); its `SHAPE_REPRESENTATION` that lists a
+  `MANIFOLD_SOLID_BREP` yields it, and one joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP` (either order)
   to an `ADVANCED_BREP_SHAPE_REPRESENTATION` yields that ABSR's solids, named from the SDR's product (also through
-  `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a sketch's curve-set representation yields none. Seam synthesis
+  `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a solid listed by two representations (an SR and the ABSR an SRR
+  joins to it) is built once, with the placements of both merged; a sketch's curve-set representation yields none. Seam synthesis
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
   Anything else (any other entity) is `Error::Unsupported`.
@@ -64,7 +72,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   through its `pub(crate)` instance map).
 
 ## Test
-`cargo test -p rumi-step`. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
+`cargo test -p rumi-step`. `tests/corpus.rs` scores every `.stp`/`.step` of a tier (`RUMI_CORPUS`, default `fixtures/step/nist`) against its `step_import` records: OCCT-refused (apart), matched, mismatched (the field), or refused by `Error` variant and entity, per `FILE_NAME` originating system; it prints a table and writes `corpus-scoreboard.json` to `CARGO_TARGET_TMPDIR` (`target/tmp`). `tests/common/mod.rs` holds the record types and comparison helpers `fixtures.rs` and `corpus.rs` share. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
 `Check::BREP`, then faces, edges and bbox matched one to one per solid)
 and reads the recorded `fixtures/step/<stem>.oracle.json`. `tests/coverage.rs` holds plan #1366's O1-O3:
 `boss` and `rational` match `<stem>.oracle.json` and `<stem>.mass.json`; a whole torus (closed in `u` and `v`) is refused as
