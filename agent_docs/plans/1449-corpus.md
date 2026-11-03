@@ -294,6 +294,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-11-02 headless: CR [#1530] accepted on [#1531]: no new item, [#1464] unblocked and re-dispatched to finish as written (totals to Facts as measured; R5's E3 exit not met) (row: user, on [#1531]).
 - 2026-11-02 headless: [#1529], [#1464] done (totals in roadmap Facts, `corpus-fetch.test.sh` unskipped). Review M3 round 1: 2 blocking, CRs [#1555] (the plan's Demo and O6 give a relative `RUMI_CORPUS`) and [#1556] (testing README layer 6 still ABC and CI) accepted: stale docs, not Core; fix items [#1557], [#1558]; backlog [#1559] (finding 4) and [#1560] (finding 3) into M3; [#1561] (`ci.yml`, Core) and [#1562] (`fetch.py` hardening) stay plain issues (row: Split, CR triage, commit order, wave dispatch). Breaker counts: 4 (2 blocking + 2 pulled in).
 - 2026-11-02 headless: [#1557], [#1558], [#1559], [#1560] done. Review M3 round 2: 1 blocking, carried CR [#1556] still open after its fix (layer 6 says both tiers run by hand; the committed tier runs in the default `cargo test`): a dispute, escalated to the user; carried [#1528], [#1530], [#1555] resolved; nothing pulled in. Breaker counts: 4, 1.
+- 2026-11-02 [#1564] (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
@@ -375,6 +376,7 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 [#1560]: https://github.com/ELEOptics/rumi/issues/1560
 [#1561]: https://github.com/ELEOptics/rumi/issues/1561
 [#1562]: https://github.com/ELEOptics/rumi/issues/1562
+[#1564]: https://github.com/ELEOptics/rumi/issues/1564
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#882]: https://github.com/ELEOptics/rumi/issues/882
 [#884]: https://github.com/ELEOptics/rumi/issues/884
