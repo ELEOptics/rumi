@@ -1,6 +1,6 @@
 # Plan [#1449]: Corpus
 
-Status: approved 2026-10-30
+Status: done 2026-11-02
 Branch: `plan/1449-corpus` PR: see plan issue [#1449] Depends on: none Roadmap: `agent_docs/roadmap.md`, row X
 
 ## Problem
@@ -299,6 +299,9 @@ prints the totals that roadmap Facts now holds. Proves: O1, O5, O6
 - 2026-11-02 headless: dispute on CR [#1556] (still open after its fix) accepted on [#1564]: new fix item [#1568] in M3 (row: user, on [#1564]).
 - 2026-11-02 headless: [#1568] done. Review M3 round 3: 0 blocking, nothing pulled in; carried CRs [#1528], [#1530], [#1555], [#1556] resolved. Breaker counts: 4, 1, 0.
 - 2026-11-02 headless: M3 accepted: O1, O5 and O6 have machine oracles (`measurement` the NIST zip by sha256, `fixture` the manifest's checksum, `reference` OCCT through `step_import`), `corpus-fetch.test.sh` unskipped and green (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-11-02 headless: plan end: caught up with `origin/main` (`catchup.sh`: clean), full `scripts/check.sh` green on the merge; `CLAUDE.md` commands re-verified (`scripts/setup.sh`, `scripts/check.sh` and `--fast`, the gate scripts it names, the Gmsh venv `PATH`, `tools/oracle-onshape/mass.py`, `rumi tools`, the three `rumi-mcp-*` binaries, `docs/agent-guide.md` all present and running).
+- 2026-11-02 headless: Status done; roadmap row X marked `done 2026-11-02` with a Change log line.
+- 2026-11-02 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1359]: https://github.com/ELEOptics/rumi/issues/1359
