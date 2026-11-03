@@ -119,6 +119,7 @@ Proves: O3 (`committed_tier_matches` unskipped), O5 (the re-run in Facts; the 90
 - 2026-11-03 headless: the count by case written to roadmap Facts before the plan's second item (row: Choose, add or reorder rows).
 - 2026-11-03 headless: the pcurve spike the row planned is answered by the count (7 of 8 edges off their surface; STC 7 the same edge as FTC 7): kill criterion Z / R5 fires before any item, escalated on this plan issue.
 - 2026-11-03 headless: [#1404] and [#932] absorbed, since the count reaches them (row: Choose, add or reorder rows).
+- 2026-11-03 [#1570] (user): uncertainty
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -140,6 +141,7 @@ Proves: O3 (`committed_tier_matches` unskipped), O5 (the re-run in Facts; the 90
 [#1562]: https://github.com/ELEOptics/rumi/issues/1562
 [#1567]: https://github.com/ELEOptics/rumi/issues/1567
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
+[#1570]: https://github.com/ELEOptics/rumi/issues/1570
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
