@@ -175,6 +175,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: stale-doc CR [#1591] (`fixtures/README.md` omits `apex`, from [#1574]) accepted as [#1592] in M1, since the README is not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 headless: CR [#1593] ([#1575]'s Files miss the `lib.rs` re-export and the README's constructor list) accepted as a re-scope of [#1575], not a new item, since the re-export cannot land before the function (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 headless: stale-doc CR [#1594] (`crates/rumi-step/README.md` omits the apex cone, from [#1576]) accepted as [#1595] in M1, since the crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-03 [#1597] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -218,6 +219,7 @@ Proves: O3, O4, O5
 [#1593]: https://github.com/ELEOptics/rumi/issues/1593
 [#1594]: https://github.com/ELEOptics/rumi/issues/1594
 [#1595]: https://github.com/ELEOptics/rumi/issues/1595
+[#1597]: https://github.com/ELEOptics/rumi/issues/1597
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
