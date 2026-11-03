@@ -231,6 +231,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-02 headless: CR [#1552] (from [#1551]'s measurement: no local step 6 split rule, neither the midpoint, the shell rule, (a) nor (c), makes Cooke solid 2 converge; missing edges rise from 104 to about 500 in 600 s, or (a) ends in `NoProgress`; the triplet stays at 47, 1, 3 and 2 points; the sixth CR on the Steiner policy, kill criterion W / R6) accepted on [#1553]'s answer as [#1563] in M2, an experiment that measures option (b), encroachment splits with protecting balls; the spec E4-07 / ADR-0033 amendment and the `recover` change are filed from its winner, and no winner returns as the pivot question; [#1551] split into [#1563], its stop (the measurement, returned as `cr`) met, as [#1536] was; [#1547] now runs after [#1563] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 [#1566] (user): reject perform a study using artificially generated scenarios to probe how rumi-mesh-gmsh can solve this volume meshing problem so we can develop our own algorithm. Look at literature resources as well for potential solutions.
 - 2026-11-03 [#1571] (user): retry
+- 2026-11-03 [#1588] (user): retry
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -349,3 +350,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1563]: https://github.com/ELEOptics/rumi/issues/1563
 [#1566]: https://github.com/ELEOptics/rumi/issues/1566
 [#1571]: https://github.com/ELEOptics/rumi/issues/1571
+[#1588]: https://github.com/ELEOptics/rumi/issues/1588
