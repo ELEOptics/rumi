@@ -1017,16 +1017,32 @@ impl Solid<'_> {
             return self.whole_sphere(id, sid, lp, &quadric, same_sense);
         }
         let mut bounds = Vec::new();
+        let mut apex = None;
         for b in bound_ids {
-            bounds.push(self.bound(b)?);
+            if let (lp, "VERTEX_LOOP") = self.loop_name(b)? {
+                apex = Some(self.apex_vertex(lp, &quadric, apex.is_some())?);
+            } else {
+                bounds.push(self.bound(b)?);
+            }
         }
-        if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
+        if let Some(apex) = apex {
+            bounds = vec![self.apex_seam(sid, apex, &bounds)?];
+        } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
         self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
             samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
+        }
+        // A cone whose edges reach the apex is placed at it, so `v` is the height above the apex and the
+        // apex row is the patch's collapsed one (spec E3-06, "The apex cone").
+        if matches!(quadric.shape, Shape::Cone(..))
+            && samples
+                .iter()
+                .any(|p| quadric.lateral(*p) <= COINCIDENT.length().value())
+        {
+            quadric = quadric.at_apex();
         }
         let (surface, urange, vrange) = match quadric.shape {
             Shape::Plane => {
@@ -1283,6 +1299,85 @@ impl Solid<'_> {
             same_sense,
             vec![(false, signed_area(&polygon), ids)],
         )
+    }
+
+    /// The vertex of a `VERTEX_LOOP` bound of a `CONICAL_SURFACE` face, which must be the cone's apex (spec E3-06,
+    /// "The apex cone"). A `VERTEX_LOOP` on another surface, away from the apex, or a second one is
+    /// [`Error::Unsupported`].
+    fn apex_vertex(
+        &mut self,
+        lp: u64,
+        q: &Quadric,
+        second: bool,
+    ) -> Result<(VertexId, Point3), Error> {
+        let refused = || Error::Unsupported {
+            entity: "VERTEX_LOOP".into(),
+            id: lp,
+        };
+        if !matches!(q.shape, Shape::Cone(..)) || second {
+            return Err(refused());
+        }
+        let vps = entity(self.ix, lp, "VERTEX_LOOP")?;
+        let (v, at) = self.vertex(Geometry::reference(lp, "VERTEX_LOOP", vps, 1)?)?;
+        let o = q.at_apex().frame.origin;
+        if dist(at, o) > COINCIDENT.length().value() {
+            return Err(refused());
+        }
+        Ok((v, at))
+    }
+
+    /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex: the rim,
+    /// a synthesised generator seam from the apex to the rim's vertex, and the seam back (the form of a
+    /// cone whose file holds the seam, e.g. Gmsh's `addCone`). A face with no rim is [`Error::Unsupported`].
+    fn apex_seam(
+        &mut self,
+        sid: u64,
+        (apex, pa): (VertexId, Point3),
+        rims: &[Bound],
+    ) -> Result<Bound, Error> {
+        let refused = || -> Result<Bound, Error> {
+            Err(Error::Unsupported {
+                entity: name_of(self.ix, sid)?.to_string(),
+                id: sid,
+            })
+        };
+        let [Bound { trims, .. }] = rims else {
+            return refused();
+        };
+        let [rim] = trims.as_slice() else {
+            return refused();
+        };
+        let e = self.edge(rim.edge)?;
+        if e.start != e.end {
+            return refused();
+        }
+        let (vr, pr) = (e.start, e.points[0]);
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let curve = Curve3D::new(1, ks, vec![pa, pr], None)?;
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self
+            .b
+            .add_edge_tol(cid, curve.domain(), [apex, vr], self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: apex,
+                end: vr,
+                same_sense: true,
+                points: [pa, pr],
+            },
+        );
+        let seam = |forward| RawTrim {
+            edge: SYNTHESISED_SEAM,
+            forward,
+        };
+        Ok(Bound {
+            declared_outer: false,
+            trims: vec![*rim, seam(false), seam(true)],
+        })
     }
 
     /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
@@ -1871,7 +1966,7 @@ impl Solid<'_> {
             }
             u = to[0];
             if matches!(run, Run::Vertical { .. })
-                && matches!(q.shape, Shape::Sphere(_))
+                && has_pole(q)
                 && q.lateral(points[1]) <= COINCIDENT.length().value()
             {
                 u = if (u - lo).abs() <= KNOT_ROUND_OFF.param().value() {
@@ -1897,7 +1992,7 @@ impl Solid<'_> {
         }
         out.sort_by_key(|t| t.0);
         let mut out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
-        if let Shape::Sphere(_) = q.shape {
+        if has_pole(q) {
             let n = out.len();
             let mut poles = Vec::new();
             for i in 0..n {
@@ -1909,7 +2004,12 @@ impl Solid<'_> {
                     && q.lateral(pole) <= COINCIDENT.length().value()
                     && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
                 {
-                    let vp = FRAC_PI_2.copysign(q.coords(pole)[1]);
+                    // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
+                    let vp = if matches!(q.shape, Shape::Cone(..)) {
+                        0.0
+                    } else {
+                        FRAC_PI_2.copysign(q.coords(pole)[1])
+                    };
                     poles.push((
                         i + 1,
                         Built {
@@ -1927,6 +2027,15 @@ impl Solid<'_> {
             }
         }
         Ok(out)
+    }
+}
+
+/// True when the quadric has a collapsed `v` row: a sphere, and a cone placed at its apex.
+fn has_pole(q: &Quadric) -> bool {
+    match q.shape {
+        Shape::Sphere(_) => true,
+        Shape::Cone(r, _) => r.value() == 0.0,
+        _ => false,
     }
 }
 
@@ -3094,6 +3203,64 @@ END-ISO-10303-21;
             matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
             "{e:?}"
         );
+    }
+
+    /// `fixtures/step/apex.step` (a cone of height 10 and base radius 5, apex at the origin) with `edit` applied.
+    fn apex_step(edit: impl Fn(String) -> String) -> StepModel {
+        let path = format!(
+            "{}/../../fixtures/step/apex.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = edit(std::fs::read_to_string(path).unwrap());
+        read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn assert_apex_cone(m: &StepModel) {
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("apex cone", b);
+        assert_eq!(b.faces().len(), 2);
+        let (lo, hi) = bbox(b);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            lo[2].abs() <= tol && (hi[2] - 10.0).abs() <= tol,
+            "{lo:?} {hi:?}"
+        );
+    }
+
+    #[test]
+    fn cone_with_radius_zero_reads_to_its_apex() {
+        // oracle: fixture apex.step (Gmsh occ addCone(0,0,0, 0,0,10, 0, 5), plan #1569 O2): a CONICAL_SURFACE of
+        // radius 0 whose face holds the rim, a seam to the apex vertex and the seam back (spec E3-06, "The apex cone").
+        assert_apex_cone(&apex_step(|t| t));
+    }
+
+    #[test]
+    fn cone_with_radius_of_minus_29_picometres_reads_as_zero() {
+        // oracle: spec E3-06, "The apex cone": |r| <= COINCIDENT is read as 0 (STC 7's -2.9e-11 mm).
+        assert_apex_cone(&apex_step(|t| {
+            let u = t.replace(
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,-2.9E-11,",
+            );
+            assert_ne!(u, t);
+            u
+        }));
+    }
+
+    #[test]
+    fn cone_of_positive_radius_closed_by_a_vertex_loop_at_the_apex_reads() {
+        // oracle: spec E3-06, "The apex cone": a positive placement radius (5 mm at z = 10, half angle atan(0.5), so
+        // the apex is at the origin) whose face holds the rim and a VERTEX_LOOP at the apex, with no seam edge.
+        assert_apex_cone(&apex_step(|t| {
+            t.replace("#33 = CARTESIAN_POINT('',(0.,0.,0.));", "#33 = CARTESIAN_POINT('',(0.,0.,10.));")
+                .replace("CONICAL_SURFACE('',#32,0.,", "CONICAL_SURFACE('',#32,5.,")
+                .replace("EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))")
+                .replace(
+                    "ADVANCED_FACE('',(#18),#31,.T.);",
+                    "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
+                )
+        }));
     }
 
     fn shell_faces(text: &str) -> (File, u64) {

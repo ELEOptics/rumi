@@ -8,9 +8,11 @@ use std::collections::HashMap;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch, torus_patch,
+    Curve3D, Frame, Surface, apex_cone_patch, circle_arc_3d, cone_patch, cylinder_patch,
+    sphere_patch, torus_patch,
 };
 
 use crate::Error;
@@ -679,8 +681,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
-    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A non-positive
-    /// radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
+    /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
+    /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
     pub fn cone(
         &self,
         id: u64,
@@ -690,9 +693,9 @@ impl<'a> Geometry<'a> {
         const E: &str = "CONICAL_SURFACE";
         let (_, ps) = self.get(id, E)?;
         let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
-        let radius = self.radius(id, E, ps.get(2))?;
+        let radius = self.cone_radius(id, ps.get(2))?;
         let half = self.semi_angle(id, ps.get(3))?;
-        cone_patch(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
+        cone_surface(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
             id,
             entity: E,
             detail: e.to_string(),
@@ -725,6 +728,28 @@ impl<'a> Geometry<'a> {
         }
     }
 
+    /// The radius of a `CONICAL_SURFACE` at its placement in mm: positive, or 0 for a cone placed at its apex. A
+    /// radius within `COINCIDENT` of 0 (STC 7's -2.9e-11 mm) is read as 0 (spec E3-06, "The apex cone"); any
+    /// other non-positive radius is [`Error::BadParameter`].
+    fn cone_radius(&self, id: u64, p: Option<&P>) -> Result<Length, Error> {
+        let r = match p {
+            Some(P::Real(r)) => *r * self.scale,
+            Some(P::Int(r)) => *r as f64 * self.scale,
+            _ => f64::NAN,
+        };
+        if r > COINCIDENT.length().value() {
+            Ok(Length::new(r))
+        } else if r.abs() <= COINCIDENT.length().value() {
+            Ok(Length::new(0.0))
+        } else {
+            Err(Error::BadParameter {
+                id,
+                entity: "CONICAL_SURFACE",
+                detail: "radius is not a positive number".into(),
+            })
+        }
+    }
+
     /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
     /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`]; a torus whose major
     /// radius is not above its minor is [`Error::Unsupported`].
@@ -753,7 +778,10 @@ impl<'a> Geometry<'a> {
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
-            "CONICAL_SURFACE" => Shape::Cone(radius()?, self.semi_angle(id, ps.get(3))?),
+            "CONICAL_SURFACE" => Shape::Cone(
+                self.cone_radius(id, ps.get(2))?,
+                self.semi_angle(id, ps.get(3))?,
+            ),
             "TOROIDAL_SURFACE" => {
                 let (major, minor) = (radius()?, self.radius(id, kind, ps.get(3))?);
                 // Spec E3-06: a self-intersecting torus (major <= minor) is not read.
@@ -780,6 +808,51 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
     } else {
         end
     }
+}
+
+/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
+/// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
+/// [`cone_patch`].
+fn cone_surface(
+    frame: &Frame,
+    radius: Length,
+    half: Param,
+    angle: (Param, Param),
+    height: (Length, Length),
+) -> Result<Surface, rumi_nurbs::Error> {
+    let tan = half.value().tan();
+    let reaches = |h: f64, apex: f64| ((h - apex) * tan).abs() <= COINCIDENT.length().value();
+    let apex = if radius.value() == 0.0 {
+        0.0
+    } else if tan.is_finite() && tan != 0.0 {
+        -radius.value() / tan
+    } else {
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let (lo, hi) = (height.0.value(), height.1.value());
+    let snapped = if reaches(lo, apex) {
+        (apex, hi)
+    } else if reaches(hi, apex) {
+        (lo, apex)
+    } else if radius.value() == 0.0 {
+        (lo, hi)
+    } else {
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let z = frame.z_axis;
+    let at = Frame {
+        origin: Point3 {
+            x: Length::new(frame.origin.x.value() + apex * z.x.value()),
+            y: Length::new(frame.origin.y.value() + apex * z.y.value()),
+            z: Length::new(frame.origin.z.value() + apex * z.z.value()),
+        },
+        ..*frame
+    };
+    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
+    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
 }
 
 /// What kind of analytic surface a [`Quadric`] is.
@@ -838,6 +911,32 @@ impl Quadric {
         l[1].atan2(l[0]).rem_euclid(TAU)
     }
 
+    /// A cone with its placement moved along its axis to the apex row `h = -r / tan(half)`, so its radius is 0
+    /// there and a height is the height above the apex; any other shape, or a cone already at its apex, as it is.
+    pub(crate) fn at_apex(&self) -> Self {
+        let Shape::Cone(r, half) = self.shape else {
+            return *self;
+        };
+        let tan = half.value().tan();
+        if r.value() == 0.0 || !tan.is_finite() || tan == 0.0 {
+            return *self;
+        }
+        let (z, o) = (self.frame.z_axis, self.frame.origin);
+        let h = -r.value() / tan;
+        let frame = Frame {
+            origin: Point3 {
+                x: Length::new(o.x.value() + h * z.x.value()),
+                y: Length::new(o.y.value() + h * z.y.value()),
+                z: Length::new(o.z.value() + h * z.z.value()),
+            },
+            ..self.frame
+        };
+        Self {
+            tube_cut: self.tube_cut,
+            ..Self::new(Shape::Cone(Length::new(0.0), half), frame)
+        }
+    }
+
     /// The frame's Y axis (Z x X), a unit vector.
     pub(crate) fn y_axis(&self) -> V {
         self.axes[1]
@@ -890,6 +989,14 @@ impl Quadric {
             Shape::Cylinder(r) => cylinder_patch(
                 &self.frame,
                 r,
+                u,
+                (Length::new(lo_hi.0), Length::new(lo_hi.1)),
+            )?,
+            // A cone reaching its apex is placed at it first ([`Quadric::at_apex`]), so its `v` stays the height.
+            Shape::Cone(r, half) if r.value() == 0.0 => cone_surface(
+                &self.frame,
+                r,
+                half,
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
@@ -1385,6 +1492,34 @@ mod tests {
             lo <= p.z.value() && p.z.value() <= hi,
             "{p:?} outside {lo}..{hi}"
         );
+    }
+
+    // oracle: closed-form, a cone of half angle atan(0.5) placed at its apex (radius 0) is 2.5 mm across at height 5;
+    // the same cone placed at radius 2 reaches its apex 4 mm below the placement, where `v` is the height above it.
+    #[test]
+    fn cone_at_its_apex_is_the_apex_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);\n\
+             #5=CONICAL_SURFACE('',#3,2.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let s = g.cone(4, u, (Length::new(0.0), Length::new(5.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(5.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 2.5).abs() < tol, "{p:?}");
+        let s = g.cone(5, u, (Length::new(-4.0), Length::new(6.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(10.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 5.0).abs() < tol, "{p:?}");
+        assert!((p.z.value() - 6.0).abs() < tol, "{p:?}");
+        // A radius a micrometre below zero is not the apex.
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,-1.E-3,0.4636476090008061);",
+        );
+        let e = Geometry::new(&f).unwrap().quadric(4).unwrap_err();
+        assert!(matches!(e, Error::BadParameter { id: 4, .. }), "{e:?}");
     }
 
     // oracle: spec ISO 10303-42 `conical_surface`: radius at the placement, growing by tan(semi_angle) per mm.
