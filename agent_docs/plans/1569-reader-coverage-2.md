@@ -52,7 +52,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 | O1 | The E3-06 amendment and ADR-0037 are approved by the user | given the amended spec and ADR-0037, when the user answers on the spec issue, then the spec's Status reads approved with the date | `user` the spec issue | (spec issue) |
 | O2 | A cone with radius 0 at its placement reads | given `fixtures/step/apex.step` (Gmsh `occ` `addCone` with radius 0 at the base point), when `rumi_step::read` at `IMPORT_BOOLEAN`, then its face and edge counts, bbox, area and volume match `step_import`'s records within `MASS_OCCT_REL` and `ORACLE_BBOX`, and its `validate()` passes | `reference` OCCT through `step_import`, recorded | `rumi-step/tests/fixtures.rs::apex_matches_the_oracle` |
 | O3 | Ellipse edges, the seamless cylinders, the seamless tori and the `VERTEX_LOOP` apex read | given `fixtures/step/nist/nist_ctc_03_asme1_rc.stp` (M2), then every file of the committed tier (M3), when scored by `score_model`, then each is `Matched` (counts, bbox, area, volume) and every solid's `validate()` passes (the row's exit) | `reference` OCCT, the committed tier's records | `rumi-step/tests/corpus.rs::cylinder_file_matches`, `corpus.rs::committed_tier_matches` |
-| O4 | An edge off its surface by more than the import tolerance and within the file's declared uncertainty reads, its tolerance widened to the gap (#1570, `uncertainty`) | given `nist_ctc_01_asme1_rd.stp` (gap 5.4e-3 mm, declared 0.0508 mm), when read at `IMPORT_BOOLEAN`, then it is `Matched` and no edge's `DistTol` exceeds 0.0508 mm; given the same edge in an inline fragment that declares 1e-3 mm, then `PcurveFit` (the ceiling travels in `Trim`, so the refusal is the pcurve's, not the builder's `ToleranceAboveCeiling`) | `reference` OCCT, CTC 1 rd's records; `metamorphic` the declared uncertainty edited below the gap | `corpus.rs::off_surface_edges_widen_within_the_uncertainty` |
+| O4 | An edge off its surface by more than the import tolerance and within the file's declared uncertainty reads, its tolerance widened to the gap ([#1570], `uncertainty`) | given `nist_ctc_01_asme1_rd.stp` (gap 5.4e-3 mm, declared 0.0508 mm), when read at `IMPORT_BOOLEAN`, then it is `Matched` and no edge's `DistTol` exceeds 0.0508 mm; given the same edge in an inline fragment that declares 1e-3 mm, then `PcurveFit` (the ceiling travels in `Trim`, so the refusal is the pcurve's, not the builder's `ToleranceAboveCeiling`) | `reference` OCCT, CTC 1 rd's records; `metamorphic` the declared uncertainty edited below the gap | `corpus.rs::off_surface_edges_widen_within_the_uncertainty` |
 | O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | given `RUMI_CORPUS` on the 33 files of `tools/corpus/fetch.py`, when `cargo test -p rumi-step --test corpus` runs, then roadmap Facts carries the date, machine, Gmsh version, the matched count and every new first refusal, and says whether R5's 90% is met | `measurement` the scoreboard print | (Facts) |
 
 ## Non-goals
@@ -82,7 +82,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Constraints and assumptions
 
-- No new `rumi-core::tolerance` constant (row Z; #1570's answer names none): the ceiling is the wider of the caller's
+- No new `rumi-core::tolerance` constant (row Z; [#1570]'s answer names none): the ceiling is the wider of the caller's
   tolerance and the file's declared uncertainty, both values the read already has. STC 7's radius −2.9e-11 mm reads as
   0 against `COINCIDENT` (1e-6 mm), an existing constant.
 - `cone_patch`'s contract stays: the apex cone is an additive `rumi-nurbs` function (phos-core and phos call neither
@@ -94,10 +94,10 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Decisions
 
-- #1570 (user, `uncertainty`): the import ceiling becomes the wider of the caller's tolerance and the file's declared
+- [#1570] (user, `uncertainty`): the import ceiling becomes the wider of the caller's tolerance and the file's declared
   `UNCERTAINTY_MEASURE_WITH_UNIT` (in mm, the solid's context); a pcurve whose edge lies off its surface by more than
   the edge tolerance and within that ceiling widens the edge's tolerance to the measured gap (ADR-0027's widening).
-  Written as ADR-0037 (accepted on #1570, since the gaps are measured: the figure above) in M1's spec item.
+  Written as ADR-0037 (accepted on [#1570], since the gaps are measured: the figure above) in M1's spec item.
 - Relies on ADR-0011 (tests immutable: only new tests), ADR-0012 (`[SPEC]` first), ADR-0027 (widening within a
   ceiling), ADR-0034 (corpus tiers).
 - Core changes, approved with this plan: `agent_docs/specs/E3-06-step-reader.md` (the amendment) and
@@ -141,7 +141,7 @@ Proves: O3, O4, O5
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
 | [#1583] | O3 and O4 acceptance tests, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/corpus.rs` | `committed_tier_matches`, `off_surface_edges_widen_within_the_uncertainty` | M2 |
-| [#1584] | The declared uncertainty sets the ceiling | `read` takes `UNCERTAINTY_MEASURE_WITH_UNIT` from the solid's `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` (the context its units come from), converted by the context's length unit, and builds with `with_ceiling(max(tolerance, uncertainty))` in `read_with`, so `read` and `read_healed` both take it (`read_healed`'s ceiling is `max(import, uncertainty)`, said in the spec item); a context with no uncertainty, or the `first_units` fallback of [#1514], gives no uncertainty (the ceiling stays the caller's); the value stays unreported (spec "Inputs": no consumer), because ADR-0027 makes the ceiling a builder setting and #1570 chose the file's value (user); considered a per-call ceiling argument (public API change phos-core consumes) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline fragments: an inch context declaring 0.002 in gives a 0.0508 mm ceiling; 1e-7 mm leaves `IMPORT_BOOLEAN`; two contexts, the solid's wins; no uncertainty leaves the caller's | above |
+| [#1584] | The declared uncertainty sets the ceiling | `read` takes `UNCERTAINTY_MEASURE_WITH_UNIT` from the solid's `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` (the context its units come from), converted by the context's length unit, and builds with `with_ceiling(max(tolerance, uncertainty))` in `read_with`, so `read` and `read_healed` both take it (`read_healed`'s ceiling is `max(import, uncertainty)`, said in the spec item); a context with no uncertainty, or the `first_units` fallback of [#1514], gives no uncertainty (the ceiling stays the caller's); the value stays unreported (spec "Inputs": no consumer), because ADR-0027 makes the ceiling a builder setting and [#1570] chose the file's value (user); considered a per-call ceiling argument (public API change phos-core consumes) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline fragments: an inch context declaring 0.002 in gives a 0.0508 mm ceiling; 1e-7 mm leaves `IMPORT_BOOLEAN`; two contexts, the solid's wins; no uncertainty leaves the caller's | above |
 | [#1585] | Off-surface edges widen within the ceiling | `fit_from` measures the fit against the samples' projections `S(invert(p_k))` at `trim.tolerance`, and refuses `PcurveFit` only when the largest edge-to-projection distance `\|p_k − S(invert(p_k))\|` exceeds the ceiling, carried as a new `ceiling` field of `Trim` (`pcurve.rs`; no phos-core or phos use of `rumi_step::pcurve`, checked 2026-11-03); the edge's `DistTol` is widened by `BrepBuilder::build()`'s existing edge-to-face widening (`rumi-brep/src/builder.rs`, ADR-0027), because the fit must be measured against points the surface can reach, and the builder already widens per edge; considered accepting the fit against the edge at the ceiling (the fit converges to the projection, so the check would pass on the gap, not on the fit) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs` | inline fragment: a cylinder arc 5e-3 mm off, declared 1e-2 reads with the edge's `DistTol` widened to 5e-3; declared 1e-3 refuses `PcurveFit` | above |
 | [#1524] reuse | `snap_into` keeps a sample unwrapped by a whole period | per the issue, in the file the rule above rewrites | `crates/rumi-step/src/pcurve.rs` | the issue's test | above |
 | [#1527] reuse | `periodic_trims`' retry reports the first chain's `LoopNotClosed` | per the issue | `crates/rumi-step/src/topology.rs` | the issue's test | [#1524] |
@@ -155,7 +155,7 @@ Proves: O3, O4, O5
 | -- | -- | -- |
 | Behind each mapped class sits another first refusal | the rate rises less than the count; a committed file may refuse on a seventh class and keep `committed_tier_matches` red | the re-run names the new first refusals; a committed file refused outside the six classes stops the unskip item: a CR (drop that file from `committed_tier_matches`'s claim or a new row), the kill row's "refusal on another class is the count's" |
 | A file's widened edges push a vertex past the ceiling on the next check | the file refuses on `ToleranceExceeded`, not `PcurveFit` | ADR-0027 already widens vertices; the off-surface item's stop condition: a widened file that refuses on another tolerance check is a CR |
-| The coarse ceiling hides a real defect in a file that declares 0.1 mm | a dirty file reads | the widened edges are visible on the read `Brep`'s edge tolerances (ADR-0027) and O4 bounds them by the declared value; the declared value is the file's own claim (#1570) |
+| The coarse ceiling hides a real defect in a file that declares 0.1 mm | a dirty file reads | the widened edges are visible on the read `Brep`'s edge tolerances (ADR-0027) and O4 bounds them by the declared value; the declared value is the file's own claim ([#1570]) |
 
 ## Change log
 
@@ -169,6 +169,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: critic rejected: `records_read_and_are_consistent` lists its stems, so `apex` is untouched by it (checked); no merge of [#932] with the two-circles item unless the edge count forces a slanted seam (row: Choose, add or reorder rows).
 - 2026-11-03 headless: approved, 3 milestones and 20 items, over the 15-item guideline because the row's six classes, three reuse issues and the forced TDD items each need their own; no contested Approach cell (row: Choose, add or reorder rows).
 - 2026-11-03 headless: the two-circles item covers the cylinder and the torus `u` (CTC 3 rc and FTC 11 rb), one item instead of two (row: Choose, add or reorder rows).
+- 2026-11-03 [#1590] (user): approve
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -187,17 +188,9 @@ Proves: O3, O4, O5
 [#1524]: https://github.com/ELEOptics/rumi/issues/1524
 [#1527]: https://github.com/ELEOptics/rumi/issues/1527
 [#1561]: https://github.com/ELEOptics/rumi/issues/1561
-[#1562]: https://github.com/ELEOptics/rumi/issues/1562
 [#1567]: https://github.com/ELEOptics/rumi/issues/1567
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
 [#1570]: https://github.com/ELEOptics/rumi/issues/1570
-[#875]: https://github.com/ELEOptics/rumi/issues/875
-[#884]: https://github.com/ELEOptics/rumi/issues/884
-[#885]: https://github.com/ELEOptics/rumi/issues/885
-[#886]: https://github.com/ELEOptics/rumi/issues/886
-[#932]: https://github.com/ELEOptics/rumi/issues/932
-[#955]: https://github.com/ELEOptics/rumi/issues/955
-[#988]: https://github.com/ELEOptics/rumi/issues/988
 [#1572]: https://github.com/ELEOptics/rumi/issues/1572
 [#1573]: https://github.com/ELEOptics/rumi/issues/1573
 [#1574]: https://github.com/ELEOptics/rumi/issues/1574
@@ -214,3 +207,11 @@ Proves: O3, O4, O5
 [#1585]: https://github.com/ELEOptics/rumi/issues/1585
 [#1586]: https://github.com/ELEOptics/rumi/issues/1586
 [#1587]: https://github.com/ELEOptics/rumi/issues/1587
+[#1590]: https://github.com/ELEOptics/rumi/issues/1590
+[#875]: https://github.com/ELEOptics/rumi/issues/875
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#885]: https://github.com/ELEOptics/rumi/issues/885
+[#886]: https://github.com/ELEOptics/rumi/issues/886
+[#932]: https://github.com/ELEOptics/rumi/issues/932
+[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#988]: https://github.com/ELEOptics/rumi/issues/988
