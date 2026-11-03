@@ -191,12 +191,14 @@ pub fn circle_arc_2d(
 }
 
 /// A ruled patch between two circles of radii `radius_at(h)` at axial heights `height.0 < height.1`,
-/// over `angle`. `u` is the angle, `v` the height.
+/// over `angle`. `u` is the angle, `v` the height. With `apex`, exactly one row has radius 0
+/// (a point), which is still an exact NURBS cone.
 fn ruled_patch(
     frame: &Frame,
     angle: (Param, Param),
     height: (Length, Length),
     radius_at: impl Fn(f64) -> f64,
+    apex: bool,
 ) -> Result<Surface, Error> {
     let (o, [x, y, z]) = axes(frame)?;
     let a = unit_arc(angle.0.value(), angle.1.value())?;
@@ -204,11 +206,17 @@ fn ruled_patch(
     check_range("height", h0, h1)?;
     let rows = [h0, h1];
     let mut radii = [0.0; 2];
+    let mut zero_rows = 0;
     for (r, &h) in radii.iter_mut().zip(&rows) {
         *r = radius_at(h);
-        if !(r.is_finite() && *r > 0.0) {
+        if apex && *r == 0.0 {
+            zero_rows += 1;
+        } else if !(r.is_finite() && *r > 0.0) {
             return Err(bad(format!("radius {r} at height {h} is not positive")));
         }
+    }
+    if apex && zero_rows != 1 {
+        return Err(bad("an apex patch needs radius 0 on exactly one row"));
     }
     let net = a
         .points
@@ -246,7 +254,7 @@ pub fn cylinder_patch(
     height: (Length, Length),
 ) -> Result<Surface, Error> {
     let r = check_radius(radius)?;
-    ruled_patch(frame, angle, height, |_| r)
+    ruled_patch(frame, angle, height, |_| r, false)
 }
 
 /// A cone patch about the frame's z axis: radius `radius` at height 0, growing by
@@ -265,7 +273,24 @@ pub fn cone_patch(
         return Err(bad(format!("half angle {ha} is outside (-pi/2, pi/2)")));
     }
     let t = ha.tan();
-    ruled_patch(frame, angle, height, |h| r + h * t)
+    ruled_patch(frame, angle, height, |h| r + h * t, false)
+}
+
+/// A cone patch with its apex at the frame's origin: radius `height * tan(half_angle)`, so the
+/// apex row is a single point. `half_angle` is in `(-pi/2, pi/2)` and not 0; `height` must have the
+/// apex (0) at exactly one end and the radius positive at the other. `u` is the angle, `v` the height.
+pub fn apex_cone_patch(
+    frame: &Frame,
+    half_angle: Param,
+    angle: (Param, Param),
+    height: (Length, Length),
+) -> Result<Surface, Error> {
+    let ha = half_angle.value();
+    if !(ha.is_finite() && ha.abs() < FRAC_PI_2) {
+        return Err(bad(format!("half angle {ha} is outside (-pi/2, pi/2)")));
+    }
+    let t = ha.tan();
+    ruled_patch(frame, angle, height, |h| h * t, true)
 }
 
 /// A sphere patch of `radius` about the frame's origin: `u` the longitude over `longitude`
@@ -467,6 +492,43 @@ mod tests {
             let q = local(&f, s.evaluate(p(a0), p(b0)).unwrap());
             assert!(near(q[2], 3.0 * b0.sin()) && near(q[0], 3.0 * b0.cos() * a0.cos()));
         }
+    }
+
+    #[test]
+    fn apex_cone_matches_closed_form() {
+        let f = frame();
+        for ha in [0.4_f64, -0.4] {
+            let (h0, h1) = if ha > 0.0 { (0.0, 3.0) } else { (-3.0, 0.0) };
+            let s = apex_cone_patch(&f, p(ha), (p(0.4), p(4.0)), (l(h0), l(h1))).unwrap();
+            let apex_h = if ha > 0.0 { h0 } else { h1 };
+            let rim_h = if ha > 0.0 { h1 } else { h0 };
+            for u in samples(p(0.4), p(4.0)) {
+                let q = local(&f, s.evaluate(u, p(apex_h)).unwrap());
+                assert!(near(q[0], 0.0) && near(q[1], 0.0) && near(q[2], 0.0));
+                let q = local(&f, s.evaluate(u, p(rim_h)).unwrap());
+                assert!(near(
+                    (q[0] * q[0] + q[1] * q[1]).sqrt(),
+                    (rim_h * ha.tan()).abs()
+                ));
+                assert!(near(q[2], rim_h));
+                // Skip the apex sample (first when the apex is at h0, last otherwise).
+                let all: Vec<_> = samples(p(h0), p(h1)).collect();
+                let inner = if ha > 0.0 {
+                    &all[1..]
+                } else {
+                    &all[..all.len() - 1]
+                };
+                for &v in inner {
+                    let q = local(&f, s.evaluate(u, v).unwrap());
+                    let rho = (q[0] * q[0] + q[1] * q[1]).sqrt();
+                    assert!(near((rho / q[2].abs()).atan(), ha.abs()), "{ha}");
+                }
+            }
+        }
+        // A negative radius, a range with no apex row and a flat cone are refused.
+        assert!(apex_cone_patch(&f, p(0.4), (p(0.0), p(1.0)), (l(-2.0), l(3.0))).is_err());
+        assert!(apex_cone_patch(&f, p(0.4), (p(0.0), p(1.0)), (l(1.0), l(3.0))).is_err());
+        assert!(apex_cone_patch(&f, p(0.0), (p(0.0), p(1.0)), (l(0.0), l(3.0))).is_err());
     }
 
     #[test]
