@@ -42,8 +42,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
 - Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
   surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (vertex-on-pole test,
   degenerate-edge length),
-  `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX` and the new
-  `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
+  `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX`,
+  `ORACLE_BBOX_REL` (#1638) and the new `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
 
 ## Outputs and postconditions
 
@@ -370,11 +370,14 @@ Gmsh's default bbox is exact for planar and analytic solids (the records differ 
 `1e-7`, its padding, except the sphere) but loose on B-splines (Cooke Lens 1 at r 12.43 against its 9.5 rim, z up to
 4.28 against 3.25). The tessellation box (`Geometry.OCCBoundsUseStl`) is a lower bound: an inscribed polyhedron, 5.95e-3
 mm inside the sphere, 3e-3 inside Lens 1's rim. So the comparison has two tiers, chosen per solid by whether it has
-a `B_SPLINE_SURFACE_WITH_KNOTS` face:
+a `B_SPLINE_SURFACE_WITH_KNOTS` or a `TOROIDAL_SURFACE` face (#1633: OCCT's `bbox` for a torus is loose too, FTC 11 rb:
+record 34.095, tessellation 31.5):
 
-- No B-spline face: `|rumi - bbox| <= ORACLE_BBOX` per coordinate (1e-6 mm; the record pads by 1e-7).
-- A B-spline face: `|rumi - tessellation_bbox| <= ORACLE_BBOX_TESS` per coordinate and `rumi <= bbox + ORACLE_BBOX`
-  (min) / `>= bbox - ORACLE_BBOX` (max), the loose box as a containing bound.
+- No such face: `|rumi - bbox| <= max(ORACLE_BBOX, ORACLE_BBOX_REL x extent)` per coordinate, `extent` the box's
+  largest side (#1638: Gmsh's pad is relative; the tolerance is 1e-6 mm on a small box and 4.85e-6 mm on a 485 mm one, above
+  the 4.62e-6 mm pad Gmsh adds on CTC 3 rc).
+- A B-spline or toroidal face: `|rumi - tessellation_bbox| <= ORACLE_BBOX_TESS` per coordinate and
+  `rumi <= bbox + ORACLE_BBOX` (min) / `>= bbox - ORACLE_BBOX` (max), the loose box as a containing bound.
 
 `ORACLE_BBOX_TESS` is new in `rumi-core::tolerance`: 1e-2 mm, 1.7 times the largest measured gap between the two
 records on an analytic solid (the sphere, 5.95e-3), and above the Cooke's measured rim gap (3e-3). If a B-spline lens

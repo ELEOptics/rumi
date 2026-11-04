@@ -61,3 +61,16 @@ none reads and mismatches. Every `FILE_NAME` has an empty originating system, as
 Decision as built: points 2 and 5 unchanged. Points 1, 3 and 4 (`fixtures/corpus.toml` with the licence line,
 `tools/corpus/fetch.py` and the fetched tier) are built by M3 of the same plan (#1462); until then the source and
 terms are recorded in `fixtures/README.md` and `agent_docs/knowledge/06-licenses.md`.
+
+## Amendment: score_model's box tiers (CR #1645)
+
+`score_model` (`crates/rumi-step/tests/corpus.rs`) changed two things in how the corpus compares bounding boxes,
+and this amendment is the ADR-0011 note for the changed test tolerance:
+
+- The analytic tier compares each coordinate within `max(ORACLE_BBOX, ORACLE_BBOX_REL x extent)`, not within
+  `ORACLE_BBOX` alone, because Gmsh's pad grows with the box (CR #1636 on #1637, #1638).
+- A solid with a `TOROIDAL_SURFACE` face is scored in the tessellation tier, beside `B_SPLINE_SURFACE_WITH_KNOTS`,
+  because OCCT's `bbox` for a torus is a loose bound (CR #1631 on #1632, #1633).
+
+Spec E3-06 ("Summary and the oracle comparison") and the doc of `ORACLE_BBOX_TESS` say the same. The decision of
+points 1 to 5 is otherwise unchanged.

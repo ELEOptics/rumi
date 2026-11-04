@@ -138,7 +138,8 @@ pub const ORACLE_BBOX: DistTol = DistTol(Length::new(1e-6));
 pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
 
 /// The oracle comparison for a solid's bounding box against `step_import`'s tessellation box
-/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline face: two boxes
+/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline or a toroidal face (OCCT's
+/// loose `bbox` for a torus, #1633): two boxes
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
 /// polyhedron's, so it sits inside the true box: 5.95e-3 mm on the sphere, the largest gap measured between
 /// the two records on an analytic solid, and 3e-3 mm on the Cooke's lens rim. This is 1.7 times the larger
