@@ -840,18 +840,23 @@ fn cone_surface(
         // A radius-0 cone short of its apex, or a positive radius that does not reach it.
         return cone_patch(frame, radius, half, angle, height);
     };
-    let z = frame.z_axis;
-    let at = Frame {
-        origin: Point3 {
-            x: Length::new(frame.origin.x.value() + apex * z.x.value()),
-            y: Length::new(frame.origin.y.value() + apex * z.y.value()),
-            z: Length::new(frame.origin.z.value() + apex * z.z.value()),
-        },
-        ..*frame
-    };
+    let at = frame_along_axis(frame, apex);
     // The apex end is exactly 0, which `apex_cone_patch` tests for.
     let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
     apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+}
+
+/// `frame` with its origin moved `h` mm along its own Z axis.
+fn frame_along_axis(frame: &Frame, h: f64) -> Frame {
+    let (z, o) = (frame.z_axis, frame.origin);
+    Frame {
+        origin: Point3 {
+            x: Length::new(o.x.value() + h * z.x.value()),
+            y: Length::new(o.y.value() + h * z.y.value()),
+            z: Length::new(o.z.value() + h * z.z.value()),
+        },
+        ..*frame
+    }
 }
 
 /// What kind of analytic surface a [`Quadric`] is.
@@ -920,16 +925,7 @@ impl Quadric {
         if r.value() == 0.0 || !tan.is_finite() || tan == 0.0 {
             return *self;
         }
-        let (z, o) = (self.frame.z_axis, self.frame.origin);
-        let h = -r.value() / tan;
-        let frame = Frame {
-            origin: Point3 {
-                x: Length::new(o.x.value() + h * z.x.value()),
-                y: Length::new(o.y.value() + h * z.y.value()),
-                z: Length::new(o.z.value() + h * z.z.value()),
-            },
-            ..self.frame
-        };
+        let frame = frame_along_axis(&self.frame, -r.value() / tan);
         Self {
             tube_cut: self.tube_cut,
             ..Self::new(Shape::Cone(Length::new(0.0), half), frame)
@@ -1102,6 +1098,37 @@ mod tests {
              #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
         );
         parse(text.as_bytes()).unwrap()
+    }
+
+    /// oracle: closed-form a unit z (1, 2, 2) / 3 scaled by h = 6 mm is (2, 4, 4) mm.
+    #[test]
+    fn frame_along_axis_moves_the_origin_along_a_tilted_z() {
+        let len = |a: f64| Length::new(a);
+        let vec = |a: [f64; 3]| Vector3 {
+            x: len(a[0]),
+            y: len(a[1]),
+            z: len(a[2]),
+        };
+        let frame = Frame {
+            origin: Point3 {
+                x: len(1.0),
+                y: len(-1.0),
+                z: len(0.5),
+            },
+            x_axis: vec([2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0]),
+            z_axis: vec([1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0]),
+        };
+        let moved = frame_along_axis(&frame, 6.0);
+        let tol = COINCIDENT.length().value();
+        for (got, want) in [
+            (moved.origin.x.value(), 3.0),
+            (moved.origin.y.value(), 3.0),
+            (moved.origin.z.value(), 4.5),
+        ] {
+            assert!((got - want).abs() <= tol, "{got} vs {want}");
+        }
+        assert_eq!(moved.x_axis, frame.x_axis);
+        assert_eq!(moved.z_axis, frame.z_axis);
     }
 
     /// A fixture's text from `fixtures/step`.
