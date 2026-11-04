@@ -156,6 +156,8 @@ Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CT
 | [#1649] | `synthesise_seam`'s split branch through `expand_splits` (CR [#1646], review M2 round 1) | a one-trim `Bound` through `expand_splits`, then `rotate_left(1)`, in the reviewer's sketch, because the branch writes the halves' order and sense out again; considered leaving the copy | `crates/rumi-step/src/topology.rs` | (refactor: the split and band tests) | [#1582] |
 | [#1647] | `band_beside_circle` only on bands; a closed trim's sweep ±2π (review M2 round 1, finding 5) | `Ok(None)` for a bound that uses an edge twice or a lone closed edge not a `CIRCLE` about the axis, and a closed trim's sweep from the curve's sense, because the guard refuses a partial wall with a hole that read before [#932]; considered leaving it (no corpus face has the form) | `crates/rumi-step/src/topology.rs` | a seamed bound is no full turn; a wall with a hole is not refused | [#1649] |
 | [#1650] | README: the seamless band and `ELLIPSE` in Covered (CR [#1644], review M2 round 1) | one sentence for the band and `ELLIPSE` on the Covered line, because [#932] made the reader take the band and [#1640] named only the two circles (stale doc); considered folding it into the band-split item (that waits on the user) | `crates/rumi-step/README.md` | none (a doc edit) | [#1647] |
+| [#1653] | The seamless band splits its closed circle at the seam (CR [#1643], review M2 round 1) | spec E3-06's band rule amended, then `plan_split` records the split for band faces (`band_beside_circle`, then `seam_point(first.p, circle.p)`) and the loop is built as the two-circle path does, because all 10 corpus band faces have the circle at another angle and the user accepted the fix on [#1651]; considered keeping the refusal (no corpus band reads) | `agent_docs/specs/E3-06-step-reader.md`, `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | inline fragment: a 12-arc band beside a closed circle 7° off reads, the circle split at the seam | [#1650] |
+| [#1654] | Spec E3-06, ADR-0034 and `ORACLE_BBOX_TESS` name `score_model`'s box tiers (CR [#1645], review M2 round 1) | the spec's tier bullets and tolerance list, `ORACLE_BBOX_TESS`'s doc, and an ADR-0034 amendment as the ADR-0011 note citing [#1632] and [#1637], because ADR-0034 already decides the tiers; considered a new ADR (one decision over two files) | `agent_docs/specs/E3-06-step-reader.md`, `agent_docs/adr/0034-corpus-tiers.md`, `crates/rumi-core/src/tolerance.rs` | none (docs and a comment) | [#1653] |
 
 ### M3: Tori, off-surface edges and the scoreboard GitHub: `P1569 M3: Tori, off-surface edges and scoreboard`
 
@@ -226,6 +228,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: [#1649], [#1647] and [#1650] done; CR [#1643] escalated as [#1651] and CR [#1645] as [#1652] (row: not listed, one level up: user; an approved spec and an ADR are Core); M2 stays unticked until both are decided and review round 2 runs.
 - 2026-11-04 [#1651] (user): accept
 - 2026-11-04 [#1652] (user): accept
+- 2026-11-04 headless: CR [#1643] accepted on [#1651] as [#1653] and CR [#1645] accepted on [#1652] as [#1654] in M2 (row: not listed, one level up: user; answered on [#1651] and [#1652]).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -318,6 +321,8 @@ Proves: O3, O4, O5
 [#1650]: https://github.com/ELEOptics/rumi/issues/1650
 [#1651]: https://github.com/ELEOptics/rumi/issues/1651
 [#1652]: https://github.com/ELEOptics/rumi/issues/1652
+[#1653]: https://github.com/ELEOptics/rumi/issues/1653
+[#1654]: https://github.com/ELEOptics/rumi/issues/1654
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
