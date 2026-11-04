@@ -223,6 +223,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: stale-doc CR [#1639] (`rumi-step` README misses the torus and split circles, noticed on [#1581]) accepted as [#1640] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: CR [#1641] ([#932]'s `full_turn` refuses CTC 3 rc's half-turn strip, found by [#1582]'s unskip) accepted as [#1642] in M2, before [#1582] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: review M2 round 1, 4 blocking: CR [#1644] (README band) accepted as [#1650] and CR [#1646] (split branch duplicates `expand_splits`) accepted as [#1649] (row: Split, CR triage, commit order, wave dispatch); CR [#1643] (the band needs the circle split; spec E3-06) and CR [#1645] (spec, `ORACLE_BBOX_TESS` doc and the ADR-0011 note) are Core, the user's; backlog [#1647] into M2 (row: milestone acceptance within the plan); [#1648] stays a plain issue.
+- 2026-11-04 headless: [#1649], [#1647] and [#1650] done; CR [#1643] escalated as [#1651] and CR [#1645] as [#1652] (row: not listed, one level up: user; an approved spec and an ADR are Core); M2 stays unticked until both are decided and review round 2 runs.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -313,6 +314,8 @@ Proves: O3, O4, O5
 [#1648]: https://github.com/ELEOptics/rumi/issues/1648
 [#1649]: https://github.com/ELEOptics/rumi/issues/1649
 [#1650]: https://github.com/ELEOptics/rumi/issues/1650
+[#1651]: https://github.com/ELEOptics/rumi/issues/1651
+[#1652]: https://github.com/ELEOptics/rumi/issues/1652
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
