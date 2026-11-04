@@ -121,6 +121,11 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1592] | `fixtures/README.md`: the `apex.step` section (CR [#1591]) | in the form of the other scripted fixtures' sections, because the README lists every fixture's stem, regenerate command and SHA-256; considered leaving it to a later README sweep (a stale list meanwhile) | `fixtures/README.md` | (doc: the SHA-256 matches the file) | [#1574] |
 | [#1595] | `crates/rumi-step/README.md`: the apex cone (CR [#1594]) | in the README's Covered paragraph beside the sphere's pole path, because the crate README lists every surface form read; considered leaving it to the scoreboard item's README edit (a stale README for two milestones) | `crates/rumi-step/README.md` | (doc) | [#1576] |
 | [#1599] | O2's mass at `MASS_OCCT_BSPLINE_REL` (CR [#1596]) | the mass assertion moves to ADR-0029's fitted-pcurve tier, because the base disk's circle pcurve is fitted (the class ADR-0029 names) and the user accepted it on [#1597]; considered a production fix to exact circle pcurves (outside row Z, ADR-0029's Revisit) | `crates/rumi-step/tests/fixtures.rs` | `apex_matches_the_oracle` passes `--ignored` | [#1576] |
+| [#1607] | The two-generator apex cone reads (CR [#1600]) | an apex sample takes its neighbour's `u` on the fitted path, or a generator through the apex is a `Run::Vertical` on the analytic path, the worker picks the smaller, because the corpus form (CTC 2 e2, CTC 4 rd, CTC 1 e1) refuses with a gap equal to the generator's length; considered leaving it to M3 (the class is M1's) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` (if the fix is in the fit), `crates/rumi-step/README.md` | inline fragment of CTC 2 e2's face #2513 | [#1576] |
+| [#1608] | A frustum on a radius-0 cone builds (CR [#1601]) | `ruled_patch` refuses only on more than one zero row, or `cone_surface`'s `(lo, hi)` branch builds a plain ruled patch, the smaller, because the branch can never succeed today (CTC 4 e1 face #16450); considered refusing (the spec says radius 0 reads) | `crates/rumi-nurbs/src/analytic.rs`, `crates/rumi-nurbs/README.md`, `crates/rumi-step/src/geometry.rs` | a radius-0 cone face from height 5 to 10 | [#1607] |
+| [#1602] | Apex `VERTEX_LOOP` test asserts its replaces applied (review finding 4) | an `assert!` before each `.replace`, as the −2.9e-11 test's `assert_ne!`, because a drifted fixture passes vacuously; considered leaving it (P3) | `crates/rumi-step/src/topology.rs` | the test itself | [#1607] |
+| [#1603] | One helper for the apex frame shift (review finding 5) | a private `frame_along_axis(frame, h)` used by `cone_surface` and `Quadric::at_apex`, because the block is written twice; considered leaving the copies | `crates/rumi-step/src/geometry.rs` | (refactor: the apex tests) | [#1608] |
+| [#1605] | Apex comments: femtometres, radius (review finding 7) | comments only, because renaming a test is ADR-0011's; considered renaming the tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | (comments) | [#1602], [#1603] |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -178,6 +183,8 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: stale-doc CR [#1594] (`crates/rumi-step/README.md` omits the apex cone, from [#1576]) accepted as [#1595] in M1, since the crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 [#1597] (user): accept
 - 2026-11-03 headless: CR [#1596] accepted on [#1597] as [#1599] in M1, before [#1577] (row: changing an oracle or acceptance test, user).
+- 2026-11-03 headless: review M1 round 1, 3 blocking: CR [#1600] (the two-generator apex cone) accepted as [#1607] and CR [#1601] (a frustum on a radius-0 cone) accepted as [#1608], within M1's class (row: Split, CR triage, commit order, wave dispatch); CR [#1606] (the spec's apex text) is Core, the user's.
+- 2026-11-03 headless: backlog [#1602], [#1603], [#1605] into M1 (row: milestone acceptance within the plan); [#1604] (spec text, Core) stays a plain issue, proposed to ride CR [#1606].
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -224,6 +231,15 @@ Proves: O3, O4, O5
 [#1597]: https://github.com/ELEOptics/rumi/issues/1597
 [#1596]: https://github.com/ELEOptics/rumi/issues/1596
 [#1599]: https://github.com/ELEOptics/rumi/issues/1599
+[#1600]: https://github.com/ELEOptics/rumi/issues/1600
+[#1601]: https://github.com/ELEOptics/rumi/issues/1601
+[#1602]: https://github.com/ELEOptics/rumi/issues/1602
+[#1603]: https://github.com/ELEOptics/rumi/issues/1603
+[#1604]: https://github.com/ELEOptics/rumi/issues/1604
+[#1605]: https://github.com/ELEOptics/rumi/issues/1605
+[#1606]: https://github.com/ELEOptics/rumi/issues/1606
+[#1607]: https://github.com/ELEOptics/rumi/issues/1607
+[#1608]: https://github.com/ELEOptics/rumi/issues/1608
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
