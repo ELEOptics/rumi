@@ -108,7 +108,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Spec and the cone at its apex GitHub: `P1569 M1: Spec and the cone at its apex`
+### M1: Spec and the cone at its apex ✅ done 2026-11-04 GitHub: `P1569 M1: Spec and the cone at its apex`
 
 Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec approved on its issue. Proves: O1, O2
 
@@ -202,6 +202,8 @@ Proves: O3, O4, O5
 - 2026-11-03 [#1625] (user): accept
 - 2026-11-04 headless: dispute [#1625] applied to CR [#1601] (still open after its fix) as [#1626] in M1 (row: not listed, one level up: user; answered on [#1625]).
 - 2026-11-04 headless: review M1 round 4, 0 blocking; backlog [#1627] into M1 (row: milestone acceptance within the plan).
+- 2026-11-04 headless: review M1 round 5: 0 blocking, nothing pulled in; CRs [#1591], [#1593], [#1594], [#1596], [#1600], [#1601], [#1606], [#1617] resolved (the last fixed by [#1608] and [#1626]).
+- 2026-11-04 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
