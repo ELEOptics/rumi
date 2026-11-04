@@ -207,6 +207,7 @@ Proves: O3, O4, O5
 - 2026-11-04 [#1628] (user): go
 - 2026-11-04 headless: M1 accepted on [#1628] (row: milestone acceptance within the plan).
 - 2026-11-04 headless: CR [#1630] ([#1579]'s Files miss the `lib.rs` re-export and the README's constructor list) accepted as a re-scope of [#1579], as CR [#1593] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 [#1632] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -277,6 +278,7 @@ Proves: O3, O4, O5
 [#1627]: https://github.com/ELEOptics/rumi/issues/1627
 [#1628]: https://github.com/ELEOptics/rumi/issues/1628
 [#1630]: https://github.com/ELEOptics/rumi/issues/1630
+[#1632]: https://github.com/ELEOptics/rumi/issues/1632
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
