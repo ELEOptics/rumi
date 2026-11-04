@@ -1467,6 +1467,22 @@ impl Solid<'_> {
         Ok(Some([out[0], out[1]]))
     }
 
+    /// True when the edge's curve stays at one distance from the surface's axis and one height: a circle
+    /// about the axis, to the import tolerance.
+    fn about_axis(&self, q: &Quadric, edge: u64) -> Result<bool, Error> {
+        let tol = self.tol.length().value();
+        let curve = &self.edges[&edge].curve;
+        let first = trim_point(curve, false, 0.0)?;
+        let (r0, h0) = (q.lateral(first), q.coords(first)[1]);
+        for k in 1..8 {
+            let p = trim_point(curve, false, k as f64 / 8.0)?;
+            if (q.lateral(p) - r0).abs() > tol || (q.coords(p)[1] - h0).abs() > tol {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// True when `trims` chain into a closed loop whose signed sweep about the axis is a full turn: arcs that
     /// go round the surface and so need a seam to anchor `u`.
     fn full_turn(&mut self, q: &Quadric, trims: &[RawTrim]) -> Result<bool, Error> {
@@ -1480,9 +1496,19 @@ impl Solid<'_> {
             {
                 return Ok(false);
             }
-            // Through the arc's midpoint: its ends alone leave an exact half turn's sign unknown.
-            let mid = trim_point(&self.edges[&t.edge].curve, reversed, 0.5)?;
-            sweep += wrap(q.angle(mid) - q.angle(p[0])) + wrap(q.angle(p[1]) - q.angle(mid));
+            // Through the arc's quarter points: each step is under a half turn even on a closed edge, whose
+            // halves are exactly pi and so leave the sign of the sweep unknown.
+            let curve = &self.edges[&t.edge].curve;
+            let mut at = p[0];
+            for k in 1..=4 {
+                let next = if k == 4 {
+                    p[1]
+                } else {
+                    trim_point(curve, reversed, k as f64 / 4.0)?
+                };
+                sweep += wrap(q.angle(next) - q.angle(at));
+                at = next;
+            }
             joins.push(v);
         }
         let closed = (0..joins.len()).all(|k| joins[k][1] == joins[(k + 1) % joins.len()][0]);
@@ -1522,6 +1548,11 @@ impl Solid<'_> {
             return Ok(None);
         }
         let (cv, cp) = (e.start, e.points[0]);
+        // A band is no seamed bound, and its lone circle runs about the surface's axis at one height.
+        let used: HashSet<u64> = band.trims.iter().map(|t| t.edge).collect();
+        if used.len() != band.trims.len() || !self.about_axis(q, c.edge)? {
+            return Ok(None);
+        }
         if !self.full_turn(q, &band.trims)? {
             return Err(Error::Unsupported {
                 entity: name_of(self.ix, sid)?.to_string(),
@@ -3779,6 +3810,70 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("half cylinder", b);
         assert_eq!((b.faces().len(), b.edges().len()), (4, 6));
+    }
+
+    /// `band_beside_circle` on the cylinder #72 of `step`, bounds #121 then #124.
+    fn band_guard(step: &str) -> bool {
+        let file = part21::parse(step.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mut s = solid_over(&g);
+        let q = g.quadric(72).unwrap();
+        let bounds = vec![s.bound(121).unwrap(), s.bound(124).unwrap()];
+        s.band_beside_circle(72, &q, &bounds).unwrap().is_some()
+    }
+
+    #[test]
+    fn band_guard_leaves_a_seamed_bound_beside_a_closed_circle() {
+        // oracle: spec E3-06, "The seamless band" (plan #1569, #1647): a bound that runs an edge twice (a
+        // seam, circle, circle reversed, seam) is a seamed wall, not a band of arcs; its closed edges
+        // are not a sweep of a turn each.
+        let step = edited(
+            seamless_cylinder_step(),
+            &[
+                (
+                    "#62 = EDGE_CURVE('',#52,#52,#60,.T.);",
+                    "#62 = EDGE_CURVE('',#52,#52,#60,.T.);\n#64 = EDGE_CURVE('',#52,#53,#65,.T.);\n\
+#65 = LINE('',#50,#66);\n#66 = VECTOR('',#42,1.);",
+                ),
+                (
+                    "#122 = EDGE_LOOP('',(#123));",
+                    "#122 = EDGE_LOOP('',(#123,#127,#128,#129));",
+                ),
+                (
+                    "#123 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                    "#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#127 = ORIENTED_EDGE('',*,*,#64,.T.);\n\
+#128 = ORIENTED_EDGE('',*,*,#63,.F.);\n#129 = ORIENTED_EDGE('',*,*,#64,.F.);",
+                ),
+            ],
+        );
+        assert!(!band_guard(&step));
+    }
+
+    #[test]
+    fn band_guard_leaves_a_hole_that_is_not_a_circle_about_the_axis() {
+        // oracle: spec E3-06, "The seamless band" (plan #1569, #1647): the lone closed edge of a band is the
+        // circle about the axis; a closed hole of radius 2 centred off the axis is a hole in a wall.
+        let step = edited(
+            banded_cylinder_step(12),
+            &[
+                (
+                    "#60 = CIRCLE('',#44,10.);",
+                    "#60 = CIRCLE('',#46,2.);\n#46 = AXIS2_PLACEMENT_3D('',#47,#42,#43);\n\
+#47 = CARTESIAN_POINT('',(5.,0.,0.));",
+                ),
+                (
+                    "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                    "#50 = CARTESIAN_POINT('',(7.,0.,0.));",
+                ),
+            ],
+        );
+        assert!(!band_guard(&step));
+    }
+
+    #[test]
+    fn band_guard_still_takes_a_band_of_arcs_beside_the_axial_circle() {
+        // oracle: spec E3-06, "The seamless band" (#932): 12 arcs of a full turn beside the circle about the axis.
+        assert!(band_guard(&banded_cylinder_step(12)));
     }
 
     #[test]
