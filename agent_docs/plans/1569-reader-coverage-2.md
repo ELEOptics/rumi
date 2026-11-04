@@ -120,6 +120,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1576] | `rumi-step` reads the apex cone | `cone()` and `Shape::Cone` dispatch on "the face's height range reaches the apex row `h = -r / tan(half)`" (radius 0 at the placement, `\|r\| <= COINCIDENT`, or a positive radius whose `VERTEX_LOOP` face reaches the apex) to `apex_cone_patch` reframed at the apex; the apex vertex and the `VERTEX_LOOP` through the sphere's pole path in `topology.rs`, because the pole case already handles a singular trim and `cone_patch` refuses a non-positive radius at either row (`analytic.rs`, `ruled_patch`); considered a cone-only trim path (a second pole path) | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/src/topology.rs` | inline Part 21 fragments: radius 0 with a seam to the apex; a positive placement radius closed by a `VERTEX_LOOP` at the apex; radius −2.9e-11 | the two above |
 | [#1592] | `fixtures/README.md`: the `apex.step` section (CR [#1591]) | in the form of the other scripted fixtures' sections, because the README lists every fixture's stem, regenerate command and SHA-256; considered leaving it to a later README sweep (a stale list meanwhile) | `fixtures/README.md` | (doc: the SHA-256 matches the file) | [#1574] |
 | [#1595] | `crates/rumi-step/README.md`: the apex cone (CR [#1594]) | in the README's Covered paragraph beside the sphere's pole path, because the crate README lists every surface form read; considered leaving it to the scoreboard item's README edit (a stale README for two milestones) | `crates/rumi-step/README.md` | (doc) | [#1576] |
+| [#1599] | O2's mass at `MASS_OCCT_BSPLINE_REL` (CR [#1596]) | the mass assertion moves to ADR-0029's fitted-pcurve tier, because the base disk's circle pcurve is fitted (the class ADR-0029 names) and the user accepted it on [#1597]; considered a production fix to exact circle pcurves (outside row Z, ADR-0029's Revisit) | `crates/rumi-step/tests/fixtures.rs` | `apex_matches_the_oracle` passes `--ignored` | [#1576] |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -176,6 +177,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: CR [#1593] ([#1575]'s Files miss the `lib.rs` re-export and the README's constructor list) accepted as a re-scope of [#1575], not a new item, since the re-export cannot land before the function (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 headless: stale-doc CR [#1594] (`crates/rumi-step/README.md` omits the apex cone, from [#1576]) accepted as [#1595] in M1, since the crate README is not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-03 [#1597] (user): accept
+- 2026-11-03 headless: CR [#1596] accepted on [#1597] as [#1599] in M1, before [#1577] (row: changing an oracle or acceptance test, user).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -220,6 +222,8 @@ Proves: O3, O4, O5
 [#1594]: https://github.com/ELEOptics/rumi/issues/1594
 [#1595]: https://github.com/ELEOptics/rumi/issues/1595
 [#1597]: https://github.com/ELEOptics/rumi/issues/1597
+[#1596]: https://github.com/ELEOptics/rumi/issues/1596
+[#1599]: https://github.com/ELEOptics/rumi/issues/1599
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
