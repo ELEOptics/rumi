@@ -1467,6 +1467,70 @@ impl Solid<'_> {
         Ok(Some([out[0], out[1]]))
     }
 
+    /// True when `trims` chain into a closed loop whose signed sweep about the axis is a full turn: arcs that
+    /// go round the surface and so need a seam to anchor `u`.
+    fn full_turn(&mut self, q: &Quadric, trims: &[RawTrim]) -> Result<bool, Error> {
+        let mut sweep = 0.0;
+        let mut joins = Vec::new();
+        for t in trims {
+            let (_, v, _, p) = self.travel(t)?;
+            // The angle means nothing on the axis (a cone's apex, a pole): such a loop is no band.
+            if p.iter()
+                .any(|x| q.lateral(*x) <= COINCIDENT.length().value())
+            {
+                return Ok(false);
+            }
+            sweep += wrap(q.angle(p[1]) - q.angle(p[0]));
+            joins.push(v);
+        }
+        let closed = (0..joins.len()).all(|k| joins[k][1] == joins[(k + 1) % joins.len()][0]);
+        Ok(closed && sweep.abs() > PI)
+    }
+
+    /// The seamless band (spec E3-06, "The seamless band"): one bound of several arcs that sum to a full turn
+    /// beside one closed circle, on a face periodic in `u`. Returns the circle's trim, vertex and point, the
+    /// first arc's trim, start vertex and point, and the arcs in order. `None` when the face is not that
+    /// form; arcs that do not sum to a full turn are [`Error::Unsupported`] naming the surface.
+    #[allow(clippy::type_complexity)]
+    fn band_beside_circle(
+        &mut self,
+        sid: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+    ) -> Result<
+        Option<(
+            (RawTrim, VertexId, Point3),
+            (RawTrim, VertexId, Point3),
+            Vec<RawTrim>,
+        )>,
+        Error,
+    > {
+        let (Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..), [a, b]) = (q.shape, bounds)
+        else {
+            return Ok(None);
+        };
+        let (circle, band) = match (a.trims.len(), b.trims.len()) {
+            (1, n) if n > 1 => (a, b),
+            (n, 1) if n > 1 => (b, a),
+            _ => return Ok(None),
+        };
+        let c = circle.trims[0];
+        let e = self.edge(c.edge)?;
+        if e.start != e.end {
+            return Ok(None);
+        }
+        let (cv, cp) = (e.start, e.points[0]);
+        if !self.full_turn(q, &band.trims)? {
+            return Err(Error::Unsupported {
+                entity: name_of(self.ix, sid)?.to_string(),
+                id: sid,
+            });
+        }
+        let first = band.trims[0];
+        let (_, v, _, p) = self.travel(&first)?;
+        Ok(Some(((c, cv, cp), (first, v[0], p[0]), band.trims.clone())))
+    }
+
     /// The seam of a seamless periodic face and where it splits the second circle: the second circle's point
     /// at the first circle's angle (the second vertex's point turned about the axis), `None` when the two
     /// vertices already share an angle. Circles at one height (or tube angle) are [`Error::Unsupported`]
@@ -1578,11 +1642,26 @@ impl Solid<'_> {
         q: &Quadric,
         bounds: &[Bound],
     ) -> Result<Option<Bound>, Error> {
-        let Some([(ta, va, pa), (tb, vb, pb)]) = self.two_circles(q, bounds)? else {
+        let (pair, arcs) = match self.band_beside_circle(sid, q, bounds)? {
+            Some((circle, first, arcs)) => (Some([circle, first]), Some(arcs)),
+            None => (self.two_circles(q, bounds)?, None),
+        };
+        let Some([(ta, va, pa), (tb, vb, pb)]) = pair else {
             return Ok(None);
         };
         let split = self.seam_point(sid, q, pa, pb)?;
         let mut second = vec![tb];
+        if let Some(arcs) = arcs {
+            // The arcs run on from their first vertex, so the seam must land on it: a circle at another angle
+            // would need a split of the circle, which no file has.
+            if split.is_some() {
+                return Err(Error::Unsupported {
+                    entity: name_of(self.ix, sid)?.to_string(),
+                    id: sid,
+                });
+            }
+            second = arcs;
+        }
         let (vb, pb) = match split {
             None => (vb, pb),
             Some(w) => {
@@ -2004,19 +2083,23 @@ impl Solid<'_> {
                 seam = Some(t.edge);
             }
         }
-        // No seam and a bound that is one closed edge, after `synthesise_seam` took the two-circle form: a
-        // whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
+        // No seam and a bound that is one closed edge or arcs round a whole turn, after `synthesise_seam` took
+        // the two-circle and band forms: a whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
         // error names the surface (the entity), not the face.
         if seam.is_none() {
             for b in bounds {
-                if let [t] = b.trims.as_slice() {
-                    let e = self.edge(t.edge)?;
-                    if e.start == e.end {
-                        return Err(Error::Unsupported {
-                            entity: name_of(self.ix, surface)?.to_string(),
-                            id: surface,
-                        });
+                let whole = match b.trims.as_slice() {
+                    [t] => {
+                        let e = self.edge(t.edge)?;
+                        e.start == e.end
                     }
+                    trims => self.full_turn(q, trims)?,
+                };
+                if whole {
+                    return Err(Error::Unsupported {
+                        entity: name_of(self.ix, surface)?.to_string(),
+                        id: surface,
+                    });
                 }
             }
         }
@@ -3521,6 +3604,114 @@ END-ISO-10303-21;
             passes("torus at differing angles", b);
             assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
         }
+    }
+
+    /// `seamless_cylinder_step` with its top circle (edge #63) replaced by `n` equal arcs on the same circle,
+    /// from the vertex #53 round: the cap's loop runs them forward, the cylinder's reversed, so the first arc
+    /// of the cylinder's bound starts at #53.
+    fn banded_cylinder_step(n: usize) -> String {
+        let vertex = |k: usize| if k == 0 { 53 } else { 200 + k };
+        let mut points = String::new();
+        let mut edges = String::new();
+        for k in 1..n {
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            points += &format!(
+                "#{} = CARTESIAN_POINT('',({:.12},{:.12},5.));\n#{} = VERTEX_POINT('',#{});\n",
+                300 + k,
+                10.0 * a.cos(),
+                10.0 * a.sin(),
+                200 + k,
+                300 + k
+            );
+        }
+        for k in 0..n {
+            edges += &format!(
+                "#{} = EDGE_CURVE('',#{},#{},#61,.T.);\n",
+                400 + k,
+                vertex(k),
+                vertex((k + 1) % n)
+            );
+        }
+        let oriented = |ks: Vec<usize>, sense: &str| {
+            ks.into_iter()
+                .map(|k| {
+                    format!(
+                        "#{} = ORIENTED_EDGE('',*,*,#{},{sense});\n",
+                        500 + k,
+                        400 + k
+                    )
+                })
+                .collect::<String>()
+        };
+        let list = |ks: Vec<usize>| {
+            ks.into_iter()
+                .map(|k| format!("#{}", 500 + k))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let forward: Vec<usize> = (0..n).collect();
+        let backward: Vec<usize> = (0..n).rev().collect();
+        // The cylinder's bound uses the same oriented edges reversed, `.F.`, numbered apart from the cap's.
+        let back_uses: String = backward
+            .iter()
+            .map(|k| format!("#{} = ORIENTED_EDGE('',*,*,#{},.F.);\n", 600 + k, 400 + k))
+            .collect();
+        let back_list = backward
+            .iter()
+            .map(|k| format!("#{}", 600 + k))
+            .collect::<Vec<_>>()
+            .join(",");
+        edited(
+            seamless_cylinder_step(),
+            &[
+                (
+                    "#63 = EDGE_CURVE('',#53,#53,#61,.T.);",
+                    &format!(
+                        "{points}{edges}{}{back_uses}",
+                        oriented(forward.clone(), ".T.")
+                    ),
+                ),
+                (
+                    "#112 = EDGE_LOOP('',(#113));",
+                    &format!("#112 = EDGE_LOOP('',({}));", list(forward)),
+                ),
+                (
+                    "#125 = EDGE_LOOP('',(#126));",
+                    &format!("#125 = EDGE_LOOP('',({back_list}));"),
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn seamless_band_of_arcs_beside_a_closed_circle_reads_with_a_synthesised_seam() {
+        // oracle: spec E3-06 as amended (plan #1569, #932), "The seamless band": 12 arcs summing to a full turn
+        // beside a closed circle, the seam at the first arc's start vertex (#53). The solid has 3 faces and
+        // 14 edges (12 arcs, the circle, the seam): V - E + F = 13 - 14 + 3 = 2.
+        let m = read(
+            banded_cylinder_step(12).as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap();
+        let b = &m.solids[0].brep;
+        passes("seamless band", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 14));
+    }
+
+    #[test]
+    fn seamless_band_without_a_circle_beside_it_is_unsupported_naming_its_surface() {
+        // oracle: spec E3-06 as amended (#932), "The seamless band": a bound of arcs with no closed circle beside
+        // it is `Unsupported` with the surface's id, not read with u0 = 0.
+        let step = edited(
+            banded_cylinder_step(12),
+            &[("(#121,#124),#72", "(#124),#72")],
+        );
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
+            "{e:?}"
+        );
     }
 
     #[test]
