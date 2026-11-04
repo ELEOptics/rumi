@@ -150,6 +150,7 @@ Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CT
 | [#1638] | Analytic bbox check scales with the box (CR [#1636]) | `max(ORACLE_BBOX, ORACLE_BBOX_REL × extent)` with a new relative `ORACLE_BBOX_REL` (about 1e-8) in `rumi-core::tolerance`, because Gmsh's pad is relative (4.62e-6 mm per side on CTC 3 rc's 485 mm box) and the user chose CR [#1636]'s option (c) on [#1637]; considered widening `ORACLE_BBOX` (loosens every check) or the tessellation box at `ORACLE_BBOX_TESS` (10^4 looser) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-step/tests/corpus.rs` | a padded 485 mm box passes, the same pad on a unit box fails | [#1633] |
 | [#1581] | Two closed circles at differing angles on a seamless periodic face | the seam synthesised at one circle's vertex and the other circle split at the seam's far end, for any face periodic in `u` (cylinder and torus), because CTC 3 rc and FTC 11 rb are the same case on two surfaces; considered a cylinder-only rule (a second item for the torus) | `crates/rumi-step/src/topology.rs` | inline fragments: a cylinder band and a torus band with circle vertices 90° and 180° apart. Stop condition, first: count CTC 3 rc's seamless faces and check 390 `EDGE_CURVE` + the synthesised seams (+ splits) = the record's 410 edges (`score_model` matches `edges - degenerate_edges`); if a split edge does not fit the count, the seam runs between the two circles' existing vertices (a slanted seam) instead, and the spec item's wording is a CR | M1, [#1633], [#1638] |
 | [#932] reuse | Seamless full-turn band of several arcs | per the amended spec, the seam at the first arc's start vertex, because the arcs already share vertices with the closed circle beside them; considered refusing (the issue's state today) | `crates/rumi-step/src/topology.rs` | inline fragment: a 12-arc band beside a closed circle | above |
+| [#1642] | `full_turn` reads each arc's sweep from the arc (CR [#1641]) | the circle's sense and the trim's direction, or an interior sample as `classify` does, because an exact half-turn arc's sign is unknown from its endpoints (CTC 3 rc's strip on cylinder `#125` read as a full turn after [#932]); considered special-casing ±π in `wrap` (the sign stays unknown) | `crates/rumi-step/src/topology.rs` | a two-half-arc strip on a cylinder reads | [#932] |
 | [#1640] | README: seamless two-circle faces (CR [#1639]) | the three lines say the torus and the split second circle, because [#1581] made the reader take them (stale doc); considered folding it into [#1581] (already committed) | `crates/rumi-step/README.md` | none (a doc edit) | [#1581] |
 | [#1582] | Unskip O3 (M2 part) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
 
@@ -217,6 +218,7 @@ Proves: O3, O4, O5
 - 2026-11-04 [#1637] (user): accept
 - 2026-11-04 headless: CR [#1636] accepted on [#1637] as [#1638] in M2, before [#1581] (row: changing an oracle or acceptance test, user).
 - 2026-11-04 headless: stale-doc CR [#1639] (`rumi-step` README misses the torus and split circles, noticed on [#1581]) accepted as [#1640] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 headless: CR [#1641] ([#932]'s `full_turn` refuses CTC 3 rc's half-turn strip, found by [#1582]'s unskip) accepted as [#1642] in M2, before [#1582] (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -297,6 +299,8 @@ Proves: O3, O4, O5
 [#1638]: https://github.com/ELEOptics/rumi/issues/1638
 [#1639]: https://github.com/ELEOptics/rumi/issues/1639
 [#1640]: https://github.com/ELEOptics/rumi/issues/1640
+[#1641]: https://github.com/ELEOptics/rumi/issues/1641
+[#1642]: https://github.com/ELEOptics/rumi/issues/1642
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
