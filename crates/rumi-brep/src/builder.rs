@@ -194,6 +194,9 @@ fn dist(a: Point3, b: Point3) -> f64 {
 /// Edge-curve samples per span when measuring an edge's gap to a face.
 const FACE_GAP_SAMPLES: usize = 8;
 
+/// Samples of the `PcurveOnEdge` checker (`rumi-validate`: `s = k / N`, `k = 0..=N`). Not a tolerance.
+const CHECKER_SAMPLES: usize = 8;
+
 /// The largest distance from the edge's 3D curve to the surface of the face whose loop holds `trim`,
 /// over `FACE_GAP_SAMPLES` per span. Each sample's surface point is the nearer of the pcurve's uv and
 /// the surface's inverse of the sample from there. A sample that cannot be evaluated contributes nothing;
@@ -264,6 +267,52 @@ fn edge_face_gap(
     worst
 }
 
+/// The largest distance from the pcurve's surface point to the edge's curve at the checker's samples
+/// (`rumi-validate`'s `PcurveOnEdge`: `s = k / CHECKER_SAMPLES` over the trim, the edge end it pairs with
+/// reversed when the trim is). The surface point is the pcurve's uv wrapped, with no inversion. `None`
+/// when no sample evaluates.
+fn pcurve_edge_gap(
+    b: &Brep,
+    e: &Edge,
+    trim: &Trim,
+    surface: &Surface,
+    period: [Option<Param>; 2],
+) -> Option<f64> {
+    let curve = &b.curves3d[e.curve.index()];
+    let pcurve = &b.curves2d[trim.curve.index()];
+    let ((u0, _), (v0, _)) = surface.domains();
+    let (a, z) = (e.domain.0.value(), e.domain.1.value());
+    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+    let mut worst: Option<f64> = None;
+    // The `PcurveOnEdge` checker's samples: `s = k / N` over the trim, the edge end it pairs with reversed
+    // when the trim is. The surface point is the pcurve's uv wrapped, with no inversion.
+    for k in 0..=CHECKER_SAMPLES {
+        let s = k as f64 / CHECKER_SAMPLES as f64;
+        let tk = ta + s * (tz - ta);
+        let ek = if trim.reversed {
+            z - s * (z - a)
+        } else {
+            a + s * (z - a)
+        };
+        let (Ok(uv), Ok(q)) = (
+            pcurve.evaluate(Param::new(tk)),
+            curve.evaluate(Param::new(ek)),
+        ) else {
+            continue;
+        };
+        let w = crate::query::wrap_period(
+            period,
+            [Param::new(uv.x.value()), Param::new(uv.y.value())],
+            [u0, v0],
+        );
+        if let Ok(p) = surface.evaluate(w[0], w[1]) {
+            let g = dist(p, q);
+            worst = Some(worst.map_or(g, |w| w.max(g)));
+        }
+    }
+    worst
+}
+
 /// The tolerances that must rise to cover each vertex-to-edge-end gap and each edge-to-face gap, edges
 /// first. An edge or vertex with an unresolved id or an unevaluable curve end contributes nothing;
 /// `build()` has rejected those before it calls this. An edge no sample of which evaluates on a face is
@@ -300,6 +349,12 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
                         ))
                     })?;
                     edge_need[i] = edge_need[i].max(gap);
+                    // The checker's pcurve-to-edge distance joins only an edge that widens for its face gap.
+                    if gap > e.tolerance.length().value()
+                        && let Some(g) = pcurve_edge_gap(b, e, trim, surface, period)
+                    {
+                        edge_need[i] = edge_need[i].max(g);
+                    }
                 }
             }
         }
@@ -1076,6 +1131,72 @@ mod tests {
             Err(BrepError::ToleranceAboveCeiling { entity, .. }) => assert_eq!(entity, "edge"),
             other => panic!("wanted ToleranceAboveCeiling under 1 um, got {other:?}"),
         }
+    }
+
+    /// A plane edge along x at height `z`, its pcurve along v = `off`, built under a 2 um ceiling.
+    fn pcurve_off_edge(z: f64, off: f64) -> (Brep, EdgeId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(2e-3)));
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let c3 = b.add_curve3d(
+            Curve3D::new(1, k.clone(), vec![p3(0., 0., z), p3(1., 0., z)], None).unwrap(),
+        );
+        let c2 = b.add_curve2d(Curve2D::new(1, k, vec![p2(0., off), p2(1., off)], None).unwrap());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., z));
+        let v1 = b.add_vertex(p3(1., 0., z));
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        (b.build().expect("under the ceiling"), e)
+    }
+
+    #[test]
+    fn off_surface_edge_widens_to_the_pcurve_to_edge_distance_the_checker_measures() {
+        // oracle: closed-form (plane z = 0 maps uv to xy; the edge at z = 1e-3 over y = 0 is 1e-3 mm off
+        // the face, its pcurve point (x, 1.2e-3, 0) is hypot(1.2e-3, 1e-3) from it at every sample) and CR #1663
+        const Z: f64 = 1.0e-3;
+        const OFF: f64 = 1.2e-3;
+        let (brep, e) = pcurve_off_edge(Z, OFF);
+        let tol = brep.edge(e).tolerance.length().value();
+        let want = OFF.hypot(Z);
+        assert!(
+            (tol - want).abs() <= NURBS_ORACLE.ratio().value() * want,
+            "edge widened to {tol}, wanted {want}"
+        );
+        // The checker's samples, as `rumi-validate`'s `PcurveOnEdge` takes them.
+        let (e, t) = (brep.edge(e), &brep.trims()[0]);
+        for k in 0..=8 {
+            let s = f64::from(k) / 8.0;
+            let uv = brep.curve2d(t.curve).evaluate(Param::new(s)).unwrap();
+            let q = brep.curve3d(e.curve).evaluate(Param::new(s)).unwrap();
+            let p = brep
+                .surface(brep.face(brep.loop_(t.loop_).face).surface)
+                .evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()))
+                .unwrap();
+            assert!(dist(p, q) <= tol, "sample {k}: {} over {tol}", dist(p, q));
+        }
+    }
+
+    #[test]
+    fn on_surface_edge_with_an_off_edge_pcurve_is_not_widened_by_the_pcurve_distance() {
+        // oracle: closed-form (the edge lies on z = 0, so its face gap is 0; the pcurve 1.2e-3 mm off it
+        // does not widen it) and CR #1665 (the existing fixtures keep today's behaviour)
+        let (on, e_on) = pcurve_off_edge(0.0, 0.0);
+        let (off, e_off) = pcurve_off_edge(0.0, 1.2e-3);
+        assert_eq!(off.edge(e_off).tolerance, on.edge(e_on).tolerance);
     }
 
     #[test]

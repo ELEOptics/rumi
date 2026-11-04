@@ -45,7 +45,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 
 Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take `BREP_DEFAULT`; `add_vertex_tol` and
 `add_edge_tol` take an explicit `DistTol` (the importer's). `build()` rejects a tolerance below `BREP_FLOOR`
-(`ToleranceBelowFloor`) or above the ceiling (`ToleranceAboveCeiling`, `needed` = the given value), widens each vertex and edge to its vertex-to-edge-end gap, and each edge to its edge-to-face gap (the largest distance from its 3D curve to the surface of each face whose loops use it, sampled), never tightening, and rejects a gap
+(`ToleranceBelowFloor`) or above the ceiling (`ToleranceAboveCeiling`, `needed` = the given value), widens each vertex and edge to its vertex-to-edge-end gap, and each edge to its edge-to-face gap (the largest distance from its 3D curve to the surface of each face whose loops use it, sampled; an edge that widens for that gap also covers its pcurve-to-edge distance at the `PcurveOnEdge` checker's samples), never tightening, and rejects a gap
 above the ceiling (`with_ceiling`, default `IMPORT_BOOLEAN`; `ToleranceAboveCeiling`). `BrepBuilder::widened()` lists
 what would be widened (call it before `build()`, which consumes the builder); it is empty while an id is unresolved and when an edge's gap to a face cannot be measured (no sample evaluates), where `build()` returns `Mismatch`. A trim's `ParamTol` is its edge's (a
 singular trim: its vertex's) tolerance over the maximum `|S_u|`, `|S_v|` on a 5 x 5 grid, not below `KNOT_ROUND_OFF`.
