@@ -137,12 +137,12 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 /// apex cone"), so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
     let tol = trim.tolerance.value();
-    let mut out: Vec<Option<Uv>> = Vec::with_capacity(n + 1);
+    let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
     let mut last: Option<Uv> = None;
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
         if let Some(&(v, _)) = face.poles.iter().find(|(_, q)| dist(*q, p) <= tol) {
-            out.push(Some([f64::NAN, v]));
+            out.push([f64::NAN, v]);
             continue;
         }
         let guess = match last {
@@ -162,20 +162,19 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
         };
         let uv = face.snap_into(uv, tol)?;
         last = Some(uv);
-        out.push(Some(uv));
+        out.push(uv);
     }
     // The pole samples (u is NaN) take the u of the nearest earlier sample, else the nearest later one.
-    let mut pts: Vec<Uv> = out.into_iter().flatten().collect();
-    let anchor = pts.iter().find(|q| !q[0].is_nan()).map(|q| q[0]);
+    let anchor = out.iter().find(|q| !q[0].is_nan()).map(|q| q[0]);
     let mut prev = anchor.ok_or_else(|| nurbs("every sample of the edge is at a pole"))?;
-    for q in &mut pts {
+    for q in &mut out {
         if q[0].is_nan() {
             q[0] = prev;
         } else {
             prev = q[0];
         }
     }
-    Ok(pts)
+    Ok(out)
 }
 
 impl Face<'_> {
@@ -432,6 +431,47 @@ mod tests {
         let kv = ks(&[0.0, 0.0, 1.0, 1.0]);
         let s = Surface::new(3, 1, ku, kv, net, None).unwrap();
         assert!(Face::new(&s).unwrap().poles.is_empty());
+    }
+
+    #[test]
+    fn pole_samples_take_the_u_of_a_neighbouring_sample() {
+        // oracle: spec E3-06, "The apex cone": a pole sample has v of the pole and the u of the previous
+        // sample, else the next. S(u, v) = v * ((1 - u) (10, 0, 0) + u (0, 10, 0)) has its v = 0 row at the
+        // origin; the edge leaves the origin along u = 1/2 to (5, 5, 0) and returns, so S(1/2, v) = v (5, 5, 0)
+        // and the samples at s = k/4 sit at v = 0, 3/4, 1, 3/4, 0.
+        let net = vec![
+            vec![p3(0.0, 0.0, 0.0), p3(10.0, 0.0, 0.0)],
+            vec![p3(0.0, 0.0, 0.0), p3(0.0, 10.0, 0.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 1.0, 1.0]);
+        let cone = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let edge = Curve3D::new(
+            2,
+            ks(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            vec![p3(0.0, 0.0, 0.0), p3(10.0, 10.0, 0.0), p3(0.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = Trim {
+            surface: &cone,
+            edge: &edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        let face = Face::new(&cone).unwrap();
+        assert_eq!(face.poles.len(), 1);
+        let out = invert_samples(&t, &face, 4, None).unwrap();
+        for (q, v) in out.iter().zip([0.0, 0.75, 1.0, 0.75, 0.0]) {
+            assert!(
+                (q[0] - 0.5).abs() <= TOL && (q[1] - v).abs() <= TOL,
+                "{q:?}"
+            );
+        }
+        // The first sample took the next one's u, the last the previous one's: exactly.
+        assert_eq!(out[0][0], out[1][0]);
+        assert_eq!(out[4][0], out[3][0]);
     }
 
     #[test]
