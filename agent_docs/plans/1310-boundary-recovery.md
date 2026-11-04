@@ -233,6 +233,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-03 [#1571] (user): retry
 - 2026-11-03 [#1588] (user): retry
 - 2026-11-03 headless: CR [#1565] rejected on [#1566]'s answer (the user's reason: a study of how `rumi-mesh-gmsh` solves the problem on generated scenarios, plus the literature, to develop rumi's own algorithm); [#1563] split into [#1598] in M2, the study, its stop (the measurement, returned as `cr`) met, as [#1551] was; the spec E4-07 / ADR-0033 amendment and the `recover` change are filed from its result; [#1547] now runs after [#1598] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-03 [#1610] (user): accept
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -354,3 +355,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1588]: https://github.com/ELEOptics/rumi/issues/1588
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
 [#1598]: https://github.com/ELEOptics/rumi/issues/1598
+[#1610]: https://github.com/ELEOptics/rumi/issues/1610
