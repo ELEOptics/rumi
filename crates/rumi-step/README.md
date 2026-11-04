@@ -49,6 +49,9 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   common vertex angle. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
+  A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
+  form) is fitted: a pcurve sample at a pole or apex takes the pole's `v` and the `u` of its neighbouring sample on the
+  same edge (`pcurve::invert_samples`), and a `Singular` trim joins two trims that meet there with different `u`.
   A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)

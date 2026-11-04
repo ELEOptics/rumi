@@ -43,6 +43,8 @@ struct Face<'a> {
     lo: Uv,
     hi: Uv,
     closed: [bool; 2],
+    /// The collapsed edges of the domain (a cone's apex row, a sphere's pole): `v` and the point they sit at.
+    poles: Vec<(f64, rumi_core::units::Point3)>,
 }
 
 impl<'a> Face<'a> {
@@ -61,11 +63,22 @@ impl<'a> Face<'a> {
             closed[0] &= dist(at(lo[0], vm)?, at(hi[0], vm)?) <= coincident;
             closed[1] &= dist(at(um, lo[1])?, at(um, hi[1])?) <= coincident;
         }
+        let mut poles = Vec::new();
+        for v in [lo[1], hi[1]] {
+            let row: Vec<_> = [0.0, 0.5, 1.0]
+                .iter()
+                .map(|f| at(lo[0] + f * (hi[0] - lo[0]), v))
+                .collect::<Result<_, _>>()?;
+            if row.iter().all(|p| dist(*p, row[0]) <= coincident) {
+                poles.push((v, row[0]));
+            }
+        }
         Ok(Self {
             surface,
             lo,
             hi,
             closed,
+            poles,
         })
     }
 
@@ -118,12 +131,22 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 
 /// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim; the first is shifted
 /// by whole periods of a closed direction to lie within half a period of `start` when given.
+///
+/// A sample at a pole or apex has no `u` of its own (the Jacobian is singular there): it takes `v` of the pole
+/// and the `u` of its neighbouring sample on the same edge, the previous one, else the next (spec E3-06, "The
+/// apex cone"), so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
-    let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
+    let tol = trim.tolerance.value();
+    let mut out: Vec<Option<Uv>> = Vec::with_capacity(n + 1);
+    let mut last: Option<Uv> = None;
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
-        let guess = match out.last() {
-            Some(&prev) => prev,
+        if let Some(&(v, _)) = face.poles.iter().find(|(_, q)| dist(*q, p) <= tol) {
+            out.push(Some([f64::NAN, v]));
+            continue;
+        }
+        let guess = match last {
+            Some(prev) => prev,
             None => face.grid_guess(p)?,
         };
         let g = face.fit_into(guess);
@@ -132,14 +155,27 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
             .map_err(Error::Nurbs)?;
         let uv = [u.value(), v.value()];
-        let uv = match (out.last(), start) {
-            (Some(&prev), _) => face.unwrap_near(uv, prev),
+        let uv = match (last, start) {
+            (Some(prev), _) => face.unwrap_near(uv, prev),
             (None, Some(hint)) => face.unwrap_near(uv, hint),
             (None, None) => uv,
         };
-        out.push(face.snap_into(uv, trim.tolerance.value())?);
+        let uv = face.snap_into(uv, tol)?;
+        last = Some(uv);
+        out.push(Some(uv));
     }
-    Ok(out)
+    // The pole samples (u is NaN) take the u of the nearest earlier sample, else the nearest later one.
+    let mut pts: Vec<Uv> = out.into_iter().flatten().collect();
+    let anchor = pts.iter().find(|q| !q[0].is_nan()).map(|q| q[0]);
+    let mut prev = anchor.ok_or_else(|| nurbs("every sample of the edge is at a pole"))?;
+    for q in &mut pts {
+        if q[0].is_nan() {
+            q[0] = prev;
+        } else {
+            prev = q[0];
+        }
+    }
+    Ok(pts)
 }
 
 impl Face<'_> {

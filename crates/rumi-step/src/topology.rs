@@ -1907,7 +1907,7 @@ impl Solid<'_> {
                     pc,
                 })
                 .collect();
-            return Ok(fitted);
+            return insert_pole_trims(q, fitted);
         }
         // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
         // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
@@ -1991,43 +1991,49 @@ impl Solid<'_> {
             ));
         }
         out.sort_by_key(|t| t.0);
-        let mut out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
-        if has_pole(q) {
-            let n = out.len();
-            let mut poles = Vec::new();
-            for i in 0..n {
-                let (a, b) = (&out[i], &out[(i + 1) % n]);
-                let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
-                let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
-                let pole = a.points[1];
-                if a.vertices[1] == b.vertices[0]
-                    && q.lateral(pole) <= COINCIDENT.length().value()
-                    && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
-                {
-                    // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
-                    let vp = if matches!(q.shape, Shape::Cone(..)) {
-                        0.0
-                    } else {
-                        FRAC_PI_2.copysign(q.coords(pole)[1])
-                    };
-                    poles.push((
-                        i + 1,
-                        Built {
-                            edge: None,
-                            vertices: [a.vertices[1]; 2],
-                            points: [pole, pole],
-                            reversed: false,
-                            pc: segment([end.x.value(), vp], [start.x.value(), vp])?,
-                        },
-                    ));
-                }
-            }
-            for (at, t) in poles.into_iter().rev() {
-                out.insert(at, t);
-            }
-        }
-        Ok(out)
+        let out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
+        insert_pole_trims(q, out)
     }
+}
+
+/// Where two trims of a loop meet at a pole or apex with different `u`, a `Singular` trim between them.
+fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Error> {
+    if !has_pole(q) {
+        return Ok(out);
+    }
+    let n = out.len();
+    let mut poles = Vec::new();
+    for i in 0..n {
+        let (a, b) = (&out[i], &out[(i + 1) % n]);
+        let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
+        let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
+        let pole = a.points[1];
+        if a.vertices[1] == b.vertices[0]
+            && q.lateral(pole) <= COINCIDENT.length().value()
+            && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
+        {
+            // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
+            let vp = if matches!(q.shape, Shape::Cone(..)) {
+                0.0
+            } else {
+                FRAC_PI_2.copysign(q.coords(pole)[1])
+            };
+            poles.push((
+                i + 1,
+                Built {
+                    edge: None,
+                    vertices: [a.vertices[1]; 2],
+                    points: [pole, pole],
+                    reversed: false,
+                    pc: segment([end.x.value(), vp], [start.x.value(), vp])?,
+                },
+            ));
+        }
+    }
+    for (at, t) in poles.into_iter().rev() {
+        out.insert(at, t);
+    }
+    Ok(out)
 }
 
 /// True when the quadric has a collapsed `v` row: a sphere, and a cone placed at its apex.
@@ -3261,6 +3267,103 @@ END-ISO-10303-21;
                     "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
                 )
         }));
+    }
+
+    /// A half cone (apex at the origin, height 10, rim radius 5, `y >= 0`) in the corpus form of CTC 2 e2's face
+    /// #2513: a radius-0 cone face bounded by two generator `LINE`s from the apex vertex to the rim and a half-circle
+    /// rim arc (no `SEAM_CURVE`, no pcurves), closed by the base half-disk and the triangle in the plane `y = 0`.
+    const HALF_CONE: &str = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = MANIFOLD_SOLID_BREP('',#2);
+#2 = CLOSED_SHELL('',(#10,#20,#30));
+#10 = ADVANCED_FACE('',(#11),#100,.T.);
+#11 = FACE_OUTER_BOUND('',#12,.T.);
+#12 = EDGE_LOOP('',(#13,#14,#15));
+#13 = ORIENTED_EDGE('',*,*,#40,.T.);
+#14 = ORIENTED_EDGE('',*,*,#42,.T.);
+#15 = ORIENTED_EDGE('',*,*,#41,.F.);
+#20 = ADVANCED_FACE('',(#21),#110,.T.);
+#21 = FACE_OUTER_BOUND('',#22,.T.);
+#22 = EDGE_LOOP('',(#23,#24));
+#23 = ORIENTED_EDGE('',*,*,#42,.T.);
+#24 = ORIENTED_EDGE('',*,*,#43,.F.);
+#30 = ADVANCED_FACE('',(#31),#120,.T.);
+#31 = FACE_OUTER_BOUND('',#32,.T.);
+#32 = EDGE_LOOP('',(#33,#34,#35));
+#33 = ORIENTED_EDGE('',*,*,#40,.T.);
+#34 = ORIENTED_EDGE('',*,*,#43,.T.);
+#35 = ORIENTED_EDGE('',*,*,#41,.F.);
+#40 = EDGE_CURVE('',#50,#51,#60,.T.);
+#41 = EDGE_CURVE('',#50,#52,#61,.T.);
+#42 = EDGE_CURVE('',#51,#52,#62,.T.);
+#43 = EDGE_CURVE('',#51,#52,#63,.T.);
+#50 = VERTEX_POINT('',#70);
+#51 = VERTEX_POINT('',#71);
+#52 = VERTEX_POINT('',#72);
+#60 = LINE('',#70,#80);
+#61 = LINE('',#70,#81);
+#62 = CIRCLE('',#90,5.);
+#63 = LINE('',#71,#82);
+#70 = CARTESIAN_POINT('',(0.,0.,0.));
+#71 = CARTESIAN_POINT('',(5.,0.,10.));
+#72 = CARTESIAN_POINT('',(-5.,0.,10.));
+#73 = CARTESIAN_POINT('',(0.,0.,10.));
+#80 = VECTOR('',#83,11.180339887);
+#81 = VECTOR('',#84,11.180339887);
+#82 = VECTOR('',#85,10.);
+#83 = DIRECTION('',(0.4472135955,0.,0.894427191));
+#84 = DIRECTION('',(-0.4472135955,0.,0.894427191));
+#85 = DIRECTION('',(-1.,0.,0.));
+#90 = AXIS2_PLACEMENT_3D('',#73,#91,#92);
+#91 = DIRECTION('',(0.,0.,1.));
+#92 = DIRECTION('',(1.,0.,0.));
+#100 = CONICAL_SURFACE('',#101,0.,0.463647609001);
+#101 = AXIS2_PLACEMENT_3D('',#70,#91,#92);
+#110 = PLANE('',#111);
+#111 = AXIS2_PLACEMENT_3D('',#73,#91,#92);
+#120 = PLANE('',#121);
+#121 = AXIS2_PLACEMENT_3D('',#70,#122,#92);
+#122 = DIRECTION('',(0.,-1.,0.));
+#130 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#134)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#131,#132,#133)) REPRESENTATION_CONTEXT('','') );
+#131 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#132 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#133 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#134 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#131,'distance_accuracy_value','');
+#140 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#1,#90),#130);
+#141 = SHAPE_DEFINITION_REPRESENTATION(#142,#140);
+#142 = PRODUCT_DEFINITION_SHAPE('','',#143);
+#143 = PRODUCT_DEFINITION('design','',#144,#147);
+#144 = PRODUCT_DEFINITION_FORMATION('','',#145);
+#145 = PRODUCT('half','half','',(#146));
+#146 = PRODUCT_CONTEXT('',#148,'mechanical');
+#147 = PRODUCT_DEFINITION_CONTEXT('part definition',#148,'design');
+#148 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+ENDSEC;
+END-ISO-10303-21;
+";
+
+    #[test]
+    fn half_turn_apex_cone_face_bounded_by_two_generators_reads() {
+        // oracle: closed form. Half cone, apex 0, height 10, rim radius 5, slant sqrt(125): area = half the lateral
+        // area (pi/2 * 5 * sqrt(125)) + half the base disk (pi/2 * 25) + the triangle (1/2 * 10 * 10).
+        // Red before #1607: `PcurveFit` with a gap equal to the generator's length (the apex sample's arbitrary `u`).
+        let m = read(HALF_CONE.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let b = &m.solids[0].brep;
+        passes("half cone", b);
+        assert_eq!(b.faces().len(), 3);
+        let area = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap())
+            .unwrap()
+            .area
+            .value();
+        let want = std::f64::consts::FRAC_PI_2 * (5.0 * 125.0_f64.sqrt() + 25.0) + 50.0;
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        assert!((area - want).abs() <= rel * want, "{area} vs {want}");
     }
 
     fn shell_faces(text: &str) -> (File, u64) {
