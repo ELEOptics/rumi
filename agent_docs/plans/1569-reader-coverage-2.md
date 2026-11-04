@@ -204,6 +204,8 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: review M1 round 4, 0 blocking; backlog [#1627] into M1 (row: milestone acceptance within the plan).
 - 2026-11-04 headless: review M1 round 5: 0 blocking, nothing pulled in; CRs [#1591], [#1593], [#1594], [#1596], [#1600], [#1601], [#1606], [#1617] resolved (the last fixed by [#1608] and [#1626]).
 - 2026-11-04 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
+- 2026-11-04 [#1628] (user): go
+- 2026-11-04 headless: M1 accepted on [#1628] (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -272,6 +274,7 @@ Proves: O3, O4, O5
 [#1625]: https://github.com/ELEOptics/rumi/issues/1625
 [#1626]: https://github.com/ELEOptics/rumi/issues/1626
 [#1627]: https://github.com/ELEOptics/rumi/issues/1627
+[#1628]: https://github.com/ELEOptics/rumi/issues/1628
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
