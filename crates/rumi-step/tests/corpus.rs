@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_TESS,
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_REL,
+    ORACLE_BBOX_TESS,
 };
 use rumi_validate::{BrepChecks, Validate};
 
@@ -135,6 +136,21 @@ fn describe(e: &rumi_step::Error) -> (String, String) {
     (variant, entity)
 }
 
+/// The largest side of a record's box.
+fn extent(b: &common::Bbox) -> f64 {
+    (0..3).map(|a| b.max[a] - b.min[a]).fold(0.0, f64::max)
+}
+
+/// One axis of the analytic box check: each end within `ORACLE_BBOX` of the record's, or, on a large box,
+/// within `ORACLE_BBOX_REL` of its extent (Gmsh's pad grows with the box; see `ORACLE_BBOX_REL`).
+fn analytic_axis_agrees(lo: f64, hi: f64, rec_lo: f64, rec_hi: f64, extent: f64) -> bool {
+    let tol = ORACLE_BBOX
+        .length()
+        .value()
+        .max(ORACLE_BBOX_REL.ratio().value() * extent);
+    (lo - rec_lo).abs() <= tol && (hi - rec_hi).abs() <= tol
+}
+
 /// Score one readable model against `<stem>.oracle.json` and `<stem>.mass.json` in `dir`.
 fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
     let model = match rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks) {
@@ -181,7 +197,13 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
                         && lo[a] >= v.bbox.min[a] - loose
                         && hi[a] <= v.bbox.max[a] + loose
                 } else {
-                    (lo[a] - v.bbox.min[a]).abs() <= loose && (hi[a] - v.bbox.max[a]).abs() <= loose
+                    analytic_axis_agrees(
+                        lo[a],
+                        hi[a],
+                        v.bbox.min[a],
+                        v.bbox.max[a],
+                        extent(&v.bbox),
+                    )
                 }
             })
         };
@@ -372,6 +394,19 @@ fn mismatch_names_the_centroid() {
     let entries = score_tier(&tier);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
+}
+
+/// The analytic box check scales with the box (CR #1636): CTC 3 rc's 485 mm box against a record padded by
+/// Gmsh's 4.62e-6 mm per side passes; the same pad on a unit box fails.
+///
+/// oracle: reference OCCT `step_import` on CTC 3 rc, pad 4.62e-6 mm per side on a 485 mm extent (CR #1636)
+#[test]
+fn analytic_bbox_tolerance_scales_with_the_box() {
+    let pad = 4.62e-6;
+    for (side, ok) in [(485.0, true), (1.0, false)] {
+        let ok_all = (0..3).all(|_| analytic_axis_agrees(0.0, side, -pad, side + pad, side));
+        assert_eq!(ok_all, ok, "side {side}");
+    }
 }
 
 /// The mass tolerance follows the solid, not the file name: `triplet` copied as `lens` and `boss` copied as
