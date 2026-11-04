@@ -44,11 +44,14 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
-  seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  seam), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
-  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
+  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
+  full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
+  `synthesise_seam`); arcs short of a full turn, arcs with no circle beside them, or a circle at another angle are not read (the face stays `Error::Unsupported`).
+  A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
   A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
