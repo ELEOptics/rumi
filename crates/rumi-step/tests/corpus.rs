@@ -722,3 +722,59 @@ fn cylinder_file_matches() {
         assert!(report.is_pass(), "{report}");
     }
 }
+
+/// O3 (plan 1569): every file of the committed tier scores `Matched` and every solid's `validate()` passes.
+#[test]
+#[ignore = "#1587: M3 reads the tori, the off-surface edges and the declared uncertainty"]
+fn committed_tier_matches() {
+    // oracle: reference OCCT through `step_import`, the records beside each file of `fixtures/step/nist/`
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let entries = score_tier(&dir);
+    assert!(!entries.is_empty(), "no STEP file in the tier");
+    let not_matched: Vec<_> = entries
+        .iter()
+        .filter(|e| e.outcome != Outcome::Matched)
+        .map(|e| (&e.file, &e.outcome))
+        .collect();
+    assert!(not_matched.is_empty(), "not matched: {not_matched:?}");
+    for e in &entries {
+        let bytes = std::fs::read(dir.join(&e.file)).unwrap();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        for solid in &model.solids {
+            let report = solid.brep.validate();
+            assert!(report.is_pass(), "{}: {report}", e.file);
+        }
+    }
+}
+
+/// O4 (plan 1569): CTC 1 rd's edges lie off their surfaces by up to 5.4e-3 mm, within the 0.0508 mm it declares:
+/// read at `IMPORT_BOOLEAN` it is `Matched` and no edge tolerance passes the declared value. The same file with
+/// the declared uncertainty edited to 1e-3 mm, below the gap, refuses `PcurveFit`.
+#[test]
+#[ignore = "#1587: M3 reads the tori, the off-surface edges and the declared uncertainty"]
+fn off_surface_edges_widen_within_the_uncertainty() {
+    // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_01_asme1_rd.stp`;
+    // metamorphic: the declared uncertainty edited below the gap
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let stem = "nist_ctc_01_asme1_rd";
+    let bytes = std::fs::read(dir.join(format!("{stem}.stp"))).unwrap();
+    assert_eq!(score_model(&dir, stem, &bytes), Outcome::Matched);
+    let declared = 0.0508;
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    for solid in &model.solids {
+        for (i, e) in solid.brep.edges().iter().enumerate() {
+            let t = e.tolerance.length().value();
+            assert!(t <= declared, "edge {i} tolerance {t} mm");
+        }
+    }
+    let text = String::from_utf8(bytes).unwrap();
+    let edited = text.replace("LENGTH_MEASURE(0.0508)", "LENGTH_MEASURE(1.E-03)");
+    assert_ne!(edited, text, "the declared uncertainty is not edited");
+    match rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks) {
+        Err(rumi_step::Error::PcurveFit { .. }) => {}
+        other => panic!(
+            "expected PcurveFit, got {:?}",
+            other.map(|m| m.solids.len())
+        ),
+    }
+}
