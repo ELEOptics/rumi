@@ -152,17 +152,33 @@ pub fn circle_arc_3d(
     start: Param,
     end: Param,
 ) -> Result<Curve3D, Error> {
+    ellipse_arc_3d(frame, radius, radius, start, end)
+}
+
+/// An ellipse arc about the frame's origin in its xy plane, semi-axis `major` along `x_axis` and
+/// `minor` along its `y` (either may be the longer), from eccentric angle `start` to `end`
+/// (point `o + major cos t x + minor sin t y`); the sweep is in `(0, 2 pi]`. Domain `[start, end]`.
+/// The unit arc's net scaled by the two radii with the circle's weights (affine invariance).
+pub fn ellipse_arc_3d(
+    frame: &Frame,
+    major: Length,
+    minor: Length,
+    start: Param,
+    end: Param,
+) -> Result<Curve3D, Error> {
     let (o, [x, y, _]) = axes(frame)?;
-    let r = check_radius(radius)?;
+    let rx = check_radius(major)?;
+    let ry = check_radius(minor)?;
     let a = unit_arc(start.value(), end.value())?;
     let pts = a
         .points
         .iter()
         .map(|p| {
+            let (u, v) = (rx * p[0], ry * p[1]);
             pt3([
-                o[0] + r * (p[0] * x[0] + p[1] * y[0]),
-                o[1] + r * (p[0] * x[1] + p[1] * y[1]),
-                o[2] + r * (p[0] * x[2] + p[1] * y[2]),
+                o[0] + u * x[0] + v * y[0],
+                o[1] + u * x[1] + v * y[1],
+                o[2] + u * x[2] + v * y[2],
             ])
         })
         .collect();
@@ -462,6 +478,42 @@ mod tests {
                 assert!(near((dx * dx + dy * dy).sqrt(), 2.5));
             }
         }
+    }
+
+    #[test]
+    fn ellipse_arc_matches_closed_form() {
+        let f = frame();
+        let (a, b) = (3.0, 1.25);
+        for (s, e) in [(0.0, TAU), (0.4, 2.9), (-1.0, 5.0)] {
+            let c = ellipse_arc_3d(&f, l(a), l(b), p(s), p(e)).unwrap();
+            assert_eq!(c.domain(), (p(s), p(e)));
+            let at = |t: f64| {
+                let q = local(&f, c.evaluate(p(t)).unwrap());
+                (q, [a * t.cos(), b * t.sin()])
+            };
+            // Exact at the knots: the ends, and a closed ellipse's quarter turns.
+            let mut ts = vec![s, e];
+            if e - s == TAU {
+                ts.extend([FRAC_PI_2, PI, 3.0 * FRAC_PI_2]);
+            }
+            for t in ts {
+                let (q, w) = at(t);
+                assert!(
+                    near(q[0], w[0]) && near(q[1], w[1]) && near(q[2], 0.0),
+                    "{s} {e} {t}"
+                );
+            }
+            // Everywhere on the ellipse.
+            for u in samples(p(s), p(e)) {
+                let q = local(&f, c.evaluate(u).unwrap());
+                assert!(
+                    near((q[0] / a).powi(2) + (q[1] / b).powi(2), 1.0),
+                    "{s} {e}"
+                );
+            }
+        }
+        assert!(ellipse_arc_3d(&f, l(0.0), l(1.0), p(0.0), p(1.0)).is_err());
+        assert!(ellipse_arc_3d(&f, l(1.0), l(-1.0), p(0.0), p(1.0)).is_err());
     }
 
     #[test]
