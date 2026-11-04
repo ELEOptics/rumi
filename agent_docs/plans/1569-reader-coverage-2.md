@@ -122,16 +122,17 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1592] | `fixtures/README.md`: the `apex.step` section (CR [#1591]) | in the form of the other scripted fixtures' sections, because the README lists every fixture's stem, regenerate command and SHA-256; considered leaving it to a later README sweep (a stale list meanwhile) | `fixtures/README.md` | (doc: the SHA-256 matches the file) | [#1574] |
 | [#1595] | `crates/rumi-step/README.md`: the apex cone (CR [#1594]) | in the README's Covered paragraph beside the sphere's pole path, because the crate README lists every surface form read; considered leaving it to the scoreboard item's README edit (a stale README for two milestones) | `crates/rumi-step/README.md` | (doc) | [#1576] |
 | [#1599] | O2's mass at `MASS_OCCT_BSPLINE_REL` (CR [#1596]) | the mass assertion moves to ADR-0029's fitted-pcurve tier, because the base disk's circle pcurve is fitted (the class ADR-0029 names) and the user accepted it on [#1597]; considered a production fix to exact circle pcurves (outside row Z, ADR-0029's Revisit) | `crates/rumi-step/tests/fixtures.rs` | `apex_matches_the_oracle` passes `--ignored` | [#1576] |
-| [#1607] | The two-generator apex cone reads (CR [#1600]) | an apex sample takes its neighbour's `u` on the fitted path, or a generator through the apex is a `Run::Vertical` on the analytic path, the worker picks the smaller, because the corpus form (CTC 2 e2, CTC 4 rd, CTC 1 e1) refuses with a gap equal to the generator's length; considered leaving it to M3 (the class is M1's) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` (if the fix is in the fit), `crates/rumi-step/README.md` | inline fragment of CTC 2 e2's face #2513 | [#1576] |
-| [#1608] | A frustum on a radius-0 cone builds (CR [#1601]) | `ruled_patch` refuses only on more than one zero row, or `cone_surface`'s `(lo, hi)` branch builds a plain ruled patch, the smaller, because the branch can never succeed today (CTC 4 e1 face #16450); considered refusing (the spec says radius 0 reads) | `crates/rumi-nurbs/src/analytic.rs`, `crates/rumi-nurbs/README.md`, `crates/rumi-step/src/geometry.rs` | a radius-0 cone face from height 5 to 10 | [#1607] |
+| [#1607] | The two-generator apex cone reads (CR [#1600]) | an apex sample takes its neighbour's `u` on the fitted path, or a generator through the apex is a `Run::Vertical` on the analytic path, the worker picks the smaller, because the corpus form (CTC 2 e2, CTC 4 rd, CTC 1 e1) refuses with a gap equal to the generator's length; considered leaving it to M3 (the class is M1's) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` (if the fix is in the fit), `crates/rumi-step/README.md` | inline fragment of CTC 2 e2's face [#2513] | [#1576] |
+| [#1608] | A frustum on a radius-0 cone builds (CR [#1601]) | `ruled_patch` refuses only on more than one zero row, or `cone_surface`'s `(lo, hi)` branch builds a plain ruled patch, the smaller, because the branch can never succeed today (CTC 4 e1 face [#16450]); considered refusing (the spec says radius 0 reads) | `crates/rumi-nurbs/src/analytic.rs`, `crates/rumi-nurbs/README.md`, `crates/rumi-step/src/geometry.rs` | a radius-0 cone face from height 5 to 10 | [#1607] |
 | [#1602] | Apex `VERTEX_LOOP` test asserts its replaces applied (review finding 4) | an `assert!` before each `.replace`, as the −2.9e-11 test's `assert_ne!`, because a drifted fixture passes vacuously; considered leaving it (P3) | `crates/rumi-step/src/topology.rs` | the test itself | [#1607] |
 | [#1603] | One helper for the apex frame shift (review finding 5) | a private `frame_along_axis(frame, h)` used by `cone_surface` and `Quadric::at_apex`, because the block is written twice; considered leaving the copies | `crates/rumi-step/src/geometry.rs` | (refactor: the apex tests) | [#1608] |
 | [#1605] | Apex comments: femtometres, radius (review finding 7) | comments only, because renaming a test is ADR-0011's; considered renaming the tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | (comments) | [#1602], [#1603] |
 | [#1614] | E3-06's apex-cone text as the code reads it (CR [#1606]) | a spec edit: "a rim bound and a `VERTEX_LOOP` at the apex" for "lone bound", Gmsh's form "one seam generator used twice", and [#1604]'s approval issue and `Units` clause in the same edit, because the user accepted the CR on [#1611] and the spec is the record of what reads; considered a code change to read the lone `VERTEX_LOOP` (no corpus file holds it) | `agent_docs/specs/E3-06-step-reader.md` | (text; the docs site `--strict`) |  |
-| [#1618] | Pole detector samples the spec's five points (review finding 2, round 2) | `[0.0, 0.25, 0.5, 0.75, 1.0]` of the row as spec E3-06 "Pole" says, because the three-point test takes a row meeting only at its ends and middle for a pole; considered leaving it (no corpus face shows it) | `crates/rumi-step/src/pcurve.rs` | inline: a B-spline row meeting at lo, mid and hi but not at the quarters is no pole | |
+| [#1618] | Pole detector samples the spec's five points (review finding 2, round 2) | `[0.0, 0.25, 0.5, 0.75, 1.0]` of the row as spec E3-06 "Pole" says, because the three-point test takes a row meeting only at its ends and middle for a pole; considered leaving it (no corpus face shows it) | `crates/rumi-step/src/pcurve.rs` | inline: a B-spline row meeting at lo, mid and hi but not at the quarters is no pole |  |
 | [#1620] | `Vec<Uv>` for the pole samples (review finding 4, round 2) | `out: Vec<Uv>` with the NaN `u` filled in place, because the `Option` only ever holds `Some`; considered leaving it | `crates/rumi-step/src/pcurve.rs` | (refactor: the apex tests) | [#1618] |
 | [#1623] | E3-06's pole-sample rule and two-generator apex cone (CR [#1617]) | a spec edit: one sentence in "Pcurves" step 2 (a pole sample takes the pole's `v` and its neighbouring sample's `u`, previous else next) and one clause in "The apex cone" (the two-generator partial turn reads through the pole rule), because the user accepted the CR on [#1622] and the spec is the record of what reads; considered citing only the README at `pcurve.rs:136` (the rejection branch) | `agent_docs/specs/E3-06-step-reader.md` | (text; the docs site `--strict`) |  |
 | [#1624] | `pcurve.rs` cites "Pcurves" step 2 for the pole-sample rule (review M1 round 3, finding 1) | comments only, because since [#1623] the full rule is in step 2 and "The apex cone" only points there; considered leaving the citation (incomplete, not wrong) | `crates/rumi-step/src/pcurve.rs` | (comments: the pole tests) |  |
+| [#1626] | `quadric`'s rustdoc names the cone's radius-0 exception (CR [#1601], review M1 round 3) | a rustdoc edit in the reviewer's words, because [#1608] fixed the build but left the doc saying every non-positive radius refuses, and the user accepted the dispute on [#1625]; considered folding it into a later geometry item (a wrong doc meanwhile) | `crates/rumi-step/src/geometry.rs` | (rustdoc; the apex tests) |  |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -193,11 +194,12 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: backlog [#1602], [#1603], [#1605] into M1 (row: milestone acceptance within the plan); [#1604] (spec text, Core) stays a plain issue, proposed to ride CR [#1606].
 - 2026-11-03 [#1611] (user): accept
 - 2026-11-03 headless: CR [#1606] accepted on [#1611] as [#1614] in M1, absorbing backlog [#1604] (row: not listed, one level up: user; an approved spec is Core).
-- 2026-11-03 headless: review M1 round 2, 1 blocking: CR [#1617] (spec "Pcurves" step 2 omits #1607's pole-sample rule) is Core, the user's; backlog [#1618], [#1620] into M1 (row: milestone acceptance within the plan); [#1619] and [#1621] (an ADR-0011 test change) stay plain issues.
+- 2026-11-03 headless: review M1 round 2, 1 blocking: CR [#1617] (spec "Pcurves" step 2 omits [#1607]'s pole-sample rule) is Core, the user's; backlog [#1618], [#1620] into M1 (row: milestone acceptance within the plan); [#1619] and [#1621] (an ADR-0011 test change) stay plain issues.
 - 2026-11-03 [#1622] (user): accept
 - 2026-11-03 headless: CR [#1617] accepted on [#1622] as [#1623] in M1 (row: not listed, one level up: user; an approved spec is Core).
 - 2026-11-03 headless: review M1 round 3, 1 blocking: CR [#1601] still open after its fix (`quadric` rustdoc, `geometry.rs:754`), a dispute, the user's; backlog [#1624] into M1 (row: milestone acceptance within the plan).
 - 2026-11-03 [#1625] (user): accept
+- 2026-11-04 headless: dispute [#1625] applied to CR [#1601] (still open after its fix) as [#1626] in M1 (row: not listed, one level up: user; answered on [#1625]).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -241,8 +243,8 @@ Proves: O3, O4, O5
 [#1593]: https://github.com/ELEOptics/rumi/issues/1593
 [#1594]: https://github.com/ELEOptics/rumi/issues/1594
 [#1595]: https://github.com/ELEOptics/rumi/issues/1595
-[#1597]: https://github.com/ELEOptics/rumi/issues/1597
 [#1596]: https://github.com/ELEOptics/rumi/issues/1596
+[#1597]: https://github.com/ELEOptics/rumi/issues/1597
 [#1599]: https://github.com/ELEOptics/rumi/issues/1599
 [#1600]: https://github.com/ELEOptics/rumi/issues/1600
 [#1601]: https://github.com/ELEOptics/rumi/issues/1601
@@ -255,6 +257,18 @@ Proves: O3, O4, O5
 [#1608]: https://github.com/ELEOptics/rumi/issues/1608
 [#1611]: https://github.com/ELEOptics/rumi/issues/1611
 [#1614]: https://github.com/ELEOptics/rumi/issues/1614
+[#1617]: https://github.com/ELEOptics/rumi/issues/1617
+[#1618]: https://github.com/ELEOptics/rumi/issues/1618
+[#1619]: https://github.com/ELEOptics/rumi/issues/1619
+[#1620]: https://github.com/ELEOptics/rumi/issues/1620
+[#1621]: https://github.com/ELEOptics/rumi/issues/1621
+[#1622]: https://github.com/ELEOptics/rumi/issues/1622
+[#1623]: https://github.com/ELEOptics/rumi/issues/1623
+[#1624]: https://github.com/ELEOptics/rumi/issues/1624
+[#1625]: https://github.com/ELEOptics/rumi/issues/1625
+[#1626]: https://github.com/ELEOptics/rumi/issues/1626
+[#16450]: https://github.com/ELEOptics/rumi/issues/16450
+[#2513]: https://github.com/ELEOptics/rumi/issues/2513
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
@@ -262,10 +276,3 @@ Proves: O3, O4, O5
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
-[#1617]: https://github.com/ELEOptics/rumi/issues/1617
-[#1618]: https://github.com/ELEOptics/rumi/issues/1618
-[#1620]: https://github.com/ELEOptics/rumi/issues/1620
-[#1622]: https://github.com/ELEOptics/rumi/issues/1622
-[#1623]: https://github.com/ELEOptics/rumi/issues/1623
-[#1624]: https://github.com/ELEOptics/rumi/issues/1624
-[#1625]: https://github.com/ELEOptics/rumi/issues/1625
