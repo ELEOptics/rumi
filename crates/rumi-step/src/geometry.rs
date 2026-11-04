@@ -1,5 +1,5 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
-//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
+//! `CIRCLE`, `ELLIPSE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
 //! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
 //! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]), rational ones with their weights;
 //! any other entity named is [`Error::Unsupported`].
@@ -11,7 +11,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, apex_cone_patch, circle_arc_3d, cone_patch, cylinder_patch,
+    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
     sphere_patch, torus_patch,
 };
 
@@ -399,9 +399,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The curve `id` of an edge from `a` to `b` along the curve's own sense: a `LINE` ([`Geometry::line`])
-    /// or a `CIRCLE`, the arc from `a` to `b` counter-clockwise about the circle's axis (a full circle when
+    /// a `CIRCLE` or an `ELLIPSE`, the arc from `a` to `b` counter-clockwise about the curve's axis (a full circle when
     /// `a` and `b` are within `COINCIDENT`). The arc's domain is its angle range, starting at the angle of
-    /// `a` in `[0, 2 pi)` from the circle's X axis. Any other entity is [`Error::Unsupported`].
+    /// `a` in `[0, 2 pi)` from the curve's X axis (an ellipse's eccentric angle). Any other entity is [`Error::Unsupported`].
     pub fn curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
@@ -418,28 +418,39 @@ impl<'a> Geometry<'a> {
         {
             return self.bspline_curve(id);
         }
-        if name != "CIRCLE" {
-            return Err(Error::Unsupported {
-                entity: name.to_string(),
-                id,
-            });
-        }
-        let (_, ps) = self.get(id, "CIRCLE")?;
-        let radius = self.radius(id, "CIRCLE", ps.get(2))?;
-        let frame = self.frame(Self::reference(id, "CIRCLE", ps, 1)?)?;
+        let entity = match name {
+            "CIRCLE" => "CIRCLE",
+            "ELLIPSE" => "ELLIPSE",
+            _ => {
+                return Err(Error::Unsupported {
+                    entity: name.to_string(),
+                    id,
+                });
+            }
+        };
+        let (_, ps) = self.get(id, entity)?;
+        let major = self.radius(id, entity, ps.get(2))?;
+        let minor = if entity == "ELLIPSE" {
+            self.radius(id, entity, ps.get(3))?
+        } else {
+            major
+        };
+        let frame = self.frame(Self::reference(id, entity, ps, 1)?)?;
         let q = Quadric::new(Shape::Plane, frame);
-        let start = q.angle(a);
+        // The eccentric angle: the local coordinates over the two radii (a circle's are equal).
+        let angle = |p| q.angle_scaled(p, major.value(), minor.value());
+        let start = angle(a);
         let closed = dist(a, b) <= rumi_core::tolerance::COINCIDENT.length().value();
         let sweep = if closed {
             TAU
         } else {
-            (q.angle(b) - start).rem_euclid(TAU)
+            (angle(b) - start).rem_euclid(TAU)
         };
         let end = full_turn_floor(start, sweep);
-        circle_arc_3d(&frame, radius, Param::new(start), Param::new(end)).map_err(|e| {
+        ellipse_arc_3d(&frame, major, minor, Param::new(start), Param::new(end)).map_err(|e| {
             Error::BadParameter {
                 id,
-                entity: "CIRCLE",
+                entity,
                 detail: e.to_string(),
             }
         })
@@ -913,6 +924,13 @@ impl Quadric {
     pub(crate) fn angle(&self, p: Point3) -> f64 {
         let l = self.local(p);
         l[1].atan2(l[0]).rem_euclid(TAU)
+    }
+
+    /// The angle of `p` about the frame's Z axis in `[0, 2 pi)`, from local coordinates divided by `rx` and
+    /// `ry` (an ellipse's eccentric angle).
+    fn angle_scaled(&self, p: Point3, rx: f64, ry: f64) -> f64 {
+        let l = self.local(p);
+        (l[1] / ry).atan2(l[0] / rx).rem_euclid(TAU)
     }
 
     /// A cone with its placement moved along its axis to the apex row `h = -r / tan(half)`, so its radius is 0
@@ -1779,5 +1797,44 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    // oracle: spec E3-06 `ELLIPSE` row: the point at parameter t is c + a cos t X + b sin t Y, so a trim's
+    // angle is the eccentric one (the vertex's coordinates over a and b). With a = 3, b = 2 the point
+    // (3 cos(pi/4), 2 sin(pi/4)) has eccentric angle pi/4, where the unscaled angle would be atan(2/3).
+    #[test]
+    fn ellipse_edge_trims_on_the_eccentric_angle() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=DIRECTION('',(0.,0.,1.));\n\
+             #4=DIRECTION('',(1.,0.,0.));\n#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+             #6=ELLIPSE('',#5,3.,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let p = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        // The arc from (3, 0) to the point at eccentric angle pi/4.
+        let arc = g.curve(6, p(3.0, 0.0), p(3.0 * h, 2.0 * h)).unwrap();
+        let (lo, hi) = arc.domain();
+        assert!(lo.value().abs() < tol && (hi.value() - PI / 4.0).abs() < tol);
+        let m = arc.evaluate(Param::new(PI / 8.0)).unwrap();
+        let (c, s) = ((PI / 8.0).cos(), (PI / 8.0).sin());
+        assert!(
+            (m.x.value() - 3.0 * c).abs() < tol && (m.y.value() - 2.0 * s).abs() < tol,
+            "{m:?}"
+        );
+        // Closed: a full turn, through (0, 2) at pi/2.
+        let full = g.curve(6, p(3.0, 0.0), p(3.0, 0.0)).unwrap();
+        let (lo, hi) = full.domain();
+        assert!((hi.value() - lo.value() - TAU).abs() < tol);
+        let q = full.evaluate(Param::new(PI / 2.0)).unwrap();
+        assert!(
+            q.x.value().abs() < tol && (q.y.value() - 2.0).abs() < tol,
+            "{q:?}"
+        );
     }
 }
