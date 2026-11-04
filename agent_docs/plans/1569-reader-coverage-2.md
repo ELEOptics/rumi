@@ -197,6 +197,7 @@ Proves: O3, O4, O5
 - 2026-11-03 [#1622] (user): accept
 - 2026-11-03 headless: CR [#1617] accepted on [#1622] as [#1623] in M1 (row: not listed, one level up: user; an approved spec is Core).
 - 2026-11-03 headless: review M1 round 3, 1 blocking: CR [#1601] still open after its fix (`quadric` rustdoc, `geometry.rs:754`), a dispute, the user's; backlog [#1624] into M1 (row: milestone acceptance within the plan).
+- 2026-11-03 [#1625] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -267,3 +268,4 @@ Proves: O3, O4, O5
 [#1622]: https://github.com/ELEOptics/rumi/issues/1622
 [#1623]: https://github.com/ELEOptics/rumi/issues/1623
 [#1624]: https://github.com/ELEOptics/rumi/issues/1624
+[#1625]: https://github.com/ELEOptics/rumi/issues/1625
