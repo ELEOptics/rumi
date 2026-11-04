@@ -1469,9 +1469,8 @@ impl Solid<'_> {
 
     /// True when the edge's curve stays at one distance from the surface's axis and one height: a circle
     /// about the axis, to the import tolerance.
-    fn about_axis(&self, q: &Quadric, edge: u64) -> Result<bool, Error> {
+    fn about_axis(&self, q: &Quadric, curve: &Curve3D) -> Result<bool, Error> {
         let tol = self.tol.length().value();
-        let curve = &self.edges[&edge].curve;
         let first = trim_point(curve, false, 0.0)?;
         let (r0, h0) = (q.lateral(first), q.coords(first)[1]);
         for k in 1..8 {
@@ -1543,14 +1542,28 @@ impl Solid<'_> {
             _ => return Ok(None),
         };
         let c = circle.trims[0];
-        let e = self.edge(c.edge)?;
-        if e.start != e.end {
+        // Read from the entity, not `edge`: this runs in `plan_split` too, before the circle may be built, and
+        // an edge built here would be built whole, past the split this face records.
+        const E: &str = "EDGE_CURVE";
+        let ps = entity(self.ix, c.edge, E)?;
+        let (from, to) = (
+            Geometry::reference(c.edge, E, ps, 1)?,
+            Geometry::reference(c.edge, E, ps, 2)?,
+        );
+        if from != to {
             return Ok(None);
         }
-        let (cv, cp) = (e.start, e.points[0]);
+        let (cv, cp) = self.vertex(from)?;
+        let mut geom = Geometry::reference(c.edge, E, ps, 3)?;
+        if let Some(p) = self.ix.get(&geom).and_then(|i| i.parts.first())
+            && (p.name == "SURFACE_CURVE" || p.name == "SEAM_CURVE")
+        {
+            geom = Geometry::reference(geom, "SURFACE_CURVE", &p.params, 1)?;
+        }
+        let curve = self.g.curve(geom, cp, cp)?;
         // A band is no seamed bound, and its lone circle runs about the surface's axis at one height.
         let used: HashSet<u64> = band.trims.iter().map(|t| t.edge).collect();
-        if used.len() != band.trims.len() || !self.about_axis(q, c.edge)? {
+        if used.len() != band.trims.len() || !self.about_axis(q, &curve)? {
             return Ok(None);
         }
         if !self.full_turn(q, &band.trims)? {
@@ -1635,6 +1648,11 @@ impl Solid<'_> {
             && let Some(w) = self.seam_point(sid, &q, pa, pb)?
         {
             self.split_at.entry(tb.edge).or_insert(w);
+        } else if let Some(((tc, _, pc), (_, _, pf), _)) =
+            self.band_beside_circle(sid, &q, &bounds)?
+            && let Some(w) = self.seam_point(sid, &q, pf, pc)?
+        {
+            self.split_at.entry(tc.edge).or_insert(w);
         }
         Ok(())
     }
@@ -1682,26 +1700,23 @@ impl Solid<'_> {
         let Some([(ta, va, pa), (tb, vb, pb)]) = pair else {
             return Ok(None);
         };
-        let split = self.seam_point(sid, q, pa, pb)?;
-        let mut second = vec![tb];
-        if let Some(arcs) = arcs {
-            // The arcs run on from their first vertex, so the seam must land on it: a circle at another angle
-            // would need a split of the circle, which no file has.
-            if split.is_some() {
-                return Err(Error::Unsupported {
-                    entity: name_of(self.ix, sid)?.to_string(),
-                    id: sid,
-                });
-            }
-            second = arcs;
-        }
-        let (vb, pb) = match split {
-            None => (vb, pb),
+        // The seam runs at the first circle's angle; beside a band it runs at the first arc's start angle, so
+        // it is the closed circle that is split, at the point of it on that angle.
+        let band = arcs.is_some();
+        let split = if band {
+            self.seam_point(sid, q, pb, pa)?
+        } else {
+            self.seam_point(sid, q, pa, pb)?
+        };
+        let (cut, cv, cp) = if band { (ta, va, pa) } else { (tb, vb, pb) };
+        let mut parts = vec![cut];
+        let (cv, cp) = match split {
+            None => (cv, cp),
             Some(w) => {
                 // Another face may have split the edge elsewhere; the halves must meet this seam.
                 if self
                     .split_at
-                    .get(&tb.edge)
+                    .get(&cut.edge)
                     .is_none_or(|at| dist(*at, w) > self.tol.length().value())
                 {
                     return Err(Error::Unsupported {
@@ -1709,19 +1724,24 @@ impl Solid<'_> {
                         id: sid,
                     });
                 }
-                let [h0, _] = self.halves[&tb.edge];
+                self.edge(cut.edge)?;
+                let [h0, _] = self.halves[&cut.edge];
                 let wv = self.edges[&h0].end;
                 // From the split point round the circle: the rest of it, then the part to the split point.
                 let mut halves = [Bound {
                     declared_outer: false,
-                    trims: vec![tb],
+                    trims: vec![cut],
                 }];
                 self.expand_splits(&mut halves)?;
                 let [Bound { trims, .. }] = halves;
-                second = trims;
-                second.rotate_left(1);
+                parts = trims;
+                parts.rotate_left(1);
                 (wv, w)
             }
+        };
+        let (first, second, (va, pa), (vb, pb)) = match arcs {
+            Some(arcs) => (parts, arcs, (cv, cp), (vb, pb)),
+            None => (vec![ta], parts, (va, pa), (cv, cp)),
         };
         let (curve, a_first) = self.seam_curve(q, pa, pb)?;
         let (low, high) = if a_first { (va, vb) } else { (vb, va) };
@@ -1746,7 +1766,8 @@ impl Solid<'_> {
             edge: SYNTHESISED_SEAM,
             forward,
         };
-        let mut trims = vec![ta, seam(a_first)];
+        let mut trims = first;
+        trims.push(seam(a_first));
         trims.extend(second);
         trims.push(seam(!a_first));
         Ok(Some(Bound {
@@ -3745,6 +3766,30 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("seamless band", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 14));
+    }
+
+    #[test]
+    fn seamless_band_beside_a_circle_at_another_angle_splits_the_circle_at_the_seam() {
+        // oracle: spec E3-06 as amended (plan #1569, CR #1643), "The seamless band": the circle's vertex is 7
+        // degrees from the first arc's start vertex (#53), so the seam at #53's angle splits the circle there.
+        // The solid has 3 faces and 12 arcs + the circle's 2 halves + the seam = 15 edges, 14 vertices (the 12
+        // arcs' starts, the circle's own and the split point): V - E + F = 14 - 15 + 3 = 2.
+        let a = 7f64.to_radians();
+        let step = edited(
+            banded_cylinder_step(12),
+            &[(
+                "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                &format!(
+                    "#50 = CARTESIAN_POINT('',({:.12},{:.12},0.));",
+                    10.0 * a.cos(),
+                    10.0 * a.sin()
+                ),
+            )],
+        );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let b = &m.solids[0].brep;
+        passes("band beside a circle at another angle", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 15));
     }
 
     #[test]

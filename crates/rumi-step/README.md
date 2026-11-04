@@ -50,7 +50,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
   that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
   full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
-  `synthesise_seam`); arcs short of a full turn, arcs with no circle beside them, or a circle at another angle are not read (the face stays `Error::Unsupported`).
+  `synthesise_seam`); a circle at another angle than the first arc's start is split at the seam's end (`plan_split`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
   A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.

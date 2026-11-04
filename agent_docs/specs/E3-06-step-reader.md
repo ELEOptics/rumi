@@ -233,8 +233,10 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   synthesised edges is the record's 410); if a split edge does not fit that count the amendment is a CR.
 - The seamless band (plan [#1569], [#932]). A bound of several circle arcs whose sweeps sum to a full turn, on a face
   periodic in `u`, beside a closed circle and with no seam edge (CTC 5), gets the seam at the first arc's start
-  vertex: the arcs already share vertices with the closed circle. The loop is the closed circle, the seam, the arcs
-  in order, the seam back. A bound of arcs whose sweeps do not sum to a full turn, or that has no closed circle
+  vertex. When the closed circle's vertex has another angle (FTC 6 rd face #283: 7 degrees apart), the seam runs
+  from the first arc's start vertex to the point of the closed circle at the same angle, which splits the circle
+  there into two edges, as the two-circle face above does ([#1643]). The loop is the closed circle (its two parts
+  from the split point round, or whole when no split is needed), the seam, the arcs in order, the seam back. A bound of arcs whose sweeps do not sum to a full turn, or that has no closed circle
   beside it, is `Unsupported` with the `id` of the surface.
 - Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
   path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
@@ -470,5 +472,6 @@ Gmsh path to `rumi-step`.
 [#1404]: https://github.com/ELEOptics/rumi/issues/1404
 [#1514]: https://github.com/ELEOptics/rumi/issues/1514
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
+[#1643]: https://github.com/ELEOptics/rumi/issues/1643
 [#1573]: https://github.com/ELEOptics/rumi/issues/1573
 [#1590]: https://github.com/ELEOptics/rumi/issues/1590
