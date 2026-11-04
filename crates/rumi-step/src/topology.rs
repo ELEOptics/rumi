@@ -1473,14 +1473,16 @@ impl Solid<'_> {
         let mut sweep = 0.0;
         let mut joins = Vec::new();
         for t in trims {
-            let (_, v, _, p) = self.travel(t)?;
+            let (_, v, reversed, p) = self.travel(t)?;
             // The angle means nothing on the axis (a cone's apex, a pole): such a loop is no band.
             if p.iter()
                 .any(|x| q.lateral(*x) <= COINCIDENT.length().value())
             {
                 return Ok(false);
             }
-            sweep += wrap(q.angle(p[1]) - q.angle(p[0]));
+            // Through the arc's midpoint: its ends alone leave an exact half turn's sign unknown.
+            let mid = trim_point(&self.edges[&t.edge].curve, reversed, 0.5)?;
+            sweep += wrap(q.angle(mid) - q.angle(p[0])) + wrap(q.angle(p[1]) - q.angle(mid));
             joins.push(v);
         }
         let closed = (0..joins.len()).all(|k| joins[k][1] == joins[(k + 1) % joins.len()][0]);
@@ -3697,6 +3699,71 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("seamless band", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 14));
+    }
+
+    #[test]
+    fn half_cylinder_strip_of_two_half_turn_arcs_reads() {
+        // oracle: fixture fixtures/step/nist/nist_ctc_03_asme1_rc.stp (CTC 3 rc), face #293 on cylinder #125: a loop of two exact half-turn
+        // arcs at two heights and two axial lines is a strip, not a full turn (plan #1569, CR #1641). Here
+        // the half cylinder y >= 0 of radius 10 and height 5: 4 faces, 6 edges, 4 vertices, V - E + F = 2.
+        let step = edited(
+            seamless_cylinder_step(),
+            &[
+                (
+                    "#16 = CLOSED_SHELL('',(#100,#110,#120));",
+                    "#16 = CLOSED_SHELL('',(#100,#110,#120,#130));",
+                ),
+                (
+                    "#62 = EDGE_CURVE('',#52,#52,#60,.T.);\n#63 = EDGE_CURVE('',#53,#53,#61,.T.);",
+                    "#54 = CARTESIAN_POINT('',(-10.,0.,0.));\n#55 = CARTESIAN_POINT('',(-10.,0.,5.));\n\
+#56 = VERTEX_POINT('',#54);\n#57 = VERTEX_POINT('',#55);\n\
+#73 = AXIS2_PLACEMENT_3D('',#40,#74,#43);\n#74 = DIRECTION('',(0.,-1.,0.));\n#75 = PLANE('',#73);\n\
+#80 = LINE('',#50,#81);\n#81 = VECTOR('',#82,1.);\n#82 = DIRECTION('',(0.,0.,1.));\n\
+#83 = LINE('',#54,#81);\n#84 = DIRECTION('',(-1.,0.,0.));\n#85 = VECTOR('',#84,1.);\n\
+#86 = LINE('',#50,#85);\n#87 = LINE('',#51,#85);\n\
+#62 = EDGE_CURVE('',#52,#56,#60,.T.);\n#63 = EDGE_CURVE('',#53,#57,#61,.T.);\n\
+#64 = EDGE_CURVE('',#52,#53,#80,.T.);\n#65 = EDGE_CURVE('',#56,#57,#83,.T.);\n\
+#66 = EDGE_CURVE('',#52,#56,#86,.T.);\n#67 = EDGE_CURVE('',#53,#57,#87,.T.);",
+                ),
+                (
+                    "#102 = EDGE_LOOP('',(#103));",
+                    "#102 = EDGE_LOOP('',(#103,#104));",
+                ),
+                (
+                    "#103 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                    "#103 = ORIENTED_EDGE('',*,*,#66,.T.);\n#104 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                ),
+                (
+                    "#112 = EDGE_LOOP('',(#113));",
+                    "#112 = EDGE_LOOP('',(#113,#114));",
+                ),
+                (
+                    "#113 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                    "#113 = ORIENTED_EDGE('',*,*,#63,.T.);\n#114 = ORIENTED_EDGE('',*,*,#67,.F.);",
+                ),
+                ("(#121,#124),#72", "(#121),#72"),
+                (
+                    "#122 = EDGE_LOOP('',(#123));",
+                    "#122 = EDGE_LOOP('',(#123,#127,#128,#129));",
+                ),
+                (
+                    "#123 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                    "#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#127 = ORIENTED_EDGE('',*,*,#65,.T.);\n\
+#128 = ORIENTED_EDGE('',*,*,#63,.F.);\n#129 = ORIENTED_EDGE('',*,*,#64,.F.);",
+                ),
+                (
+                    "#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                    "#130 = ADVANCED_FACE('',(#131),#75,.T.);\n#131 = FACE_BOUND('',#132,.T.);\n\
+#132 = EDGE_LOOP('',(#133,#134,#135,#136));\n#133 = ORIENTED_EDGE('',*,*,#66,.F.);\n\
+#134 = ORIENTED_EDGE('',*,*,#64,.T.);\n#135 = ORIENTED_EDGE('',*,*,#67,.T.);\n\
+#136 = ORIENTED_EDGE('',*,*,#65,.F.);",
+                ),
+            ],
+        );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let b = &m.solids[0].brep;
+        passes("half cylinder", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (4, 6));
     }
 
     #[test]
