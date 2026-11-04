@@ -4,7 +4,7 @@ STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone, torus or closed-in-u B-spline face.
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
 constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
@@ -46,14 +46,15 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
   seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
-  A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
-  common vertex angle. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
+  A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
+  circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
+  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
   A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
   form) is fitted: a pcurve sample at a pole or apex takes the pole's `v` and the `u` of its neighbouring sample on the
   same edge (`pcurve::invert_samples`), and a `Singular` trim joins two trims that meet there with different `u`.
-  A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
+  A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
