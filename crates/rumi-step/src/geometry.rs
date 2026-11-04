@@ -751,7 +751,7 @@ impl<'a> Geometry<'a> {
     }
 
     /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
-    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`]; a torus whose major
+    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`], except a cone's radius within `COINCIDENT` of 0 (a cone at its apex); a torus whose major
     /// radius is not above its minor is [`Error::Unsupported`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
