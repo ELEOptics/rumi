@@ -128,6 +128,8 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1603] | One helper for the apex frame shift (review finding 5) | a private `frame_along_axis(frame, h)` used by `cone_surface` and `Quadric::at_apex`, because the block is written twice; considered leaving the copies | `crates/rumi-step/src/geometry.rs` | (refactor: the apex tests) | [#1608] |
 | [#1605] | Apex comments: femtometres, radius (review finding 7) | comments only, because renaming a test is ADR-0011's; considered renaming the tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | (comments) | [#1602], [#1603] |
 | [#1614] | E3-06's apex-cone text as the code reads it (CR [#1606]) | a spec edit: "a rim bound and a `VERTEX_LOOP` at the apex" for "lone bound", Gmsh's form "one seam generator used twice", and [#1604]'s approval issue and `Units` clause in the same edit, because the user accepted the CR on [#1611] and the spec is the record of what reads; considered a code change to read the lone `VERTEX_LOOP` (no corpus file holds it) | `agent_docs/specs/E3-06-step-reader.md` | (text; the docs site `--strict`) |  |
+| [#1618] | Pole detector samples the spec's five points (review finding 2, round 2) | `[0.0, 0.25, 0.5, 0.75, 1.0]` of the row as spec E3-06 "Pole" says, because the three-point test takes a row meeting only at its ends and middle for a pole; considered leaving it (no corpus face shows it) | `crates/rumi-step/src/pcurve.rs` | inline: a B-spline row meeting at lo, mid and hi but not at the quarters is no pole | |
+| [#1620] | `Vec<Uv>` for the pole samples (review finding 4, round 2) | `out: Vec<Uv>` with the NaN `u` filled in place, because the `Option` only ever holds `Some`; considered leaving it | `crates/rumi-step/src/pcurve.rs` | (refactor: the apex tests) | [#1618] |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -189,6 +191,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: backlog [#1602], [#1603], [#1605] into M1 (row: milestone acceptance within the plan); [#1604] (spec text, Core) stays a plain issue, proposed to ride CR [#1606].
 - 2026-11-03 [#1611] (user): accept
 - 2026-11-03 headless: CR [#1606] accepted on [#1611] as [#1614] in M1, absorbing backlog [#1604] (row: not listed, one level up: user; an approved spec is Core).
+- 2026-11-03 headless: review M1 round 2, 1 blocking: CR [#1617] (spec "Pcurves" step 2 omits #1607's pole-sample rule) is Core, the user's; backlog [#1618], [#1620] into M1 (row: milestone acceptance within the plan); [#1619] and [#1621] (an ADR-0011 test change) stay plain issues.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -253,3 +256,6 @@ Proves: O3, O4, O5
 [#932]: https://github.com/ELEOptics/rumi/issues/932
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#1617]: https://github.com/ELEOptics/rumi/issues/1617
+[#1618]: https://github.com/ELEOptics/rumi/issues/1618
+[#1620]: https://github.com/ELEOptics/rumi/issues/1620
