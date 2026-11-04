@@ -65,7 +65,7 @@ impl<'a> Face<'a> {
         }
         let mut poles = Vec::new();
         for v in [lo[1], hi[1]] {
-            let row: Vec<_> = [0.0, 0.5, 1.0]
+            let row: Vec<_> = [0.0, 0.25, 0.5, 0.75, 1.0]
                 .iter()
                 .map(|f| at(lo[0] + f * (hi[0] - lo[0]), v))
                 .collect::<Result<_, _>>()?;
@@ -415,6 +415,23 @@ mod tests {
             worst = worst.max(dist(on_surface, on_edge));
         }
         worst
+    }
+
+    /// E3-06 "Pole": a row is collapsed only if all five samples meet, not just the ends and the middle.
+    #[test]
+    fn row_meeting_at_ends_and_middle_but_not_quarters_is_not_a_pole() {
+        // Cubic in u: at v = 0 the control points 0, a, -a, 0 give B(0) = B(1/2) = B(1) = 0 but B(1/4) != 0.
+        let row = |v: f64| [0.0, 5.0, -5.0, 0.0].map(|x| p3(x, v, 0.0)).to_vec();
+        let net = (0..4)
+            .map(|i| {
+                let r = row(0.0);
+                vec![r[i], p3([0.0, 1.0, 2.0, 3.0][i], 10.0, 0.0)]
+            })
+            .collect();
+        let ku = ks(&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+        let kv = ks(&[0.0, 0.0, 1.0, 1.0]);
+        let s = Surface::new(3, 1, ku, kv, net, None).unwrap();
+        assert!(Face::new(&s).unwrap().poles.is_empty());
     }
 
     #[test]
