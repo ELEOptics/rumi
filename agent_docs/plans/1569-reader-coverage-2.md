@@ -145,7 +145,8 @@ Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CT
 | [#1578] | O3 (M2 part) acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-step/tests/corpus.rs` | `cylinder_file_matches` (CTC 3 rc `Matched`) | M1 |
 | [#1579] | `ellipse_arc_3d` | `unit_arc`'s net mapped through the two radii, the weights the circle's (NURBS are affine invariant; the row), because it reuses `circle_arc_3d`'s construction; considered a degree-2 fit (not exact) | `crates/rumi-nurbs/src/analytic.rs`, `crates/rumi-nurbs/src/lib.rs` and `crates/rumi-nurbs/README.md` (CR [#1630]) | `ellipse_arc_matches_closed_form` (points at eccentric angles, both radii) | M1 |
 | [#1580] | `ELLIPSE` edge curve | trims classified on the `CIRCLE` path's angle over coordinates scaled by the two radii (STEP's eccentric angle), because the circle path already does the angle and the seam; considered a separate ellipse trim path | `crates/rumi-step/src/geometry.rs` | inline fragment: a closed ellipse and an arc on a plane bounded by a cylinder | above |
-| [#1581] | Two closed circles at differing angles on a seamless periodic face | the seam synthesised at one circle's vertex and the other circle split at the seam's far end, for any face periodic in `u` (cylinder and torus), because CTC 3 rc and FTC 11 rb are the same case on two surfaces; considered a cylinder-only rule (a second item for the torus) | `crates/rumi-step/src/topology.rs` | inline fragments: a cylinder band and a torus band with circle vertices 90° and 180° apart. Stop condition, first: count CTC 3 rc's seamless faces and check 390 `EDGE_CURVE` + the synthesised seams (+ splits) = the record's 410 edges (`score_model` matches `edges - degenerate_edges`); if a split edge does not fit the count, the seam runs between the two circles' existing vertices (a slanted seam) instead, and the spec item's wording is a CR | M1 |
+| [#1633] | `score_model` scores free curves and torus boxes as spec E3-06 says (CR [#1631]) | free curves against the file's `GEOMETRIC_CURVE_SET` count and a `TOROIDAL_SURFACE` file at the tessellation box beside `B_SPLINE_SURFACE`, because the spec already says both and the user accepted the scorer change on [#1632] (ADR-0011); considered dropping CTC 3 rc and FTC 11 rb from the claim (O3's M2 demo lost) | `crates/rumi-step/tests/corpus.rs` | new scorer tests: a curve set against a record of 0, a torus at OCCT's loose box | [#1578] |
+| [#1581] | Two closed circles at differing angles on a seamless periodic face | the seam synthesised at one circle's vertex and the other circle split at the seam's far end, for any face periodic in `u` (cylinder and torus), because CTC 3 rc and FTC 11 rb are the same case on two surfaces; considered a cylinder-only rule (a second item for the torus) | `crates/rumi-step/src/topology.rs` | inline fragments: a cylinder band and a torus band with circle vertices 90° and 180° apart. Stop condition, first: count CTC 3 rc's seamless faces and check 390 `EDGE_CURVE` + the synthesised seams (+ splits) = the record's 410 edges (`score_model` matches `edges - degenerate_edges`); if a split edge does not fit the count, the seam runs between the two circles' existing vertices (a slanted seam) instead, and the spec item's wording is a CR | M1, [#1633] |
 | [#932] reuse | Seamless full-turn band of several arcs | per the amended spec, the seam at the first arc's start vertex, because the arcs already share vertices with the closed circle beside them; considered refusing (the issue's state today) | `crates/rumi-step/src/topology.rs` | inline fragment: a 12-arc band beside a closed circle | above |
 | [#1582] | Unskip O3 (M2 part) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
 
@@ -208,6 +209,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: M1 accepted on [#1628] (row: milestone acceptance within the plan).
 - 2026-11-04 headless: CR [#1630] ([#1579]'s Files miss the `lib.rs` re-export and the README's constructor list) accepted as a re-scope of [#1579], as CR [#1593] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 [#1632] (user): accept
+- 2026-11-04 headless: CR [#1631] accepted on [#1632] as [#1633] in M2, before [#1581] (row: changing an oracle or acceptance test, user).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -278,7 +280,9 @@ Proves: O3, O4, O5
 [#1627]: https://github.com/ELEOptics/rumi/issues/1627
 [#1628]: https://github.com/ELEOptics/rumi/issues/1628
 [#1630]: https://github.com/ELEOptics/rumi/issues/1630
+[#1631]: https://github.com/ELEOptics/rumi/issues/1631
 [#1632]: https://github.com/ELEOptics/rumi/issues/1632
+[#1633]: https://github.com/ELEOptics/rumi/issues/1633
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
