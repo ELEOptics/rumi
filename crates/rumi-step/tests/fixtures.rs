@@ -459,7 +459,6 @@ fn onshape_records_match_the_solids_one_to_one() {
 ///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/apex.oracle.json`, `apex.mass.json`, ADR-0004)
 #[test]
-#[ignore = "#1577: apex.step (#1574) and the apex cone read (#1576) land first"]
 fn apex_matches_the_oracle() {
     let stem = "apex";
     let model = read_solids(stem);
