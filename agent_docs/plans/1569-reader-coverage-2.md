@@ -133,6 +133,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1623] | E3-06's pole-sample rule and two-generator apex cone (CR [#1617]) | a spec edit: one sentence in "Pcurves" step 2 (a pole sample takes the pole's `v` and its neighbouring sample's `u`, previous else next) and one clause in "The apex cone" (the two-generator partial turn reads through the pole rule), because the user accepted the CR on [#1622] and the spec is the record of what reads; considered citing only the README at `pcurve.rs:136` (the rejection branch) | `agent_docs/specs/E3-06-step-reader.md` | (text; the docs site `--strict`) |  |
 | [#1624] | `pcurve.rs` cites "Pcurves" step 2 for the pole-sample rule (review M1 round 3, finding 1) | comments only, because since [#1623] the full rule is in step 2 and "The apex cone" only points there; considered leaving the citation (incomplete, not wrong) | `crates/rumi-step/src/pcurve.rs` | (comments: the pole tests) |  |
 | [#1626] | `quadric`'s rustdoc names the cone's radius-0 exception (CR [#1601], review M1 round 3) | a rustdoc edit in the reviewer's words, because [#1608] fixed the build but left the doc saying every non-positive radius refuses, and the user accepted the dispute on [#1625]; considered folding it into a later geometry item (a wrong doc meanwhile) | `crates/rumi-step/src/geometry.rs` | (rustdoc; the apex tests) |  |
+| [#1627] | The plan's STEP face ids as code, not issue links (review M1 round 4, finding 1) | the ids as code spans and the two link definitions dropped, because the markdown hook links a bare `#n` and these are STEP entity ids; considered `face 2513` without the `#` (the spec's own spelling keeps it) | `agent_docs/plans/1569-reader-coverage-2.md` | (text: no `[#2513]` or `[#16450]` link) |  |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -200,6 +201,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: review M1 round 3, 1 blocking: CR [#1601] still open after its fix (`quadric` rustdoc, `geometry.rs:754`), a dispute, the user's; backlog [#1624] into M1 (row: milestone acceptance within the plan).
 - 2026-11-03 [#1625] (user): accept
 - 2026-11-04 headless: dispute [#1625] applied to CR [#1601] (still open after its fix) as [#1626] in M1 (row: not listed, one level up: user; answered on [#1625]).
+- 2026-11-04 headless: review M1 round 4, 0 blocking; backlog [#1627] into M1 (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -267,6 +269,7 @@ Proves: O3, O4, O5
 [#1624]: https://github.com/ELEOptics/rumi/issues/1624
 [#1625]: https://github.com/ELEOptics/rumi/issues/1625
 [#1626]: https://github.com/ELEOptics/rumi/issues/1626
+[#1627]: https://github.com/ELEOptics/rumi/issues/1627
 [#16450]: https://github.com/ELEOptics/rumi/issues/16450
 [#2513]: https://github.com/ELEOptics/rumi/issues/2513
 [#875]: https://github.com/ELEOptics/rumi/issues/875
