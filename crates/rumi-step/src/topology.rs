@@ -2096,8 +2096,8 @@ impl Solid<'_> {
         Ok(out)
     }
 
-    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc, so the face's `v` samples never
-    /// straddle the cut. Other shapes are untouched.
+    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc (with no seam, opposite the circular
+    /// mean of the samples' tube angles), so the face's `v` samples never straddle the cut. Other shapes are untouched.
     fn set_tube_cut(&mut self, q: &mut Quadric, bounds: &[Bound]) -> Result<(), Error> {
         if !matches!(q.shape, Shape::Torus(..)) {
             return Ok(());
@@ -2111,6 +2111,20 @@ impl Solid<'_> {
         if let Some(e) = seam {
             let mid = trim_point(&self.edge(e)?.curve, false, 0.5)?;
             q.tube_cut = q.coords(mid)[1] + PI;
+        } else {
+            // No seam: a partial-turn face. The cut goes opposite the circular mean of the samples' tube
+            // angles, so a rim on the default cut at +-pi does not straddle it.
+            let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                for p in sample_points(&self.edge(t.edge)?.curve)? {
+                    let (s, c) = q.coords(p)[1].sin_cos();
+                    sin += s;
+                    cos += c;
+                }
+            }
+            if sin.hypot(cos) > 0.0 {
+                q.tube_cut = sin.atan2(cos) + PI;
+            }
         }
         Ok(())
     }
@@ -3660,6 +3674,71 @@ END-ISO-10303-21;
             matches!(&e, Error::Unsupported { entity, id: 5 } if entity == "TOROIDAL_SURFACE"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn seamless_partial_turn_concave_torus_face_reads() {
+        // oracle: plan #1569 (#1404); a hand-written concave fillet face on the torus R 10, r 2: u in
+        // [0, pi/2], v in [3 pi/4, 5 pi/4], so its rims straddle the default cut at v = pi. Four edges, none used
+        // twice (no seam): two circles of constant v, two tube arcs of constant u. The tube cut goes opposite
+        // the samples' circular mean (v = pi), so the face reads as a patch 90 degrees wide in v, not as closed.
+        let text = r####"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('x'),'2;1');
+FILE_NAME('t','2026-10-29T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = CARTESIAN_POINT('',(0.,0.,0.));
+#2 = DIRECTION('',(0.,0.,1.));
+#3 = DIRECTION('',(1.,0.,0.));
+#4 = AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5 = TOROIDAL_SURFACE('',#4,10.,2.);
+#10 = CARTESIAN_POINT('',(0.,0.,1.4142135623730951));
+#11 = AXIS2_PLACEMENT_3D('',#10,#2,#3);
+#12 = CIRCLE('',#11,8.585786437626905);
+#13 = CARTESIAN_POINT('',(0.,0.,-1.4142135623730951));
+#14 = AXIS2_PLACEMENT_3D('',#13,#2,#3);
+#15 = CIRCLE('',#14,8.585786437626905);
+#16 = CARTESIAN_POINT('',(10.,0.,0.));
+#17 = DIRECTION('',(0.,-1.,0.));
+#18 = AXIS2_PLACEMENT_3D('',#16,#17,#3);
+#19 = CIRCLE('',#18,2.);
+#20 = CARTESIAN_POINT('',(0.,10.,0.));
+#21 = DIRECTION('',(1.,0.,0.));
+#22 = DIRECTION('',(0.,1.,0.));
+#23 = AXIS2_PLACEMENT_3D('',#20,#21,#22);
+#24 = CIRCLE('',#23,2.);
+#30 = CARTESIAN_POINT('',(8.585786437626905,0.,1.4142135623730951));
+#31 = CARTESIAN_POINT('',(8.585786437626905,0.,-1.4142135623730951));
+#32 = CARTESIAN_POINT('',(0.,8.585786437626905,1.4142135623730951));
+#33 = CARTESIAN_POINT('',(0.,8.585786437626905,-1.4142135623730951));
+#34 = VERTEX_POINT('',#30);
+#35 = VERTEX_POINT('',#31);
+#36 = VERTEX_POINT('',#32);
+#37 = VERTEX_POINT('',#33);
+#40 = EDGE_CURVE('',#34,#36,#12,.T.);
+#41 = EDGE_CURVE('',#36,#37,#24,.T.);
+#42 = EDGE_CURVE('',#35,#37,#15,.T.);
+#43 = EDGE_CURVE('',#34,#35,#19,.T.);
+#50 = ORIENTED_EDGE('',*,*,#40,.T.);
+#51 = ORIENTED_EDGE('',*,*,#41,.T.);
+#52 = ORIENTED_EDGE('',*,*,#42,.F.);
+#53 = ORIENTED_EDGE('',*,*,#43,.F.);
+#54 = EDGE_LOOP('',(#50,#51,#52,#53));
+#55 = FACE_BOUND('',#54,.T.);
+#56 = ADVANCED_FACE('',(#55),#5,.F.);
+#60 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#64)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#61,#62,#63)) REPRESENTATION_CONTEXT('c','3D') );
+#61 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#62 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#63 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#64 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#61,'distance_accuracy_value','x');
+ENDSEC;
+END-ISO-10303-21;
+"####;
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        solid_over(&g).face(56).unwrap();
     }
 
     #[test]
