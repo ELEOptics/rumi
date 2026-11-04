@@ -106,6 +106,40 @@ impl<'a> Geometry<'a> {
         }
     }
 
+    /// The distance uncertainty, in mm, that representation context `ctx` declares: the first
+    /// `UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(v), ..)` its `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` lists,
+    /// times the context's own length unit. `None` when `ctx` declares none, or has no units to convert by.
+    pub(crate) fn context_uncertainty(&self, ctx: u64) -> Option<f64> {
+        let part = self
+            .by_id
+            .get(&ctx)?
+            .parts
+            .iter()
+            .find(|p| p.name == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")?;
+        let Some(P::List(refs)) = part.params.first() else {
+            return None;
+        };
+        let length = self.context(ctx).ok()??.length;
+        refs.iter().find_map(|r| {
+            let P::Ref(id) = r else { return None };
+            let m = self
+                .by_id
+                .get(id)?
+                .parts
+                .iter()
+                .find(|p| p.name == "UNCERTAINTY_MEASURE_WITH_UNIT")?;
+            let Some(P::Typed(_, v)) = m.params.first() else {
+                return None;
+            };
+            let value = match v.as_slice() {
+                [P::Real(x)] => *x,
+                [P::Int(x)] => *x as f64,
+                _ => return None,
+            };
+            (value.is_finite() && value > 0.0).then_some(value * length)
+        })
+    }
+
     fn units_err(detail: &str) -> Error {
         Error::Units {
             detail: detail.into(),

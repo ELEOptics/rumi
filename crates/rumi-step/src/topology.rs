@@ -272,14 +272,25 @@ fn read_with(
                         }
                     }
                 }
+                // The ceiling is the larger of the caller's and the uncertainty the solid's own context declares
+                // (the first of the representations listing it that declares one); the value is not reported.
+                let ceiling = listing[&item]
+                    .iter()
+                    .find_map(|rep| match ix.get(rep)?.parts.first()?.params.get(2) {
+                        Some(P::Ref(c)) => index.context_uncertainty(*c),
+                        _ => None,
+                    })
+                    .map(|mm| DistTol::new(Length::new(mm)))
+                    .filter(|u| *u > tolerance)
+                    .unwrap_or(tolerance);
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
-                            solid(&g, item, tolerance, heal, checker.clone())?
+                            solid(&g, item, tolerance, ceiling, heal, checker.clone())?
                         }
-                        _ => solid(&g, item, tolerance, heal, checker.clone())?,
+                        _ => solid(&g, item, tolerance, ceiling, heal, checker.clone())?,
                     };
                     reports.push(report);
                     solids.push(StepSolid {
@@ -776,6 +787,7 @@ fn solid(
     g: &Geometry,
     id: u64,
     tol: DistTol,
+    ceiling: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
 ) -> Result<(Brep, HealReport, Vec<u64>), Error> {
@@ -786,7 +798,7 @@ fn solid(
     let mut s = Solid {
         g,
         ix,
-        b: BrepBuilder::new(checker).with_ceiling(tol),
+        b: BrepBuilder::new(checker).with_ceiling(ceiling),
         tol,
         healed: HashMap::new(),
         vertices: HashMap::new(),
@@ -2975,6 +2987,98 @@ END-ISO-10303-21;
             .find(|v| v.point == m.after)
             .expect("moved vertex");
         assert_eq!(v.tolerance, IMPORT_BOOLEAN, "moved, not widened");
+    }
+
+    /// The cap fixture with vertex #21 raised to `z`, its length unit replaced by `unit` (a `#901` line) and its
+    /// uncertainty by `uncertainty` (`None` drops the declaration), `extra` appended before `ENDSEC`.
+    fn cap_declaring(unit: &str, uncertainty: Option<&str>, z: &str, extra: &str) -> String {
+        let mut s = bspline_cap_step().replacen(
+            "#21 = CARTESIAN_POINT('',(0.,0.,10.));",
+            &format!("#21 = CARTESIAN_POINT('',(0.,0.,{z}));"),
+            1,
+        );
+        s = s.replacen(
+            "#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
+            unit,
+            1,
+        );
+        s = match uncertainty {
+            Some(u) => s.replacen("LENGTH_MEASURE(1.E-07)", &format!("LENGTH_MEASURE({u})"), 1),
+            None => s.replacen("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) ", "", 1),
+        };
+        s.replacen("ENDSEC;\nEND-ISO", &format!("{extra}ENDSEC;\nEND-ISO"), 1)
+    }
+
+    const MM: &str = "#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+    const INCH: &str = "#901 = ( CONVERSION_BASED_UNIT('INCH',#9001) LENGTH_UNIT() NAMED_UNIT(#9002) );\n\
+        #9001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#9003);\n\
+        #9002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+        #9003 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+
+    fn ceiling_refused(r: Result<StepModel, Error>) -> Option<f64> {
+        match r {
+            Err(Error::Brep(rumi_brep::BrepError::ToleranceAboveCeiling { ceiling, .. })) => {
+                Some(ceiling.length().value())
+            }
+            Err(e) => panic!("{e}"),
+            Ok(_) => None,
+        }
+    }
+
+    #[test]
+    fn the_declared_uncertainty_sets_the_import_ceiling() {
+        // oracle: closed-form. Vertex #21 rises by `z` - 10 file units. An inch context declaring 0.002 in has a
+        // ceiling of 0.002 * 25.4 = 0.0508 mm: a 0.0001 in (0.00254 mm) gap passes, a 0.003 in (0.0762 mm) one
+        // does not (and a ceiling left unconverted at 0.002 mm would refuse the first).
+        let ok = cap_declaring(INCH, Some("0.002"), "10.0001", "");
+        let r = read(ok.as_bytes(), IMPORT_BOOLEAN, BrepChecks);
+        assert_eq!(ceiling_refused(r), None, "0.00254 mm under 0.0508 mm");
+        let h = read_healed(
+            ok.as_bytes(),
+            IMPORT_BOOLEAN,
+            rumi_core::tolerance::IMPORT_HEAL,
+            BrepChecks,
+        );
+        assert!(h.is_ok(), "read_healed takes the same ceiling");
+        let bad = cap_declaring(INCH, Some("0.002"), "10.003", "");
+        let c = ceiling_refused(read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert!(
+            (c.expect("refused") - 0.0508).abs()
+                <= rumi_core::tolerance::BREP_DEFAULT.length().value(),
+            "ceiling {c:?}"
+        );
+
+        // 1e-7 mm is below the caller's: IMPORT_BOOLEAN stays.
+        let tiny = cap_declaring(MM, Some("1.E-07"), "10.01", "");
+        let c = ceiling_refused(read(tiny.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert_eq!(c, Some(IMPORT_BOOLEAN.length().value()));
+
+        // No uncertainty declared: the caller's.
+        let none = cap_declaring(MM, None, "10.01", "");
+        let c = ceiling_refused(read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert_eq!(c, Some(IMPORT_BOOLEAN.length().value()));
+    }
+
+    #[test]
+    fn the_solids_context_uncertainty_wins_over_another_contexts() {
+        // oracle: closed-form. Context #910 is not the solid's; its uncertainty (1 mm / 1e-7 mm) must not count.
+        let other = |u: &str| {
+            format!(
+                "#910 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#911)) \
+                 GLOBAL_UNIT_ASSIGNED_CONTEXT((#901,#902,#903)) REPRESENTATION_CONTEXT('Other','') );\n\
+                 #911 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({u}),#901,'distance_accuracy_value','');\n"
+            )
+        };
+        let wide_other = cap_declaring(MM, Some("1.E-07"), "10.0025", &other("1.0"));
+        let c = ceiling_refused(read(wide_other.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert_eq!(
+            c,
+            Some(IMPORT_BOOLEAN.length().value()),
+            "the other context's 1 mm ignored"
+        );
+        let wide_own = cap_declaring(MM, Some("0.02"), "10.0025", &other("1.E-07"));
+        let r = read(wide_own.as_bytes(), IMPORT_BOOLEAN, BrepChecks);
+        assert_eq!(ceiling_refused(r), None, "the solid's 0.02 mm wins");
     }
 
     #[test]
