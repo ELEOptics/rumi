@@ -454,6 +454,9 @@ fn onshape_records_match_the_solids_one_to_one() {
 /// Plan #1569 O2: a cone with radius 0 at its placement (Gmsh `occ` `addCone`, `fixtures/step/apex.py`) reads: its
 /// face and edge counts, bbox, area and volume match the `step_import` records, and it validates.
 ///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0029 classes a solid with a fitted pcurve (the base disk's
+/// circle pcurve on its plane) at that tier.
+///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/apex.oracle.json`, `apex.mass.json`, ADR-0004)
 #[test]
 #[ignore = "#1577: apex.step (#1574) and the apex cone read (#1576) land first"]
@@ -492,7 +495,7 @@ fn apex_matches_the_oracle() {
         centroid: m.centroid,
     };
     assert!(
-        mass_within(&got, &want, MASS_OCCT_REL.ratio().value()),
+        mass_within(&got, &want, MASS_OCCT_BSPLINE_REL.ratio().value()),
         "{stem}: {got:?} vs {want:?}"
     );
 }
