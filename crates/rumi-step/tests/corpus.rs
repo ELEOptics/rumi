@@ -149,7 +149,9 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
     let Ok(summary) = model.summary() else {
         return Outcome::Mismatched("counts");
     };
-    if summary.free_curves != record.free_curves {
+    // Spec E3-06, Free curves: compared to the file's `GEOMETRIC_CURVE_SET` count, not to the record (which has 0).
+    let text = String::from_utf8_lossy(bytes);
+    if summary.free_curves != text.matches("GEOMETRIC_CURVE_SET").count() {
         return Outcome::Mismatched("free_curves");
     }
     if summary.solids.len() != record.volumes.len() || summary.solids.len() != masses.volumes.len()
@@ -157,8 +159,8 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         return Outcome::Mismatched("solids");
     }
     // A B-spline face is compared at the tessellation box (spec E3-06), as `cooke_matches_the_oracle` does.
-    let text = String::from_utf8_lossy(bytes);
-    let bspline = text.contains("B_SPLINE_SURFACE");
+    // So is a torus: OCCT's `bbox` for it is a loose bound (FTC 11 rb: record 34.095, tessellation 31.5).
+    let bspline = text.contains("B_SPLINE_SURFACE") || text.contains("TOROIDAL_SURFACE");
     let (tess, loose) = (
         ORACLE_BBOX_TESS.length().value(),
         ORACLE_BBOX.length().value(),
@@ -591,6 +593,67 @@ fn scores_occt_refused_and_mismatched() {
         ("triplet.step".into(), Outcome::Mismatched("area"))
     );
     assert_eq!(outcomes[2], ("x.step".into(), Outcome::OcctRefused));
+}
+
+/// A file with a `GEOMETRIC_CURVE_SET` and a record of 0 free curves scores past `free_curves`: the count is
+/// compared to the file's sets, not to the record.
+///
+/// oracle: spec E3-06, Free curves (`agent_docs/specs/E3-06-step-reader.md`): `bar` plus one curve set is 1
+#[test]
+fn free_curves_are_compared_to_the_curve_sets() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let text = std::fs::read_to_string(src.join("bar.step")).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let with_set = format!(
+        "{}#9000 = GEOMETRIC_CURVE_SET('None',());\n{}",
+        &text[..at],
+        &text[at..]
+    );
+    assert_eq!(
+        score_model(&src, "bar", with_set.as_bytes()),
+        Outcome::Matched
+    );
+}
+
+/// A torus solid whose record `bbox` is OCCT's loose bound and whose `tessellation_bbox` is the exact box
+/// scores `Matched`, as the B-spline files do.
+///
+/// oracle: metamorphic (`bar` with an unreferenced `TOROIDAL_SURFACE` entity; its record `bbox` widened by
+/// 2.6 mm per side as FTC 11 rb's is, `tessellation_bbox` left exact)
+#[test]
+fn torus_file_is_scored_at_the_tessellation_box() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-torus");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for ext in ["oracle.json", "mass.json"] {
+        std::fs::copy(
+            src.join(format!("bar.{ext}")),
+            tier.join(format!("bar.{ext}")),
+        )
+        .unwrap();
+    }
+    let path = tier.join("bar.oracle.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for (side, sign) in [("min", -1.0), ("max", 1.0)] {
+        for a in 0..3 {
+            let v = json["volumes"][0]["bbox"][side][a].as_f64().unwrap();
+            json["volumes"][0]["bbox"][side][a] = serde_json::json!(v + sign * 2.6);
+        }
+    }
+    std::fs::write(&path, json.to_string()).unwrap();
+    let text = std::fs::read_to_string(src.join("bar.step")).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let torus = format!(
+        "{}#9000 = TOROIDAL_SURFACE('',#11,10.,2.);\n{}",
+        &text[..at],
+        &text[at..]
+    );
+    assert_eq!(
+        score_model(&tier, "bar", torus.as_bytes()),
+        Outcome::Matched
+    );
 }
 
 #[test]
