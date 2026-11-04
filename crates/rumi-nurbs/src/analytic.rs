@@ -259,7 +259,8 @@ pub fn cylinder_patch(
 
 /// A cone patch about the frame's z axis: radius `radius` at height 0, growing by
 /// `tan(half_angle)` per unit height (the STEP convention); `half_angle` in `(-pi/2, pi/2)`.
-/// The radius must stay positive over `height`. `u` is the angle, `v` the height.
+/// `radius` is 0 or positive, and the radius must stay positive over `height` (a radius-0 cone patch
+/// stops short of its apex). `u` is the angle, `v` the height.
 pub fn cone_patch(
     frame: &Frame,
     radius: Length,
@@ -267,7 +268,11 @@ pub fn cone_patch(
     angle: (Param, Param),
     height: (Length, Length),
 ) -> Result<Surface, Error> {
-    let r = check_radius(radius)?;
+    let r = if radius.value() == 0.0 {
+        0.0
+    } else {
+        check_radius(radius)?
+    };
     let ha = half_angle.value();
     if !(ha.is_finite() && ha.abs() < FRAC_PI_2) {
         return Err(bad(format!("half angle {ha} is outside (-pi/2, pi/2)")));

@@ -836,9 +836,8 @@ fn cone_surface(
         (apex, hi)
     } else if reaches(hi, apex) {
         (lo, apex)
-    } else if radius.value() == 0.0 {
-        (lo, hi)
     } else {
+        // A radius-0 cone short of its apex, or a positive radius that does not reach it.
         return cone_patch(frame, radius, half, angle, height);
     };
     let z = frame.z_axis;
@@ -1520,6 +1519,25 @@ mod tests {
         );
         let e = Geometry::new(&f).unwrap().quadric(4).unwrap_err();
         assert!(matches!(e, Error::BadParameter { id: 4, .. }), "{e:?}");
+    }
+
+    // oracle: closed-form, a radius-0 cone of half angle atan(0.5) has radius 2.5 mm at height 5 and 5 mm at height 10;
+    // `v` stays the height above the placement (CTC 4 e1 face #16450, a countersink frustum).
+    #[test]
+    fn cone_frustum_on_a_radius_zero_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let s = g.cone(4, u, (Length::new(5.0), Length::new(10.0))).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        for (v, r) in [(5.0, 2.5), (10.0, 5.0)] {
+            let p = s.evaluate(Param::new(0.0), Param::new(v)).unwrap();
+            assert!((p.x.value().hypot(p.y.value()) - r).abs() < tol, "{p:?}");
+            assert!((p.z.value() - v).abs() < tol, "{p:?}");
+        }
     }
 
     // oracle: spec ISO 10303-42 `conical_surface`: radius at the placement, growing by tan(semi_angle) per mm.
