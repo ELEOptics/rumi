@@ -3945,8 +3945,8 @@ END-ISO-10303-21;
 
     #[test]
     fn band_guard_leaves_a_hole_that_is_not_a_circle_about_the_axis() {
-        // oracle: spec E3-06, "The seamless band" (plan #1569, #1647): the lone closed edge of a band is the
-        // circle about the axis; a closed hole of radius 2 centred off the axis is a hole in a wall.
+        // oracle: plan #1569 item #1647 (spec E3-06's band bullet does not say "about the axis"): the lone
+        // closed edge of a band is the circle about the axis; a closed hole of radius 2 centred off the axis is a hole in a wall.
         let step = edited(
             banded_cylinder_step(12),
             &[
