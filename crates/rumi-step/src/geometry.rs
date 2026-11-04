@@ -1520,7 +1520,7 @@ mod tests {
         );
     }
 
-    // oracle: closed-form, a cone of half angle atan(0.5) placed at its apex (radius 0) is 2.5 mm across at height 5;
+    // oracle: closed-form, a cone of half angle atan(0.5) placed at its apex (radius 0) has a radius of 2.5 mm at height 5;
     // the same cone placed at radius 2 reaches its apex 4 mm below the placement, where `v` is the height above it.
     #[test]
     fn cone_at_its_apex_is_the_apex_cone() {

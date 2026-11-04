@@ -3243,7 +3243,8 @@ END-ISO-10303-21;
 
     #[test]
     fn cone_with_radius_of_minus_29_picometres_reads_as_zero() {
-        // oracle: spec E3-06, "The apex cone": |r| <= COINCIDENT is read as 0 (STC 7's -2.9e-11 mm).
+        // oracle: spec E3-06, "The apex cone": |r| <= COINCIDENT is read as 0 (STC 7's -2.9e-11 mm, about 29 femtometres;
+        // the test name's "picometres" is wrong, and renaming it is ADR-0011's).
         assert_apex_cone(&apex_step(|t| {
             let u = t.replace(
                 "CONICAL_SURFACE('',#32,0.,",
