@@ -153,6 +153,9 @@ Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CT
 | [#1642] | `full_turn` reads each arc's sweep from the arc (CR [#1641]) | the circle's sense and the trim's direction, or an interior sample as `classify` does, because an exact half-turn arc's sign is unknown from its endpoints (CTC 3 rc's strip on cylinder `#125` read as a full turn after [#932]); considered special-casing ±π in `wrap` (the sign stays unknown) | `crates/rumi-step/src/topology.rs` | a two-half-arc strip on a cylinder reads | [#932] |
 | [#1640] | README: seamless two-circle faces (CR [#1639]) | the three lines say the torus and the split second circle, because [#1581] made the reader take them (stale doc); considered folding it into [#1581] (already committed) | `crates/rumi-step/README.md` | none (a doc edit) | [#1581] |
 | [#1582] | Unskip O3 (M2 part) | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
+| [#1649] | `synthesise_seam`'s split branch through `expand_splits` (CR [#1646], review M2 round 1) | a one-trim `Bound` through `expand_splits`, then `rotate_left(1)`, in the reviewer's sketch, because the branch writes the halves' order and sense out again; considered leaving the copy | `crates/rumi-step/src/topology.rs` | (refactor: the split and band tests) | [#1582] |
+| [#1647] | `band_beside_circle` only on bands; a closed trim's sweep ±2π (review M2 round 1, finding 5) | `Ok(None)` for a bound that uses an edge twice or a lone closed edge not a `CIRCLE` about the axis, and a closed trim's sweep from the curve's sense, because the guard refuses a partial wall with a hole that read before [#932]; considered leaving it (no corpus face has the form) | `crates/rumi-step/src/topology.rs` | a seamed bound is no full turn; a wall with a hole is not refused | [#1649] |
+| [#1650] | README: the seamless band and `ELLIPSE` in Covered (CR [#1644], review M2 round 1) | one sentence for the band and `ELLIPSE` on the Covered line, because [#932] made the reader take the band and [#1640] named only the two circles (stale doc); considered folding it into the band-split item (that waits on the user) | `crates/rumi-step/README.md` | none (a doc edit) | [#1647] |
 
 ### M3: Tori, off-surface edges and the scoreboard GitHub: `P1569 M3: Tori, off-surface edges and scoreboard`
 
@@ -219,6 +222,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: CR [#1636] accepted on [#1637] as [#1638] in M2, before [#1581] (row: changing an oracle or acceptance test, user).
 - 2026-11-04 headless: stale-doc CR [#1639] (`rumi-step` README misses the torus and split circles, noticed on [#1581]) accepted as [#1640] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: CR [#1641] ([#932]'s `full_turn` refuses CTC 3 rc's half-turn strip, found by [#1582]'s unskip) accepted as [#1642] in M2, before [#1582] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 headless: review M2 round 1, 4 blocking: CR [#1644] (README band) accepted as [#1650] and CR [#1646] (split branch duplicates `expand_splits`) accepted as [#1649] (row: Split, CR triage, commit order, wave dispatch); CR [#1643] (the band needs the circle split; spec E3-06) and CR [#1645] (spec, `ORACLE_BBOX_TESS` doc and the ADR-0011 note) are Core, the user's; backlog [#1647] into M2 (row: milestone acceptance within the plan); [#1648] stays a plain issue.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -301,6 +305,14 @@ Proves: O3, O4, O5
 [#1640]: https://github.com/ELEOptics/rumi/issues/1640
 [#1641]: https://github.com/ELEOptics/rumi/issues/1641
 [#1642]: https://github.com/ELEOptics/rumi/issues/1642
+[#1643]: https://github.com/ELEOptics/rumi/issues/1643
+[#1644]: https://github.com/ELEOptics/rumi/issues/1644
+[#1645]: https://github.com/ELEOptics/rumi/issues/1645
+[#1646]: https://github.com/ELEOptics/rumi/issues/1646
+[#1647]: https://github.com/ELEOptics/rumi/issues/1647
+[#1648]: https://github.com/ELEOptics/rumi/issues/1648
+[#1649]: https://github.com/ELEOptics/rumi/issues/1649
+[#1650]: https://github.com/ELEOptics/rumi/issues/1650
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
