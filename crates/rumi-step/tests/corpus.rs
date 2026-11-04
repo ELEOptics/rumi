@@ -710,7 +710,6 @@ fn originating_system_is_the_sixth_parameter() {
 /// O3 (M2 part, plan 1569): NIST CTC 3 rc, whose seamless cylinders and ellipse edges M2 reads, scores `Matched`
 /// and every solid's `validate()` passes.
 #[test]
-#[ignore = "#1582: M2 reads the ellipse and seamless periodic faces"]
 fn cylinder_file_matches() {
     // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_03_asme1_rc.stp`
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
