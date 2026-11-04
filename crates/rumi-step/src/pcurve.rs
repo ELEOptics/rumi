@@ -133,8 +133,8 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 /// by whole periods of a closed direction to lie within half a period of `start` when given.
 ///
 /// A sample at a pole or apex has no `u` of its own (the Jacobian is singular there): it takes `v` of the pole
-/// and the `u` of its neighbouring sample on the same edge, the previous one, else the next (spec E3-06, "The
-/// apex cone"), so a generator through the apex is a straight pcurve of constant `u`.
+/// and the `u` of its neighbouring sample on the same edge, the previous one, else the next (spec E3-06,
+/// "Pcurves" step 2), so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
     let tol = trim.tolerance.value();
     let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn pole_samples_take_the_u_of_a_neighbouring_sample() {
-        // oracle: spec E3-06, "The apex cone": a pole sample has v of the pole and the u of the previous
+        // oracle: spec E3-06, "Pcurves" step 2: a pole sample has v of the pole and the u of the previous
         // sample, else the next. S(u, v) = v * ((1 - u) (10, 0, 0) + u (0, 10, 0)) has its v = 0 row at the
         // origin; the edge leaves the origin along u = 1/2 to (5, 5, 0) and returns, so S(1/2, v) = v (5, 5, 0)
         // and the samples at s = k/4 sit at v = 0, 3/4, 1, 3/4, 0.
