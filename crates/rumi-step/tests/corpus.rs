@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rumi_core::tolerance::{
     IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_TESS,
 };
-use rumi_validate::BrepChecks;
+use rumi_validate::{BrepChecks, Validate};
 
 mod common;
 use common::{
@@ -607,4 +607,21 @@ fn originating_system_is_the_sixth_parameter() {
         "(unknown)"
     );
     assert_eq!(originating_system("no header"), "(none)");
+}
+
+/// O3 (M2 part, plan 1569): NIST CTC 3 rc, whose seamless cylinders and ellipse edges M2 reads, scores `Matched`
+/// and every solid's `validate()` passes.
+#[test]
+#[ignore = "#1582: M2 reads the ellipse and seamless periodic faces"]
+fn cylinder_file_matches() {
+    // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_03_asme1_rc.stp`
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let stem = "nist_ctc_03_asme1_rc";
+    let bytes = std::fs::read(dir.join(format!("{stem}.stp"))).unwrap();
+    assert_eq!(score_model(&dir, stem, &bytes), Outcome::Matched);
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    for solid in &model.solids {
+        let report = solid.brep.validate();
+        assert!(report.is_pass(), "{report}");
+    }
 }
