@@ -1627,7 +1627,7 @@ impl Solid<'_> {
     }
 
     /// Pre-pass for one face: when it is a seamless periodic face whose circles differ in angle, record the
-    /// split of its second circle, so every face using that edge (whichever is built first) uses its halves.
+    /// split of its second circle (or, beside a seamless band, its closed circle at the first arc's start angle), so every face using that edge (whichever is built first) uses its halves.
     fn plan_split(&mut self, id: u64) -> Result<(), Error> {
         const F: &str = "ADVANCED_FACE";
         let fps = entity(self.ix, id, F)?;
@@ -1685,7 +1685,8 @@ impl Solid<'_> {
     /// circle's vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "The seamless periodic
     /// face"). When the second circle's vertex has another angle the seam ends on that circle at the first
     /// angle and splits it there ([`Self::plan_split`]); the loop runs the second circle's two parts from
-    /// that point. `None` when the face is not that form; circles at one height are [`Error::Unsupported`]
+    /// that point. Beside a seamless band the seam runs at the first arc's start angle instead, and it is the
+    /// closed circle (the loop's first part) that is split there. `None` when the face is not that form; circles at one height are [`Error::Unsupported`]
     /// naming the surface.
     fn synthesise_seam(
         &mut self,
