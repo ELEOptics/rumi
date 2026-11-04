@@ -3,7 +3,7 @@
 - Status: approved 2026-10-16 ([#868])
 - Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
-- Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approves it on [#1573] (ADR-0012)
+- Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -102,7 +102,7 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `RATIONAL_B_SPLINE_CURVE`, `RATIONAL_B_SPLINE_SURFACE` (complex instances: `B_SPLINE_*`, `*_WITH_KNOTS` and `RATIONAL_B_SPLINE_*` parts) | `rational.step` (plan [#1366] O3) | `Curve3D::new`, `Surface::new` with one weight per control point; degree and points from the `B_SPLINE_*` part, multiplicities and knots from the `*_WITH_KNOTS` part, weights from the `RATIONAL_B_SPLINE_*` part. A weight list whose shape differs from the control net, or a weight <= 0, is `BadParameter` (checked before the constructor) |
 | `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
-| `VERTEX_LOOP` | sphere | as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole, and (plan [#1569]) as the lone bound of a `CONICAL_SURFACE` face whose vertex is the cone's apex ("Poles, seams, the whole sphere"); anywhere else `Unsupported` |
+| `VERTEX_LOOP` | sphere | as the lone bound of a whole `SPHERICAL_SURFACE` face with its vertex at a pole, and (plan [#1569]) on a `CONICAL_SURFACE` face as the bound beside a rim bound, its vertex the cone's apex ("The apex cone"; CTC 1 rd face #370, CTC 2 ap203 faces #1202 and #1347); a lone `VERTEX_LOOP` on a cone, or anywhere else, is `Unsupported` |
 | `ADVANCED_BREP_SHAPE_REPRESENTATION`, `SHAPE_DEFINITION_REPRESENTATION`, `PRODUCT_DEFINITION_SHAPE`, `PRODUCT_DEFINITION`, `PRODUCT_DEFINITION_FORMATION`, `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`, `PRODUCT` | all; the `..._WITH_SPECIFIED_SOURCE` spelling is the Cooke's 45 formations | product name and the solids of a part; the `..._WITH_SPECIFIED_SOURCE` formation is read exactly as `PRODUCT_DEFINITION_FORMATION` (its extra `make_or_buy` parameter is read past) |
 | `SHAPE_REPRESENTATION` + `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) in the AP242 solid chain: `SHAPE_DEFINITION_REPRESENTATION` → `SHAPE_REPRESENTATION` → plain SRR → `ADVANCED_BREP_SHAPE_REPRESENTATION` | Cooke (#44-#48, e.g. `SHAPE_REPRESENTATION_RELATIONSHIP('','',#3837,#44)`) | an SRR from an SDR's `SHAPE_REPRESENTATION` to an ABSR yields that ABSR's solids, named from the SDR's product |
 | `SHAPE_REPRESENTATION_RELATIONSHIP` (plain) whose `rep_1` is the `ADVANCED_BREP_SHAPE_REPRESENTATION` and `rep_2` the SDR's `SHAPE_REPRESENTATION` (ABSR first) | FTC 7 rd, FTC 10 rb, FTC 11 rb, CTC 4 AP242 (plan [#1449]) | the same join as the row above, in either order: ISO 10303-43 gives a `REPRESENTATION_RELATIONSHIP` no direction for this use, so whichever of `rep_1`, `rep_2` is the ABSR yields its solids, named from the SDR's product |
@@ -129,8 +129,7 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
   spell one unit two ways (an inch as 25.4 mm beside an inch as 2.54 cm) are `Units`: a conservative refusal no corpus
   file hits, and no tolerance is added for it. "First unit complex in file order" is never the rule for a context
   that assigns units: a conversion-based unit and the SI unit its measure names are both `LENGTH_UNIT` complexes.
-  One fallback (plan [#1569], [#1514]; the code's behaviour, stated; the user may instead order a `Units` refusal
-  on [#1573]): when every solid-holding representation's context is `$`, dangling or not unit-assigning, the
+  One fallback (plan [#1569], [#1514]; the code's behaviour, stated): when every solid-holding representation's context is `$`, dangling or not unit-assigning, the
   scale is that of the first `LENGTH_UNIT` complex in file order and the angle scale that of the first
   `PLANE_ANGLE_UNIT`, and the read has no declared uncertainty (the ceiling stays the caller's).
 - Length: `SI_UNIT(.MILLI.,.METRE.)` scales by 1; `SI_UNIT($,.METRE.)` by 1000 (the Cooke is in metres); `.CENTI.` by
@@ -199,14 +198,14 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   pole, seam reversed).
 - The apex cone (plan [#1569]). A `CONICAL_SURFACE` face reaches the apex row `h = -r / tan(semi_angle)` (`h` the
   height above the placement, `r` its radius there) in two forms, both read as a cone whose apex is a pole: radius 0
-  at the placement (Gmsh's `addCone(0,0,0, 0,0,10, 0, 5)`: two generator edges meeting at the apex vertex), or a
-  positive radius whose lone bound is a `VERTEX_LOOP` at the apex. A radius with `|r| <= COINCIDENT` (STC 7's
+  at the placement (Gmsh's `addCone(0,0,0, 0,0,10, 0, 5)`: one seam generator edge used twice, `fixtures/step/apex.step` #58), or a
+  positive radius whose bounds are the rim and a `VERTEX_LOOP` at the apex. A radius with `|r| <= COINCIDENT` (STC 7's
   -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The patch is the exact NURBS
   cone `rumi_nurbs` builds from the ruled patch with radius 0 on exactly one row; the apex row collapses, so the pole
   rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
-  vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed (the rim
-  being the face's other bound, when present). A cone whose bound is a `VERTEX_LOOP` away from the apex is
-  `Unsupported`.
+  vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
+  rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
+  bound, is `Unsupported`.
 - Seam side. A pcurve on a periodic direction is unwrapped along its loop so each trim starts where the last
   ended (continuity, within the trims' `ParamTol`). A seam trim is at the u-end of the knot range the loop's
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
@@ -468,3 +467,4 @@ Gmsh path to `rumi-step`.
 [#1514]: https://github.com/ELEOptics/rumi/issues/1514
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
 [#1573]: https://github.com/ELEOptics/rumi/issues/1573
+[#1590]: https://github.com/ELEOptics/rumi/issues/1590
