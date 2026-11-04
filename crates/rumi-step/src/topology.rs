@@ -93,7 +93,9 @@ const BOX_MARGIN: f64 = 1.0;
 /// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
 const EDGE_SAMPLES: usize = 16;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
-/// tolerance and the builder's ceiling; `checker` goes to every `BrepBuilder::new` (ADR-0026).
+/// tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own
+/// context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared
+/// leaves `tolerance`; spec E3-06 "Inputs", ADR-0037). `checker` goes to every `BrepBuilder::new` (ADR-0026).
 /// An unreached solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
 pub fn read(
     bytes: &[u8],
@@ -113,7 +115,8 @@ pub struct HealedModel {
     pub reports: Vec<HealReport>,
 }
 
-/// [`read`] with healing (spec E3-10): each solid is built with ceiling `import`, its vertices' healed points
+/// [`read`] with healing (spec E3-10): each solid is built with ceiling `import`, or the uncertainty its context
+/// declares when that is larger, its vertices' healed points
 /// are computed from their B-spline edge ends and its `LINE` edges built through them, then
 /// `BrepBuilder::heal(heal)` moves each vertex within `heal` of its edges' ends before `build()`. The reports
 /// list what moved and what `build()` widened.
