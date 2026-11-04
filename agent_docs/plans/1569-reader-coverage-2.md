@@ -225,6 +225,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: review M2 round 1, 4 blocking: CR [#1644] (README band) accepted as [#1650] and CR [#1646] (split branch duplicates `expand_splits`) accepted as [#1649] (row: Split, CR triage, commit order, wave dispatch); CR [#1643] (the band needs the circle split; spec E3-06) and CR [#1645] (spec, `ORACLE_BBOX_TESS` doc and the ADR-0011 note) are Core, the user's; backlog [#1647] into M2 (row: milestone acceptance within the plan); [#1648] stays a plain issue.
 - 2026-11-04 headless: [#1649], [#1647] and [#1650] done; CR [#1643] escalated as [#1651] and CR [#1645] as [#1652] (row: not listed, one level up: user; an approved spec and an ADR are Core); M2 stays unticked until both are decided and review round 2 runs.
 - 2026-11-04 [#1651] (user): accept
+- 2026-11-04 [#1652] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
