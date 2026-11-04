@@ -212,6 +212,7 @@ Proves: O3, O4, O5
 - 2026-11-04 [#1632] (user): accept
 - 2026-11-04 headless: CR [#1631] accepted on [#1632] as [#1633] in M2, before [#1581] (row: changing an oracle or acceptance test, user).
 - 2026-11-04 headless: stale-doc CR [#1634] (`rumi-step` README misses `ELLIPSE`, noticed on [#1580]) accepted as [#1635] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 [#1637] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -287,6 +288,7 @@ Proves: O3, O4, O5
 [#1633]: https://github.com/ELEOptics/rumi/issues/1633
 [#1634]: https://github.com/ELEOptics/rumi/issues/1634
 [#1635]: https://github.com/ELEOptics/rumi/issues/1635
+[#1637]: https://github.com/ELEOptics/rumi/issues/1637
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
