@@ -192,6 +192,7 @@ Proves: O3, O4, O5
 - 2026-11-03 [#1611] (user): accept
 - 2026-11-03 headless: CR [#1606] accepted on [#1611] as [#1614] in M1, absorbing backlog [#1604] (row: not listed, one level up: user; an approved spec is Core).
 - 2026-11-03 headless: review M1 round 2, 1 blocking: CR [#1617] (spec "Pcurves" step 2 omits #1607's pole-sample rule) is Core, the user's; backlog [#1618], [#1620] into M1 (row: milestone acceptance within the plan); [#1619] and [#1621] (an ADR-0011 test change) stay plain issues.
+- 2026-11-03 [#1622] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -259,3 +260,4 @@ Proves: O3, O4, O5
 [#1617]: https://github.com/ELEOptics/rumi/issues/1617
 [#1618]: https://github.com/ELEOptics/rumi/issues/1618
 [#1620]: https://github.com/ELEOptics/rumi/issues/1620
+[#1622]: https://github.com/ELEOptics/rumi/issues/1622
