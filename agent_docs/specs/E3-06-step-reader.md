@@ -205,7 +205,9 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
   vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
   rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
-  bound, is `Unsupported`.
+  bound, is `Unsupported`. A partial-turn face bounded by two generators that meet at the apex vertex (CTC 2 e2, face
+  #2513) reads through the pole-sample rule of "Pcurves" step 2: each generator's apex sample takes the apex `v` and
+  the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
 - Seam side. A pcurve on a periodic direction is unwrapped along its loop so each trim starts where the last
   ended (continuity, within the trims' `ParamTol`). A seam trim is at the u-end of the knot range the loop's
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
@@ -269,7 +271,9 @@ has none. One path serves every file. For each non-singular trim:
    (reversed accounted for), so the pcurve is parametrised linearly in `s` over `trim.domain`.
 2. Invert each `p_k` onto the face's surface with `Surface::invert` (Piegl and Tiller §6.1). First guess: the best of a
    4-per-span grid of the surface; later guesses: the previous inverted point. A periodic direction is
-   unwrapped as above.
+   unwrapped as above. A sample within the edge tolerance of a pole is not inverted (the Jacobian is singular there, so
+   `u` is undefined): it takes the pole's `v` and the `u` of its neighbouring sample on the edge, the previous one
+   (the nearest earlier sample not at a pole), else the next.
 3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
    a plane is `circle_arc_2d`), else global interpolation (A9.2, degree 3, uniform `s` parameters).
 4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
