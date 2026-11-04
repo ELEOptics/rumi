@@ -3258,14 +3258,28 @@ END-ISO-10303-21;
     fn cone_of_positive_radius_closed_by_a_vertex_loop_at_the_apex_reads() {
         // oracle: spec E3-06, "The apex cone": a positive placement radius (5 mm at z = 10, half angle atan(0.5), so
         // the apex is at the origin) whose face holds the rim and a VERTEX_LOOP at the apex, with no seam edge.
+        // Each target must be present, so a drifted fixture fails here instead of passing on the seam form.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
         assert_apex_cone(&apex_step(|t| {
-            t.replace("#33 = CARTESIAN_POINT('',(0.,0.,0.));", "#33 = CARTESIAN_POINT('',(0.,0.,10.));")
-                .replace("CONICAL_SURFACE('',#32,0.,", "CONICAL_SURFACE('',#32,5.,")
-                .replace("EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))")
-                .replace(
-                    "ADVANCED_FACE('',(#18),#31,.T.);",
-                    "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
-                )
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,5.,",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            swap(
+                &t,
+                "ADVANCED_FACE('',(#18),#31,.T.);",
+                "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
+            )
         }));
     }
 
