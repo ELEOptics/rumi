@@ -73,6 +73,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 | [#932] | absorb | M2 reuse: CTC 5's seamless band |
 | [#1514] | absorb | M1: the spec amendment's Binding bullet; the code follows in M3's uncertainty item if the amendment says code |
 | [#1435] | absorb | M1: the spec amendment's tense |
+| [#1604] | absorb | M1: rides [#1614], CR [#1606]'s spec edit |
 | [#1524] | absorb | M3 reuse: the off-surface rule rewrites `pcurve.rs` |
 | [#1527] | absorb | M3 reuse, after [#1524] |
 | [#1481] | related | the free-curve record side; Deferred |
@@ -126,6 +127,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1602] | Apex `VERTEX_LOOP` test asserts its replaces applied (review finding 4) | an `assert!` before each `.replace`, as the −2.9e-11 test's `assert_ne!`, because a drifted fixture passes vacuously; considered leaving it (P3) | `crates/rumi-step/src/topology.rs` | the test itself | [#1607] |
 | [#1603] | One helper for the apex frame shift (review finding 5) | a private `frame_along_axis(frame, h)` used by `cone_surface` and `Quadric::at_apex`, because the block is written twice; considered leaving the copies | `crates/rumi-step/src/geometry.rs` | (refactor: the apex tests) | [#1608] |
 | [#1605] | Apex comments: femtometres, radius (review finding 7) | comments only, because renaming a test is ADR-0011's; considered renaming the tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/geometry.rs` | (comments) | [#1602], [#1603] |
+| [#1614] | E3-06's apex-cone text as the code reads it (CR [#1606]) | a spec edit: "a rim bound and a `VERTEX_LOOP` at the apex" for "lone bound", Gmsh's form "one seam generator used twice", and [#1604]'s approval issue and `Units` clause in the same edit, because the user accepted the CR on [#1611] and the spec is the record of what reads; considered a code change to read the lone `VERTEX_LOOP` (no corpus file holds it) | `agent_docs/specs/E3-06-step-reader.md` | (text; the docs site `--strict`) |  |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
 ### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
@@ -186,6 +188,7 @@ Proves: O3, O4, O5
 - 2026-11-03 headless: review M1 round 1, 3 blocking: CR [#1600] (the two-generator apex cone) accepted as [#1607] and CR [#1601] (a frustum on a radius-0 cone) accepted as [#1608], within M1's class (row: Split, CR triage, commit order, wave dispatch); CR [#1606] (the spec's apex text) is Core, the user's.
 - 2026-11-03 headless: backlog [#1602], [#1603], [#1605] into M1 (row: milestone acceptance within the plan); [#1604] (spec text, Core) stays a plain issue, proposed to ride CR [#1606].
 - 2026-11-03 [#1611] (user): accept
+- 2026-11-03 headless: CR [#1606] accepted on [#1611] as [#1614] in M1, absorbing backlog [#1604] (row: not listed, one level up: user; an approved spec is Core).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -242,6 +245,7 @@ Proves: O3, O4, O5
 [#1607]: https://github.com/ELEOptics/rumi/issues/1607
 [#1608]: https://github.com/ELEOptics/rumi/issues/1608
 [#1611]: https://github.com/ELEOptics/rumi/issues/1611
+[#1614]: https://github.com/ELEOptics/rumi/issues/1614
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#885]: https://github.com/ELEOptics/rumi/issues/885
