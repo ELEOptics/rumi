@@ -1678,33 +1678,17 @@ impl Solid<'_> {
                         id: sid,
                     });
                 }
-                let same_sense = self.edge(tb.edge)?.same_sense;
-                let [h0, h1] = self.halves[&tb.edge];
+                let [h0, _] = self.halves[&tb.edge];
                 let wv = self.edges[&h0].end;
                 // From the split point round the circle: the rest of it, then the part to the split point.
-                second = if tb.forward == same_sense {
-                    vec![
-                        RawTrim {
-                            edge: h1,
-                            forward: true,
-                        },
-                        RawTrim {
-                            edge: h0,
-                            forward: true,
-                        },
-                    ]
-                } else {
-                    vec![
-                        RawTrim {
-                            edge: h0,
-                            forward: false,
-                        },
-                        RawTrim {
-                            edge: h1,
-                            forward: false,
-                        },
-                    ]
-                };
+                let mut halves = [Bound {
+                    declared_outer: false,
+                    trims: vec![tb],
+                }];
+                self.expand_splits(&mut halves)?;
+                let [Bound { trims, .. }] = halves;
+                second = trims;
+                second.rotate_left(1);
                 (wv, w)
             }
         };
@@ -3570,6 +3554,37 @@ END-ISO-10303-21;
             let b = &m.solids[0].brep;
             passes("cylinder at differing angles", b);
             assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
+        }
+    }
+
+    #[test]
+    fn seamless_cylinder_split_bound_runs_circle_seam_halves_seam() {
+        // oracle: spec E3-06 as amended (plan #1569, #1581): the cylinder's bound is the first circle, the seam,
+        // the second circle's two halves from the split point round, the seam back; the loop is closed and the
+        // seam is one edge run both ways.
+        for top in ["(0.,10.,5.)", "(-10.,0.,5.)"] {
+            let step = edited(
+                seamless_cylinder_step(),
+                &[(
+                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                    &format!("#51 = CARTESIAN_POINT('',{top});"),
+                )],
+            );
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let b = &m.solids[0].brep;
+            let bounds: Vec<_> = b.loops().iter().filter(|l| l.trims.len() == 5).collect();
+            assert_eq!(bounds.len(), 1, "{top}");
+            let t: Vec<_> = bounds[0].trims.iter().map(|&id| b.trim(id)).collect();
+            for i in 0..5 {
+                assert_eq!(t[i].vertices[1], t[(i + 1) % 5].vertices[0], "{top}: {i}");
+            }
+            assert_eq!(t[1].edge, t[4].edge, "{top}: one seam edge");
+            assert_ne!(t[1].reversed, t[4].reversed, "{top}: seam run both ways");
+            let edges: HashSet<_> = [0, 1, 2, 3].map(|i| t[i].edge).into_iter().collect();
+            assert_eq!(edges.len(), 4, "{top}: circle, seam and two halves");
+            // The halves start at the split point, where the seam ends.
+            assert_eq!(t[1].vertices[1], t[2].vertices[0], "{top}");
+            assert_eq!(t[2].reversed, t[3].reversed, "{top}: halves run alike");
         }
     }
 
