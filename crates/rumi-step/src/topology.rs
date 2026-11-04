@@ -1467,15 +1467,15 @@ impl Solid<'_> {
         Ok(Some([out[0], out[1]]))
     }
 
-    /// True when the edge's curve stays at one distance from the surface's axis and one height: a circle
-    /// about the axis, to the import tolerance.
+    /// True when the edge's curve stays at one distance from the surface's axis and one height (in mm: a
+    /// torus's `v` is radians, scaled by `v_scale`): a circle about the axis, to the import tolerance.
     fn about_axis(&self, q: &Quadric, curve: &Curve3D) -> Result<bool, Error> {
         let tol = self.tol.length().value();
         let first = trim_point(curve, false, 0.0)?;
         let (r0, h0) = (q.lateral(first), q.coords(first)[1]);
         for k in 1..8 {
             let p = trim_point(curve, false, k as f64 / 8.0)?;
-            if (q.lateral(p) - r0).abs() > tol || (q.coords(p)[1] - h0).abs() > tol {
+            if (q.lateral(p) - r0).abs() > tol || (q.coords(p)[1] - h0).abs() * q.v_scale() > tol {
                 return Ok(false);
             }
         }
@@ -3336,6 +3336,54 @@ END-ISO-10303-21;
             split_at: HashMap::new(),
             halves: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn about_axis_measures_a_torus_height_in_mm_not_tube_radians() {
+        // oracle: by construction (review M2 round 2, finding 2): a torus (major 200, minor 100) and a circle
+        // of radius 300 tilted 1e-4 rad about X, so its tube angle varies by 3e-4 rad (under the 1e-3 mm
+        // tolerance read as radians) and its height by 3e-2 mm (over it), while its distance from the axis
+        // varies by 1.5e-6 mm. It is no circle about the axis.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mm = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let origin = Point3 {
+            x: Length::new(0.0),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        let torus = rumi_nurbs::Frame {
+            origin,
+            x_axis: mm(1.0, 0.0, 0.0),
+            z_axis: mm(0.0, 0.0, 1.0),
+        };
+        let q = Quadric::new(Shape::Torus(Length::new(200.0), Length::new(100.0)), torus);
+        let tilt = 1e-4_f64;
+        let tilted = rumi_nurbs::Frame {
+            origin,
+            x_axis: mm(1.0, 0.0, 0.0),
+            z_axis: mm(0.0, -tilt.sin(), tilt.cos()),
+        };
+        let curve = circle_arc_3d(
+            &tilted,
+            Length::new(300.0),
+            Param::new(0.0),
+            Param::new(TAU),
+        )
+        .unwrap();
+        assert!(!solid_over(&g).about_axis(&q, &curve).unwrap());
+        // The same circle untilted is about the axis.
+        let curve =
+            circle_arc_3d(&torus, Length::new(300.0), Param::new(0.0), Param::new(TAU)).unwrap();
+        assert!(solid_over(&g).about_axis(&q, &curve).unwrap());
     }
 
     #[test]
