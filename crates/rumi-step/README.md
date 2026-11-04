@@ -2,6 +2,7 @@
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
+`ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
 `Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
