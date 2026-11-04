@@ -136,7 +136,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- apex` green; the amended spec 
 | [#1627] | The plan's STEP face ids as code, not issue links (review M1 round 4, finding 1) | the ids as code spans and the two link definitions dropped, because the markdown hook links a bare `#n` and these are STEP entity ids; considered `face 2513` without the `#` (the spec's own spelling keeps it) | `agent_docs/plans/1569-reader-coverage-2.md` | (text: the two STEP face ids are code spans, not links) |  |
 | [#1577] | Unskip O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` |  | all above |
 
-### M2: Ellipse and the seamless periodic faces GitHub: `P1569 M2: Ellipse and seamless periodic faces`
+### M2: Ellipse and the seamless periodic faces ✅ done 2026-11-04 GitHub: `P1569 M2: Ellipse and seamless periodic faces`
 
 Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CTC 3 rc matched). Proves: O3 (part)
 
@@ -233,6 +233,8 @@ Proves: O3, O4, O5
 - 2026-11-04 [#1652] (user): accept
 - 2026-11-04 headless: CR [#1643] accepted on [#1651] as [#1653] and CR [#1645] accepted on [#1652] as [#1654] in M2 (row: not listed, one level up: user; answered on [#1651] and [#1652]).
 - 2026-11-04 headless: review M2 round 2, 0 blocking, CRs [#1643] and [#1645] resolved; backlog [#1655], [#1656], [#1657] into M2 (row: milestone acceptance within the plan); [#1658] stays a plain issue.
+- 2026-11-04 headless: [#1655], [#1656], [#1657] done; review M2 round 3: 0 blocking, nothing pulled in; CRs [#1630], [#1631], [#1634], [#1636], [#1639], [#1641], [#1643], [#1644], [#1645], [#1646] resolved.
+- 2026-11-04 headless: M2 accepted: O3 (M2 part) has a machine oracle (`reference` OCCT), `cylinder_file_matches` green (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
