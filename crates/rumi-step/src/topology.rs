@@ -703,6 +703,11 @@ fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
+/// The key in `Solid::edges` of half `k` (0 or 1) of the `n`th split edge: no `EDGE_CURVE` has this number.
+const fn half_key(n: usize, k: usize) -> u64 {
+    u64::MAX - 1 - 2 * n as u64 - k as u64
+}
+
 /// A face bound as the file states it.
 struct Bound {
     declared_outer: bool,
@@ -759,6 +764,12 @@ struct Solid<'a> {
     inner_loops: usize,
     /// `FACE_BOUND`s whose loops the edge-use repair reverses.
     reversed: HashSet<u64>,
+    /// Per closed `EDGE_CURVE` that a seamless periodic face splits (spec E3-06): the point it splits at. Every
+    /// face using the edge then uses its two halves ([`Solid::expand_splits`]).
+    split_at: HashMap<u64, Point3>,
+    /// Per split `EDGE_CURVE`, the `edges` keys of its halves, in the curve's sense: the part from the edge's
+    /// vertex to the split point, then the rest.
+    halves: HashMap<u64, [u64; 2]>,
 }
 
 fn solid(
@@ -784,11 +795,17 @@ fn solid(
         used_edges: HashSet::new(),
         inner_loops: 0,
         reversed: HashSet::new(),
+        split_at: HashMap::new(),
+        halves: HashMap::new(),
     };
     let reversed_loops = edge_use_repair(ix, &faces)?;
     s.reversed = reversed_loops.iter().copied().collect();
     if let Some(h) = heal {
         s.healed = healed_points(g, &faces, tol, h)?;
+    }
+    for f in &faces {
+        // A face that cannot be planned fails in its own pass below, with the error that names it.
+        let _ = s.plan_split(*f);
     }
     let mut ids = Vec::with_capacity(faces.len());
     for f in &faces {
@@ -955,10 +972,41 @@ impl Solid<'_> {
             let (ha, hz) = (healed(a_id, pa), healed(z_id, pz));
             let through = if same_sense { [ha, hz] } else { [hz, ha] };
             let curve = self.g.curve(geom, through[0], through[1])?;
-            let cid = self.b.add_curve3d(curve.clone());
-            let eid = self
-                .b
-                .add_edge_tol(cid, curve.domain(), [first, last], self.tol);
+            // A split edge is built as its two halves, in the curve's sense from its vertex (spec E3-06);
+            // the whole is never an `Edge`, so its `id` here is the first half's and no trim uses it.
+            let eid = if let Some(w) = self.split_at.get(&id).copied() {
+                let p = through[0];
+                let wv = self.b.add_vertex_tol(w, self.tol);
+                let n = self.halves.len();
+                let mut keys = [0; 2];
+                let mut first_half = None;
+                for (k, (from, to, ends)) in
+                    [(p, w, [a, wv]), (w, p, [wv, a])].into_iter().enumerate()
+                {
+                    let half = self.g.curve(geom, from, to)?;
+                    let hid = self.b.add_curve3d(half.clone());
+                    let eid = self.b.add_edge_tol(hid, half.domain(), ends, self.tol);
+                    keys[k] = half_key(n, k);
+                    first_half.get_or_insert(eid);
+                    self.edges.insert(
+                        keys[k],
+                        EdgeInfo {
+                            id: eid,
+                            curve: half,
+                            start: ends[0],
+                            end: ends[1],
+                            same_sense: true,
+                            points: [from, to],
+                        },
+                    );
+                }
+                self.halves.insert(id, keys);
+                first_half.unwrap_or_else(|| unreachable!("two halves"))
+            } else {
+                let cid = self.b.add_curve3d(curve.clone());
+                self.b
+                    .add_edge_tol(cid, curve.domain(), [first, last], self.tol)
+            };
             self.edges.insert(
                 id,
                 EdgeInfo {
@@ -1030,6 +1078,7 @@ impl Solid<'_> {
         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
+        self.expand_splits(&mut bounds)?;
         self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
@@ -1091,7 +1140,8 @@ impl Solid<'_> {
     /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
     /// the quadric, so [`classify`] cannot give it an analytic pcurve.
     fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
-        if !bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+        // Only the four-trim loop of two whole rims; a split rim's halves go through `periodic_trims`' fit.
+        if bound.trims.len() != 4 || !bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
             return Ok(false);
         }
         for t in &bound.trims {
@@ -1124,6 +1174,7 @@ impl Solid<'_> {
         if let Some(bound) = seamed {
             bounds = vec![bound];
         }
+        self.expand_splits(&mut bounds)?;
         let sface = self.b.add_surface(surface.clone());
         let mut loops = Vec::new();
         for bound in &bounds {
@@ -1380,18 +1431,17 @@ impl Solid<'_> {
         })
     }
 
-    /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
-    /// cylinder): the one bound that joins them with a synthesised seam `LINE` along the surface at the
-    /// circles' common vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "Poles, seams,
-    /// the whole sphere"). `None` when the face is not that form; circles whose vertices differ in angle, or
-    /// lie at one height, are [`Error::Unsupported`] naming the surface.
-    fn synthesise_seam(
+    /// The two closed circles of a seamless periodic face (spec E3-06, "The seamless periodic face"), read
+    /// without registering any edge: their trims, vertices and vertex points. `None` when the face is not
+    /// that form.
+    #[allow(clippy::type_complexity)]
+    fn two_circles(
         &mut self,
-        sid: u64,
         q: &Quadric,
         bounds: &[Bound],
-    ) -> Result<Option<Bound>, Error> {
-        let (Shape::Cylinder(_) | Shape::Cone(..), [a, b]) = (q.shape, bounds) else {
+    ) -> Result<Option<[(RawTrim, VertexId, Point3); 2]>, Error> {
+        let (Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..), [a, b]) = (q.shape, bounds)
+        else {
             return Ok(None);
         };
         let (Some(ta), Some(tb)) = (a.trims.first(), b.trims.first()) else {
@@ -1400,37 +1450,190 @@ impl Solid<'_> {
         if a.trims.len() != 1 || b.trims.len() != 1 || ta.edge == tb.edge {
             return Ok(None);
         }
-        let mut ends = Vec::new();
+        let mut out = Vec::new();
         for t in [ta, tb] {
-            let e = self.edge(t.edge)?;
-            if e.start != e.end {
+            const E: &str = "EDGE_CURVE";
+            let ps = entity(self.ix, t.edge, E)?;
+            let (from, to) = (
+                Geometry::reference(t.edge, E, ps, 1)?,
+                Geometry::reference(t.edge, E, ps, 2)?,
+            );
+            if from != to {
                 return Ok(None);
             }
-            ends.push((e.start, e.points[0]));
+            let (v, p) = self.vertex(from)?;
+            out.push((*t, v, p));
         }
-        let refused = || -> Result<Option<Bound>, Error> {
-            Err(Error::Unsupported {
-                entity: name_of(self.ix, sid)?.to_string(),
-                id: sid,
-            })
-        };
-        let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
+        Ok(Some([out[0], out[1]]))
+    }
+
+    /// The seam of a seamless periodic face and where it splits the second circle: the second circle's point
+    /// at the first circle's angle (the second vertex's point turned about the axis), `None` when the two
+    /// vertices already share an angle. Circles at one height (or tube angle) are [`Error::Unsupported`]
+    /// naming the surface.
+    fn seam_point(
+        &self,
+        sid: u64,
+        q: &Quadric,
+        pa: Point3,
+        pb: Point3,
+    ) -> Result<Option<Point3>, Error> {
         // The import tolerance, not `COINCIDENT`: the Cooke's two vertices sit 5 nm of arc apart (12-digit
         // coordinates, 0.7 um off the cylinder), and the seam joins them within the edge tolerance anyway.
-        let same_angle =
-            q.lateral(pa) * wrap(q.angle(pa) - q.angle(pb)).abs() <= self.tol.length().value();
+        let tol = self.tol.length().value();
+        let turn = wrap(q.angle(pa) - q.angle(pb));
         let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
-        if !same_angle || (ha - hb).abs() <= COINCIDENT.length().value() {
-            return refused();
+        let apart = match q.shape {
+            Shape::Torus(_, minor) => wrap(ha - hb).abs() * minor.value(),
+            _ => (ha - hb).abs(),
+        };
+        if apart <= COINCIDENT.length().value() {
+            return Err(Error::Unsupported {
+                entity: name_of(self.ix, sid)?.to_string(),
+                id: sid,
+            });
         }
-        let (low, high) = if ha < hb { (va, vb) } else { (vb, va) };
-        let (plow, phigh) = if ha < hb { (pa, pb) } else { (pb, pa) };
-        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-        let curve = Curve3D::new(1, ks, vec![plow, phigh], None)?;
+        if q.lateral(pb) * turn.abs() <= tol {
+            return Ok(None);
+        }
+        // Rodrigues' rotation of the point about the frame's axis through its origin.
+        let f = &q.frame;
+        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
+        let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
+        let d = [
+            pb.x.value() - o[0],
+            pb.y.value() - o[1],
+            pb.z.value() - o[2],
+        ];
+        let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
+        let r = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
+        let k = cross(z, r);
+        let (c, sn) = (turn.cos(), turn.sin());
+        Ok(Some(Point3 {
+            x: Length::new(o[0] + h * z[0] + r[0] * c + k[0] * sn),
+            y: Length::new(o[1] + h * z[1] + r[1] * c + k[1] * sn),
+            z: Length::new(o[2] + h * z[2] + r[2] * c + k[2] * sn),
+        }))
+    }
+
+    /// Pre-pass for one face: when it is a seamless periodic face whose circles differ in angle, record the
+    /// split of its second circle, so every face using that edge (whichever is built first) uses its halves.
+    fn plan_split(&mut self, id: u64) -> Result<(), Error> {
+        const F: &str = "ADVANCED_FACE";
+        let fps = entity(self.ix, id, F)?;
+        let sid = Geometry::reference(id, F, fps, 2)?;
+        let bound_ids = references(id, F, fps, 1)?;
+        if bound_ids.len() != 2 || self.g.is_bspline_surface(sid) {
+            return Ok(());
+        }
+        let q = self.g.quadric(sid)?;
+        let mut bounds = Vec::new();
+        for b in bound_ids {
+            if self.loop_name(b)?.1 == "VERTEX_LOOP" {
+                return Ok(());
+            }
+            bounds.push(self.bound(b)?);
+        }
+        if let Some([(_, _, pa), (tb, _, pb)]) = self.two_circles(&q, &bounds)?
+            && let Some(w) = self.seam_point(sid, &q, pa, pb)?
+        {
+            self.split_at.entry(tb.edge).or_insert(w);
+        }
+        Ok(())
+    }
+
+    /// Replace each trim of a split edge by its two halves, in the order they run from the edge's vertex.
+    fn expand_splits(&mut self, bounds: &mut [Bound]) -> Result<(), Error> {
+        for b in bounds {
+            let mut out = Vec::new();
+            for t in &b.trims {
+                if !self.split_at.contains_key(&t.edge) {
+                    out.push(*t);
+                    continue;
+                }
+                let same_sense = self.edge(t.edge)?.same_sense;
+                let [h0, h1] = self.halves[&t.edge];
+                let half = |edge, forward| RawTrim { edge, forward };
+                if t.forward == same_sense {
+                    out.extend([half(h0, true), half(h1, true)]);
+                } else {
+                    out.extend([half(h1, false), half(h0, false)]);
+                }
+            }
+            b.trims = out;
+        }
+        Ok(())
+    }
+
+    /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
+    /// cylinder): the one bound that joins them with a synthesised seam along the surface at the first
+    /// circle's vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "The seamless periodic
+    /// face"). When the second circle's vertex has another angle the seam ends on that circle at the first
+    /// angle and splits it there ([`Self::plan_split`]); the loop runs the second circle's two parts from
+    /// that point. `None` when the face is not that form; circles at one height are [`Error::Unsupported`]
+    /// naming the surface.
+    fn synthesise_seam(
+        &mut self,
+        sid: u64,
+        q: &Quadric,
+        bounds: &[Bound],
+    ) -> Result<Option<Bound>, Error> {
+        let Some([(ta, va, pa), (tb, vb, pb)]) = self.two_circles(q, bounds)? else {
+            return Ok(None);
+        };
+        let split = self.seam_point(sid, q, pa, pb)?;
+        let mut second = vec![tb];
+        let (vb, pb) = match split {
+            None => (vb, pb),
+            Some(w) => {
+                // Another face may have split the edge elsewhere; the halves must meet this seam.
+                if self
+                    .split_at
+                    .get(&tb.edge)
+                    .is_none_or(|at| dist(*at, w) > self.tol.length().value())
+                {
+                    return Err(Error::Unsupported {
+                        entity: name_of(self.ix, sid)?.to_string(),
+                        id: sid,
+                    });
+                }
+                let same_sense = self.edge(tb.edge)?.same_sense;
+                let [h0, h1] = self.halves[&tb.edge];
+                let wv = self.edges[&h0].end;
+                // From the split point round the circle: the rest of it, then the part to the split point.
+                second = if tb.forward == same_sense {
+                    vec![
+                        RawTrim {
+                            edge: h1,
+                            forward: true,
+                        },
+                        RawTrim {
+                            edge: h0,
+                            forward: true,
+                        },
+                    ]
+                } else {
+                    vec![
+                        RawTrim {
+                            edge: h0,
+                            forward: false,
+                        },
+                        RawTrim {
+                            edge: h1,
+                            forward: false,
+                        },
+                    ]
+                };
+                (wv, w)
+            }
+        };
+        let (curve, a_first) = self.seam_curve(q, pa, pb)?;
+        let (low, high) = if a_first { (va, vb) } else { (vb, va) };
         let cid = self.b.add_curve3d(curve.clone());
         let eid = self
             .b
             .add_edge_tol(cid, curve.domain(), [low, high], self.tol);
+        let points = if a_first { [pa, pb] } else { [pb, pa] };
         // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
         self.edges.insert(
             SYNTHESISED_SEAM,
@@ -1440,17 +1643,70 @@ impl Solid<'_> {
                 start: low,
                 end: high,
                 same_sense: true,
-                points: [plow, phigh],
+                points,
             },
         );
         let seam = |forward| RawTrim {
             edge: SYNTHESISED_SEAM,
             forward,
         };
+        let mut trims = vec![ta, seam(a_first)];
+        trims.extend(second);
+        trims.push(seam(!a_first));
         Ok(Some(Bound {
             declared_outer: false,
-            trims: vec![*ta, seam(ha < hb), *tb, seam(hb < ha)],
+            trims,
         }))
+    }
+
+    /// The seam between the two circles' points at one angle: a line along a cylinder or cone, the tube arc
+    /// on a torus (the shorter way round). Returns the curve, and whether it runs from `pa` to `pb`
+    /// (else from `pb` to `pa`: the lower height first, as the cylinder's `v` runs).
+    fn seam_curve(&self, q: &Quadric, pa: Point3, pb: Point3) -> Result<(Curve3D, bool), Error> {
+        let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
+        if let Shape::Torus(major, minor) = q.shape {
+            let sweep = wrap(hb - ha);
+            let a_first = sweep > 0.0;
+            let u = q.angle(pa);
+            let (c, s) = (u.cos(), u.sin());
+            let (x, y) = (q.frame.x_axis, q.y_axis());
+            let xs = [x.x.value(), x.y.value(), x.z.value()];
+            let zs = [
+                q.frame.z_axis.x.value(),
+                q.frame.z_axis.y.value(),
+                q.frame.z_axis.z.value(),
+            ];
+            let radial: [f64; 3] = std::array::from_fn(|k| c * xs[k] + s * y[k]);
+            // The tube angle turns from the outward radial toward the axis: the tangent reversed.
+            let tube = cross(radial, zs);
+            let o = q.frame.origin;
+            let len = |a: [f64; 3]| Vector3 {
+                x: Length::new(a[0]),
+                y: Length::new(a[1]),
+                z: Length::new(a[2]),
+            };
+            let frame = Frame {
+                origin: Point3 {
+                    x: Length::new(o.x.value() + major.value() * radial[0]),
+                    y: Length::new(o.y.value() + major.value() * radial[1]),
+                    z: Length::new(o.z.value() + major.value() * radial[2]),
+                },
+                x_axis: len(radial),
+                z_axis: len(tube),
+            };
+            let start = if a_first { ha } else { hb };
+            let curve = circle_arc_3d(
+                &frame,
+                minor,
+                Param::new(start),
+                Param::new(start + sweep.abs()),
+            )?;
+            return Ok((curve, a_first));
+        }
+        let a_first = ha < hb;
+        let (plow, phigh) = if a_first { (pa, pb) } else { (pb, pa) };
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        Ok((Curve3D::new(1, ks, vec![plow, phigh], None)?, a_first))
     }
 
     /// A B-spline face closed in u whose bounds are two closed edges and no seam edge (the Cooke's ruled
@@ -2955,6 +3211,8 @@ END-ISO-10303-21;
             used_edges: HashSet::new(),
             inner_loops: 0,
             reversed: HashSet::new(),
+            split_at: HashMap::new(),
+            halves: HashMap::new(),
         }
     }
 
@@ -3161,6 +3419,8 @@ END-ISO-10303-21;
             used_edges: HashSet::new(),
             inner_loops: 0,
             reversed: HashSet::new(),
+            split_at: HashMap::new(),
+            halves: HashMap::new(),
         };
         // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
         s.face(120).unwrap();
@@ -3197,6 +3457,70 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("seamless cone", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    /// `step` with each `(from, to)` applied, each asserted to change it.
+    fn edited(step: String, edits: &[(&str, &str)]) -> String {
+        edits.iter().fold(step, |text, (from, to)| {
+            let next = text.replace(from, to);
+            assert_ne!(next, text, "the fixture lost {from}");
+            next
+        })
+    }
+
+    #[test]
+    fn seamless_cylinder_circles_at_differing_angles_read_with_a_split() {
+        // oracle: spec E3-06 as amended (plan #1569, #1581), "The seamless periodic face": circles 90 and 180
+        // degrees apart; the seam at the first circle's angle splits the second circle there, so the solid has
+        // 3 faces, 4 edges (2 halves, the first circle, the seam) and 3 vertices: V - E + F = 2.
+        for top in ["(0.,10.,5.)", "(-10.,0.,5.)"] {
+            let step = edited(
+                seamless_cylinder_step(),
+                &[(
+                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                    &format!("#51 = CARTESIAN_POINT('',{top});"),
+                )],
+            );
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let b = &m.solids[0].brep;
+            passes("cylinder at differing angles", b);
+            assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
+        }
+    }
+
+    #[test]
+    fn seamless_torus_circles_at_differing_angles_read_with_a_split() {
+        // oracle: spec E3-06 as amended (plan #1569, #1581): a torus band (major 10, minor 2) from the outer
+        // equator at u = 0 to the tube top at u = 90 or 180 degrees, closed by a disk at each end; the seam is
+        // the tube arc at the first circle's angle. 3 faces, 4 edges: the same counts as the cylinder.
+        for top in ["(0.,10.,2.)", "(-10.,0.,2.)"] {
+            let step = edited(
+                seamless_cylinder_step(),
+                &[
+                    (
+                        "#41 = CARTESIAN_POINT('',(0.,0.,5.));",
+                        "#41 = CARTESIAN_POINT('',(0.,0.,2.));",
+                    ),
+                    (
+                        "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                        "#50 = CARTESIAN_POINT('',(12.,0.,0.));",
+                    ),
+                    (
+                        "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                        &format!("#51 = CARTESIAN_POINT('',{top});"),
+                    ),
+                    ("#60 = CIRCLE('',#44,10.);", "#60 = CIRCLE('',#44,12.);"),
+                    (
+                        "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                        "#72 = TOROIDAL_SURFACE('',#44,10.,2.);",
+                    ),
+                ],
+            );
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let b = &m.solids[0].brep;
+            passes("torus at differing angles", b);
+            assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
+        }
     }
 
     #[test]
