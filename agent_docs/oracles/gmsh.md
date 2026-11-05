@@ -63,7 +63,7 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    adjacent surface) and `volumes`, ascending by tag, each with `tag`, `faces` (the faces bounding it), `edges`
    (the distinct edges of those faces), `degenerate_edges` (those with `occ.getMass` at most `degenerate_mm`,
    a sphere's poles, or with no 3D curve, `getType` `"Unknown"`: OCCT's inserted wire-closing edge), `bbox` (`getBoundingBox`, which Gmsh pads by 1e-7 mm and which is loose on B-splines)
-   and `tessellation_bbox` (the same with `Geometry.OCCBoundsUseStl` on). Boxes are `{"min": [x, y, z], "max": [x, y, z]}`, mm.
+   and `tessellation_bbox` (the same with `Geometry.OCCBoundsUseStl` on and `Mesh.StlAngularDeflection` set to 0.02 rad, down from the 0.3 default: the default's polyline sags 0.126 mm on a 279.4 mm arc, 0.02 rad leaves 3.5e-3 mm there; 0.01 rad leaves 9e-4 mm but takes a hundred seconds on CTC 5 rd). Boxes are `{"min": [x, y, z], "max": [x, y, z]}`, mm.
    It also writes `mass.json`, `{"volumes": [...]}` ascending by tag, each with `tag`, `area` (the sum of
    `occ.getMass(2, f)` over its faces, mm²), `volume` (`occ.getMass(3, tag)`, mm³) and `centroid`
    (`occ.getCenterOfMass(3, tag)`, mm).
@@ -73,7 +73,7 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    change shows as a diff. Record with the venv's `bin` on `PATH`: `cargo run -p rumi-mesh-gmsh --example record_oracle -- <dir>`
    (`rumi_mesh_gmsh::record_oracle`) runs `step_import` on every `.stp`/`.step` in `<dir>` and writes `<stem>.oracle.json` and
    `<stem>.mass.json` beside it, or `<stem>.occt-refused.json` with the error when OCCT refuses the file; to re-record, run it on
-   `fixtures/step`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
+   `fixtures/step` and on `fixtures/step/nist`. `fixtures/step/<stem>.mass.json` is the run's `mass.json`
    as recorded, a sibling because a modified `.oracle.json` trips `scripts/check-immutable.sh`; `tests/step_import.rs`
    re-runs each fixture's `mass.json` and compares (relative `rumi_core::tolerance::NURBS_ORACLE`, centroids within `ORACLE_BBOX`).
 

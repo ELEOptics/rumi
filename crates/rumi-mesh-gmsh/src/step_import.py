@@ -62,6 +62,9 @@ for tag in volumes:
             "bbox": bbox(tag),
         }
     )
+# OCCT's default angular deflection (0.3 rad) leaves a polyline sag of 0.126 mm on a 279.4 mm arc; 0.02 rad keeps
+# the box within 4e-3 mm of the exact one there, in about ten seconds (0.01 rad: 9e-4 mm, a hundred seconds).
+gmsh.option.setNumber("Mesh.StlAngularDeflection", 0.02)
 gmsh.option.setNumber("Geometry.OCCBoundsUseStl", 1)
 for entry in summary:
     entry["tessellation_bbox"] = bbox(entry["tag"])
