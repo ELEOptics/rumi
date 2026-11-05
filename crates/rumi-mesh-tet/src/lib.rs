@@ -9,6 +9,8 @@ mod locate;
 #[allow(dead_code)] // used by its tests until recover calls it (#1695, #1696)
 mod patch;
 mod recover;
+#[allow(dead_code)] // used by its tests until recover calls it (#1696)
+mod segment;
 
 pub use recover::{Flip, Recovered, Steiner, recover};
 

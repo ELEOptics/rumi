@@ -380,7 +380,7 @@ fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
 }
 
 /// Whether none of the tags on the edge `a`-`b` is protected.
-fn unprotected(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> bool {
+pub(crate) fn unprotected(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> bool {
     !edge_tags(surface, a, b)
         .iter()
         .any(|t| protected.contains(t))
@@ -396,7 +396,7 @@ fn chord2(tri: &Triangulation, [a, b]: [u32; 2]) -> f64 {
 }
 
 /// The rounded midpoint of `p` and `q`.
-fn midpoint(p: Point3, q: Point3) -> Point3 {
+pub(crate) fn midpoint(p: Point3, q: Point3) -> Point3 {
     let m = |u: rumi_core::Length, v: rumi_core::Length| {
         rumi_core::Length::new((u.value() + v.value()) / 2.)
     };
@@ -409,7 +409,7 @@ fn midpoint(p: Point3, q: Point3) -> Point3 {
 
 /// `t` with its edge `a`-`b` split at the new node `m`: the two halves, same winding; `t` itself if it
 /// lacks the edge.
-fn split_triangle(t: [usize; 3], a: usize, b: usize, m: usize) -> Vec<[usize; 3]> {
+pub(crate) fn split_triangle(t: [usize; 3], a: usize, b: usize, m: usize) -> Vec<[usize; 3]> {
     if t.contains(&a) && t.contains(&b) {
         vec![
             t.map(|x| if x == b { m } else { x }),
@@ -421,7 +421,7 @@ fn split_triangle(t: [usize; 3], a: usize, b: usize, m: usize) -> Vec<[usize; 3]
 }
 
 /// The tags of the triangles that hold the edge `a`-`b`, ascending.
-fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
+pub(crate) fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
     let has = |t: &[usize; 3]| t.contains(&(a as usize)) && t.contains(&(b as usize));
     surface
         .boundary
@@ -433,7 +433,7 @@ fn edge_tags(surface: &SurfaceMesh, a: u32, b: u32) -> BTreeSet<&str> {
 
 /// The point-cap error for the missing edge `a`-`b`, called with every tag protected: `UnrecoverableEdge` on its
 /// least protected tag (`NotImplemented` only if none of its tags is in `protected`).
-fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> TetError {
+pub(crate) fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> TetError {
     let (a, b) = (a.min(b), a.max(b));
     match edge_tags(surface, a, b)
         .into_iter()
@@ -779,13 +779,13 @@ pub(crate) fn recover_edges(tri: &mut Triangulation, edges: &[[u32; 2]]) -> Vec<
 /// but the one it splits, so a recovered edge stays marked and is not recovered again; and an edge flips
 /// failed on is retried only once a tet it crosses is gone, because the same tets give the same flips.
 #[derive(Default)]
-struct EdgeState {
+pub(crate) struct EdgeState {
     /// Edges recovered or present: never flipped away.
-    marked: HashSet<[u32; 2]>,
+    pub(crate) marked: HashSet<[u32; 2]>,
     /// Counts the changes to the store made through this state.
     version: u64,
     /// Per failed edge: the tets (vertex quadruples) it crossed when it failed.
-    stuck: HashMap<[u32; 2], Vec<[u32; 4]>>,
+    pub(crate) stuck: HashMap<[u32; 2], Vec<[u32; 4]>>,
     /// The finite tets as vertex quadruples at `live_version`.
     live: HashSet<[u32; 4]>,
     live_version: Option<u64>,
@@ -814,13 +814,13 @@ impl EdgeState {
     }
 
     /// A Steiner split changed the store.
-    fn split(&mut self) {
+    pub(crate) fn split(&mut self) {
         self.version += 1;
     }
 }
 
 /// [`recover_edges`] with the state kept by the caller across calls.
-fn recover_edges_marked(
+pub(crate) fn recover_edges_marked(
     tri: &mut Triangulation,
     edges: &[[u32; 2]],
     st: &mut EdgeState,
