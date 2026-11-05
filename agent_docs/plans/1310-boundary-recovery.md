@@ -249,6 +249,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: [#1598] done (47235e1), its stop (the study, returned as `cr`) met as [#1551]'s and [#1563]'s were: `agent_docs/knowledge/13-boundary-recovery-study.md`. CR [#1685] filed from it (coplanar patches recovered as one facet: segment-only Steiner points, cavity facet recovery; the input triangles inside a patch not kept; the eighth CR on the Steiner policy, kill criterion W / R6, Core) and escalated to the user; [#1547] parked on it, since the CR would supersede its concentric shells (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 [#1688] (user): accept
 - 2026-11-05 headless: CR [#1685] accepted on [#1688]'s answer: work items [#1691] (ADR-0035), [#1692] (spec), [#1693] (O3 replay per patch, first so the triplet stays green), [#1694] (patches), [#1695] (segments), [#1696] (cavity facets, wired; carries [#1547]'s acceptance) in M2; [#1547] closed as superseded; [#1321] now runs after [#1696]; O3 amended as ADR-0035 says, plan scope the user accepted on [#1688] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 [#1700] (user): reject (c)
 [#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
@@ -384,3 +385,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1694]: https://github.com/ELEOptics/rumi/issues/1694
 [#1695]: https://github.com/ELEOptics/rumi/issues/1695
 [#1696]: https://github.com/ELEOptics/rumi/issues/1696
+[#1700]: https://github.com/ELEOptics/rumi/issues/1700
