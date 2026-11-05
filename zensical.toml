@@ -24,5 +24,6 @@ nav = [
     { "ADR-0032 Untagged face tags" = "adr/0032-untagged-face-tags.md" },
     { "ADR-0033 Steiner points on protected tags" = "adr/0033-steiner-points-on-protected-tags.md" },
     { "ADR-0034 Recover pre-flips surface diagonals" = "adr/0034-recover-pre-flips-surface-diagonals.md" },
+    { "ADR-0035 Coplanar patches as one facet" = "adr/0035-coplanar-patches-as-one-facet.md" },
   ] },
 ]
