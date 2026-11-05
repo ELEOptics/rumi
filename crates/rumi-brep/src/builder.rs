@@ -191,8 +191,9 @@ fn dist(a: Point3, b: Point3) -> f64 {
     d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
 }
 
-/// Edge-curve samples per span when measuring an edge's gap to a face.
-const FACE_GAP_SAMPLES: usize = 8;
+/// Edge-curve samples per span when measuring an edge's gap to a face. Dense, because a fitted pcurve can
+/// overshoot an open direction of the domain between sparse samples, past the trim's `ParamTol` (CR #1676).
+const FACE_GAP_SAMPLES: usize = 64;
 
 /// Samples of `PcurveOnEdge` (spec E1-06): `s = k / N`, `k = 0..=N`. Not a tolerance.
 pub const PCURVE_EDGE_SAMPLES: usize = 8;

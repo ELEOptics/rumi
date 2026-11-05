@@ -861,6 +861,7 @@ pub fn properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error> 
 mod tests {
     use super::*;
     use crate::{BrepBuilder, FaceId, LoopKind, NoChecker, TrimInput};
+    use rumi_core::tolerance::DistTol;
     use rumi_core::tolerance::{BREP_DEFAULT, MASS_OCCT_REL, NURBS_ORACLE};
     use rumi_core::units::{Length, Point2, Ratio, Vector3};
     use rumi_nurbs::{
@@ -1406,6 +1407,90 @@ mod tests {
         // metamorphic: building every face with swapped axes, reversed, and clockwise loops changes nothing
         let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], true);
         assert_mass(&properties(&b, s).unwrap(), 2200., 6000., [6., 12., 18.]);
+    }
+
+    #[test]
+    fn a_loop_overshooting_between_the_widening_samples_integrates_within_its_widened_trim_tolerance()
+     {
+        // oracle: closed-form (the unit square of the plane z = 0 has area 1; its bottom edge, the cubic
+        // y = -3 s (1 - s)^2 c at x = s, dips 4c/9 = 1.78e-3 mm below the domain at s = 1/3, between the
+        // eighths a sparse sample reads, over the 1e-3 default and under the 2e-3 ceiling; the dip adds c/4)
+        const C: f64 = 4.0e-3;
+        let p = Param::new;
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(2.0e-3)));
+        let surf = Surface::new(
+            1,
+            1,
+            [0., 0., 1., 1.].map(p).to_vec(),
+            [0., 0., 1., 1.].map(p).to_vec(),
+            vec![
+                vec![pt3(0., 0., 0.), pt3(0., 1., 0.)],
+                vec![pt3(1., 0., 0.), pt3(1., 1., 0.)],
+            ],
+            None,
+        )
+        .unwrap();
+        let sid = b.add_surface(surf);
+        let q = |x: f64, y: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(y),
+        };
+        let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        let vs: Vec<_> = corners
+            .iter()
+            .map(|c| b.add_vertex(pt3(c[0], c[1], 0.)))
+            .collect();
+        let mut trims = Vec::new();
+        for i in 0..4 {
+            let (a, z) = (corners[i], corners[(i + 1) % 4]);
+            let (c3, c2) = if i == 0 {
+                let k3 = [0., 0., 0., 0., 1., 1., 1., 1.].map(p).to_vec();
+                let ys = [0.0, -C, 0.0, 0.0];
+                let xs = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+                (
+                    Curve3D::new(
+                        3,
+                        k3.clone(),
+                        (0..4).map(|j| pt3(xs[j], ys[j], 0.)).collect(),
+                        None,
+                    )
+                    .unwrap(),
+                    Curve2D::new(3, k3, (0..4).map(|j| q(xs[j], ys[j])).collect(), None).unwrap(),
+                )
+            } else {
+                let k = [0., 0., 1., 1.].map(p).to_vec();
+                (
+                    Curve3D::new(
+                        1,
+                        k.clone(),
+                        vec![pt3(a[0], a[1], 0.), pt3(z[0], z[1], 0.)],
+                        None,
+                    )
+                    .unwrap(),
+                    Curve2D::new(1, k, vec![q(a[0], a[1]), q(z[0], z[1])], None).unwrap(),
+                )
+            };
+            let c3 = b.add_curve3d(c3);
+            let e = b.add_edge(c3, (p(0.), p(1.)), [vs[i], vs[(i + 1) % 4]]);
+            let c2 = b.add_curve2d(c2);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[(i + 1) % 4]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: (p(0.), p(1.)),
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(sid, false, vec![l], None);
+        let brep = b.build().expect("under the ceiling");
+        let area = face_sums(&brep, f).expect("the dip is within the widened tolerance")[0];
+        let want = 1.0 + C / 4.0;
+        assert!(
+            (area - want).abs() <= MASS_OCCT_REL.ratio().value() * want,
+            "area {area} vs the unit square plus the dip {want}"
+        );
     }
 
     #[test]
