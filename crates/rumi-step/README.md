@@ -50,7 +50,9 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
-  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
+  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. Bounds beside
+  those two circles that are not a lone circle about the axis (NIST FTC 10 rb's cross holes, closed B-spline edges) are
+  holes in the wall and stay inner loops of their own (`split_holes`). A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
   full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
   `synthesise_seam`); a circle at another angle than the first arc's start is split at the seam's end (`plan_split`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
   A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`

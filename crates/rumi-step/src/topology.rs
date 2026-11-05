@@ -1099,11 +1099,14 @@ impl Solid<'_> {
             let at = quadric.at_apex().frame.origin;
             apex = Some((self.b.add_vertex_tol(at, self.tol), at));
         }
+        let holes;
+        (bounds, holes) = self.split_holes(&quadric, bounds)?;
         if let Some(apex) = apex {
             bounds = vec![self.apex_seam(sid, apex, &bounds)?];
         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
+        bounds.extend(holes);
         self.expand_splits(&mut bounds)?;
         self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
@@ -1558,6 +1561,64 @@ impl Solid<'_> {
         Ok(closed && sweep.abs() > PI)
     }
 
+    /// The vertex, its point and the curve of a closed `EDGE_CURVE`, `None` for an open one. Read from the
+    /// entity, not `edge`: this runs in `plan_split` too, before the edge may be built, and an edge built here
+    /// would be built whole, past the split a face records.
+    fn closed_edge(&mut self, edge: u64) -> Result<Option<(VertexId, Point3, Curve3D)>, Error> {
+        const E: &str = "EDGE_CURVE";
+        let ps = entity(self.ix, edge, E)?;
+        let (from, to) = (
+            Geometry::reference(edge, E, ps, 1)?,
+            Geometry::reference(edge, E, ps, 2)?,
+        );
+        if from != to {
+            return Ok(None);
+        }
+        let (v, p) = self.vertex(from)?;
+        let mut geom = Geometry::reference(edge, E, ps, 3)?;
+        if let Some(part) = self.ix.get(&geom).and_then(|i| i.parts.first())
+            && (part.name == "SURFACE_CURVE" || part.name == "SEAM_CURVE")
+        {
+            geom = Geometry::reference(geom, "SURFACE_CURVE", &part.params, 1)?;
+        }
+        Ok(Some((v, p, self.g.curve(geom, p, p)?)))
+    }
+
+    /// The holes of a seamless periodic face (NIST FTC 10 rb's cylinder with two cross holes): when exactly two of
+    /// its bounds, more than two in all, are a lone closed circle about the axis, those two are the face's
+    /// rims and the rest are holes in the wall. Returns the rims and the holes; with any other count, all the
+    /// bounds and no holes.
+    fn split_holes(
+        &mut self,
+        q: &Quadric,
+        bounds: Vec<Bound>,
+    ) -> Result<(Vec<Bound>, Vec<Bound>), Error> {
+        if !matches!(
+            q.shape,
+            Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..)
+        ) || bounds.len() < 3
+        {
+            return Ok((bounds, Vec::new()));
+        }
+        let (mut rims, mut holes) = (Vec::new(), Vec::new());
+        for b in bounds {
+            let about = match b.trims.as_slice() {
+                [t] => match self.closed_edge(t.edge)? {
+                    Some((_, _, curve)) => self.about_axis(q, &curve)?,
+                    None => false,
+                },
+                _ => false,
+            };
+            if about { &mut rims } else { &mut holes }.push(b);
+        }
+        if rims.len() == 2 {
+            Ok((rims, holes))
+        } else {
+            rims.extend(holes);
+            Ok((rims, Vec::new()))
+        }
+    }
+
     /// The seamless band (spec E3-06, "The seamless band"): one bound of several arcs that sum to a full turn
     /// beside one closed circle, on a face periodic in `u`. Returns the circle's trim, vertex and point, the
     /// first arc's trim, start vertex and point, and the arcs in order. `None` when the face is not that
@@ -1586,25 +1647,9 @@ impl Solid<'_> {
             _ => return Ok(None),
         };
         let c = circle.trims[0];
-        // Read from the entity, not `edge`: this runs in `plan_split` too, before the circle may be built, and
-        // an edge built here would be built whole, past the split this face records.
-        const E: &str = "EDGE_CURVE";
-        let ps = entity(self.ix, c.edge, E)?;
-        let (from, to) = (
-            Geometry::reference(c.edge, E, ps, 1)?,
-            Geometry::reference(c.edge, E, ps, 2)?,
-        );
-        if from != to {
+        let Some((cv, cp, curve)) = self.closed_edge(c.edge)? else {
             return Ok(None);
-        }
-        let (cv, cp) = self.vertex(from)?;
-        let mut geom = Geometry::reference(c.edge, E, ps, 3)?;
-        if let Some(p) = self.ix.get(&geom).and_then(|i| i.parts.first())
-            && (p.name == "SURFACE_CURVE" || p.name == "SEAM_CURVE")
-        {
-            geom = Geometry::reference(geom, "SURFACE_CURVE", &p.params, 1)?;
-        }
-        let curve = self.g.curve(geom, cp, cp)?;
+        };
         // A band is no seamed bound, and its lone circle runs about the surface's axis at one height.
         let used: HashSet<u64> = band.trims.iter().map(|t| t.edge).collect();
         if used.len() != band.trims.len() || !self.about_axis(q, &curve)? {
@@ -1691,7 +1736,7 @@ impl Solid<'_> {
         let fps = entity(self.ix, id, F)?;
         let sid = Geometry::reference(id, F, fps, 2)?;
         let bound_ids = references(id, F, fps, 1)?;
-        if bound_ids.len() != 2 || self.g.is_bspline_surface(sid) {
+        if bound_ids.len() < 2 || self.g.is_bspline_surface(sid) {
             return Ok(());
         }
         let q = self.g.quadric(sid)?;
@@ -1704,6 +1749,7 @@ impl Solid<'_> {
                 bounds.push(self.bound(b)?);
             }
         }
+        let (bounds, _) = self.split_holes(&q, bounds)?;
         if apex {
             // An apex cone: its seam runs on the reference direction, so a rim vertex elsewhere splits the rim.
             if let Some((edge, w)) = self.apex_rim_split(&q, &bounds)? {
@@ -3554,6 +3600,58 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("seamless cylinder", b);
         assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+    }
+
+    #[test]
+    fn seamless_cylinder_with_a_closed_hole_reads_with_a_synthesised_seam() {
+        // oracle: NIST FTC 10 rb's cylinder face #4676 (CR #1678): two circles about the axis and, beside them, two
+        // closed B-spline loops that bound no turn (cross holes). Here the 10 mm cylinder of the seamless
+        // fixture, 5 mm tall, gets one such hole: the cubic interpolant of a radius-1 cross hole whose axis is -X at
+        // z = 2.5 (x = -sqrt(100 - y^2), y = cos t, z = 2.5 + sin t, 24 steps, 3e-5 mm off the cylinder), a
+        // single closed edge, away from the seam at u = 0. The face reads: the two circles take the synthesised
+        // seam as in the fixture above, the hole stays a loop of its own.
+        let hole = "#700 = CARTESIAN_POINT('',(-9.9498743710662,1,2.5));\n\
+#701 = CARTESIAN_POINT('',(-9.94967797706223,1.00054316255148,2.67467387294719));\n\
+#702 = CARTESIAN_POINT('',(-9.95745230990333,0.929604278161092,2.9359284345157));\n\
+#703 = CARTESIAN_POINT('',(-9.97497509223062,0.715221360234336,3.21522798482477));\n\
+#704 = CARTESIAN_POINT('',(-9.98807865537237,0.50574669750254,3.37597542572725));\n\
+#705 = CARTESIAN_POINT('',(-9.99766335259443,0.261791849755506,3.47702273497286));\n\
+#706 = CARTESIAN_POINT('',(-10.0011683782163,1.74090561488978e-07,3.51148859211571));\n\
+#707 = CARTESIAN_POINT('',(-9.99766313454039,-0.261792546117751,3.47702289656428));\n\
+#708 = CARTESIAN_POINT('',(-9.98807952758852,-0.50574426023468,3.37597477936157));\n\
+#709 = CARTESIAN_POINT('',(-9.97497182142004,-0.715230412943527,3.21523040869609));\n\
+#710 = CARTESIAN_POINT('',(-9.96184521651131,-0.875974775110497,3.00574427297337));\n\
+#711 = CARTESIAN_POINT('',(-9.95222384804856,-0.977022909321118,2.76179249941044));\n\
+#712 = CARTESIAN_POINT('',(-9.94869963257502,-1.01148854533944,2.5));\n\
+#713 = CARTESIAN_POINT('',(-9.95222384804856,-0.977022909321118,2.23820750058956));\n\
+#714 = CARTESIAN_POINT('',(-9.96184521651131,-0.875974775110497,1.99425572702663));\n\
+#715 = CARTESIAN_POINT('',(-9.97497182142004,-0.715230412943527,1.78476959130391));\n\
+#716 = CARTESIAN_POINT('',(-9.98807952758852,-0.505744260234681,1.62402522063843));\n\
+#717 = CARTESIAN_POINT('',(-9.9976631345404,-0.261792546117752,1.52297710343572));\n\
+#718 = CARTESIAN_POINT('',(-10.0011683782163,1.74090560924265e-07,1.48851140788429));\n\
+#719 = CARTESIAN_POINT('',(-9.99766335259443,0.261791849755505,1.52297726502714));\n\
+#720 = CARTESIAN_POINT('',(-9.98807865537237,0.505746697502539,1.62402457427275));\n\
+#721 = CARTESIAN_POINT('',(-9.97497509223062,0.715221360234335,1.78477201517523));\n\
+#722 = CARTESIAN_POINT('',(-9.95745230990333,0.929604278161092,2.0640715654843));\n\
+#723 = CARTESIAN_POINT('',(-9.94967797706223,1.00054316255148,2.32532612705281));\n\
+#724 = CARTESIAN_POINT('',(-9.9498743710662,1,2.5));\n\
+#690 = B_SPLINE_CURVE_WITH_KNOTS('',3,(#700,#701,#702,#703,#704,#705,#706,#707,#708,#709,#710,#711,#712,#713,#714,#715,#716,#717,#718,#719,#720,#721,#722,#723,#724),.UNSPECIFIED.,.F.,.F.,(4,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,4),(0,0.523598775598299,0.785398163397448,1.0471975511966,1.30899693899575,1.5707963267949,1.83259571459405,2.09439510239319,2.35619449019234,2.61799387799149,2.87979326579064,3.14159265358979,3.40339204138894,3.66519142918809,3.92699081698724,4.18879020478639,4.45058959258554,4.71238898038469,4.97418836818384,5.23598775598299,5.49778714378214,5.75958653158129,6.28318530717959),.UNSPECIFIED.);";
+        let step = edited(
+            seamless_cylinder_step(),
+            &[(
+                "#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);",
+                &format!(
+                    "#120 = ADVANCED_FACE('',(#121,#124,#130),#72,.T.);\n{hole}\n\
+#691 = VERTEX_POINT('',#700);\n#692 = EDGE_CURVE('',#691,#691,#690,.T.);\n\
+#693 = ORIENTED_EDGE('',*,*,#692,.T.);\n#694 = EDGE_LOOP('',(#693));\n#130 = FACE_BOUND('',#694,.T.);"
+                ),
+            )],
+        );
+        let file = part21::parse(step.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mut s = solid_over(&g);
+        s.face(120).unwrap();
+        assert_eq!(s.inner_loops, 1);
     }
 
     /// A `Solid` over `g`, to run one face of it.
