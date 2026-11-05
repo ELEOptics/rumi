@@ -1155,8 +1155,10 @@ impl Solid<'_> {
     /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
     /// the quadric, so [`classify`] cannot give it an analytic pcurve.
     fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
-        // Only the four-trim loop of two whole rims; a split rim's halves go through `periodic_trims`' fit.
-        if bound.trims.len() != 4 || !bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
+        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves go through
+        // `periodic_trims`' fit, as do an apex cone's two halves and two seams.
+        if !matches!(bound.trims.as_slice(), [_, s, _, z] if s.edge == SYNTHESISED_SEAM && z.edge == SYNTHESISED_SEAM)
+        {
             return Ok(false);
         }
         for t in &bound.trims {
@@ -1417,7 +1419,21 @@ impl Solid<'_> {
         if e.start != e.end {
             return refused();
         }
-        let (vr, pr) = (e.start, e.points[0]);
+        let (mut vr, mut pr) = (e.start, e.points[0]);
+        // A rim split at the reference direction: the loop runs its halves from the split, and the seam ends there.
+        let mut parts = vec![*rim];
+        if let Some(w) = self.split_at.get(&rim.edge).copied() {
+            let mut halves = [Bound {
+                declared_outer: false,
+                trims: parts,
+            }];
+            self.expand_splits(&mut halves)?;
+            let [Bound { trims, .. }] = halves;
+            parts = trims;
+            parts.rotate_left(1);
+            let [h0, _] = self.halves[&rim.edge];
+            (vr, pr) = (self.edges[&h0].end, w);
+        }
         let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
         let curve = Curve3D::new(1, ks, vec![pa, pr], None)?;
         let cid = self.b.add_curve3d(curve.clone());
@@ -1440,9 +1456,10 @@ impl Solid<'_> {
             edge: SYNTHESISED_SEAM,
             forward,
         };
+        parts.extend([seam(false), seam(true)]);
         Ok(Bound {
             declared_outer: false,
-            trims: vec![*rim, seam(false), seam(true)],
+            trims: parts,
         })
     }
 
@@ -1621,24 +1638,38 @@ impl Solid<'_> {
         if q.lateral(pb) * turn.abs() <= tol {
             return Ok(None);
         }
-        // Rodrigues' rotation of the point about the frame's axis through its origin.
-        let f = &q.frame;
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
-        let d = [
-            pb.x.value() - o[0],
-            pb.y.value() - o[1],
-            pb.z.value() - o[2],
-        ];
-        let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
-        let r = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
-        let k = cross(z, r);
-        let (c, sn) = (turn.cos(), turn.sin());
-        Ok(Some(Point3 {
-            x: Length::new(o[0] + h * z[0] + r[0] * c + k[0] * sn),
-            y: Length::new(o[1] + h * z[1] + r[1] * c + k[1] * sn),
-            z: Length::new(o[2] + h * z[2] + r[2] * c + k[2] * sn),
-        }))
+        Ok(Some(turned(q, pb, turn)))
+    }
+
+    /// Where an apex cone's rim must split: its closed rim's point on the cone's reference direction (angle 0,
+    /// where OCCT puts the seam), `None` when the rim's vertex is already there. The rim is the face's only
+    /// other bound, one closed edge; any other form is none. Reads the entity, so the rim is not yet built.
+    fn apex_rim_split(
+        &mut self,
+        q: &Quadric,
+        bounds: &[Bound],
+    ) -> Result<Option<(u64, Point3)>, Error> {
+        let (Shape::Cone(..), [Bound { trims, .. }]) = (q.shape, bounds) else {
+            return Ok(None);
+        };
+        let [rim] = trims.as_slice() else {
+            return Ok(None);
+        };
+        const E: &str = "EDGE_CURVE";
+        let ps = entity(self.ix, rim.edge, E)?;
+        let (from, to) = (
+            Geometry::reference(rim.edge, E, ps, 1)?,
+            Geometry::reference(rim.edge, E, ps, 2)?,
+        );
+        if from != to {
+            return Ok(None);
+        }
+        let (_, pr) = self.vertex(from)?;
+        let turn = wrap(-q.angle(pr));
+        if q.lateral(pr) * turn.abs() <= self.tol.length().value() {
+            return Ok(None);
+        }
+        Ok(Some((rim.edge, turned(q, pr, turn))))
     }
 
     /// Pre-pass for one face: when it is a seamless periodic face whose circles differ in angle, record the
@@ -1653,11 +1684,20 @@ impl Solid<'_> {
         }
         let q = self.g.quadric(sid)?;
         let mut bounds = Vec::new();
+        let mut apex = false;
         for b in bound_ids {
             if self.loop_name(b)?.1 == "VERTEX_LOOP" {
-                return Ok(());
+                apex = true;
+            } else {
+                bounds.push(self.bound(b)?);
             }
-            bounds.push(self.bound(b)?);
+        }
+        if apex {
+            // An apex cone: its seam runs on the reference direction, so a rim vertex elsewhere splits the rim.
+            if let Some((edge, w)) = self.apex_rim_split(&q, &bounds)? {
+                self.split_at.entry(edge).or_insert(w);
+            }
+            return Ok(());
         }
         if let Some([(_, _, pa), (tb, _, pb)]) = self.two_circles(&q, &bounds)?
             && let Some(w) = self.seam_point(sid, &q, pa, pb)?
@@ -2500,6 +2540,23 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
 fn wrap(a: f64) -> f64 {
     let w = a.rem_euclid(TAU);
     if w > PI { w - TAU } else { w }
+}
+
+/// The point `p` turned by `turn` radians about the quadric's axis (Rodrigues' rotation through the frame's origin).
+fn turned(q: &Quadric, p: Point3, turn: f64) -> Point3 {
+    let f = &q.frame;
+    let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
+    let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
+    let d = [p.x.value() - o[0], p.y.value() - o[1], p.z.value() - o[2]];
+    let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
+    let r = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
+    let k = cross(z, r);
+    let (c, sn) = (turn.cos(), turn.sin());
+    Point3 {
+        x: Length::new(o[0] + h * z[0] + r[0] * c + k[0] * sn),
+        y: Length::new(o[1] + h * z[1] + r[1] * c + k[1] * sn),
+        z: Length::new(o[2] + h * z[2] + r[2] * c + k[2] * sn),
+    }
 }
 
 /// How a trim runs on a cylinder or sphere, from four samples along it.
@@ -4254,6 +4311,43 @@ END-ISO-10303-21;
                 "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
             )
         }));
+    }
+
+    #[test]
+    fn apex_cone_whose_rim_vertex_is_off_the_reference_direction_splits_the_rim_at_the_seam() {
+        // oracle: reference OCCT through Gmsh `occ importShapes` on this file: 3 non-degenerate edges (the rim as two
+        // halves, split where the cone's reference direction meets it, and the generator seam). CTC 1 rd's cone
+        // #370 is this form: its rim vertex is a half turn from the cone's reference direction.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,5.,",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            let t = swap(
+                &t,
+                "#35 = DIRECTION('',(1.,0.,-0.));",
+                "#35 = DIRECTION('',(-1.,0.,0.));",
+            );
+            swap(
+                &t,
+                "ADVANCED_FACE('',(#18),#31,.T.);",
+                "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
+            )
+        });
+        let b = &m.solids[0].brep;
+        passes("apex cone, rim split", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (2, 3));
     }
 
     /// A half cone (apex at the origin, height 10, rim radius 5, `y >= 0`) in the corpus form of CTC 2 e2's face
