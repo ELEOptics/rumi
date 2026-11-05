@@ -182,6 +182,7 @@ Proves: O3, O4, O5
 | [#1524] reuse | `snap_into` keeps a sample unwrapped by a whole period | per the issue, in the file the rule above rewrites | `crates/rumi-step/src/pcurve.rs` | the issue's test | above |
 | [#1527] reuse, closed not reproducible | `periodic_trims`' retry reports the first chain's `LoopNotClosed` | per the issue; closed 2026-11-04: no fixture makes the far-end retry's fit fail once [#1524] is in (21 tried: cylinder, cone frustum, torus, apex cone; the retry hint only shifts `u` by whole periods) | `crates/rumi-step/src/topology.rs` | the issue's test | [#1524] |
 | [#1404] reuse | Seamless partial-turn concave torus | the tube cut placed opposite the samples' circular mean in `v`, because the six faces' `v` reaches ±π; considered a fixed cut at 0 (the faces' range crosses it) | `crates/rumi-step/src/topology.rs` | the issue's inline fragment | M2's periodic item |
+| [#1675] | `build()` widens an edge with the `PcurveOnEdge` checker's own gap (CR [#1674]) | the gap `\|S(pcurve(s)) − edge(s)\|` at the checker's samples becomes one public function in `rumi-brep`, which `build()`'s widening and `rumi-validate`'s `PcurveOnEdge` both call, because [#1586]'s 33-file run panicked on a widened edge 1 ulp under the checker's gap (the two expressions round apart); considered a rounding margin (a new `rumi-core::tolerance` constant, ruled out by [#1664]'s row) and a `--release` scoreboard (hides the defect) | `crates/rumi-brep/src/builder.rs`, `crates/rumi-validate/src/brep/tolerance.rs`, `crates/rumi-brep/README.md` | inline fragment: an off-surface edge whose old widened gap rounds 1 ulp under the checker's | [#1585] |
 | [#1586] | Scoreboard re-run in Facts | `RUMI_CORPUS=<33 fetched> cargo test -p rumi-step --test corpus -- --nocapture`, its print summarised in roadmap Facts (date, machine, Gmsh version, matched of 32, each first refusal by class) and the learning in `crates/rumi-step/README.md`, because R5's verdict is a measurement (row Z); considered a `RUMI_CORPUS` CI job (`ci.yml` is Core and `workflow_dispatch` only, [#1561]) | `agent_docs/roadmap.md`, `crates/rumi-step/README.md` | (the dated run) | all above but the unskip |
 | [#1587] | Unskip O3 and O4 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
 
@@ -251,6 +252,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: CR [#1670] ([#1585]'s change reads CTC 1 rd with OCCT's counts, centroid y 0.129 mm off, volume 0.106% short) accepted as [#1671] in M3, [#1585] `After` it: a reader defect within O4, no invariant, oracle or Core file (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: stale-doc CR [#1672] (the README's `pcurve::fit` acceptance, noticed verifying [#1585]) accepted as [#1673] in M3, not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: [#1527] closed as not reproducible, not done: its worker found no fixture whose far-end retry fit fails after [#1524] (21 tried, cylinder, cone frustum, torus and apex cone), so its test cannot be written red; the `if let Ok` hardening is not landed untested (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 headless: CR [#1674] ([#1586]'s 33-file run panics: a widened edge 1 ulp under `PcurveOnEdge`) accepted as [#1675] in M3, [#1586] `After` it: `rumi-brep`'s builder and `rumi-validate`'s checker are not Core, no tolerance constant or test changes (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -363,6 +365,8 @@ Proves: O3, O4, O5
 [#1671]: https://github.com/ELEOptics/rumi/issues/1671
 [#1672]: https://github.com/ELEOptics/rumi/issues/1672
 [#1673]: https://github.com/ELEOptics/rumi/issues/1673
+[#1674]: https://github.com/ELEOptics/rumi/issues/1674
+[#1675]: https://github.com/ELEOptics/rumi/issues/1675
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
