@@ -165,6 +165,7 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 | [#1710] | CR [#1685]: `recover` runs patches, segments and cavity facets in place of per-edge recovery and midpoint splits, reporting as spec step 6.3 says; O3 switches to the per-patch replay; docs and the README's `recover` line; the units ADR-0035 changes (`tests-changed-approved` on [#1323]); carries [#1547]'s acceptance | the wiring with the O3 switch because today's interior-edge midpoints are not on a segment, so the switch and the new `recover` must land together; considered switching in [#1709], which turns the triplet red | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` (call sites, module doc) | `recover.rs` unit: fan 16-gon slab with 0 rim points, red today; in release under `timeout`: `disc-fan-N128`, Cooke solid 2 before and after, triplet solids 0 to 3; bar and triplet green under the per-patch replay | [#1708], [#1709] |
 | [#1707] | CR [#1703]: spec E4-07 step 6.1 Rule 1 names `ei` for a type-0 segment: the end with the lower node id, as `segment.rs`'s `split_point` takes it | the spec, not the code, because the code is deterministic already and the spec is the approved text the replay oracle follows (ADR-0012); considered the higher node id, which changes #1695's committed code for no gain | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) |  |
 | [#1321] | Unskip O3 Cooke | forced (`workflow.md`, TDD: the last item unskips them); its own item so a Cooke failure leaves the triplet green | `crates/rumi-mesh-tet/tests/recovery.rs` | `cooke_solids_recover_under_the_policy` | [#1320], [#1710] |
+| [#1713] | CR [#1711] (stale doc, from [#1710]'s worker): `13-boundary-recovery-study.md` notes, under its scenario table, `recover`'s disc-fan and Cooke results after [#1710] | a dated note under the table because its rows are a dated measurement; considered rewriting the `recover` column, which loses the before | `agent_docs/knowledge/13-boundary-recovery-study.md` | none: a doc; the numbers are [#1710]'s commit body's | [#1710] |
 
 ## Risks and spikes
 
@@ -258,6 +259,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 [#1706] (user): accept
 - 2026-11-05 headless: CR [#1703] accepted on [#1706]'s answer as [#1707] in M2, one sentence in spec E4-07 step 6.1 Rule 1 (`ei` is a type-0 segment's lower node id, as #1695's `segment.rs` does); it parks no item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1696] split into [#1708] (cavity module), [#1709] (per-patch replay helper beside today's check, unused until the wiring) and [#1710] (wiring, O3 switch, release measurements; carries [#1547]'s acceptance), its worker returning `split`; the O3 switch stays with the wiring, so the triplet is never unchecked, as option c on [#1700] intends; [#1321] now runs after [#1710] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 headless: [#1710]'s worker's stale docs filed as CR [#1711] (`13-boundary-recovery-study.md:71`, not Core: accepted as [#1713] in M2) and CR [#1712] (spec E4-07's `NotImplemented` bullet: an approved spec, Core, the user's) (row: Split, CR triage, commit order, wave dispatch).
 [#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
@@ -401,3 +403,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1708]: https://github.com/ELEOptics/rumi/issues/1708
 [#1709]: https://github.com/ELEOptics/rumi/issues/1709
 [#1710]: https://github.com/ELEOptics/rumi/issues/1710
+[#1711]: https://github.com/ELEOptics/rumi/issues/1711
+[#1712]: https://github.com/ELEOptics/rumi/issues/1712
+[#1713]: https://github.com/ELEOptics/rumi/issues/1713
