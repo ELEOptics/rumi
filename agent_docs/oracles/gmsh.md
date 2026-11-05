@@ -62,7 +62,7 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
    `summary.json`: `gmsh_version`, `occt_version` (from `General.BuildInfo`), `free_curves` (curves with no
    adjacent surface) and `volumes`, ascending by tag, each with `tag`, `faces` (the faces bounding it), `edges`
    (the distinct edges of those faces), `degenerate_edges` (those with `occ.getMass` at most `degenerate_mm`,
-   a sphere's poles), `bbox` (`getBoundingBox`, which Gmsh pads by 1e-7 mm and which is loose on B-splines)
+   a sphere's poles, or with no 3D curve, `getType` `"Unknown"`: OCCT's inserted wire-closing edge), `bbox` (`getBoundingBox`, which Gmsh pads by 1e-7 mm and which is loose on B-splines)
    and `tessellation_bbox` (the same with `Geometry.OCCBoundsUseStl` on). Boxes are `{"min": [x, y, z], "max": [x, y, z]}`, mm.
    It also writes `mass.json`, `{"volumes": [...]}` ascending by tag, each with `tag`, `area` (the sum of
    `occ.getMass(2, f)` over its faces, mm²), `volume` (`occ.getMass(3, tag)`, mm³) and `centroid`

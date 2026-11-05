@@ -3,8 +3,8 @@
 (`{"degenerate_mm": <rumi_core::tolerance::COINCIDENT>}`); writes `summary.json`.
 
 Imports `input.step` with `occ.importShapes` and reports, per volume (ascending tag): the faces bounding it,
-the distinct edges of those faces, the edges among them no longer than `degenerate_mm` (OCCT's degenerate
-edges at a sphere's poles), and the bounding box twice: Gmsh's default, and with
+the distinct edges of those faces, the edges among them no longer than `degenerate_mm` or with no 3D curve (OCCT's degenerate
+edges at a sphere's poles, and its inserted wire-closing edges), and the bounding box twice: Gmsh's default, and with
 `Geometry.OCCBoundsUseStl` on (the box of the tessellation, tight on B-splines where the default is loose).
 Also the free curves (no surface adjacent) and the Gmsh and OCCT versions. Writes `mass.json` too: per volume
 its `area` (the sum of `occ.getMass(2, f)` over its faces), `volume` (`occ.getMass(3, tag)`) and `centroid`
@@ -39,7 +39,12 @@ masses = []
 for tag in volumes:
     faces = sorted({t for _, t in gmsh.model.getBoundary([(3, tag)], False, False, False)})
     edges = sorted({abs(t) for _, t in gmsh.model.getBoundary([(2, f) for f in faces], False, False, False)})
-    degenerate = [e for e in edges if gmsh.model.occ.getMass(1, e) <= params["degenerate_mm"]]
+    # An edge with no 3D curve (type "Unknown": OCCT's inserted wire-closing edge) counts as degenerate too.
+    degenerate = [
+        e
+        for e in edges
+        if gmsh.model.occ.getMass(1, e) <= params["degenerate_mm"] or gmsh.model.getType(1, e) == "Unknown"
+    ]
     masses.append(
         {
             "tag": tag,
