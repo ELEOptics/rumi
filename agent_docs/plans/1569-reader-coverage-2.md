@@ -266,6 +266,7 @@ Proves: O3, O4, O5
 - 2026-11-05 headless: CR [#1684] ([#1680]'s cone fix reads CTC 5 rd's face `#4932`, then the debug build's loop-closure check panics on torus face 78) accepted as a re-scope of [#1680], not a new item: its Files gain `rumi-brep`'s `builder.rs` and README and its Behaviour gains face 78's closure, since the cone fix alone turns the debug corpus tests red, so the two land in one commit; no invariant, oracle, tolerance constant or Core file (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: CR [#1686] ([#1680]'s patch reads CTC 5 rd past the cone and face 78, then `committed_tier_scores` fails on `Mismatched("counts")`) accepted as [#1687] in M3, [#1680] `After` it, as CR [#1666]: a reader defect within O3, no invariant, oracle, test or Core file; the expected-mismatch list it floated is not taken (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 [#1690] (user): reject determine which method of resolving the loop gap is more physically accurate. Should we follow the process in OCCT or is the current rumi method better?
+- 2026-11-05 [#1698] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -401,3 +402,4 @@ Proves: O3, O4, O5
 [#1687]: https://github.com/ELEOptics/rumi/issues/1687
 [#1689]: https://github.com/ELEOptics/rumi/issues/1689
 [#1690]: https://github.com/ELEOptics/rumi/issues/1690
+[#1698]: https://github.com/ELEOptics/rumi/issues/1698
