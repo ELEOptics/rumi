@@ -92,6 +92,8 @@ const POLYGON_SAMPLES: usize = 16;
 const BOX_MARGIN: f64 = 1.0;
 /// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
 const EDGE_SAMPLES: usize = 16;
+/// Spans of a fitted pcurve checked against the surface's `u` range (a half turn of a rim leaves it at a sample).
+const PCURVE_RANGE_SAMPLES: usize = 8;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own
 /// context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared
@@ -2280,7 +2282,7 @@ impl Solid<'_> {
             let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
                 let mut hint = first;
                 let mut pcs = Vec::new();
-                for (t, _, _, reversed, _, _) in &trims {
+                for (t, _, _, reversed, points, run) in &trims {
                     let pc = pcurve::fit_from(
                         &Trim {
                             surface,
@@ -2294,7 +2296,20 @@ impl Solid<'_> {
                     )?;
                     let (_, d) = pc.domain();
                     let e = pc.evaluate(d).map_err(nurbs)?;
-                    hint = Some([e.x.value(), e.y.value()]);
+                    let mut end = [e.x.value(), e.y.value()];
+                    // A generator that ends at the apex or a pole: the next trim leaves it from the other end of
+                    // the range in `u`, as the analytic path jumps it, so a seam down and back closes the loop.
+                    if matches!(run, Run::Vertical { .. })
+                        && has_pole(q)
+                        && q.lateral(points[1]) <= COINCIDENT.length().value()
+                    {
+                        end[0] = if (end[0] - lo).abs() <= KNOT_ROUND_OFF.param().value() {
+                            hi
+                        } else {
+                            lo
+                        };
+                    }
+                    hint = Some(end);
                     pcs.push(pc);
                 }
                 Ok(pcs)
@@ -2318,7 +2333,25 @@ impl Solid<'_> {
                 // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
                 let gap = (r * (e1.x.value() - s0.x.value()))
                     .hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
-                Ok((gap, [s0.x.value(), s0.y.value()]))
+                // A loop with a synthesised seam sits on the knot range's ends, so its pcurves stay in the range: one
+                // that leaves it (a rim that turns the other way from the near end) is a period off the patch
+                // though its end meets its start. Count the excursion as a gap, so the far end is tried. (Any other
+                // loop may cross the seam of the range.)
+                let seamed = bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM);
+                let mut out: f64 = 0.0;
+                for c in pcs.iter().filter(|_| seamed) {
+                    let (a, z) = c.domain();
+                    for k in 0..=PCURVE_RANGE_SAMPLES {
+                        let f = k as f64 / PCURVE_RANGE_SAMPLES as f64;
+                        let x = c
+                            .evaluate(Param::new(a.value() + f * (z.value() - a.value())))
+                            .map_err(nurbs)?
+                            .x
+                            .value();
+                        out = out.max(lo - x).max(x - hi);
+                    }
+                }
+                Ok((gap.max(r * out), [s0.x.value(), s0.y.value()]))
             };
             // A loop that starts on a seam, or on a reversed rim, has no previous end to start from: the
             // unhinted fit starts at the near end of the knot range, and a pcurve cannot leave the range, so
@@ -4348,6 +4381,55 @@ END-ISO-10303-21;
         let b = &m.solids[0].brep;
         passes("apex cone, rim split", b);
         assert_eq!((b.faces().len(), b.edges().len()), (2, 3));
+    }
+
+    #[test]
+    fn apex_cone_with_a_split_rim_has_the_lateral_area_of_a_cone() {
+        // oracle: closed form. The cone of the test above (apex at the origin, height 10, base radius 5, rim vertex
+        // a half turn from the reference direction) has area pi r (sqrt(r^2 + h^2) + r) with its base, and its
+        // centroid at z = 3h/4 = 7.5. A rim whose halves ran below the surface's u range (CTC 1 rd's cones
+        // #370 and #372) went out and back along one half, so the lateral face had no area.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,5.,",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            let t = swap(
+                &t,
+                "#35 = DIRECTION('',(1.,0.,-0.));",
+                "#35 = DIRECTION('',(-1.,0.,0.));",
+            );
+            swap(
+                &t,
+                "ADVANCED_FACE('',(#18),#31,.T.);",
+                "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
+            )
+        });
+        let b = &m.solids[0].brep;
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let area = PI * 5.0 * ((5.0f64 * 5.0 + 10.0 * 10.0).sqrt() + 5.0);
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
+        );
+        assert!(
+            (got.centroid.z.value() - 7.5).abs() <= rel * 7.5,
+            "centroid z {} against 7.5",
+            got.centroid.z.value()
+        );
     }
 
     /// A half cone (apex at the origin, height 10, rim radius 5, `y >= 0`) in the corpus form of CTC 2 e2's face
