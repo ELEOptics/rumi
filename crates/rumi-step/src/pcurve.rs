@@ -184,12 +184,18 @@ impl Face<'_> {
     /// `uv` clamped into the domain when it lies outside and the surface point moves by no more than
     /// `tol` (inversion of 12-digit file coordinates lands about 1e-10 outside a knot range, and a pcurve
     /// must lie inside it); a coordinate unwrapped by whole periods moves the point's parameter, not the
-    /// point, but is far outside, so stays.
+    /// point, but is far outside, so stays: a closed direction's coordinate half a period or more out is kept
+    /// as it is, though clamping it would move the surface point by nothing.
     fn snap_into(&self, uv: Uv, tol: f64) -> Result<Uv, Error> {
-        let c = [
+        let mut c = [
             uv[0].clamp(self.lo[0], self.hi[0]),
             uv[1].clamp(self.lo[1], self.hi[1]),
         ];
+        for k in 0..2 {
+            if self.closed[k] && (uv[k] - c[k]).abs() >= (self.hi[k] - self.lo[k]) / 2.0 {
+                c[k] = uv[k];
+            }
+        }
         if c == uv {
             return Ok(uv);
         }
@@ -646,6 +652,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn reversed_full_turn_hinted_at_the_near_end_keeps_its_whole_period() {
+        // oracle: a full-turn rim of a cylinder over u in [0, 2 pi] (closed in u), reversed, hinted at u = 0,
+        // runs from 0 to -2 pi: the last sample is a whole period out, the same surface point, and stays.
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let edge = circle_arc_3d(&at3, Length::new(5.0), Param::new(0.0), Param::new(tau)).unwrap();
+        let t = Trim {
+            surface: &surf,
+            edge: &edge,
+            reversed: true,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        let c = fit_from(&t, Some([0.0, 0.0])).unwrap();
+        let (a, b) = c.domain();
+        let first = c.evaluate(a).unwrap().x.value();
+        let last = c.evaluate(b).unwrap().x.value();
+        assert!(first.abs() <= TOL, "first u = {first:e}");
+        assert!((last + tau).abs() <= TOL, "last u = {last:e}");
     }
 
     #[test]
