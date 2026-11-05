@@ -4,6 +4,8 @@
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
+#[allow(dead_code)] // used by its tests until recover calls it (#1710)
+mod cavity;
 mod flip;
 mod locate;
 #[allow(dead_code)] // used by its tests until recover calls it (#1695, #1696)
