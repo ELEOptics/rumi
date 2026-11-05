@@ -260,6 +260,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: CR [#1703] accepted on [#1706]'s answer as [#1707] in M2, one sentence in spec E4-07 step 6.1 Rule 1 (`ei` is a type-0 segment's lower node id, as #1695's `segment.rs` does); it parks no item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1696] split into [#1708] (cavity module), [#1709] (per-patch replay helper beside today's check, unused until the wiring) and [#1710] (wiring, O3 switch, release measurements; carries [#1547]'s acceptance), its worker returning `split`; the O3 switch stays with the wiring, so the triplet is never unchecked, as option c on [#1700] intends; [#1321] now runs after [#1710] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1710]'s worker's stale docs filed as CR [#1711] (`13-boundary-recovery-study.md:71`, not Core: accepted as [#1713] in M2) and CR [#1712] (spec E4-07's `NotImplemented` bullet: an approved spec, Core, the user's) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 [#1714] (user): accept
 [#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
@@ -406,3 +407,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1711]: https://github.com/ELEOptics/rumi/issues/1711
 [#1712]: https://github.com/ELEOptics/rumi/issues/1712
 [#1713]: https://github.com/ELEOptics/rumi/issues/1713
+[#1714]: https://github.com/ELEOptics/rumi/issues/1714
