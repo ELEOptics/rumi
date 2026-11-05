@@ -2284,7 +2284,7 @@ impl Solid<'_> {
             let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
                 let mut hint = first;
                 let mut pcs = Vec::new();
-                for (t, _, _, reversed, points, run) in &trims {
+                for (k, (t, _, _, reversed, points, run)) in trims.iter().enumerate() {
                     let pc = pcurve::fit_from(
                         &Trim {
                             surface,
@@ -2311,6 +2311,18 @@ impl Solid<'_> {
                         } else {
                             lo
                         };
+                        // A partial-turn face: the generator that follows sits at its own angle inside the range
+                        // (the half cone of NIST CTC 5 rd), not at an end of it, so the pcurve leaves there. (A
+                        // generator on the seam keeps the end above.)
+                        if let Some((_, _, _, _, next, Run::Vertical { .. })) =
+                            trims.get((k + 1) % trims.len())
+                        {
+                            let a = lo + (q.angle(next[1]) - lo).rem_euclid(TAU);
+                            let eps = KNOT_ROUND_OFF.param().value();
+                            if a - lo > eps && hi - a > eps {
+                                end[0] = a;
+                            }
+                        }
                     }
                     hint = Some(end);
                     pcs.push(pc);
@@ -4568,6 +4580,128 @@ END-ISO-10303-21;
         let want = std::f64::consts::FRAC_PI_2 * (5.0 * 125.0_f64.sqrt() + 25.0) + 50.0;
         let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
         assert!((area - want).abs() <= rel * want, "{area} vs {want}");
+    }
+
+    #[test]
+    fn half_turn_cone_placed_off_its_apex_reads() {
+        const ALPHA: f64 = 0.3;
+        // oracle: closed form. HALF_CONE re-cut as NIST CTC 5 rd's face #4932 is: a wide cone (apex (0, 0, 7), rim
+        // radius 5 at z = 10, so tan(semi-angle) = 5/3) placed 1.5 mm above its apex with radius 2.5 and its
+        // reference direction -x, so the rim half circle runs `u` from pi to 2 pi; the solid lies outside the cone
+        // (every face and bound reversed, as the file's cone face is), and all of it is turned about the axis by
+        // ALPHA so the generator at `u = pi` is a rounding off it. A half-cone solid has 3 faces and 4 edges (two
+        // generators, the rim, the base diameter). Red before #1680: `LoopNotClosed`, gap 2 pi * 5 mm (the pcurve
+        // of the generator after the apex left from `u = 0`, a period off the vertex at pi).
+        let swap = |t: String, from: &str, to: &str| {
+            assert!(t.contains(from), "{from}");
+            t.replacen(from, to, 1)
+        };
+        let t = HALF_CONE.to_string();
+        // Turned about the axis by ALPHA, so the generator at `u = pi` is a rounding off it, as in the file.
+        let (sn, cs) = ALPHA.sin_cos();
+        let (h, k) = (0.857492926_f64, 0.514495756);
+        let t = swap(
+            t,
+            "#70 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#70 = CARTESIAN_POINT('',(0.,0.,7.));\n#74 = CARTESIAN_POINT('',(0.,0.,8.5));",
+        );
+        let t = swap(
+            t,
+            "#71 = CARTESIAN_POINT('',(5.,0.,10.));",
+            &format!("#71 = CARTESIAN_POINT('',({},{},10.));", 5. * cs, 5. * sn),
+        );
+        let t = swap(
+            t,
+            "#72 = CARTESIAN_POINT('',(-5.,0.,10.));",
+            &format!("#72 = CARTESIAN_POINT('',({},{},10.));", -5. * cs, -5. * sn),
+        );
+        let t = swap(
+            t,
+            "#80 = VECTOR('',#83,11.180339887);",
+            "#80 = VECTOR('',#83,5.830951895);",
+        );
+        let t = swap(
+            t,
+            "#81 = VECTOR('',#84,11.180339887);",
+            "#81 = VECTOR('',#84,5.830951895);",
+        );
+        let t = swap(
+            t,
+            "#83 = DIRECTION('',(0.4472135955,0.,0.894427191));",
+            &format!("#83 = DIRECTION('',({},{},{k}));", h * cs, h * sn),
+        );
+        let t = swap(
+            t,
+            "#84 = DIRECTION('',(-0.4472135955,0.,0.894427191));",
+            &format!("#84 = DIRECTION('',({},{},{k}));", -h * cs, -h * sn),
+        );
+        let t = swap(
+            t,
+            "#85 = DIRECTION('',(-1.,0.,0.));",
+            &format!("#85 = DIRECTION('',({},{},0.));", -cs, -sn),
+        );
+        let t = swap(
+            t,
+            "#92 = DIRECTION('',(1.,0.,0.));",
+            &format!(
+                "#92 = DIRECTION('',({cs},{sn},0.));\n#93 = DIRECTION('',({},{},0.));",
+                -cs, -sn
+            ),
+        );
+        let t = swap(
+            t,
+            "#122 = DIRECTION('',(0.,-1.,0.));",
+            &format!("#122 = DIRECTION('',({sn},{},0.));", -cs),
+        );
+        let t = swap(
+            t,
+            "#100 = CONICAL_SURFACE('',#101,0.,0.463647609001);",
+            "#100 = CONICAL_SURFACE('',#101,2.5,1.030376827);",
+        );
+        let t = swap(
+            t,
+            "#101 = AXIS2_PLACEMENT_3D('',#70,#91,#92);",
+            "#101 = AXIS2_PLACEMENT_3D('',#74,#91,#93);",
+        );
+        let t = swap(
+            t,
+            "#13 = ORIENTED_EDGE('',*,*,#40,.T.);\n#14 = ORIENTED_EDGE('',*,*,#42,.T.);\n#15 = ORIENTED_EDGE('',*,*,#41,.F.);",
+            "#13 = ORIENTED_EDGE('',*,*,#42,.T.);\n#14 = ORIENTED_EDGE('',*,*,#41,.F.);\n#15 = ORIENTED_EDGE('',*,*,#40,.T.);",
+        );
+        let t = swap(
+            t,
+            "#11 = FACE_OUTER_BOUND('',#12,.T.);",
+            "#11 = FACE_OUTER_BOUND('',#12,.F.);",
+        );
+        let t = swap(
+            t,
+            "#21 = FACE_OUTER_BOUND('',#22,.T.);",
+            "#21 = FACE_OUTER_BOUND('',#22,.F.);",
+        );
+        let t = swap(
+            t,
+            "#31 = FACE_OUTER_BOUND('',#32,.T.);",
+            "#31 = FACE_OUTER_BOUND('',#32,.F.);",
+        );
+        let t = swap(
+            t,
+            "#10 = ADVANCED_FACE('',(#11),#100,.T.);",
+            "#10 = ADVANCED_FACE('',(#11),#100,.F.);",
+        );
+        let t = swap(
+            t,
+            "#20 = ADVANCED_FACE('',(#21),#110,.T.);",
+            "#20 = ADVANCED_FACE('',(#21),#110,.F.);",
+        );
+        let t = swap(
+            t,
+            "#30 = ADVANCED_FACE('',(#31),#120,.T.);",
+            "#30 = ADVANCED_FACE('',(#31),#120,.F.);",
+        );
+        let m = read(t.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e:?}"));
+        let b = &m.solids[0].brep;
+        passes("half cone off apex", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 4));
     }
 
     fn shell_faces(text: &str) -> (File, u64) {

@@ -60,6 +60,8 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
   form) is fitted: a pcurve sample at a pole or apex takes the pole's `v` and the `u` of its neighbouring sample on the
   same edge (`pcurve::invert_samples`), and a `Singular` trim joins two trims that meet there with different `u`.
+  The same face placed off its apex (radius above `COINCIDENT`, NIST CTC 5 rd's `#4932`) has its generators at their own
+  angles inside the `u` range: the pcurve after a generator that ends at the apex leaves from that next generator's angle.
   A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)

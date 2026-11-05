@@ -418,6 +418,57 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
     Ok(out)
 }
 
+/// Raises a trim's `ParamTol` to cover its pcurve end's gap to the next trim's start in a loop, where the two
+/// surface points are within the sum of the two edges' tolerances (CR #1684). `ParamTol` is the edge tolerance over
+/// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
+/// trims meet it is far below the parameter gap two pcurves within tolerance of one vertex can have. A gap whose
+/// surface points are farther apart than that is no fit's rounding (a period off, a wrong pcurve): it stays for
+/// the checker to refuse.
+fn widen_loop_closure(brep: &mut Brep) {
+    for li in 0..brep.loops.len() {
+        let ids = brep.loops[li].trims.clone();
+        let surface = &brep.surfaces[brep.faces[brep.loops[li].face.index()].surface.index()];
+        let n = ids.len();
+        for k in 0..n {
+            let (ti, tj) = (ids[k].index(), ids[(k + 1) % n].index());
+            let (i, j) = (&brep.trims[ti], &brep.trims[tj]);
+            let (Some(ei), Some(ej)) = (i.edge, j.edge) else {
+                continue;
+            };
+            let (Ok(a), Ok(z)) = (
+                brep.curves2d[i.curve.index()].evaluate(i.domain.1),
+                brep.curves2d[j.curve.index()].evaluate(j.domain.0),
+            ) else {
+                continue;
+            };
+            let (Ok(pa), Ok(pz)) = (
+                surface.evaluate(Param::new(a.x.value()), Param::new(a.y.value())),
+                surface.evaluate(Param::new(z.x.value()), Param::new(z.y.value())),
+            ) else {
+                continue;
+            };
+            let reach = brep.edges[ei.index()].tolerance.length().value()
+                + brep.edges[ej.index()].tolerance.length().value();
+            if dist(pa, pz) > reach {
+                continue;
+            }
+            let gap = [
+                (a.x.value() - z.x.value()).abs(),
+                (a.y.value() - z.y.value()).abs(),
+            ];
+            for (d, &g) in gap.iter().enumerate() {
+                let have = brep.trims[ti].tolerance[d]
+                    .param()
+                    .value()
+                    .max(brep.trims[tj].tolerance[d].param().value());
+                if g > have {
+                    brep.trims[ti].tolerance[d] = ParamTol::new(Param::new(g));
+                }
+            }
+        }
+    }
+}
+
 /// The largest `|S_u|` and `|S_v|` (mm per unit parameter) over a 5 x 5 grid of the surface domain.
 fn surface_scale(s: &Surface) -> Result<[f64; 2], BrepError> {
     const GRID: usize = 5;
@@ -799,6 +850,7 @@ impl BrepBuilder {
             });
             brep.trims[i].tolerance = tol;
         }
+        widen_loop_closure(&mut brep);
         for (i, k) in kinds.iter().enumerate() {
             if k.is_some() {
                 continue;
@@ -1370,6 +1422,69 @@ mod tests {
         let rel = NURBS_ORACLE.ratio().value();
         assert!((u.param().value() - edge_tol / 2.0).abs() <= rel * edge_tol / 2.0);
         assert!((v.param().value() - edge_tol).abs() <= rel * edge_tol);
+    }
+
+    /// A two-trim loop at the small end of a patch whose `|S_u|` is 1000 at `v = 0` and 1 at `v = 1`: the first
+    /// trim's pcurve ends at `u = 0.5`, the second's starts `du` past it. Returns the first trim's `ParamTol` in u.
+    fn loop_at_the_small_end(du: f64) -> (f64, f64) {
+        let tol = DistTol::new(Length::new(1e-3));
+        let mut b = BrepBuilder::new(NoChecker);
+        let k = vec![Param::new(0.0); 2]
+            .into_iter()
+            .chain(vec![Param::new(1.0); 2])
+            .collect::<Vec<_>>();
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+            vec![p3(1000., 0., 0.), p3(1., 1., 0.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, k.clone(), k.clone(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let line = |a: f64, z: f64| {
+            Curve3D::new(1, k.clone(), vec![p3(a, 1., 0.), p3(z, 1., 0.)], None).unwrap()
+        };
+        let pline =
+            |a: f64, z: f64| Curve2D::new(1, k.clone(), vec![p2(a, 1.), p2(z, 1.)], None).unwrap();
+        let (c_a, c_b) = (b.add_curve3d(line(0., 0.5)), b.add_curve3d(line(0.5, 0.)));
+        let (p_a, p_b) = (
+            b.add_curve2d(pline(0., 0.5)),
+            b.add_curve2d(pline(0.5 + du, 0.)),
+        );
+        let v0 = b.add_vertex_tol(p3(0., 1., 0.), tol);
+        let v1 = b.add_vertex_tol(p3(0.5, 1., 0.), tol);
+        let e_a = b.add_edge_tol(c_a, DOM, [v0, v1], tol);
+        let e_b = b.add_edge_tol(c_b, DOM, [v1, v0], tol);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: DOM,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        (
+            brep.trim(t_a).tolerance[0].param().value(),
+            brep.trim(t_b).tolerance[0].param().value(),
+        )
+    }
+
+    #[test]
+    fn loop_closure_gap_within_the_edge_tolerances_widens_the_trim_param_tol() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm. CR #1684: ParamTol is
+        // the edge tolerance over the patch's largest |S_u| (1e-3 / 1000 = 1e-6), so a gap of 5e-4 mm (inside
+        // the two edges' 2e-3) failed the loop-closure check; a gap of 5e-3 mm is no rounding and still fails.
+        let (a, _) = loop_at_the_small_end(5e-4);
+        assert!(a >= 0.999 * 5e-4, "widened to the gap: {a}");
+        let (a, b) = loop_at_the_small_end(5e-3);
+        assert!(
+            a < 5e-3 && b < 5e-3,
+            "a gap past the tolerances is left: {a} {b}"
+        );
     }
 
     #[test]
