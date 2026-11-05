@@ -270,6 +270,7 @@ Proves: O3, O4, O5
 - 2026-11-05 [#1698] (user): accept
 - 2026-11-05 headless: CR [#1697] accepted on [#1698] (option 1, the recommended one) as a re-scope of [#1687], not a new item, as CR [#1684] was: [#1687] now fixes the Gmsh STEP oracle's degenerate-edge rule and re-records CTC 5 rd's record, `topology.rs` unchanged; `blocked` removed (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: CR [#1701] (with [#1687] in, [#1680]'s patch reads CTC 5 rd with OCCT's counts, then `committed_tier_scores` fails on `Mismatched("bbox")`, y 279.4 against the tessellation box's 279.27385) accepted as [#1702] in M3, a diagnosis first as CR [#1686] was, and [#1680] now runs `After` it: no invariant, oracle, test or Core file; an oracle or tolerance cause comes back as a CR (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 [#1705] (user): retess
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -409,3 +410,4 @@ Proves: O3, O4, O5
 [#1697]: https://github.com/ELEOptics/rumi/issues/1697
 [#1701]: https://github.com/ELEOptics/rumi/issues/1701
 [#1702]: https://github.com/ELEOptics/rumi/issues/1702
+[#1705]: https://github.com/ELEOptics/rumi/issues/1705
