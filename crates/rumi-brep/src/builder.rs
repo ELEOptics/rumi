@@ -194,8 +194,8 @@ fn dist(a: Point3, b: Point3) -> f64 {
 /// Edge-curve samples per span when measuring an edge's gap to a face.
 const FACE_GAP_SAMPLES: usize = 8;
 
-/// Samples of the `PcurveOnEdge` checker (`rumi-validate`: `s = k / N`, `k = 0..=N`). Not a tolerance.
-const CHECKER_SAMPLES: usize = 8;
+/// Samples of `PcurveOnEdge` (spec E1-06): `s = k / N`, `k = 0..=N`. Not a tolerance.
+pub const PCURVE_EDGE_SAMPLES: usize = 8;
 
 /// The largest distance from the edge's 3D curve to the surface of the face whose loop holds `trim`,
 /// over `FACE_GAP_SAMPLES` per span. Each sample's surface point is the nearer of the pcurve's uv and
@@ -267,10 +267,61 @@ fn edge_face_gap(
     worst
 }
 
-/// The largest distance from the pcurve's surface point to the edge's curve at the checker's samples
-/// (`rumi-validate`'s `PcurveOnEdge`: `s = k / CHECKER_SAMPLES` over the trim, the edge end it pairs with
-/// reversed when the trim is). The surface point is the pcurve's uv wrapped, with no inversion. `None`
-/// when no sample evaluates.
+/// Why [`pcurve_edge_sample_gap`] has no distance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SampleGapError {
+    /// The pcurve or the edge curve does not evaluate at the sample.
+    Curve,
+    /// The surface does not evaluate at the pcurve's wrapped uv.
+    Surface,
+}
+
+/// The distance, at sample `k` (`s = k / PCURVE_EDGE_SAMPLES` over the trim, the edge end it pairs with
+/// reversed when the trim is), from the pcurve's surface point (its uv wrapped by `period`, no inversion)
+/// to the edge curve: the one expression `PcurveOnEdge` (`rumi-validate`) and `build()`'s widening share.
+pub fn pcurve_edge_sample_gap(
+    b: &Brep,
+    e: &Edge,
+    trim: &Trim,
+    surface: &Surface,
+    period: [Option<Param>; 2],
+    k: usize,
+) -> Result<Length, SampleGapError> {
+    let curve = &b.curves3d[e.curve.index()];
+    let pcurve = &b.curves2d[trim.curve.index()];
+    let ((u0, _), (v0, _)) = surface.domains();
+    let (a, z) = (e.domain.0.value(), e.domain.1.value());
+    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+    let s = k as f64 / PCURVE_EDGE_SAMPLES as f64;
+    let tk = ta + s * (tz - ta);
+    let ek = if trim.reversed {
+        z - s * (z - a)
+    } else {
+        a + s * (z - a)
+    };
+    let (Ok(uv), Ok(q)) = (
+        pcurve.evaluate(Param::new(tk)),
+        curve.evaluate(Param::new(ek)),
+    ) else {
+        return Err(SampleGapError::Curve);
+    };
+    let w = crate::query::wrap_period(
+        period,
+        [Param::new(uv.x.value()), Param::new(uv.y.value())],
+        [u0, v0],
+    );
+    let p = surface
+        .evaluate(w[0], w[1])
+        .map_err(|_| SampleGapError::Surface)?;
+    let (dx, dy, dz) = (
+        p.x.value() - q.x.value(),
+        p.y.value() - q.y.value(),
+        p.z.value() - q.z.value(),
+    );
+    Ok(Length::new((dx * dx + dy * dy + dz * dz).sqrt()))
+}
+
+/// The largest [`pcurve_edge_sample_gap`] over the checker's samples. `None` when no sample evaluates.
 fn pcurve_edge_gap(
     b: &Brep,
     e: &Edge,
@@ -278,39 +329,10 @@ fn pcurve_edge_gap(
     surface: &Surface,
     period: [Option<Param>; 2],
 ) -> Option<f64> {
-    let curve = &b.curves3d[e.curve.index()];
-    let pcurve = &b.curves2d[trim.curve.index()];
-    let ((u0, _), (v0, _)) = surface.domains();
-    let (a, z) = (e.domain.0.value(), e.domain.1.value());
-    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
-    let mut worst: Option<f64> = None;
-    // The `PcurveOnEdge` checker's samples: `s = k / N` over the trim, the edge end it pairs with reversed
-    // when the trim is. The surface point is the pcurve's uv wrapped, with no inversion.
-    for k in 0..=CHECKER_SAMPLES {
-        let s = k as f64 / CHECKER_SAMPLES as f64;
-        let tk = ta + s * (tz - ta);
-        let ek = if trim.reversed {
-            z - s * (z - a)
-        } else {
-            a + s * (z - a)
-        };
-        let (Ok(uv), Ok(q)) = (
-            pcurve.evaluate(Param::new(tk)),
-            curve.evaluate(Param::new(ek)),
-        ) else {
-            continue;
-        };
-        let w = crate::query::wrap_period(
-            period,
-            [Param::new(uv.x.value()), Param::new(uv.y.value())],
-            [u0, v0],
-        );
-        if let Ok(p) = surface.evaluate(w[0], w[1]) {
-            let g = dist(p, q);
-            worst = Some(worst.map_or(g, |w| w.max(g)));
-        }
-    }
-    worst
+    (0..=PCURVE_EDGE_SAMPLES)
+        .filter_map(|k| pcurve_edge_sample_gap(b, e, trim, surface, period, k).ok())
+        .map(Length::value)
+        .reduce(f64::max)
 }
 
 /// The tolerances that must rise to cover each vertex-to-edge-end gap and each edge-to-face gap, edges
@@ -1187,6 +1209,21 @@ mod tests {
                 .evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()))
                 .unwrap();
             assert!(dist(p, q) <= tol, "sample {k}: {} over {tol}", dist(p, q));
+        }
+    }
+
+    #[test]
+    fn widened_edge_passes_the_checkers_own_distance_to_the_last_bit() {
+        // oracle: spec E1-06 (`PcurveOnEdge` measures sqrt(dx^2 + dy^2 + dz^2) <= tolerance) and CR #1674; the
+        // plane maps uv to xy, so the sample gap is sqrt(off^2 + z^2) for many (z, off), where hypot and the
+        // sqrt expression round apart for some
+        for i in 1..400_u32 {
+            let z = 1.0e-4 * (1.0 + 0.0137 * f64::from(i));
+            let off = 1.0e-4 * (1.0 + 0.0291 * f64::from(i));
+            let (brep, e) = pcurve_off_edge(z, off);
+            let tol = brep.edge(e).tolerance.length().value();
+            let gap = (off * off + z * z).sqrt();
+            assert!(gap <= tol, "z {z:e}, off {off:e}: gap {gap:e} over {tol:e}");
         }
     }
 
