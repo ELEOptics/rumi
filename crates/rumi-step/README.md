@@ -28,8 +28,10 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
 - `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, computed by
   `Surface::invert` at 8 samples (doubled to 64) and a cubic interpolation, or one segment for a straight edge on a
-  plane; accepted when the 3D gap is within the edge tolerance at `PcurveOnEdge`'s samples and midpoints, else
-  `Error::PcurveFit { face, edge, gap, spans }`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
+  plane; accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
+  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, and the edge lies within `Trim::ceiling` of that
+  projection, else `Error::PcurveFit { face, edge, gap, spans }`. An edge off its surface within the ceiling is
+  widened to the gap by `BrepBuilder::build()` (ADR-0027). Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
   A circle on a plane is fitted, not `circle_arc_2d`.
