@@ -178,6 +178,7 @@ Proves: O3, O4, O5
 | [#1669] | README: the apex cone's rim splits at the reference direction (CR [#1668]) | the apex-cone clause names the seam on the cone's reference direction and the rim split, in the form of the band sentence beside it, because [#1667] made the reader split the rim (stale doc); considered folding it into [#1586]'s README edit (a stale README meanwhile) | `crates/rumi-step/README.md` | none (a doc edit) | [#1667] |
 | [#1671] | CTC 1 rd's centroid: the face read wrongly once off-surface edges fit (CR [#1670]) | diagnose on [#1585]'s patch in a scratch tree which face carries the 0.106% volume and 0.129 mm centroid-y error (per-face area, signed volume and first moment against an independent value), then fix that face form's rule, because O4 needs CTC 1 rd `Matched` and [#1585] reads it with OCCT's counts but off on the centroid; considered landing the fix inside [#1585] (two behaviours, cause unknown) and a looser `MASS_OCCT_REL` (an immutable test) | `crates/rumi-step/src/topology.rs` | inline fragment of the found form, its area or volume against the closed form | [#1669] |
 | [#1585] | Off-surface edges widen within the ceiling | `fit_from` measures the fit against the samples' projections `S(invert(p_k))` at `trim.tolerance`, and refuses `PcurveFit` only when the largest edge-to-projection distance `\|p_k − S(invert(p_k))\|` exceeds the ceiling, carried as a new `ceiling` field of `Trim` (`pcurve.rs`; no phos-core or phos use of `rumi_step::pcurve`, checked 2026-11-03); the edge's `DistTol` is widened by `BrepBuilder::build()`'s existing edge-to-face widening (`rumi-brep/src/builder.rs`, ADR-0027), because the fit must be measured against points the surface can reach, and the builder already widens per edge; considered accepting the fit against the edge at the ceiling (the fit converges to the projection, so the check would pass on the gap, not on the fit) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs` | inline fragment: a cylinder arc 5e-3 mm off, declared 1e-2 reads with the edge's `DistTol` widened to 5e-3; declared 1e-3 refuses `PcurveFit` | above, [#1664], [#1667], [#1671] |
+| [#1673] | README: `pcurve::fit` accepts an off-surface edge within the ceiling (CR [#1672]) | the `pcurve::fit` entry states [#1585]'s rule (the pcurve within the edge tolerance of the projection `S(invert(p))`, the edge within `Trim::ceiling` of it, the builder widening the edge to the gap) in `fit`'s doc-comment wording, because [#1585] replaced the rule the README states (stale doc); considered folding it into [#1586]'s README edit (a stale README meanwhile) | `crates/rumi-step/README.md` | none (a doc edit) | [#1585] |
 | [#1524] reuse | `snap_into` keeps a sample unwrapped by a whole period | per the issue, in the file the rule above rewrites | `crates/rumi-step/src/pcurve.rs` | the issue's test | above |
 | [#1527] reuse | `periodic_trims`' retry reports the first chain's `LoopNotClosed` | per the issue | `crates/rumi-step/src/topology.rs` | the issue's test | [#1524] |
 | [#1404] reuse | Seamless partial-turn concave torus | the tube cut placed opposite the samples' circular mean in `v`, because the six faces' `v` reaches ±π; considered a fixed cut at 0 (the faces' range crosses it) | `crates/rumi-step/src/topology.rs` | the issue's inline fragment | M2's periodic item |
@@ -248,6 +249,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: CR [#1666] ([#1585]'s change reads CTC 1 rd for the first time, 386 edges to OCCT's 388) accepted as [#1667] in M3, [#1585] `After` it: a reader defect within O4, no invariant, oracle or Core file (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: stale-doc CR [#1668] (the README's apex-cone seam, noticed verifying [#1667]) accepted as [#1669] in M3, not Core (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: CR [#1670] ([#1585]'s change reads CTC 1 rd with OCCT's counts, centroid y 0.129 mm off, volume 0.106% short) accepted as [#1671] in M3, [#1585] `After` it: a reader defect within O4, no invariant, oracle or Core file (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-04 headless: stale-doc CR [#1672] (the README's `pcurve::fit` acceptance, noticed verifying [#1585]) accepted as [#1673] in M3, not Core (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -358,6 +360,8 @@ Proves: O3, O4, O5
 [#1669]: https://github.com/ELEOptics/rumi/issues/1669
 [#1670]: https://github.com/ELEOptics/rumi/issues/1670
 [#1671]: https://github.com/ELEOptics/rumi/issues/1671
+[#1672]: https://github.com/ELEOptics/rumi/issues/1672
+[#1673]: https://github.com/ELEOptics/rumi/issues/1673
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
