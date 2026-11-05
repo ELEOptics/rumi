@@ -1090,6 +1090,15 @@ impl Solid<'_> {
                 bounds.push(self.bound(b)?);
             }
         }
+        // A cone face of one single-edge bound (`apex_seam` refuses it unless closed) reaches the apex, which the file leaves implicit.
+        if apex.is_none()
+            && matches!(quadric.shape, Shape::Cone(..))
+            && let [Bound { trims, .. }] = bounds.as_slice()
+            && trims.len() == 1
+        {
+            let at = quadric.at_apex().frame.origin;
+            apex = Some((self.b.add_vertex_tol(at, self.tol), at));
+        }
         if let Some(apex) = apex {
             bounds = vec![self.apex_seam(sid, apex, &bounds)?];
         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
@@ -1396,7 +1405,8 @@ impl Solid<'_> {
         Ok((v, at))
     }
 
-    /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex: the rim,
+    /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex, or the rim alone
+    /// with the apex implicit (NIST FTC 7 rd's drill-point cone): the rim,
     /// a synthesised generator seam from the apex to the rim's vertex, and the seam back (the form of a
     /// cone whose file holds the seam, e.g. Gmsh's `addCone`). A face with no rim is [`Error::Unsupported`].
     fn apex_seam(
@@ -4445,6 +4455,40 @@ END-ISO-10303-21;
             (got.centroid.z.value() - 7.5).abs() <= rel * 7.5,
             "centroid z {} against 7.5",
             got.centroid.z.value()
+        );
+    }
+
+    #[test]
+    fn cone_face_bounded_by_its_rim_alone_reads_to_its_implicit_apex() {
+        // oracle: closed form. apex.step re-cut as NIST FTC 7 rd's face #6710 is: a cone of positive placement radius
+        // (5 mm at z = 10, apex at the origin) whose face holds the rim and neither a seam nor a VERTEX_LOOP, the apex
+        // implicit. Area pi r (sqrt(r^2 + h^2) + r) = pi 5 (sqrt(125) + 5), as the test above.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,5.,",
+            );
+            swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))")
+        });
+        assert_apex_cone(&m);
+        let b = &m.solids[0].brep;
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let area = PI * 5.0 * ((5.0f64 * 5.0 + 10.0 * 10.0).sqrt() + 5.0);
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
         );
     }
 
