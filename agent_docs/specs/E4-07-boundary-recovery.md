@@ -217,8 +217,9 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
      (the paper picks one at random) go to the lowest node id. `d = |ei - ej|`, `d2 = d * d` (the sum of the squared
      coordinate differences, in the order x, y, z). `P` empty (Si's Fact 4.1 says it cannot be for a missing segment in
      general position; rumi's guard for a degenerate input): the rounded midpoint of the segment.
-   - *Rule 1, type-0 (Si, p. 12, Fig. 9 left).* `v = eiej ∩ Σ(c, r)`: if `|ei - p| < d / 2`, `c = ei`, `r = |ei - p|`;
-     else if `|ej - p| < d / 2`, `c = ej`, `r = |ej - p|`; else `c = ei`, `r = d / 2`.
+   - *Rule 1, type-0 (Si, p. 12, Fig. 9 left).* `ei` is the end with the lower node id, `ej` the other.
+     `v = eiej ∩ Σ(c, r)`: if `|ei - p| < d / 2`, `c = ei`, `r = |ei - p|`; else if `|ej - p| < d / 2`, `c = ej`,
+     `r = |ej - p|`; else `c = ei`, `r = d / 2`.
    - *Rule 2, type-1 (Si, p. 12, Fig. 9 middle).* `ek = R(ei)`; `v = ek ej ∩ Σ(c, r)`, `c = ek`, `r = |ek - p|`. If
      `|v - ej| < |v - p|`, reject `v` and use Rule 3.
    - *Rule 3 (Si, p. 12, Fig. 9 right).* `v'` is the `v` rejected by Rule 2. `v = ek ej ∩ Σ(c, r)`, `c = ek`; if
