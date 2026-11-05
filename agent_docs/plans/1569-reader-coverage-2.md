@@ -256,6 +256,7 @@ Proves: O3, O4, O5
 - 2026-11-04 headless: CR [#1674] ([#1586]'s 33-file run panics: a widened edge 1 ulp under `PcurveOnEdge`) accepted as [#1675] in M3, [#1586] `After` it: `rumi-brep`'s builder and `rumi-validate`'s checker are not Core, no tolerance constant or test changes (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: [#1675] landed with its own behaviour (the shared gap, red to green) and its stop condition's "scoreboard prints with no panic" clause dropped: the run then panicked on a separate mass-domain check, filed as CR [#1676] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 headless: CR [#1676] (after [#1675], the 33-file run panics in `mass::properties` on a loop 2.44e-3 outside its surface's `v` domain) accepted as [#1677] in M3, [#1586] `After` it: `rumi-brep` is not Core, no tolerance constant or test changes (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 [#1679] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -372,6 +373,8 @@ Proves: O3, O4, O5
 [#1675]: https://github.com/ELEOptics/rumi/issues/1675
 [#1676]: https://github.com/ELEOptics/rumi/issues/1676
 [#1677]: https://github.com/ELEOptics/rumi/issues/1677
+[#1678]: https://github.com/ELEOptics/rumi/issues/1678
+[#1679]: https://github.com/ELEOptics/rumi/issues/1679
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
