@@ -238,6 +238,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-03 headless: CR [#1609] accepted on [#1610]'s answer (option a) as [#1613] in M2, the project settings rule; [#1598] now runs after [#1613] and is unblocked (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-04 [#1616] (user): reject Tell me which files to download using curl and I'll get them for you.
 - 2026-11-04 headless: CR [#1615] rejected on [#1616]'s answer; no `.claude/settings.json`; [#1613] re-scoped as a [HUMAN] step (the user downloads the PDFs into `~/rk-study/lit/` on MacMini2) and stays `blocked` on the escalation that lists them; [#1598] still runs after it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 [#1629] (user): done
 [#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
@@ -364,3 +365,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1598]: https://github.com/ELEOptics/rumi/issues/1598
 [#1610]: https://github.com/ELEOptics/rumi/issues/1610
 [#1615]: https://github.com/ELEOptics/rumi/issues/1615
+[#1629]: https://github.com/ELEOptics/rumi/issues/1629
