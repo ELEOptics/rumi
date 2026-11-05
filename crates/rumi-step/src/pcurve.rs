@@ -16,6 +16,9 @@ pub struct Trim<'a> {
     pub reversed: bool,
     /// The edge's distance tolerance.
     pub tolerance: Length,
+    /// The largest edge-to-surface distance the fit accepts (the builder's ceiling, ADR-0027): an edge off its
+    /// surface by more than `tolerance` and within this reads, and the builder widens its tolerance to the gap.
+    pub ceiling: Length,
     /// The face's instance number, for errors.
     pub face: u64,
     /// The edge's instance number, for errors.
@@ -304,28 +307,42 @@ fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
     )?)
 }
 
-/// The largest 3D gap at the `PcurveOnEdge` samples and their midpoints.
-fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<f64, Error> {
+/// At the `PcurveOnEdge` samples and their midpoints, `(fit, off)`: the largest distance from the pcurve's
+/// surface point to the projection `S(invert(p))` of the edge point `p` (how well the pcurve follows the
+/// surface), and the largest distance from `p` to that projection (how far the edge lies off the surface).
+fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
     let (a, b) = c.domain();
-    let mut worst: f64 = 0.0;
+    let tol = trim.tolerance.value();
+    let (mut fit, mut off): (f64, f64) = (0.0, 0.0);
     for k in 0..2 * CHECK_SAMPLES + 1 {
         let s = k as f64 / (2 * CHECK_SAMPLES) as f64;
         let q = c
             .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
             .map_err(nurbs)?;
-        worst = worst.max(dist(
-            face.eval([q.x.value(), q.y.value()])?,
-            edge_at(trim, s)?,
-        ));
+        let on_pcurve = face.eval([q.x.value(), q.y.value()])?;
+        let p = edge_at(trim, s)?;
+        // A pole has no inverse; the edge point there is its own projection.
+        let projection = if face.poles.iter().any(|(_, q)| dist(*q, p) <= tol) {
+            p
+        } else {
+            let g = face.fit_into([q.x.value(), q.y.value()]);
+            let (u, v) = face
+                .surface
+                .invert(p, (Param::new(g[0]), Param::new(g[1])))
+                .map_err(Error::Nurbs)?;
+            face.eval([u.value(), v.value()])?
+        };
+        fit = fit.max(dist(on_pcurve, projection));
+        off = off.max(dist(projection, p));
     }
-    Ok(worst)
+    Ok((fit, off))
 }
 
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
-/// `dist(surface(pcurve(s)), edge(e(s))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
-/// their midpoints. A plane with a straight edge is one segment; any other trim is inverted at `N0 = 8`
-/// samples (doubled until accepted) and interpolated by a cubic. More than 64 spans, or a
-/// surface the edge does not lie on, is [`Error::PcurveFit`].
+/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
+/// their midpoints, and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
+/// one segment; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
+/// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
     fit_from(trim, None)
 }
@@ -336,20 +353,23 @@ pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
 pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> {
     let face = Face::new(trim.surface)?;
     let plane = trim.surface.degrees() == (1, 1) && !trim.surface.is_rational();
+    let ceiling = trim.ceiling.value();
     let mut worst = f64::INFINITY;
     let mut n = N0;
+    // `Some(c)` when the pcurve follows the surface and the edge lies within the ceiling of it.
+    let mut check = |c: Curve2D| -> Result<Option<Curve2D>, Error> {
+        let (fit, off) = gap(trim, &face, &c)?;
+        worst = fit.max(off);
+        Ok((fit <= trim.tolerance.value() && off <= ceiling).then_some(c))
+    };
     if plane && trim.edge.degree() == 1 {
         let ends = invert_samples(trim, &face, 1, start)?;
-        let c = polyline(&ends)?;
-        worst = gap(trim, &face, &c)?;
-        if worst <= trim.tolerance.value() {
+        if let Some(c) = check(polyline(&ends)?)? {
             return Ok(c);
         }
     }
     while n <= MAX_SPANS {
-        let c = interpolate(&invert_samples(trim, &face, n, start)?)?;
-        worst = gap(trim, &face, &c)?;
-        if worst <= trim.tolerance.value() {
+        if let Some(c) = check(interpolate(&invert_samples(trim, &face, n, start)?)?)? {
             return Ok(c);
         }
         n *= 2;
@@ -457,6 +477,7 @@ mod tests {
             edge: &edge,
             reversed: false,
             tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
             face: 1,
             edge_id: 2,
         };
@@ -496,6 +517,7 @@ mod tests {
                 edge: &edge,
                 reversed,
                 tolerance: Length::new(TOL),
+                ceiling: Length::new(TOL),
                 face: 1,
                 edge_id: 2,
             };
@@ -551,6 +573,7 @@ mod tests {
                     edge: &edge,
                     reversed,
                     tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
                     face: 1,
                     edge_id: 2,
                 };
@@ -607,6 +630,7 @@ mod tests {
                     edge: &edge,
                     reversed,
                     tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
                     face: 1,
                     edge_id: 2,
                 };
@@ -645,6 +669,7 @@ mod tests {
             edge: &edge,
             reversed: false,
             tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
             face: 1,
             edge_id: 2,
         };

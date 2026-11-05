@@ -1980,6 +1980,7 @@ impl Solid<'_> {
                     edge: &this.edges[&t.edge].curve,
                     reversed,
                     tolerance: this.tol.length(),
+                    ceiling: this.b.ceiling().length(),
                     face,
                     edge_id: t.edge,
                 },
@@ -2127,6 +2128,7 @@ impl Solid<'_> {
                 edge: &self.edges[&t.edge].curve,
                 reversed,
                 tolerance: self.tol.length(),
+                ceiling: self.b.ceiling().length(),
                 face,
                 edge_id: t.edge,
             })?;
@@ -2289,6 +2291,7 @@ impl Solid<'_> {
                             edge: &this.edges[&t.edge].curve,
                             reversed: *reversed,
                             tolerance: this.tol.length(),
+                            ceiling: this.b.ceiling().length(),
                             face,
                             edge_id: t.edge,
                         },
@@ -2436,6 +2439,7 @@ impl Solid<'_> {
                         edge: &self.edges[&t.edge].curve,
                         reversed: *reversed,
                         tolerance: self.tol.length(),
+                        ceiling: self.b.ceiling().length(),
                         face,
                         edge_id: t.edge,
                     },
@@ -4509,6 +4513,43 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
+
+    #[test]
+    fn an_off_surface_arc_widens_within_the_ceiling_and_refuses_above_it() {
+        // oracle: closed form. HALF_CONE's rim is replaced by a half ellipse with semi-axes 5 (through the two
+        // rim vertices) and 5.005 mm: at its crest the rim is 5e-3 mm outside the cone's radius 5. The cone ends
+        // at the rim, so the nearest point of the face to the crest is the rim point beside it, 5e-3 mm away. An
+        // ellipse is no circle about the axis, so the rim is fitted, not analytic. Declared 1e-2 mm (the ceiling)
+        // it reads and the edge widens to that gap (ADR-0027); declared 1e-3 mm the fit refuses as `PcurveFit`,
+        // the pcurve's refusal and not the builder's `ToleranceAboveCeiling`.
+        let off = |u: &str| {
+            let t = HALF_CONE.to_string();
+            assert!(t.contains("#62 = CIRCLE('',#90,5.);"));
+            assert!(t.contains("LENGTH_MEASURE(1.E-07)"));
+            t.replacen(
+                "#62 = CIRCLE('',#90,5.);",
+                "#62 = ELLIPSE('',#90,5.,5.005);",
+                1,
+            )
+            .replacen("LENGTH_MEASURE(1.E-07)", &format!("LENGTH_MEASURE({u})"), 1)
+        };
+        let m = read(off("1.E-02").as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("reads within the declared 1e-2 mm: {e:?}"));
+        let widest = m.solids[0]
+            .brep
+            .edges()
+            .iter()
+            .map(|e| e.tolerance.length().value())
+            .fold(0.0, f64::max);
+        let gap = 5e-3;
+        assert!(
+            (widest - gap).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
+            "the rim widens to its {gap} mm gap, got {widest}"
+        );
+        let e = read(off("1.E-03").as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .expect_err("refuses above the ceiling");
+        assert!(matches!(e, Error::PcurveFit { .. }), "{e:?}");
+    }
 
     #[test]
     fn half_turn_apex_cone_face_bounded_by_two_generators_reads() {
