@@ -11,16 +11,20 @@
 //! its tag, the quad's other diagonal, the hull's side by `orient3d`), then refines by the Steiner points and
 //! compares with `r.mesh.boundary` per tag; the flip counts per solid and per tag are printed.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
+//!
+//! Plan #1310 #1709: helper tests of `surface::replay_patches`, the per-patch replay (ADR-0035) that #1710 switches
+//! O3 to. oracle: closed-form, a 10 mm square in z = 0 with its corners and Steiner points written out by hand
 
 mod surface;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use rumi_core::units::{Length, Point3};
 use rumi_mesh::SurfaceMesh;
-use rumi_mesh_tet::recover;
+use rumi_mesh_tet::{Steiner, recover};
 use rumi_validate::Validate;
 
-use surface::{apply_flips, refine, rename_opt, tag_sets};
+use surface::{apply_flips, refine, rename_opt, replay_patches, tag_sets};
 
 fn bar() -> SurfaceMesh {
     let (_, mut surfaces) = surface::read("bar");
@@ -157,4 +161,77 @@ fn triplet_solids_recover_under_the_policy() {
 #[ignore = "#1321: recover has no Steiner points until #1319"]
 fn cooke_solids_recover_under_the_policy() {
     recovers_under_the_policy("Cooke Triplet Barrel Demo");
+}
+
+fn pt(x: f64, y: f64, z: f64) -> Point3 {
+    Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    }
+}
+
+/// A 10 mm square of tag `a` in z = 0, corners 0 to 3, split on the diagonal 0-2; node 4 is `extra`, if any (a Steiner point is node 4 when there is none).
+fn square(extra: Option<Point3>) -> SurfaceMesh {
+    SurfaceMesh {
+        nodes: [
+            pt(0.0, 0.0, 0.0),
+            pt(10.0, 0.0, 0.0),
+            pt(10.0, 10.0, 0.0),
+            pt(0.0, 10.0, 0.0),
+        ]
+        .into_iter()
+        .chain(extra)
+        .collect(),
+        boundary: BTreeMap::from([("a".to_string(), vec![[0, 1, 2], [0, 2, 3]])]),
+        shells: vec![vec!["a".to_string()]],
+        genus: vec![],
+    }
+}
+
+fn on_a(tris: &[[usize; 3]]) -> BTreeMap<String, Vec<[usize; 3]>> {
+    BTreeMap::from([("a".to_string(), tris.to_vec())])
+}
+
+fn steiner_at(x: f64, y: f64) -> Steiner {
+    Steiner {
+        at: pt(x, y, 0.0),
+        tag: "a".to_string(),
+    }
+}
+
+#[test]
+fn replay_accepts_a_square_on_its_other_diagonal() {
+    let s = square(None);
+    replay_patches(&s, &s.boundary, &[], &on_a(&[[0, 1, 3], [1, 2, 3]]));
+}
+
+#[test]
+fn replay_accepts_a_steiner_point_off_the_midpoint() {
+    let s = square(None);
+    let mesh = on_a(&[[0, 4, 2], [4, 1, 2], [0, 2, 3]]);
+    replay_patches(&s, &s.boundary, &[steiner_at(3.0, 0.0)], &mesh);
+}
+
+#[test]
+#[should_panic(expected = "Steiner point 0")]
+fn replay_rejects_a_point_off_its_segment() {
+    let s = square(None);
+    let mesh = on_a(&[[0, 4, 2], [4, 1, 2], [0, 2, 3]]);
+    replay_patches(&s, &s.boundary, &[steiner_at(3.0, 0.5)], &mesh);
+}
+
+#[test]
+#[should_panic(expected = "outline")]
+fn replay_rejects_a_changed_outline() {
+    let s = square(None);
+    replay_patches(&s, &s.boundary, &[steiner_at(3.0, 0.0)], &s.boundary);
+}
+
+#[test]
+#[should_panic(expected = "area")]
+fn replay_rejects_a_changed_area() {
+    let s = square(Some(pt(5.0, 5.0, 1.0)));
+    let mesh = on_a(&[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]);
+    replay_patches(&s, &s.boundary, &[], &mesh);
 }
