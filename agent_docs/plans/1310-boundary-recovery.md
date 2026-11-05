@@ -239,6 +239,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-04 [#1616] (user): reject Tell me which files to download using curl and I'll get them for you.
 - 2026-11-04 headless: CR [#1615] rejected on [#1616]'s answer; no `.claude/settings.json`; [#1613] re-scoped as a [HUMAN] step (the user downloads the PDFs into `~/rk-study/lit/` on MacMini2) and stays `blocked` on the escalation that lists them; [#1598] still runs after it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 [#1629] (user): done
+- 2026-11-05 headless: [#1613] done on [#1629]'s answer: `~/rk-study/lit/` on MacMini2 holds the six papers under the publishers' file names (mapped on [#1613]), the optional CDS 2012 chapter left out, and two extra PDFs; [#1598] is unblocked (row: Split, CR triage, commit order, wave dispatch).
 [#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
