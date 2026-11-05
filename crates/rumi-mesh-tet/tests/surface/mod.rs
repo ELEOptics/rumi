@@ -113,26 +113,6 @@ pub fn rename_opt(
     out
 }
 
-/// The triangles of each tag as sets of sorted node triples.
-pub fn tag_sets(
-    boundary: &BTreeMap<String, Vec<[usize; 3]>>,
-) -> BTreeMap<&str, BTreeSet<[usize; 3]>> {
-    boundary
-        .iter()
-        .map(|(tag, tris)| {
-            let set = tris
-                .iter()
-                .map(|t| {
-                    let mut t = *t;
-                    t.sort_unstable();
-                    t
-                })
-                .collect();
-            (tag.as_str(), set)
-        })
-        .collect()
-}
-
 /// A surface's triangles per tag.
 pub type Boundary = BTreeMap<String, Vec<[usize; 3]>>;
 
@@ -237,89 +217,6 @@ pub fn apply_flips(surface: &SurfaceMesh, flips: &[Flip]) -> (Boundary, BTreeMap
         boundary.get_mut(&tag).expect("tag").push(t);
     }
     (boundary, per_tag)
-}
-
-/// `boundary` (the input after the flips) refined by `steiner` replayed in report order, checking each point as it goes: it is
-/// the chord midpoint (within `COINCIDENT`) of exactly one edge of the refined surface, the edge's triangles
-/// all carry unprotected tags (none starts with `opt:`), and the reported tag is one of them. The edge's two
-/// triangles are each replaced under their own tag by the two halves, orientation kept. The Steiner point
-/// `i` is node `surface.nodes.len() + i`. Returns the refined boundary.
-///
-/// oracle: closed-form split of a triangle at its edge midpoint; the policy of plan #1310 (chord midpoint,
-/// no point on a protected tag)
-pub fn refine(
-    surface: &SurfaceMesh,
-    boundary: BTreeMap<String, Vec<[usize; 3]>>,
-    steiner: &[Steiner],
-) -> BTreeMap<String, Vec<[usize; 3]>> {
-    let mut nodes = surface.nodes.clone();
-    let mut boundary = boundary;
-    let dist = |a: Point3, b: Point3| {
-        let (dx, dy, dz) = (
-            a.x.value() - b.x.value(),
-            a.y.value() - b.y.value(),
-            a.z.value() - b.z.value(),
-        );
-        (dx * dx + dy * dy + dz * dz).sqrt()
-    };
-    for (i, s) in steiner.iter().enumerate() {
-        let n = nodes.len();
-        let mut edges = BTreeSet::new();
-        for t in boundary.values().flatten() {
-            for j in 0..3 {
-                let (a, b) = (t[j], t[(j + 1) % 3]);
-                edges.insert((a.min(b), a.max(b)));
-            }
-        }
-        let hits: Vec<(usize, usize)> = edges
-            .into_iter()
-            .filter(|&(a, b)| {
-                let mid = Point3 {
-                    x: Length::new(0.5 * (nodes[a].x.value() + nodes[b].x.value())),
-                    y: Length::new(0.5 * (nodes[a].y.value() + nodes[b].y.value())),
-                    z: Length::new(0.5 * (nodes[a].z.value() + nodes[b].z.value())),
-                };
-                dist(mid, s.at) <= COINCIDENT.length().value()
-            })
-            .collect();
-        assert_eq!(
-            hits.len(),
-            1,
-            "Steiner point {i} {:?}: edges at its position {hits:?}",
-            s.at
-        );
-        let (a, b) = hits[0];
-        let mut tags_seen = BTreeSet::new();
-        for (tag, tris) in &mut boundary {
-            let mut next = Vec::with_capacity(tris.len() + 1);
-            for &t in tris.iter() {
-                let rot = (0..3).find(|&j| {
-                    let (p, q) = (t[j], t[(j + 1) % 3]);
-                    (p, q) == (a, b) || (p, q) == (b, a)
-                });
-                if let Some(j) = rot {
-                    let (p, q, c) = (t[j], t[(j + 1) % 3], t[(j + 2) % 3]);
-                    next.push([p, n, c]);
-                    next.push([n, q, c]);
-                    tags_seen.insert(tag.clone());
-                } else {
-                    next.push(t);
-                }
-            }
-            *tris = next;
-        }
-        assert!(
-            !tags_seen.iter().any(|t| t.starts_with("opt:")),
-            "Steiner point {i} splits an edge on a protected tag: {tags_seen:?}"
-        );
-        assert!(
-            tags_seen.contains(&s.tag),
-            "Steiner point {i} reports tag {} but its edge is on {tags_seen:?}",
-            s.tag
-        );
-        nodes.push(s.at);
-    }
-    boundary
 }
 
 /// One patch of the replay: its tag and its triangles (node triples).

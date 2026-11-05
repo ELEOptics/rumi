@@ -1,8 +1,9 @@
 //! Boundary recovery: a conforming tetrahedral mesh of one solid's surface (spec E4-07, plan #1310).
 //!
-//! The Delaunay store of the surface's nodes, edge and facet recovery by flips, then the carve: a flood
-//! from the ghost shell. A surface flips cannot recover gets Steiner points at chord midpoints on unprotected
-//! tags, by a located split, or a typed error.
+//! The Delaunay store of the surface's nodes, the patches of the working surface and their segments
+//! (ADR-0035), segment recovery by flips and Steiner points on segments (Si's split point), facet recovery per
+//! patch (flips for a patch of one triangle, else the cavity of the tets it crosses), then the carve: a flood
+//! from the ghost shell. A surface that cannot be recovered gets a typed error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -12,7 +13,10 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::TetError;
-use crate::flip::{Place, facet};
+use crate::cavity::recover_facet;
+use crate::flip::facet;
+use crate::patch::{Patch, patches};
+use crate::segment::recover_segments;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The flip bound per missing edge (spec E4-07 step 4): `FLIPS_PER_TET * k + FLIPS_BASE`, `k` the tets the
@@ -41,17 +45,29 @@ pub struct Flip {
     pub tag: String,
 }
 
-/// The conforming mesh of a solid, the pre-flips it made and the Steiner points it needed.
+/// One patch of the surface (spec E4-07 step 6.0, ADR-0035) and the triangles that now represent it in the mesh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveredPatch {
+    /// The face tag of the patch.
+    pub tag: String,
+    /// The node triples of the patch's facet in the mesh, wound outward as the surface's triangles were.
+    pub triangles: Vec<[usize; 3]>,
+}
+
+/// The conforming mesh of a solid, the pre-flips it made, the Steiner points it needed and its patches.
 #[derive(Debug, Clone)]
 pub struct Recovered {
     /// Nodes: the surface's, then the Steiner points in insertion order. Its boundary is the surface after
-    /// `flips`, then the splits of `steiner` (ADR-0034).
+    /// `flips`, then the splits of `steiner` (ADR-0034), each patch replaced by its triangles (ADR-0035).
     pub mesh: VolumeMesh,
     /// Every pre-flip in the order made; applying them in order to the input surface gives the surface the
     /// Steiner points then split. Empty when nothing flips. The geometry moves by the quad's sag.
     pub flips: Vec<Flip>,
     /// Every Steiner point in insertion order.
     pub steiner: Vec<Steiner>,
+    /// Per patch of spec E4-07 step 6.0, in its order and after the splits, the tag and the triangles that now
+    /// represent it (step 6.3). Their union is `mesh.boundary`.
+    pub patches: Vec<RecoveredPatch>,
 }
 
 /// The region of every tet (spec E4-07).
@@ -63,10 +79,14 @@ const REGION: &str = "solid";
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
 /// surface's triangles under their tags after the pre-flips of `flips` (spec E4-07 step 1, ADR-0034: a surface
 /// edge shared by two triangles of one tag that is reflex seen from outside becomes the quad's other
-/// diagonal, only for a tag in `protected`), a triangle a Steiner point split replaced by its halves. A surface
-/// flips cannot recover gets a Steiner point on an unprotected edge first and, when none is left, on a
-/// protected one as the last resort (ADR-0033); `UnrecoverableEdge` or `UnrecoverableFacet` only past the
-/// point cap.
+/// diagonal, only for a tag in `protected`), a triangle a Steiner point split replaced by its halves, each
+/// patch (spec step 6.0, ADR-0035) replaced by the triangles that represent it (step 6.3, `patches`): a patch
+/// the store covers by another triangulation of its polygon is reported by that one, with the same outline,
+/// plane, tag and area. Only a segment (a patch outline or an edge between two patches) is recovered as an
+/// edge: by flips and, when they cannot, by a Steiner point at Si's split point on an unprotected segment first
+/// and, when none is left, on a protected one as the last resort (ADR-0033); a patch is then recovered as one
+/// facet with no point. `UnrecoverableEdge` only past the point cap, `UnrecoverableFacet` when the cavity of a
+/// patch cannot be filled.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
@@ -93,121 +113,31 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     let flips = preflip(&mut work, protected);
     let mut tri = crate::delaunay(&work.nodes)?;
     let mut steiner: Vec<Steiner> = Vec::new();
-    let cap = 4 * tris.len();
     let mut st = EdgeState::default();
-    loop {
-        let tris: Vec<[u32; 3]> = work
-            .boundary
-            .values()
-            .flatten()
-            .map(|t| t.map(|i| i as u32))
-            .collect();
-        let edges = surface_edges(&work);
-        // A Steiner split keeps every recovered edge but the one it splits, so only the unmarked ones are
-        // recovered again; the rest stay marked.
-        let todo: Vec<[u32; 2]> = edges
-            .iter()
-            .copied()
-            .filter(|e| !st.marked.contains(e))
-            .collect();
-        let missing = recover_edges_marked(&mut tri, &todo, &mut st);
-        let split = if missing.is_empty() {
-            let missing = recover_facets(&mut tri, &tris, &edges);
-            let Some(&first) = missing.first() else {
-                break;
-            };
-            // The longest edge of a missing triangle with no protected tag; ties to the lowest pair. When no
-            // missing triangle has one, the longest edge of the first (ADR-0033, the last resort).
-            let longest = |t: [u32; 3], only_unprotected: bool| {
-                [(0, 1), (1, 2), (2, 0)]
-                    .map(|(i, j)| [t[i].min(t[j]), t[i].max(t[j])])
-                    .into_iter()
-                    .filter(|&[a, b]| !only_unprotected || unprotected(&work, protected, a, b))
-                    .min_by(|x, y| {
-                        let (lx, ly) = (chord2(&tri, *x), chord2(&tri, *y));
-                        ly.total_cmp(&lx).then(x.cmp(y))
-                    })
-            };
-            let pick = missing
-                .iter()
-                .find_map(|&t| longest(t, true))
-                .or_else(|| longest(first, false));
-            (pick.expect("a triangle has three edges"), Some(first))
-        } else {
-            // An unprotected edge first; else the first missing edge, on its protected tag (ADR-0033).
-            let e = missing
-                .iter()
-                .find(|&&[a, b]| unprotected(&work, protected, a, b))
-                .unwrap_or(&missing[0]);
-            (*e, None)
-        };
-        let ([a, b], facet) = split;
-        let present = facet.is_some();
-        if steiner.len() >= cap {
-            // Past the cap every tag counts as protected, so the error is always the typed one.
-            let all: Vec<&str> = work.boundary.keys().map(String::as_str).collect();
-            return Err(match facet {
-                Some(t) => missing_facet(&work, &all, t),
-                None => missing_edge(&work, &all, a, b),
-            });
+    // Steps 4 to 6.1: every segment of step 6.0 an edge of the store, by flips and then segment points.
+    recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
+    // Step 5: a patch of one triangle by flips, the segments kept; step 6.2: every patch not yet a union of
+    // faces of the store, as one facet, with no point.
+    let found = patches(&work);
+    let segments: Vec<[u32; 2]> = found.segments.iter().map(|e| e.map(|i| i as u32)).collect();
+    let singles: Vec<[u32; 3]> = found
+        .patches
+        .iter()
+        .filter(|p| p.triangles.len() == 1)
+        .map(|p| p.triangles[0].map(|i| i as u32))
+        .collect();
+    recover_facets(&mut tri, &singles, &segments);
+    let mut found = found;
+    for patch in &mut found.patches {
+        recover_facet(&mut tri, patch)?;
+        // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
+        let now = represent(&tri, patch);
+        if now != patch.triangles {
+            let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
+            tris.retain(|t| !patch.triangles.contains(t));
+            tris.extend(now.iter().copied());
+            patch.triangles = now;
         }
-        let tag = edge_tags(&work, a, b)
-            .into_iter()
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let at = midpoint(tri.points[a as usize], tri.points[b as usize]);
-        let node = tri.points.len();
-        // The rounded midpoint of a chord on a hull face can lie an ulp outside the hull: a hull split.
-        let (t, place) = tri.place(at);
-        // A midpoint that rounds onto a node makes no progress (spec E4-07 step 6c): not an invalid surface.
-        // Within `COINCIDENT` of a node of the tet holding the point or of an end of the edge: the same.
-        let near = tri.tets[t as usize]
-            .v
-            .iter()
-            .map(|&v| v as usize)
-            .chain([a as usize, b as usize])
-            .any(|v| v < tri.points.len() && crate::within_coincident(&at, &tri.points[v]));
-        if place == Place::Node || near {
-            return Err(TetError::NoProgress {
-                a: a as usize,
-                b: b as usize,
-                tag,
-            });
-        }
-        // The point must lie in the interior of the edge it splits: on a surface edge or triangle already
-        // recovered, or on a node, the chord crosses the surface or a node.
-        let ok = match place {
-            Place::Edge(e) => (present && e == [a, b]) || (!present && !edges.contains(&e)),
-            Place::Facet(f) => {
-                let mut k = f;
-                k.sort_unstable();
-                !tris.iter().any(|t| {
-                    let mut x = *t;
-                    x.sort_unstable();
-                    x == k
-                })
-            }
-            Place::Inside => true,
-            Place::Node => unreachable!("returned NoProgress above"),
-            Place::Outside => true,
-        };
-        if !ok || !tri.split(t, place, at) {
-            return Err(invalid(format!(
-                "Steiner point on {a}-{b} cannot be inserted: it lies on a node, a recovered surface triangle or edge, or makes a tet flat"
-            )));
-        }
-        st.marked.remove(&[a, b]);
-        st.stuck.remove(&[a, b]);
-        st.split();
-        work.nodes.push(at);
-        for tris in work.boundary.values_mut() {
-            *tris = tris
-                .iter()
-                .flat_map(|t| split_triangle(*t, a as usize, b as usize, node))
-                .collect();
-        }
-        steiner.push(Steiner { at, tag });
     }
     let tris: Vec<[u32; 3]> = work
         .boundary
@@ -229,10 +159,20 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         let report = mesh.validate();
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
+    // Step 6.3: the facets keep the input's triangles, so a patch is reported as it stands in the working surface.
+    let patches = found
+        .patches
+        .into_iter()
+        .map(|p| RecoveredPatch {
+            tag: p.tag,
+            triangles: p.triangles,
+        })
+        .collect();
     Ok(Recovered {
         mesh,
         flips,
         steiner,
+        patches,
     })
 }
 
@@ -379,20 +319,108 @@ fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
     flips
 }
 
+/// Spec E4-07 step 6.3: the triangles that represent `patch` in `tri`, wound as its input triangles were: the
+/// input's when each is a facet of the store, else the store's own facets in the patch plane inside its outline
+/// (a patch the store covers with another triangulation of the same polygon, which no tet crosses).
+fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
+    let sorted = |mut f: [u32; 3]| {
+        f.sort_unstable();
+        f
+    };
+    // Each facet of a finite tet, with the vertex of one tet opposite it (off the facet's plane).
+    let mut stored: HashMap<[u32; 3], u32> = HashMap::new();
+    for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
+        for i in 0..4 {
+            stored.entry(facet(t.v, i)).or_insert(t.v[i]);
+        }
+    }
+    let input: Vec<[u32; 3]> = patch
+        .triangles
+        .iter()
+        .map(|t| t.map(|i| i as u32))
+        .collect();
+    if input.iter().all(|&t| stored.contains_key(&sorted(t))) {
+        return patch.triangles.clone();
+    }
+    let verts: BTreeSet<u32> = input.iter().flatten().copied().collect();
+    let plane: HashMap<[u32; 3], u32> = stored
+        .iter()
+        .filter(|(f, _)| f.iter().all(|v| verts.contains(v)))
+        .map(|(&f, &w)| (f, w))
+        .collect();
+    let key = |a: u32, b: u32| [a.min(b), a.max(b)];
+    let outline: HashSet<[u32; 2]> = patch
+        .outline
+        .iter()
+        .map(|e| key(e[0] as u32, e[1] as u32))
+        .collect();
+    let mut by_edge: HashMap<[u32; 2], Vec<[u32; 3]>> = HashMap::new();
+    for &f in plane.keys() {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            by_edge.entry(key(f[i], f[j])).or_default().push(f);
+        }
+    }
+    // Seeds: across each outline edge, the plane facet on the same side as the input triangle that uses it.
+    let mut seen: HashSet<[u32; 3]> = HashSet::new();
+    let mut stack: Vec<[u32; 3]> = Vec::new();
+    for t in &input {
+        for (i, j, k) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
+            let (a, b, c) = (t[i], t[j], t[k]);
+            if !outline.contains(&key(a, b)) {
+                continue;
+            }
+            for &f in by_edge
+                .get(&key(a, b))
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                let d = f
+                    .into_iter()
+                    .find(|&v| v != a && v != b)
+                    .expect("a third vertex");
+                let w = plane[&f];
+                if tri.orientation([a, b, w, c]) == tri.orientation([a, b, w, d]) && seen.insert(f)
+                {
+                    stack.push(f);
+                }
+            }
+        }
+    }
+    while let Some(f) = stack.pop() {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            let e = key(f[i], f[j]);
+            if outline.contains(&e) {
+                continue;
+            }
+            for &n in &by_edge[&e] {
+                if seen.insert(n) {
+                    stack.push(n);
+                }
+            }
+        }
+    }
+    // Winding: against one vertex off the plane, as the input's first triangle is.
+    let off = plane.values().next().copied().expect("a patch has a facet");
+    let want = tri.orientation([input[0][0], input[0][1], input[0][2], off]);
+    let mut out: Vec<[usize; 3]> = seen
+        .into_iter()
+        .map(|f| {
+            if tri.orientation([f[0], f[1], f[2], off]) == want {
+                f.map(|i| i as usize)
+            } else {
+                [f[0], f[2], f[1]].map(|i| i as usize)
+            }
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 /// Whether none of the tags on the edge `a`-`b` is protected.
 pub(crate) fn unprotected(surface: &SurfaceMesh, protected: &[&str], a: u32, b: u32) -> bool {
     !edge_tags(surface, a, b)
         .iter()
         .any(|t| protected.contains(t))
-}
-
-/// The squared length of the chord `a`-`b`.
-fn chord2(tri: &Triangulation, [a, b]: [u32; 2]) -> f64 {
-    let (p, q) = (tri.points[a as usize], tri.points[b as usize]);
-    [(p.x, q.x), (p.y, q.y), (p.z, q.z)]
-        .iter()
-        .map(|(u, v)| (u.value() - v.value()).powi(2))
-        .sum()
 }
 
 /// The rounded midpoint of `p` and `q`.
@@ -449,7 +477,9 @@ pub(crate) fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b:
 }
 
 /// The point-cap error for the missing triangle `t`, called with every tag protected: `UnrecoverableFacet`,
-/// tagged by the triangle's own tag (`NotImplemented` if an edge has no protected tag).
+/// tagged by the triangle's own tag (`NotImplemented` if an edge has no protected tag). Only a unit reads it now:
+/// step 6.2 names the facet it cannot recover itself (ADR-0035).
+#[cfg(test)]
 fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetError {
     let mut nodes = t.map(|i| i as usize);
     nodes.sort_unstable();
@@ -970,6 +1000,56 @@ mod tests {
         }
     }
 
+    /// Cooke solid 2's shape (study `13-boundary-recovery-study.md`, `disc-fan-N`): an `n`-gon of radius 18.1727 mm
+    /// and thickness 0.1 mm, rim nodes `0..n` at z = 0 and `n..2n` at z = 0.1; the top cap a fan from node `n`, the
+    /// bottom cap a fan from node `n / 2`.
+    fn disc_fan(n: usize) -> SurfaceMesh {
+        let mut nodes = Vec::new();
+        for z in [0., 0.1] {
+            for k in 0..n {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                nodes.push(p(18.1727 * a.cos(), 18.1727 * a.sin(), z));
+            }
+        }
+        let apex = n / 2;
+        let bottom = (0..n)
+            .filter(|&k| k != apex && (k + 1) % n != apex)
+            .map(|k| [apex, (k + 1) % n, k])
+            .collect();
+        let top = (1..n - 1).map(|k| [n, n + k, n + k + 1]).collect();
+        let mut side = Vec::new();
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            side.push([k, k1, n + k1]);
+            side.push([k, n + k1, n + k]);
+        }
+        let boundary: BTreeMap<String, Vec<[usize; 3]>> = [
+            ("bottom".to_string(), bottom),
+            ("side".to_string(), side),
+            ("top".to_string(), top),
+        ]
+        .into();
+        SurfaceMesh {
+            nodes,
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        }
+    }
+
+    // oracle: study section 2.3 and 5 (disc-fan-N16 fails today at the point cap after 19.84 s). A fan-triangulated
+    // cocircular 16-gon slab: each cap is one patch and its fan chords are no segment, so no Steiner point lands on
+    // the rim (the nodes at z = 0 and 0.1 are the rim; a rim point keeps one of those two z values exactly).
+    #[test]
+    fn a_fan_triangulated_16_gon_slab_recovers_with_no_rim_steiner_point() {
+        let r = recover(&disc_fan(16), &[]).expect("the slab recovers");
+        for st in &r.steiner {
+            let z = st.at.z.value();
+            assert!(z != 0. && z != 0.1, "a rim point {:?}", st.at);
+        }
+        assert!(rumi_validate::Validate::validate(&r.mesh).is_pass());
+    }
+
     fn box_surface() -> SurfaceMesh {
         let mut nodes = Vec::new();
         for x in [0., 1.] {
@@ -1174,7 +1254,23 @@ mod tests {
                     })
                     .collect()
             };
-        assert_eq!(sets(&r.mesh.boundary), sets(&want));
+        // ADR-0035: a triangle inside a patch is the store's, not the input's, so the coplanar side quads are compared
+        // by node set and triangle count; the flipped cap "top" is two patches of one triangle and is exact.
+        let (got, want) = (sets(&r.mesh.boundary), sets(&want));
+        assert_eq!(got["top"], want["top"]);
+        let nodes =
+            |b: &BTreeSet<[usize; 3]>| -> BTreeSet<usize> { b.iter().flatten().copied().collect() };
+        assert_eq!(
+            got.keys().collect::<Vec<_>>(),
+            want.keys().collect::<Vec<_>>()
+        );
+        for (tag, w) in &want {
+            assert_eq!(
+                (got[tag].len(), nodes(&got[tag])),
+                (w.len(), nodes(w)),
+                "{tag}"
+            );
+        }
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
     }
@@ -1357,17 +1453,18 @@ mod tests {
             .expect("one Steiner point is enough");
         assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
         let (a, b) = (s.nodes[2], s.nodes[3]);
+        // Si's split point (spec E4-07 step 6.1, ADR-0035) on this diagonal is its midpoint to rounding.
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
-        assert_eq!(
-            r.steiner[0],
-            Steiner {
-                at: Point3 {
-                    x: mid(a.x, b.x),
-                    y: mid(a.y, b.y),
-                    z: mid(a.z, b.z)
-                },
-                tag: "s2a".into()
-            }
+        let want = Point3 {
+            x: mid(a.x, b.x),
+            y: mid(a.y, b.y),
+            z: mid(a.z, b.z),
+        };
+        assert_eq!(r.steiner[0].tag, "s2a");
+        assert!(
+            crate::within_coincident(&r.steiner[0].at, &want),
+            "{:?}",
+            r.steiner[0]
         );
         assert_eq!(r.mesh.nodes.len(), 7);
         assert_eq!(r.mesh.nodes[6], r.steiner[0].at);
@@ -1387,20 +1484,18 @@ mod tests {
         let r = recover(&s, &all).expect("a protected tag is the last resort, not a ban");
         assert_eq!(r.steiner.len(), 1, "{:?} {:?}", r.steiner, r.flips);
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
-        let diagonals: Vec<Steiner> = (0..3)
-            .map(|i| {
-                let (a, b) = (s.nodes[i], s.nodes[3 + (i + 1) % 3]);
-                Steiner {
-                    at: Point3 {
-                        x: mid(a.x, b.x),
-                        y: mid(a.y, b.y),
-                        z: mid(a.z, b.z),
-                    },
-                    tag: format!("s{i}a"),
-                }
-            })
-            .collect();
-        assert!(diagonals.contains(&r.steiner[0]), "{:?}", r.steiner[0]);
+        // Si's split point (spec E4-07 step 6.1, ADR-0035) is the diagonal's midpoint to rounding.
+        let on_a_diagonal = (0..3).any(|i| {
+            let (a, b) = (s.nodes[i], s.nodes[3 + (i + 1) % 3]);
+            let want = Point3 {
+                x: mid(a.x, b.x),
+                y: mid(a.y, b.y),
+                z: mid(a.z, b.z),
+            };
+            r.steiner[0].tag == format!("s{i}a")
+                && crate::within_coincident(&r.steiner[0].at, &want)
+        });
+        assert!(on_a_diagonal, "{:?}", r.steiner[0]);
         assert_eq!(r.mesh.nodes.len(), 7);
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
@@ -1411,7 +1506,7 @@ mod tests {
     // use, so the diagonal is recovered by a Steiner point at its midpoint. The midpoint of 1-7 rounds to a
     // point an ulp outside the +z face; it is inserted as is, by a hull split, and the mesh checker holds.
     #[test]
-    fn a_hull_chords_rounded_midpoint_outside_the_hull_is_inserted_by_a_hull_split() {
+    fn a_coplanar_parallelepipeds_face_diagonals_need_no_steiner_point() {
         let o = [1.1646044061867815, 1.057652327043019, 1.296886309341072];
         let e = [
             [
@@ -1444,12 +1539,8 @@ mod tests {
         let mut s = box_surface();
         s.nodes = nodes;
         let r = recover(&s, &[]).unwrap();
-        assert!(!r.steiner.is_empty());
-        for st in &r.steiner {
-            let on_a_chord =
-                (0..8).any(|i| (0..8).any(|j| midpoint(s.nodes[i], s.nodes[j]) == st.at));
-            assert!(on_a_chord, "{:?}", st.at);
-        }
+        // ADR-0035: a face diagonal inside a patch is no segment, so the faces need no Steiner point.
+        assert!(r.steiner.is_empty(), "{:?}", r.steiner);
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
     }
@@ -1553,20 +1644,13 @@ mod tests {
                 (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
             })
             .collect();
-        // The surface after the pre-flips (ADR-0034): each flip swaps its old edge for its new one.
-        let mut edges: BTreeSet<[usize; 2]> = surface_edges(&surface)
-            .into_iter()
-            .map(|[a, b]| [a as usize, b as usize])
-            .collect();
-        for f in &r.flips {
-            assert!(
-                edges.remove(&f.old),
-                "flipped edge {:?} is not there",
-                f.old
-            );
-            edges.insert(f.new);
-        }
-        for [a, b] in edges {
+        // The segments of the surface after the pre-flips (ADR-0034, ADR-0035: an edge inside a patch is no
+        // segment, and the store's own diagonal may stand in for it).
+        let after = SurfaceMesh {
+            boundary: r.mesh.boundary.clone(),
+            ..surface.clone()
+        };
+        for [a, b] in crate::patch::patches(&after).segments {
             assert!(have.contains(&[a, b]), "edge {a}-{b}");
         }
         let det = |q: [Point3; 4]| {
@@ -1682,9 +1766,17 @@ mod tests {
                 (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
             })
             .collect();
-        for [a, b] in surface_edges(&surface) {
-            assert!(have.contains(&[a as usize, b as usize]), "edge {a}-{b}");
+        for [a, b] in crate::patch::patches(&surface).segments {
+            assert!(have.contains(&[a, b]), "segment {a}-{b}");
         }
-        assert!(!have.contains(&[0, 1]));
+        // ADR-0035: the bottom quad is one patch; the store's diagonal stands in for the input's, and every edge of
+        // the patch's triangles is an edge of the mesh.
+        let bot = r.patches.iter().find(|q| q.tag == "bot").unwrap();
+        assert_eq!(bot.triangles.len(), 2);
+        for t in &bot.triangles {
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                assert!(have.contains(&[t[i].min(t[j]), t[i].max(t[j])]), "{t:?}");
+            }
+        }
     }
 }

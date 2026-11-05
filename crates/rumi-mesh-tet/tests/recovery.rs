@@ -1,5 +1,5 @@
 //! Plan #1310 O2: `recover` returns a conforming mesh of the bar's surface with no Steiner point; its
-//! boundary equals the surface's per tag.
+//! boundary is the surface's as patches (ADR-0035: outline, plane, tag and area per face).
 //!
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 5, with `rumi-validate`'s checkers
 //! fixture fixtures/step/bar.step
@@ -8,12 +8,13 @@
 //! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
 //! (ADR-0033), so each reported point is a node of a boundary triangle of its tag. The replay applies
 //! `Recovered`'s pre-flips to the input surface (ADR-0034, only edges inside a protected tag), checking each (surface edge of two triangles of
-//! its tag, the quad's other diagonal, the hull's side by `orient3d`), then refines by the Steiner points and
-//! compares with `r.mesh.boundary` per tag; the flip counts per solid and per tag are printed.
+//! its tag, the quad's other diagonal, the hull's side by `orient3d`), then replays the Steiner points per patch
+//! (ADR-0035, spec E4-07 step 6; `surface::replay_patches`) and compares the patches of `r.mesh.boundary` by tag,
+//! outline, plane and area; the flip counts per solid and per tag are printed.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
 //!
-//! Plan #1310 #1709: helper tests of `surface::replay_patches`, the per-patch replay (ADR-0035) that #1710 switches
-//! O3 to. oracle: closed-form, a 10 mm square in z = 0 with its corners and Steiner points written out by hand
+//! Plan #1310 #1709: helper tests of `surface::replay_patches`, the per-patch replay (ADR-0035) that O3 uses since #1710.
+//! oracle: closed-form, a 10 mm square in z = 0 with its corners and Steiner points written out by hand
 
 mod surface;
 
@@ -24,7 +25,7 @@ use rumi_mesh::SurfaceMesh;
 use rumi_mesh_tet::{Steiner, recover};
 use rumi_validate::Validate;
 
-use surface::{apply_flips, refine, rename_opt, replay_patches, tag_sets};
+use surface::{apply_flips, rename_opt, replay_patches};
 
 fn bar() -> SurfaceMesh {
     let (_, mut surfaces) = surface::read("bar");
@@ -49,7 +50,8 @@ fn bar_recovers_without_steiner_points() {
     let report = r.mesh.validate();
     assert!(report.is_pass(), "{:?}", report.violations());
     assert!(r.steiner.is_empty(), "{:?}", r.steiner);
-    assert_eq!(tag_sets(&r.mesh.boundary), tag_sets(&s.boundary));
+    // ADR-0035: a triangle inside a patch is the store's, so each face is compared as a patch (outline, plane, area).
+    replay_patches(&s, &s.boundary, &[], &r.mesh.boundary);
 }
 
 #[test]
@@ -83,7 +85,13 @@ fn recovers_under_the_policy(stem: &str) {
             .filter(|t| t.starts_with("opt:"))
             .collect();
         let r = recover(s, &protected).unwrap_or_else(|e| panic!("{stem} solid {k}: {e}"));
-        let (flipped, per_tag) = apply_flips(s, &r.flips);
+        // The surface as `recover` worked on it: step 1's planarize moved some nodes by at most `PLANAR_SNAP`, and
+        // the patches of step 6.0 are those of the planarized nodes.
+        let planar = SurfaceMesh {
+            nodes: r.mesh.nodes[..s.nodes.len()].to_vec(),
+            ..s.clone()
+        };
+        let (flipped, per_tag) = apply_flips(&planar, &r.flips);
         let edges: BTreeSet<[usize; 2]> = s
             .boundary
             .values()
@@ -108,12 +116,7 @@ fn recovers_under_the_policy(stem: &str) {
             "{stem} solid {k}: {:?}",
             report.violations()
         );
-        let refined = refine(s, flipped, &r.steiner);
-        assert_eq!(
-            tag_sets(&r.mesh.boundary),
-            tag_sets(&refined),
-            "{stem} solid {k}: boundary is not the input flipped by the reported flips, then refined by the Steiner points"
-        );
+        replay_patches(&planar, &flipped, &r.steiner, &r.mesh.boundary);
         let n = s.nodes.len();
         assert_eq!(
             r.mesh.nodes.len(),

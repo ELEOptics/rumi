@@ -4,17 +4,14 @@
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
-#[allow(dead_code)] // used by its tests until recover calls it (#1710)
 mod cavity;
 mod flip;
 mod locate;
-#[allow(dead_code)] // used by its tests until recover calls it (#1695, #1696)
 mod patch;
 mod recover;
-#[allow(dead_code)] // used by its tests until recover calls it (#1696)
 mod segment;
 
-pub use recover::{Flip, Recovered, Steiner, recover};
+pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 
 use std::collections::HashMap;
 
@@ -48,8 +45,8 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0033: the point cap is
-    /// `UnrecoverableEdge`/`UnrecoverableFacet`).
+    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0033, ADR-0035: the point cap
+    /// is `UnrecoverableEdge`, a patch the cavity cannot fill `UnrecoverableFacet`).
     #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
     /// `recover` hit the cap of `4 * triangles` Steiner points while surface edge `a < b` (surface node indices)
@@ -64,9 +61,10 @@ pub enum TetError {
         /// The least protected tag of the edge.
         tag: String,
     },
-    /// `recover` hit the cap of `4 * triangles` Steiner points while a surface triangle (sorted node indices) was
-    /// still missing with all its edges present; `tag` is the triangle's own tag (ADR-0033).
-    #[error("surface triangle {nodes:?} (tag {tag}) is still missing at the Steiner point cap")]
+    /// `recover` could not recover a patch as one facet (spec E4-07 step 6.2, ADR-0035): the gift-wrapping of its
+    /// cavity found no apex. `nodes` is the least triangle of the patch (sorted node indices); `tag` is the
+    /// patch's tag. With no Steiner point in a facet this is a defect or a Schoenhardt-like cavity.
+    #[error("patch with least triangle {nodes:?} (tag {tag}) cannot be recovered as one facet")]
     UnrecoverableFacet {
         /// The triangle's node indices, sorted.
         nodes: [usize; 3],
