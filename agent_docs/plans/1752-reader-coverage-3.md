@@ -173,7 +173,8 @@ the scoreboard re-run's Facts line shows the rate after case A (the kill check, 
 | [#1747] reuse | E3-06 amendment \[SPEC\]: case A (pole vertex → singular trim), B (a loop straddling the knot range's end), C (the fitted closure against the ceiling), D (a band of two inner bounds), [#1747]'s list, [#883]'s sentence; in "Outputs", `StepSolid::declared` and `StepSolid::widened` by name, and in "Inputs" the ceiling, as ADR-0041 decides | one amendment because the row asks for one per row; considered two (cases now, rule later), a roadmap deviation that is the user's | `agent_docs/specs/E3-06-step-reader.md` | none (spec); stop: approval on its issue (ADR-0012) | [#1754] |
 | [#1755] | O2 acceptance test skipped, and the octant fixture | forced (`workflow.md`, TDD: the first item writes them skipped); Gmsh `occ` `addSphere(0,0,0,5, 0, π/2, π/2)` because it reproduces CTC 4 ap203's exact gap (Ground truth); considered a NIST fragment, larger and unscripted | `fixtures/step/octant.py` (+ `.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::octant_matches_the_oracle` (`#[ignore = "#<this>: case A unmapped"]`) | [#1747] |
 | [#1756] | Case A: a sphere patch with a vertex at a pole maps the pole as a singular trim | in `topology.rs`'s sphere path because the full-sphere pole rule (spec "Poles, seams, the whole sphere") already emits a `Singular` trim; considered a separate pole pass after the loop is built, which `insert_pole_trims` (`topology.rs`) already is: the item extends it to a partial-turn patch | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::a_sphere_octant_maps_its_pole_as_a_singular_trim` | [#1755] |
-| [#1757] | Unskip O2; the scoreboard re-run after case A in roadmap Facts | forced (`workflow.md`, TDD: the last item unskips them; AA / R5's kill check at M1's end) | `crates/rumi-step/tests/fixtures.rs`, `agent_docs/roadmap.md` | `fixtures.rs::octant_matches_the_oracle` | [#1756] |
+| [#1776] | CR [#1775]: the area of a sphere patch trimmed at a pole matches the closed form (the octant reads 98.17537453 mm², OCCT and 25π × 1.25 give 98.17477042) | in `rumi-brep`'s mass integral because volume and centroid already match to 1e-12, so the trims are right and only the area is off; the face at fault found first by per-face closed forms; considered loosening `MASS_OCCT_REL` for the fixture (an existing tolerance, ADR-0011) | `crates/rumi-brep/src/mass.rs` | `mass.rs::a_sphere_patch_trimmed_at_a_pole_has_the_closed_form_area`; stop: a CR if the fault is in `topology.rs`'s trims | [#1756] |
+| [#1757] | Unskip O2; the scoreboard re-run after case A in roadmap Facts | forced (`workflow.md`, TDD: the last item unskips them; AA / R5's kill check at M1's end) | `crates/rumi-step/tests/fixtures.rs`, `agent_docs/roadmap.md` | `fixtures.rs::octant_matches_the_oracle` | [#1756], [#1776] |
 
 ### M2: the other three loop cases read GitHub: `P1752 M2: Seam fillet, closure gap, band`
 
@@ -240,6 +241,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 [#1771] (user): healed-apart
 - 2026-11-06 headless: ADR-0041 accepted as `healed-apart` on [#1771]'s answer, before the amendment ([#1747]) reads it (row: superseding an ADR, user: decided on [#1771]); O4 and M3's items wait for the CR the plan provides.
 - 2026-11-06 [#1773] (user): approve
+- 2026-11-06 headless: CR [#1775] accepted (row: Split, CR triage, commit order, wave dispatch): unskipping O2 ([#1757]) fails on area alone, 6.2e-6 relative over `MASS_OCCT_REL`; fix item [#1776] in M1, [#1757] runs after it. A CR on case A's mapping: a mismatch on the octant after [#1776] is AA / R5's kill signal.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -276,6 +278,8 @@ holds the final rate. Proves: O4, O5
 [#1770]: https://github.com/ELEOptics/rumi/issues/1770
 [#1771]: https://github.com/ELEOptics/rumi/issues/1771
 [#1773]: https://github.com/ELEOptics/rumi/issues/1773
+[#1775]: https://github.com/ELEOptics/rumi/issues/1775
+[#1776]: https://github.com/ELEOptics/rumi/issues/1776
 [#1771]: https://github.com/ELEOptics/rumi/issues/1771
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
