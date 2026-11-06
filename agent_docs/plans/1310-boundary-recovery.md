@@ -113,7 +113,7 @@ no Steiner point. Proves: O1, O2
 | [#1345] | CR [#1333] (review M1 round 1, findings 1 and 8): spec E4-07's `NotImplemented` line says `recover` returns it for a Steiner point until [#1319]; its 1e9 mm coordinate-bound line defers the assertion to [#1294] | wording only, because the user accepted the CR as two stale lines ([#1342]); considered implementing the bound, which needs a Core tolerance constant and is a Non-goal | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the site build) | [#1331] |
 | [#1346] | Review M1 round 2, finding 1: the comment in `flip.rs`'s `a_23_whose_apex_segment_misses_the_shared_triangle_is_refused` says node 0 is interior, so the store is four tets around it and a 2-3 on any facet they share is refused | the comment, not the test, because every shared facet of that star is refused, so the test already proves the refusal; considered selecting facet 012 explicitly, which changes a test for no stronger check | `crates/rumi-mesh-tet/src/flip.rs` | none (a comment; the test stays green) | [#1338] |
 
-### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
+### M2: Steiner points: the triplet and the Cooke ✅ done 2026-11-05 GitHub: `P1310 M2: Steiner points, triplet and Cooke`
 
 Demo: `cargo test -p rumi-mesh-tet --test recovery -- --nocapture` all green (bar, triplet, Cooke): each solid
 recovered, its Steiner points printed with coordinates and tag, none on an `opt:` face. Proves: O3
@@ -269,6 +269,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: review M2 round 1: finding 1 filed as CR [#1718], accepted (comments only, not Core) as [#1725] in M2 (row: Split, CR triage, commit order, wave dispatch); findings 2 to 6 filed as backlog [#1719] to [#1723].
 - 2026-11-05 headless: backlog [#1724] into M2 (row: milestone acceptance within the plan)
 - 2026-11-05 headless: review M2 round 2: 0 blocking, carried CR [#1718] resolved; finding 1 (backlog) pulled into M2 as [#1726] (row: milestone acceptance within the plan)
+- 2026-11-05 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs resolved or holding; M2 accepted (every acceptance test has a machine oracle: `cargo test -p rumi-mesh-tet --test recovery`) (row: milestone acceptance within the plan)
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
