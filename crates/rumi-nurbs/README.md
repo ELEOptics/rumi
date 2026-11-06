@@ -16,7 +16,7 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
   `NotImplemented`), one routine in `src/surface.rs` for rational or not (A3.6, A4.4). A parameter outside the domain is an error.
 - `Curve2D::spans`, `Curve3D::spans`, `Surface::spans` (per direction): the distinct knots of the domain, ends included, as `Param`;
   span `i` is `spans[i]..spans[i + 1]`. The box, the inside test and the quadrature sample per span.
-- `Frame`, `circle_arc_3d`, `circle_arc_2d`, `cylinder_patch`, `cone_patch`, `sphere_patch`, `torus_patch` (`src/analytic.rs`): exact rational
+- `Frame`, `circle_arc_3d`, `ellipse_arc_3d` (eccentric angle, two radii), `circle_arc_2d`, `cylinder_patch`, `cone_patch` (radius 0 allowed while the range stays short of the apex), `apex_cone_patch` (apex on one row), `sphere_patch`, `torus_patch` (`src/analytic.rs`): exact rational
   arcs (A7.1) and revolved or ruled patches (A8.1) as `Curve3D`, `Curve2D` and `Surface`. Angles are radians as `Param`; the
   domain is the angle (or height) range given, exact at the knots only. Bad input is `Error::Analytic`.
 - `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point, Newton with Piegl and Tiller §6.1's

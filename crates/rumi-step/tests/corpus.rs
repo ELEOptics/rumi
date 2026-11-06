@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_TESS,
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_REL,
+    ORACLE_BBOX_TESS,
 };
-use rumi_validate::BrepChecks;
+use rumi_validate::{BrepChecks, Validate};
 
 mod common;
 use common::{
@@ -135,6 +136,21 @@ fn describe(e: &rumi_step::Error) -> (String, String) {
     (variant, entity)
 }
 
+/// The largest side of a record's box.
+fn extent(b: &common::Bbox) -> f64 {
+    (0..3).map(|a| b.max[a] - b.min[a]).fold(0.0, f64::max)
+}
+
+/// One axis of the analytic box check: each end within `ORACLE_BBOX` of the record's, or, on a large box,
+/// within `ORACLE_BBOX_REL` of its extent (Gmsh's pad grows with the box; see `ORACLE_BBOX_REL`).
+fn analytic_axis_agrees(lo: f64, hi: f64, rec_lo: f64, rec_hi: f64, extent: f64) -> bool {
+    let tol = ORACLE_BBOX
+        .length()
+        .value()
+        .max(ORACLE_BBOX_REL.ratio().value() * extent);
+    (lo - rec_lo).abs() <= tol && (hi - rec_hi).abs() <= tol
+}
+
 /// Score one readable model against `<stem>.oracle.json` and `<stem>.mass.json` in `dir`.
 fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
     let model = match rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks) {
@@ -149,7 +165,9 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
     let Ok(summary) = model.summary() else {
         return Outcome::Mismatched("counts");
     };
-    if summary.free_curves != record.free_curves {
+    // Spec E3-06, Free curves: compared to the file's `GEOMETRIC_CURVE_SET` count, not to the record (which has 0).
+    let text = String::from_utf8_lossy(bytes);
+    if summary.free_curves != text.matches("GEOMETRIC_CURVE_SET").count() {
         return Outcome::Mismatched("free_curves");
     }
     if summary.solids.len() != record.volumes.len() || summary.solids.len() != masses.volumes.len()
@@ -157,8 +175,8 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         return Outcome::Mismatched("solids");
     }
     // A B-spline face is compared at the tessellation box (spec E3-06), as `cooke_matches_the_oracle` does.
-    let text = String::from_utf8_lossy(bytes);
-    let bspline = text.contains("B_SPLINE_SURFACE");
+    // So is a torus: OCCT's `bbox` for it is a loose bound (FTC 11 rb: record 34.095, tessellation 31.5).
+    let bspline = text.contains("B_SPLINE_SURFACE") || text.contains("TOROIDAL_SURFACE");
     let (tess, loose) = (
         ORACLE_BBOX_TESS.length().value(),
         ORACLE_BBOX.length().value(),
@@ -179,7 +197,13 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
                         && lo[a] >= v.bbox.min[a] - loose
                         && hi[a] <= v.bbox.max[a] + loose
                 } else {
-                    (lo[a] - v.bbox.min[a]).abs() <= loose && (hi[a] - v.bbox.max[a]).abs() <= loose
+                    analytic_axis_agrees(
+                        lo[a],
+                        hi[a],
+                        v.bbox.min[a],
+                        v.bbox.max[a],
+                        extent(&v.bbox),
+                    )
                 }
             })
         };
@@ -370,6 +394,19 @@ fn mismatch_names_the_centroid() {
     let entries = score_tier(&tier);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
+}
+
+/// The analytic box check scales with the box (CR #1636): CTC 3 rc's 485 mm box against a record padded by
+/// Gmsh's 4.62e-6 mm per side passes; the same pad on a unit box fails.
+///
+/// oracle: reference OCCT `step_import` on CTC 3 rc, pad 4.62e-6 mm per side on a 485 mm extent (CR #1636)
+#[test]
+fn analytic_bbox_tolerance_scales_with_the_box() {
+    let pad = 4.62e-6;
+    for (side, ok) in [(485.0, true), (1.0, false)] {
+        let ok_all = (0..3).all(|_| analytic_axis_agrees(0.0, side, -pad, side + pad, side));
+        assert_eq!(ok_all, ok, "side {side}");
+    }
 }
 
 /// The mass tolerance follows the solid, not the file name: `triplet` copied as `lens` and `boss` copied as
@@ -593,6 +630,67 @@ fn scores_occt_refused_and_mismatched() {
     assert_eq!(outcomes[2], ("x.step".into(), Outcome::OcctRefused));
 }
 
+/// A file with a `GEOMETRIC_CURVE_SET` and a record of 0 free curves scores past `free_curves`: the count is
+/// compared to the file's sets, not to the record.
+///
+/// oracle: spec E3-06, Free curves (`agent_docs/specs/E3-06-step-reader.md`): `bar` plus one curve set is 1
+#[test]
+fn free_curves_are_compared_to_the_curve_sets() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let text = std::fs::read_to_string(src.join("bar.step")).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let with_set = format!(
+        "{}#9000 = GEOMETRIC_CURVE_SET('None',());\n{}",
+        &text[..at],
+        &text[at..]
+    );
+    assert_eq!(
+        score_model(&src, "bar", with_set.as_bytes()),
+        Outcome::Matched
+    );
+}
+
+/// A torus solid whose record `bbox` is OCCT's loose bound and whose `tessellation_bbox` is the exact box
+/// scores `Matched`, as the B-spline files do.
+///
+/// oracle: metamorphic (`bar` with an unreferenced `TOROIDAL_SURFACE` entity; its record `bbox` widened by
+/// 2.6 mm per side as FTC 11 rb's is, `tessellation_bbox` left exact)
+#[test]
+fn torus_file_is_scored_at_the_tessellation_box() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-torus");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for ext in ["oracle.json", "mass.json"] {
+        std::fs::copy(
+            src.join(format!("bar.{ext}")),
+            tier.join(format!("bar.{ext}")),
+        )
+        .unwrap();
+    }
+    let path = tier.join("bar.oracle.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for (side, sign) in [("min", -1.0), ("max", 1.0)] {
+        for a in 0..3 {
+            let v = json["volumes"][0]["bbox"][side][a].as_f64().unwrap();
+            json["volumes"][0]["bbox"][side][a] = serde_json::json!(v + sign * 2.6);
+        }
+    }
+    std::fs::write(&path, json.to_string()).unwrap();
+    let text = std::fs::read_to_string(src.join("bar.step")).unwrap();
+    let at = text.rfind("ENDSEC;").unwrap();
+    let torus = format!(
+        "{}#9000 = TOROIDAL_SURFACE('',#11,10.,2.);\n{}",
+        &text[..at],
+        &text[at..]
+    );
+    assert_eq!(
+        score_model(&tier, "bar", torus.as_bytes()),
+        Outcome::Matched
+    );
+}
+
 #[test]
 fn originating_system_is_the_sixth_parameter() {
     assert_eq!(
@@ -607,4 +705,74 @@ fn originating_system_is_the_sixth_parameter() {
         "(unknown)"
     );
     assert_eq!(originating_system("no header"), "(none)");
+}
+
+/// O3 (M2 part, plan 1569): NIST CTC 3 rc, whose seamless cylinders and ellipse edges M2 reads, scores `Matched`
+/// and every solid's `validate()` passes.
+#[test]
+fn cylinder_file_matches() {
+    // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_03_asme1_rc.stp`
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let stem = "nist_ctc_03_asme1_rc";
+    let bytes = std::fs::read(dir.join(format!("{stem}.stp"))).unwrap();
+    assert_eq!(score_model(&dir, stem, &bytes), Outcome::Matched);
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    for solid in &model.solids {
+        let report = solid.brep.validate();
+        assert!(report.is_pass(), "{report}");
+    }
+}
+
+/// O3 (plan 1569): every file of the committed tier scores `Matched` and every solid's `validate()` passes.
+#[test]
+fn committed_tier_matches() {
+    // oracle: reference OCCT through `step_import`, the records beside each file of `fixtures/step/nist/`
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let entries = score_tier(&dir);
+    assert!(!entries.is_empty(), "no STEP file in the tier");
+    let not_matched: Vec<_> = entries
+        .iter()
+        .filter(|e| e.outcome != Outcome::Matched)
+        .map(|e| (&e.file, &e.outcome))
+        .collect();
+    assert!(not_matched.is_empty(), "not matched: {not_matched:?}");
+    for e in &entries {
+        let bytes = std::fs::read(dir.join(&e.file)).unwrap();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+        for solid in &model.solids {
+            let report = solid.brep.validate();
+            assert!(report.is_pass(), "{}: {report}", e.file);
+        }
+    }
+}
+
+/// O4 (plan 1569): CTC 1 rd's edges lie off their surfaces by up to 5.4e-3 mm, within the 0.0508 mm it declares:
+/// read at `IMPORT_BOOLEAN` it is `Matched` and no edge tolerance passes the declared value. The same file with
+/// the declared uncertainty edited to 1e-3 mm, below the gap, refuses `PcurveFit`.
+#[test]
+fn off_surface_edges_widen_within_the_uncertainty() {
+    // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_01_asme1_rd.stp`;
+    // metamorphic: the declared uncertainty edited below the gap
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
+    let stem = "nist_ctc_01_asme1_rd";
+    let bytes = std::fs::read(dir.join(format!("{stem}.stp"))).unwrap();
+    assert_eq!(score_model(&dir, stem, &bytes), Outcome::Matched);
+    let declared = 0.0508;
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
+    for solid in &model.solids {
+        for (i, e) in solid.brep.edges().iter().enumerate() {
+            let t = e.tolerance.length().value();
+            assert!(t <= declared, "edge {i} tolerance {t} mm");
+        }
+    }
+    let text = String::from_utf8(bytes).unwrap();
+    let edited = text.replace("LENGTH_MEASURE(0.0508)", "LENGTH_MEASURE(1.E-03)");
+    assert_ne!(edited, text, "the declared uncertainty is not edited");
+    match rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks) {
+        Err(rumi_step::Error::PcurveFit { .. }) => {}
+        other => panic!(
+            "expected PcurveFit, got {:?}",
+            other.map(|m| m.solids.len())
+        ),
+    }
 }

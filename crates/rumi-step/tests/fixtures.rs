@@ -450,3 +450,68 @@ fn onshape_records_match_the_solids_one_to_one() {
         );
     }
 }
+
+/// Plan #1569 O2: a cone with radius 0 at its placement (Gmsh `occ` `addCone`, `fixtures/step/apex.py`) reads: its
+/// face and edge counts, bbox, area and volume match the `step_import` records, and it validates.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0029 classes a solid with a fitted pcurve (the base disk's
+/// circle pcurve on its plane) at that tier.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/apex.oracle.json`, `apex.mass.json`, ADR-0004)
+#[test]
+fn apex_matches_the_oracle() {
+    let stem = "apex";
+    let model = read_solids(stem);
+    for s in &model.solids {
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "{stem}: {report}");
+    }
+    let r = record(stem);
+    let summary = model.summary().unwrap();
+    assert_eq!(summary.free_curves, 0, "{stem}");
+    assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+    let tol = ORACLE_BBOX.length().value();
+    let v = &r.volumes[0];
+    let s = &summary.solids[0];
+    let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+    assert_eq!(s.faces, v.faces, "{stem}: faces");
+    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    for a in 0..3 {
+        assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
+        assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
+    }
+    let text = std::fs::read_to_string(fixtures().join(format!("{stem}.mass.json"))).unwrap();
+    let mass: MassRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(model.solids.len(), mass.volumes.len(), "{stem}");
+    let m = &mass.volumes[0];
+    let got = mass_of(
+        &model.solids[0].brep,
+        model.solids[0].brep.solid_ids().next().unwrap(),
+    );
+    let want = Mass {
+        area: m.area,
+        volume: m.volume,
+        centroid: m.centroid,
+    };
+    assert!(
+        mass_within(&got, &want, MASS_OCCT_BSPLINE_REL.ratio().value()),
+        "{stem}: {got:?} vs {want:?}"
+    );
+}
+
+/// Plan #1569 O2: `apex.step` is a cone to its apex: a `CONICAL_SURFACE` of radius 0 and records that parse.
+#[test]
+fn apex_fixture_is_a_cone_to_its_apex() {
+    let text = std::fs::read_to_string(fixtures().join("apex.step")).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.contains("CONICAL_SURFACE('',#") && l.contains(",0.,")),
+        "no CONICAL_SURFACE of radius 0"
+    );
+    let r = record("apex");
+    assert_eq!(r.volumes.len(), 1);
+    let mass: MassRecord =
+        serde_json::from_str(&std::fs::read_to_string(fixtures().join("apex.mass.json")).unwrap())
+            .unwrap();
+    assert_eq!(mass.volumes.len(), 1);
+}

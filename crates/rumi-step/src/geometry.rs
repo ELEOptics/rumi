@@ -1,5 +1,5 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
-//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
+//! `CIRCLE`, `ELLIPSE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
 //! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
 //! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]), rational ones with their weights;
 //! any other entity named is [`Error::Unsupported`].
@@ -8,9 +8,11 @@ use std::collections::HashMap;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch, torus_patch,
+    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
+    sphere_patch, torus_patch,
 };
 
 use crate::Error;
@@ -102,6 +104,43 @@ impl<'a> Geometry<'a> {
             Some((_, u)) => Ok(u),
             None => self.first_units(file),
         }
+    }
+
+    /// The distance uncertainty, in mm, that representation context `ctx` declares: the first
+    /// `UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(v), ..)` its `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` lists,
+    /// times the context's own length unit. `None` when `ctx` declares none, or has no units to convert by.
+    pub(crate) fn context_uncertainty(&self, ctx: u64) -> Option<f64> {
+        let part = self
+            .by_id
+            .get(&ctx)?
+            .parts
+            .iter()
+            .find(|p| p.name == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")?;
+        let Some(P::List(refs)) = part.params.first() else {
+            return None;
+        };
+        let length = self.context(ctx).ok()??.length;
+        refs.iter().find_map(|r| {
+            let P::Ref(id) = r else { return None };
+            let m = self
+                .by_id
+                .get(id)?
+                .parts
+                .iter()
+                .find(|p| p.name == "UNCERTAINTY_MEASURE_WITH_UNIT")?;
+            let Some(P::Typed(n, v)) = m.params.first() else {
+                return None;
+            };
+            if n != "LENGTH_MEASURE" {
+                return None;
+            }
+            let value = match v.as_slice() {
+                [P::Real(x)] => *x,
+                [P::Int(x)] => *x as f64,
+                _ => return None,
+            };
+            (value.is_finite() && value > 0.0).then_some(value * length)
+        })
     }
 
     fn units_err(detail: &str) -> Error {
@@ -397,9 +436,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The curve `id` of an edge from `a` to `b` along the curve's own sense: a `LINE` ([`Geometry::line`])
-    /// or a `CIRCLE`, the arc from `a` to `b` counter-clockwise about the circle's axis (a full circle when
+    /// a `CIRCLE` or an `ELLIPSE`, the arc from `a` to `b` counter-clockwise about the curve's axis (a full circle when
     /// `a` and `b` are within `COINCIDENT`). The arc's domain is its angle range, starting at the angle of
-    /// `a` in `[0, 2 pi)` from the circle's X axis. Any other entity is [`Error::Unsupported`].
+    /// `a` in `[0, 2 pi)` from the curve's X axis (an ellipse's eccentric angle). Any other entity is [`Error::Unsupported`].
     pub fn curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
@@ -416,28 +455,39 @@ impl<'a> Geometry<'a> {
         {
             return self.bspline_curve(id);
         }
-        if name != "CIRCLE" {
-            return Err(Error::Unsupported {
-                entity: name.to_string(),
-                id,
-            });
-        }
-        let (_, ps) = self.get(id, "CIRCLE")?;
-        let radius = self.radius(id, "CIRCLE", ps.get(2))?;
-        let frame = self.frame(Self::reference(id, "CIRCLE", ps, 1)?)?;
+        let entity = match name {
+            "CIRCLE" => "CIRCLE",
+            "ELLIPSE" => "ELLIPSE",
+            _ => {
+                return Err(Error::Unsupported {
+                    entity: name.to_string(),
+                    id,
+                });
+            }
+        };
+        let (_, ps) = self.get(id, entity)?;
+        let major = self.radius(id, entity, ps.get(2))?;
+        let minor = if entity == "ELLIPSE" {
+            self.radius(id, entity, ps.get(3))?
+        } else {
+            major
+        };
+        let frame = self.frame(Self::reference(id, entity, ps, 1)?)?;
         let q = Quadric::new(Shape::Plane, frame);
-        let start = q.angle(a);
+        // The eccentric angle: the local coordinates over the two radii (a circle's are equal).
+        let angle = |p| q.angle_scaled(p, major.value(), minor.value());
+        let start = angle(a);
         let closed = dist(a, b) <= rumi_core::tolerance::COINCIDENT.length().value();
         let sweep = if closed {
             TAU
         } else {
-            (q.angle(b) - start).rem_euclid(TAU)
+            (angle(b) - start).rem_euclid(TAU)
         };
         let end = full_turn_floor(start, sweep);
-        circle_arc_3d(&frame, radius, Param::new(start), Param::new(end)).map_err(|e| {
+        ellipse_arc_3d(&frame, major, minor, Param::new(start), Param::new(end)).map_err(|e| {
             Error::BadParameter {
                 id,
-                entity: "CIRCLE",
+                entity,
                 detail: e.to_string(),
             }
         })
@@ -679,8 +729,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
-    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A non-positive
-    /// radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
+    /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
+    /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
     pub fn cone(
         &self,
         id: u64,
@@ -690,9 +741,9 @@ impl<'a> Geometry<'a> {
         const E: &str = "CONICAL_SURFACE";
         let (_, ps) = self.get(id, E)?;
         let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
-        let radius = self.radius(id, E, ps.get(2))?;
+        let radius = self.cone_radius(id, ps.get(2))?;
         let half = self.semi_angle(id, ps.get(3))?;
-        cone_patch(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
+        cone_surface(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
             id,
             entity: E,
             detail: e.to_string(),
@@ -725,8 +776,30 @@ impl<'a> Geometry<'a> {
         }
     }
 
+    /// The radius of a `CONICAL_SURFACE` at its placement in mm: positive, or 0 for a cone placed at its apex. A
+    /// radius within `COINCIDENT` of 0 (STC 7's -2.9e-11 mm) is read as 0 (spec E3-06, "The apex cone"); any
+    /// other non-positive radius is [`Error::BadParameter`].
+    fn cone_radius(&self, id: u64, p: Option<&P>) -> Result<Length, Error> {
+        let r = match p {
+            Some(P::Real(r)) => *r * self.scale,
+            Some(P::Int(r)) => *r as f64 * self.scale,
+            _ => f64::NAN,
+        };
+        if r > COINCIDENT.length().value() {
+            Ok(Length::new(r))
+        } else if r.abs() <= COINCIDENT.length().value() {
+            Ok(Length::new(0.0))
+        } else {
+            Err(Error::BadParameter {
+                id,
+                entity: "CONICAL_SURFACE",
+                detail: "radius is not a positive number".into(),
+            })
+        }
+    }
+
     /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
-    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`]; a torus whose major
+    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`], except a cone's radius within `COINCIDENT` of 0 (a cone at its apex); a torus whose major
     /// radius is not above its minor is [`Error::Unsupported`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
@@ -753,7 +826,10 @@ impl<'a> Geometry<'a> {
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
-            "CONICAL_SURFACE" => Shape::Cone(radius()?, self.semi_angle(id, ps.get(3))?),
+            "CONICAL_SURFACE" => Shape::Cone(
+                self.cone_radius(id, ps.get(2))?,
+                self.semi_angle(id, ps.get(3))?,
+            ),
             "TOROIDAL_SURFACE" => {
                 let (major, minor) = (radius()?, self.radius(id, kind, ps.get(3))?);
                 // Spec E3-06: a self-intersecting torus (major <= minor) is not read.
@@ -779,6 +855,55 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
         end.next_down()
     } else {
         end
+    }
+}
+
+/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
+/// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
+/// [`cone_patch`].
+fn cone_surface(
+    frame: &Frame,
+    radius: Length,
+    half: Param,
+    angle: (Param, Param),
+    height: (Length, Length),
+) -> Result<Surface, rumi_nurbs::Error> {
+    let tan = half.value().tan();
+    let reaches = |h: f64, apex: f64| ((h - apex) * tan).abs() <= COINCIDENT.length().value();
+    let apex = if radius.value() == 0.0 {
+        0.0
+    } else if tan.is_finite() && tan != 0.0 {
+        -radius.value() / tan
+    } else {
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let (lo, hi) = (height.0.value(), height.1.value());
+    let snapped = if reaches(lo, apex) {
+        (apex, hi)
+    } else if reaches(hi, apex) {
+        (lo, apex)
+    } else {
+        // A radius-0 cone short of its apex, or a positive radius that does not reach it.
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let at = frame_along_axis(frame, apex);
+    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
+    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+}
+
+/// `frame` with its origin moved `h` mm along its own Z axis.
+fn frame_along_axis(frame: &Frame, h: f64) -> Frame {
+    let (z, o) = (frame.z_axis, frame.origin);
+    Frame {
+        origin: Point3 {
+            x: Length::new(o.x.value() + h * z.x.value()),
+            y: Length::new(o.y.value() + h * z.y.value()),
+            z: Length::new(o.z.value() + h * z.z.value()),
+        },
+        ..*frame
     }
 }
 
@@ -838,6 +963,30 @@ impl Quadric {
         l[1].atan2(l[0]).rem_euclid(TAU)
     }
 
+    /// The angle of `p` about the frame's Z axis in `[0, 2 pi)`, from local coordinates divided by `rx` and
+    /// `ry` (an ellipse's eccentric angle).
+    fn angle_scaled(&self, p: Point3, rx: f64, ry: f64) -> f64 {
+        let l = self.local(p);
+        (l[1] / ry).atan2(l[0] / rx).rem_euclid(TAU)
+    }
+
+    /// A cone with its placement moved along its axis to the apex row `h = -r / tan(half)`, so its radius is 0
+    /// there and a height is the height above the apex; any other shape, or a cone already at its apex, as it is.
+    pub(crate) fn at_apex(&self) -> Self {
+        let Shape::Cone(r, half) = self.shape else {
+            return *self;
+        };
+        let tan = half.value().tan();
+        if r.value() == 0.0 || !tan.is_finite() || tan == 0.0 {
+            return *self;
+        }
+        let frame = frame_along_axis(&self.frame, -r.value() / tan);
+        Self {
+            tube_cut: self.tube_cut,
+            ..Self::new(Shape::Cone(Length::new(0.0), half), frame)
+        }
+    }
+
     /// The frame's Y axis (Z x X), a unit vector.
     pub(crate) fn y_axis(&self) -> V {
         self.axes[1]
@@ -890,6 +1039,14 @@ impl Quadric {
             Shape::Cylinder(r) => cylinder_patch(
                 &self.frame,
                 r,
+                u,
+                (Length::new(lo_hi.0), Length::new(lo_hi.1)),
+            )?,
+            // A cone reaching its apex is placed at it first ([`Quadric::at_apex`]), so its `v` stays the height.
+            Shape::Cone(r, half) if r.value() == 0.0 => cone_surface(
+                &self.frame,
+                r,
+                half,
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
@@ -996,6 +1153,37 @@ mod tests {
              #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
         );
         parse(text.as_bytes()).unwrap()
+    }
+
+    /// oracle: closed-form a unit z (1, 2, 2) / 3 scaled by h = 6 mm is (2, 4, 4) mm.
+    #[test]
+    fn frame_along_axis_moves_the_origin_along_a_tilted_z() {
+        let len = |a: f64| Length::new(a);
+        let vec = |a: [f64; 3]| Vector3 {
+            x: len(a[0]),
+            y: len(a[1]),
+            z: len(a[2]),
+        };
+        let frame = Frame {
+            origin: Point3 {
+                x: len(1.0),
+                y: len(-1.0),
+                z: len(0.5),
+            },
+            x_axis: vec([2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0]),
+            z_axis: vec([1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0]),
+        };
+        let moved = frame_along_axis(&frame, 6.0);
+        let tol = COINCIDENT.length().value();
+        for (got, want) in [
+            (moved.origin.x.value(), 3.0),
+            (moved.origin.y.value(), 3.0),
+            (moved.origin.z.value(), 4.5),
+        ] {
+            assert!((got - want).abs() <= tol, "{got} vs {want}");
+        }
+        assert_eq!(moved.x_axis, frame.x_axis);
+        assert_eq!(moved.z_axis, frame.z_axis);
     }
 
     /// A fixture's text from `fixtures/step`.
@@ -1153,6 +1341,22 @@ mod tests {
             detail,
             "solid-holding contexts #367 and #716 declare different units"
         );
+    }
+
+    // oracle: closed-form. A context listing a PLANE_ANGLE_MEASURE uncertainty before a LENGTH_MEASURE one
+    // gives the length one, 0.01 mm (the context's unit is millimetres, scale 1).
+    #[test]
+    fn context_uncertainty_skips_a_non_length_measure() {
+        let f = file(
+            "#2=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #3=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             #4=UNCERTAINTY_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.5),#3,'a','');\n\
+             #5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.01),#2,'d','');\n\
+             #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4,#5)) \
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#2,#3)) REPRESENTATION_CONTEXT('c','3D'));",
+        );
+        let u = Geometry::indexed(&f).context_uncertainty(6).unwrap();
+        assert_eq!(u, 0.01);
     }
 
     // oracle: by construction, si_scale's three refusal arms (#1513)
@@ -1387,6 +1591,53 @@ mod tests {
         );
     }
 
+    // oracle: closed-form, a cone of half angle atan(0.5) placed at its apex (radius 0) has a radius of 2.5 mm at height 5;
+    // the same cone placed at radius 2 reaches its apex 4 mm below the placement, where `v` is the height above it.
+    #[test]
+    fn cone_at_its_apex_is_the_apex_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);\n\
+             #5=CONICAL_SURFACE('',#3,2.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let s = g.cone(4, u, (Length::new(0.0), Length::new(5.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(5.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 2.5).abs() < tol, "{p:?}");
+        let s = g.cone(5, u, (Length::new(-4.0), Length::new(6.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(10.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 5.0).abs() < tol, "{p:?}");
+        assert!((p.z.value() - 6.0).abs() < tol, "{p:?}");
+        // A radius a micrometre below zero is not the apex.
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,-1.E-3,0.4636476090008061);",
+        );
+        let e = Geometry::new(&f).unwrap().quadric(4).unwrap_err();
+        assert!(matches!(e, Error::BadParameter { id: 4, .. }), "{e:?}");
+    }
+
+    // oracle: closed-form, a radius-0 cone of half angle atan(0.5) has radius 2.5 mm at height 5 and 5 mm at height 10;
+    // `v` stays the height above the placement (CTC 4 e1 face #16450, a countersink frustum).
+    #[test]
+    fn cone_frustum_on_a_radius_zero_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let s = g.cone(4, u, (Length::new(5.0), Length::new(10.0))).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        for (v, r) in [(5.0, 2.5), (10.0, 5.0)] {
+            let p = s.evaluate(Param::new(0.0), Param::new(v)).unwrap();
+            assert!((p.x.value().hypot(p.y.value()) - r).abs() < tol, "{p:?}");
+            assert!((p.z.value() - v).abs() < tol, "{p:?}");
+        }
+    }
+
     // oracle: spec ISO 10303-42 `conical_surface`: radius at the placement, growing by tan(semi_angle) per mm.
     #[test]
     fn cone_radius_grows_with_height() {
@@ -1599,5 +1850,44 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    // oracle: spec E3-06 `ELLIPSE` row: the point at parameter t is c + a cos t X + b sin t Y, so a trim's
+    // angle is the eccentric one (the vertex's coordinates over a and b). With a = 3, b = 2 the point
+    // (3 cos(pi/4), 2 sin(pi/4)) has eccentric angle pi/4, where the unscaled angle would be atan(2/3).
+    #[test]
+    fn ellipse_edge_trims_on_the_eccentric_angle() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=DIRECTION('',(0.,0.,1.));\n\
+             #4=DIRECTION('',(1.,0.,0.));\n#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+             #6=ELLIPSE('',#5,3.,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let p = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        // The arc from (3, 0) to the point at eccentric angle pi/4.
+        let arc = g.curve(6, p(3.0, 0.0), p(3.0 * h, 2.0 * h)).unwrap();
+        let (lo, hi) = arc.domain();
+        assert!(lo.value().abs() < tol && (hi.value() - PI / 4.0).abs() < tol);
+        let m = arc.evaluate(Param::new(PI / 8.0)).unwrap();
+        let (c, s) = ((PI / 8.0).cos(), (PI / 8.0).sin());
+        assert!(
+            (m.x.value() - 3.0 * c).abs() < tol && (m.y.value() - 2.0 * s).abs() < tol,
+            "{m:?}"
+        );
+        // Closed: a full turn, through (0, 2) at pi/2.
+        let full = g.curve(6, p(3.0, 0.0), p(3.0, 0.0)).unwrap();
+        let (lo, hi) = full.domain();
+        assert!((hi.value() - lo.value() - TAU).abs() < tol);
+        let q = full.evaluate(Param::new(PI / 2.0)).unwrap();
+        assert!(
+            q.x.value().abs() < tol && (q.y.value() - 2.0).abs() < tol,
+            "{q:?}"
+        );
     }
 }

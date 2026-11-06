@@ -2,8 +2,9 @@
 
 STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-step-reader.md`). Own Part 21
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
+`ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone or closed-in-u B-spline face.
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone, torus or closed-in-u B-spline face.
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
 constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
@@ -27,15 +28,17 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
 - `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, computed by
   `Surface::invert` at 8 samples (doubled to 64) and a cubic interpolation, or one segment for a straight edge on a
-  plane; accepted when the 3D gap is within the edge tolerance at `PcurveOnEdge`'s samples and midpoints, else
-  `Error::PcurveFit { face, edge, gap, spans }`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
+  plane; accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
+  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, and the edge lies within `Trim::ceiling` of that
+  projection, else `Error::PcurveFit { face, edge, gap, spans }`. An edge off its surface within the ceiling is
+  widened to the gap by `BrepBuilder::build()` (ADR-0027). Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
   A circle on a plane is fitted, not `circle_arc_2d`.
 - `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence, reversed_loops }` (`reversed_loops`: the ids of the `FACE_BOUND`s the shell-wide edge-use repair reversed, as OCCT writes a concave fillet's loop running the same way as its neighbours over two edges), and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
-  vertex's and edge's and the builder's ceiling; `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
+  vertex's and edge's tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared leaves `tolerance`; spec E3-06 "Inputs", ADR-0037); `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
   and edge compose into `Face::reversed` and `Trim::reversed`; the outer loop is a `FACE_OUTER_BOUND`, a lone bound, or
   the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
@@ -43,10 +46,26 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
-  seam), lines and circles; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  seam; a seamless face not closed in `u`, a partial turn, has its tube cut opposite the circular mean of its samples' tube angles), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
-  A cylinder or cone face bounded by two closed circles and no seam edge gets a synthesised seam `LINE` at the circles'
-  common vertex angle. A whole torus (a face closed in `u` and `v`) and any other seamless periodic face is `Error::Unsupported` with the surface's own id.
+  A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
+  A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
+  circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
+  that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. Bounds beside
+  those two circles that are not a lone circle about the axis (NIST FTC 10 rb's cross holes, closed B-spline edges) are
+  holes in the wall and stay inner loops of their own (`split_holes`). A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
+  full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
+  `synthesise_seam`); a circle at another angle than the first arc's start is split at the seam's end (`plan_split`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
+  A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
+  with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
+  generator seam (rim, seam, seam back) on the cone's reference direction; a rim whose vertex is elsewhere is split
+  there; a cone face bounded by its rim alone (NIST FTC 7 rd's `#6710`) has its apex implicit and reads the same way; a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
+  A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
+  form) is fitted: a pcurve sample at a pole or apex takes the pole's `v` and the `u` of its neighbouring sample on the
+  same edge (`pcurve::invert_samples`), and a `Singular` trim joins two trims that meet there with different `u`.
+  The same face placed off its apex (radius above `COINCIDENT`, NIST CTC 5 rd's `#4932`) has its generators at their own
+  angles inside the `u` range: the pcurve after a generator that ends at the apex leaves from that next generator's angle.
+  A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u (first and last u ends coincide)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the u ends; the rims' u ends
@@ -60,7 +79,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
   Anything else (any other entity) is `Error::Unsupported`.
-- `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the ceiling (the Cooke reads at `IMPORT_COOKE`); each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
+- `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the ceiling, or the uncertainty the solid's context declares when that is larger (the Cooke reads at `IMPORT_COOKE`); each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is `rumi_brep::query::bbox` (knot-grid samples of edges and non-planar faces kept
@@ -70,6 +89,13 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   The Cooke's Lens 2 (#298) has 3 edges against the recorded 4: a known healed split the comparison allows (spec E3-06).
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
+
+## What plan #1569 learned (NIST corpus, 33 files)
+- Declared uncertainty is a ceiling, not noise: 7 of the 8 `PcurveFit` files measured edge curves 1e-3 to 2e-2 mm off their face's surface, above the import tolerance and inside the `UNCERTAINTY_MEASURE_WITH_UNIT` the file declares. The builder's ceiling is the larger of the import tolerance and the solid's own declared length uncertainty (roadmap Facts, "Row Z's count by case").
+- A cone's apex is a point, not a loop: a radius with `|r| <= COINCIDENT` at the placement is read as 0, the apex. A face bounded by its rim alone has the apex implicit. Samples at the apex take the neighbouring sample's `u`, and the trim there is `Singular`.
+- `ELLIPSE` occurs only as an edge curve between a plane and a cylinder or B-spline face, never free, so it needs no free-curve path.
+- Seamless periodic faces carry no seam edge in the file. A cylinder, cone or torus face bounded by two closed circles gets a synthesised seam, and a rim whose vertex is elsewhere is split there. A sphere cap reaches an implicit pole, and a hemisphere splits at the far pole (see Covered above). The hemisphere's synthesised seam gets a fitted pcurve (#1717).
+- Failures left on the 33 files are mostly periodic loops that cannot close (`LoopNotClosed`); see Facts, "Row Z's scoreboard run".
 
 ## Test
 `cargo test -p rumi-step`. `tests/corpus.rs` scores every `.stp`/`.step` of a tier (`RUMI_CORPUS`, default `fixtures/step/nist`) against its `step_import` records: OCCT-refused (apart), matched, mismatched (the field), or refused by `Error` variant and entity, per `FILE_NAME` originating system; it prints a table and writes `corpus-scoreboard.json` to `CARGO_TARGET_TMPDIR` (`target/tmp`). `tests/common/mod.rs` holds the record types and comparison helpers `fixtures.rs` and `corpus.rs` share. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:

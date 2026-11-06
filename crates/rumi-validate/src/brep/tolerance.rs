@@ -1,13 +1,11 @@
 //! The vertex and pcurve tolerance checks of a [`Brep`] (spec E1-06, Checkers, `VertexOnEdge`, `PcurveOnEdge`).
 
 use rumi_brep::Brep;
-use rumi_brep::query::{surface_periods, wrap_period};
-use rumi_core::units::{Param, Point3};
+use rumi_brep::query::surface_periods;
+use rumi_brep::{PCURVE_EDGE_SAMPLES, SampleGapError, pcurve_edge_sample_gap};
+use rumi_core::units::Point3;
 
 use crate::{Check, Report, Site, Violation};
-
-/// Sample parameters of `PcurveOnEdge`: `s_k = k / N`, `k = 0..=N` (spec E1-06, Checkers). Not a tolerance.
-const PCURVE_SAMPLES: usize = 8;
 
 fn dist(a: Point3, b: Point3) -> f64 {
     let (dx, dy, dz) = (
@@ -65,8 +63,6 @@ pub(crate) fn pcurve_on_edge(b: &Brep, report: &mut Report) {
         let surface = b.surface(face.surface);
         // A pcurve may run past a closed direction's domain end: evaluate at `uv` wrapped into the domain
         // (spec E1-06, PcurveOnEdge); an open direction is not wrapped.
-        let ((u0, _), (v0, _)) = surface.domains();
-        let lo = [u0, v0];
         let periods = match surface_periods(b, face, "PcurveOnEdge") {
             Ok(p) => p,
             Err(err) => {
@@ -78,44 +74,25 @@ pub(crate) fn pcurve_on_edge(b: &Brep, report: &mut Report) {
                 continue;
             }
         };
-        let (a, z) = (t.domain.0.value(), t.domain.1.value());
-        let (c, d) = (e.domain.0.value(), e.domain.1.value());
         let tol = e.tolerance.length().value();
-        for k in 0..=PCURVE_SAMPLES {
-            let s = k as f64 / PCURVE_SAMPLES as f64;
-            let tk = Param::new(a + s * (z - a));
-            let ek = Param::new(if t.reversed {
-                d - s * (d - c)
-            } else {
-                c + s * (d - c)
-            });
-            let why = match (
-                b.curve2d(t.curve).evaluate(tk),
-                b.curve3d(e.curve).evaluate(ek),
-            ) {
-                (Ok(uv), Ok(q)) => {
-                    let w = wrap_period(
-                        periods,
-                        [Param::new(uv.x.value()), Param::new(uv.y.value())],
-                        lo,
-                    );
-                    match surface.evaluate(w[0], w[1]) {
-                        Ok(p) => {
-                            let gap = dist(p, q);
-                            if gap <= tol {
-                                continue;
-                            }
-                            format!(
-                                "pcurve is {gap:e} from edge {} at sample {k}, over the tolerance {tol:e}",
-                                eid.index()
-                            )
-                        }
-                        Err(_) => {
-                            format!("the surface does not evaluate at the pcurve at sample {k}")
-                        }
+        for k in 0..=PCURVE_EDGE_SAMPLES {
+            let why = match pcurve_edge_sample_gap(b, e, t, surface, periods, k) {
+                Ok(gap) => {
+                    let gap = gap.value();
+                    if gap <= tol {
+                        continue;
                     }
+                    format!(
+                        "pcurve is {gap:e} from edge {} at sample {k}, over the tolerance {tol:e}",
+                        eid.index()
+                    )
                 }
-                _ => format!("the pcurve or edge curve does not evaluate at sample {k}"),
+                Err(SampleGapError::Surface) => {
+                    format!("the surface does not evaluate at the pcurve at sample {k}")
+                }
+                Err(SampleGapError::Curve) => {
+                    format!("the pcurve or edge curve does not evaluate at sample {k}")
+                }
             };
             report.violations.push(Violation {
                 check: Check::PcurveOnEdge,

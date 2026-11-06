@@ -126,15 +126,24 @@ pub const IMPORT_HEAL: DistTol = DistTol(Length::new(2e-2));
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
-/// padding and equals `COINCIDENT`.
+/// padding and equals `COINCIDENT`. The pad is relative on a large box (see `ORACLE_BBOX_REL`), so on one
+/// this constant is the floor, not the tolerance.
 pub const ORACLE_BBOX: DistTol = DistTol(Length::new(1e-6));
 
+/// The oracle comparison for a large solid's bounding box: with `ORACLE_BBOX`, each coordinate is within the
+/// larger of the two, this ratio taken of the box's largest side. 1e-8 (dimensionless, a length ratio). Gmsh's
+/// pad is relative: 4.62e-6 mm per side on CTC 3 rc's 485 mm box (CR #1636), about 1e-8 of the extent, against
+/// 1e-7 mm on the unit box behind `ORACLE_BBOX`. 1e-8 is the measured ratio rounded up to a decade, so a
+/// 485 mm box gets 4.85e-6 mm, and a box under 100 mm keeps `ORACLE_BBOX`'s 1e-6 mm.
+pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
+
 /// The oracle comparison for a solid's bounding box against `step_import`'s tessellation box
-/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline face: two boxes
+/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline or a toroidal face (OCCT's
+/// loose `bbox` for a torus, #1633): two boxes
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
-/// polyhedron's, so it sits inside the true box: 5.95e-3 mm on the sphere, the largest gap measured between
-/// the two records on an analytic solid, and 3e-3 mm on the Cooke's lens rim. This is 1.7 times the larger
-/// and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+/// polyhedron's, so it sits inside the true box: 3.05e-4 mm on the sphere, the largest gap measured between
+/// the two records on an analytic solid (`Mesh.StlAngularDeflection` 0.02 rad, #1702, #1705), and 2.85e-3 mm on
+/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
 pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
@@ -312,6 +321,14 @@ mod tests {
         // oracle: fixture the sphere's tessellation gap, 5.95e-3 mm (`fixtures/step/sphere.oracle.json`)
         assert!(ORACLE_BBOX < ORACLE_BBOX_TESS);
         assert!(ORACLE_BBOX_TESS.length().value() > 5.95e-3);
+    }
+
+    #[test]
+    fn oracle_bbox_rel_covers_the_measured_pad_and_stays_small() {
+        // oracle: CR #1636, Gmsh's pad 4.62e-6 mm on CTC 3 rc's 485 mm box
+        let rel = ORACLE_BBOX_REL.ratio().value();
+        assert!(rel * 485.0 > 4.62e-6);
+        assert!(rel < 1e-7);
     }
 
     #[test]

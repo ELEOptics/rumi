@@ -16,6 +16,9 @@ pub struct Trim<'a> {
     pub reversed: bool,
     /// The edge's distance tolerance.
     pub tolerance: Length,
+    /// The largest edge-to-surface distance the fit accepts (the builder's ceiling, ADR-0027): an edge off its
+    /// surface by more than `tolerance` and within this reads, and the builder widens its tolerance to the gap.
+    pub ceiling: Length,
     /// The face's instance number, for errors.
     pub face: u64,
     /// The edge's instance number, for errors.
@@ -43,6 +46,8 @@ struct Face<'a> {
     lo: Uv,
     hi: Uv,
     closed: [bool; 2],
+    /// The collapsed edges of the domain (a cone's apex row, a sphere's pole): `v` and the point they sit at.
+    poles: Vec<(f64, rumi_core::units::Point3)>,
 }
 
 impl<'a> Face<'a> {
@@ -61,11 +66,22 @@ impl<'a> Face<'a> {
             closed[0] &= dist(at(lo[0], vm)?, at(hi[0], vm)?) <= coincident;
             closed[1] &= dist(at(um, lo[1])?, at(um, hi[1])?) <= coincident;
         }
+        let mut poles = Vec::new();
+        for v in [lo[1], hi[1]] {
+            let row: Vec<_> = [0.0, 0.25, 0.5, 0.75, 1.0]
+                .iter()
+                .map(|f| at(lo[0] + f * (hi[0] - lo[0]), v))
+                .collect::<Result<_, _>>()?;
+            if row.iter().all(|p| dist(*p, row[0]) <= coincident) {
+                poles.push((v, row[0]));
+            }
+        }
         Ok(Self {
             surface,
             lo,
             hi,
             closed,
+            poles,
         })
     }
 
@@ -118,12 +134,22 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 
 /// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim; the first is shifted
 /// by whole periods of a closed direction to lie within half a period of `start` when given.
+///
+/// A sample at a pole or apex has no `u` of its own (the Jacobian is singular there): it takes `v` of the pole
+/// and the `u` of its neighbouring sample on the same edge, the previous one, else the next (spec E3-06,
+/// "Pcurves" step 2), so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
+    let tol = trim.tolerance.value();
     let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
+    let mut last: Option<Uv> = None;
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
-        let guess = match out.last() {
-            Some(&prev) => prev,
+        if let Some(&(v, _)) = face.poles.iter().find(|(_, q)| dist(*q, p) <= tol) {
+            out.push([f64::NAN, v]);
+            continue;
+        }
+        let guess = match last {
+            Some(prev) => prev,
             None => face.grid_guess(p)?,
         };
         let g = face.fit_into(guess);
@@ -132,12 +158,24 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
             .map_err(Error::Nurbs)?;
         let uv = [u.value(), v.value()];
-        let uv = match (out.last(), start) {
-            (Some(&prev), _) => face.unwrap_near(uv, prev),
+        let uv = match (last, start) {
+            (Some(prev), _) => face.unwrap_near(uv, prev),
             (None, Some(hint)) => face.unwrap_near(uv, hint),
             (None, None) => uv,
         };
-        out.push(face.snap_into(uv, trim.tolerance.value())?);
+        let uv = face.snap_into(uv, tol)?;
+        last = Some(uv);
+        out.push(uv);
+    }
+    // The pole samples (u is NaN) take the u of the nearest earlier sample, else the nearest later one.
+    let anchor = out.iter().find(|q| !q[0].is_nan()).map(|q| q[0]);
+    let mut prev = anchor.ok_or_else(|| nurbs("every sample of the edge is at a pole"))?;
+    for q in &mut out {
+        if q[0].is_nan() {
+            q[0] = prev;
+        } else {
+            prev = q[0];
+        }
     }
     Ok(out)
 }
@@ -146,12 +184,18 @@ impl Face<'_> {
     /// `uv` clamped into the domain when it lies outside and the surface point moves by no more than
     /// `tol` (inversion of 12-digit file coordinates lands about 1e-10 outside a knot range, and a pcurve
     /// must lie inside it); a coordinate unwrapped by whole periods moves the point's parameter, not the
-    /// point, but is far outside, so stays.
+    /// point, but is far outside, so stays: a closed direction's coordinate half a period or more out is kept
+    /// as it is, though clamping it would move the surface point by nothing.
     fn snap_into(&self, uv: Uv, tol: f64) -> Result<Uv, Error> {
-        let c = [
+        let mut c = [
             uv[0].clamp(self.lo[0], self.hi[0]),
             uv[1].clamp(self.lo[1], self.hi[1]),
         ];
+        for k in 0..2 {
+            if self.closed[k] && (uv[k] - c[k]).abs() >= (self.hi[k] - self.lo[k]) / 2.0 {
+                c[k] = uv[k];
+            }
+        }
         if c == uv {
             return Ok(uv);
         }
@@ -269,28 +313,42 @@ fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
     )?)
 }
 
-/// The largest 3D gap at the `PcurveOnEdge` samples and their midpoints.
-fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<f64, Error> {
+/// At the `PcurveOnEdge` samples and their midpoints, `(fit, off)`: the largest distance from the pcurve's
+/// surface point to the projection `S(invert(p))` of the edge point `p` (how well the pcurve follows the
+/// surface), and the largest distance from `p` to that projection (how far the edge lies off the surface).
+fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
     let (a, b) = c.domain();
-    let mut worst: f64 = 0.0;
+    let tol = trim.tolerance.value();
+    let (mut fit, mut off): (f64, f64) = (0.0, 0.0);
     for k in 0..2 * CHECK_SAMPLES + 1 {
         let s = k as f64 / (2 * CHECK_SAMPLES) as f64;
         let q = c
             .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
             .map_err(nurbs)?;
-        worst = worst.max(dist(
-            face.eval([q.x.value(), q.y.value()])?,
-            edge_at(trim, s)?,
-        ));
+        let on_pcurve = face.eval([q.x.value(), q.y.value()])?;
+        let p = edge_at(trim, s)?;
+        // A pole has no inverse; the edge point there is its own projection.
+        let projection = if face.poles.iter().any(|(_, q)| dist(*q, p) <= tol) {
+            p
+        } else {
+            let g = face.fit_into([q.x.value(), q.y.value()]);
+            let (u, v) = face
+                .surface
+                .invert(p, (Param::new(g[0]), Param::new(g[1])))
+                .map_err(Error::Nurbs)?;
+            face.eval([u.value(), v.value()])?
+        };
+        fit = fit.max(dist(on_pcurve, projection));
+        off = off.max(dist(projection, p));
     }
-    Ok(worst)
+    Ok((fit, off))
 }
 
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
-/// `dist(surface(pcurve(s)), edge(e(s))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
-/// their midpoints. A plane with a straight edge is one segment; any other trim is inverted at `N0 = 8`
-/// samples (doubled until accepted) and interpolated by a cubic. More than 64 spans, or a
-/// surface the edge does not lie on, is [`Error::PcurveFit`].
+/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
+/// their midpoints, and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
+/// one segment; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
+/// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
     fit_from(trim, None)
 }
@@ -301,20 +359,23 @@ pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
 pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> {
     let face = Face::new(trim.surface)?;
     let plane = trim.surface.degrees() == (1, 1) && !trim.surface.is_rational();
+    let ceiling = trim.ceiling.value();
     let mut worst = f64::INFINITY;
     let mut n = N0;
+    // `Some(c)` when the pcurve follows the surface and the edge lies within the ceiling of it.
+    let mut check = |c: Curve2D| -> Result<Option<Curve2D>, Error> {
+        let (fit, off) = gap(trim, &face, &c)?;
+        worst = fit.max(off);
+        Ok((fit <= trim.tolerance.value() && off <= ceiling).then_some(c))
+    };
     if plane && trim.edge.degree() == 1 {
         let ends = invert_samples(trim, &face, 1, start)?;
-        let c = polyline(&ends)?;
-        worst = gap(trim, &face, &c)?;
-        if worst <= trim.tolerance.value() {
+        if let Some(c) = check(polyline(&ends)?)? {
             return Ok(c);
         }
     }
     while n <= MAX_SPANS {
-        let c = interpolate(&invert_samples(trim, &face, n, start)?)?;
-        worst = gap(trim, &face, &c)?;
-        if worst <= trim.tolerance.value() {
+        if let Some(c) = check(interpolate(&invert_samples(trim, &face, n, start)?)?)? {
             return Ok(c);
         }
         n *= 2;
@@ -381,6 +442,65 @@ mod tests {
         worst
     }
 
+    /// E3-06 "Pole": a row is collapsed only if all five samples meet, not just the ends and the middle.
+    #[test]
+    fn row_meeting_at_ends_and_middle_but_not_quarters_is_not_a_pole() {
+        // Cubic in u: at v = 0 the control points 0, a, -a, 0 give B(0) = B(1/2) = B(1) = 0 but B(1/4) != 0.
+        let row = |v: f64| [0.0, 5.0, -5.0, 0.0].map(|x| p3(x, v, 0.0)).to_vec();
+        let net = (0..4)
+            .map(|i| {
+                let r = row(0.0);
+                vec![r[i], p3([0.0, 1.0, 2.0, 3.0][i], 10.0, 0.0)]
+            })
+            .collect();
+        let ku = ks(&[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+        let kv = ks(&[0.0, 0.0, 1.0, 1.0]);
+        let s = Surface::new(3, 1, ku, kv, net, None).unwrap();
+        assert!(Face::new(&s).unwrap().poles.is_empty());
+    }
+
+    #[test]
+    fn pole_samples_take_the_u_of_a_neighbouring_sample() {
+        // oracle: spec E3-06, "Pcurves" step 2: a pole sample has v of the pole and the u of the previous
+        // sample, else the next. S(u, v) = v * ((1 - u) (10, 0, 0) + u (0, 10, 0)) has its v = 0 row at the
+        // origin; the edge leaves the origin along u = 1/2 to (5, 5, 0) and returns, so S(1/2, v) = v (5, 5, 0)
+        // and the samples at s = k/4 sit at v = 0, 3/4, 1, 3/4, 0.
+        let net = vec![
+            vec![p3(0.0, 0.0, 0.0), p3(10.0, 0.0, 0.0)],
+            vec![p3(0.0, 0.0, 0.0), p3(0.0, 10.0, 0.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 1.0, 1.0]);
+        let cone = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let edge = Curve3D::new(
+            2,
+            ks(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            vec![p3(0.0, 0.0, 0.0), p3(10.0, 10.0, 0.0), p3(0.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = Trim {
+            surface: &cone,
+            edge: &edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        let face = Face::new(&cone).unwrap();
+        assert_eq!(face.poles.len(), 1);
+        let out = invert_samples(&t, &face, 4, None).unwrap();
+        for (q, v) in out.iter().zip([0.0, 0.75, 1.0, 0.75, 0.0]) {
+            assert!(
+                (q[0] - 0.5).abs() <= TOL && (q[1] - v).abs() <= TOL,
+                "{q:?}"
+            );
+        }
+        // The first sample took the next one's u, the last the previous one's: exactly.
+        assert_eq!(out[0][0], out[1][0]);
+        assert_eq!(out[4][0], out[3][0]);
+    }
+
     #[test]
     fn edge_on_plane_fits_one_segment() {
         // The plane z = 2 over [0, 10]^2, uv = xy; the edge a line from (1, 2, 2) to (7, 5, 2).
@@ -403,6 +523,7 @@ mod tests {
                 edge: &edge,
                 reversed,
                 tolerance: Length::new(TOL),
+                ceiling: Length::new(TOL),
                 face: 1,
                 edge_id: 2,
             };
@@ -458,6 +579,7 @@ mod tests {
                     edge: &edge,
                     reversed,
                     tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
                     face: 1,
                     edge_id: 2,
                 };
@@ -514,6 +636,7 @@ mod tests {
                     edge: &edge,
                     reversed,
                     tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
                     face: 1,
                     edge_id: 2,
                 };
@@ -529,6 +652,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn reversed_full_turn_hinted_at_the_near_end_keeps_its_whole_period() {
+        // oracle: a full-turn rim of a cylinder over u in [0, 2 pi] (closed in u), reversed, hinted at u = 0,
+        // runs from 0 to -2 pi: the last sample is a whole period out, the same surface point, and stays.
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let edge = circle_arc_3d(&at3, Length::new(5.0), Param::new(0.0), Param::new(tau)).unwrap();
+        let t = Trim {
+            surface: &surf,
+            edge: &edge,
+            reversed: true,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        let c = fit_from(&t, Some([0.0, 0.0])).unwrap();
+        let (a, b) = c.domain();
+        let first = c.evaluate(a).unwrap().x.value();
+        let last = c.evaluate(b).unwrap().x.value();
+        assert!(first.abs() <= TOL, "first u = {first:e}");
+        assert!((last + tau).abs() <= TOL, "last u = {last:e}");
     }
 
     #[test]
@@ -552,6 +722,7 @@ mod tests {
             edge: &edge,
             reversed: false,
             tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
             face: 1,
             edge_id: 2,
         };

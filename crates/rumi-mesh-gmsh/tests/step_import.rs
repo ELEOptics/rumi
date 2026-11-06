@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::Length;
-use rumi_core::tolerance::{NURBS_ORACLE, ORACLE_BBOX};
+use rumi_core::tolerance::{NURBS_ORACLE, ORACLE_BBOX, ORACLE_BBOX_TESS};
 use rumi_mesh_gmsh::{GMSH_VERSION, StepBbox, StepSummary, step_import};
 
 const STEMS: [&str; 7] = [
@@ -352,6 +352,52 @@ fn rational_recorded_summary_and_mass_reproduce() {
             [rc.x.value(), rc.y.value(), rc.z.value()],
             [rc.x.value(), rc.y.value(), rc.z.value()],
             &format!("{stem} centroid"),
+        );
+    }
+}
+
+/// CR #1697: OCCT's inserted wire-closing edge has no 3D curve; the oracle counts it as degenerate (CTC 5 rd: 21).
+/// oracle: metamorphic a re-run of `nist/nist_ctc_05_asme1_rd.stp` reproduces its `.oracle.json` counts
+#[test]
+fn nist_ctc_05_recorded_counts_reproduce() {
+    let stem = "nist_ctc_05_asme1_rd";
+    let dir = fixtures().join("nist");
+    let path = dir.join(format!("{stem}.oracle.json"));
+    let recorded = StepSummary::from_json(
+        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+    )
+    .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    let root = runs_root("nist_ctc_05_recorded_counts_reproduce", stem);
+    let _ = std::fs::remove_dir_all(&root);
+    let (_, got) = step_import(&dir.join(format!("{stem}.stp")), &root)
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    assert_eq!(got.free_curves, recorded.free_curves, "{stem}");
+    assert_eq!(got.volumes.len(), recorded.volumes.len(), "{stem}");
+    for (g, r) in got.volumes.iter().zip(&recorded.volumes) {
+        assert_eq!(
+            (g.faces, g.edges, g.degenerate_edges),
+            (r.faces, r.edges, r.degenerate_edges),
+            "{stem} volume {}",
+            g.tag
+        );
+    }
+}
+
+/// CR #1704: Gmsh's default tessellation sags 0.126 mm on CTC 5 rd's r = 11 in cylinders; the oracle's finer one reaches the true y extent.
+/// oracle: closed-form r = 11 in = 279.4 mm, so the tessellation box's y max is 279.4 mm within `ORACLE_BBOX_TESS`
+#[test]
+fn nist_ctc_05_tessellation_bbox_reaches_the_arc() {
+    let stem = "nist_ctc_05_asme1_rd";
+    let root = runs_root("nist_ctc_05_tessellation_bbox_reaches_the_arc", stem);
+    let _ = std::fs::remove_dir_all(&root);
+    let (_, got) = step_import(&fixtures().join("nist").join(format!("{stem}.stp")), &root)
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+    for v in &got.volumes {
+        let y = v.tessellation_bbox.max.y.value();
+        assert!(
+            (y - 279.4).abs() <= ORACLE_BBOX_TESS.length().value(),
+            "{stem} volume {}: tessellation y max = {y}",
+            v.tag
         );
     }
 }

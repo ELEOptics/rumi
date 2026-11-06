@@ -117,12 +117,18 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
 - Propagation (widen, never tighten): at `build()`, an edge's tolerance becomes at least the larger distance from each
   end vertex to the edge curve's end point (accounting for `reversed`); a vertex's at least its distance to every end
   point of every edge ending there, and each edge to its largest sampled distance to the surface of each face using it
-  (its edge-to-face gap), never tightening. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
+  (its edge-to-face gap), never tightening. An edge that widens for its face gap also widens to its largest
+  pcurve-to-edge gap at the `PcurveOnEdge` samples (`rumi_brep::pcurve_edge_sample_gap`, the one expression the
+  checker uses, so the two round alike); an edge within its tolerance is left as is. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
   healing, E3-10). Widened entities are listed in a `BrepBuilder::widened()` report so import can log them.
 - Trim `ParamTol` (u, v): `edge.tolerance / g_u` and `/ g_v` where `g_u`, `g_v` are the maximum of `|S_u|`, `|S_v|`
   over a 5 x 5 grid of the surface's domain, not below `KNOT_ROUND_OFF`. The maximum gives the smaller (stricter) value
   and is finite at a pole. A singular trim uses the vertex tolerance. A `ParamTol` is compared only against parameter
   distances; the distance tolerances only against 3D distances.
+  After that, `build()` raises a trim's `ParamTol` to its loop-closure gap (`widen_loop_closure`): the
+  parameter gap between its pcurve end and the next trim's start, where the two surface points are within the sum
+  of the two edges' tolerances. A gap whose surface points are farther apart stays for the checker to refuse, and
+  so does a gap of half a period or more in a closed direction (a whole period maps to the same 3D point).
 
 ## Operations that mutate, and when the checks run
 
@@ -147,9 +153,9 @@ files pin `ALL` to the six mesh checks, ADR-0021); `Check::BREP: [Check; 6]` lis
 | `LoopClosure` | for consecutive trims `i`, `i+1` (cyclic, the last back to the first): the end vertex of `i` is the start vertex of `i+1`; the parameter-space gap between the pcurve end of `i` and start of `i+1` has `abs(du) <= tol_u` and `abs(dv) <= tol_v` (the larger of the two trims' `ParamTol`); and the 3D gap from the edge curve's end (accounting for `reversed`) to the vertex point is `<= max(vertex.tolerance, edge.tolerance)` | trim `ParamTol` (u, v); vertex and edge `DistTol` | `property` loop closure within the entity tolerances (ON_Brep loop and trim invariants) |
 | `TrimSense` | every non-singular edge has exactly two trims in a closed shell, with opposite `reversed`; a `Seam` has both in one loop; a `Singular` trim has equal vertices (an edged `Singular` trim fails `Referential` first, and `validate` then skips `TrimSense`: [#832]) | none (flags) | `property` opposite senses on shared edges (`CONVENTIONS.md` Orientation) |
 | `VertexOnEdge` | each edge's end point (at `domain` ends) is within `max(vertex.tolerance, edge.tolerance)` of the vertex it names | vertex and edge `DistTol` | `property` vertex-on-edge within tolerance |
-| `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`PCURVE_SAMPLES`, a `rumi-validate::brep` constant, not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above; the pcurve's `uv` is evaluated wrapped into the surface domain by whole periods in each closed direction (`u mod P`, `rumi_brep::query::surface_periods` and `wrap_period`), never in an open one | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
+| `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`rumi_brep::PCURVE_EDGE_SAMPLES`, shared by the builder and the checker; not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above; the pcurve's `uv` is evaluated wrapped into the surface domain by whole periods in each closed direction (`u mod P`, `rumi_brep::query::surface_periods` and `wrap_period`), never in an open one | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
 
-`N = 8` catches a moved
+`N = PCURVE_EDGE_SAMPLES` catches a moved
 pcurve end and a reversed map; it does not prove the pcurve lies on the edge between samples (no curve-curve distance
 minimisation: out of scope). Failures name the check and a `Site`.
 
@@ -161,7 +167,7 @@ and phos (2026-10-15): none matches on it, and the change adds `#[non_exhaustive
 ## Algorithm
 
 `build()`: (1) resolve ids, reject dangling; (2) derive `Vertex.edges`, `Edge.trims`, trim `Auto` kinds; (3) widen
-tolerances (propagation above); (4) derive trim `ParamTol`; (5) in debug, run `checker.check`. Degenerate cases: a
+tolerances (propagation above); (4) derive trim `ParamTol`, then widen it to the loop-closure gap; (5) in debug, run `checker.check`. Degenerate cases: a
 closed edge (`vertices[0] == vertices[1]`: the cylinder's circles) is legal; a singular trim is legal with no edge
 (pole); a zero-length domain is `DomainEmpty`; a trim on a non-existent edge is `DanglingReference`.
 
