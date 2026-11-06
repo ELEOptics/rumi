@@ -236,6 +236,9 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: plan approved, no contested Approach cell (row: Choose, add or reorder rows).
 - 2026-11-06 headless: [#1733] stays related, not absorbed: the row absorbs it through "the seam rules the count names",
   and the count names no synthesised seam across a hole (row: Choose, add or reorder rows).
+- 2026-11-06 [#1770] (user): unbounded but we don't want to break the tests/gap and corpus. I think we can do this by
+  using the file specified tolerance, and if the read file has a curve above its surface that's greater than this value,
+  it gets flagged as 'healed' and the report documents which curves, and by how much. What is your critique of this plan?
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -254,6 +257,7 @@ holds the final rate. Proves: O4, O5
 [#1749]: https://github.com/ELEOptics/rumi/issues/1749
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1753]: https://github.com/ELEOptics/rumi/issues/1753
+[#1770]: https://github.com/ELEOptics/rumi/issues/1770
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
 [#884]: https://github.com/ELEOptics/rumi/issues/884
