@@ -49,14 +49,16 @@ pub enum TetError {
     /// is `UnrecoverableEdge`, a patch the cavity cannot fill `UnrecoverableFacet`).
     #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
-    /// `recover` hit the cap of `4 * triangles` Steiner points while surface edge `a < b` (surface node indices)
-    /// was still missing; `tag` is the least tag of the edge. A protected tag is no cause: it takes a Steiner
+    /// `recover` hit the cap of `4 * triangles` Steiner points while surface edge `a < b` (node ids)
+    /// was still missing. A node id below `surface.nodes.len()` is a surface node index; a Steiner node's id is
+    /// `surface.nodes.len()` plus its index in insertion order, and the error returns no mesh to look it up in.
+    /// `tag` is the least tag of the edge. A protected tag is no cause: it takes a Steiner
     /// point as the last resort, after the unprotected ones (ADR-0033).
     #[error("surface edge ({a}, {b}) (tag {tag}) is still missing at the Steiner point cap")]
     UnrecoverableEdge {
-        /// Lower surface node index of the edge.
+        /// Lower node id of the edge (a surface node index, or a Steiner node's id).
         a: usize,
-        /// Higher surface node index of the edge.
+        /// Higher node id of the edge (a surface node index, or a Steiner node's id).
         b: usize,
         /// The least protected tag of the edge.
         tag: String,
