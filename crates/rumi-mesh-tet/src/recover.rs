@@ -1,7 +1,7 @@
 //! Boundary recovery: a conforming tetrahedral mesh of one solid's surface (spec E4-07, plan #1310).
 //!
 //! The Delaunay store of the surface's nodes, the patches of the working surface and their segments
-//! (ADR-0035), segment recovery by flips and Steiner points on segments (Si's split point), facet recovery per
+//! (ADR-0040), segment recovery by flips and Steiner points on segments (Si's split point), facet recovery per
 //! patch (flips for a patch of one triangle, else the cavity of the tets it crosses), then the carve: a flood
 //! from the ghost shell. A surface that cannot be recovered gets a typed error.
 
@@ -33,7 +33,7 @@ pub struct Steiner {
     pub tag: String,
 }
 
-/// One pre-flip of step 1 (spec E4-07, ADR-0034): the surface edge `old` shared by two triangles of one tag
+/// One pre-flip of step 1 (spec E4-07, ADR-0039): the surface edge `old` shared by two triangles of one tag
 /// became the quad's other diagonal `new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flip {
@@ -45,7 +45,7 @@ pub struct Flip {
     pub tag: String,
 }
 
-/// One patch of the surface (spec E4-07 step 6.0, ADR-0035) and the triangles that now represent it in the mesh.
+/// One patch of the surface (spec E4-07 step 6.0, ADR-0040) and the triangles that now represent it in the mesh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveredPatch {
     /// The face tag of the patch.
@@ -58,7 +58,7 @@ pub struct RecoveredPatch {
 #[derive(Debug, Clone)]
 pub struct Recovered {
     /// Nodes: the surface's, then the Steiner points in insertion order. Its boundary is the surface after
-    /// `flips`, then the splits of `steiner` (ADR-0034), each patch replaced by its triangles (ADR-0035).
+    /// `flips`, then the splits of `steiner` (ADR-0039), each patch replaced by its triangles (ADR-0040).
     pub mesh: VolumeMesh,
     /// Every pre-flip in the order made; applying them in order to the input surface gives the surface the
     /// Steiner points then split. Empty when nothing flips. The geometry moves by the quad's sag.
@@ -77,14 +77,14 @@ const REGION: &str = "solid";
 /// whose tag is in `protected` only as the last resort. Tags are opaque strings.
 ///
 /// The surface's nodes keep their indices, every tet is in region `"solid"` and the boundary is the
-/// surface's triangles under their tags after the pre-flips of `flips` (spec E4-07 step 1, ADR-0034: a surface
+/// surface's triangles under their tags after the pre-flips of `flips` (spec E4-07 step 1, ADR-0039: a surface
 /// edge shared by two triangles of one tag that is reflex seen from outside becomes the quad's other
 /// diagonal, only for a tag in `protected`), a triangle a Steiner point split replaced by its halves, each
-/// patch (spec step 6.0, ADR-0035) replaced by the triangles that represent it (step 6.3, `patches`): a patch
+/// patch (spec step 6.0, ADR-0040) replaced by the triangles that represent it (step 6.3, `patches`): a patch
 /// the store covers by another triangulation of its polygon is reported by that one, with the same outline,
 /// plane, tag and area. Only a segment (a patch outline or an edge between two patches) is recovered as an
 /// edge: by flips and, when they cannot, by a Steiner point at Si's split point on an unprotected segment first
-/// and, when none is left, on a protected one as the last resort (ADR-0033); a patch is then recovered as one
+/// and, when none is left, on a protected one as the last resort (ADR-0038); a patch is then recovered as one
 /// facet with no point. `UnrecoverableEdge` only past the point cap, `UnrecoverableFacet` when the cavity of a
 /// patch cannot be filled.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
@@ -222,12 +222,12 @@ fn planarize(surface: &mut SurfaceMesh) {
     }
 }
 
-/// Spec E4-07 step 1, the pre-flip (ADR-0034): an edge `ab` shared by two triangles `abc`, `bad` of one tag
+/// Spec E4-07 step 1, the pre-flip (ADR-0039): an edge `ab` shared by two triangles `abc`, `bad` of one tag
 /// flips to `cd` (triangles `adc`, `bcd`) when `d` is on the outer side of `abc` (the edge is reflex seen from
 /// outside, so the hull's diagonal is `cd`), `cd` is not already an edge and both new triangles keep the
 /// outward winding. Passes over the edges in sorted order repeat until one flips none, at most `4 * triangles`.
 /// A coplanar quad is not flipped. Only edges whose two triangles carry one tag named in `protected` are
-/// considered (ADR-0034 as amended): every other edge is left to the later steps. Only triangles change, never nodes.
+/// considered (ADR-0039 as amended): every other edge is left to the later steps. Only triangles change, never nodes.
 fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
     // The triangles flat, in tag order: (tag index, nodes). A flip replaces both in place.
     let tags: Vec<String> = work.boundary.keys().cloned().collect();
@@ -478,7 +478,7 @@ pub(crate) fn missing_edge(surface: &SurfaceMesh, protected: &[&str], a: u32, b:
 
 /// The point-cap error for the missing triangle `t`, called with every tag protected: `UnrecoverableFacet`,
 /// tagged by the triangle's own tag (`NotImplemented` if an edge has no protected tag). Only a unit reads it now:
-/// step 6.2 names the facet it cannot recover itself (ADR-0035).
+/// step 6.2 names the facet it cannot recover itself (ADR-0040).
 #[cfg(test)]
 fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetError {
     let mut nodes = t.map(|i| i as usize);
@@ -1222,7 +1222,7 @@ mod tests {
         }
     }
 
-    // oracle: spec E4-07 step 1 and ADR-0034. The top's diagonal 5-7 is reflex seen from outside (node 6 is raised
+    // oracle: spec E4-07 step 1 and ADR-0039. The top's diagonal 5-7 is reflex seen from outside (node 6 is raised
     // above the plane of 4, 5, 7), so the hull has 4-6 and the Delaunay mesh lacks 5-7 with nothing to flip: before
     // the pre-flip a Steiner point went on the protected tag. After it, one flip, no Steiner point, and the
     // boundary is the surface with that diagonal swapped.
@@ -1254,7 +1254,7 @@ mod tests {
                     })
                     .collect()
             };
-        // ADR-0035: a triangle inside a patch is the store's, not the input's, so the coplanar side quads are compared
+        // ADR-0040: a triangle inside a patch is the store's, not the input's, so the coplanar side quads are compared
         // by node set and triangle count; the flipped cap "top" is two patches of one triangle and is exact.
         let (got, want) = (sets(&r.mesh.boundary), sets(&want));
         assert_eq!(got["top"], want["top"]);
@@ -1275,7 +1275,7 @@ mod tests {
         assert!(r.mesh.validate().is_pass());
     }
 
-    // oracle: spec E4-07 step 1 as amended by ADR-0034 (#1539). The same reflex diagonal 5-7 under a tag not in
+    // oracle: spec E4-07 step 1 as amended by ADR-0039 (#1539). The same reflex diagonal 5-7 under a tag not in
     // `protected` is left to the later steps: no pre-flip is reported.
     #[test]
     fn a_reflex_edge_inside_an_unprotected_tag_is_not_pre_flipped() {
@@ -1417,7 +1417,7 @@ mod tests {
     /// Schönhardt's twisted prism: a regular triangle at z = 0 and its copy at z = 1 twisted by 30 degrees, each
     /// side quad `i` split along the diagonal from bottom node `i` to top node `i + 1`, which is the reflex one.
     /// Bottom nodes 0..3, top nodes 3..6. Each side triangle has its own tag (`s<i>a`, `s<i>b`), so no edge has
-    /// two triangles of one tag and ADR-0034's same-tag pre-flip leaves the prism alone: it stays step 6's oracle.
+    /// two triangles of one tag and ADR-0039's same-tag pre-flip leaves the prism alone: it stays step 6's oracle.
     fn schoenhardt() -> SurfaceMesh {
         let ang = |k: usize, twist: f64| (k as f64 * 120. + twist).to_radians();
         let mut nodes = Vec::new();
@@ -1453,7 +1453,7 @@ mod tests {
             .expect("one Steiner point is enough");
         assert_eq!(r.steiner.len(), 1, "{:?}", r.steiner);
         let (a, b) = (s.nodes[2], s.nodes[3]);
-        // Si's split point (spec E4-07 step 6.1, ADR-0035) on this diagonal is its midpoint to rounding.
+        // Si's split point (spec E4-07 step 6.1, ADR-0040) on this diagonal is its midpoint to rounding.
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
         let want = Point3 {
             x: mid(a.x, b.x),
@@ -1475,7 +1475,7 @@ mod tests {
     }
 
     // oracle: closed form. Schönhardt's polyhedron has no tetrahedralization without a Steiner point (Cheng, Dey
-    // and Shewchuk 2012, ch. 5), so with every tag protected the last resort (ADR-0033) puts exactly one point at
+    // and Shewchuk 2012, ch. 5), so with every tag protected the last resort (ADR-0038) puts exactly one point at
     // the chord midpoint of a quad diagonal Delaunay lacks, under that quad's tag, and the mesh passes the checks.
     #[test]
     fn schoenhardts_prism_with_every_tag_protected_gets_one_steiner_point_as_the_last_resort() {
@@ -1484,7 +1484,7 @@ mod tests {
         let r = recover(&s, &all).expect("a protected tag is the last resort, not a ban");
         assert_eq!(r.steiner.len(), 1, "{:?} {:?}", r.steiner, r.flips);
         let mid = |u: Length, v: Length| Length::new((u.value() + v.value()) / 2.);
-        // Si's split point (spec E4-07 step 6.1, ADR-0035) is the diagonal's midpoint to rounding.
+        // Si's split point (spec E4-07 step 6.1, ADR-0040) is the diagonal's midpoint to rounding.
         let on_a_diagonal = (0..3).any(|i| {
             let (a, b) = (s.nodes[i], s.nodes[3 + (i + 1) % 3]);
             let want = Point3 {
@@ -1539,7 +1539,7 @@ mod tests {
         let mut s = box_surface();
         s.nodes = nodes;
         let r = recover(&s, &[]).unwrap();
-        // ADR-0035: a face diagonal inside a patch is no segment, so the faces need no Steiner point.
+        // ADR-0040: a face diagonal inside a patch is no segment, so the faces need no Steiner point.
         assert!(r.steiner.is_empty(), "{:?}", r.steiner);
         use rumi_validate::Validate;
         assert!(r.mesh.validate().is_pass());
@@ -1644,7 +1644,7 @@ mod tests {
                 (0..4).flat_map(move |i| (i + 1..4).map(move |j| [t[i].min(t[j]), t[i].max(t[j])]))
             })
             .collect();
-        // The segments of the surface after the pre-flips (ADR-0034, ADR-0035: an edge inside a patch is no
+        // The segments of the surface after the pre-flips (ADR-0039, ADR-0040: an edge inside a patch is no
         // segment, and the store's own diagonal may stand in for it).
         let after = SurfaceMesh {
             boundary: r.mesh.boundary.clone(),
@@ -1769,7 +1769,7 @@ mod tests {
         for [a, b] in crate::patch::patches(&surface).segments {
             assert!(have.contains(&[a, b]), "segment {a}-{b}");
         }
-        // ADR-0035: the bottom quad is one patch; the store's diagonal stands in for the input's, and every edge of
+        // ADR-0040: the bottom quad is one patch; the store's diagonal stands in for the input's, and every edge of
         // the patch's triangles is an edge of the mesh.
         let bot = r.patches.iter().find(|q| q.tag == "bot").unwrap();
         assert_eq!(bot.triangles.len(), 2);

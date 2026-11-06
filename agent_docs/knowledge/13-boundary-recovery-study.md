@@ -4,7 +4,7 @@ Last verified: 2026-11-05 (Gmsh 4.15.2 from `tools/oracle-gmsh/.venv`; `recover`
 
 Work item [#1598] (plan [#1310] M2, CR [#1565], user's request on [#1566]). Clean room (ADR-0002): Gmsh was observed only through its
 output files, run as a separate `python3` process; Gmsh, TetGen, OpenCASCADE and Netgen source were never read. The
-papers are permitted sources (section 3 lists what was and was not read). No change to `recover`, spec E4-07 or ADR-0033.
+papers are permitted sources (section 3 lists what was and was not read). No change to `recover`, spec E4-07 or ADR-0038.
 
 ## 1. Result in five lines
 

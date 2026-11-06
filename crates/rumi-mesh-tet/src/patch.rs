@@ -1,4 +1,4 @@
-//! Spec E4-07 step 6.0 (ADR-0035): the patches of the working surface and the segments between them.
+//! Spec E4-07 step 6.0 (ADR-0040): the patches of the working surface and the segments between them.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,12 +1,12 @@
-# ADR-0035: `recover` recovers each coplanar patch as one facet
+# ADR-0040: `recover` recovers each coplanar patch as one facet
 
 Status: accepted 2026-11-05 (decided by the user on #1688)
 Date: 2026-11-05
 
 Plan: #1310 (Boundary recovery), milestone M2; spec E4-07. CR #1685, from the study `agent_docs/knowledge/13-boundary-recovery-study.md`
-(#1598), sections 4 and 5. Supersedes the placement rules of [ADR-0033](0033-steiner-points-on-protected-tags.md) (chord
+(#1598), sections 4 and 5. Supersedes the placement rules of [ADR-0038](0038-steiner-points-on-protected-tags.md) (chord
 midpoint, concentric shells; #1545) and the constraint set of spec E4-07. Builds on
-[ADR-0034](0034-recover-pre-flips-surface-diagonals.md).
+[ADR-0039](0039-recover-pre-flips-surface-diagonals.md).
 
 ## Context
 
@@ -32,8 +32,8 @@ Shewchuk 1998 and 2008; Diazzi et al. 2023). The user decided on #1688.
 - Each patch's facet is recovered by cavity retetrahedralization with no Steiner point (Si 2015 section 4.2, Lemmas 4.4
   and 4.5, Theorem 4.6), under symbolic perturbation (`insphere_sos`). When the two half-cavities overlap across the
   facet, gift-wrapping is the fallback (Diazzi et al. 2023 sections 3.5 and 4.4).
-- The last-resort order of ADR-0033 is kept for segments: segments on unprotected tags are split first, a segment on a
-  protected tag only when no other is left. ADR-0034's pre-flip and the planarize step are kept.
+- The last-resort order of ADR-0038 is kept for segments: segments on unprotected tags are split first, a segment on a
+  protected tag only when no other is left. ADR-0039's pre-flip and the planarize step are kept.
 
 ## Consequences
 
@@ -44,8 +44,8 @@ Shewchuk 1998 and 2008; Diazzi et al. 2023). The user decided on #1688.
   `tests-changed-approved` on #1323).
 - Units that assert an edge inside a patch survives, or that a Steiner point is at a chord midpoint, change
   expectations under this ADR.
-- ADR-0033's chord-midpoint placement and spec E4-07's concentric shells (#1545) are superseded; ADR-0033 and
-  ADR-0034 are accepted and not edited.
+- ADR-0038's chord-midpoint placement and spec E4-07's concentric shells (#1545) are superseded; ADR-0038 and
+  ADR-0039 are accepted and not edited.
 - The Steiner count on segments has no polynomial bound in the literature (Si 2015 section 4.4); termination rests on
   Si and Gärtner 2005, which the study did not read in primary form.
 - Alternatives the study names if a consumer needs the input triangles kept: interior Steiner points near the patch

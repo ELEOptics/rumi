@@ -4,18 +4,18 @@
   removal and steps 4 and 5 use it (CR [#1413], accepted by the user on [#1414], option a; item [#1416]). Amended
   2026-10-30: edge removal applies to hull edges too, the ghost tets joining the ring (CR [#1419], accepted by the user
   on [#1422], option a; item [#1425]). Amended 2026-10-30: step 6 puts a Steiner point on a protected tag as the last
-  resort ([ADR-0033](../adr/0033-steiner-points-on-protected-tags.md), CR [#1443] from the diagnosis in [#1442], accepted by
+  resort ([ADR-0038](../adr/0038-steiner-points-on-protected-tags.md), CR [#1443] from the diagnosis in [#1442], accepted by
   the user on [#1444], option b; item [#1446]); `UnrecoverableEdge`/`Facet` are the point-cap error only. Amended
   2026-10-30: step 1 gains the pre-flip of same-tag surface diagonals to the convex hull's, `Recovered` reports the
   flips and `boundary` is the surface after the flips then the splits
-  ([ADR-0034](../adr/0034-recover-pre-flips-surface-diagonals.md), CR [#1482], decided by the user on [#1483],
+  ([ADR-0039](../adr/0039-recover-pre-flips-surface-diagonals.md), CR [#1482], decided by the user on [#1483],
   option d; spec item [#1485], code item [#1486]). Amended 2026-11-01: the pre-flip applies to protected tags only
-  (ADR-0034 amended, CR [#1537], accepted by the user on [#1538]; item [#1539]). Amended 2026-11-01: step 6 splits an
+  (ADR-0039 amended, CR [#1537], accepted by the user on [#1538]; item [#1539]). Amended 2026-11-01: step 6 splits an
   edge between a surface node and a Steiner point at a concentric shell (CR [#1543], accepted by the user on [#1544],
   option a; spec item [#1545], code item [#1547]; superseded below). Amended 2026-11-05: step 6 recovers each coplanar
   patch as one facet, Steiner points on segments only by Si's reference-point rule, facets by cavity
   retetrahedralization with no Steiner point; the concentric shells go
-  ([ADR-0035](../adr/0035-coplanar-patches-as-one-facet.md), CR [#1685], accepted by the user on [#1688]; ADR item
+  ([ADR-0040](../adr/0040-coplanar-patches-as-one-facet.md), CR [#1685], accepted by the user on [#1688]; ADR item
   [#1691], spec item [#1692], code items [#1694] to [#1696]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
@@ -51,7 +51,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   refusing it too). The debug assertion that every coordinate is finite and of magnitude below 1e9 mm (E4-06) is
   deferred to [#1294] (it needs a Core constant in `rumi-core::tolerance`); nothing asserts it yet.
 - `protected`: face tags the caller wants kept unsplit: a Steiner point goes on one only as step 6's last resort
-  (ADR-0033). Tags are opaque strings (ADR-0014, ADR-0032): the crate
+  (ADR-0038). Tags are opaque strings (ADR-0014, ADR-0032): the crate
   matches no prefix; the caller (the tests, later the volume mesher) lists the tags, for instance every `opt:` tag. A
   tag in `protected` that the surface lacks is ignored.
 - Tolerance: `COINCIDENT`, for the refusal of a coincident pair of nodes and of a Steiner point that falls on an
@@ -75,7 +75,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
     original's tag (step 6.1), and then step 6.2 may retriangulate the inside of the patch, keeping its outline, plane,
     tag and area. For a run that flips nothing, adds no Steiner point and whose patches keep their triangles, the
     boundary equals the surface's, as sets of node triples per tag; a triangle inside a patch of more than one
-    triangle is not guaranteed to survive (ADR-0035).
+    triangle is not guaranteed to survive (ADR-0040).
   - `tet_mids`, `boundary_mids`: empty (Tet4; ADR-0024).
   - It passes `rumi-validate`'s `VolumeMesh` checks (index, orientation, conformity, watertightness, manifoldness,
     Euler) and its boundary is the surface (after the flips and the splits).
@@ -83,7 +83,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   pair of surface node indices) and the `tag` of the two triangles. A caller, and O3's replay, reproduce the
   working surface by applying them in order, then the `steiner` splits in order, then comparing each patch by outline,
   plane, tag and area, not triangle by triangle (step 6.3). Empty when nothing flips. The
-  geometry moves by the quad's sag (ADR-0034).
+  geometry moves by the quad's sag (ADR-0039).
 - `patches`: for each patch of step 6.0 (in its order, after the splits), the tag and the node triples that now represent
   it (step 6.3). Their union is `boundary`, each patch replaced by its triangles.
 - `steiner`: every Steiner point in insertion order, with its coordinates and the tag it lies on. A point splits a
@@ -99,10 +99,10 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
     tag. The input can be valid: an ulp-flat tilted face, whose splits converge on a point instead of
     recovering the edge (planarize cannot fix it, step 1).
   - `UnrecoverableEdge { a, b, tag }`: the point cap of step 6.1 is reached while segment `a < b` (node ids) is
-    missing; `tag` is the least tag of the segment. One of the two ways to this error (ADR-0033).
+    missing; `tag` is the least tag of the segment. One of the two ways to this error (ADR-0038).
   - `UnrecoverableFacet { nodes, tag }`: step 6.2 cannot recover a patch (gift-wrapping fails): `nodes` is the least
     triangle of the patch (sorted node ids), `tag` the patch's tag. With no Steiner point in a facet, this is a
-    defect or a Schönhardt-like cavity, never a point cap (ADR-0035).
+    defect or a Schönhardt-like cavity, never a point cap (ADR-0040).
   - `NotImplemented`: no path of `recover` returns it. A missing edge past the point cap is `UnrecoverableEdge` (step
     6.1) and a patch the cavity cannot fill is `UnrecoverableFacet` (step 6.2). The helper `missing_edge` keeps a
     `NotImplemented` arm for an edge with no tag in `protected`, but `recover` calls it with every tag protected and
@@ -118,7 +118,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    are kept. Only an axis-aligned plane can be made exactly coplanar in `f64`; a tilted flat face is left as it is
    (see step 6.0). Build the *working surface* (from the planarized nodes): the triangle list with tags, and for each
    edge the set of its tags.
-   Then **pre-flip**, on the working surface (ADR-0034; before step 2, because no step 3 move changes a hull edge).
+   Then **pre-flip**, on the working surface (ADR-0039; before step 2, because no step 3 move changes a hull edge).
    For each edge `ab` shared by exactly two triangles `abc`, `bad` (as wound) of one tag **named in `protected`** (an
    edge inside an unprotected tag never pre-flips, even a valley; the rule is keyed on the tag, not the geometry), in a fixed order (sorted
    node pair), flip it to the quad's other diagonal `cd` (triangles `adc`, `bcd`) when all hold: the two triangles
@@ -163,7 +163,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
        all `Positive` is applied. None valid: refused, the store unchanged.
    Each keeps adjacency two-sided, so the ghost shell stays closed (`is_closed()`).
 4. **Segment recovery by flips** (Si 2015, edge recovery by flips). The constraints are the *segments* of step 6.0 (patch
-   outlines and edges between non-coplanar triangles), not every surface edge (ADR-0035). For each segment `ab` in a
+   outlines and edges between non-coplanar triangles), not every surface edge (ADR-0040). For each segment `ab` in a
    fixed order (sorted node pair), in the store or not. If missing: find the tets crossed by segment `ab` and the facets
    and edges they cross, by
    `orient3d` signs (a facet is crossed by a segment when its endpoints are on opposite sides and the segment is on the
@@ -177,9 +177,9 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    not a facet of the store, flip away the tet edges that cross it (edge removal, hull edges included, then 4-4 for a planar-link ring of 4, hull rings of 4 included; a 2-3 only where the crossing is a facet) with the
    same bound; recovered facets are marked. A patch of more than one triangle gets no flips: step 6.2 recovers it as
    one facet. A triangle that flips cannot recover is missing and goes to step 6.2 too.
-6. **Patches, segment points and facets** (ADR-0035; Si 2015 sections 4.1 and 4.2; study
+6. **Patches, segment points and facets** (ADR-0040; Si 2015 sections 4.1 and 4.2; study
    `agent_docs/knowledge/13-boundary-recovery-study.md`, section 5). Edges, triangles and tags here are those of the
-   working surface after step 1's flips. Replaces ADR-0033's per-edge midpoints and CR [#1543]'s concentric shells.
+   working surface after step 1's flips. Replaces ADR-0038's per-edge midpoints and CR [#1543]'s concentric shells.
    **6.0 Patches.** A *patch* is a maximal set of working-surface triangles that share a face tag, are connected
    through shared edges (two triangles sharing an edge are adjacent), and all of whose vertices are exactly coplanar:
    `orient3d` of every vertex of the set against the plane of one triangle of the set is `Zero` (after step 1's
@@ -194,7 +194,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    **6.1 Segment recovery.** Repeat until every segment is an edge of the store, with one point per round and a total of
    `4 * (number of surface triangles)` points (reaching it with a segment missing is `UnrecoverableEdge`, for the first
    missing segment of the order below). A round picks the first missing segment, in sorted node-pair order, whose tags
-   are all unprotected; only when none is left (ADR-0033's order, kept) the first missing segment of any tag, protected
+   are all unprotected; only when none is left (ADR-0038's order, kept) the first missing segment of any tag, protected
    too. The tags of a segment are those of the triangles incident to it. The segment `ab` gets a point at its *split
    point* (below; on the surface mesh, not projected onto the B-rep: E4-10). Then the point is inserted by 6.1c, the
    working surface is updated, and steps 4 and 5 repeat as after any point. No point is put inside a patch or inside the
@@ -268,7 +268,7 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    **6.3 Output.** Per patch, `Recovered.patches` holds the triangles that now represent it, as node
    triples wound outward as the patch's input triangles were. A patch of one triangle is its input triangle. For a
    patch of several, the outline, the plane, the tag and the area (the sum of triangle areas, equal within
-   `COINCIDENT` squared) are exact; the triangulation inside is the algorithm's, not the input's (ADR-0035). The
+   `COINCIDENT` squared) are exact; the triangulation inside is the algorithm's, not the input's (ADR-0040). The
    working surface of step 8 replaces each patch by those triangles. A Steiner point lies on a segment; its two halves
    carry the segment's tags.
 7. **Carve.** All triangles of the working surface (step 6.3's, each patch replaced by its triangles) are now facets
@@ -292,18 +292,18 @@ Degenerate cases, once each:
 | cospherical surface nodes (a box's corners, a cylinder's rings) | step 2 | `insphere_sos` by node index; the Delaunay diagonals may differ from the surface's, which is what recovery fixes |
 | a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `NoProgress` via step 6.1c's node check |
 | a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6.0, 6.1c | axis-aligned: planarized in step 1, so it is one patch and the hull 4-4 applies; tilted: left as is, its triangles are not exactly coplanar (several patches, their shared edges segments), and the splits converge, so `NoProgress` |
-| two triangles of an unprotected tag, or a valley inside one | step 1 | no pre-flip: the rule is keyed on the tag (ADR-0034); steps 3 to 6 handle the edge. A valley inside a protected tag still flips |
+| two triangles of an unprotected tag, or a valley inside one | step 1 | no pre-flip: the rule is keyed on the tag (ADR-0039); steps 3 to 6 handle the edge. A valley inside a protected tag still flips |
 | a coplanar quad of two same-tag triangles (`orient3d` `Zero`) | steps 1, 6.0 | no flip: neither diagonal is the hull's; the two are one patch and the diagonal is no segment |
 | a flip whose new edge is already an edge, or whose new triangles would not keep the tag's winding | step 1 | no flip; the edge stays and steps 3 to 6 handle it |
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the segment stay missing, and then the Steiner point (step 6.1); an in-plane edge inside a patch is no segment, so step 6.2 recovers it |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6.1) |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; step 6 decides: a segment gets a point (6.1) or a typed error, a patch goes to 6.2 |
-| Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0033) |
+| Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0038) |
 | a missing segment on a protected tag that crosses many facets and no edge, no unprotected segment left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6.1 | the last resort: a Steiner point by Si's splitting rules (step 6.1), reported with its tag; steps 4 and 5 repeat |
 | a Steiner point on a recovered triangle | step 6.1c | `InvalidSurface` |
 | a Steiner point within `COINCIDENT` of a node | step 6.1c | `NoProgress { a, b, tag }` |
-| a fan-triangulated cocircular cap (`disc-fan-N128`; Cooke solid 2's two 128-gon caps on a 0.1 mm rim; CR [#1685]) | steps 6.0 to 6.2 | one patch whose outline is the rim; its interior chords are not segments, so no point is split into the cap; the rim edges are strongly Delaunay (study section 4), 0 rim points predicted (the untested prediction of ADR-0035), and 6.2 recovers the cap as one facet under `insphere_sos` |
+| a fan-triangulated cocircular cap (`disc-fan-N128`; Cooke solid 2's two 128-gon caps on a 0.1 mm rim; CR [#1685]) | steps 6.0 to 6.2 | one patch whose outline is the rim; its interior chords are not segments, so no point is split into the cap; the rim edges are strongly Delaunay (study section 4), 0 rim points predicted (the untested prediction of ADR-0040), and 6.2 recovers the cap as one facet under `insphere_sos` |
 | a patch with a hole (an annulus) | step 6.0 | one patch, two outline loops; both loops are segments |
 | the split point rounds off the segment | step 6.1 | allowed: the point is a node of the working surface by definition; conformity is of the working surface |
 
@@ -333,11 +333,11 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Metamorphic: none.
 - Oracle: O2 `property` (the bar: boundary facets equal the surface's per tag, no Steiner point); O3 `property`
   (triplet and Cooke solids: the boundary equals the surface with the reported flips replayed in order, then the
-  reported Steiner points, closed form in the test; a point on a protected tag only when no unprotected split was left, ADR-0033); Schönhardt's twisted
+  reported Steiner points, closed form in the test; a point on a protected tag only when no unprotected split was left, ADR-0038); Schönhardt's twisted
   prism with one tag per triangle and every tag protected recovers with one Steiner point on a diagonal, by Si's splitting rules (step 6.1),
   reported with its tag (closed form, Cheng, Dey and Shewchuk ch. 5); the same prism with single-tag side quads and every tag protected is
   pre-flipped at step 1 and recovers with no Steiner point; a constructed surface whose one unprotected segment no flip recovers
-  gets one Steiner point on it. Per-patch replay (ADR-0035): O3's replay compares the boundary per patch (outline after
+  gets one Steiner point on it. Per-patch replay (ADR-0040): O3's replay compares the boundary per patch (outline after
   the replayed segment splits, plane, tag, area), and each Steiner point lies on exactly one current segment within
   `COINCIDENT`, at the split point of step 6.1 (the replay recomputes it from the formula and compares within
   `COINCIDENT`); Cooke solid 2 recovers (acceptance, [#1321]).
@@ -353,11 +353,11 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 
 ## Decisions for approval
 
-1. **The Steiner policy** (amended by ADR-0033, then ADR-0035): none inside the volume or a patch; on a segment only,
+1. **The Steiner policy** (amended by ADR-0038, then ADR-0040): none inside the volume or a patch; on a segment only,
    by Si's reference-point rule (step 6.1), unprotected segments first, a protected segment only as the last resort.
    Each coplanar patch is one facet, recovered with no Steiner point (step 6.2). Alternatives: keep every edge a
    constraint (rejected on the study: eight CRs), interior points near a patch or George et al.'s partition (keep the
-   input triangles; uncosted), ADR-0035.
+   input triangles; uncosted), ADR-0040.
 2. **`protected` is a tag list** (`&[&str]`), not a predicate and not an `opt:` prefix match: the crate knows no optics
    (ADR-0014), and the error and the docs name the tags from data.
 3. **Located split, not `insert`**, so recovered facets survive; flips and the split live beside `Triangulation`, which

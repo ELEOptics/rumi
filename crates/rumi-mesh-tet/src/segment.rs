@@ -1,7 +1,7 @@
-//! Spec E4-07 step 6.1 (ADR-0035): segment recovery by Si's reference-point rule (Si 2015 section 4.1), on the
+//! Spec E4-07 step 6.1 (ADR-0040): segment recovery by Si's reference-point rule (Si 2015 section 4.1), on the
 //! Delaunay store of the working surface. A segment that is not an edge of the store (and that flips of
 //! steps 4 and 5 cannot make one) gets a Steiner point at its split point by a located split, unprotected
-//! segments first (ADR-0033). Points go on segments only, never inside a patch or the volume.
+//! segments first (ADR-0038). Points go on segments only, never inside a patch or the volume.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -191,7 +191,7 @@ impl Kinds {
 
 /// Spec E4-07 step 6.1: until every segment of `work` is an edge of `tri`, recover it by flips (spec steps 4, the
 /// recovered ones marked in `st`) and, when flips cannot, split the first missing one by [`split_point`] with the
-/// located split, on the first segment with no protected tag, else the first of any tag (ADR-0033). The halves
+/// located split, on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
 /// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
 /// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
 /// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`.

@@ -1,17 +1,17 @@
-# ADR-0034: `recover` pre-flips same-tag surface diagonals to the convex hull's
+# ADR-0039: `recover` pre-flips same-tag surface diagonals to the convex hull's
 
 Status: accepted 2026-10-30 (decided by the user on #1483, option d). Amended 2026-11-01: the pre-flip applies to
 protected tags only (CR #1537, accepted by the user on #1538; measurement in #1536)
 Date: 2026-10-30
 
 Plan: #1310 (Boundary recovery), milestone M2; spec E4-07. CR #1482, from the diagnosis in #1472. Builds on
-[ADR-0033](0033-steiner-points-on-protected-tags.md), whose surface contract it changes.
+[ADR-0038](0038-steiner-points-on-protected-tags.md), whose surface contract it changes.
 
 ## Context
 
 CR #1482's evidence (#1472's diagnosis): 5101 of triplet solid 1's 12717 surface edges are missing after `delaunay`.
 They are same-tag cap diagonals chosen opposite to the convex hull's, so each crosses facets of a hull layer that no
-E4-07 step 3 move (2-3 flip, edge removal, 3-2, 4-4) can change, and ADR-0033's Steiner last resort does not
+E4-07 step 3 move (2-3 flip, edge removal, 3-2, 4-4) can change, and ADR-0038's Steiner last resort does not
 help them. Flipping those diagonals over the same nodes before `delaunay` leaves 1 missing edge on solid 1, 3 on
 solid 2 and 2 on solid 3. The user decided on #1483.
 
@@ -30,7 +30,7 @@ steps 3 to 6, and a valley inside a protected tag still flips.
 - Solids whose cap diagonals oppose the hull's recover without the step 3 moves having to change a hull layer.
 - For flipped pairs the recovered boundary is no longer the input triangles; the geometry moves by the quad's sag
   (about 1e-4 mm on the triplet's caps).
-- ADR-0033's surface contract (the boundary is the input surface plus Steiner points) changes: it is the surface
+- ADR-0038's surface contract (the boundary is the input surface plus Steiner points) changes: it is the surface
   after the flips, then the splits. O3's replay oracle changes (ADR-0011: needs the user's `tests-changed-approved`
   label on the plan PR).
 - Spec E4-07 step 1 and its Outputs and degenerate table change (the next item, #1485); `recover` implements them

@@ -1,4 +1,4 @@
-//! Spec E4-07 step 6.2 (ADR-0035): recover one patch's facet with no Steiner point.
+//! Spec E4-07 step 6.2 (ADR-0040): recover one patch's facet with no Steiner point.
 //!
 //! The tets the patch crosses are the cavity. It is split by the patch plane into two half-cavities, each
 //! retetrahedralized by the Delaunay tetrahedralization of its vertices (`insphere_sos`, so ties follow node

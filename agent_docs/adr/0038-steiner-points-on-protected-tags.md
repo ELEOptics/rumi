@@ -1,4 +1,4 @@
-# ADR-0033: A protected tag is the Steiner step's last resort, not a ban
+# ADR-0038: A protected tag is the Steiner step's last resort, not a ban
 
 Status: accepted 2026-10-30 (decided by the user on #1444, option b)
 Date: 2026-10-30

@@ -1,19 +1,19 @@
 //! Plan #1310 O2: `recover` returns a conforming mesh of the bar's surface with no Steiner point; its
-//! boundary is the surface's as patches (ADR-0035: outline, plane, tag and area per face).
+//! boundary is the surface's as patches (ADR-0040: outline, plane, tag and area per face).
 //!
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 5, with `rumi-validate`'s checkers
 //! fixture fixtures/step/bar.step
 //!
 //! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
 //! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
-//! (ADR-0033), so each reported point is a node of a boundary triangle of its tag. The replay applies
-//! `Recovered`'s pre-flips to the input surface (ADR-0034, only edges inside a protected tag), checking each (surface edge of two triangles of
+//! (ADR-0038), so each reported point is a node of a boundary triangle of its tag. The replay applies
+//! `Recovered`'s pre-flips to the input surface (ADR-0039, only edges inside a protected tag), checking each (surface edge of two triangles of
 //! its tag, the quad's other diagonal, the hull's side by `orient3d`), then replays the Steiner points per patch
-//! (ADR-0035, spec E4-07 step 6; `surface::replay_patches`) and compares the patches of `r.mesh.boundary` by tag,
+//! (ADR-0040, spec E4-07 step 6; `surface::replay_patches`) and compares the patches of `r.mesh.boundary` by tag,
 //! outline, plane and area; the flip counts per solid and per tag are printed.
 //! oracle: property as O2; fixture fixtures/step/triplet.faces.json, fixtures/step/Cooke Triplet Barrel Demo.faces.json
 //!
-//! Plan #1310 #1709: helper tests of `surface::replay_patches`, the per-patch replay (ADR-0035) that O3 uses since #1710.
+//! Plan #1310 #1709: helper tests of `surface::replay_patches`, the per-patch replay (ADR-0040) that O3 uses since #1710.
 //! oracle: closed-form, a 10 mm square in z = 0 with its corners and Steiner points written out by hand
 
 mod surface;
@@ -50,7 +50,7 @@ fn bar_recovers_without_steiner_points() {
     let report = r.mesh.validate();
     assert!(report.is_pass(), "{:?}", report.violations());
     assert!(r.steiner.is_empty(), "{:?}", r.steiner);
-    // ADR-0035: a triangle inside a patch is the store's, so each face is compared as a patch (outline, plane, area).
+    // ADR-0040: a triangle inside a patch is the store's, so each face is compared as a patch (outline, plane, area).
     replay_patches(&s, &s.boundary, &[], &r.mesh.boundary);
 }
 
@@ -130,7 +130,7 @@ fn recovers_under_the_policy(stem: &str) {
                 "{stem} solid {k}: Steiner node {i}"
             );
         }
-        // ADR-0033: a protected tag is the last resort, so a Steiner point may sit on an `opt:` tag; it must
+        // ADR-0038: a protected tag is the last resort, so a Steiner point may sit on an `opt:` tag; it must
         // be a node of a boundary triangle of the tag it reports.
         for (i, p) in r.steiner.iter().enumerate() {
             let node = n + i;

@@ -45,7 +45,7 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0033, ADR-0035: the point cap
+    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0038, ADR-0040: the point cap
     /// is `UnrecoverableEdge`, a patch the cavity cannot fill `UnrecoverableFacet`).
     #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
@@ -53,7 +53,7 @@ pub enum TetError {
     /// was still missing. A node id below `surface.nodes.len()` is a surface node index; a Steiner node's id is
     /// `surface.nodes.len()` plus its index in insertion order, and the error returns no mesh to look it up in.
     /// `tag` is the least tag of the edge. A protected tag is no cause: it takes a Steiner
-    /// point as the last resort, after the unprotected ones (ADR-0033).
+    /// point as the last resort, after the unprotected ones (ADR-0038).
     #[error("surface edge ({a}, {b}) (tag {tag}) is still missing at the Steiner point cap")]
     UnrecoverableEdge {
         /// Lower node id of the edge (a surface node index, or a Steiner node's id).
@@ -63,7 +63,7 @@ pub enum TetError {
         /// The least protected tag of the edge.
         tag: String,
     },
-    /// `recover` could not recover a patch as one facet (spec E4-07 step 6.2, ADR-0035): the gift-wrapping of its
+    /// `recover` could not recover a patch as one facet (spec E4-07 step 6.2, ADR-0040): the gift-wrapping of its
     /// cavity found no apex. `nodes` is the least triangle of the patch (sorted node ids). A node id below
     /// `surface.nodes.len()` is a surface node index; a Steiner node's id is `surface.nodes.len()` plus its index in
     /// insertion order, and the error returns no mesh to look it up in. `tag` is the patch's tag. With no Steiner
