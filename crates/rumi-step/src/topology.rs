@@ -2544,8 +2544,18 @@ impl Solid<'_> {
                     Shape::Plane => unreachable!("periodic_trims runs off a plane"),
                 };
                 // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
-                let gap = (r * (e1.x.value() - s0.x.value()))
-                    .hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
+                // A loop that closes at a pole or apex meets there at any `u`: `insert_pole_trims` adds the
+                // `Singular` trim across the difference (a sphere octant, whose pole is a vertex of the loop).
+                let at_pole = has_pole(q)
+                    && trims
+                        .last()
+                        .is_some_and(|t| q.lateral(t.4[1]) <= COINCIDENT.length().value());
+                let du = if at_pole {
+                    0.0
+                } else {
+                    e1.x.value() - s0.x.value()
+                };
+                let gap = (r * du).hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
                 // A loop with a synthesised seam sits on the knot range's ends, so its pcurves stay in the range: one
                 // that leaves it (a rim that turns the other way from the near end) is a period off the patch
                 // though its end meets its start. Count the excursion as a gap, so the far end is tried. (Any other
@@ -2920,6 +2930,22 @@ mod tests {
         let u = t;
         assert_eq!((t.edge, t.forward), (42, false));
         assert_eq!((u.edge, u.forward), (42, false));
+    }
+
+    #[test]
+    fn a_sphere_octant_maps_its_pole_as_a_singular_trim() {
+        // oracle: fixture octant.step (Gmsh occ addSphere, fixtures/step/octant.py): one SPHERICAL_SURFACE face
+        // of three edges (equator arc, two meridians) with a vertex at the pole; the pole is one Singular
+        // trim (no edge) at v = pi/2, where the two meridians meet at different u.
+        let m = read_fixture("octant");
+        let b = &m.solids[0].brep;
+        passes("octant", b);
+        let singular = b
+            .trims()
+            .iter()
+            .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
+            .count();
+        assert_eq!(singular, 1);
     }
 
     #[test]

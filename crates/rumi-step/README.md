@@ -49,6 +49,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   seam; a seamless face not closed in `u`, a partial turn, has its tube cut opposite the circular mean of its samples' tube angles), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
+  A sphere face of three edges with a vertex at a pole (an octant, Plan #1752 case A) closes its loop at the pole whatever the `u` there, and `insert_pole_trims` adds the `Singular` trim between the two meridians.
   A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
   that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. Bounds beside
