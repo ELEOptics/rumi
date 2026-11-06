@@ -1,8 +1,8 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220.
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310).
 
-Status: every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
+Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
 The tets are Tet4 in one region `delaunay`; the hull is the boundary, under the tag `hull`. The `rumi-validate`
 debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are returned before insertion.
@@ -13,7 +13,16 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `rumi_mesh::VolumeMesh`.
 - `TetError`: `TooFewPoints` (under four points), `Coincident { a, b }` (input indices of two points
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
-  before insertion. `NotImplemented` stays in the enum; `tetrahedralize` no longer returns it.
+  before insertion. `NotImplemented` is no longer returned by `recover` or `tetrahedralize`. It also has
+  `UnrecoverableEdge`, `UnrecoverableFacet`, `InvalidSurface` and `NoProgress { a, b, tag }` for `recover` (spec E4-07); `NoProgress` is a Steiner point that falls on an existing node, so the split of the missing edge `a < b` makes no progress.
+- `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
+  surface, with a Steiner point on a face whose tag is in `protected` only as the last resort (ADR-0038); `Recovered { mesh, flips, steiner, patches }`, `Flip { old, new, tag }`, `Steiner { at, tag }`, `RecoveredPatch { tag, triangles }`.
+  Built (plan #1310, M1, M2): first it planarizes the surface's axis-aligned flat faces (a tag whose nodes agree on
+  an axis within `PLANAR_SNAP` get that coordinate's majority value, so the returned nodes may differ from the
+  surface's by at most `PLANAR_SNAP`; indices kept); then it pre-flips the surface (spec E4-07 step 1, ADR-0039): an edge shared by two
+  triangles of one tag named in `protected` that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
+  reported in `flips` in order (so `mesh.boundary` is the input surface after the flips, then the Steiner splits, each patch replaced by its triangles); then the Delaunay mesh of the surface's nodes and the patches of the working surface (spec E4-07 step 6.0, ADR-0040: same-tag, edge-connected, exactly coplanar triangles; a *segment* is a patch outline or an edge between two patches). The segments are recovered by flips (a crossing tet edge, a hull edge included (its ring holds ghost tets), is removed by edge removal first, 3-2 being its ring-of-3 case, then by 4-4; a crossed facet by 2-3) and, when flips cannot, by a Steiner point on the segment at Si's split point (step 6.1), put in by a located split and reported in `steiner` in insertion order, on an unprotected segment first and a protected one as the last resort, with its tag. Then each patch is recovered as one facet with no point (a patch of one triangle by flips; any missing patch by the cavity of the tets it crosses, retetrahedralized by Delaunay or gift-wrapped, step 6.2), then the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. An edge inside a patch is no segment: a patch the store covers by another triangulation of its polygon is reported by the store's triangles in `patches` and `mesh.boundary` (step 6.3); the outline, plane, tag and area are the input's. Past the cap of
+  `4 * triangles` Steiner points, with a segment still missing, the result is `UnrecoverableEdge`; a patch the cavity cannot fill is `UnrecoverableFacet`.
 
 ## Throughput and the Gmsh comparison
 
@@ -24,8 +33,9 @@ per line) to `<out-dir>`.
 
 The manual cross-check against Gmsh 4.15.2 (not gated), from the repo root, with the pinned venv first on `PATH`
 (`tools/oracle-gmsh/README.md`): read `points.txt`, call `gmsh.algorithm.tetrahedralize(coordinates)` with the
-coordinates as concatenated `x, y, z` triplets (it returns 1-based point indices), and compare both tet lists as
-sets of sorted quadruples:
+coordinates as concatenated `x, y, z` triplets (it returns 1-based point indices), and check that Gmsh's tets,
+as sorted quadruples, are a subset of rumi's. Gmsh's `tetrahedralize` leaves out tets near the hull instead of
+filling the convex hull, so equal sets is the wrong check (`agent_docs/knowledge/11-quirks.md`):
 
 ```python
 import sys
@@ -37,13 +47,13 @@ gmsh.initialize()
 tets, steiner = gmsh.algorithm.tetrahedralize(pts)
 gmsh.finalize()
 theirs = {tuple(sorted(i - 1 for i in tets[k:k + 4])) for k in range(0, len(tets), 4)}
-print(mine == theirs, len(mine), len(theirs), len(steiner))
+print(theirs <= mine, len(mine), len(theirs), len(steiner))
 ```
 
-Save it as `compare.py` and run `python3 -I compare.py <out-dir>`. Equal sets and no Steiner points is agreement.
+Save it as `compare.py` and run `python3 -I compare.py <out-dir>`. `theirs <= mine` and no Steiner points is agreement; the counts differ.
 
-Measured line: not yet measured (the orchestrator records it at the M3 demo, with its date).
-Gmsh comparison result: not yet measured.
+Measured line: 5.4e7 tets/min on 10^5 uniform random points, random insertion order, no spatial sort (release, MacMini2, 2026-10-29, plan #1220).
+Gmsh comparison result (2026-10-29, plan #1220): Gmsh's set is a subset of rumi's, no Steiner points; 1048 of 1131 tets at 200 points, 65357 of 66410 at 10^4.
 
 ## Test
 
