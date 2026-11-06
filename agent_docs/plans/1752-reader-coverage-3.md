@@ -176,6 +176,10 @@ the scoreboard re-run's Facts line shows the rate after case A (the kill check, 
 | ~~[#1776]~~ closed, wrong: the fault is not in `mass.rs` ([#1777]) | CR [#1775]: the area of a sphere patch trimmed at a pole matches the closed form (the octant reads 98.17537453 mm², OCCT and 25π × 1.25 give 98.17477042) | in `rumi-brep`'s mass integral because volume and centroid already match to 1e-12, so the trims are right and only the area is off; the face at fault found first by per-face closed forms; considered loosening `MASS_OCCT_REL` for the fixture (an existing tolerance, ADR-0011) | `crates/rumi-brep/src/mass.rs` | `mass.rs::a_sphere_patch_trimmed_at_a_pole_has_the_closed_form_area`; stop: a CR if the fault is in `topology.rs`'s trims | [#1756] |
 | [#1778] | CR [#1777]: a `CIRCLE` edge on a `PLANE` face gets an exact pcurve, so each octant quarter-disc reads 25π/4 mm² (today 19.6351554528, a cubic fit of the arc) | in `plane_trims` (or `pcurve::fit` for a circle on a plane) because the file gives the arc exactly and a rational quadratic arc is exact; per-face areas showed the sphere patch exact and the three planes +2.01e-4 each; considered a tighter fit tolerance, still a fit where an exact circle exists, and loosening `MASS_OCCT_REL` (ADR-0011) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs` | `topology.rs::a_circle_edge_on_a_plane_gets_an_exact_pcurve` | [#1756] |
 | [#1757] | Unskip O2; the scoreboard re-run after case A in roadmap Facts | forced (`workflow.md`, TDD: the last item unskips them; AA / R5's kill check at M1's end) | `crates/rumi-step/tests/fixtures.rs`, `agent_docs/roadmap.md` | `fixtures.rs::octant_matches_the_oracle` | [#1756], [#1778] |
+| [#1799] | CR [#1793] (review M1 round 1, finding 1): the README's `pcurve::fit` entry names the exact conic on a plane | the doc comment's wording (`pcurve.rs:448`) because it states `fit`'s order already; considered a new paragraph, which repeats it | `crates/rumi-step/README.md` | none (doc) | [#1778] |
+| [#1800] | CR [#1794] (review M1 round 1, finding 2): spec E3-06's amendment line records the approval on [#1773] | line 6's form (`decision: approve`; ADR-0012) because it is the spec's convention; considered leaving it to the Change log, which O1 does not read | `agent_docs/specs/E3-06-step-reader.md` (line 7, one link) | none (spec status line) | [#1747] |
+| [#1796] | Backlog (review M1 round 1, finding 4): two test comments call the planar circle pcurves fitted | comments only because the routing still holds (degree 2 > 1); considered rechecking the boss at `MASS_OCCT_REL`, a separate question | `crates/rumi-step/tests/coverage.rs`, `crates/rumi-step/tests/common/mod.rs` | none (comments) | [#1778] |
+| [#1797] | Backlog (review M1 round 1, finding 5): `conic_on_plane` gets a direct unit test (reversed, ellipse, full circle) | a unit test in `pcurve.rs`'s tests module because a wrong conic falls back silently to the fit; considered asserting the path in the octant test, which covers one quarter arc | `crates/rumi-step/src/pcurve.rs` (tests) | `pcurve.rs::a_conic_on_a_plane_is_its_exact_image`; stop: a CR if it fails | [#1778] |
 
 ### M2: the other three loop cases read GitHub: `P1752 M2: Seam fillet, closure gap, band`
 
@@ -245,6 +249,9 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: CR [#1775] accepted (row: Split, CR triage, commit order, wave dispatch): unskipping O2 ([#1757]) fails on area alone, 6.2e-6 relative over `MASS_OCCT_REL`; fix item [#1776] in M1, [#1757] runs after it. A CR on case A's mapping: a mismatch on the octant after [#1776] is AA / R5's kill signal.
 - 2026-11-06 headless: CR [#1777] accepted (row: Split, CR triage, commit order, wave dispatch): [#1776]'s worker measured per-face areas; the pole-trimmed sphere patch is exact and each planar quarter-disc is +2.01e-4 mm² from a cubic fitted pcurve of its circle arc, so [#1776] (a `mass.rs` fix) is closed as wrong and fix item [#1778] (`rumi-step`) takes its place before [#1757]. Not case A's mapping, so not AA / R5's kill signal.
 - 2026-11-06 [#1792] (user): continue
+- 2026-11-06 headless: review M1 round 1, 2 blocking: CRs [#1793] (README) and [#1794] (the spec's approval line) accepted, items [#1799] and [#1800]; [#1794] is a Core spec's status line, decided here because it records the user's own approval on [#1773] and changes no rule (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-06 headless: backlog [#1796] into M1 (row: milestone acceptance within the plan).
+- 2026-11-06 headless: backlog [#1797] into M1 (row: milestone acceptance within the plan). Findings 3 and 6 stay plain issues: [#1795] (a Core spec's text, the next amendment) and [#1798] (ADR-0041's rewrite CR, before M3).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1792]: https://github.com/ELEOptics/rumi/issues/1792
@@ -292,3 +299,11 @@ holds the final rate. Proves: O4, O5
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#1793]: https://github.com/ELEOptics/rumi/issues/1793
+[#1794]: https://github.com/ELEOptics/rumi/issues/1794
+[#1795]: https://github.com/ELEOptics/rumi/issues/1795
+[#1796]: https://github.com/ELEOptics/rumi/issues/1796
+[#1797]: https://github.com/ELEOptics/rumi/issues/1797
+[#1798]: https://github.com/ELEOptics/rumi/issues/1798
+[#1799]: https://github.com/ELEOptics/rumi/issues/1799
+[#1800]: https://github.com/ELEOptics/rumi/issues/1800
