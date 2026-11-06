@@ -135,6 +135,7 @@ Written after the escalation's answer.
 - 2026-11-06 headless: the baseline shows the frozen boundary at `rumi-mesh-surf`'s density floors the boundary tets'
   radius-edge (8 of the bar's 12 triangles, 56 to 99% on three solids); the row's exit is the user's, escalated before
   the plan is finished.
+- 2026-11-06 [#1774] (user): split
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -149,3 +150,4 @@ Written after the escalation's answer.
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
+[#1774]: https://github.com/ELEOptics/rumi/issues/1774
