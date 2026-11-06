@@ -46,7 +46,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   rewriting a copy of the file's points and directions, so a part under two occurrences gives two solids. An unreached
   solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
-  seam), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
+  seam; a seamless face not closed in `u`, a partial turn, has its tube cut opposite the circular mean of its samples' tube angles), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
   A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
