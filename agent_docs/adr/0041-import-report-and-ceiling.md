@@ -1,11 +1,11 @@
-# ADR-0041: The import reports what it widened, and the ceiling is a bounded multiple of the declared uncertainty
+# ADR-0041: The import reports what it widened; `read` keeps the declared ceiling, `read_healed` has none
 
-Status: proposed
+Status: accepted 2026-11-06 (the user on \[#1771\]: `healed-apart`)
 Date: 2026-11-06
 
-Plan: [#1752] (Reader coverage 3), milestone M1, issue [#1754]; the user's answer on [#1753]. Supersedes ADR-0037 in part
-(its ceiling `max(tolerance, u)` and "the value stays unreported"), if the user decides `bounded` or `unbounded`.
-A spike ADR: it is accepted on its numbers; M3 builds it.
+Plan: [#1752] (Reader coverage 3), milestone M1, issue [#1754]; the user's answers on [#1753], [#1770] and [#1771].
+Supersedes ADR-0037 in part: `read_healed`'s ceiling `max(import, u)` and "the value stays unreported". `read`'s
+ceiling `max(tolerance, u)` stands. A spike ADR: it is accepted on its numbers; M3 builds it.
 
 ## Context
 
@@ -68,29 +68,46 @@ and ADR-0027 route to `read_healed`.
 
 ## Decision
 
-Proposed: `bounded`. `rumi_step::read` builds with the ceiling `max(tolerance, k x u)`, `k` a dimensionless constant in
-`rumi-core::tolerance`, 2 (under 5.4, and reading STC 7 and CTC 5 ap242-e1 at 1.04 and 1.25 with room; CTC 4 ap242-e1
-at 10 stays refused). The report is the rule: every `StepSolid` carries `declared: Option<DistTol>` and
-`widened: Vec<Widened>`, largest `to` first; an entry past `declared` is the notice that the file reads past its own
-accuracy. The tolerance a file needs is `widened[0].to`, from one read: there is no per-file search. `read_healed` keeps
-its `HealReport`.
+`healed-apart` (the user, [#1771], on the critique of their [#1770] rule; `bounded` was proposed):
+
+- `rumi_step::read` keeps ADR-0037's ceiling `max(tolerance, u)`: a file whose edges lie farther than its declared
+  uncertainty off their surfaces is refused, as `tests/gap.rs` and `tests/corpus.rs:753` assert.
+- `rumi_step::read_healed` builds with no edge ceiling: a file read past its declared value is a healed read by
+  construction. Its `HealReport` keeps every edge `build()` widened (`Widened { entity, id, from, to }`): which
+  curves, and by how much.
+- The report is the rule, on both routes: every `StepSolid` carries `declared: Option<DistTol>` and
+  `widened: Vec<Widened>`, largest `to` first; an entry past `declared` is the notice that the file reads past its own
+  accuracy. The tolerance a file needs is `widened[0].to`, from one read: there is no per-file search.
+- The scoreboard (`tests/corpus.rs`) scores `read`, and adds a healed column: a file `read` refuses and `read_healed`
+  reads and matches. Healed files do not count toward R5's 90%; they are shown beside it. Its print gives each file's
+  largest `to` over `u`, so an entry far past `u` (a wrong mapping that now reads) stands out.
+- No constant in `rumi-core::tolerance`: there is no `k`.
 
 ## Options
 
+Asked on [#1754]'s escalation [#1770] (`bounded`, `report`, `unbounded`); the user's answer there, `unbounded` without
+breaking `gap.rs` and `corpus.rs:753`, was split into `healed` and `healed-apart` and asked again on [#1771].
+
 | Choice (type this) | Option | Trade-off |
 | -- | -- | -- |
-| `bounded` (recommended) | The report as the rule, and a ceiling of `max(tolerance, k x u)`, `k` = 2 | Reads STC 7 and CTC 5 ap242-e1 (18 of 32 before cases A, B, C and D); keeps `gap.rs` and `corpus.rs:753` and the route of a dirty file to healing; still refuses CTC 4 ap242-e1 (10 x), and a wrong mapping that puts an edge far off its surface. A file whose edges need more than twice its declared value is refused |
+| `healed` | `read` keeps the declared ceiling; `read_healed` has none; the report on every solid; healed files count toward R5's 90% | No test changed, no constant; up to 5 more files through healing; a wrong mapping reads but tops the report |
+| `healed-apart` (decided) | The same, but healed files do not count toward the 90% (shown beside it) | R5's rate stays a clean-read rate; the 90% then needs other gains or a later row |
+| `bounded` (proposed) | The report as the rule, and a ceiling of `max(tolerance, k x u)`, `k` = 2 | Reads STC 7 and CTC 5 ap242-e1 (18 of 32 before cases A, B, C and D); keeps `gap.rs` and `corpus.rs:753` and the route of a dirty file to healing; still refuses CTC 4 ap242-e1 (10 x), and a wrong mapping that puts an edge far off its surface. A file whose edges need more than twice its declared value is refused |
 | `report` | The report as the rule on today's ceiling `u` (`k` = 1) | The smallest change, nothing in `rumi-core::tolerance`; STC 7 (1.04 x) and CTC 5 ap242-e1 (1.25 x) stay refused: no file is gained |
 | `unbounded` | The report as the rule, and no ceiling | Every file reads whatever its gaps; `gap.step` reads (breaks `tests/gap.rs`, an immutable test: needs `tests-changed-approved`), `corpus.rs:753` reads (breaks), `read_healed` has no dirty file to receive, and a wrong mapping reads silently with a wide edge that only an OCCT comparison shows, which a user's file does not have |
 
 ## Consequences
 
-- With `bounded`: two files read that refuse, no file that reads changes, the report is the notice the user asked for,
-  and `k` is a constant with a unit and a justification in `rumi-core::tolerance` (W's file: the item waits for plan
-  [#1310] to merge).
-- A multiple of a declared value is a heuristic; its evidence is the table above, five files near 1.0 to 1.25 and one
-  at 10. Revisit if a file at 2 to 5 x appears whose edges are right.
-- phos-core's calls (Onshape exports declare 1e-7 mm) are unchanged: `k` x 1e-7 is under the caller's tolerance.
+- `read` is unchanged: no file that reads or refuses today changes, and no existing test changes (ADR-0011). The case E
+  files (STC 7, CTC 5 ap242-e1, STC 10, CTC 4 ap242-e1, FTC 11 ap242-e2) become readable through `read_healed` once
+  the loop cases they also wait on (A, C) are mapped, and count as healed, not toward the 90%.
+- No ceiling on `read_healed` costs one safeguard: a wrong mapping (a pcurve a period off, the wrong surface) reads with
+  one wide edge instead of refusing. The report is the remedy, and only a reader of it sees the edge.
+- Not measured by the spike: `read_healed` with no ceiling against `tests/heal.rs` and `rumi-mesh-surf`'s `read_healed`
+  tests. M3's first item checks them, and stops at a CR if one breaks.
+- Plan [#1752]'s O4 and M3 items, written for `bounded`, are rewritten to this decision by a CR, as the plan provides;
+  M3 no longer waits for plan [#1310] (no constant in `rumi-core::tolerance`).
+- phos-core's calls (`read` on Onshape exports declaring 1e-7 mm) are unchanged.
 - `StepSolid` gains two public fields, additive because it is `#[non_exhaustive]` (no struct literal outside
   `rumi-step`): the follow-up in phos-core and phos is a field to read, not a change.
 
@@ -98,3 +115,5 @@ its `HealReport`.
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1753]: https://github.com/ELEOptics/rumi/issues/1753
 [#1754]: https://github.com/ELEOptics/rumi/issues/1754
+[#1770]: https://github.com/ELEOptics/rumi/issues/1770
+[#1771]: https://github.com/ELEOptics/rumi/issues/1771
