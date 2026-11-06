@@ -64,11 +64,13 @@ pub enum TetError {
         tag: String,
     },
     /// `recover` could not recover a patch as one facet (spec E4-07 step 6.2, ADR-0035): the gift-wrapping of its
-    /// cavity found no apex. `nodes` is the least triangle of the patch (sorted node indices); `tag` is the
-    /// patch's tag. With no Steiner point in a facet this is a defect or a Schoenhardt-like cavity.
+    /// cavity found no apex. `nodes` is the least triangle of the patch (sorted node ids). A node id below
+    /// `surface.nodes.len()` is a surface node index; a Steiner node's id is `surface.nodes.len()` plus its index in
+    /// insertion order, and the error returns no mesh to look it up in. `tag` is the patch's tag. With no Steiner
+    /// point in a facet this is a defect or a Schoenhardt-like cavity.
     #[error("patch with least triangle {nodes:?} (tag {tag}) cannot be recovered as one facet")]
     UnrecoverableFacet {
-        /// The triangle's node indices, sorted.
+        /// The triangle's node ids, sorted (a surface node index, or a Steiner node's id).
         nodes: [usize; 3],
         /// The triangle's own tag.
         tag: String,
