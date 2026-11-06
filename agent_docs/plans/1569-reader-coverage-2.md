@@ -1,6 +1,6 @@
 # Plan [#1569]: Reader coverage 2
 
-Status: approved 2026-11-03
+Status: done 2026-11-05
 Branch: `plan/1569-reader-coverage-2` PR: none yet Depends on: plan [#1449] (done) Roadmap: `agent_docs/roadmap.md`, row Z
 
 ## Problem
@@ -291,6 +291,8 @@ Proves: O3, O4, O5
 - 2026-11-05 headless: [#1743] (5e8b17b) and [#1744] (8a114b0) done; review M3 round 2: 0 blocking, 4 backlog. Backlog [#1748] (#4, one test file) into M3 (row: milestone acceptance within the plan); [#1745] (#1, changes [#1740]'s rule), [#1746] (#2, Core) and [#1747] (#3, Core) stay plain issues. M3 is reviewed again once [#1748] lands.
 - 2026-11-05 headless: [#1748] done (6e06e42); review M3 round 3: 0 blocking, nothing pulled in; its backlog finding filed as [#1749] (a stricter assertion edits a committed test).
 - 2026-11-05 headless: M3 accepted: O3 and O4 `reference` and O5 `measurement`, all machine oracles (row: milestone acceptance within the plan).
+- 2026-11-05 headless: plan end: `origin/main` merged clean (`catchup.sh`); `CLAUDE.md`'s commands re-verified (the scripts and docs it names exist, `check.sh --fast` runs, `rumi tools` lists the tools, `rumi-mcp` builds its servers; the full gate is green with the Gmsh venv on `PATH`); Status done; roadmap row Z done.
+- 2026-11-05 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
