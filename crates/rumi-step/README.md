@@ -90,6 +90,13 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
 - Instance numbers are kept as written; `Geometry` does not resolve references (the topology layer reads them
   through its `pub(crate)` instance map).
 
+## What plan #1569 learned (NIST corpus, 33 files)
+- Declared uncertainty is a ceiling, not noise: 7 of the 8 `PcurveFit` files measured edge curves 1e-3 to 2e-2 mm off their face's surface, above the import tolerance and inside the `UNCERTAINTY_MEASURE_WITH_UNIT` the file declares. The builder's ceiling is the larger of the import tolerance and the solid's own declared length uncertainty (roadmap Facts, "Row Z's count by case").
+- A cone's apex is a point, not a loop: a radius with `|r| <= COINCIDENT` at the placement is read as 0, the apex. A face bounded by its rim alone has the apex implicit. Samples at the apex take the neighbouring sample's `u`, and the trim there is `Singular`.
+- `ELLIPSE` occurs only as an edge curve between a plane and a cylinder or B-spline face, never free, so it needs no free-curve path.
+- Seamless periodic faces carry no seam edge in the file. A cylinder, cone or torus face bounded by two closed circles gets a synthesised seam, and a rim whose vertex is elsewhere is split there. A sphere cap reaches an implicit pole, and a hemisphere splits at the far pole (see Covered above). The hemisphere's synthesised seam gets a fitted pcurve (#1717).
+- Failures left on the 33 files are mostly periodic loops that cannot close (`LoopNotClosed`); see Facts, "Row Z's scoreboard run".
+
 ## Test
 `cargo test -p rumi-step`. `tests/corpus.rs` scores every `.stp`/`.step` of a tier (`RUMI_CORPUS`, default `fixtures/step/nist`) against its `step_import` records: OCCT-refused (apart), matched, mismatched (the field), or refused by `Error` variant and entity, per `FILE_NAME` originating system; it prints a table and writes `corpus-scoreboard.json` to `CARGO_TARGET_TMPDIR` (`target/tmp`). `tests/common/mod.rs` holds the record types and comparison helpers `fixtures.rs` and `corpus.rs` share. `tests/fixtures.rs` holds O3 (`planar_fixtures_match_the_oracle`:
 `Check::BREP`, then faces, edges and bbox matched one to one per solid)
