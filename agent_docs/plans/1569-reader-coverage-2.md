@@ -193,6 +193,11 @@ Proves: O3, O4, O5
 | [#1717] | The 33-file run reads the file behind trim 270's 0.1455 mm pcurve gap without a panic (CR [#1716]) | diagnose on the 33-file run which file and face build a trim whose pcurve is 0.1455 mm off its edge at tolerance 1e-3, then fix the cause where it is (a wrong parameter branch or period unwrap gets the right one; a gap beyond the ceiling refuses as `PcurveFit`; a gap within it widens as [#1664]), because [#1586]'s run panics in `build()` and O5 needs every fetched file scored; considered a looser checker slack (a tolerance outside `rumi-core::tolerance`) and a `--release` scoreboard (hides the defect) | `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/src/topology.rs`, `crates/rumi-brep/src/builder.rs` (only if the widening is the cause), `crates/rumi-step/README.md` | inline fragment: the found face form, today a trim off its edge over the edge's tolerance, after on its edge or a named refusal | [#1683] |
 | [#1586] | Scoreboard re-run in Facts | `RUMI_CORPUS=<33 fetched> cargo test -p rumi-step --test corpus -- --nocapture`, its print summarised in roadmap Facts (date, machine, Gmsh version, matched of 32, each first refusal by class) and the learning in `crates/rumi-step/README.md`, because R5's verdict is a measurement (row Z); considered a `RUMI_CORPUS` CI job (`ci.yml` is Core and `workflow_dispatch` only, [#1561]) | `agent_docs/roadmap.md`, `crates/rumi-step/README.md` | (the dated run) | all above but the unskip |
 | [#1587] | Unskip O3 and O4 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/corpus.rs` |  | all above |
+| [#1737] | `build()` keeps a period-off loop gap for the checker (CR [#1728]) | `widen_loop_closure` skips a closed direction whose gap is at least half a period, as `snap_into`'s [#1524] rule, because a whole-period gap maps to the same 3D point and passes the reach test; considered bounding the widening by the local surface speed (a derivative and an extra rule at the edge of reach) | `crates/rumi-brep/src/builder.rs`, `crates/rumi-brep/README.md` | inline fragment: a cylinder side loop with its seam-up pcurve a period off keeps `ParamTol` u and reports `LoopClosure` | [#1587] |
+| [#1738] | README: the seamless partial-turn torus (CR [#1731]) | one clause on the Covered line in `set_tube_cut`'s wording, because [#1404] made the reader take the form (stale doc); considered the "learned" section alone (the Covered line is the list) | `crates/rumi-step/README.md` | none (a doc edit) | [#1587] |
+| [#1739] | `apex_rim_split` reads its rim through `closed_edge` (CR [#1732]) | the reviewer's sketch, because [#1682] moved `band_beside_circle` onto `closed_edge` and left this sibling reading the same edge twice; considered leaving it (two forms of one read) | `crates/rumi-step/src/topology.rs` | none new (a refactor; the apex cone and sphere tests guard it) | [#1587] |
+| [#1736] | `context_uncertainty` reads only a `LENGTH_MEASURE` (review M3 r1 #8) | match `P::Typed(n, v) if n == "LENGTH_MEASURE"`, because its doc promises it; considered refusing a non-length uncertainty (legal STEP) | `crates/rumi-step/src/geometry.rs` | inline fragment: an angle uncertainty listed before a 0.01 mm length one gives 0.01 mm | [#1587] |
+| [#1740] | An implicit cone apex needs a rim about the axis (review M3 r1 #9) | require `closed_edge` and `about_axis` before adding the apex, as `cap_pole` does, because only a rim about the axis closes at the apex; considered leaving it (a wrong read is worse than a refusal) | `crates/rumi-step/src/topology.rs` | inline fragment: a cone face bounded by one closed circle off the axis gets no apex | [#1739] |
 
 ## Risks and spikes
 
@@ -275,6 +280,8 @@ Proves: O3, O4, O5
 - 2026-11-05 headless: CR [#1704] (CTC 5 rd's Gmsh tessellation box sags 0.126 mm under rumi's exact y bound) accepted on [#1705] (`retess`, the recommended option; the escalation offered named options, not accept or reject, so the choice is read as accepting the CR with that fix) as a re-scope of [#1702], not a new item, as CR [#1697] re-scoped [#1687]: [#1702] now re-records the committed records' `tessellation_bbox` with a finer Gmsh tessellation, `topology.rs` unchanged; `blocked` removed (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1702] lands at `Mesh.StlAngularDeflection` 0.02 rad, 3.5e-3 mm under CTC 5 rd's exact 279.4 mm (a third of `ORACLE_BBOX_TESS`), not the row's "under 1e-3 mm": 0.01 rad gives 9e-4 mm but about 108 s on CTC 5 rd against 10 s in every `tests/step_import.rs` run, and the acceptance is `ORACLE_BBOX_TESS`; one number in `step_import.py` and a re-record if the user wants 0.01 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: CR [#1716] ([#1586]'s 33-file run panics in `build()`: trim 270's pcurve 0.1455 mm from edge 207 at tolerance 1e-3) accepted as [#1717] in M3, a diagnosis first as CRs [#1674] and [#1676] were, and [#1586] now runs `After` it: no invariant, oracle, test or Core file; a cause outside its Files comes back as a CR (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 headless: [#1587] done (0515ea8); review M3 round 1: 5 blocking, filed as CRs [#1728]-[#1732]. CRs [#1728] (a period-off loop gap passes `LoopClosure`), [#1731] (stale README torus line) and [#1732] (`apex_rim_split` refactor) accepted as [#1737], [#1738] and [#1739]: no invariant, test or Core file (row: Split, CR triage, commit order, wave dispatch). CRs [#1729] (spec E1-06) and [#1730] (spec E3-06 and `ORACLE_BBOX_TESS`'s comment) edit Core files, so they go to the user.
+- 2026-11-05 headless: backlog [#1736] (review M3 r1 #8) and [#1740] (#9) into M3 (row: milestone acceptance within the plan); [#1733] (#6, fix unclear), [#1734] (#7, rewrites the rule spec E3-06 states, Core) and [#1735] (#10, fix unclear) stay plain issues.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -418,3 +425,16 @@ Proves: O3, O4, O5
 [#1704]: https://github.com/ELEOptics/rumi/issues/1704
 [#1716]: https://github.com/ELEOptics/rumi/issues/1716
 [#1717]: https://github.com/ELEOptics/rumi/issues/1717
+[#1728]: https://github.com/ELEOptics/rumi/issues/1728
+[#1729]: https://github.com/ELEOptics/rumi/issues/1729
+[#1730]: https://github.com/ELEOptics/rumi/issues/1730
+[#1731]: https://github.com/ELEOptics/rumi/issues/1731
+[#1732]: https://github.com/ELEOptics/rumi/issues/1732
+[#1733]: https://github.com/ELEOptics/rumi/issues/1733
+[#1734]: https://github.com/ELEOptics/rumi/issues/1734
+[#1735]: https://github.com/ELEOptics/rumi/issues/1735
+[#1736]: https://github.com/ELEOptics/rumi/issues/1736
+[#1737]: https://github.com/ELEOptics/rumi/issues/1737
+[#1738]: https://github.com/ELEOptics/rumi/issues/1738
+[#1739]: https://github.com/ELEOptics/rumi/issues/1739
+[#1740]: https://github.com/ELEOptics/rumi/issues/1740
