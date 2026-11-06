@@ -167,6 +167,8 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 | [#1321] | Unskip O3 Cooke | forced (`workflow.md`, TDD: the last item unskips them); its own item so a Cooke failure leaves the triplet green | `crates/rumi-mesh-tet/tests/recovery.rs` | `cooke_solids_recover_under_the_policy` | [#1320], [#1710] |
 | [#1713] | CR [#1711] (stale doc, from [#1710]'s worker): `13-boundary-recovery-study.md` notes, under its scenario table, `recover`'s disc-fan and Cooke results after [#1710] | a dated note under the table because its rows are a dated measurement; considered rewriting the `recover` column, which loses the before | `agent_docs/knowledge/13-boundary-recovery-study.md` | none: a doc; the numbers are [#1710]'s commit body's | [#1710] |
 | [#1715] | CR [#1712] (stale doc, from [#1710]'s worker): spec E4-07's `NotImplemented` bullet says what `recover` returns after [#1710] (`UnrecoverableEdge` at the point cap, ADR-0033; `UnrecoverableFacet` for a patch the cavity cannot fill, ADR-0035), and the Test plan drops the skeleton's `NotImplemented` box test | the spec, because it is the approved text and the code already returns the new errors; the wording is checked against `recover.rs`'s helpers that still build `NotImplemented`; considered deleting the variant, a public API change no CR asked for | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) | [#1710] |
+| [#1725] | CR [#1718] (review M2 round 1, finding 1): three comments say what is true after [#1710]: `replay_patches`'s rustdoc drops "beside `refine`", `recover.rs:162` says each patch is output as it now stands (input triangles, or the store's from `represent`), and `not_implemented_message_names_recover`'s oracle comment reads "spec E4-07 Errors (the variant's message)" | comments only, because the code is right and only its description went stale; considered leaving them for a later plan, which leaves the next reader misled | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs` | none (comments; `scripts/check.sh --fast`) | [#1710] |
+| [#1724] | Review M2 round 1, finding 7 (backlog, pulled in): `TetError::UnrecoverableEdge`'s rustdoc says `a`, `b` are node ids, a Steiner node's id being `surface.nodes.len()` plus its index in insertion order | the doc, because the code already names a Steiner subsegment at the cap and the spec says "node ids"; considered mapping the ids back to surface nodes, which a Steiner end does not have | `crates/rumi-mesh-tet/src/lib.rs` | none (rustdoc `-D warnings`) | [#1725] |
 
 ## Risks and spikes
 
@@ -263,6 +265,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: [#1710]'s worker's stale docs filed as CR [#1711] (`13-boundary-recovery-study.md:71`, not Core: accepted as [#1713] in M2) and CR [#1712] (spec E4-07's `NotImplemented` bullet: an approved spec, Core, the user's) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 [#1714] (user): accept
 - 2026-11-05 headless: CR [#1712] accepted on [#1714]'s answer as [#1715] in M2, the spec's `NotImplemented` bullet and Test plan after [#1710]; it parks no item (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 headless: review M2 round 1: finding 1 filed as CR [#1718], accepted (comments only, not Core) as [#1725] in M2 (row: Split, CR triage, commit order, wave dispatch); findings 2 to 6 filed as backlog [#1719] to [#1723].
+- 2026-11-05 headless: backlog [#1724] into M2 (row: milestone acceptance within the plan)
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -409,5 +413,13 @@ One bullet per entry (bare lines render as one paragraph).
 [#1713]: https://github.com/ELEOptics/rumi/issues/1713
 [#1714]: https://github.com/ELEOptics/rumi/issues/1714
 [#1715]: https://github.com/ELEOptics/rumi/issues/1715
+[#1718]: https://github.com/ELEOptics/rumi/issues/1718
+[#1719]: https://github.com/ELEOptics/rumi/issues/1719
+[#1720]: https://github.com/ELEOptics/rumi/issues/1720
+[#1721]: https://github.com/ELEOptics/rumi/issues/1721
+[#1722]: https://github.com/ELEOptics/rumi/issues/1722
+[#1723]: https://github.com/ELEOptics/rumi/issues/1723
+[#1724]: https://github.com/ELEOptics/rumi/issues/1724
+[#1725]: https://github.com/ELEOptics/rumi/issues/1725
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
