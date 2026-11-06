@@ -1,6 +1,6 @@
 //! Pcurves computed by inversion and fit (spec E3-06, "Pcurves").
 
-use rumi_core::units::{Length, Param};
+use rumi_core::units::{Length, Param, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
 use crate::Error;
@@ -344,10 +344,108 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
     Ok((fit, off))
 }
 
+/// The exact pcurve of a rational quadratic edge (a circle or ellipse arc) on a plane: the plane is an affine
+/// map of `(u, v)`, so the edge's conic in the plane is the same conic, one rational quadratic Bezier per span
+/// with the same knots (scaled onto `[0, 1]`). A span's middle point and weight come from the edge's point and
+/// tangent at the span start and its point at the span middle. `None` when the edge is not a rational quadratic
+/// or a span is degenerate (collinear points); the caller then fits.
+fn conic_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> {
+    let edge = trim.edge;
+    if edge.degree() != 2 || !edge.is_rational() {
+        return Ok(None);
+    }
+    let at = |u: f64, v: f64| {
+        let p = face
+            .surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map_err(nurbs)?;
+        Ok::<_, Error>([p.x.value(), p.y.value(), p.z.value()])
+    };
+    let o = at(face.lo[0], face.lo[1])?;
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let x = sub(at(face.hi[0], face.lo[1])?, o).map(|c| c / (face.hi[0] - face.lo[0]));
+    let y = sub(at(face.lo[0], face.hi[1])?, o).map(|c| c / (face.hi[1] - face.lo[1]));
+    let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
+    let det = xx * yy - xy * xy;
+    // The plane's linear part inverted (least squares): a 3D vector to its (u, v) components.
+    let lin = |d: [f64; 3]| -> Uv {
+        let (a, b) = (dot(d, x), dot(d, y));
+        [(yy * a - xy * b) / det, (xx * b - xy * a) / det]
+    };
+    let pt = |t: f64| -> Result<Uv, Error> {
+        let p = edge.evaluate(Param::new(t)).map_err(nurbs)?;
+        let q = lin(sub([p.x.value(), p.y.value(), p.z.value()], o));
+        Ok([face.lo[0] + q[0], face.lo[1] + q[1]])
+    };
+    let tangent = |t: f64| -> Result<Uv, Error> {
+        let d = edge.derivatives(Param::new(t), 1).map_err(nurbs)?[1];
+        Ok(lin([d.x.value(), d.y.value(), d.z.value()]))
+    };
+    // Each edge span is split in `SPLIT` equal parameter pieces: the exact conic is the same curve, but `rumi-brep`'s
+    // face queries polygonise a pcurve at 16 points per span, so a quarter-circle span alone puts the face
+    // boundary 0.02 mm inside the circle.
+    const SPLIT: usize = 4;
+    let knots: Vec<f64> = edge.spans().iter().map(|p| p.value()).collect();
+    let mut spans = vec![knots[0]];
+    for w in knots.windows(2) {
+        spans.extend((1..=SPLIT).map(|i| w[0] + (w[1] - w[0]) * i as f64 / SPLIT as f64));
+    }
+    let (c, d) = (spans[0], spans[spans.len() - 1]);
+    let (mut points, mut weights): (Vec<Uv>, Vec<f64>) = (vec![pt(c)?], vec![1.0]);
+    let mut carry = 1.0;
+    for w in spans.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let h = b - a;
+        let (p0, p2, m, d0) = (pt(a)?, pt(b)?, pt((a + b) / 2.0)?, tangent(a)?);
+        // With w0 = 1: w1 P1 = w1 P0 + h D0 / 2, and the span middle gives, for the weights w1, w2,
+        // w1 / 2 (M - P0) + w2 / 4 (M - P2) = (P0 - M + h D0) / 4.
+        let (e0, e2) = ([m[0] - p0[0], m[1] - p0[1]], [m[0] - p2[0], m[1] - p2[1]]);
+        let rhs = [
+            (p0[0] - m[0] + h * d0[0]) / 4.0,
+            (p0[1] - m[1] + h * d0[1]) / 4.0,
+        ];
+        let det = e0[0] / 2.0 * e2[1] / 4.0 - e2[0] / 4.0 * e0[1] / 2.0;
+        if det == 0.0 {
+            return Ok(None);
+        }
+        let w1 = (rhs[0] * e2[1] / 4.0 - e2[0] / 4.0 * rhs[1]) / det;
+        let w2 = (e0[0] / 2.0 * rhs[1] - rhs[0] * e0[1] / 2.0) / det;
+        if !(w1.is_finite() && w2.is_finite() && w1 > 0.0 && w2 > 0.0) {
+            return Ok(None);
+        }
+        let p1 = [
+            p0[0] + h * d0[0] / (2.0 * w1),
+            p0[1] + h * d0[1] / (2.0 * w1),
+        ];
+        points.extend([p1, p2]);
+        weights.extend([w1 * carry, w2 * carry]);
+        carry *= w2;
+    }
+    let n = spans.len() - 1;
+    let mut knots = vec![0.0; 3];
+    for &k in &spans[1..n] {
+        knots.extend([(k - c) / (d - c); 2]);
+    }
+    knots.extend([1.0; 3]);
+    if trim.reversed {
+        points.reverse();
+        weights.reverse();
+        knots = knots.iter().rev().map(|k| 1.0 - k).collect();
+    }
+    let norm = weights[0];
+    Ok(Some(Curve2D::new(
+        2,
+        knots.into_iter().map(Param::new).collect(),
+        points.into_iter().map(point2).collect(),
+        Some(weights.into_iter().map(|w| Ratio::new(w / norm)).collect()),
+    )?))
+}
+
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
 /// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
 /// their midpoints, and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
-/// one segment; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
+/// one segment, a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
 /// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
     fit_from(trim, None)
@@ -368,6 +466,12 @@ pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> 
         worst = fit.max(off);
         Ok((fit <= trim.tolerance.value() && off <= ceiling).then_some(c))
     };
+    if plane
+        && let Some(c) = conic_on_plane(trim, &face)?
+        && let Some(c) = check(c)?
+    {
+        return Ok(c);
+    }
     if plane && trim.edge.degree() == 1 {
         let ends = invert_samples(trim, &face, 1, start)?;
         if let Some(c) = check(polyline(&ends)?)? {

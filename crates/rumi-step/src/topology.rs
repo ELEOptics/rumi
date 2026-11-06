@@ -2949,6 +2949,26 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_edge_on_a_plane_gets_an_exact_pcurve() {
+        // closed-form: the octant of a sphere of radius 5 has three planar quarter-discs (25 pi / 4 each) and
+        // the sphere patch (25 pi / 2): 25 pi * 1.25. A cubic fit of a quarter-disc's arc reads +2.01e-4 mm2.
+        // Only the solid's area is public, so the sum stands for the three discs (the patch is exact, #1777).
+        let m = read_fixture("octant");
+        let mp = rumi_brep::mass::properties(
+            &m.solids[0].brep,
+            m.solids[0].brep.solid_ids().next().unwrap(),
+        )
+        .unwrap();
+        let want = 25.0 * PI * 1.25;
+        let rel = rumi_core::tolerance::MASS_OCCT_REL.ratio().value();
+        assert!(
+            (mp.area.value() - want).abs() <= rel * want,
+            "area {} vs {want}",
+            mp.area.value()
+        );
+    }
+
+    #[test]
     fn cooke_free_curve_sets_are_in_the_model() {
         // fixture: the Cooke file has 40 GEOMETRIC_CURVE_SETs of 279 TRIMMED_CURVEs (spec E3-06, "Free curves").
         let m = read_fixture("Cooke Triplet Barrel Demo");
