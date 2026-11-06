@@ -200,6 +200,7 @@ Proves: O3, O4, O5
 | [#1740] | An implicit cone apex needs a rim about the axis (review M3 r1 #9) | require `closed_edge` and `about_axis` before adding the apex, as `cap_pole` does, because only a rim about the axis closes at the apex; considered leaving it (a wrong read is worse than a refusal) | `crates/rumi-step/src/topology.rs` | inline fragment: a cone face bounded by one closed circle off the axis gets no apex | [#1739] |
 | [#1743] | Spec E1-06: `build()`'s M3 widenings and `PCURVE_EDGE_SAMPLES` (CR [#1729]) | amend the Tolerances bullet, Algorithm steps (3)-(5), edge propagation and the `PcurveOnEdge` row with the loop-closure `ParamTol` raise ([#1684], [#1737]), the pcurve-to-edge widening ([#1664], [#1675]) and the constant's new name and home, in `builder.rs`'s doc-comment wording, because the spec is Core and M3 changed the builder it describes; considered one amendment with [#1744] (two specs, two CRs) | `agent_docs/specs/E1-06-onbrep-port.md` | none (a doc edit) | [#1740] |
 | [#1744] | Spec E3-06 and `ORACLE_BBOX_TESS`: the tessellation gaps after the [#1702] re-record (CR [#1730]) | measure the default-to-tessellation box gaps from the committed records at HEAD, then restate E3-06's sentence and the constant's justification comment with them (value unchanged), because a tolerance's justification must state what was measured; considered citing CR [#1730]'s numbers unmeasured | `agent_docs/specs/E3-06-step-reader.md`, `crates/rumi-core/src/tolerance.rs` (comment) | none (a doc edit) | [#1743] |
+| [#1748] | `LoopClosure` reports a pcurve a whole period off (review M3 r2 #4) | a `rumi-validate` test builds the period-off side loop and asserts a `Check::LoopClosure` violation, because [#1737]'s builder test uses `NoChecker` and never shows the checker report the gap its Test cell promised; considered a `rumi-validate` dev-dependency in `rumi-brep` (a dependency pointing up) | `crates/rumi-validate/tests/brep.rs` | `loop_closure_reports_a_pcurve_a_period_off` (a characterisation test, green at once) | [#1744] |
 
 ## Risks and spikes
 
@@ -287,6 +288,7 @@ Proves: O3, O4, O5
 - 2026-11-05 [#1741] (user): accept
 - 2026-11-05 [#1742] (user): accept
 - 2026-11-05 headless: CRs [#1729] (spec E1-06) and [#1730] (spec E3-06 and `ORACLE_BBOX_TESS`'s comment) accepted on [#1741] and [#1742] (user) as [#1743] and [#1744] in M3; review M3 runs again once they land (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 headless: [#1743] (5e8b17b) and [#1744] (8a114b0) done; review M3 round 2: 0 blocking, 4 backlog. Backlog [#1748] (#4, one test file) into M3 (row: milestone acceptance within the plan); [#1745] (#1, changes [#1740]'s rule), [#1746] (#2, Core) and [#1747] (#3, Core) stay plain issues. M3 is reviewed again once [#1748] lands.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -447,3 +449,7 @@ Proves: O3, O4, O5
 [#1742]: https://github.com/ELEOptics/rumi/issues/1742
 [#1743]: https://github.com/ELEOptics/rumi/issues/1743
 [#1744]: https://github.com/ELEOptics/rumi/issues/1744
+[#1745]: https://github.com/ELEOptics/rumi/issues/1745
+[#1746]: https://github.com/ELEOptics/rumi/issues/1746
+[#1747]: https://github.com/ELEOptics/rumi/issues/1747
+[#1748]: https://github.com/ELEOptics/rumi/issues/1748
