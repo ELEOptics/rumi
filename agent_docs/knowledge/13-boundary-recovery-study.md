@@ -80,6 +80,10 @@ points while `recover` needs 2. They are upper bounds on what recovery needs. An
 | lens-R32.88 | 4860/4860, 1612, 0.23 s, 0.1 | 4860/4860, 2257, 0.28 s, 0.1 | OK, 2 Steiner, 0.26 s |
 | cooke-2 | 508/508, 33, 0.33 s, 0.0398 | 508/508, 210, 4.7 to 6.3 s, 0.0415 | 600 s; protected `brep:1,brep:2`: 600 s |
 
+**2026-11-05, after [#1710] (b2702d2):** the `recover` column above is the pre-#1710 measurement and its rows stay as dated. With #1710's
+patch, segment and cavity-facet steps, `recover` (release) returns disc-fan-N16, N32 and N128 with 0 Steiner points (3.6, 6.4 and 38 ms), and all five
+Cooke solids with 0 Steiner points (8.94 s), where the table shows errors and 600 s alarms. This is the prediction of section 5 (0 Steiner points on the rim). The numbers are from #1710's commit body, not re-measured here.
+
 Zero negative tets and equal volume (to six digits) on every Gmsh run that produced tets. Logs: `/tmp/rk-study/pr4.log`,
 `pr5.log`, `probe-jit.log`, `recout/*.log`, `rec2-unprot.log`.
 
@@ -177,4 +181,5 @@ section 4). If it adds many, section 4 point 2 is wrong and the study's conclusi
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
 [#1566]: https://github.com/ELEOptics/rumi/issues/1566
 [#1598]: https://github.com/ELEOptics/rumi/issues/1598
+[#1710]: https://github.com/ELEOptics/rumi/issues/1710
 [#1613]: https://github.com/ELEOptics/rumi/issues/1613
