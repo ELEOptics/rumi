@@ -1,6 +1,6 @@
 # Plan [#1310]: Boundary recovery
 
-Status: approved 2026-10-29
+Status: done 2026-11-06
 Branch: `plan/1310-boundary-recovery` PR: [#1323] Depends on: none Roadmap: `agent_docs/roadmap.md`, row W
 
 ## Problem
@@ -274,6 +274,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-06 [#1750] (user): renumber
 - 2026-11-06 headless: [#1750]'s `renumber` as [#1751] in M2, M2 reopened for it and a review round after; numbers 0038, 0039, 0040, not [#1750]'s 0035 to 0037, because `main` already holds ADR-0037 (row: Split, CR triage, commit order, wave dispatch). In Change log lines above, this plan's ADR-0033, ADR-0034 and ADR-0035 read ADR-0038, ADR-0039 and ADR-0040.
 - 2026-11-06 headless: review M2 round 4 (delta after [#1751]): 0 blocking, nothing pulled in, carried CRs resolved or holding; M2 accepted again (every acceptance test has a machine oracle: `cargo test -p rumi-mesh-tet --test recovery`) (row: milestone acceptance within the plan)
+- 2026-11-06 headless: catch-up merge of `main` (b1cf42d): `zensical.toml`'s ADR nav and `11-quirks.md` (append-only) resolved by keeping both sides, the roadmap by rule; review M2 round 5 on the resolution: 0 blocking, nothing pulled in; full gate green, pushed (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-06 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green on b1cf42d (with the Gmsh venv on `PATH`), `rumi tools` lists the tools, `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` are `rumi-mcp`'s bins, `scripts/setup.sh`, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` exist
+- 2026-11-06 headless: Status done; roadmap row W done
+- 2026-11-06 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
