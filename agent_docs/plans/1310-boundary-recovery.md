@@ -169,6 +169,7 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 | [#1715] | CR [#1712] (stale doc, from [#1710]'s worker): spec E4-07's `NotImplemented` bullet says what `recover` returns after [#1710] (`UnrecoverableEdge` at the point cap, ADR-0033; `UnrecoverableFacet` for a patch the cavity cannot fill, ADR-0035), and the Test plan drops the skeleton's `NotImplemented` box test | the spec, because it is the approved text and the code already returns the new errors; the wording is checked against `recover.rs`'s helpers that still build `NotImplemented`; considered deleting the variant, a public API change no CR asked for | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) | [#1710] |
 | [#1725] | CR [#1718] (review M2 round 1, finding 1): three comments say what is true after [#1710]: `replay_patches`'s rustdoc drops "beside `refine`", `recover.rs:162` says each patch is output as it now stands (input triangles, or the store's from `represent`), and `not_implemented_message_names_recover`'s oracle comment reads "spec E4-07 Errors (the variant's message)" | comments only, because the code is right and only its description went stale; considered leaving them for a later plan, which leaves the next reader misled | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs` | none (comments; `scripts/check.sh --fast`) | [#1710] |
 | [#1724] | Review M2 round 1, finding 7 (backlog, pulled in): `TetError::UnrecoverableEdge`'s rustdoc says `a`, `b` are node ids, a Steiner node's id being `surface.nodes.len()` plus its index in insertion order | the doc, because the code already names a Steiner subsegment at the cap and the spec says "node ids"; considered mapping the ids back to surface nodes, which a Steiner end does not have | `crates/rumi-mesh-tet/src/lib.rs` | none (rustdoc `-D warnings`) | [#1725] |
+| [#1726] | Review M2 round 2, finding 1 (backlog, pulled in): `TetError::UnrecoverableFacet`'s rustdoc and its `nodes` field doc say the ids are node ids, a Steiner node's id being `surface.nodes.len()` plus its index in insertion order | the doc, in [#1724]'s wording, because `recover_facet` runs after segment recovery has added Steiner nodes to the working surface; considered mapping the ids back to surface nodes, which a Steiner node does not have | `crates/rumi-mesh-tet/src/lib.rs` | none (rustdoc `-D warnings`) | [#1724] |
 
 ## Risks and spikes
 
@@ -267,6 +268,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: CR [#1712] accepted on [#1714]'s answer as [#1715] in M2, the spec's `NotImplemented` bullet and Test plan after [#1710]; it parks no item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: review M2 round 1: finding 1 filed as CR [#1718], accepted (comments only, not Core) as [#1725] in M2 (row: Split, CR triage, commit order, wave dispatch); findings 2 to 6 filed as backlog [#1719] to [#1723].
 - 2026-11-05 headless: backlog [#1724] into M2 (row: milestone acceptance within the plan)
+- 2026-11-05 headless: review M2 round 2: 0 blocking, carried CR [#1718] resolved; finding 1 (backlog) pulled into M2 as [#1726] (row: milestone acceptance within the plan)
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -421,5 +423,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1723]: https://github.com/ELEOptics/rumi/issues/1723
 [#1724]: https://github.com/ELEOptics/rumi/issues/1724
 [#1725]: https://github.com/ELEOptics/rumi/issues/1725
+[#1726]: https://github.com/ELEOptics/rumi/issues/1726
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
