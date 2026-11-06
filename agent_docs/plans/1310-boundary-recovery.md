@@ -270,6 +270,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: backlog [#1724] into M2 (row: milestone acceptance within the plan)
 - 2026-11-05 headless: review M2 round 2: 0 blocking, carried CR [#1718] resolved; finding 1 (backlog) pulled into M2 as [#1726] (row: milestone acceptance within the plan)
 - 2026-11-05 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs resolved or holding; M2 accepted (every acceptance test has a machine oracle: `cargo test -p rumi-mesh-tet --test recovery`) (row: milestone acceptance within the plan)
+- 2026-11-06 [#1750] (user): renumber
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -425,5 +426,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1724]: https://github.com/ELEOptics/rumi/issues/1724
 [#1725]: https://github.com/ELEOptics/rumi/issues/1725
 [#1726]: https://github.com/ELEOptics/rumi/issues/1726
+[#1750]: https://github.com/ELEOptics/rumi/issues/1750
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
