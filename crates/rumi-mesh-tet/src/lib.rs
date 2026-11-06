@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn not_implemented_message_names_recover() {
-        // oracle: spec E4-07 Errors (NotImplemented until #1319)
+        // oracle: spec E4-07 Errors (the variant's message)
         let msg = TetError::NotImplemented.to_string();
         assert!(msg.contains("rumi_mesh_tet::recover"), "{msg}");
     }

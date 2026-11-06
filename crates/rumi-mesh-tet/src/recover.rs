@@ -159,7 +159,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         let report = mesh.validate();
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
-    // Step 6.3: the facets keep the input's triangles, so a patch is reported as it stands in the working surface.
+    // Step 6.3: each patch is output as it now stands (the input triangles, or the store's from `represent`).
     let patches = found
         .patches
         .into_iter()

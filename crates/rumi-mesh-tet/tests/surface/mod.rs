@@ -358,7 +358,7 @@ fn key_and_area(nodes: &[Point3], tag: &str, tris: &[[usize; 3]]) -> (PatchKey, 
     ((tag.to_string(), outline(tris)), area)
 }
 
-/// Per-patch replay (ADR-0035, spec E4-07 steps 6.0 to 6.3), beside `refine`: from `flipped`, the surface after
+/// Per-patch replay (ADR-0035, spec E4-07 steps 6.0 to 6.3): from `flipped`, the surface after
 /// the flips, the patches (same tag, edge-connected, exactly coplanar by `orient3d`) and their segments are
 /// computed in closed form. Each Steiner point is replayed in order: it lies on exactly one current segment,
 /// within `COINCIDENT` of it and strictly between its ends, the point's tag is one of the segment's tags, and
