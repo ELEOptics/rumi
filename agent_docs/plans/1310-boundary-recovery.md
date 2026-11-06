@@ -113,7 +113,7 @@ no Steiner point. Proves: O1, O2
 | [#1345] | CR [#1333] (review M1 round 1, findings 1 and 8): spec E4-07's `NotImplemented` line says `recover` returns it for a Steiner point until [#1319]; its 1e9 mm coordinate-bound line defers the assertion to [#1294] | wording only, because the user accepted the CR as two stale lines ([#1342]); considered implementing the bound, which needs a Core tolerance constant and is a Non-goal | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the site build) | [#1331] |
 | [#1346] | Review M1 round 2, finding 1: the comment in `flip.rs`'s `a_23_whose_apex_segment_misses_the_shared_triangle_is_refused` says node 0 is interior, so the store is four tets around it and a 2-3 on any facet they share is refused | the comment, not the test, because every shared facet of that star is refused, so the test already proves the refusal; considered selecting facet 012 explicitly, which changes a test for no stronger check | `crates/rumi-mesh-tet/src/flip.rs` | none (a comment; the test stays green) | [#1338] |
 
-### M2: Steiner points: the triplet and the Cooke ✅ done 2026-11-05 GitHub: `P1310 M2: Steiner points, triplet and Cooke`
+### M2: Steiner points: the triplet and the Cooke GitHub: `P1310 M2: Steiner points, triplet and Cooke`
 
 Demo: `cargo test -p rumi-mesh-tet --test recovery -- --nocapture` all green (bar, triplet, Cooke): each solid
 recovered, its Steiner points printed with coordinates and tag, none on an `opt:` face. Proves: O3
@@ -170,6 +170,7 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 | [#1725] | CR [#1718] (review M2 round 1, finding 1): three comments say what is true after [#1710]: `replay_patches`'s rustdoc drops "beside `refine`", `recover.rs:162` says each patch is output as it now stands (input triangles, or the store's from `represent`), and `not_implemented_message_names_recover`'s oracle comment reads "spec E4-07 Errors (the variant's message)" | comments only, because the code is right and only its description went stale; considered leaving them for a later plan, which leaves the next reader misled | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs` | none (comments; `scripts/check.sh --fast`) | [#1710] |
 | [#1724] | Review M2 round 1, finding 7 (backlog, pulled in): `TetError::UnrecoverableEdge`'s rustdoc says `a`, `b` are node ids, a Steiner node's id being `surface.nodes.len()` plus its index in insertion order | the doc, because the code already names a Steiner subsegment at the cap and the spec says "node ids"; considered mapping the ids back to surface nodes, which a Steiner end does not have | `crates/rumi-mesh-tet/src/lib.rs` | none (rustdoc `-D warnings`) | [#1725] |
 | [#1726] | Review M2 round 2, finding 1 (backlog, pulled in): `TetError::UnrecoverableFacet`'s rustdoc and its `nodes` field doc say the ids are node ids, a Steiner node's id being `surface.nodes.len()` plus its index in insertion order | the doc, in [#1724]'s wording, because `recover_facet` runs after segment recovery has added Steiner nodes to the working surface; considered mapping the ids back to surface nodes, which a Steiner node does not have | `crates/rumi-mesh-tet/src/lib.rs` | none (rustdoc `-D warnings`) | [#1724] |
+| [#1751] | Escalation [#1750] (user: renumber): this plan's ADR-0033, ADR-0034 and ADR-0035 become ADR-0038, ADR-0039 and ADR-0040 (files, `dev_docs/adr/` links, `zensical.toml` nav, every citation outside the Change log), no code or assertion changed | 0038 to 0040 because `main` holds 0033, 0034 and 0037 and the three keep their order; considered 0035 to 0037 as [#1750]'s option said, which collides with `main`'s ADR-0037, and renumbering only 0033 and 0034, which puts ADR-0035 before the ADRs it cites | `agent_docs/adr/003{3,4,5}-*.md` (renamed to 0038-0040), `dev_docs/adr/` links, `zensical.toml`, `agent_docs/specs/E4-07-boundary-recovery.md`, `agent_docs/knowledge/13-boundary-recovery-study.md`, `agent_docs/plans/1310-boundary-recovery.md`, `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/src/{lib,recover,patch,cavity,segment}.rs`, `crates/rumi-mesh-tet/tests/{recovery.rs,surface/mod.rs}` | none: `git grep -nE 'ADR-003[345]\|003[345]-'` matches only the Change log; docs build `--strict`, rustdoc | |
 
 ## Risks and spikes
 
@@ -271,6 +272,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 headless: review M2 round 2: 0 blocking, carried CR [#1718] resolved; finding 1 (backlog) pulled into M2 as [#1726] (row: milestone acceptance within the plan)
 - 2026-11-05 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs resolved or holding; M2 accepted (every acceptance test has a machine oracle: `cargo test -p rumi-mesh-tet --test recovery`) (row: milestone acceptance within the plan)
 - 2026-11-06 [#1750] (user): renumber
+- 2026-11-06 headless: [#1750]'s `renumber` as [#1751] in M2, M2 reopened for it and a review round after; numbers 0038, 0039, 0040, not [#1750]'s 0035 to 0037, because `main` already holds ADR-0037 (row: Split, CR triage, commit order, wave dispatch). In Change log lines above, this plan's ADR-0033, ADR-0034 and ADR-0035 read ADR-0038, ADR-0039 and ADR-0040.
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -427,5 +429,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1725]: https://github.com/ELEOptics/rumi/issues/1725
 [#1726]: https://github.com/ELEOptics/rumi/issues/1726
 [#1750]: https://github.com/ELEOptics/rumi/issues/1750
+[#1751]: https://github.com/ELEOptics/rumi/issues/1751
 [#696]: https://github.com/ELEOptics/rumi/issues/696
 [#94]: https://github.com/ELEOptics/rumi/issues/94
