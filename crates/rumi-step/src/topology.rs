@@ -2661,7 +2661,10 @@ impl Solid<'_> {
                 Run::Other => unreachable!("handled above"),
             };
             let (t, _, _, reversed, _, run) = &trims[(first + k) % n];
-            if matches!(run, Run::Vertical { .. }) && matches!(q.shape, Shape::Torus(..)) {
+            let fit_sphere = matches!(q.shape, Shape::Sphere(_)) && t.edge == SYNTHESISED_SEAM;
+            if matches!(run, Run::Vertical { .. })
+                && (matches!(q.shape, Shape::Torus(..)) || fit_sphere)
+            {
                 // The patch's `v` is a rational quadratic, not uniform in angle, so a straight pcurve leaves
                 // the edge between its ends: fit it, started at `from` so the seam keeps its wrap in `u`.
                 pcs.push(pcurve::fit_from(
@@ -4786,6 +4789,48 @@ END-ISO-10303-21;
         let h = r - 10.0;
         let volume = PI * h * h * (3.0 * r - h) / 3.0;
         let area = 2.0 * PI * r * h + PI * 25.0;
+        assert!(
+            (got.volume.value() - volume).abs() <= rel * volume,
+            "volume {} against {volume}",
+            got.volume.value()
+        );
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
+        );
+    }
+
+    #[test]
+    fn hemisphere_bounded_by_its_equator_alone_reads_its_seam_on_the_edge() {
+        // oracle: closed form. The cap test's re-cut with the sphere centred on the rim's plane (centre (0, 0, 10),
+        // radius 5): a hemisphere whose face holds its equator alone, as NIST STC 6 e3's face #1954. The seam
+        // `apex_seam` synthesises is a quarter-circle meridian, a rational quadratic, so a straight pcurve leaves
+        // it. Volume 2 pi R^3 / 3, area 3 pi R^2.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,0.463647609001)",
+                "SPHERICAL_SURFACE('',#32,5.)",
+            );
+            swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))")
+        });
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("hemisphere", b);
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let volume = 2.0 * PI * 125.0 / 3.0;
+        let area = 3.0 * PI * 25.0;
         assert!(
             (got.volume.value() - volume).abs() <= rel * volume,
             "volume {} against {volume}",
