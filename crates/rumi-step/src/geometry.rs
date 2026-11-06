@@ -128,9 +128,12 @@ impl<'a> Geometry<'a> {
                 .parts
                 .iter()
                 .find(|p| p.name == "UNCERTAINTY_MEASURE_WITH_UNIT")?;
-            let Some(P::Typed(_, v)) = m.params.first() else {
+            let Some(P::Typed(n, v)) = m.params.first() else {
                 return None;
             };
+            if n != "LENGTH_MEASURE" {
+                return None;
+            }
             let value = match v.as_slice() {
                 [P::Real(x)] => *x,
                 [P::Int(x)] => *x as f64,
@@ -1338,6 +1341,22 @@ mod tests {
             detail,
             "solid-holding contexts #367 and #716 declare different units"
         );
+    }
+
+    // oracle: closed-form. A context listing a PLANE_ANGLE_MEASURE uncertainty before a LENGTH_MEASURE one
+    // gives the length one, 0.01 mm (the context's unit is millimetres, scale 1).
+    #[test]
+    fn context_uncertainty_skips_a_non_length_measure() {
+        let f = file(
+            "#2=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #3=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             #4=UNCERTAINTY_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.5),#3,'a','');\n\
+             #5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.01),#2,'d','');\n\
+             #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4,#5)) \
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#2,#3)) REPRESENTATION_CONTEXT('c','3D'));",
+        );
+        let u = Geometry::indexed(&f).context_uncertainty(6).unwrap();
+        assert_eq!(u, 0.01);
     }
 
     // oracle: by construction, si_scale's three refusal arms (#1513)
