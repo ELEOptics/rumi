@@ -169,8 +169,8 @@ the scoreboard re-run's Facts line shows the rate after case A (the kill check, 
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1754] | ADR-0041 `proposed` from a measured spike: read the 5 case E files at `k` × declared for `k` in 1, 2, 4, 16 and with no ceiling, and every file that reads today at `k` = 2; the summary against the OCCT records per file, each file's largest edge gap, `gap.step`'s result, and CTC 1 rd edited to 1e-3 mm (`corpus.rs:753`); the options `bounded`, `report-only`, `unbounded` | a spike (scratch binary outside the tree, numbers in the ADR's Context) because the user asked for the penalty first and `workflow.md` makes a spike's output an ADR; considered a separate spike item before the ADR, which writes the same numbers twice | `agent_docs/adr/0041-import-report-and-ceiling.md`, its `dev_docs/adr/` link and `zensical.toml` nav line (`workflow.md`, Docs, Site root) | none (spike: `workflow.md`, the TDD exemption); stop: the user's decision on its issue | |
-| [#1747] reuse | E3-06 amendment [SPEC]: case A (pole vertex → singular trim), B (a loop straddling the knot range's end), C (the fitted closure against the ceiling), D (a band of two inner bounds), [#1747]'s list, [#883]'s sentence; in "Outputs", `StepSolid::declared` and `StepSolid::widened` by name, and in "Inputs" the ceiling, as ADR-0041 decides | one amendment because the row asks for one per row; considered two (cases now, rule later), a roadmap deviation that is the user's | `agent_docs/specs/E3-06-step-reader.md` | none (spec); stop: approval on its issue (ADR-0012) | [#1754] |
+| [#1754] | ADR-0041 `proposed` from a measured spike: read the 5 case E files at `k` × declared for `k` in 1, 2, 4, 16 and with no ceiling, and every file that reads today at `k` = 2; the summary against the OCCT records per file, each file's largest edge gap, `gap.step`'s result, and CTC 1 rd edited to 1e-3 mm (`corpus.rs:753`); the options `bounded`, `report-only`, `unbounded` | a spike (scratch binary outside the tree, numbers in the ADR's Context) because the user asked for the penalty first and `workflow.md` makes a spike's output an ADR; considered a separate spike item before the ADR, which writes the same numbers twice | `agent_docs/adr/0041-import-report-and-ceiling.md`, its `dev_docs/adr/` link and `zensical.toml` nav line (`workflow.md`, Docs, Site root) | none (spike: `workflow.md`, the TDD exemption); stop: the user's decision on its issue |  |
+| [#1747] reuse | E3-06 amendment \[SPEC\]: case A (pole vertex → singular trim), B (a loop straddling the knot range's end), C (the fitted closure against the ceiling), D (a band of two inner bounds), [#1747]'s list, [#883]'s sentence; in "Outputs", `StepSolid::declared` and `StepSolid::widened` by name, and in "Inputs" the ceiling, as ADR-0041 decides | one amendment because the row asks for one per row; considered two (cases now, rule later), a roadmap deviation that is the user's | `agent_docs/specs/E3-06-step-reader.md` | none (spec); stop: approval on its issue (ADR-0012) | [#1754] |
 | [#1755] | O2 acceptance test skipped, and the octant fixture | forced (`workflow.md`, TDD: the first item writes them skipped); Gmsh `occ` `addSphere(0,0,0,5, 0, π/2, π/2)` because it reproduces CTC 4 ap203's exact gap (Ground truth); considered a NIST fragment, larger and unscripted | `fixtures/step/octant.py` (+ `.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::octant_matches_the_oracle` (`#[ignore = "#<this>: case A unmapped"]`) | [#1747] |
 | [#1756] | Case A: a sphere patch with a vertex at a pole maps the pole as a singular trim | in `topology.rs`'s sphere path because the full-sphere pole rule (spec "Poles, seams, the whole sphere") already emits a `Singular` trim; considered a separate pole pass after the loop is built, which `insert_pole_trims` (`topology.rs`) already is: the item extends it to a partial-turn patch | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::a_sphere_octant_maps_its_pole_as_a_singular_trim` | [#1755] |
 | [#1757] | Unskip O2; the scoreboard re-run after case A in roadmap Facts | forced (`workflow.md`, TDD: the last item unskips them; AA / R5's kill check at M1's end) | `crates/rumi-step/tests/fixtures.rs`, `agent_docs/roadmap.md` | `fixtures.rs::octant_matches_the_oracle` | [#1756] |
@@ -190,9 +190,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 
 ### M3: the import report and the bounded ceiling GitHub: `P1752 M3: Import report and ceiling`
 
-Demo: `cargo test -p rumi-step --test report` passes; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p
-rumi-step --test corpus -- --nocapture` prints, per matched file, `nist_stc_07_asme1_ap242-e3: widened <n>, largest
-5.16e-3 mm, declared 5.0e-3 mm (1.03×)`; Facts
+Demo: `cargo test -p rumi-step --test report` passes; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints, per matched file, `nist_stc_07_asme1_ap242-e3: widened <n>, largest 5.16e-3 mm, declared 5.0e-3 mm (1.03×)`; Facts
 holds the final rate. Proves: O4, O5
 
 | Issue | Work item | Approach | Files | Test | After |
@@ -239,6 +237,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 [#1770] (user): unbounded but we don't want to break the tests/gap and corpus. I think we can do this by
   using the file specified tolerance, and if the read file has a curve above its surface that's greater than this value,
   it gets flagged as 'healed' and the report documents which curves, and by how much. What is your critique of this plan?
+- 2026-11-06 [#1771] (user): healed-apart
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -257,12 +256,6 @@ holds the final rate. Proves: O4, O5
 [#1749]: https://github.com/ELEOptics/rumi/issues/1749
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1753]: https://github.com/ELEOptics/rumi/issues/1753
-[#1770]: https://github.com/ELEOptics/rumi/issues/1770
-[#875]: https://github.com/ELEOptics/rumi/issues/875
-[#883]: https://github.com/ELEOptics/rumi/issues/883
-[#884]: https://github.com/ELEOptics/rumi/issues/884
-[#955]: https://github.com/ELEOptics/rumi/issues/955
-[#988]: https://github.com/ELEOptics/rumi/issues/988
 [#1754]: https://github.com/ELEOptics/rumi/issues/1754
 [#1755]: https://github.com/ELEOptics/rumi/issues/1755
 [#1756]: https://github.com/ELEOptics/rumi/issues/1756
@@ -278,3 +271,10 @@ holds the final rate. Proves: O4, O5
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
 [#1767]: https://github.com/ELEOptics/rumi/issues/1767
 [#1768]: https://github.com/ELEOptics/rumi/issues/1768
+[#1770]: https://github.com/ELEOptics/rumi/issues/1770
+[#1771]: https://github.com/ELEOptics/rumi/issues/1771
+[#875]: https://github.com/ELEOptics/rumi/issues/875
+[#883]: https://github.com/ELEOptics/rumi/issues/883
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#988]: https://github.com/ELEOptics/rumi/issues/988
