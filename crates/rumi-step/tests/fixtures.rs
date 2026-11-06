@@ -521,7 +521,6 @@ fn apex_fixture_is_a_cone_to_its_apex() {
 ///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/octant.oracle.json`, `octant.mass.json`, ADR-0004)
 #[test]
-#[ignore = "#1755: case A unmapped"]
 fn octant_matches_the_oracle() {
     let stem = "octant";
     let model = read_solids(stem);
