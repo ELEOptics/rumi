@@ -367,9 +367,11 @@ refinement below, never the tessellation's:
    `dx/du = dx/dv = 0`, the result kept only when it lies inside the loops. A refinement that fails keeps the sample.
 
 Gmsh's default bbox is exact for planar and analytic solids (the records differ from the tessellation box by at most
-`1e-7`, its padding, except the sphere) but loose on B-splines (Cooke Lens 1 at r 12.43 against its 9.5 rim, z up to
-4.28 against 3.25). The tessellation box (`Geometry.OCCBoundsUseStl`) is a lower bound: an inscribed polyhedron, 5.95e-3
-mm inside the sphere, 3e-3 inside Lens 1's rim. So the comparison has two tiers, chosen per solid by whether it has
+`1e-7`, its padding, except the curved ones, whose gap is the tessellation's: at `Mesh.StlAngularDeflection` 0.02 rad
+(#1702, #1705) 3.05e-4 mm on the sphere, 1.81e-4, 1.55e-4, 8.1e-5 and 1.22e-4 mm on the triplet's four lenses and
+6.2e-5 mm on the apex) but loose on B-splines (Cooke Lens 1 at r 12.43 against its 9.5 rim, z up to
+4.28 against 3.25). The tessellation box (`Geometry.OCCBoundsUseStl`) is a lower bound: an inscribed polyhedron, at most
+3.05e-4 mm inside an analytic solid (the sphere) and 2.85e-3 mm inside Lens 1's rim (x min -9.4972 against r 9.5). So the comparison has two tiers, chosen per solid by whether it has
 a `B_SPLINE_SURFACE_WITH_KNOTS` or a `TOROIDAL_SURFACE` face (#1633: OCCT's `bbox` for a torus is loose too, FTC 11 rb:
 record 34.095, tessellation 31.5):
 
