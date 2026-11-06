@@ -159,13 +159,14 @@ recovered, its Steiner points printed with coordinates and tag, none on an `opt:
 | [#1693] | **Merged into** [#1696] (CR [#1699] rejected, user on [#1700], option c: the per-patch replay cannot keep the triplet green before `recover` changes). Was: CR [#1685]: O3's replay compares the boundary per coplanar patch (outline after the replayed segment splits, plane, tag, area), each Steiner point on exactly one current segment within `COINCIDENT`, the other checks kept; the module doc (`tests-changed-approved` on [#1323]) | before the code, because today's midpoints lie on their segments and today's patches are unchanged, so the triplet stays green while `recover` changes; considered landing it with [#1696] as [#1547] would have, which makes one commit larger | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` (module doc and helper tests) | helper tests: a square face on its other diagonal and a non-midpoint segment point pass, an off-segment point and a changed outline or area fail, red today; bar and triplet green | [#1692] |
 | [#1694] | CR [#1685]: a crate-private `patch` module computes spec step 6.0 (patches in spec order, outlines with holes, segments) on the working surface | its own module because 6.1 and 6.2 both read it and `recover.rs` is 1690 lines; considered patches inside `recover.rs`, which grows the step loop | `crates/rumi-mesh-tet/src/patch.rs` (new), `crates/rumi-mesh-tet/src/lib.rs` | `patch.rs` units: box (6 patches, 12 segments), fan 16-gon slab (one patch per cap, rim outline), an ulp-off tilted pair (two patches), an annulus (one patch, two loops), red today | [#1692] |
 | [#1695] | CR [#1685]: a crate-private `segment` module recovers segments by Si's reference-point rule (spec step 6.1) with the existing located split, Steiner points on segments only, unprotected first, reported with their tag; not yet called by `recover` | unwired so `recover`'s units and the triplet stay unchanged in this commit; considered wiring at once, which mixes two algorithms' failures in one item | `crates/rumi-mesh-tet/src/segment.rs` (new), `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/src/recover.rs` (`pub(crate)` helpers only) | `segment.rs` units: fan 16-gon slab (every segment an edge, 0 rim points), Schönhardt (one point on a segment), an acute-vertex split in closed form, red today; `disc-fan-N128` rim count in release | [#1694] |
-| [#1696] | **Split into** [#1708], [#1709], [#1710] (the worker returned `split`). Was: CR [#1685]: cavity facet recovery wired into `recover`, with [#1693]'s per-patch replay | | | | |
+| [#1696] | **Split into** [#1708], [#1709], [#1710] (the worker returned `split`). Was: CR [#1685]: cavity facet recovery wired into `recover`, with [#1693]'s per-patch replay |  |  |  |  |
 | [#1708] | CR [#1685]: a crate-private `cavity` module recovers one patch's facet by cavity retetrahedralization with no Steiner point (`insphere_sos`, expansion, gift-wrap fallback), spec step 6.2; not yet called | its own module and item because it depends on neither the replay nor the wiring, and `recover.rs` is 1690 lines; considered it inside [#1710], which made [#1696] more than one commit | `crates/rumi-mesh-tet/src/cavity.rs` (new), `crates/rumi-mesh-tet/src/lib.rs` | `cavity.rs` units: square patch recovered with no Steiner point; overlapping half-cavities take the gift-wrap fallback; red today | [#1695] |
-| [#1709] | CR [#1685]: O3's helper gains [#1693]'s per-patch replay beside today's check, unused by the O3 tests until [#1710] | beside, not in place of, today's check, so the triplet stays checked and green until the wiring switches it (the reason for option c on [#1700]); considered landing it with [#1710], which keeps that item too large | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` (helper tests) | helper tests: square on its other diagonal and a non-midpoint segment point pass, an off-segment point and a changed outline or area fail, red today | |
+| [#1709] | CR [#1685]: O3's helper gains [#1693]'s per-patch replay beside today's check, unused by the O3 tests until [#1710] | beside, not in place of, today's check, so the triplet stays checked and green until the wiring switches it (the reason for option c on [#1700]); considered landing it with [#1710], which keeps that item too large | `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` (helper tests) | helper tests: square on its other diagonal and a non-midpoint segment point pass, an off-segment point and a changed outline or area fail, red today |  |
 | [#1710] | CR [#1685]: `recover` runs patches, segments and cavity facets in place of per-edge recovery and midpoint splits, reporting as spec step 6.3 says; O3 switches to the per-patch replay; docs and the README's `recover` line; the units ADR-0035 changes (`tests-changed-approved` on [#1323]); carries [#1547]'s acceptance | the wiring with the O3 switch because today's interior-edge midpoints are not on a segment, so the switch and the new `recover` must land together; considered switching in [#1709], which turns the triplet red | `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/tests/surface/mod.rs`, `crates/rumi-mesh-tet/tests/recovery.rs` (call sites, module doc) | `recover.rs` unit: fan 16-gon slab with 0 rim points, red today; in release under `timeout`: `disc-fan-N128`, Cooke solid 2 before and after, triplet solids 0 to 3; bar and triplet green under the per-patch replay | [#1708], [#1709] |
-| [#1707] | CR [#1703]: spec E4-07 step 6.1 Rule 1 names `ei` for a type-0 segment: the end with the lower node id, as `segment.rs`'s `split_point` takes it | the spec, not the code, because the code is deterministic already and the spec is the approved text the replay oracle follows (ADR-0012); considered the higher node id, which changes #1695's committed code for no gain | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) |  |
+| [#1707] | CR [#1703]: spec E4-07 step 6.1 Rule 1 names `ei` for a type-0 segment: the end with the lower node id, as `segment.rs`'s `split_point` takes it | the spec, not the code, because the code is deterministic already and the spec is the approved text the replay oracle follows (ADR-0012); considered the higher node id, which changes [#1695]'s committed code for no gain | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) |  |
 | [#1321] | Unskip O3 Cooke | forced (`workflow.md`, TDD: the last item unskips them); its own item so a Cooke failure leaves the triplet green | `crates/rumi-mesh-tet/tests/recovery.rs` | `cooke_solids_recover_under_the_policy` | [#1320], [#1710] |
 | [#1713] | CR [#1711] (stale doc, from [#1710]'s worker): `13-boundary-recovery-study.md` notes, under its scenario table, `recover`'s disc-fan and Cooke results after [#1710] | a dated note under the table because its rows are a dated measurement; considered rewriting the `recover` column, which loses the before | `agent_docs/knowledge/13-boundary-recovery-study.md` | none: a doc; the numbers are [#1710]'s commit body's | [#1710] |
+| [#1715] | CR [#1712] (stale doc, from [#1710]'s worker): spec E4-07's `NotImplemented` bullet says what `recover` returns after [#1710] (`UnrecoverableEdge` at the point cap, ADR-0033; `UnrecoverableFacet` for a patch the cavity cannot fill, ADR-0035), and the Test plan drops the skeleton's `NotImplemented` box test | the spec, because it is the approved text and the code already returns the new errors; the wording is checked against `recover.rs`'s helpers that still build `NotImplemented`; considered deleting the variant, a public API change no CR asked for | `agent_docs/specs/E4-07-boundary-recovery.md` | none (the docs site build) | [#1710] |
 
 ## Risks and spikes
 
@@ -257,13 +258,11 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-05 [#1700] (user): reject (c)
 - 2026-11-05 headless: CR [#1699] rejected on [#1700]'s answer (reject (c)): [#1693] merged into [#1696], which takes its replay, Files and helper tests and runs After [#1695] alone; [#1693] closed citing [#1696]
 - 2026-11-05 [#1706] (user): accept
-- 2026-11-05 headless: CR [#1703] accepted on [#1706]'s answer as [#1707] in M2, one sentence in spec E4-07 step 6.1 Rule 1 (`ei` is a type-0 segment's lower node id, as #1695's `segment.rs` does); it parks no item (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-05 headless: CR [#1703] accepted on [#1706]'s answer as [#1707] in M2, one sentence in spec E4-07 step 6.1 Rule 1 (`ei` is a type-0 segment's lower node id, as [#1695]'s `segment.rs` does); it parks no item (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1696] split into [#1708] (cavity module), [#1709] (per-patch replay helper beside today's check, unused until the wiring) and [#1710] (wiring, O3 switch, release measurements; carries [#1547]'s acceptance), its worker returning `split`; the O3 switch stays with the wiring, so the triplet is never unchecked, as option c on [#1700] intends; [#1321] now runs after [#1710] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1710]'s worker's stale docs filed as CR [#1711] (`13-boundary-recovery-study.md:71`, not Core: accepted as [#1713] in M2) and CR [#1712] (spec E4-07's `NotImplemented` bullet: an approved spec, Core, the user's) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 [#1714] (user): accept
-[#1609]: https://github.com/ELEOptics/rumi/issues/1609
-[#1613]: https://github.com/ELEOptics/rumi/issues/1613
-[#1616]: https://github.com/ELEOptics/rumi/issues/1616
+- 2026-11-05 headless: CR [#1712] accepted on [#1714]'s answer as [#1715] in M2, the spec's `NotImplemented` bullet and Test plan after [#1710]; it parks no item (row: Split, CR triage, commit order, wave dispatch).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
 [#1122]: https://github.com/ELEOptics/rumi/issues/1122
@@ -372,21 +371,22 @@ One bullet per entry (bare lines render as one paragraph).
 [#1546]: https://github.com/ELEOptics/rumi/issues/1546
 [#1547]: https://github.com/ELEOptics/rumi/issues/1547
 [#1548]: https://github.com/ELEOptics/rumi/issues/1548
-[#696]: https://github.com/ELEOptics/rumi/issues/696
-[#94]: https://github.com/ELEOptics/rumi/issues/94
 [#1549]: https://github.com/ELEOptics/rumi/issues/1549
 [#1550]: https://github.com/ELEOptics/rumi/issues/1550
 [#1551]: https://github.com/ELEOptics/rumi/issues/1551
-[#1553]: https://github.com/ELEOptics/rumi/issues/1553
 [#1552]: https://github.com/ELEOptics/rumi/issues/1552
+[#1553]: https://github.com/ELEOptics/rumi/issues/1553
 [#1563]: https://github.com/ELEOptics/rumi/issues/1563
+[#1565]: https://github.com/ELEOptics/rumi/issues/1565
 [#1566]: https://github.com/ELEOptics/rumi/issues/1566
 [#1571]: https://github.com/ELEOptics/rumi/issues/1571
 [#1588]: https://github.com/ELEOptics/rumi/issues/1588
-[#1565]: https://github.com/ELEOptics/rumi/issues/1565
 [#1598]: https://github.com/ELEOptics/rumi/issues/1598
+[#1609]: https://github.com/ELEOptics/rumi/issues/1609
 [#1610]: https://github.com/ELEOptics/rumi/issues/1610
+[#1613]: https://github.com/ELEOptics/rumi/issues/1613
 [#1615]: https://github.com/ELEOptics/rumi/issues/1615
+[#1616]: https://github.com/ELEOptics/rumi/issues/1616
 [#1629]: https://github.com/ELEOptics/rumi/issues/1629
 [#1685]: https://github.com/ELEOptics/rumi/issues/1685
 [#1688]: https://github.com/ELEOptics/rumi/issues/1688
@@ -396,10 +396,10 @@ One bullet per entry (bare lines render as one paragraph).
 [#1694]: https://github.com/ELEOptics/rumi/issues/1694
 [#1695]: https://github.com/ELEOptics/rumi/issues/1695
 [#1696]: https://github.com/ELEOptics/rumi/issues/1696
-[#1700]: https://github.com/ELEOptics/rumi/issues/1700
 [#1699]: https://github.com/ELEOptics/rumi/issues/1699
-[#1706]: https://github.com/ELEOptics/rumi/issues/1706
+[#1700]: https://github.com/ELEOptics/rumi/issues/1700
 [#1703]: https://github.com/ELEOptics/rumi/issues/1703
+[#1706]: https://github.com/ELEOptics/rumi/issues/1706
 [#1707]: https://github.com/ELEOptics/rumi/issues/1707
 [#1708]: https://github.com/ELEOptics/rumi/issues/1708
 [#1709]: https://github.com/ELEOptics/rumi/issues/1709
@@ -408,3 +408,6 @@ One bullet per entry (bare lines render as one paragraph).
 [#1712]: https://github.com/ELEOptics/rumi/issues/1712
 [#1713]: https://github.com/ELEOptics/rumi/issues/1713
 [#1714]: https://github.com/ELEOptics/rumi/issues/1714
+[#1715]: https://github.com/ELEOptics/rumi/issues/1715
+[#696]: https://github.com/ELEOptics/rumi/issues/696
+[#94]: https://github.com/ELEOptics/rumi/issues/94
