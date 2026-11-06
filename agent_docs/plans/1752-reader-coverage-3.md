@@ -239,6 +239,7 @@ holds the final rate. Proves: O4, O5
   it gets flagged as 'healed' and the report documents which curves, and by how much. What is your critique of this plan?
 - 2026-11-06 [#1771] (user): healed-apart
 - 2026-11-06 headless: ADR-0041 accepted as `healed-apart` on [#1771]'s answer, before the amendment ([#1747]) reads it (row: superseding an ADR, user: decided on [#1771]); O4 and M3's items wait for the CR the plan provides.
+- 2026-11-06 [#1773] (user): approve
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -273,6 +274,8 @@ holds the final rate. Proves: O4, O5
 [#1767]: https://github.com/ELEOptics/rumi/issues/1767
 [#1768]: https://github.com/ELEOptics/rumi/issues/1768
 [#1770]: https://github.com/ELEOptics/rumi/issues/1770
+[#1771]: https://github.com/ELEOptics/rumi/issues/1771
+[#1773]: https://github.com/ELEOptics/rumi/issues/1773
 [#1771]: https://github.com/ELEOptics/rumi/issues/1771
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
