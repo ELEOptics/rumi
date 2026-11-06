@@ -1,6 +1,6 @@
 # Plan [#1772]: Delaunay refinement
 
-Status: draft
+Status: approved 2026-11-06
 Branch: `plan/1772-delaunay-refinement` PR: pending Depends on: plan [#1310] (done) Roadmap: `agent_docs/roadmap.md`, row AB
 
 ## Problem
@@ -8,8 +8,9 @@ Branch: `plan/1772-delaunay-refinement` PR: pending Depends on: plan [#1310] (do
 `rumi_mesh_tet::recover` (row W, plan [#1310]) gives a conforming Tet4 mesh of each fixture solid, but its tets are raw:
 on the triplet lenses 88 to 92% of them are above a radius-edge ratio of 2 (Baseline, below). Row AB refines that mesh by
 Delaunay refinement (spec E4-08: Shewchuk 1998; Cheng, Dey and Shewchuk 2012 ch. 8), so "Volume mesher" (E4-09 slivers,
-E4-10 to E4-12) has quality meshes to work on toward R6. The row freezes the boundary: only interior points go in, so no
-Steiner point lands on an `opt:` face and two bonded solids keep their shared faces.
+E4-10 to E4-12) has quality meshes to work on toward R6. The row froze the boundary; the Baseline shows that a frozen
+boundary keeps most boundary tets of the bar, both barrels and the Image Plane above any bound, and the user chose `split`
+([#1774]): encroached boundary subsegments and subfacets are split, each new boundary node reported with its tag.
 
 ## Ground truth
 
@@ -78,55 +79,117 @@ refinement; the row builds on V's and W's code, as the row says.
 
 ## Outcomes
 
-Proposed; the escalation's answer decides the exception and O2's bar clause.
+The user's `split` on \[#1774\]: the boundary is not frozen. `refine` splits encroached boundary subsegments and subfacets
+(Shewchuk 1998; Cheng, Dey and Shewchuk 2012 ch. 8), so a boundary triangle above the bound is split, not excepted, and
+each new boundary node is reported with its tag, as `recover`'s Steiner points are (ADR-0038).
 
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
 | O1 | Spec E4-08 approved | given `agent_docs/specs/E4-08-delaunay-refinement.md` / when the user reads it on its issue / then the user approves it (ADR-0012) | `user` approval on the spec's issue | the spec issue's approval comment |
-| O2 | The bar refines | given `recover`'s output of `bar.step` / when `rumi_mesh_tet::refine` with the spec's bound and a maximum edge length / then it terminates under the cap, the mesh passes `Check::ALL` and the constrained Delaunay check, its boundary equals the input's as node triples per tag, and no tet is above the bound or has an edge longer than the maximum outside the input-derived exception | `property` Cheng, Dey and Shewchuk 2012 ch. 8 (the bound) with `rumi-validate`'s checkers; `closed-form` the exception on the bar's 12 triangles | `crates/rumi-mesh-tet/tests/refinement.rs::bar_refines` |
-| O3 | The triplet and the Cooke refine | as O2 on each `triplet.step` solid and each Cooke solid, the cap 4 times Gmsh's node count on the solid at the same maximum edge length | `property` as O2; `reference` Gmsh 4.15.2 `mesh_step` (the cap only, R6's `reference`) | `refinement.rs::fixture_solids_refine` |
+| O2 | The bar refines | given `recover`'s output of `bar.step` (as plan [#1310]'s O2 reads it) / when `rumi_mesh_tet::refine` with the spec's default bound, a maximum edge length of 10 mm and a node cap of 4 times Gmsh's node count on the bar at mesh size 10 mm (the spec's Facts) / then it returns `Ok` under the cap; the mesh passes `Check::ALL` and `Check::ConstrainedDelaunay` (E4-02: every face of two tets that is not a boundary face is locally Delaunay); its boundary refines the input's: per tag the area equals the input's, every boundary node is an input node or a reported Steiner point, each Steiner point is a node of a boundary triangle of its tag and lies on an input triangle of that tag (within `COINCIDENT`); no tet is above the bound and no edge longer than 10 mm; the input-derived exception is empty | `property` Cheng, Dey and Shewchuk 2012 ch. 8 (radius-edge bound above 2, encroachment) with `rumi-validate`'s checkers; `closed-form` the bar's angles are all 90°, so its exception is empty; `fixture` spec E4-08's Facts (Gmsh 4.15.2 node count, the cap only) | `crates/rumi-mesh-tet/tests/refinement.rs::bar_refines` |
+| O3 | The triplet and the Cooke refine | as O2 on each `triplet.step` solid and each Cooke solid (every `opt:` tag renamed as plan [#1310]'s O3), at a maximum edge length of 1 mm and a cap of 4 times Gmsh's node count on that solid alone at mesh size 1 mm (the spec's Facts: each solid meshed by itself, since `mesh_step`'s Cooke heal sidecar drops Lens 2 and the Image Plane and cuts the Barrel); no tet above the bound outside the input-derived exception (the spec's rule, computed from the input alone); the exception's share and the Steiner points per tag are printed | `property` as O2; `fixture` spec E4-08's Facts (Gmsh 4.15.2 node counts, the cap only, R6's `reference`) | `refinement.rs::fixture_solids_refine` |
 
 ## Non-goals
 
-- Sliver removal, min dihedral above 15°, E4-10–E4-12 and ADR-0005's verdict: row "Volume mesher" (3D Delaunay bounds
-  radius-edge, never dihedral).
-- Cross-solid conformity at bonded interfaces: the frozen boundary keeps each solid's faces; matching two solids' copies of
-  a face is "Volume mesher"'s.
-- A new `rumi-core::tolerance` constant or an ADR (the row's independence of plan [#1752]).
+- Sliver removal, min dihedral above 15°, E4-10 to E4-12 and ADR-0005's verdict: row "Volume mesher" (3D Delaunay bounds
+  radius-edge, never dihedral, `04-meshing.md`).
+- Cross-solid conformity at bonded interfaces: two solids refined one at a time split a shared face differently. Each
+  point is reported with its tag, so "Volume mesher" can mirror them; ADR-0038 already records that recovery does not.
+- Projecting boundary Steiner points onto the B-rep: a point stays on its input triangle (no B-rep in the API), as
+  ADR-0038's are; E4-10's.
+- A new `rumi-core::tolerance` constant (`tolerance.rs` is on plan [#1752], [#1766]), a new `rumi-predicates` function
+  (Constraints) and a new ADR number (Decisions).
+- A graded sizing field: radius-edge refinement grades from the boundary by itself (the row, finding 1).
+- A live Gmsh call in the test: the cap is recorded once in the spec's Facts (no `rumi-mesh-gmsh` dev-dependency, no
+  `Cargo.lock` change).
 
 ## Existing issues
 
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
-| [#1722] | absorb (proposed) | refinement inserts through a constrained cavity; the fix (refuse to expand across a working-surface triangle) is the same rule, if the spec puts it in `cavity.rs` |
-| [#1280] | related (proposed) | absorbed only if `insert` is rewritten, with the user's `tests-changed-approved` label (ADR-0011) |
+| [#1722] | related | `refine` floods the store `recover` keeps (`constrained.rs`), with walls; `cavity.rs`, the recovery cavity of [#1722], is not edited |
+| [#1280] | related | `refine` adds a walled insertion beside `insert`, not a rewrite of it, so no committed assertion changes |
 | [#1294] | related | `tolerance.rs` is on plan [#1752] ([#1766]) |
-| [#1719], [#1720], [#1721], [#1723], [#1340], [#1341] | related | files AB does not edit (`recover.rs`, `patch.rs`, `segment.rs`'s placement: review 2026-11-06 finding 2) |
+| [#1719], [#1720], [#1721], [#1723], [#1340], [#1341] | related | `recover.rs` gains only a kept field (no behaviour, no edit to the blocks [#1341] names, nor to placement, planarize or cost); `patch.rs` and `segment.rs` are read, not edited (review 2026-11-06 finding 2) |
 | [#1752] | related | plan AA on MacMini1; no shared file |
 
 ## Constraints and assumptions
 
-- Input `Recovered` (one region, its `boundary` per tag, its `patches`); output a `VolumeMesh` with the same boundary and
-  tags. No B-rep in the API.
-- Every topological decision through `rumi-predicates` (`orient3d`, `insphere`); no new predicate.
-- The bound is a dimensionless quality target kept in the crate, as `DEFAULT_FACE_BUDGET` is; the maximum edge length a
-  caller argument with no default.
+- Input `&Recovered`; output `Refined { mesh, steiner, exception }`, `steiner: Vec<Steiner>` (`recover`'s type, in
+  insertion order), the mesh's tags kept. No B-rep in the API. A point on a subsegment between two tags is reported
+  once, under the rule the spec states; O2's check accepts any tag of the boundary triangles it is a node of.
+- The store: `recover` keeps its pre-carve `Triangulation` (ghost shell and exterior tets intact, Shewchuk's setting) and
+  its working-surface triangles in a crate-private field of `Recovered`, so `refine` reuses `locate`, `insphere_sos`,
+  `flip23` and `flip32` and carves at the end. `Recovered`'s public fields are unchanged.
+- A subfacet is a boundary triangle inside its `RecoveredPatch` (ADR-0040); a subsegment an edge of a patch outline. A
+  point put on a subfacet is on that wall by construction (the subfacet split is the one chosen, not a predicate's
+  answer): both sides are flooded. An `f64` circumcentre is not exactly in a tilted patch's plane, so in-plane Delaunay
+  decisions use `insphere` with a tet apex off the plane (exact: that sphere meets the plane in the circumcircle), never
+  a new `incircle`.
+- Every topological decision through `rumi-predicates`. ADR-0007 reads "All kernel and mesher decisions call these";
+  encroachment (inside a subsegment's diametral ball or a subfacet's equatorial ball, whose centres are constructed, so
+  no `insphere` on input points decides it exactly) only chooses which point goes in, and is computed in `f64`, as
+  `segment.rs::split_point`'s diametric-ball test already is (W, reviewed). The spec records this as its decision (O1:
+  the user approves it): a misjudged encroachment costs a point or a split, never validity (the flood decides by
+  `insphere_sos` and checks each cavity facet by `orient3d`), and the cap bounds any ping-pong.
+- The radius-edge bound is a dimensionless crate newtype with a crate default (above 2, the spec's value); the maximum
+  edge length `Option<Length>` and the node cap caller arguments with no default (ADR-0009).
+- `refine` runs the `rumi-validate` debug hook once per call, as `tetrahedralize` does, and returns
+  `TetError::NotDelaunay` when its input fails the constrained check after the restoring step (before M2 lands, with no
+  restoring step, on the four Cooke solids of Baseline point 2), never a mesh from a non-Delaunay cavity.
 
 ## Decisions
 
-Pending the escalation. No ADR planned (the row).
+- ADR-0007, ADR-0009, ADR-0011, ADR-0012, ADR-0021 (`Check::ALL` stays the six mesh checks), ADR-0038, ADR-0040.
+- No new ADR number (plan [#1752] holds ADR-0041). ADR-0038 gains an amendment, as its 2026-11-01 one: `refine` splits
+  protected subfacets and subsegments by Shewchuk's rule, each reported with its tag, recording the user's `split` on
+  [#1774] (whose Options row named ADR-0038's last-resort rule).
+- Core changes, approved with this plan: the ADR-0038 amendment (`agent_docs/adr/`). Everything else is additive: a
+  `Check` variant of a `#[non_exhaustive]` enum (its in-crate `Display` match gains an arm; not in `Check::ALL`, so
+  ADR-0021's pinned tests are untouched), `TetError` variants (`#[non_exhaustive]`), and `refine`; phos-core consumes
+  neither crate.
 
 ## Milestones
 
-Written after the escalation's answer.
+### M1: The bar refines GitHub: `P1772 M1: The bar refines`
+
+Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints
+`bar: nodes 8 -> <n> (cap <c>), tets above <b> 6 -> 0, steiner <tag>: <k> ..., max edge <l> mm` and writes
+`target/refine/bar.vtk`, rendered by `tools/render/render.py`. Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1779] | Spec E4-08 \[SPEC\]: refinement on `Recovered` with boundary splits: the bound's value (above 2) and its termination argument; the queue (encroached subsegments, then subfacets, then tets; a rejected circumcentre splits what it encroaches); subsegment splits by Shewchuk's midpoint and concentric shells about an acute vertex at the spec's angle (90°, not `acute_vertices`' 60°); subfacet split at the circumcentre on its wall (outside its patch or encroaching a subsegment: split that); the store and the walled flood (Constraints); the restoring step and its failure (`NotDelaunay`); the input-derived exception at the same angles; the Steiner tag rule; the `Refined` API and errors; the f64 encroachment decision; the gate-time budget. Facts, by scratch tests: the exception's share per solid, and Gmsh 4.15.2's node count on each solid alone (bar at 10 mm, the others at 1 mm). It also writes the ADR-0038 amendment and adds Shewchuk 1998 to `07-references.md`. The user approves it on its issue | forced (ADR-0012: a `[SPEC]` item writes its spec first, from `agent_docs/specs/TEMPLATE.md`); the cap recorded in Facts because `mesh_step` meshes the Cooke healed (two solids dropped, the Barrel cut) and the exception measured before the spec fixes it so the user approves on the numbers; considered computing the cap live in the test, which has no count for Lens 2 and the Image Plane | `agent_docs/specs/E4-08-delaunay-refinement.md`, `agent_docs/adr/0038-steiner-points-on-protected-tags.md`, `agent_docs/knowledge/07-references.md` | none (spec); its Facts hold the measurements and their commands |  |
+| [#1780] | O2 acceptance test, skipped, with the boundary-refines helper (per tag area, nodes are input or Steiner, each Steiner point on an input triangle of its tag and a node of a triangle of its tag) | forced (`workflow.md`, TDD: the first item writes them skipped); a new helper beside `replay_patches` because that one matches Steiner points to segments only and `refine` also puts them inside patches; considered extending `replay_patches`, which plan [#1310]'s O3 reads (ADR-0011) | `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/tests/surface/mod.rs` | `bar_refines` (ignored); helper tests: the bar's recovered boundary passes with no Steiner point; a hand-split square passes, and fails with one point moved off its plane | [#1779] |
+| [#1781] | Constrained Delaunay check (E4-02): `Check::ConstrainedDelaunay` and `constrained_delaunay(&VolumeMesh) -> Report`, beside `Check::ALL`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`), from V's `locally_delaunay`; `rumi-validate`'s README lists it | a `Check` variant beside `Check::ALL` because it reports through `Report` and `Violation` as the other checks do, and ADR-0021 keeps `Check::ALL` to the invariants of every `VolumeMesh` (Gmsh's meshes need not be Delaunay); considered a free function returning `Result<(), String>` like V's helper, which `refine`'s debug hook could not report | `crates/rumi-validate/src/delaunay.rs`, `crates/rumi-validate/src/lib.rs`, `crates/rumi-validate/README.md` | `crates/rumi-validate/tests/delaunay.rs`: V's bipyramid (the non-locally-Delaunay pair fails, the flipped triple passes), and the pair passes when the shared face is a boundary face | [#1779] |
+| [#1782] | Keep the store: `recover` keeps its pre-carve `Triangulation` and working-surface triangles in a crate-private field of `Recovered`; `carve` of the kept store gives `mesh`'s tets | forced (the store, Constraints: `locate` and the flips need the closed triangulation with ghosts, which the carved `VolumeMesh` is not); considered a new store built from `Recovered.mesh` with walls, which needs its own walk and flips because `locate` and `flip.rs` assume a closed convex shell | `crates/rumi-mesh-tet/src/recover.rs` | inline: on the bar, the kept store carved again equals `r.mesh.tets` | [#1779] |
+| [#1783] | Walled insertion: `insert_walled(p, from)` on the store: the walk from tet `from` toward `p` stops at a wall (that subfacet is encroached), the cavity floods by `insphere_sos` without crossing a wall, each cavity facet is checked visible from `p` by `orient3d`; it returns the encroached subsegments and subfacets (f64 balls) instead of inserting when any is | a walled flood beside `Triangulation::insert` because `insert` floods through every face and its committed tests pin it ([#1280]); considered a wall flag in `insert_at`, which edits its hot path for every caller | `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/src/lib.rs` | inline: an interior point of the bar goes in and the carved mesh passes `Check::ALL`; a point inside a subfacet's equatorial ball is refused with that subfacet; a point past a wall leaves the exterior untouched | [#1782] |
+| [#1784] | Boundary splits: a subsegment split (Shewchuk's midpoint, concentric shells about an acute vertex) and a subfacet split (circumcentre on its wall; its patch kept Delaunay in its plane by flips decided by `insphere` with an off-plane apex), each through the walled insertion, each reported as a `Steiner` | Shewchuk's split points because his termination argument needs them; considered reusing `split_point`, which is Si's recovery rule (a node in the ball, else the midpoint) with no shells, and degenerates to midpoints when the encroacher is a rejected circumcentre | `crates/rumi-mesh-tet/src/subdivide.rs` | inline: one of the bar's 10 x 100 mm triangles split at its circumcentre gives triangles of its tag whose areas sum to it; a subsegment split is a node of both its patches; a shell split near a 45° vertex lands at a power-of-two distance | [#1783] |
+| [#1785] | `refine` driver and unskip O2: `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>` with `DEFAULT_RADIUS_EDGE`; the queue; `TetError::NodeCap` past the cap and `NotDelaunay` on a non-Delaunay input; the carve at the end; the debug hook; O2's test prints the demo line and writes `target/refine/bar.vtk`; the crate README gains `refine` | forced (spec E4-08's queue and API); one driver because the spec's order is the termination argument; the unskip in this item because nothing else lands after it in M1; considered tets first and encroachment repaired after, which the termination proof does not cover | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/README.md` | `bar_refines`; inline: a regular tet needs no point; V's bipyramid pair in a box returns `NotDelaunay` | [#1784], [#1781], [#1780] |
+
+### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
+
+Demo: `cargo test --release -p rumi-mesh-tet --test refinement fixture_solids_refine -- --nocapture` prints, per solid,
+`<solid>: nodes <n> (cap <c>), tets above <b> <before> -> <after>, exception <k> (<p>%), steiner <tag>: <k> ..., min dihedral <d>°, <s> s` and writes `target/refine/<solid>.vtk`; a lens's `opt:` face rendered by `tools/render/render.py`.
+Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#1786] | O3 acceptance test, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-mesh-tet/tests/refinement.rs` | `fixture_solids_refine` (ignored) | [#1785] |
+| [#1787] | Delaunay-restoring step: before refinement, flip the faces of two interior tets that are not locally Delaunay (`flip23`, `flip32` on the store; a wall never flipped) under the spec's flip cap; what remains is `NotDelaunay` | flips on the kept store because `flip.rs` already keeps it valid; considered Shewchuk's own route, a constrained Delaunay tetrahedralization by walled re-insertion of the nodes, which rebuilds what `recover` built for the 1 to 9 faces Baseline point 2 counts | `crates/rumi-mesh-tet/src/restore.rs`, `crates/rumi-mesh-tet/src/refine.rs` | inline: V's bipyramid pair in a box becomes the triple and refines; Cooke Lens 1's store passes `constrained_delaunay` after it | [#1785] |
+| [#1788] | Input-derived exception: the spec's rule (facet pairs and segment pairs meeting below its angle) computed from `Recovered` alone, the tets it covers returned in `Refined.exception` and skipped by the queue | forced (spec E4-08; the row's exception, finding 5); its own angle test at the spec's 90° because `acute_vertices` is Si's 60°; computed from the input because the oracle must not be the code's output; considered a threshold argument on `acute_vertices`, which edits `segment.rs` (finding 2) | `crates/rumi-mesh-tet/src/refine.rs` | inline: empty on the bar; on a wedge of two facets at 60° it holds the tets on their shared edge | [#1787] |
+| [#1789] | Unskip O3 acceptance test; the measured line (per solid: nodes, cap, exception share, seconds) in the crate README; a quirk found in `agent_docs/knowledge/11-quirks.md` | forced (`workflow.md`, TDD: the last item unskips them; `CLAUDE.md`: capture learning in the same item) | `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/README.md` | `fixture_solids_refine` | [#1786], [#1787], [#1788] |
 
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
-| The frozen boundary floors the quality of the boundary tets (Baseline, point 1) | the exit is unreachable as written | escalated before the plan is finished |
-| `recover`'s output is not constrained Delaunay on four Cooke solids | the restoring step is needed | the spec writes it (the row's conditional) |
-| The lenses' µm edges grade the refinement | the cap fires on the lenses | the kill row (AB / R6) |
+| Curved faces are many one-triangle patches whose edges meet near 60°, under the spec's 90° | the exception exceeds 5% on a lens (the kill row AB / R6) | the spec item measures the exception per solid before the spec fixes it, so the user approves on the numbers (O1) |
+| The lenses' 5.5 to 8.1 µm edges grade the refinement | the cap fires on a lens | the kill row (AB / R6); the cap is Gmsh's count on the solid alone |
+| f64 encroachment misjudges a point at a ball's surface | a needless or a missed split, never an invalid mesh | the spec's recorded decision (Constraints) |
+| The restoring flips cycle or stall on a Cooke solid | `NotDelaunay`, O3 red | the spec's flip cap; a CR on the restoring step is the kill row's first trigger |
+| `recover` (23 s on lens1, release) and refinement in the debug gate | `--fast` on `rumi-mesh-tet` grows by minutes | the spec's gate-time budget; O3 recovers each solid once |
+| Two bonded solids split a shared face differently | a non-conforming assembly | Non-goals: "Volume mesher", from the per-tag Steiner report |
 
 ## Change log
 
@@ -136,6 +199,21 @@ Written after the escalation's answer.
   radius-edge (8 of the bar's 12 triangles, 56 to 99% on three solids); the row's exit is the user's, escalated before
   the plan is finished.
 - 2026-11-06 [#1774] (user): split
+- 2026-11-06 headless: `split` scoped as Shewchuk's boundary splits on `recover`'s patches (ADR-0040) with each point
+  reported as a `Steiner` with its tag; no new ADR number (an ADR-0038 amendment records [#1774]), no new predicate
+  (encroachment chooses a point, not topology; the spec records it), no new tolerance (row: Choose, add or reorder rows).
+- 2026-11-06 headless: plan critic (fable) findings applied: the cap is recorded in the spec's Facts from Gmsh on each
+  solid alone, since `mesh_step`'s heal sidecar drops Cooke Lens 2 and the Image Plane and cuts the Barrel (1, 11, 14);
+  Shewchuk's midpoint and concentric shells, not `split_point` (2, 18); the exception's own 90° test, not
+  `acute_vertices`' 60° (3); the store is `recover`'s pre-carve `Triangulation`, kept in `Recovered` (4, 17); on-wall
+  insertion by construction and in-plane Delaunay by `insphere` with an off-plane apex (5); the Steiner tag rule (6);
+  `NotDelaunay` until the restoring step, and the flood checks cavity facets by `orient3d` (7, 8); ADR-0007's sentence
+  cited and the f64 rule made the spec's decision (9); the roadmap row amended at publish (10); demo VTK and print lines
+  (12, 21); the ADR-0038 amendment (13); Shewchuk 1998 in `07-references.md` (14d); the `Display` arm (15); the gate-time
+  budget (16); restoring by Shewchuk's re-insertion named and ruled out (20); O2's unskip merged into the driver (22).
+  Rejected: none (row: Choose, add or reorder rows).
+- 2026-11-06 headless: plan approved, 11 work items in 2 milestones; no contested Approach cell (row: Choose, add or
+  reorder rows).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -151,3 +229,14 @@ Written after the escalation's answer.
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
+[#1779]: https://github.com/ELEOptics/rumi/issues/1779
+[#1780]: https://github.com/ELEOptics/rumi/issues/1780
+[#1781]: https://github.com/ELEOptics/rumi/issues/1781
+[#1782]: https://github.com/ELEOptics/rumi/issues/1782
+[#1783]: https://github.com/ELEOptics/rumi/issues/1783
+[#1784]: https://github.com/ELEOptics/rumi/issues/1784
+[#1785]: https://github.com/ELEOptics/rumi/issues/1785
+[#1786]: https://github.com/ELEOptics/rumi/issues/1786
+[#1787]: https://github.com/ELEOptics/rumi/issues/1787
+[#1788]: https://github.com/ELEOptics/rumi/issues/1788
+[#1789]: https://github.com/ELEOptics/rumi/issues/1789
