@@ -21,9 +21,9 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
-| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
+| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
-| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational` and `apex`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
+| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex` and `octant`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -119,6 +119,16 @@ python3 apex.py
 A solid cone with radius 0 at its placement (the apex at the origin) growing to 5 mm at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 5)`); Gmsh writes a `CONICAL_SURFACE` of radius 0 (plan #1569, O2). As `boss.py`: the script renames the lone `PRODUCT` to `apex` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `apex.step`: SHA-256 `4e63191892a1e4a3e82514d98169fbdaef8646f9b4e6da8abdec20d55572cdb4`.
 `apex.oracle.json` and `apex.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 octant.py
+```
+
+The sphere octant x, y, z >= 0 of radius 5 mm at the origin (`addSphere(0, 0, 0, 5, 1, 0, pi/2, pi/2)`): a spherical patch with a vertex at its pole (0, 0, 5) and three planar quarter-discs (plan #1752, O2, case A). As `apex.py`: the script renames the lone `PRODUCT` to `octant` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `octant.step`: SHA-256 `8e036ab2350c624496fa6c206fddc2056e6344b7aa6d51fba783f98d711e5027`.
+`octant.oracle.json` and `octant.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
 ### `step/nist/`
 

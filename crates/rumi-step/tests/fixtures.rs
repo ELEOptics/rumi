@@ -515,3 +515,49 @@ fn apex_fixture_is_a_cone_to_its_apex() {
             .unwrap();
     assert_eq!(mass.volumes.len(), 1);
 }
+
+/// Plan #1752 O2, case A: a sphere octant (Gmsh `occ` `addSphere`, `fixtures/step/octant.py`) whose patch has a vertex
+/// at its pole reads: face and edge counts, bbox, area and volume match the `step_import` records, and it validates.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/octant.oracle.json`, `octant.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1755: case A unmapped"]
+fn octant_matches_the_oracle() {
+    let stem = "octant";
+    let model = read_solids(stem);
+    for s in &model.solids {
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "{stem}: {report}");
+    }
+    let r = record(stem);
+    let summary = model.summary().unwrap();
+    assert_eq!(summary.free_curves, 0, "{stem}");
+    assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+    let tol = ORACLE_BBOX.length().value();
+    let v = &r.volumes[0];
+    let s = &summary.solids[0];
+    let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+    assert_eq!(s.faces, v.faces, "{stem}: faces");
+    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    for a in 0..3 {
+        assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
+        assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
+    }
+    let text = std::fs::read_to_string(fixtures().join(format!("{stem}.mass.json"))).unwrap();
+    let mass: MassRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(model.solids.len(), mass.volumes.len(), "{stem}");
+    let m = &mass.volumes[0];
+    let got = mass_of(
+        &model.solids[0].brep,
+        model.solids[0].brep.solid_ids().next().unwrap(),
+    );
+    let want = Mass {
+        area: m.area,
+        volume: m.volume,
+        centroid: m.centroid,
+    };
+    assert!(
+        mass_within(&got, &want, MASS_OCCT_REL.ratio().value()),
+        "{stem}: {got:?} vs {want:?}"
+    );
+}
