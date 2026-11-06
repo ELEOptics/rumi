@@ -725,7 +725,6 @@ fn cylinder_file_matches() {
 
 /// O3 (plan 1569): every file of the committed tier scores `Matched` and every solid's `validate()` passes.
 #[test]
-#[ignore = "#1587: M3 reads the tori, the off-surface edges and the declared uncertainty"]
 fn committed_tier_matches() {
     // oracle: reference OCCT through `step_import`, the records beside each file of `fixtures/step/nist/`
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist");
@@ -751,7 +750,6 @@ fn committed_tier_matches() {
 /// read at `IMPORT_BOOLEAN` it is `Matched` and no edge tolerance passes the declared value. The same file with
 /// the declared uncertainty edited to 1e-3 mm, below the gap, refuses `PcurveFit`.
 #[test]
-#[ignore = "#1587: M3 reads the tori, the off-surface edges and the declared uncertainty"]
 fn off_surface_edges_widen_within_the_uncertainty() {
     // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_01_asme1_rd.stp`;
     // metamorphic: the declared uncertainty edited below the gap
