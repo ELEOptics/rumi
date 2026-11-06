@@ -1806,21 +1806,12 @@ impl Solid<'_> {
             return Ok(None);
         };
         // A sphere's cap is a rim about the axis; any other rim is no cap and is left whole.
-        if matches!(q.shape, Shape::Sphere(_))
-            && !matches!(self.closed_edge(rim.edge)?, Some((_, _, c)) if self.about_axis(q, &c)?)
-        {
+        let Some((_, pr, c)) = self.closed_edge(rim.edge)? else {
+            return Ok(None);
+        };
+        if matches!(q.shape, Shape::Sphere(_)) && !self.about_axis(q, &c)? {
             return Ok(None);
         }
-        const E: &str = "EDGE_CURVE";
-        let ps = entity(self.ix, rim.edge, E)?;
-        let (from, to) = (
-            Geometry::reference(rim.edge, E, ps, 1)?,
-            Geometry::reference(rim.edge, E, ps, 2)?,
-        );
-        if from != to {
-            return Ok(None);
-        }
-        let (_, pr) = self.vertex(from)?;
         let turn = wrap(-q.angle(pr));
         if q.lateral(pr) * turn.abs() <= self.tol.length().value() {
             return Ok(None);
@@ -3885,6 +3876,55 @@ END-ISO-10303-21;
         let curve =
             circle_arc_3d(&torus, Length::new(300.0), Param::new(0.0), Param::new(TAU)).unwrap();
         assert!(solid_over(&g).about_axis(&q, &curve).unwrap());
+    }
+
+    #[test]
+    fn apex_rim_split_leaves_a_rim_of_two_vertices_whole() {
+        // oracle: the rule of `apex_rim_split` before CR #1732 (plan #1569, #1683): the rim is one closed edge,
+        // so fixture boss.step's EDGE_CURVE #57, which runs between two different vertices (#58 and #60), is
+        // no rim and gives no split, for a cone and for a sphere.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let frame = rumi_nurbs::Frame {
+            origin: Point3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let bounds = [Bound {
+            declared_outer: true,
+            trims: vec![RawTrim {
+                edge: 57,
+                forward: true,
+            }],
+        }];
+        for shape in [
+            Shape::Cone(Length::new(0.0), Param::new(0.5)),
+            Shape::Sphere(Length::new(5.0)),
+        ] {
+            let q = Quadric::new(shape, frame);
+            assert!(
+                solid_over(&g)
+                    .apex_rim_split(&q, &bounds)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
