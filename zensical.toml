@@ -25,5 +25,6 @@ nav = [
     { "ADR-0033 Rational B-splines read" = "adr/0033-rational-bsplines-read.md" },
     { "ADR-0034 Corpus tiers" = "adr/0034-corpus-tiers.md" },
     { "ADR-0037 Import uncertainty ceiling" = "adr/0037-import-uncertainty-ceiling.md" },
+    { "ADR-0041 Import report and ceiling" = "adr/0041-import-report-and-ceiling.md" },
   ] },
 ]
