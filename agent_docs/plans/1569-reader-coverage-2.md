@@ -162,7 +162,7 @@ Demo: `cargo test -p rumi-step --test corpus -- cylinder_file_matches` green (CT
 | [#1656] | `about_axis` scales the torus height test by `v_scale` (review M2 round 2, finding 2) | `(q.coords(p)[1] - h0).abs() * q.v_scale() > tol`, because the torus's `v` is the tube angle in radians and `seam_point` already scales it; considered a torus-only branch (the cylinder's `v_scale` is 1) | `crates/rumi-step/src/topology.rs` | a circle off the axis on a fat torus, within tolerance in radians but not in mm, is not about the axis | [#1655] |
 | [#1657] | `band_guard` test's oracle line cites plan item [#1647] (review M2 round 2, finding 3) | the `// oracle:` line names plan #1569 item [#1647], because the spec's band bullet does not say "about the axis"; considered adding it to the spec (Core, the user's) | `crates/rumi-step/src/topology.rs` | none (a comment; no assertion) | [#1656] |
 
-### M3: Tori, off-surface edges and the scoreboard GitHub: `P1569 M3: Tori, off-surface edges and scoreboard`
+### M3: Tori, off-surface edges and the scoreboard ✅ done 2026-11-05 GitHub: `P1569 M3: Tori, off-surface edges and scoreboard`
 
 Demo: `cargo test -p rumi-step --test corpus -- committed_tier_matches off_surface` green; the re-run in roadmap Facts.
 Proves: O3, O4, O5
@@ -289,6 +289,8 @@ Proves: O3, O4, O5
 - 2026-11-05 [#1742] (user): accept
 - 2026-11-05 headless: CRs [#1729] (spec E1-06) and [#1730] (spec E3-06 and `ORACLE_BBOX_TESS`'s comment) accepted on [#1741] and [#1742] (user) as [#1743] and [#1744] in M3; review M3 runs again once they land (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1743] (5e8b17b) and [#1744] (8a114b0) done; review M3 round 2: 0 blocking, 4 backlog. Backlog [#1748] (#4, one test file) into M3 (row: milestone acceptance within the plan); [#1745] (#1, changes [#1740]'s rule), [#1746] (#2, Core) and [#1747] (#3, Core) stay plain issues. M3 is reviewed again once [#1748] lands.
+- 2026-11-05 headless: [#1748] done (6e06e42); review M3 round 3: 0 blocking, nothing pulled in; its backlog finding filed as [#1749] (a stricter assertion edits a committed test).
+- 2026-11-05 headless: M3 accepted: O3 and O4 `reference` and O5 `measurement`, all machine oracles (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -453,3 +455,4 @@ Proves: O3, O4, O5
 [#1746]: https://github.com/ELEOptics/rumi/issues/1746
 [#1747]: https://github.com/ELEOptics/rumi/issues/1747
 [#1748]: https://github.com/ELEOptics/rumi/issues/1748
+[#1749]: https://github.com/ELEOptics/rumi/issues/1749
