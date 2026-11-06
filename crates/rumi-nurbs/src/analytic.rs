@@ -152,17 +152,33 @@ pub fn circle_arc_3d(
     start: Param,
     end: Param,
 ) -> Result<Curve3D, Error> {
+    ellipse_arc_3d(frame, radius, radius, start, end)
+}
+
+/// An ellipse arc about the frame's origin in its xy plane, semi-axis `major` along `x_axis` and
+/// `minor` along its `y` (either may be the longer), from eccentric angle `start` to `end`
+/// (point `o + major cos t x + minor sin t y`); the sweep is in `(0, 2 pi]`. Domain `[start, end]`.
+/// The unit arc's net scaled by the two radii with the circle's weights (affine invariance).
+pub fn ellipse_arc_3d(
+    frame: &Frame,
+    major: Length,
+    minor: Length,
+    start: Param,
+    end: Param,
+) -> Result<Curve3D, Error> {
     let (o, [x, y, _]) = axes(frame)?;
-    let r = check_radius(radius)?;
+    let rx = check_radius(major)?;
+    let ry = check_radius(minor)?;
     let a = unit_arc(start.value(), end.value())?;
     let pts = a
         .points
         .iter()
         .map(|p| {
+            let (u, v) = (rx * p[0], ry * p[1]);
             pt3([
-                o[0] + r * (p[0] * x[0] + p[1] * y[0]),
-                o[1] + r * (p[0] * x[1] + p[1] * y[1]),
-                o[2] + r * (p[0] * x[2] + p[1] * y[2]),
+                o[0] + u * x[0] + v * y[0],
+                o[1] + u * x[1] + v * y[1],
+                o[2] + u * x[2] + v * y[2],
             ])
         })
         .collect();
@@ -191,12 +207,14 @@ pub fn circle_arc_2d(
 }
 
 /// A ruled patch between two circles of radii `radius_at(h)` at axial heights `height.0 < height.1`,
-/// over `angle`. `u` is the angle, `v` the height.
+/// over `angle`. `u` is the angle, `v` the height. With `apex`, exactly one row has radius 0
+/// (a point), which is still an exact NURBS cone.
 fn ruled_patch(
     frame: &Frame,
     angle: (Param, Param),
     height: (Length, Length),
     radius_at: impl Fn(f64) -> f64,
+    apex: bool,
 ) -> Result<Surface, Error> {
     let (o, [x, y, z]) = axes(frame)?;
     let a = unit_arc(angle.0.value(), angle.1.value())?;
@@ -204,11 +222,17 @@ fn ruled_patch(
     check_range("height", h0, h1)?;
     let rows = [h0, h1];
     let mut radii = [0.0; 2];
+    let mut zero_rows = 0;
     for (r, &h) in radii.iter_mut().zip(&rows) {
         *r = radius_at(h);
-        if !(r.is_finite() && *r > 0.0) {
+        if apex && *r == 0.0 {
+            zero_rows += 1;
+        } else if !(r.is_finite() && *r > 0.0) {
             return Err(bad(format!("radius {r} at height {h} is not positive")));
         }
+    }
+    if apex && zero_rows != 1 {
+        return Err(bad("an apex patch needs radius 0 on exactly one row"));
     }
     let net = a
         .points
@@ -246,12 +270,13 @@ pub fn cylinder_patch(
     height: (Length, Length),
 ) -> Result<Surface, Error> {
     let r = check_radius(radius)?;
-    ruled_patch(frame, angle, height, |_| r)
+    ruled_patch(frame, angle, height, |_| r, false)
 }
 
 /// A cone patch about the frame's z axis: radius `radius` at height 0, growing by
 /// `tan(half_angle)` per unit height (the STEP convention); `half_angle` in `(-pi/2, pi/2)`.
-/// The radius must stay positive over `height`. `u` is the angle, `v` the height.
+/// `radius` is 0 or positive, and the radius must stay positive over `height` (a radius-0 cone patch
+/// stops short of its apex). `u` is the angle, `v` the height.
 pub fn cone_patch(
     frame: &Frame,
     radius: Length,
@@ -259,13 +284,34 @@ pub fn cone_patch(
     angle: (Param, Param),
     height: (Length, Length),
 ) -> Result<Surface, Error> {
-    let r = check_radius(radius)?;
+    let r = if radius.value() == 0.0 {
+        0.0
+    } else {
+        check_radius(radius)?
+    };
     let ha = half_angle.value();
     if !(ha.is_finite() && ha.abs() < FRAC_PI_2) {
         return Err(bad(format!("half angle {ha} is outside (-pi/2, pi/2)")));
     }
     let t = ha.tan();
-    ruled_patch(frame, angle, height, |h| r + h * t)
+    ruled_patch(frame, angle, height, |h| r + h * t, false)
+}
+
+/// A cone patch with its apex at the frame's origin: radius `height * tan(half_angle)`, so the
+/// apex row is a single point. `half_angle` is in `(-pi/2, pi/2)` and not 0; `height` must have the
+/// apex (0) at exactly one end and the radius positive at the other. `u` is the angle, `v` the height.
+pub fn apex_cone_patch(
+    frame: &Frame,
+    half_angle: Param,
+    angle: (Param, Param),
+    height: (Length, Length),
+) -> Result<Surface, Error> {
+    let ha = half_angle.value();
+    if !(ha.is_finite() && ha.abs() < FRAC_PI_2) {
+        return Err(bad(format!("half angle {ha} is outside (-pi/2, pi/2)")));
+    }
+    let t = ha.tan();
+    ruled_patch(frame, angle, height, |h| h * t, true)
 }
 
 /// A sphere patch of `radius` about the frame's origin: `u` the longitude over `longitude`
@@ -277,7 +323,6 @@ pub fn sphere_patch(
     longitude: (Param, Param),
     latitude: (Param, Param),
 ) -> Result<Surface, Error> {
-    let (o, [x, y, z]) = axes(frame)?;
     let r = check_radius(radius)?;
     let (l0, l1) = (latitude.0.value(), latitude.1.value());
     if l0 < -FRAC_PI_2 || l1 > FRAC_PI_2 {
@@ -285,8 +330,42 @@ pub fn sphere_patch(
             "latitude [{l0}, {l1}] is outside [-pi/2, pi/2]"
         )));
     }
-    let lon = unit_arc(longitude.0.value(), longitude.1.value())?;
-    let lat = unit_arc(l0, l1)?;
+    revolved_arc_patch(frame, 0.0, r, longitude, latitude)
+}
+
+/// A torus patch about the frame's z axis: tube circle of radius `minor` centred `major` from the
+/// axis. `u` is the angle about `z_axis` over `angle` (radians from `x_axis`), `v` the tube angle
+/// over `tube` (radians from the xy plane, outward at 0); each sweep is in `(0, 2 pi]`. `major`
+/// must exceed `minor`.
+pub fn torus_patch(
+    frame: &Frame,
+    major: Length,
+    minor: Length,
+    angle: (Param, Param),
+    tube: (Param, Param),
+) -> Result<Surface, Error> {
+    let big = check_radius(major)?;
+    let small = check_radius(minor)?;
+    if big <= small {
+        return Err(bad(format!(
+            "major radius {big} does not exceed minor radius {small}"
+        )));
+    }
+    revolved_arc_patch(frame, big, small, angle, tube)
+}
+
+/// A8.1 net shared by the sphere and the torus: the arc of radius `r` about `(offset, 0)` in the
+/// meridian half plane (`rho = offset + r q[0]`, `z = r q[1]`) revolved about the frame's z axis.
+fn revolved_arc_patch(
+    frame: &Frame,
+    offset: f64,
+    r: f64,
+    revolution: (Param, Param),
+    arc: (Param, Param),
+) -> Result<Surface, Error> {
+    let (o, [x, y, z]) = axes(frame)?;
+    let lon = unit_arc(revolution.0.value(), revolution.1.value())?;
+    let lat = unit_arc(arc.0.value(), arc.1.value())?;
     let net = lon
         .points
         .iter()
@@ -294,8 +373,9 @@ pub fn sphere_patch(
             lat.points
                 .iter()
                 .map(|q| {
-                    // q = (rho, z) of the meridian arc; p = (cos, sin) of the longitude arc.
-                    let (a, b, c) = (r * q[0] * p[0], r * q[0] * p[1], r * q[1]);
+                    // q = (rho, z) of the meridian arc; p = (cos, sin) of the revolution arc.
+                    let rho = offset + r * q[0];
+                    let (a, b, c) = (rho * p[0], rho * p[1], r * q[1]);
                     pt3([
                         o[0] + a * x[0] + b * y[0] + c * z[0],
                         o[1] + a * x[1] + b * y[1] + c * z[1],
@@ -401,6 +481,42 @@ mod tests {
     }
 
     #[test]
+    fn ellipse_arc_matches_closed_form() {
+        let f = frame();
+        let (a, b) = (3.0, 1.25);
+        for (s, e) in [(0.0, TAU), (0.4, 2.9), (-1.0, 5.0)] {
+            let c = ellipse_arc_3d(&f, l(a), l(b), p(s), p(e)).unwrap();
+            assert_eq!(c.domain(), (p(s), p(e)));
+            let at = |t: f64| {
+                let q = local(&f, c.evaluate(p(t)).unwrap());
+                (q, [a * t.cos(), b * t.sin()])
+            };
+            // Exact at the knots: the ends, and a closed ellipse's quarter turns.
+            let mut ts = vec![s, e];
+            if e - s == TAU {
+                ts.extend([FRAC_PI_2, PI, 3.0 * FRAC_PI_2]);
+            }
+            for t in ts {
+                let (q, w) = at(t);
+                assert!(
+                    near(q[0], w[0]) && near(q[1], w[1]) && near(q[2], 0.0),
+                    "{s} {e} {t}"
+                );
+            }
+            // Everywhere on the ellipse.
+            for u in samples(p(s), p(e)) {
+                let q = local(&f, c.evaluate(u).unwrap());
+                assert!(
+                    near((q[0] / a).powi(2) + (q[1] / b).powi(2), 1.0),
+                    "{s} {e}"
+                );
+            }
+        }
+        assert!(ellipse_arc_3d(&f, l(0.0), l(1.0), p(0.0), p(1.0)).is_err());
+        assert!(ellipse_arc_3d(&f, l(1.0), l(-1.0), p(0.0), p(1.0)).is_err());
+    }
+
+    #[test]
     fn arc_refuses_bad_input() {
         let f = frame();
         assert!(circle_arc_3d(&f, l(1.0), p(0.0), p(TAU + 0.1)).is_err());
@@ -436,6 +552,43 @@ mod tests {
     }
 
     #[test]
+    fn apex_cone_matches_closed_form() {
+        let f = frame();
+        for ha in [0.4_f64, -0.4] {
+            let (h0, h1) = if ha > 0.0 { (0.0, 3.0) } else { (-3.0, 0.0) };
+            let s = apex_cone_patch(&f, p(ha), (p(0.4), p(4.0)), (l(h0), l(h1))).unwrap();
+            let apex_h = if ha > 0.0 { h0 } else { h1 };
+            let rim_h = if ha > 0.0 { h1 } else { h0 };
+            for u in samples(p(0.4), p(4.0)) {
+                let q = local(&f, s.evaluate(u, p(apex_h)).unwrap());
+                assert!(near(q[0], 0.0) && near(q[1], 0.0) && near(q[2], 0.0));
+                let q = local(&f, s.evaluate(u, p(rim_h)).unwrap());
+                assert!(near(
+                    (q[0] * q[0] + q[1] * q[1]).sqrt(),
+                    (rim_h * ha.tan()).abs()
+                ));
+                assert!(near(q[2], rim_h));
+                // Skip the apex sample (first when the apex is at h0, last otherwise).
+                let all: Vec<_> = samples(p(h0), p(h1)).collect();
+                let inner = if ha > 0.0 {
+                    &all[1..]
+                } else {
+                    &all[..all.len() - 1]
+                };
+                for &v in inner {
+                    let q = local(&f, s.evaluate(u, v).unwrap());
+                    let rho = (q[0] * q[0] + q[1] * q[1]).sqrt();
+                    assert!(near((rho / q[2].abs()).atan(), ha.abs()), "{ha}");
+                }
+            }
+        }
+        // A negative radius, a range with no apex row and a flat cone are refused.
+        assert!(apex_cone_patch(&f, p(0.4), (p(0.0), p(1.0)), (l(-2.0), l(3.0))).is_err());
+        assert!(apex_cone_patch(&f, p(0.4), (p(0.0), p(1.0)), (l(1.0), l(3.0))).is_err());
+        assert!(apex_cone_patch(&f, p(0.0), (p(0.0), p(1.0)), (l(0.0), l(3.0))).is_err());
+    }
+
+    #[test]
     fn cone_points_lie_on_the_cone() {
         let f = frame();
         let ha = 0.35_f64;
@@ -457,5 +610,38 @@ mod tests {
         }
         // A cone that closes before the top of the range is refused.
         assert!(cone_patch(&f, l(1.0), p(-0.5), (p(0.0), p(1.0)), (l(0.0), l(5.0))).is_err());
+    }
+
+    #[test]
+    fn torus_patch_points_lie_on_the_torus() {
+        let f = frame();
+        let (rr, r) = (5.0_f64, 1.5_f64);
+        let cases = [
+            ((0.0, TAU), (-PI, PI)),
+            ((0.3, 2.0), (-0.4, 1.0)),
+            ((-1.0, 4.5), (2.0, 2.0 + 3.0)),
+            ((0.0, 1.0), (-PI - 0.5, -0.5)),
+        ];
+        for ((a0, a1), (b0, b1)) in cases {
+            let s = torus_patch(&f, l(rr), l(r), (p(a0), p(a1)), (p(b0), p(b1))).unwrap();
+            assert_eq!(s.domains(), ((p(a0), p(a1)), (p(b0), p(b1))));
+            for u in samples(p(a0), p(a1)) {
+                for v in samples(p(b0), p(b1)) {
+                    let q = local(&f, s.evaluate(u, v).unwrap());
+                    let d = (q[0] * q[0] + q[1] * q[1]).sqrt() - rr;
+                    assert!(near(d * d + q[2] * q[2], r * r));
+                }
+            }
+            for (u, v) in [(a0, b0), (a1, b1), (a0, b1)] {
+                let q = local(&f, s.evaluate(p(u), p(v)).unwrap());
+                let rho = rr + r * v.cos();
+                assert!(near(q[0], rho * u.cos()) && near(q[1], rho * u.sin()));
+                assert!(near(q[2], r * v.sin()));
+            }
+        }
+        assert!(torus_patch(&f, l(1.5), l(1.5), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(1.0), l(2.0), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(5.0), l(0.0), (p(0.0), p(1.0)), (p(0.0), p(1.0))).is_err());
+        assert!(torus_patch(&f, l(5.0), l(1.0), (p(0.0), p(TAU + 0.1)), (p(0.0), p(1.0))).is_err());
     }
 }

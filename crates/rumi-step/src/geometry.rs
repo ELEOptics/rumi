@@ -1,16 +1,18 @@
 //! Geometry (spec E3-06, "Coverage table"): `CARTESIAN_POINT`, `DIRECTION`, `AXIS2_PLACEMENT_3D`, `LINE`,
-//! `CIRCLE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
+//! `CIRCLE`, `ELLIPSE`, `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`, `B_SPLINE_CURVE_WITH_KNOTS` and
 //! `B_SPLINE_SURFACE_WITH_KNOTS` become `rumi-nurbs` curves and surfaces, in mm. A B-spline curve is an edge
-//! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]); a rational one
-//! and any other entity named is [`Error::Unsupported`].
+//! curve ([`Geometry::curve`]) and a B-spline surface a face's ([`Geometry::bspline_surface`]), rational ones with their weights;
+//! any other entity named is [`Error::Unsupported`].
 
 use std::collections::HashMap;
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use rumi_core::units::{Length, Param, Point3, Vector3};
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, circle_arc_3d, cone_patch, cylinder_patch, sphere_patch,
+    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
+    sphere_patch, torus_patch,
 };
 
 use crate::Error;
@@ -18,19 +20,228 @@ use crate::part21::{File, Instance, Param as P};
 
 type V = [f64; 3];
 
-/// A file's instances by number, and its length unit.
+/// The parameters of one part of an instance, indexed as in the simple entity (name parameter at 0).
+struct Fields<'a> {
+    params: &'a [P],
+    /// Subtracted from a simple-entity index: 0 for a simple instance, the part's offset plus its absent
+    /// name parameter for a complex one.
+    shift: usize,
+}
+
+impl<'a> Fields<'a> {
+    fn get(&self, i: usize) -> Option<&'a P> {
+        self.params.get(i.checked_sub(self.shift)?)
+    }
+}
+
+/// The scales a file's units give: mm per file length unit, radians per file angle unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Units {
+    pub length: f64,
+    pub angle: f64,
+}
+
+/// A file's instances by number, and its length and angle units.
 pub struct Geometry<'a> {
     by_id: HashMap<u64, &'a Instance>,
     scale: f64,
+    /// Radians per file angle unit.
+    angle: f64,
 }
 
 impl<'a> Geometry<'a> {
-    /// Indexes `file` and reads its length unit (`SI_UNIT` with `.METRE.` and no, `.MILLI.`, `.CENTI.`
-    /// or `.KILO.` prefix; anything else is [`Error::Units`]).
+    /// Indexes `file` and reads its units from the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT` complex in file
+    /// order (radians when there is none): for a fragment with no solid-holding representation. A reader of
+    /// solids binds the units of their contexts instead. A length unit is an
+    /// `SI_UNIT` metre with no, `.MILLI.`, `.CENTI.` or `.KILO.` prefix, or a `CONVERSION_BASED_UNIT` of one
+    /// (one level); anything else is [`Error::Units`].
     pub fn new(file: &'a File) -> Result<Self, Error> {
-        let by_id = file.instances.iter().map(|i| (i.id, i)).collect();
-        let scale = length_scale(file)?;
-        Ok(Self { by_id, scale })
+        let g = Self::indexed(file);
+        let units = g.first_units(file)?;
+        Ok(g.bound(units))
+    }
+
+    /// The index alone: units are 1 until [`Geometry::bound`].
+    pub(crate) fn indexed(file: &'a File) -> Self {
+        Self {
+            by_id: file.instances.iter().map(|i| (i.id, i)).collect(),
+            scale: 1.0,
+            angle: 1.0,
+        }
+    }
+
+    pub(crate) fn bound(mut self, units: Units) -> Self {
+        self.scale = units.length;
+        self.angle = units.angle;
+        self
+    }
+
+    /// The units of the representation contexts `contexts` (ids, in the order given): each context's
+    /// `GLOBAL_UNIT_ASSIGNED_CONTEXT` names a length and a plane angle unit. A context without one (`$`, or
+    /// not a unit-assigning complex) is skipped; contexts that disagree are [`Error::Units`] naming the
+    /// second. With no context to read, the first units in `file` ([`Geometry::new`]).
+    pub(crate) fn context_units(
+        &self,
+        file: &File,
+        contexts: &[Option<u64>],
+    ) -> Result<Units, Error> {
+        let mut found: Option<(u64, Units)> = None;
+        for &ctx in contexts.iter().flatten() {
+            let Some(u) = self.context(ctx)? else {
+                continue;
+            };
+            match found {
+                Some((first, v)) if v != u => {
+                    return Err(Geometry::units_err(&format!(
+                        "solid-holding contexts #{first} and #{ctx} declare different units"
+                    )));
+                }
+                Some(_) => {}
+                None => found = Some((ctx, u)),
+            }
+        }
+        match found {
+            Some((_, u)) => Ok(u),
+            None => self.first_units(file),
+        }
+    }
+
+    /// The distance uncertainty, in mm, that representation context `ctx` declares: the first
+    /// `UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(v), ..)` its `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` lists,
+    /// times the context's own length unit. `None` when `ctx` declares none, or has no units to convert by.
+    pub(crate) fn context_uncertainty(&self, ctx: u64) -> Option<f64> {
+        let part = self
+            .by_id
+            .get(&ctx)?
+            .parts
+            .iter()
+            .find(|p| p.name == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")?;
+        let Some(P::List(refs)) = part.params.first() else {
+            return None;
+        };
+        let length = self.context(ctx).ok()??.length;
+        refs.iter().find_map(|r| {
+            let P::Ref(id) = r else { return None };
+            let m = self
+                .by_id
+                .get(id)?
+                .parts
+                .iter()
+                .find(|p| p.name == "UNCERTAINTY_MEASURE_WITH_UNIT")?;
+            let Some(P::Typed(n, v)) = m.params.first() else {
+                return None;
+            };
+            if n != "LENGTH_MEASURE" {
+                return None;
+            }
+            let value = match v.as_slice() {
+                [P::Real(x)] => *x,
+                [P::Int(x)] => *x as f64,
+                _ => return None,
+            };
+            (value.is_finite() && value > 0.0).then_some(value * length)
+        })
+    }
+
+    fn units_err(detail: &str) -> Error {
+        Error::Units {
+            detail: detail.into(),
+        }
+    }
+
+    /// The units a `GLOBAL_UNIT_ASSIGNED_CONTEXT` complex `ctx` lists, or `None` when `ctx` has none.
+    fn context(&self, ctx: u64) -> Result<Option<Units>, Error> {
+        let Some(inst) = self.by_id.get(&ctx) else {
+            return Ok(None);
+        };
+        let Some(part) = inst
+            .parts
+            .iter()
+            .find(|p| p.name == "GLOBAL_UNIT_ASSIGNED_CONTEXT")
+        else {
+            return Ok(None);
+        };
+        let Some(P::List(refs)) = part.params.first() else {
+            return Err(Self::units_err("context's units are not a list"));
+        };
+        let (mut length, mut angle) = (None, None);
+        for r in refs {
+            let P::Ref(id) = r else { continue };
+            let Some(u) = self.by_id.get(id) else {
+                continue;
+            };
+            let has = |n: &str| u.parts.iter().any(|p| p.name == n);
+            if has("LENGTH_UNIT") {
+                length = Some(self.unit_scale(u, false)?);
+            } else if has("PLANE_ANGLE_UNIT") {
+                angle = Some(self.unit_scale(u, true)?);
+            }
+        }
+        match (length, angle) {
+            (Some(length), Some(angle)) => Ok(Some(Units { length, angle })),
+            (None, _) => Err(Self::units_err("context has no LENGTH_UNIT")),
+            (_, None) => Err(Self::units_err("context has no PLANE_ANGLE_UNIT")),
+        }
+    }
+
+    /// The units of the first `LENGTH_UNIT` and `PLANE_ANGLE_UNIT` instances of `file` (angle: radians when none).
+    fn first_units(&self, file: &File) -> Result<Units, Error> {
+        let first = |n: &str| {
+            file.instances
+                .iter()
+                .find(|i| i.parts.iter().any(|p| p.name == n))
+        };
+        let length = first("LENGTH_UNIT").ok_or_else(|| Self::units_err("no LENGTH_UNIT"))?;
+        let angle = match first("PLANE_ANGLE_UNIT") {
+            Some(a) => self.unit_scale(a, true)?,
+            None => 1.0,
+        };
+        Ok(Units {
+            length: self.unit_scale(length, false)?,
+            angle,
+        })
+    }
+
+    /// The scale of the unit instance `inst`: mm per unit for a length, radians per unit for an angle. An
+    /// `SI_UNIT`, or a `CONVERSION_BASED_UNIT` whose measure's value times the scale of the `SI_UNIT` it
+    /// names (one level; a positive value).
+    fn unit_scale(&self, inst: &Instance, angle: bool) -> Result<f64, Error> {
+        fn part<'i>(i: &'i Instance, n: &str) -> Option<&'i crate::part21::Part> {
+            i.parts.iter().find(|p| p.name == n)
+        }
+        let Some(conv) = part(inst, "CONVERSION_BASED_UNIT") else {
+            let si = part(inst, "SI_UNIT").ok_or_else(|| {
+                Self::units_err("unit is not an SI_UNIT or a CONVERSION_BASED_UNIT")
+            })?;
+            return si_scale(&si.params, angle);
+        };
+        let bad = || Self::units_err("conversion-based unit is not a measure on an SI_UNIT");
+        let Some(P::Ref(m)) = conv.params.get(1) else {
+            return Err(bad());
+        };
+        let measure = self.by_id.get(m).ok_or_else(bad)?;
+        let [mp] = measure.parts.as_slice() else {
+            return Err(bad());
+        };
+        let (Some(P::Typed(_, v)), Some(P::Ref(u))) = (mp.params.first(), mp.params.get(1)) else {
+            return Err(bad());
+        };
+        let factor = match v.as_slice() {
+            [P::Real(x)] => *x,
+            [P::Int(x)] => *x as f64,
+            _ => return Err(bad()),
+        };
+        if !(factor.is_finite() && factor > 0.0) {
+            return Err(Self::units_err("conversion factor is not positive"));
+        }
+        let si = self.by_id.get(u).ok_or_else(bad)?;
+        if part(si, "CONVERSION_BASED_UNIT").is_some() {
+            return Err(Self::units_err(
+                "conversion-based unit nested past one level",
+            ));
+        }
+        let si = part(si, "SI_UNIT").ok_or_else(bad)?;
+        Ok(factor * si_scale(&si.params, angle)?)
     }
 
     /// The instances by number, for the topology layer (it reads entities `Geometry` does not map).
@@ -45,7 +256,11 @@ impl<'a> Geometry<'a> {
             .ok_or(Error::Dangling { id, expected })?;
         match inst.parts.as_slice() {
             [part] if part.name == expected => Ok((inst, &part.params)),
-            _ => Err(Error::Dangling { id, expected }),
+            [first, ..] => Err(Error::Unsupported {
+                entity: first.name.clone(),
+                id,
+            }),
+            [] => Err(Error::Dangling { id, expected }),
         }
     }
 
@@ -221,9 +436,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The curve `id` of an edge from `a` to `b` along the curve's own sense: a `LINE` ([`Geometry::line`])
-    /// or a `CIRCLE`, the arc from `a` to `b` counter-clockwise about the circle's axis (a full circle when
+    /// a `CIRCLE` or an `ELLIPSE`, the arc from `a` to `b` counter-clockwise about the curve's axis (a full circle when
     /// `a` and `b` are within `COINCIDENT`). The arc's domain is its angle range, starting at the angle of
-    /// `a` in `[0, 2 pi)` from the circle's X axis. Any other entity is [`Error::Unsupported`].
+    /// `a` in `[0, 2 pi)` from the curve's X axis (an ellipse's eccentric angle). Any other entity is [`Error::Unsupported`].
     pub fn curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
@@ -240,48 +455,65 @@ impl<'a> Geometry<'a> {
         {
             return self.bspline_curve(id);
         }
-        if name != "CIRCLE" {
-            return Err(Error::Unsupported {
-                entity: name.to_string(),
-                id,
-            });
-        }
-        let (_, ps) = self.get(id, "CIRCLE")?;
-        let radius = self.radius(id, "CIRCLE", ps.get(2))?;
-        let frame = self.frame(Self::reference(id, "CIRCLE", ps, 1)?)?;
+        let entity = match name {
+            "CIRCLE" => "CIRCLE",
+            "ELLIPSE" => "ELLIPSE",
+            _ => {
+                return Err(Error::Unsupported {
+                    entity: name.to_string(),
+                    id,
+                });
+            }
+        };
+        let (_, ps) = self.get(id, entity)?;
+        let major = self.radius(id, entity, ps.get(2))?;
+        let minor = if entity == "ELLIPSE" {
+            self.radius(id, entity, ps.get(3))?
+        } else {
+            major
+        };
+        let frame = self.frame(Self::reference(id, entity, ps, 1)?)?;
         let q = Quadric::new(Shape::Plane, frame);
-        let start = q.angle(a);
+        // The eccentric angle: the local coordinates over the two radii (a circle's are equal).
+        let angle = |p| q.angle_scaled(p, major.value(), minor.value());
+        let start = angle(a);
         let closed = dist(a, b) <= rumi_core::tolerance::COINCIDENT.length().value();
         let sweep = if closed {
             TAU
         } else {
-            (q.angle(b) - start).rem_euclid(TAU)
+            (angle(b) - start).rem_euclid(TAU)
         };
         let end = full_turn_floor(start, sweep);
-        circle_arc_3d(&frame, radius, Param::new(start), Param::new(end)).map_err(|e| {
+        ellipse_arc_3d(&frame, major, minor, Param::new(start), Param::new(end)).map_err(|e| {
             Error::BadParameter {
                 id,
-                entity: "CIRCLE",
+                entity,
                 detail: e.to_string(),
             }
         })
     }
 
-    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` as a non-rational `Curve3D` in mm, knots expanded from their
-    /// multiplicities. A rational complex instance is [`Error::Unsupported`]; a malformed list is
+    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` (simple, or a complex instance with the `B_SPLINE_CURVE` and
+    /// `B_SPLINE_CURVE_WITH_KNOTS` parts) as a `Curve3D` in mm, knots expanded from their multiplicities;
+    /// a `RATIONAL_B_SPLINE_CURVE` part supplies the weights. A malformed list or weight is
     /// [`Error::BadParameter`].
     pub fn bspline_curve(&self, id: u64) -> Result<Curve3D, Error> {
         const E: &str = "B_SPLINE_CURVE_WITH_KNOTS";
-        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_CURVE")?;
+        let base = self.part(id, E, "B_SPLINE_CURVE", 0)?;
+        let knotted = self.part(id, E, E, 5)?;
         let bad = |detail: String| Error::BadParameter {
             id,
             entity: E,
             detail,
         };
-        let degree = Self::degree(id, E, ps.get(1))?;
-        let points = self.point_list(id, E, ps.get(2))?;
-        let knots = Self::knots(id, E, ps.get(6), ps.get(7))?;
-        Curve3D::new(degree, knots, points, None).map_err(|e| bad(e.to_string()))
+        let degree = Self::degree(id, E, base.get(1))?;
+        let points = self.point_list(id, E, base.get(2))?;
+        let knots = Self::knots(id, E, knotted.get(6), knotted.get(7))?;
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_CURVE") {
+            Some(r) => Some(Self::weight_list(id, E, r.first(), points.len())?),
+            None => None,
+        };
+        Curve3D::new(degree, knots, points, weights).map_err(|e| bad(e.to_string()))
     }
 
     /// Whether `id` is a `B_SPLINE_SURFACE_WITH_KNOTS` (simple or complex), read by [`Geometry::bspline_surface`].
@@ -293,52 +525,135 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` as a non-rational `Surface` in mm, knots expanded from their
-    /// multiplicities; the control net is indexed `[u][v]` as STEP lists it. A rational complex instance is
-    /// [`Error::Unsupported`]; a malformed list is [`Error::BadParameter`].
+    /// The `B_SPLINE_SURFACE_WITH_KNOTS` `id` (simple, or a complex instance with the `B_SPLINE_SURFACE` and
+    /// `B_SPLINE_SURFACE_WITH_KNOTS` parts) as a `Surface` in mm, knots expanded from their multiplicities;
+    /// the control net is indexed `[u][v]` as STEP lists it. A `RATIONAL_B_SPLINE_SURFACE` part supplies the
+    /// weights. A malformed list or weight is [`Error::BadParameter`].
     pub fn bspline_surface(&self, id: u64) -> Result<Surface, Error> {
         const E: &str = "B_SPLINE_SURFACE_WITH_KNOTS";
-        let ps = self.bspline_params(id, E, "RATIONAL_B_SPLINE_SURFACE")?;
+        let base = self.part(id, E, "B_SPLINE_SURFACE", 0)?;
+        let knotted = self.part(id, E, E, 7)?;
         let bad = |detail: String| Error::BadParameter {
             id,
             entity: E,
             detail,
         };
         let (du, dv) = (
-            Self::degree(id, E, ps.get(1))?,
-            Self::degree(id, E, ps.get(2))?,
+            Self::degree(id, E, base.get(1))?,
+            Self::degree(id, E, base.get(2))?,
         );
-        let Some(P::List(rows)) = ps.get(3) else {
+        let Some(P::List(rows)) = base.get(3) else {
             return Err(bad("control points are not a list".into()));
         };
         let net = rows
             .iter()
             .map(|r| self.point_list(id, E, Some(r)))
             .collect::<Result<Vec<_>, _>>()?;
-        let ku = Self::knots(id, E, ps.get(8), ps.get(10))?;
-        let kv = Self::knots(id, E, ps.get(9), ps.get(11))?;
-        Surface::new(du, dv, ku, kv, net, None).map_err(|e| bad(e.to_string()))
+        let ku = Self::knots(id, E, knotted.get(8), knotted.get(10))?;
+        let kv = Self::knots(id, E, knotted.get(9), knotted.get(11))?;
+        let weights = match self.optional_part(id, "RATIONAL_B_SPLINE_SURFACE") {
+            Some(r) => Some(Self::weight_net(id, E, r.first(), &net)?),
+            None => None,
+        };
+        Surface::new(du, dv, ku, kv, net, weights).map_err(|e| bad(e.to_string()))
     }
 
-    /// The parameters of the simple instance `id` named `entity`. A complex instance with a `rational`
-    /// part is [`Error::Unsupported`] naming that part.
-    fn bspline_params(
+    /// The part of instance `id` named `name`, for a reader of entity `entity`. A simple instance has one
+    /// part carrying every parameter of its entity, whatever `name` is the reader asks for; a complex
+    /// instance has no name parameter in its parts, so each part's parameters start `skip` places later in
+    /// the simple entity's numbering (see [`Fields::get`]). A missing instance is [`Error::Dangling`]; a simple instance of another kind is [`Error::Unsupported`]; a complex instance without the part is [`Error::BadParameter`].
+    fn part(
         &self,
         id: u64,
         entity: &'static str,
-        rational: &'static str,
-    ) -> Result<&'a [P], Error> {
+        name: &str,
+        skip: usize,
+    ) -> Result<Fields<'a>, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
             expected: entity,
         })?;
-        if inst.parts.iter().any(|p| p.name == rational) {
-            return Err(Error::Unsupported {
-                entity: rational.into(),
+        match inst.parts.as_slice() {
+            [one] if one.name == entity => Ok(Fields {
+                params: &one.params,
+                shift: 0,
+            }),
+            [other] => Err(Error::Unsupported {
+                entity: other.name.clone(),
                 id,
+            }),
+            many => many
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| Fields {
+                    params: &p.params,
+                    shift: skip + 1,
+                })
+                .ok_or_else(|| Error::BadParameter {
+                    id,
+                    entity,
+                    detail: format!("complex instance has no {name} part"),
+                }),
+        }
+    }
+
+    /// The parameters of the complex-instance part `name` of `id`, if it has one.
+    fn optional_part(&self, id: u64, name: &str) -> Option<&'a [P]> {
+        let inst = self.by_id.get(&id)?;
+        let p = inst.parts.iter().find(|p| p.name == name)?;
+        Some(&p.params)
+    }
+
+    /// One weight per control point of a curve; a count different from `n` or a weight <= 0 is
+    /// [`Error::BadParameter`], before the constructor sees it.
+    fn weight_list(
+        id: u64,
+        entity: &'static str,
+        p: Option<&P>,
+        n: usize,
+    ) -> Result<Vec<Ratio>, Error> {
+        let bad = |detail: String| Error::BadParameter { id, entity, detail };
+        let Some(P::List(items)) = p else {
+            return Err(bad("weights are not a list".into()));
+        };
+        if items.len() != n {
+            return Err(bad(format!("{} weights for {n} points", items.len())));
+        }
+        items
+            .iter()
+            .map(|q| match q {
+                P::Real(x) if *x > 0.0 => Ok(Ratio::new(*x)),
+                P::Int(i) if *i > 0 => Ok(Ratio::new(*i as f64)),
+                _ => Err(bad("weight is not a positive number".into())),
+            })
+            .collect()
+    }
+
+    /// The weight net of a surface, the shape of the control `net`.
+    fn weight_net(
+        id: u64,
+        entity: &'static str,
+        p: Option<&P>,
+        net: &[Vec<Point3>],
+    ) -> Result<Vec<Vec<Ratio>>, Error> {
+        let Some(P::List(rows)) = p else {
+            return Err(Error::BadParameter {
+                id,
+                entity,
+                detail: "weights are not a list".into(),
+            });
+        };
+        if rows.len() != net.len() {
+            return Err(Error::BadParameter {
+                id,
+                entity,
+                detail: format!("{} weight rows for {} point rows", rows.len(), net.len()),
             });
         }
-        self.get(id, entity).map(|(_, ps)| ps)
+        rows.iter()
+            .zip(net)
+            .map(|(r, n)| Self::weight_list(id, entity, Some(r), n.len()))
+            .collect()
     }
 
     fn degree(id: u64, entity: &'static str, p: Option<&P>) -> Result<usize, Error> {
@@ -414,8 +729,9 @@ impl<'a> Geometry<'a> {
     }
 
     /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
-    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A non-positive
-    /// radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
+    /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
+    /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
     pub fn cone(
         &self,
         id: u64,
@@ -425,20 +741,20 @@ impl<'a> Geometry<'a> {
         const E: &str = "CONICAL_SURFACE";
         let (_, ps) = self.get(id, E)?;
         let frame = self.frame(Self::reference(id, E, ps, 1)?)?;
-        let radius = self.radius(id, E, ps.get(2))?;
-        let half = Self::semi_angle(id, ps.get(3))?;
-        cone_patch(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
+        let radius = self.cone_radius(id, ps.get(2))?;
+        let half = self.semi_angle(id, ps.get(3))?;
+        cone_surface(&frame, radius, half, angle, height).map_err(|e| Error::BadParameter {
             id,
             entity: E,
             detail: e.to_string(),
         })
     }
 
-    /// The `semi_angle` parameter of a `CONICAL_SURFACE` (`REAL` or `INTEGER`, radians).
-    fn semi_angle(id: u64, p: Option<&P>) -> Result<Param, Error> {
+    /// The `semi_angle` parameter of a `CONICAL_SURFACE` (`REAL` or `INTEGER`) in radians, by the file's angle unit.
+    fn semi_angle(&self, id: u64, p: Option<&P>) -> Result<Param, Error> {
         match p {
-            Some(P::Real(a)) => Ok(Param::new(*a)),
-            Some(P::Int(a)) => Ok(Param::new(*a as f64)),
+            Some(P::Real(a)) => Ok(Param::new(*a * self.angle)),
+            Some(P::Int(a)) => Ok(Param::new(*a as f64 * self.angle)),
             _ => Err(Error::BadParameter {
                 id,
                 entity: "CONICAL_SURFACE",
@@ -460,8 +776,31 @@ impl<'a> Geometry<'a> {
         }
     }
 
-    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `SPHERICAL_SURFACE`) with its frame in
-    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`].
+    /// The radius of a `CONICAL_SURFACE` at its placement in mm: positive, or 0 for a cone placed at its apex. A
+    /// radius within `COINCIDENT` of 0 (STC 7's -2.9e-11 mm) is read as 0 (spec E3-06, "The apex cone"); any
+    /// other non-positive radius is [`Error::BadParameter`].
+    fn cone_radius(&self, id: u64, p: Option<&P>) -> Result<Length, Error> {
+        let r = match p {
+            Some(P::Real(r)) => *r * self.scale,
+            Some(P::Int(r)) => *r as f64 * self.scale,
+            _ => f64::NAN,
+        };
+        if r > COINCIDENT.length().value() {
+            Ok(Length::new(r))
+        } else if r.abs() <= COINCIDENT.length().value() {
+            Ok(Length::new(0.0))
+        } else {
+            Err(Error::BadParameter {
+                id,
+                entity: "CONICAL_SURFACE",
+                detail: "radius is not a positive number".into(),
+            })
+        }
+    }
+
+    /// The analytic surface `id` (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` or `TOROIDAL_SURFACE`) with its frame in
+    /// mm; any other entity is [`Error::Unsupported`], a non-positive radius [`Error::BadParameter`], except a cone's radius within `COINCIDENT` of 0 (a cone at its apex); a torus whose major
+    /// radius is not above its minor is [`Error::Unsupported`].
     pub(crate) fn quadric(&self, id: u64) -> Result<Quadric, Error> {
         let inst = self.by_id.get(&id).ok_or(Error::Dangling {
             id,
@@ -473,6 +812,7 @@ impl<'a> Geometry<'a> {
             "CYLINDRICAL_SURFACE" => "CYLINDRICAL_SURFACE",
             "CONICAL_SURFACE" => "CONICAL_SURFACE",
             "SPHERICAL_SURFACE" => "SPHERICAL_SURFACE",
+            "TOROIDAL_SURFACE" => "TOROIDAL_SURFACE",
             _ => {
                 return Err(Error::Unsupported {
                     entity: name.to_string(),
@@ -486,7 +826,21 @@ impl<'a> Geometry<'a> {
         let shape = match kind {
             "PLANE" => Shape::Plane,
             "CYLINDRICAL_SURFACE" => Shape::Cylinder(radius()?),
-            "CONICAL_SURFACE" => Shape::Cone(radius()?, Self::semi_angle(id, ps.get(3))?),
+            "CONICAL_SURFACE" => Shape::Cone(
+                self.cone_radius(id, ps.get(2))?,
+                self.semi_angle(id, ps.get(3))?,
+            ),
+            "TOROIDAL_SURFACE" => {
+                let (major, minor) = (radius()?, self.radius(id, kind, ps.get(3))?);
+                // Spec E3-06: a self-intersecting torus (major <= minor) is not read.
+                if major.value() <= minor.value() {
+                    return Err(Error::Unsupported {
+                        entity: kind.to_string(),
+                        id,
+                    });
+                }
+                Shape::Torus(major, minor)
+            }
             _ => Shape::Sphere(radius()?),
         };
         Ok(Quadric::new(shape, frame))
@@ -504,6 +858,55 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
     }
 }
 
+/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
+/// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
+/// [`cone_patch`].
+fn cone_surface(
+    frame: &Frame,
+    radius: Length,
+    half: Param,
+    angle: (Param, Param),
+    height: (Length, Length),
+) -> Result<Surface, rumi_nurbs::Error> {
+    let tan = half.value().tan();
+    let reaches = |h: f64, apex: f64| ((h - apex) * tan).abs() <= COINCIDENT.length().value();
+    let apex = if radius.value() == 0.0 {
+        0.0
+    } else if tan.is_finite() && tan != 0.0 {
+        -radius.value() / tan
+    } else {
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let (lo, hi) = (height.0.value(), height.1.value());
+    let snapped = if reaches(lo, apex) {
+        (apex, hi)
+    } else if reaches(hi, apex) {
+        (lo, apex)
+    } else {
+        // A radius-0 cone short of its apex, or a positive radius that does not reach it.
+        return cone_patch(frame, radius, half, angle, height);
+    };
+    let at = frame_along_axis(frame, apex);
+    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
+    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+}
+
+/// `frame` with its origin moved `h` mm along its own Z axis.
+fn frame_along_axis(frame: &Frame, h: f64) -> Frame {
+    let (z, o) = (frame.z_axis, frame.origin);
+    Frame {
+        origin: Point3 {
+            x: Length::new(o.x.value() + h * z.x.value()),
+            y: Length::new(o.y.value() + h * z.y.value()),
+            z: Length::new(o.z.value() + h * z.z.value()),
+        },
+        ..*frame
+    }
+}
+
 /// What kind of analytic surface a [`Quadric`] is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Shape {
@@ -512,6 +915,8 @@ pub(crate) enum Shape {
     /// Radius at the placement and semi-angle (radians).
     Cone(Length, Param),
     Sphere(Length),
+    /// Major and minor radius.
+    Torus(Length, Length),
 }
 
 /// An analytic surface and its frame in mm.
@@ -519,6 +924,8 @@ pub(crate) enum Shape {
 pub(crate) struct Quadric {
     pub shape: Shape,
     pub frame: Frame,
+    /// A torus's tube angle is read into `(tube_cut - 2 pi, tube_cut]`; the default is pi.
+    pub tube_cut: f64,
     o: V,
     axes: [V; 3],
 }
@@ -535,6 +942,7 @@ impl Quadric {
         Self {
             shape,
             frame,
+            tube_cut: PI,
             o,
             axes: [x, cross(z, x), z],
         }
@@ -555,6 +963,30 @@ impl Quadric {
         l[1].atan2(l[0]).rem_euclid(TAU)
     }
 
+    /// The angle of `p` about the frame's Z axis in `[0, 2 pi)`, from local coordinates divided by `rx` and
+    /// `ry` (an ellipse's eccentric angle).
+    fn angle_scaled(&self, p: Point3, rx: f64, ry: f64) -> f64 {
+        let l = self.local(p);
+        (l[1] / ry).atan2(l[0] / rx).rem_euclid(TAU)
+    }
+
+    /// A cone with its placement moved along its axis to the apex row `h = -r / tan(half)`, so its radius is 0
+    /// there and a height is the height above the apex; any other shape, or a cone already at its apex, as it is.
+    pub(crate) fn at_apex(&self) -> Self {
+        let Shape::Cone(r, half) = self.shape else {
+            return *self;
+        };
+        let tan = half.value().tan();
+        if r.value() == 0.0 || !tan.is_finite() || tan == 0.0 {
+            return *self;
+        }
+        let frame = frame_along_axis(&self.frame, -r.value() / tan);
+        Self {
+            tube_cut: self.tube_cut,
+            ..Self::new(Shape::Cone(Length::new(0.0), half), frame)
+        }
+    }
+
     /// The frame's Y axis (Z x X), a unit vector.
     pub(crate) fn y_axis(&self) -> V {
         self.axes[1]
@@ -567,20 +999,28 @@ impl Quadric {
     }
 
     /// The surface parameters `(u, v)` of `p` as the patches below take them: a plane's mm along X and Y; a
-    /// cylinder's or cone's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude.
+    /// cylinder's or cone's angle in `[0, 2 pi)` and height in mm; a sphere's longitude in `[0, 2 pi)` and latitude; a torus's angle in `[0, 2 pi)` and tube angle in
+    /// `(tube_cut - 2 pi, tube_cut]`.
     pub(crate) fn coords(&self, p: Point3) -> [f64; 2] {
         let l = self.local(p);
         match self.shape {
             Shape::Plane => [l[0], l[1]],
             Shape::Cylinder(_) | Shape::Cone(..) => [self.angle(p), l[2]],
             Shape::Sphere(_) => [self.angle(p), l[2].atan2(l[0].hypot(l[1]))],
+            Shape::Torus(major, _) => {
+                let tube = l[2].atan2(l[0].hypot(l[1]) - major.value());
+                [
+                    self.angle(p),
+                    self.tube_cut - (self.tube_cut - tube).rem_euclid(TAU),
+                ]
+            }
         }
     }
 
-    /// Mm of surface per unit of `v` (a cylinder's and a plane's `v` is already mm; a sphere's is radians).
+    /// Mm of surface per unit of `v` (a cylinder's and a plane's `v` is already mm; a sphere's and a torus's is radians).
     pub(crate) fn v_scale(&self) -> f64 {
         match self.shape {
-            Shape::Sphere(r) => r.value(),
+            Shape::Sphere(r) | Shape::Torus(_, r) => r.value(),
             _ => 1.0,
         }
     }
@@ -602,6 +1042,14 @@ impl Quadric {
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
+            // A cone reaching its apex is placed at it first ([`Quadric::at_apex`]), so its `v` stays the height.
+            Shape::Cone(r, half) if r.value() == 0.0 => cone_surface(
+                &self.frame,
+                r,
+                half,
+                u,
+                (Length::new(lo_hi.0), Length::new(lo_hi.1)),
+            )?,
             Shape::Cone(r, half) => cone_patch(
                 &self.frame,
                 r,
@@ -617,6 +1065,13 @@ impl Quadric {
                     Param::new(lo_hi.0.max(-FRAC_PI_2)),
                     Param::new(lo_hi.1.min(FRAC_PI_2)),
                 ),
+            )?,
+            Shape::Torus(major, minor) => torus_patch(
+                &self.frame,
+                major,
+                minor,
+                u,
+                (Param::new(lo_hi.0), Param::new(lo_hi.1)),
             )?,
             Shape::Plane => {
                 return Err(Error::Unsupported {
@@ -637,30 +1092,22 @@ pub(crate) fn dist(a: Point3, b: Point3) -> f64 {
     dot(d, d).sqrt()
 }
 
-/// Millimetres per file length unit, from the first `LENGTH_UNIT` complex instance.
-fn length_scale(file: &File) -> Result<f64, Error> {
-    let units = |detail: &str| Error::Units {
-        detail: detail.into(),
-    };
-    let inst = file
-        .instances
-        .iter()
-        .find(|i| i.parts.iter().any(|p| p.name == "LENGTH_UNIT"))
-        .ok_or_else(|| units("no LENGTH_UNIT"))?;
-    let si = inst
-        .parts
-        .iter()
-        .find(|p| p.name == "SI_UNIT")
-        .ok_or_else(|| units("length unit is not SI_UNIT"))?;
-    match si.params.as_slice() {
-        [prefix, P::Enum(unit)] if unit == "METRE" => match prefix {
+/// Scale of an `SI_UNIT`'s parameters `(prefix, name)`: mm per unit for a metre (milli, centi, kilo or no
+/// prefix), radians per unit for a radian with no prefix.
+fn si_scale(params: &[P], angle: bool) -> Result<f64, Error> {
+    match (params, angle) {
+        ([prefix, P::Enum(unit)], false) if unit == "METRE" => match prefix {
             P::Enum(p) if p == "MILLI" => Ok(1.0),
             P::Enum(p) if p == "CENTI" => Ok(10.0),
             P::Enum(p) if p == "KILO" => Ok(1.0e6),
             P::Null => Ok(1000.0),
-            _ => Err(units("length prefix is not milli, centi, kilo or none")),
+            _ => Err(Geometry::units_err(
+                "length prefix is not milli, centi, kilo or none",
+            )),
         },
-        _ => Err(units("length unit is not a metre")),
+        ([P::Null, P::Enum(unit)], true) if unit == "RADIAN" => Ok(1.0),
+        (_, false) => Err(Geometry::units_err("length unit is not a metre")),
+        (_, true) => Err(Geometry::units_err("angle unit is not a radian")),
     }
 }
 
@@ -708,6 +1155,232 @@ mod tests {
         parse(text.as_bytes()).unwrap()
     }
 
+    /// oracle: closed-form a unit z (1, 2, 2) / 3 scaled by h = 6 mm is (2, 4, 4) mm.
+    #[test]
+    fn frame_along_axis_moves_the_origin_along_a_tilted_z() {
+        let len = |a: f64| Length::new(a);
+        let vec = |a: [f64; 3]| Vector3 {
+            x: len(a[0]),
+            y: len(a[1]),
+            z: len(a[2]),
+        };
+        let frame = Frame {
+            origin: Point3 {
+                x: len(1.0),
+                y: len(-1.0),
+                z: len(0.5),
+            },
+            x_axis: vec([2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0]),
+            z_axis: vec([1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0]),
+        };
+        let moved = frame_along_axis(&frame, 6.0);
+        let tol = COINCIDENT.length().value();
+        for (got, want) in [
+            (moved.origin.x.value(), 3.0),
+            (moved.origin.y.value(), 3.0),
+            (moved.origin.z.value(), 4.5),
+        ] {
+            assert!((got - want).abs() <= tol, "{got} vs {want}");
+        }
+        assert_eq!(moved.x_axis, frame.x_axis);
+        assert_eq!(moved.z_axis, frame.z_axis);
+    }
+
+    /// A fixture's text from `fixtures/step`.
+    fn fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(name);
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// `text` read to the extent of its one solid: (min, max) over the vertices, in mm.
+    fn read_extent(text: &str) -> Result<([f64; 3], [f64; 3]), Error> {
+        let m = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )?;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in m.solids[0].brep.vertices() {
+            let p = [v.point.x.value(), v.point.y.value(), v.point.z.value()];
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        Ok((lo, hi))
+    }
+
+    const BAR_MM: &str = "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+
+    /// bar.step with its length unit #346 replaced by a conversion-based unit of `factor` `prefix`-metres.
+    fn bar_with_conversion(factor: &str, prefix: &str) -> String {
+        let unit = format!(
+            "#346 = ( CONVERSION_BASED_UNIT('UNIT',#9001) LENGTH_UNIT() NAMED_UNIT(#9002) );\n\
+             #9001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({factor}),#9003);\n\
+             #9002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+             #9003 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({prefix},.METRE.) );"
+        );
+        let bar = fixture("bar.step");
+        assert!(bar.contains(BAR_MM));
+        bar.replace(BAR_MM, &unit)
+    }
+
+    fn assert_extent(got: ([f64; 3], [f64; 3]), hi: [f64; 3]) {
+        let tol = rumi_core::tolerance::ORACLE_BBOX.length().value();
+        for (k, want) in hi.iter().enumerate() {
+            assert!(got.0[k].abs() <= tol, "{got:?}");
+            assert!((got.1[k] - want).abs() <= tol, "{got:?}");
+        }
+    }
+
+    // oracle: fixture bar.step is 10 x 10 x 100 mm (bar.oracle.json); an inch is 25.4 mm (spec E3-06,
+    // "Units and placements"), so the same coordinates in inches span 254 x 254 x 2540 mm.
+    #[test]
+    fn inch_bar_is_scaled() {
+        let got = read_extent(&bar_with_conversion("25.4", ".MILLI.")).unwrap();
+        assert_extent(got, [254.0, 254.0, 2540.0]);
+    }
+
+    // oracle: spec E3-06, "Units and placements": 2.54 of .CENTI. is 25.4 mm, and a context no solid
+    // representation uses (here a first-in-file one in micrometres, which alone would be refused) is ignored.
+    #[test]
+    fn centimetre_inch_beside_unused_mm_context_reads() {
+        let unused = "#9101 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#9102)) \
+                      REPRESENTATION_CONTEXT('unused','3D') );\n\
+                      #9102 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MICRO.,.METRE.) );\n";
+        let text = bar_with_conversion("2.54", ".CENTI.").replacen(
+            "DATA;\n",
+            &format!("DATA;\n{unused}"),
+            1,
+        );
+        assert!(text.contains("#9101"));
+        let got = read_extent(&text).unwrap();
+        assert_extent(got, [254.0, 254.0, 2540.0]);
+    }
+
+    // oracle: spec E3-06, "Units and placements": 1.0 of a millimetre is a millimetre, so bar.step reads as
+    // 10 x 10 x 100 mm.
+    #[test]
+    fn factor_one_millimetre_reads() {
+        let got = read_extent(&bar_with_conversion("1.0", ".MILLI.")).unwrap();
+        assert_extent(got, [10.0, 10.0, 100.0]);
+    }
+
+    // oracle: spec ISO 10303-42 `conical_surface` (radius grows by tan(semi_angle) per mm) and spec E3-06
+    // "Units and placements": a semi_angle of 45 in a degree unit (pi / 180 radians) is 45 degrees, so the
+    // radius at height 3 over a base radius of 2 is 5.
+    #[test]
+    fn degree_cone_reads_in_radians() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,45.);\n\
+             #5=(CONVERSION_BASED_UNIT('DEGREE',#6) NAMED_UNIT(#7) PLANE_ANGLE_UNIT());\n\
+             #6=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.017453292519943295),#8);\n\
+             #7=DIMENSIONAL_EXPONENTS(0.,0.,0.,0.,0.,0.,0.);\n\
+             #8=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g
+            .cone(
+                4,
+                (Param::new(0.0), Param::new(TAU)),
+                (Length::new(0.0), Length::new(3.0)),
+            )
+            .unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(3.0)).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value().hypot(p.y.value()) - 5.0).abs() < tol && (p.z.value() - 3.0).abs() < tol,
+            "{p:?}"
+        );
+    }
+
+    // oracle: spec E3-06, "Units and placements": solid-holding contexts that declare different length
+    // scales are `Units`. two_slab.step holds a solid in each of two contexts; the second's unit is made
+    // centimetres.
+    #[test]
+    fn mixed_length_units_are_refused() {
+        let slab = fixture("two_slab.step");
+        let mm = "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+        assert!(slab.contains(mm));
+        let text = slab.replace(
+            mm,
+            "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );",
+        );
+        let e = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap_err();
+        assert!(matches!(e, Error::Units { .. }), "{e:?}");
+    }
+
+    // oracle: by construction, context_units' refusal names both contexts (#1519)
+    #[test]
+    fn context_units_mixed_detail() {
+        let slab = fixture("two_slab.step");
+        let mm = "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
+        let text = slab.replace(
+            mm,
+            "#368 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );",
+        );
+        let e = crate::read(
+            text.as_bytes(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap_err();
+        let Error::Units { detail } = e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(
+            detail,
+            "solid-holding contexts #367 and #716 declare different units"
+        );
+    }
+
+    // oracle: closed-form. A context listing a PLANE_ANGLE_MEASURE uncertainty before a LENGTH_MEASURE one
+    // gives the length one, 0.01 mm (the context's unit is millimetres, scale 1).
+    #[test]
+    fn context_uncertainty_skips_a_non_length_measure() {
+        let f = file(
+            "#2=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+             #3=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+             #4=UNCERTAINTY_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.5),#3,'a','');\n\
+             #5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.01),#2,'d','');\n\
+             #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4,#5)) \
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#2,#3)) REPRESENTATION_CONTEXT('c','3D'));",
+        );
+        let u = Geometry::indexed(&f).context_uncertainty(6).unwrap();
+        assert_eq!(u, 0.01);
+    }
+
+    // oracle: by construction, si_scale's three refusal arms (#1513)
+    #[test]
+    fn si_scale_errors_are_units() {
+        let detail = |params: &[P], angle: bool| match si_scale(params, angle).unwrap_err() {
+            Error::Units { detail } => detail,
+            e => panic!("{e:?}"),
+        };
+        let en = |s: &str| P::Enum(s.into());
+        assert_eq!(
+            detail(&[en("MEGA"), en("METRE")], false),
+            "length prefix is not milli, centi, kilo or none"
+        );
+        assert_eq!(
+            detail(&[P::Null, en("FOOT")], false),
+            "length unit is not a metre"
+        );
+        assert_eq!(
+            detail(&[P::Null, en("STERADIAN")], true),
+            "angle unit is not a radian"
+        );
+    }
+
     // oracle: closed-form the 3-4-5 right triangle has hypotenuse 5.
     #[test]
     fn dist_is_euclidean() {
@@ -749,6 +1422,73 @@ mod tests {
                 id: 4
             })
         );
+    }
+
+    // oracle: spec E3-06 torus row as amended (#1368): a torus with major radius not above its minor radius is Unsupported.
+    #[test]
+    fn toroidal_surface_with_major_not_above_minor_is_unsupported() {
+        for radii in ["1.,1.", "0.5,1."] {
+            let f = file(&format!(
+                "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+                 #4=TOROIDAL_SURFACE('',#3,{radii});"
+            ));
+            let g = Geometry::new(&f).unwrap();
+            assert_eq!(
+                g.quadric(4).err(),
+                Some(Error::Unsupported {
+                    entity: "TOROIDAL_SURFACE".into(),
+                    id: 4
+                }),
+                "radii {radii}"
+            );
+        }
+    }
+
+    // oracle: spec ISO 10303-42 toroidal_surface: P(u, v) = O + (R + r cos v)(cos u X + sin u Y) + r sin v Z,
+    // on a hand-written instance (R 10, r 2, origin (1, 2, 3)); the tube angle is read into (cut - 2 pi, cut].
+    #[test]
+    fn toroidal_surface_reads_as_a_torus_quadric() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,2.,3.));\n#5=DIRECTION('',(0.,0.,1.));\n\
+             #6=DIRECTION('',(1.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,#5,#6);\n\
+             #4=TOROIDAL_SURFACE('',#3,10.,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let q = g.quadric(4).unwrap();
+        assert_eq!(q.shape, Shape::Torus(Length::new(10.0), Length::new(2.0)));
+        assert_eq!(q.v_scale(), 2.0);
+        let at = |u: f64, v: f64| {
+            let rho = 10.0 + 2.0 * v.cos();
+            Point3 {
+                x: Length::new(1.0 + rho * u.cos()),
+                y: Length::new(2.0 + rho * u.sin()),
+                z: Length::new(3.0 + 2.0 * v.sin()),
+            }
+        };
+        let near =
+            |a: f64, b: f64| (a - b).abs() < rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        for (u, v, cut, want) in [
+            (1.0, 3.0, PI, 3.0),
+            (1.0, -2.5, PI, -2.5),
+            (1.0, 3.0, 0.0, 3.0 - TAU),
+            (1.0, -2.5, 0.0, -2.5),
+            (4.0, 0.5, 0.0, 0.5 - TAU),
+        ] {
+            let mut qc = q;
+            qc.tube_cut = cut;
+            let c = qc.coords(at(u, v));
+            assert!(near(c[0], u) && near(c[1], want), "{c:?} for {u} {v} {cut}");
+            let s = qc
+                .patch(4, (u - 0.2, u + 0.2), (want - 0.2, want + 0.2))
+                .unwrap();
+            let e = s.evaluate(Param::new(c[0]), Param::new(c[1])).unwrap();
+            let w = at(u, v);
+            assert!(
+                dist(e, w) < rumi_core::tolerance::COINCIDENT.length().value(),
+                "{e:?} vs {w:?}"
+            );
+        }
+        assert_eq!(q.tube_cut, PI);
     }
 
     #[test]
@@ -851,6 +1591,53 @@ mod tests {
         );
     }
 
+    // oracle: closed-form, a cone of half angle atan(0.5) placed at its apex (radius 0) has a radius of 2.5 mm at height 5;
+    // the same cone placed at radius 2 reaches its apex 4 mm below the placement, where `v` is the height above it.
+    #[test]
+    fn cone_at_its_apex_is_the_apex_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);\n\
+             #5=CONICAL_SURFACE('',#3,2.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let s = g.cone(4, u, (Length::new(0.0), Length::new(5.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(5.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 2.5).abs() < tol, "{p:?}");
+        let s = g.cone(5, u, (Length::new(-4.0), Length::new(6.0))).unwrap();
+        let p = s.evaluate(Param::new(0.0), Param::new(10.0)).unwrap();
+        assert!((p.x.value().hypot(p.y.value()) - 5.0).abs() < tol, "{p:?}");
+        assert!((p.z.value() - 6.0).abs() < tol, "{p:?}");
+        // A radius a micrometre below zero is not the apex.
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,-1.E-3,0.4636476090008061);",
+        );
+        let e = Geometry::new(&f).unwrap().quadric(4).unwrap_err();
+        assert!(matches!(e, Error::BadParameter { id: 4, .. }), "{e:?}");
+    }
+
+    // oracle: closed-form, a radius-0 cone of half angle atan(0.5) has radius 2.5 mm at height 5 and 5 mm at height 10;
+    // `v` stays the height above the placement (CTC 4 e1 face #16450, a countersink frustum).
+    #[test]
+    fn cone_frustum_on_a_radius_zero_cone() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,0.,0.4636476090008061);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let u = (Param::new(0.0), Param::new(TAU));
+        let s = g.cone(4, u, (Length::new(5.0), Length::new(10.0))).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        for (v, r) in [(5.0, 2.5), (10.0, 5.0)] {
+            let p = s.evaluate(Param::new(0.0), Param::new(v)).unwrap();
+            assert!((p.x.value().hypot(p.y.value()) - r).abs() < tol, "{p:?}");
+            assert!((p.z.value() - v).abs() < tol, "{p:?}");
+        }
+    }
+
     // oracle: spec ISO 10303-42 `conical_surface`: radius at the placement, growing by tan(semi_angle) per mm.
     #[test]
     fn cone_radius_grows_with_height() {
@@ -875,7 +1662,9 @@ mod tests {
         );
     }
 
-    // oracle: spec E3-06 coverage table: rational complex instances are Unsupported.
+    // oracle: ADR-0033 and spec E3-06 (as amended, #1368): a weight list whose shape differs from the control
+    // net is BadParameter. Here the net is empty (`((),())`) against 2x2 weights, so the check fires before
+    // the constructor.
     #[test]
     fn rational_bspline_is_unsupported() {
         let f = file(
@@ -884,12 +1673,116 @@ mod tests {
              RATIONAL_B_SPLINE_SURFACE(((1.,1.),(1.,1.))) SURFACE());",
         );
         let g = Geometry::new(&f).unwrap();
-        assert_eq!(
+        assert!(matches!(
             g.bspline_surface(2).err(),
-            Some(Error::Unsupported {
-                entity: "RATIONAL_B_SPLINE_SURFACE".into(),
-                id: 2
-            })
+            Some(Error::BadParameter { id: 2, .. })
+        ));
+    }
+
+    // oracle: STEP complex-instance syntax (ISO 10303-21): a part's parameters are listed without a name
+    // parameter, so the RATIONAL_B_SPLINE_CURVE part of #5 carries the weights list as its only parameter.
+    #[test]
+    fn optional_part_returns_the_named_parts_params() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #5=(BOUNDED_CURVE() RATIONAL_B_SPLINE_CURVE((1.,2.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let r = g.optional_part(5, "RATIONAL_B_SPLINE_CURVE").unwrap();
+        assert!(matches!(r.first(), Some(P::List(w)) if w.len() == 3));
+        assert!(g.optional_part(5, "RATIONAL_B_SPLINE_SURFACE").is_none());
+        assert!(g.optional_part(2, "RATIONAL_B_SPLINE_CURVE").is_none());
+        assert!(g.optional_part(99, "RATIONAL_B_SPLINE_CURVE").is_none());
+    }
+
+    // oracle: closed-form a degree-2 rational arc with weights (1, sqrt(2)/2, 1) over (1,0), (1,1), (0,1) is
+    // the unit quarter circle; at t = 1/2 its point is (sqrt(2)/2, sqrt(2)/2).
+    #[test]
+    fn rational_quarter_circle_reads() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let c = g.bspline_curve(5).unwrap();
+        assert!(c.is_rational());
+        let p = c.evaluate(Param::new(0.5)).unwrap();
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value() - h).abs() < tol && (p.y.value() - h).abs() < tol,
+            "{p:?}"
+        );
+    }
+
+    // oracle: spec E3-06 `RATIONAL_B_SPLINE_*` row and #1377: a weight that is not positive is BadParameter
+    // from the weight check, not from the constructor.
+    #[test]
+    fn rational_weight_not_positive_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(5).err() {
+            Some(Error::BadParameter { id: 5, detail, .. }) => {
+                assert_eq!(detail, "weight is not a positive number");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E3-06 `RATIONAL_B_SPLINE_*` row and #1377: a weight count different from the point count
+    // is BadParameter from the weight check.
+    #[test]
+    fn rational_weight_count_mismatch_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(5).err() {
+            Some(Error::BadParameter { id: 5, detail, .. }) => {
+                assert_eq!(detail, "2 weights for 3 points");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: closed-form a quarter-cylinder patch of radius 1 and height 1: degree (2, 1), weights
+    // ((1,1),(sqrt(2)/2,sqrt(2)/2),(1,1)); at (u, v) = (1/2, 1/2) the point is (sqrt(2)/2, sqrt(2)/2, 1/2),
+    // so its distance from the axis is 1.
+    #[test]
+    fn rational_surface_reads_its_weights() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,1.));\n\
+             #4=CARTESIAN_POINT('',(1.,1.,0.));\n#5=CARTESIAN_POINT('',(1.,1.,1.));\n\
+             #6=CARTESIAN_POINT('',(0.,1.,0.));\n#7=CARTESIAN_POINT('',(0.,1.,1.));\n\
+             #8=(BOUNDED_SURFACE() B_SPLINE_SURFACE(2,1,((#2,#3),(#4,#5),(#6,#7)),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS((3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) \
+             RATIONAL_B_SPLINE_SURFACE(((1.,1.),(0.7071067811865476,0.7071067811865476),(1.,1.))) \
+             REPRESENTATION_ITEM('') SURFACE());",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g.bspline_surface(8).unwrap();
+        assert!(s.is_rational());
+        let p = s.evaluate(Param::new(0.5), Param::new(0.5)).unwrap();
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (p.x.value() - h).abs() < tol
+                && (p.y.value() - h).abs() < tol
+                && (p.z.value() - 0.5).abs() < tol,
+            "{p:?}"
         );
     }
 
@@ -909,6 +1802,92 @@ mod tests {
         assert!(
             (p.x.value() - 3.0).abs() < rumi_core::tolerance::COINCIDENT.length().value(),
             "{p:?}"
+        );
+    }
+
+    // oracle: #1433 Behaviour (a complex instance lacking the asked part is BadParameter naming the part; spec E3-06: Dangling is a reference to a missing instance)
+    #[test]
+    fn complex_instance_missing_a_part_is_bad_parameter() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #6=(BOUNDED_CURVE() B_SPLINE_CURVE_WITH_KNOTS((4,4),(0.,1.),.UNSPECIFIED.) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        match g.bspline_curve(6) {
+            Err(Error::BadParameter { id, detail, .. }) => {
+                assert_eq!(id, 6);
+                assert!(detail.contains("B_SPLINE_CURVE part"), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E3-06 error table (agent_docs/specs/E3-06-step-reader.md:62): an instance of the wrong kind is Unsupported, naming that instance; Dangling is an absent id.
+    #[test]
+    fn wrong_kind_instance_is_unsupported() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #6=(BOUNDED_CURVE() B_SPLINE_CURVE_WITH_KNOTS((4,4),(0.,1.),.UNSPECIFIED.) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        // part(): a simple instance of another kind.
+        match g.bspline_curve(2) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("CARTESIAN_POINT", 2));
+            }
+            other => panic!("{other:?}"),
+        }
+        // get(): a simple instance of another kind, and a complex instance.
+        match g.direction(2) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("CARTESIAN_POINT", 2));
+            }
+            other => panic!("{other:?}"),
+        }
+        match g.point(6) {
+            Err(Error::Unsupported { entity, id }) => {
+                assert_eq!((entity.as_str(), id), ("BOUNDED_CURVE", 6));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E3-06 `ELLIPSE` row: the point at parameter t is c + a cos t X + b sin t Y, so a trim's
+    // angle is the eccentric one (the vertex's coordinates over a and b). With a = 3, b = 2 the point
+    // (3 cos(pi/4), 2 sin(pi/4)) has eccentric angle pi/4, where the unscaled angle would be atan(2/3).
+    #[test]
+    fn ellipse_edge_trims_on_the_eccentric_angle() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=DIRECTION('',(0.,0.,1.));\n\
+             #4=DIRECTION('',(1.,0.,0.));\n#5=AXIS2_PLACEMENT_3D('',#2,#3,#4);\n\
+             #6=ELLIPSE('',#5,3.,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let p = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        // The arc from (3, 0) to the point at eccentric angle pi/4.
+        let arc = g.curve(6, p(3.0, 0.0), p(3.0 * h, 2.0 * h)).unwrap();
+        let (lo, hi) = arc.domain();
+        assert!(lo.value().abs() < tol && (hi.value() - PI / 4.0).abs() < tol);
+        let m = arc.evaluate(Param::new(PI / 8.0)).unwrap();
+        let (c, s) = ((PI / 8.0).cos(), (PI / 8.0).sin());
+        assert!(
+            (m.x.value() - 3.0 * c).abs() < tol && (m.y.value() - 2.0 * s).abs() < tol,
+            "{m:?}"
+        );
+        // Closed: a full turn, through (0, 2) at pi/2.
+        let full = g.curve(6, p(3.0, 0.0), p(3.0, 0.0)).unwrap();
+        let (lo, hi) = full.domain();
+        assert!((hi.value() - lo.value() - TAU).abs() < tol);
+        let q = full.evaluate(Param::new(PI / 2.0)).unwrap();
+        assert!(
+            q.x.value().abs() < tol && (q.y.value() - 2.0).abs() < tol,
+            "{q:?}"
         );
     }
 }

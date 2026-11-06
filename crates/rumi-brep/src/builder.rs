@@ -96,6 +96,28 @@ pub struct Widened {
     pub to: DistTol,
 }
 
+/// A vertex `heal` moved to where its edges end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moved {
+    /// The vertex index.
+    pub vertex: u32,
+    /// Its point before.
+    pub before: Point3,
+    /// Its point after.
+    pub after: Point3,
+    /// `|after - before|`, at most the heal tolerance.
+    pub distance: Length,
+}
+
+/// What `BrepBuilder::heal` changed (spec E3-10); `widened` is filled by the caller from `build()`'s widenings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HealReport {
+    /// One entry per moved vertex, in vertex order.
+    pub moved: Vec<Moved>,
+    /// What `build()` widened after the move.
+    pub widened: Vec<Widened>,
+}
+
 /// Collects entities; ids may be given before their targets are added, `build()` checks them.
 #[derive(Debug)]
 pub struct BrepBuilder {
@@ -169,8 +191,12 @@ fn dist(a: Point3, b: Point3) -> f64 {
     d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
 }
 
-/// Edge-curve samples per span when measuring an edge's gap to a face.
-const FACE_GAP_SAMPLES: usize = 8;
+/// Edge-curve samples per span when measuring an edge's gap to a face. Dense, because a fitted pcurve can
+/// overshoot an open direction of the domain between sparse samples, past the trim's `ParamTol` (CR #1676).
+const FACE_GAP_SAMPLES: usize = 64;
+
+/// Samples of `PcurveOnEdge` (spec E1-06): `s = k / N`, `k = 0..=N`. Not a tolerance.
+pub const PCURVE_EDGE_SAMPLES: usize = 8;
 
 /// The largest distance from the edge's 3D curve to the surface of the face whose loop holds `trim`,
 /// over `FACE_GAP_SAMPLES` per span. Each sample's surface point is the nearer of the pcurve's uv and
@@ -242,6 +268,74 @@ fn edge_face_gap(
     worst
 }
 
+/// Why [`pcurve_edge_sample_gap`] has no distance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SampleGapError {
+    /// The pcurve or the edge curve does not evaluate at the sample.
+    Curve,
+    /// The surface does not evaluate at the pcurve's wrapped uv.
+    Surface,
+}
+
+/// The distance, at sample `k` (`s = k / PCURVE_EDGE_SAMPLES` over the trim, the edge end it pairs with
+/// reversed when the trim is), from the pcurve's surface point (its uv wrapped by `period`, no inversion)
+/// to the edge curve: the one expression `PcurveOnEdge` (`rumi-validate`) and `build()`'s widening share.
+pub fn pcurve_edge_sample_gap(
+    b: &Brep,
+    e: &Edge,
+    trim: &Trim,
+    surface: &Surface,
+    period: [Option<Param>; 2],
+    k: usize,
+) -> Result<Length, SampleGapError> {
+    let curve = &b.curves3d[e.curve.index()];
+    let pcurve = &b.curves2d[trim.curve.index()];
+    let ((u0, _), (v0, _)) = surface.domains();
+    let (a, z) = (e.domain.0.value(), e.domain.1.value());
+    let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
+    let s = k as f64 / PCURVE_EDGE_SAMPLES as f64;
+    let tk = ta + s * (tz - ta);
+    let ek = if trim.reversed {
+        z - s * (z - a)
+    } else {
+        a + s * (z - a)
+    };
+    let (Ok(uv), Ok(q)) = (
+        pcurve.evaluate(Param::new(tk)),
+        curve.evaluate(Param::new(ek)),
+    ) else {
+        return Err(SampleGapError::Curve);
+    };
+    let w = crate::query::wrap_period(
+        period,
+        [Param::new(uv.x.value()), Param::new(uv.y.value())],
+        [u0, v0],
+    );
+    let p = surface
+        .evaluate(w[0], w[1])
+        .map_err(|_| SampleGapError::Surface)?;
+    let (dx, dy, dz) = (
+        p.x.value() - q.x.value(),
+        p.y.value() - q.y.value(),
+        p.z.value() - q.z.value(),
+    );
+    Ok(Length::new((dx * dx + dy * dy + dz * dz).sqrt()))
+}
+
+/// The largest [`pcurve_edge_sample_gap`] over the checker's samples. `None` when no sample evaluates.
+fn pcurve_edge_gap(
+    b: &Brep,
+    e: &Edge,
+    trim: &Trim,
+    surface: &Surface,
+    period: [Option<Param>; 2],
+) -> Option<f64> {
+    (0..=PCURVE_EDGE_SAMPLES)
+        .filter_map(|k| pcurve_edge_sample_gap(b, e, trim, surface, period, k).ok())
+        .map(Length::value)
+        .reduce(f64::max)
+}
+
 /// The tolerances that must rise to cover each vertex-to-edge-end gap and each edge-to-face gap, edges
 /// first. An edge or vertex with an unresolved id or an unevaluable curve end contributes nothing;
 /// `build()` has rejected those before it calls this. An edge no sample of which evaluates on a face is
@@ -278,6 +372,12 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
                         ))
                     })?;
                     edge_need[i] = edge_need[i].max(gap);
+                    // The checker's pcurve-to-edge distance joins only an edge that widens for its face gap.
+                    if gap > e.tolerance.length().value()
+                        && let Some(g) = pcurve_edge_gap(b, e, trim, surface, period)
+                    {
+                        edge_need[i] = edge_need[i].max(g);
+                    }
                 }
             }
         }
@@ -316,6 +416,66 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
         push("vertex", i, v.tolerance, vertex_need[i]);
     }
     Ok(out)
+}
+
+/// Raises a trim's `ParamTol` to cover its pcurve end's gap to the next trim's start in a loop, where the two
+/// surface points are within the sum of the two edges' tolerances (CR #1684). `ParamTol` is the edge tolerance over
+/// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
+/// trims meet it is far below the parameter gap two pcurves within tolerance of one vertex can have. A gap whose
+/// surface points are farther apart than that is no fit's rounding (a period off, a wrong pcurve): it stays for
+/// the checker to refuse. So does a gap of half a period or more in a closed direction (CR #1728): a whole period
+/// maps to the same 3D point and passes the reach test.
+fn widen_loop_closure(brep: &mut Brep) {
+    for li in 0..brep.loops.len() {
+        let ids = brep.loops[li].trims.clone();
+        let face = &brep.faces[brep.loops[li].face.index()];
+        let surface = &brep.surfaces[face.surface.index()];
+        let period = crate::query::surface_periods(brep, face, "brep build")
+            .map_or([None; 2], |p| p.map(|p| p.map(Param::value)));
+        let n = ids.len();
+        for k in 0..n {
+            let (ti, tj) = (ids[k].index(), ids[(k + 1) % n].index());
+            let (i, j) = (&brep.trims[ti], &brep.trims[tj]);
+            let (Some(ei), Some(ej)) = (i.edge, j.edge) else {
+                continue;
+            };
+            let (Ok(a), Ok(z)) = (
+                brep.curves2d[i.curve.index()].evaluate(i.domain.1),
+                brep.curves2d[j.curve.index()].evaluate(j.domain.0),
+            ) else {
+                continue;
+            };
+            let (Ok(pa), Ok(pz)) = (
+                surface.evaluate(Param::new(a.x.value()), Param::new(a.y.value())),
+                surface.evaluate(Param::new(z.x.value()), Param::new(z.y.value())),
+            ) else {
+                continue;
+            };
+            let reach = brep.edges[ei.index()].tolerance.length().value()
+                + brep.edges[ej.index()].tolerance.length().value();
+            if dist(pa, pz) > reach {
+                continue;
+            }
+            let gap = [
+                (a.x.value() - z.x.value()).abs(),
+                (a.y.value() - z.y.value()).abs(),
+            ];
+            for (d, &g) in gap.iter().enumerate() {
+                // A gap of half a period or more in a closed direction is a pcurve on the wrong branch (CR #1728):
+                // it maps to the same 3D point, so the reach test passes it; the checker must see it.
+                if period[d].is_some_and(|p| g >= p / 2.0) {
+                    continue;
+                }
+                let have = brep.trims[ti].tolerance[d]
+                    .param()
+                    .value()
+                    .max(brep.trims[tj].tolerance[d].param().value());
+                if g > have {
+                    brep.trims[ti].tolerance[d] = ParamTol::new(Param::new(g));
+                }
+            }
+        }
+    }
 }
 
 /// The largest `|S_u|` and `|S_v|` (mm per unit parameter) over a 5 x 5 grid of the surface domain.
@@ -380,6 +540,70 @@ impl BrepBuilder {
     /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
     pub fn widened(&self) -> Vec<Widened> {
         widenings(&self.brep).unwrap_or_default()
+    }
+
+    /// Move each vertex whose edges' ends lie within `heal` of each other, but not within the vertex's tolerance
+    /// of its point, to the centroid of those ends (spec E3-10). Tolerances, curves, pcurves and surfaces are
+    /// untouched; call it before `build()`, which widens what is left.
+    pub fn heal(&mut self, heal: DistTol) -> Result<HealReport, BrepError> {
+        if heal < BREP_FLOOR {
+            return Err(BrepError::ToleranceBelowFloor {
+                entity: "heal",
+                id: 0,
+                value: heal,
+            });
+        }
+        let b = &self.brep;
+        let mut ends: Vec<Vec<Point3>> = vec![Vec::new(); b.vertices.len()];
+        for e in &b.edges {
+            dangling("curve3d", e.curve.0, b.curves3d.len())?;
+            for v in e.vertices {
+                dangling("vertex", v.0, b.vertices.len())?;
+            }
+            let c = b.curve3d(e.curve);
+            let (Ok(p0), Ok(p1)) = (c.evaluate(e.domain.0), c.evaluate(e.domain.1)) else {
+                continue;
+            };
+            ends[e.vertices[0].index()].push(p0);
+            ends[e.vertices[1].index()].push(p1);
+        }
+        let h = heal.length().value();
+        let mut moves = Vec::new();
+        for (i, (v, pts)) in b.vertices.iter().zip(&ends).enumerate() {
+            let tol = v.tolerance.length().value();
+            if pts.iter().all(|p| dist(v.point, *p) <= tol) {
+                continue;
+            }
+            let n = pts.len() as f64;
+            let mean = |f: fn(&Point3) -> f64| pts.iter().map(f).sum::<f64>() / n;
+            let after = Point3 {
+                x: Length::new(mean(|p| p.x.value())),
+                y: Length::new(mean(|p| p.y.value())),
+                z: Length::new(mean(|p| p.z.value())),
+            };
+            let apart = pts.iter().any(|p| pts.iter().any(|q| dist(*p, *q) > h));
+            let far = pts
+                .iter()
+                .any(|p| dist(*p, v.point) > h || dist(*p, after) > tol);
+            if !apart && !far {
+                moves.push((i, after));
+            }
+        }
+        let mut moved = Vec::new();
+        for (i, after) in moves {
+            let before = self.brep.vertices[i].point;
+            self.brep.vertices[i].point = after;
+            moved.push(Moved {
+                vertex: u32::try_from(i).expect("arena index fits u32"),
+                before,
+                after,
+                distance: Length::new(dist(before, after)),
+            });
+        }
+        Ok(HealReport {
+            moved,
+            widened: Vec::new(),
+        })
     }
 
     /// Add a vertex with the programmatic default tolerance, `BREP_DEFAULT`.
@@ -635,6 +859,7 @@ impl BrepBuilder {
             });
             brep.trims[i].tolerance = tol;
         }
+        widen_loop_closure(&mut brep);
         for (i, k) in kinds.iter().enumerate() {
             if k.is_some() {
                 continue;
@@ -992,6 +1217,168 @@ mod tests {
         }
     }
 
+    /// A plane edge along x at height `z`, its pcurve along v = `off`, built under a 2 um ceiling.
+    fn pcurve_off_edge(z: f64, off: f64) -> (Brep, EdgeId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(2e-3)));
+        let k = vec![
+            Param::new(0.0),
+            Param::new(0.0),
+            Param::new(1.0),
+            Param::new(1.0),
+        ];
+        let c3 = b.add_curve3d(
+            Curve3D::new(1, k.clone(), vec![p3(0., 0., z), p3(1., 0., z)], None).unwrap(),
+        );
+        let c2 = b.add_curve2d(Curve2D::new(1, k, vec![p2(0., off), p2(1., off)], None).unwrap());
+        let s = b.add_surface(plane());
+        let v0 = b.add_vertex(p3(0., 0., z));
+        let v1 = b.add_vertex(p3(1., 0., z));
+        let e = b.add_edge(c3, DOM, [v0, v1]);
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [v0, v1],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: DOM,
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        b.add_face(s, false, vec![l], None);
+        (b.build().expect("under the ceiling"), e)
+    }
+
+    #[test]
+    fn off_surface_edge_widens_to_the_pcurve_to_edge_distance_the_checker_measures() {
+        // oracle: closed-form (plane z = 0 maps uv to xy; the edge at z = 1e-3 over y = 0 is 1e-3 mm off
+        // the face, its pcurve point (x, 1.2e-3, 0) is hypot(1.2e-3, 1e-3) from it at every sample) and CR #1663
+        const Z: f64 = 1.0e-3;
+        const OFF: f64 = 1.2e-3;
+        let (brep, e) = pcurve_off_edge(Z, OFF);
+        let tol = brep.edge(e).tolerance.length().value();
+        let want = OFF.hypot(Z);
+        assert!(
+            (tol - want).abs() <= NURBS_ORACLE.ratio().value() * want,
+            "edge widened to {tol}, wanted {want}"
+        );
+        // The checker's samples, as `rumi-validate`'s `PcurveOnEdge` takes them.
+        let (e, t) = (brep.edge(e), &brep.trims()[0]);
+        for k in 0..=8 {
+            let s = f64::from(k) / 8.0;
+            let uv = brep.curve2d(t.curve).evaluate(Param::new(s)).unwrap();
+            let q = brep.curve3d(e.curve).evaluate(Param::new(s)).unwrap();
+            let p = brep
+                .surface(brep.face(brep.loop_(t.loop_).face).surface)
+                .evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()))
+                .unwrap();
+            assert!(dist(p, q) <= tol, "sample {k}: {} over {tol}", dist(p, q));
+        }
+    }
+
+    #[test]
+    fn widened_edge_passes_the_checkers_own_distance_to_the_last_bit() {
+        // oracle: spec E1-06 (`PcurveOnEdge` measures sqrt(dx^2 + dy^2 + dz^2) <= tolerance) and CR #1674; the
+        // plane maps uv to xy, so the sample gap is sqrt(off^2 + z^2) for many (z, off), where hypot and the
+        // sqrt expression round apart for some
+        for i in 1..400_u32 {
+            let z = 1.0e-4 * (1.0 + 0.0137 * f64::from(i));
+            let off = 1.0e-4 * (1.0 + 0.0291 * f64::from(i));
+            let (brep, e) = pcurve_off_edge(z, off);
+            let tol = brep.edge(e).tolerance.length().value();
+            let gap = (off * off + z * z).sqrt();
+            assert!(gap <= tol, "z {z:e}, off {off:e}: gap {gap:e} over {tol:e}");
+        }
+    }
+
+    #[test]
+    fn on_surface_edge_with_an_off_edge_pcurve_is_not_widened_by_the_pcurve_distance() {
+        // oracle: closed-form (the edge lies on z = 0, so its face gap is 0; the pcurve 1.2e-3 mm off it
+        // does not widen it) and CR #1665 (the existing fixtures keep today's behaviour)
+        let (on, e_on) = pcurve_off_edge(0.0, 0.0);
+        let (off, e_off) = pcurve_off_edge(0.0, 1.2e-3);
+        assert_eq!(off.edge(e_off).tolerance, on.edge(e_on).tolerance);
+    }
+
+    #[test]
+    fn heal_moves_a_vertex_within_the_heal_tolerance_and_keeps_its_tolerance() {
+        // oracle: closed-form (the vertex goes to the edge end, 1e-2 mm away)
+        let tol = DistTol::new(Length::new(1e-3));
+        let heal = DistTol::new(Length::new(2e-2));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let (_, v1, _, _) = one_edge(&mut b, p3(1. + 1e-2, 0., 0.), 1.0, Some(tol));
+        let r = b.heal(heal).expect("heals");
+        assert_eq!(r.moved.len(), 1);
+        let m = r.moved[0];
+        assert_eq!(m.vertex, v1.0);
+        assert!((m.distance.value() - 1e-2).abs() <= BREP_DEFAULT.length().value());
+        assert!(dist(m.after, p3(1., 0., 0.)) <= BREP_DEFAULT.length().value());
+        assert!(b.widened().is_empty());
+        let brep = b.build().expect("builds at the 1e-3 mm ceiling");
+        assert_eq!(brep.vertex(v1).tolerance, tol);
+    }
+
+    #[test]
+    fn heal_leaves_a_vertex_past_the_heal_tolerance() {
+        // oracle: closed-form (3e-2 mm is past the 2e-2 mm heal tolerance)
+        let tol = DistTol::new(Length::new(1e-3));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        one_edge(&mut b, p3(1. + 3e-2, 0., 0.), 1.0, Some(tol));
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("runs");
+        assert!(r.moved.is_empty());
+        assert!(matches!(
+            b.build(),
+            Err(BrepError::ToleranceAboveCeiling { .. })
+        ));
+    }
+
+    /// Three line edges ending at one vertex, as at a cube corner; edge `k` ends at `ends[k]`, the vertex at `at`.
+    fn corner(at: Point3, ends: [Point3; 3], tol: DistTol) -> (BrepBuilder, VertexId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let v = b.add_vertex_tol(at, tol);
+        let starts = [p3(0., 0., 0.), p3(1., 1., 0.), p3(1., 0., 1.)];
+        for (s, end) in starts.into_iter().zip(ends) {
+            let k = vec![
+                Param::new(0.0),
+                Param::new(0.0),
+                Param::new(1.0),
+                Param::new(1.0),
+            ];
+            let c = b.add_curve3d(Curve3D::new(1, k, vec![s, end], None).unwrap());
+            let w = b.add_vertex_tol(s, tol);
+            b.add_edge_tol(c, DOM, [w, v], tol);
+        }
+        (b, v)
+    }
+
+    #[test]
+    fn heal_moves_a_vertex_shared_by_three_edges_to_their_common_end() {
+        // oracle: closed-form (three ends at (1,0,0); the vertex is 1e-2 mm off)
+        let tol = DistTol::new(Length::new(1e-3));
+        let end = p3(1., 0., 0.);
+        let (mut b, v) = corner(p3(1. + 1e-2, 0., 0.), [end; 3], tol);
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("heals");
+        assert_eq!(r.moved.len(), 1);
+        let m = r.moved[0];
+        assert_eq!(m.vertex, v.0);
+        assert!((m.distance.value() - 1e-2).abs() <= BREP_DEFAULT.length().value());
+        assert!(dist(m.after, end) <= BREP_DEFAULT.length().value());
+        let brep = b.build().expect("builds at the 1e-3 mm ceiling");
+        assert_eq!(brep.vertex(v).tolerance, tol);
+    }
+
+    #[test]
+    fn heal_leaves_a_shared_vertex_whose_edge_ends_are_past_the_heal_tolerance_apart() {
+        // oracle: closed-form (one end 3e-2 mm from the others, past the 2e-2 mm heal tolerance)
+        let tol = DistTol::new(Length::new(1e-3));
+        let end = p3(1., 0., 0.);
+        let (mut b, _) = corner(
+            p3(1. + 1e-2, 0., 0.),
+            [end, end, p3(1. + 3e-2, 0., 0.)],
+            tol,
+        );
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("runs");
+        assert!(r.moved.is_empty());
+    }
+
     #[test]
     fn gap_above_ceiling_is_an_error() {
         // oracle: spec E1-06 Tolerances (needed above the ceiling is an error, not a wider tolerance)
@@ -1044,6 +1431,125 @@ mod tests {
         let rel = NURBS_ORACLE.ratio().value();
         assert!((u.param().value() - edge_tol / 2.0).abs() <= rel * edge_tol / 2.0);
         assert!((v.param().value() - edge_tol).abs() <= rel * edge_tol);
+    }
+
+    /// A two-trim loop at the small end of a patch whose `|S_u|` is 1000 at `v = 0` and 1 at `v = 1`: the first
+    /// trim's pcurve ends at `u = 0.5`, the second's starts `du` past it. Returns the first trim's `ParamTol` in u.
+    fn loop_at_the_small_end(du: f64) -> (f64, f64) {
+        let tol = DistTol::new(Length::new(1e-3));
+        let mut b = BrepBuilder::new(NoChecker);
+        let k = vec![Param::new(0.0); 2]
+            .into_iter()
+            .chain(vec![Param::new(1.0); 2])
+            .collect::<Vec<_>>();
+        let net = vec![
+            vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+            vec![p3(1000., 0., 0.), p3(1., 1., 0.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, k.clone(), k.clone(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let line = |a: f64, z: f64| {
+            Curve3D::new(1, k.clone(), vec![p3(a, 1., 0.), p3(z, 1., 0.)], None).unwrap()
+        };
+        let pline =
+            |a: f64, z: f64| Curve2D::new(1, k.clone(), vec![p2(a, 1.), p2(z, 1.)], None).unwrap();
+        let (c_a, c_b) = (b.add_curve3d(line(0., 0.5)), b.add_curve3d(line(0.5, 0.)));
+        let (p_a, p_b) = (
+            b.add_curve2d(pline(0., 0.5)),
+            b.add_curve2d(pline(0.5 + du, 0.)),
+        );
+        let v0 = b.add_vertex_tol(p3(0., 1., 0.), tol);
+        let v1 = b.add_vertex_tol(p3(0.5, 1., 0.), tol);
+        let e_a = b.add_edge_tol(c_a, DOM, [v0, v1], tol);
+        let e_b = b.add_edge_tol(c_b, DOM, [v1, v0], tol);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: DOM,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        (
+            brep.trim(t_a).tolerance[0].param().value(),
+            brep.trim(t_b).tolerance[0].param().value(),
+        )
+    }
+
+    #[test]
+    fn loop_closure_gap_within_the_edge_tolerances_widens_the_trim_param_tol() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm. CR #1684: ParamTol is
+        // the edge tolerance over the patch's largest |S_u| (1e-3 / 1000 = 1e-6), so a gap of 5e-4 mm (inside
+        // the two edges' 2e-3) failed the loop-closure check; a gap of 5e-3 mm is no rounding and still fails.
+        let (a, _) = loop_at_the_small_end(5e-4);
+        assert!(a >= 0.999 * 5e-4, "widened to the gap: {a}");
+        let (a, b) = loop_at_the_small_end(5e-3);
+        assert!(
+            a < 5e-3 && b < 5e-3,
+            "a gap past the tolerances is left: {a} {b}"
+        );
+    }
+
+    #[test]
+    fn loop_closure_gap_of_a_period_in_a_closed_direction_is_not_widened() {
+        // oracle: closed form, a square prism closed in u (period 4): S(0, v) = S(4, v), so a pcurve a whole
+        // period off meets its neighbour in 3D. CR #1728: the widening must leave that gap to the checker.
+        let ku = vec![0., 0., 1., 2., 3., 4., 4.]
+            .into_iter()
+            .map(Param::new)
+            .collect();
+        let kv = vec![0., 0., 1., 1.].into_iter().map(Param::new).collect();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        let mut b = BrepBuilder::new(NoChecker);
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || {
+            vec![0., 0., 1., 2., 2.]
+                .into_iter()
+                .map(Param::new)
+                .collect::<Vec<_>>()
+        };
+        let dom = (Param::new(0.0), Param::new(2.0));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |u0: f64| {
+            let pts = (0..3).map(|i| p2(u0 + i as f64, 0.)).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let c_b = b.add_curve3d(line3([c[0], c[1], c[2]]));
+        // The first trim ends at u = 4, the second starts at u = 0: a period apart.
+        let (p_a, p_b) = (b.add_curve2d(line2(2.)), b.add_curve2d(line2(0.)));
+        let (v0, v1) = (b.add_vertex(p3(1., 1., 0.)), b.add_vertex(p3(0., 0., 0.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        // Unwidened, `rumi-validate`'s LoopClosure (gap 4 > ParamTol) reports it.
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(have < 1.0, "u ParamTol stays unwidened: {have}");
     }
 
     #[test]

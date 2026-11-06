@@ -42,7 +42,8 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
 - `Face.reversed` negates the normal `S_u x S_v`; every face normal in this spec is the outward normal after that flip.
   A solid's faces all have normals pointing out of the material, so a void shell needs no special case.
 - Tolerances used by name, none new for the geometric queries:
-  - `INVERT_POINT`, `INVERT_COSINE`: the Newton stops of `Surface::invert`, reused for the edge Newton.
+  - `INVERT_POINT`, `INVERT_COSINE`: the Newton stops of `Surface::invert`. The edge Newton reuses `INVERT_POINT`
+    only; `INVERT_COSINE` is also the pole and apex threshold of `face_normal`.
   - `KNOT_ROUND_OFF`: a parameter at a knot within this is the knot, for the crossing search of mass properties.
   - The face tolerance for `point_on_face` is `max` of the `Edge.tolerance` of every edge on the face's loops. A `Face`
     carries none, and the edges are what the face meets its neighbours with (Jackson-style local tolerance,
@@ -60,7 +61,9 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
   and no grid sample is inside the loops.
 - `closest_point`: the point of the trimmed face nearest the query, its `(u, v)` when interior (the pcurve point's
   `(u, v)` when on an edge), the distance, and `on_edge: Some((edge, t))` when the nearest point is on a loop (then
-  `uv` is that trim's `(u, v)` at `t`, moved by whole periods into the surface domain in each closed direction). Interior when the unconstrained nearest point is inside the loops.
+  `uv` is that trim's `(u, v)` at `t`, moved by whole periods into the surface domain in each closed direction).
+  `point` is always the surface at `uv`, on an edge too, and `distance` is `|point - query|`, so an edge lying off its
+  face (a fitted edge curve a hair above the surface) reports its distance to the face, not to the edge point. Interior when the unconstrained nearest point is inside the loops.
   The result is the nearest of the candidates found (Algorithm 3): a local minimum from the best start, not a proven
   global one. A surface that folds back on itself under the face, or two disjoint nearest regions, can return the
   second nearest; the spec accepts that for the fixtures and the mesher's use (a query point near a face).
@@ -87,8 +90,9 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
    exact `orient3d` of points lifted to 3D (ADR-0007; there is no `orient2d`). The point must pass both 3 and 4.
 
 Degenerate: a point exactly on a loop is inside (`contains` says so for a point on a segment); a pole is a Jacobian
-singularity and `invert` reports `Error::Inversion`, which is mapped to `Failed` unless the start is itself within the
-tolerance of the point (then `true` if the start is inside), so a query at the apex still answers.
+singularity and `invert` reports `Error::Inversion`. The start then answers when it is itself within the tolerance of
+the point (`true` if the start is inside the loops), so a query at the apex still answers; otherwise the answer is
+`false` when some grid sample is inside the loops, and `Failed` when none is (as the Outputs say).
 
 ### 2. face_normal and edge_tangent
 
@@ -100,10 +104,14 @@ threshold, not a sign. An edge: `Curve3D::derivatives(t, 1)[1]` normalised.
 
 1. Interior candidate: the grid sample nearest the point among samples inside the loops (so a fold-over outside the trim
    does not mislead), then `Surface::invert` from it. Accept when the result is inside the loops.
-2. Boundary candidate: for every trim of every loop, sample its edge at 16 points per span, take the nearest, and run
-   1D Newton on `g(t) = (C(t) - P) . C'(t) = 0` with `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain`
-   (stop on `INVERT_POINT` of the step or `INVERT_COSINE` between `C'` and the residual, at most 30 steps, then keep the
-   sample). Nearest over all edges.
+2. Boundary candidate: for every trim of every loop, sample its edge at 16 points per span and, from each of the three
+   best local minima of the sampled distance, run 1D Newton on `g(t) = (C(t) - P) . C'(t) = 0` with
+   `g' = |C'|^2 + (C - P) . C''`, clamped to the edge `domain` (stop on `INVERT_POINT` of the step, a non-positive `g'`,
+   a failed derivative evaluation, or after 30 steps; keep the sample when Newton ends farther than it). Starting
+   from three minima, not only the best sample, matters: the two ends of a closed edge sample alike, and Newton
+   clamped to the domain cannot cross the seam from the wrong end (the miss of #1154). The result's point is the
+   surface at the trim's `(u, v)` (the surface's inverse of the edge point when the pcurve's surface point misses it),
+   its distance to the query. Nearest over all edges.
 3. The answer is the nearer of 1 and 2. When 1 is rejected as outside the loops, 2 is the answer (the nearest point of
    a trimmed face to an outside point is on its boundary or interior; 1's rejection makes the boundary the better
    bet, and taking the nearer of both candidates when both exist covers a convex or mildly curved face). Interior

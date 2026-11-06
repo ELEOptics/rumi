@@ -47,11 +47,15 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   after merging the STEP, before the heal, so `fragment` bonds solids that overlap or miss by less than that.
 - `step_import(step, runs_root) -> Result<(Run, StepSummary), Error>`: imports a STEP file with Gmsh's `occ` kernel
   in a `rumi-jobs` run (tool `gmsh-step-import`, `step_import.py`) and returns what OCCT read: per
-  `StepVolume` its faces, edges, degenerate edges and two `StepBbox`es (Gmsh's default and the tessellation's),
+  `StepVolume` its faces, edges, degenerate edges and two `StepBbox`es (Gmsh's default and the tessellation's) (the tessellation's at `Mesh.StlAngularDeflection` 0.02 rad),
   an optional `StepMass` (`Area`, `Volume`, centroid from OCCT's `getMass` and `getCenterOfMass`, parsed from
   `mass.json` by `StepSummary::with_masses_json`), plus the free-curve count and the Gmsh and OCCT versions (`StepSummary`, parsed from `summary.json` by
   `StepSummary::from_json`). It is the reference `rumi-step` is tested against: `fixtures/step/<stem>.oracle.json`
-  records it for the seven fixtures, and `<stem>.mass.json` the masses (`agent_docs/oracles/gmsh.md`, "step_import").
+  records it for each fixture in `fixtures/step/` (listed in `fixtures/README.md`), and `<stem>.mass.json` the masses (`agent_docs/oracles/gmsh.md`, "step_import").
+- `record_oracle(step, out_dir) -> Result<Recorded, Error>`: runs `step_import` and writes `<stem>.oracle.json` and
+  `<stem>.mass.json` beside the STEP file's name, or `<stem>.occt-refused.json` when OCCT refuses it.
+  `cargo run -p rumi-mesh-gmsh --example record_oracle -- <dir>` does it for every `.stp`/`.step` in `<dir>`
+  (`fixtures/step/nist/` was recorded so, with the Gmsh venv on `PATH`).
 - `GMSH_VERSION`: the pin, `4.15.2`; any other `gmsh` module is refused.
 - `Error::GmshUnavailable`: `python3` missing, `gmsh` not importable, or the wrong version; the message
   names `tools/oracle-gmsh/requirements.txt`.

@@ -116,18 +116,34 @@ pub const IMPORT_BOOLEAN: DistTol = DistTol(Length::new(1e-3));
 /// It is above `PROBE`, which is a typed-point radius and unrelated to an export's gap.
 pub const IMPORT_COOKE: DistTol = DistTol(Length::new(2e-3));
 
+/// The heal tolerance: the largest distance healing moves a vertex (spec E3-10). 2e-2 mm (distance).
+/// Above the 10 um vertex gap of `fixtures/step/gap.py` (so that fixture heals with margin) and above
+/// `IMPORT_COOKE`; half of `FACET_SAG`, so a healed vertex never moves a facet's chord by more than the sag
+/// the mesher already allows. A ceiling on a move, not a target: a vertex within the import tolerance of its
+/// edges is not moved.
+pub const IMPORT_HEAL: DistTol = DistTol(Length::new(2e-2));
+
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
-/// padding and equals `COINCIDENT`.
+/// padding and equals `COINCIDENT`. The pad is relative on a large box (see `ORACLE_BBOX_REL`), so on one
+/// this constant is the floor, not the tolerance.
 pub const ORACLE_BBOX: DistTol = DistTol(Length::new(1e-6));
 
+/// The oracle comparison for a large solid's bounding box: with `ORACLE_BBOX`, each coordinate is within the
+/// larger of the two, this ratio taken of the box's largest side. 1e-8 (dimensionless, a length ratio). Gmsh's
+/// pad is relative: 4.62e-6 mm per side on CTC 3 rc's 485 mm box (CR #1636), about 1e-8 of the extent, against
+/// 1e-7 mm on the unit box behind `ORACLE_BBOX`. 1e-8 is the measured ratio rounded up to a decade, so a
+/// 485 mm box gets 4.85e-6 mm, and a box under 100 mm keeps `ORACLE_BBOX`'s 1e-6 mm.
+pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
+
 /// The oracle comparison for a solid's bounding box against `step_import`'s tessellation box
-/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline face: two boxes
+/// (`tessellation_bbox`, Gmsh's `Geometry.OCCBoundsUseStl`), for a solid with a B-spline or a toroidal face (OCCT's
+/// loose `bbox` for a torus, #1633): two boxes
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
-/// polyhedron's, so it sits inside the true box: 5.95e-3 mm on the sphere, the largest gap measured between
-/// the two records on an analytic solid, and 3e-3 mm on the Cooke's lens rim. This is 1.7 times the larger
-/// and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+/// polyhedron's, so it sits inside the true box: 3.05e-4 mm on the sphere, the largest gap measured between
+/// the two records on an analytic solid (`Mesh.StlAngularDeflection` 0.02 rad, #1702, #1705), and 2.85e-3 mm on
+/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
 pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
@@ -268,9 +284,12 @@ pub const BREP_FLOOR: DistTol = DistTol(Length::new(1e-9));
 /// of 8 is off by 2.3e-10, with 2 by 1.5e-7, with none by 9e-5.
 pub const MASS_OCCT_REL: RelTol = RelTol(Ratio::new(1e-10));
 
-/// The same comparison for a solid with a B-spline face or a fitted pcurve, which includes `triplet`.
-/// 1e-2 (dimensionless), twice the worst residual measured (5.0e-3, a Cooke lens centroid coordinate;
-/// 7.8e-4 in volume). Two causes (CR #1018, ADR-0029): `rumi-step`'s cubic fit of a planar face's circle
+/// The same comparison for a solid with a B-spline face or a fitted pcurve, which includes `triplet`, `boss`
+/// and `rational`. 1e-2 (dimensionless), twice the worst residual measured (5.0e-3, a Cooke lens centroid
+/// coordinate; 7.8e-4 in volume). `boss` and `rational` are far under it, in the same form
+/// `|rumi - occt| / max(1, |occt|)` against `fixtures/step/<stem>.mass.json`: `boss` worst 3.5e-5 (centroid z;
+/// 4.8e-6 in area, 2.6e-6 in volume), `rational` worst 2.7e-7 (area; 1.3e-8 in volume, 5.4e-8 in centroid z).
+/// Two causes (CR #1018, ADR-0029): `rumi-step`'s cubic fit of a planar face's circle
 /// pcurves on `triplet` (about 5e-4 mm off the circle), and OCCT's default GProp on the Cooke lenses, the
 /// less accurate side (lens 1: a Gmsh surface mesh extrapolated as h^2 gives 606.712 mm^3, rumi 606.715,
 /// OCCT 607.140).
@@ -309,6 +328,14 @@ mod tests {
         // oracle: fixture the sphere's tessellation gap, 5.95e-3 mm (`fixtures/step/sphere.oracle.json`)
         assert!(ORACLE_BBOX < ORACLE_BBOX_TESS);
         assert!(ORACLE_BBOX_TESS.length().value() > 5.95e-3);
+    }
+
+    #[test]
+    fn oracle_bbox_rel_covers_the_measured_pad_and_stays_small() {
+        // oracle: CR #1636, Gmsh's pad 4.62e-6 mm on CTC 3 rc's 485 mm box
+        let rel = ORACLE_BBOX_REL.ratio().value();
+        assert!(rel * 485.0 > 4.62e-6);
+        assert!(rel < 1e-7);
     }
 
     #[test]
@@ -361,6 +388,14 @@ mod tests {
         assert!(IMPORT_BOOLEAN < IMPORT_COOKE);
         assert!(IMPORT_COOKE.length().value() > 1.253e-3);
         assert!(IMPORT_COOKE < FACET_SAG);
+    }
+
+    #[test]
+    fn import_heal_is_above_the_gap_fixture_and_the_cooke_and_below_the_facet_sag() {
+        // oracle: spec E3-10: IMPORT_COOKE < IMPORT_HEAL < FACET_SAG, above gap.py's 10 um vertex gap
+        assert!(IMPORT_COOKE < IMPORT_HEAL);
+        assert!(IMPORT_HEAL < FACET_SAG);
+        assert!(IMPORT_HEAL.length().value() > 1e-2);
     }
 
     #[test]

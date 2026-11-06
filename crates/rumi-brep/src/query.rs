@@ -13,6 +13,9 @@ use crate::{Brep, EdgeId, Face, FaceId, SolidId};
 /// Samples per knot span, on an edge, a surface direction and a pcurve (spec E3-06, "Bounding box").
 const SAMPLES_PER_SPAN: usize = 16;
 
+/// Local minima of an edge's sampled distance that the closest-point Newton starts from.
+const START_MINIMA: usize = 3;
+
 /// Newton iterations before a refinement is given up and the sample kept.
 const NEWTON_STEPS: usize = 30;
 
@@ -51,10 +54,10 @@ pub fn bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error> {
         face_points(brep, f, &mut acc)?;
     }
     if acc.lo[0] > acc.hi[0] {
-        return Err(failed(
-            "brep bbox",
-            "solid has no edge or curved face to bound".into(),
-        ));
+        return Err(Error::Failed {
+            what: "brep bbox",
+            detail: "solid has no edge or curved face to bound".into(),
+        });
     }
     let pt = |a: [f64; 3]| Point3 {
         x: Length::new(a[0]),
@@ -93,20 +96,8 @@ pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, E
         .unwrap_or(BREP_DEFAULT.length().value());
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
-    let grid = |s: &[Param], a: Param, z: Param| {
-        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
-        if k.len() < 2 {
-            k = vec![a.value(), z.value()];
-        }
-        subdivide(&k)
-    };
     let target = xyz(point);
-    let dist = |q: [f64; 3]| {
-        (0..3)
-            .map(|c| (q[c] - target[c]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-    };
+    let dist = |q: [f64; 3]| dist3(q, target);
     let at = |u: f64, v: f64| {
         surface
             .evaluate(Param::new(u), Param::new(v))
@@ -148,12 +139,12 @@ pub fn point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, E
 /// The nearest point of a face to a query point (spec E3-05, "closest_point").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClosestPoint {
-    /// The point.
+    /// The point: the surface at `uv`.
     pub point: Point3,
     /// Its surface parameters. On an edge, the trim's `(u, v)` at the edge parameter, moved by whole periods
     /// into the surface domain in each closed direction.
     pub uv: (Param, Param),
-    /// Distance from the query point.
+    /// Distance from the query point to `point`.
     pub distance: Length,
     /// The edge and its curve parameter when the point is on a loop.
     pub on_edge: Option<(EdgeId, Param)>,
@@ -163,9 +154,10 @@ pub struct ClosestPoint {
 ///
 /// Interior candidate: the knot-grid sample (16 per span) nearest the point among those inside the loops,
 /// then `Surface::invert` from it, kept when inside the loops. Boundary candidate: every edge of every loop
-/// sampled at 16 per span, the nearest sample refined by 1D Newton on `(C(t) - P) . C'(t) = 0`; its `uv` is the
-/// pcurve's, replaced by the surface's inverse of the edge point when the pcurve's surface point misses it
-/// (an exported, fitted pcurve). The nearer wins; a local minimum from the best start, not a proven global one.
+/// sampled at 16 per span, each of the three best local minima refined by 1D Newton on
+/// `(C(t) - P) . C'(t) = 0`; its `uv` is the pcurve's, replaced by the surface's inverse of the edge point when
+/// the pcurve's surface point misses it (an exported, fitted pcurve), and its `point` is the surface at that
+/// `uv`, so `distance` measures to the face even for an edge off it. The nearer wins; a local minimum from the best start, not a proven global one.
 ///
 /// # Errors
 /// `Failed` when a curve or surface cannot be evaluated, or the face has no candidate at all.
@@ -178,12 +170,7 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     let surface = brep.surface(f.surface);
     let region = Region::new(brep, f, "brep closest_point")?;
     let target = xyz(point);
-    let dist = |q: [f64; 3]| {
-        (0..3)
-            .map(|c| (q[c] - target[c]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-    };
+    let dist = |q: [f64; 3]| dist3(q, target);
     let pt = |q: [f64; 3]| Point3 {
         x: Length::new(q[0]),
         y: Length::new(q[1]),
@@ -205,13 +192,6 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     // Interior candidate.
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
-    let grid = |s: &[Param], a: Param, z: Param| {
-        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
-        if k.len() < 2 {
-            k = vec![a.value(), z.value()];
-        }
-        subdivide(&k)
-    };
     let at = |u: f64, v: f64| {
         surface
             .evaluate(Param::new(u), Param::new(v))
@@ -290,7 +270,7 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             // surface's own inverse of `q` from there, kept only if it lands nearer to `q`.
             let gap = |uv: [f64; 2]| -> Result<f64, Error> {
                 let r = at(uv[0], uv[1])?;
-                Ok((0..3).map(|c| (r[c] - q[c]).powi(2)).sum::<f64>().sqrt())
+                Ok(dist3(r, q))
             };
             let miss = gap(uv)?;
             if miss > INVERT_POINT.length().value()
@@ -301,10 +281,13 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
                     uv = inv;
                 }
             }
+            // The point is the surface's at `uv`, so `distance` measures to the face even when the edge
+            // lies off it.
+            let sq = at(uv[0], uv[1])?;
             offer(ClosestPoint {
-                point: pt(q),
+                point: pt(sq),
                 uv: (Param::new(uv[0]), Param::new(uv[1])),
-                distance: Length::new(dist(q)),
+                distance: Length::new(dist(sq)),
                 on_edge: Some((eid, Param::new(t))),
             });
         }
@@ -312,24 +295,12 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     best.ok_or_else(|| fail("the face has no point to measure".to_string()))
 }
 
-/// The edge parameter nearest `target`: the best sample, refined by at most `NEWTON_STEPS` Newton steps,
-/// and the sample itself when Newton ends farther than it.
+/// The edge parameter nearest `target`: from each of the (at most) `START_MINIMA` best local minima of the
+/// sampled distance, the sample refined by at most `NEWTON_STEPS` Newton steps (the sample itself when Newton
+/// ends farther than it); the nearest result. Several starts because the ends of a closed edge sample alike
+/// and Newton, clamped to the domain, cannot cross the seam from the wrong end.
 fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Result<f64, Error> {
-    let dist = |c: [f64; 3]| {
-        (0..3)
-            .map(|k| (c[k] - target[k]).powi(2))
-            .sum::<f64>()
-            .sqrt()
-    };
-    let mut knots = vec![a];
-    knots.extend(
-        curve
-            .spans()
-            .iter()
-            .map(|k| k.value())
-            .filter(|k| *k > a && *k < z),
-    );
-    knots.push(z);
+    let dist = |c: [f64; 3]| dist3(c, target);
     let cat = |t: f64| {
         curve
             .evaluate(Param::new(t))
@@ -339,38 +310,51 @@ fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Res
                 detail: format!("edge curve: {err}"),
             })
     };
-    let mut t = a;
-    let mut dmin = f64::INFINITY;
-    for s in subdivide(&knots) {
-        let d = dist(cat(s)?);
-        if d < dmin {
-            (t, dmin) = (s, d);
+    let mut samples = Vec::new();
+    for t in subdivide(&edge_knots(&curve.spans(), a, z)) {
+        samples.push((t, dist(cat(t)?)));
+    }
+    let mut starts: Vec<(f64, f64)> = (0..samples.len())
+        .filter(|&i| {
+            (i == 0 || samples[i].1 <= samples[i - 1].1)
+                && (i + 1 == samples.len() || samples[i].1 <= samples[i + 1].1)
+        })
+        .map(|i| samples[i])
+        .collect();
+    starts.sort_by(|p, q| p.1.total_cmp(&q.1));
+    starts.truncate(START_MINIMA);
+    let mut best = (a, f64::INFINITY);
+    for (sample_t, dmin) in starts {
+        let mut t = sample_t;
+        for _ in 0..NEWTON_STEPS {
+            let Ok(d) = curve.derivatives(Param::new(t), 2) else {
+                break;
+            };
+            let (c, d1, d2) = (cat(t)?, xyz_v(&d[1]), xyz_v(&d[2]));
+            let r: Vec<f64> = (0..3).map(|k| c[k] - target[k]).collect();
+            let g: f64 = (0..3).map(|k| r[k] * d1[k]).sum();
+            let h: f64 = (0..3).map(|k| d1[k] * d1[k] + r[k] * d2[k]).sum();
+            if h <= 0.0 {
+                break;
+            }
+            let next = (t - g / h).clamp(a, z);
+            let step = (next - t).abs();
+            t = next;
+            if step * d1.iter().map(|x| x * x).sum::<f64>().sqrt() <= INVERT_POINT.length().value()
+            {
+                break;
+            }
+        }
+        // Newton ended farther than its sample: keep the sample.
+        let mut d = dist(cat(t)?);
+        if d > dmin {
+            (t, d) = (sample_t, dmin);
+        }
+        if d < best.1 {
+            best = (t, d);
         }
     }
-    let sample_t = t;
-    for _ in 0..NEWTON_STEPS {
-        let Ok(d) = curve.derivatives(Param::new(t), 2) else {
-            break;
-        };
-        let (c, d1, d2) = (cat(t)?, xyz_v(&d[1]), xyz_v(&d[2]));
-        let r: Vec<f64> = (0..3).map(|k| c[k] - target[k]).collect();
-        let g: f64 = (0..3).map(|k| r[k] * d1[k]).sum();
-        let h: f64 = (0..3).map(|k| d1[k] * d1[k] + r[k] * d2[k]).sum();
-        if h <= 0.0 {
-            break;
-        }
-        let next = (t - g / h).clamp(a, z);
-        let step = (next - t).abs();
-        t = next;
-        if step * d1.iter().map(|x| x * x).sum::<f64>().sqrt() <= INVERT_POINT.length().value() {
-            break;
-        }
-    }
-    // Newton ended farther than its sample: keep the sample.
-    if dist(cat(t)?) > dmin {
-        t = sample_t;
-    }
-    Ok(t)
+    Ok(best.0)
 }
 
 /// The unit outward normal at `(u, v)` (spec E3-05, "face_normal"): `S_u x S_v`, negated when the face is
@@ -406,7 +390,7 @@ pub fn face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vect
     let l = len(n);
     let (la, lb) = (len(a), len(b));
     let c = INVERT_COSINE.ratio().value();
-    if l <= c * la * lb || l == 0.0 || la.min(lb) <= c * la.max(lb) {
+    if l <= c * la * lb || la.min(lb) <= c * la.max(lb) {
         return Err(fail(
             "the tangents are parallel or one vanishes (a pole or apex)".to_string(),
         ));
@@ -449,10 +433,6 @@ pub fn edge_tangent(brep: &Brep, edge: EdgeId, t: Param) -> Result<Vector3, Erro
     })
 }
 
-fn failed(what: &'static str, detail: String) -> Error {
-    Error::Failed { what, detail }
-}
-
 /// The running box.
 struct Acc {
     lo: [f64; 3],
@@ -479,6 +459,30 @@ impl Acc {
 
 fn xyz(p: Point3) -> [f64; 3] {
     [p.x.value(), p.y.value(), p.z.value()]
+}
+
+/// Euclidean distance between two points.
+fn dist3(p: [f64; 3], q: [f64; 3]) -> f64 {
+    (0..3).map(|c| (p[c] - q[c]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// The sample parameters of one surface direction: `spans` (or the domain `a..z` when it has fewer than two
+/// knots) subdivided.
+fn grid(spans: &[Param], a: Param, z: Param) -> Vec<f64> {
+    let mut k: Vec<f64> = spans.iter().map(|p| p.value()).collect();
+    if k.len() < 2 {
+        k = vec![a.value(), z.value()];
+    }
+    subdivide(&k)
+}
+
+/// The knots of a curve's `spans` (a 3D edge curve or a 2D pcurve) strictly inside `(a, z)`, between the
+/// domain ends `a` and `z`.
+fn edge_knots(spans: &[Param], a: f64, z: f64) -> Vec<f64> {
+    let mut knots = vec![a];
+    knots.extend(spans.iter().map(|k| k.value()).filter(|k| *k > a && *k < z));
+    knots.push(z);
+    knots
 }
 
 /// `SAMPLES_PER_SPAN` equal steps across each consecutive pair of `knots`, the last knot included.
@@ -523,20 +527,15 @@ fn edge_points(brep: &Brep, id: EdgeId, acc: &mut Acc) -> Result<(), Error> {
     let e = brep.edge(id);
     let curve = brep.curve3d(e.curve);
     let (a, z) = (e.domain.0.value(), e.domain.1.value());
-    let mut knots = vec![a];
-    knots.extend(
-        curve
-            .spans()
-            .iter()
-            .map(|k| k.value())
-            .filter(|k| *k > a && *k < z),
-    );
-    knots.push(z);
+    let knots = edge_knots(&curve.spans(), a, z);
     let at = |t: f64| {
         curve
             .evaluate(Param::new(t))
             .map(xyz)
-            .map_err(|err| failed("brep bbox", format!("edge curve: {err}")))
+            .map_err(|err| Error::Failed {
+                what: "brep bbox",
+                detail: format!("edge curve: {err}"),
+            })
     };
     let mut best = Extremes::<1>::new();
     for t in subdivide(&knots) {
@@ -597,18 +596,11 @@ impl Region {
                 let t = brep.trim(*t);
                 let c = brep.curve2d(t.curve);
                 let (a, z) = (t.domain.0.value(), t.domain.1.value());
-                let mut knots = vec![a];
-                knots.extend(
-                    c.spans()
-                        .iter()
-                        .map(|k| k.value())
-                        .filter(|k| *k > a && *k < z),
-                );
-                knots.push(z);
-                for u in subdivide(&knots) {
-                    let q = c
-                        .evaluate(Param::new(u))
-                        .map_err(|e| failed(what, format!("pcurve: {e}")))?;
+                for u in subdivide(&edge_knots(&c.spans(), a, z)) {
+                    let q = c.evaluate(Param::new(u)).map_err(|e| Error::Failed {
+                        what,
+                        detail: format!("pcurve: {e}"),
+                    })?;
                     points.push([q.x.value(), q.y.value()]);
                 }
             }
@@ -697,7 +689,10 @@ fn periods_f64(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>
     let at = |u: f64, v: f64| {
         s.evaluate(Param::new(u), Param::new(v))
             .map(xyz)
-            .map_err(|e| failed(what, format!("surface: {e}")))
+            .map_err(|e| Error::Failed {
+                what,
+                detail: format!("surface: {e}"),
+            })
     };
     let tol = COINCIDENT.length().value();
     let closed = |a: [f64; 3], b: [f64; 3]| (0..3).all(|c| (a[c] - b[c]).abs() <= tol);
@@ -720,13 +715,6 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
     let region = Region::new(brep, f, "brep bbox")?;
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (su, sv) = surface.spans();
-    let grid = |s: &[Param], a: Param, z: Param| {
-        let mut k: Vec<f64> = s.iter().map(|p| p.value()).collect();
-        if k.len() < 2 {
-            k = vec![a.value(), z.value()];
-        }
-        subdivide(&k)
-    };
     let mut best = Extremes::<2>::new();
     for u in grid(&su, u0, u1) {
         for v in grid(&sv, v0, v1) {
@@ -736,7 +724,10 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
             let p = surface
                 .evaluate(Param::new(u), Param::new(v))
                 .map(xyz)
-                .map_err(|e| failed("brep bbox", format!("surface: {e}")))?;
+                .map_err(|e| Error::Failed {
+                    what: "brep bbox",
+                    detail: format!("surface: {e}"),
+                })?;
             acc.add(p);
             best.offer(p, [u, v]);
         }
@@ -769,7 +760,10 @@ fn face_points(brep: &Brep, f: &Face, acc: &mut Acc) -> Result<(), Error> {
                 surface
                     .evaluate(Param::new(q[0]), Param::new(q[1]))
                     .map(xyz)
-                    .map_err(|e| failed("brep bbox", format!("surface: {e}")))
+                    .map_err(|e| Error::Failed {
+                        what: "brep bbox",
+                        detail: format!("surface: {e}"),
+                    })
             };
             let (before, after) = (at(uv)?, at(next)?);
             uv = next;
@@ -827,6 +821,15 @@ mod tests {
     use rumi_core::units::{Length, Param, Point2, Vector3};
     use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    // oracle: closed-form the interior knots of [0, 0.25, 0.5, 1] over (0.1, 0.9) are 0.25 and 0.5, ends kept
+    #[test]
+    fn edge_knots_keeps_ends_and_drops_outside_knots() {
+        let spans: Vec<Param> = [0.0, 0.25, 0.5, 1.0].map(Param::new).to_vec();
+        assert_eq!(edge_knots(&spans, 0.1, 0.9), vec![0.1, 0.25, 0.5, 0.9]);
+        let at_ends: Vec<Param> = [0.1, 0.5, 0.9].map(Param::new).to_vec();
+        assert_eq!(edge_knots(&at_ends, 0.1, 0.9), vec![0.1, 0.5, 0.9]);
+    }
 
     fn pt3(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -1107,6 +1110,28 @@ mod tests {
             "uv {:?} is {miss} mm from the point",
             got.uv
         );
+    }
+
+    #[test]
+    fn closest_point_on_an_edge_off_its_face_measures_to_the_surface() {
+        // oracle: closed-form the plane z = 0; edge 0 is a quadratic B-spline along y = 0 at z = 1e-3, so a
+        // query on that edge is 1e-3 mm from the plane and its nearest face point is (5, 0, 0)
+        let (mut b, f) = quad();
+        let p = Param::new;
+        let h = 1e-3;
+        let c = b.edges[0].curve.index();
+        b.curves3d[c] = Curve3D::new(
+            2,
+            [0., 0., 0., 1., 1., 1.].map(p).to_vec(),
+            vec![pt3(0., 0., h), pt3(5., 0., h), pt3(10., 0., h)],
+            None,
+        )
+        .unwrap();
+        let got = closest_point(&b, f, pt3(5., 0., h)).unwrap();
+        let tol = ORACLE_BBOX.length().value();
+        assert!((got.distance.value() - h).abs() <= tol, "{got:?}");
+        assert!(got.point.z.value().abs() <= tol, "{got:?}");
+        assert!((got.point.x.value() - 5.).abs() <= tol, "{got:?}");
     }
 
     #[test]

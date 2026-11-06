@@ -12,32 +12,10 @@ use rumi_core::tolerance::{
 use rumi_validate::{BrepChecks, Validate};
 use serde::Deserialize;
 
-/// The fields of `<stem>.oracle.json` the comparison reads (`rumi-mesh-gmsh`'s `StepSummary` writes it).
-#[derive(Debug, Deserialize)]
-struct Record {
-    free_curves: usize,
-    volumes: Vec<Volume>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Volume {
-    faces: usize,
-    edges: usize,
-    degenerate_edges: usize,
-    bbox: Bbox,
-    #[serde(default)]
-    tessellation_bbox: Option<Bbox>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Bbox {
-    min: [f64; 3],
-    max: [f64; 3],
-}
-
-fn xyz(p: rumi_core::units::Point3) -> [f64; 3] {
-    [p.x.value(), p.y.value(), p.z.value()]
-}
+mod common;
+use common::{
+    Mass, MassRecord, MassVolume, Record, Volume, has_bspline, mass_of, mass_within, xyz,
+};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
@@ -229,40 +207,6 @@ fn cooke_matches_the_oracle() {
 // Plan #965 O4 and O5: mass properties against OCCT and Onshape (`<stem>.mass.json` from `step_import`, #976;
 // `<stem>.props.json` from the user's Onshape, #978).
 
-/// Spec E3-05 `MassProperties` (mm^2, mm^3, mm) as plain numbers.
-#[derive(Debug, Clone, Copy)]
-struct Mass {
-    area: f64,
-    volume: f64,
-    centroid: [f64; 3],
-}
-
-fn mass_of(brep: &rumi_brep::Brep, solid: rumi_brep::SolidId) -> Mass {
-    let m = rumi_brep::mass::properties(brep, solid).expect("mass properties");
-    Mass {
-        area: m.area.value(),
-        volume: m.volume.value(),
-        centroid: [
-            m.centroid.x.value(),
-            m.centroid.y.value(),
-            m.centroid.z.value(),
-        ],
-    }
-}
-
-/// `<stem>.mass.json`, recorded by `step_import` (#976): one entry per OCCT volume, in `.oracle.json`'s order.
-#[derive(Debug, Deserialize)]
-struct MassRecord {
-    volumes: Vec<MassVolume>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MassVolume {
-    area: f64,
-    volume: f64,
-    centroid: [f64; 3],
-}
-
 /// `<stem>.props.json` entry (`agent_docs/oracles/onshape-manual.md` step 4).
 #[derive(Debug, Deserialize)]
 struct Props {
@@ -280,19 +224,6 @@ const STEMS: [&str; 7] = [
     "sphere",
     "Cooke Triplet Barrel Demo",
 ];
-
-/// A fixture with a B-spline face or a fitted pcurve (ADR-0029, ADR-0030).
-fn has_bspline(stem: &str) -> bool {
-    stem == "triplet" || stem.starts_with("Cooke")
-}
-
-/// Area and volume within `rel * max(1, |expected|)`; each centroid coordinate within `rel * max(1, |expected|)` mm.
-fn mass_within(got: &Mass, want: &Mass, rel: f64) -> bool {
-    let near = |g: f64, w: f64| (g - w).abs() <= rel * w.abs().max(1.0);
-    near(got.area, want.area)
-        && near(got.volume, want.volume)
-        && (0..3).all(|a| near(got.centroid[a], want.centroid[a]))
-}
 
 /// The table of the demo: rumi, OCCT, Onshape, one block per fixture solid (printed under `--nocapture`).
 fn print_row(stem: &str, product: &str, source: &str, got: &Mass, want: &Mass) {
@@ -518,4 +449,69 @@ fn onshape_records_match_the_solids_one_to_one() {
             "{stem}: repeated on both sides"
         );
     }
+}
+
+/// Plan #1569 O2: a cone with radius 0 at its placement (Gmsh `occ` `addCone`, `fixtures/step/apex.py`) reads: its
+/// face and edge counts, bbox, area and volume match the `step_import` records, and it validates.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0029 classes a solid with a fitted pcurve (the base disk's
+/// circle pcurve on its plane) at that tier.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/apex.oracle.json`, `apex.mass.json`, ADR-0004)
+#[test]
+fn apex_matches_the_oracle() {
+    let stem = "apex";
+    let model = read_solids(stem);
+    for s in &model.solids {
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "{stem}: {report}");
+    }
+    let r = record(stem);
+    let summary = model.summary().unwrap();
+    assert_eq!(summary.free_curves, 0, "{stem}");
+    assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+    let tol = ORACLE_BBOX.length().value();
+    let v = &r.volumes[0];
+    let s = &summary.solids[0];
+    let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+    assert_eq!(s.faces, v.faces, "{stem}: faces");
+    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    for a in 0..3 {
+        assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
+        assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
+    }
+    let text = std::fs::read_to_string(fixtures().join(format!("{stem}.mass.json"))).unwrap();
+    let mass: MassRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(model.solids.len(), mass.volumes.len(), "{stem}");
+    let m = &mass.volumes[0];
+    let got = mass_of(
+        &model.solids[0].brep,
+        model.solids[0].brep.solid_ids().next().unwrap(),
+    );
+    let want = Mass {
+        area: m.area,
+        volume: m.volume,
+        centroid: m.centroid,
+    };
+    assert!(
+        mass_within(&got, &want, MASS_OCCT_BSPLINE_REL.ratio().value()),
+        "{stem}: {got:?} vs {want:?}"
+    );
+}
+
+/// Plan #1569 O2: `apex.step` is a cone to its apex: a `CONICAL_SURFACE` of radius 0 and records that parse.
+#[test]
+fn apex_fixture_is_a_cone_to_its_apex() {
+    let text = std::fs::read_to_string(fixtures().join("apex.step")).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.contains("CONICAL_SURFACE('',#") && l.contains(",0.,")),
+        "no CONICAL_SURFACE of radius 0"
+    );
+    let r = record("apex");
+    assert_eq!(r.volumes.len(), 1);
+    let mass: MassRecord =
+        serde_json::from_str(&std::fs::read_to_string(fixtures().join("apex.mass.json")).unwrap())
+            .unwrap();
+    assert_eq!(mass.volumes.len(), 1);
 }
