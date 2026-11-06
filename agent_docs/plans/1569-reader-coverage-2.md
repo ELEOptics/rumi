@@ -282,6 +282,7 @@ Proves: O3, O4, O5
 - 2026-11-05 headless: CR [#1716] ([#1586]'s 33-file run panics in `build()`: trim 270's pcurve 0.1455 mm from edge 207 at tolerance 1e-3) accepted as [#1717] in M3, a diagnosis first as CRs [#1674] and [#1676] were, and [#1586] now runs `After` it: no invariant, oracle, test or Core file; a cause outside its Files comes back as a CR (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-05 headless: [#1587] done (0515ea8); review M3 round 1: 5 blocking, filed as CRs [#1728]-[#1732]. CRs [#1728] (a period-off loop gap passes `LoopClosure`), [#1731] (stale README torus line) and [#1732] (`apex_rim_split` refactor) accepted as [#1737], [#1738] and [#1739]: no invariant, test or Core file (row: Split, CR triage, commit order, wave dispatch). CRs [#1729] (spec E1-06) and [#1730] (spec E3-06 and `ORACLE_BBOX_TESS`'s comment) edit Core files, so they go to the user.
 - 2026-11-05 headless: backlog [#1736] (review M3 r1 #8) and [#1740] (#9) into M3 (row: milestone acceptance within the plan); [#1733] (#6, fix unclear), [#1734] (#7, rewrites the rule spec E3-06 states, Core) and [#1735] (#10, fix unclear) stay plain issues.
+- 2026-11-05 [#1741] (user): accept
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1102]: https://github.com/ELEOptics/rumi/issues/1102
@@ -438,3 +439,4 @@ Proves: O3, O4, O5
 [#1738]: https://github.com/ELEOptics/rumi/issues/1738
 [#1739]: https://github.com/ELEOptics/rumi/issues/1739
 [#1740]: https://github.com/ELEOptics/rumi/issues/1740
+[#1741]: https://github.com/ELEOptics/rumi/issues/1741
