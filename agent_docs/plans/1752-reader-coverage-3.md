@@ -128,6 +128,14 @@ Sketched; finished after the ceiling answer.
 - 2026-11-06 headless: baseline re-scored and count by case taken at planning, not as the plan's first two items, so the
   plan is scoped on measured cases (row: Choose, add or reorder rows).
 - 2026-11-06 headless: the count shows the 90% needs a read past ADR-0037's ceiling; escalated before the plan is finished.
+- 2026-11-06 [#1753] (user): ceiling but first determine if there is a penalty in accuracy when reading with that
+  tolerance. Additionally, we should build in a notification that the file was read using a tolerance greater than that
+  file's specified accuracy so the user is aware. It would also be optimal if we could tailor that tolerance per file.
+  Read at the specified tolerance first, if it fails, find the tolerance that it takes to read, then tell the user (or
+  caller). If there's no penalty for increasing the tolerance for all files, this doesn't matter and we should just use
+  the looser tolerance, or no tolerance at all. I think we should have an import report that says where all the edges
+  landed from their surface, ranked by distance. So that way a user can determine if that's acceptable. I think I prefer
+  this final option as the rule, but what is your critique?
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -145,6 +153,7 @@ Sketched; finished after the ceiling answer.
 [#1747]: https://github.com/ELEOptics/rumi/issues/1747
 [#1749]: https://github.com/ELEOptics/rumi/issues/1749
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
+[#1753]: https://github.com/ELEOptics/rumi/issues/1753
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
 [#884]: https://github.com/ELEOptics/rumi/issues/884
