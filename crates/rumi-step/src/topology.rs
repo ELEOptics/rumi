@@ -1099,10 +1099,18 @@ impl Solid<'_> {
             let at = quadric.at_apex().frame.origin;
             apex = Some((self.b.add_vertex_tol(at, self.tol), at));
         }
+        // A sphere face of one single-edge bound that runs about the axis is a cap, whose pole the file leaves implicit.
+        if apex.is_none()
+            && let Shape::Sphere(_) = quadric.shape
+            && let [Bound { trims, .. }] = bounds.as_slice()
+            && let [rim] = trims.as_slice()
+        {
+            apex = self.cap_pole(&quadric, *rim, same_sense)?;
+        }
         let holes;
         (bounds, holes) = self.split_holes(&quadric, bounds)?;
         if let Some(apex) = apex {
-            bounds = vec![self.apex_seam(sid, apex, &bounds)?];
+            bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
@@ -1408,6 +1416,85 @@ impl Solid<'_> {
         Ok((v, at))
     }
 
+    /// The pole a sphere cap reaches, as a new vertex: the cap bounded by `rim` alone (one closed edge about the
+    /// sphere's axis, as NIST FTC 6 rd's faces #304, #351 and #353) lies to the left of the rim's travel seen
+    /// from outside, so north when the rim runs towards increasing `u` on a face of the sphere's sense, south
+    /// otherwise. `None` when the rim is no closed circle about the axis (the face is read as before).
+    fn cap_pole(
+        &mut self,
+        q: &Quadric,
+        rim: RawTrim,
+        same_sense: bool,
+    ) -> Result<Option<(VertexId, Point3)>, Error> {
+        let Shape::Sphere(r) = q.shape else {
+            return Ok(None);
+        };
+        let Some((_, _, curve)) = self.closed_edge(rim.edge)? else {
+            return Ok(None);
+        };
+        if !self.about_axis(q, &curve)? {
+            return Ok(None);
+        }
+        let (_, _, reversed, _) = self.travel(&rim)?;
+        let (a, b) = (
+            trim_point(&curve, reversed, 0.0)?,
+            trim_point(&curve, reversed, 0.25)?,
+        );
+        let north = (wrap(q.angle(b) - q.angle(a)) > 0.0) == same_sense;
+        let f = q.frame;
+        let sign = if north { 1.0 } else { -1.0 };
+        let at = Point3 {
+            x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
+            y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
+            z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
+        };
+        Ok(Some((self.b.add_vertex_tol(at, self.tol), at)))
+    }
+
+    /// The meridian arc of sphere `q` from the pole `pole` to the point `to`, ascending in its own angle from the pole.
+    fn meridian(q: &Quadric, r: Length, pole: Point3, to: Point3) -> Result<Curve3D, Error> {
+        let f = q.frame;
+        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
+        let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
+        let d = [
+            to.x.value() - o[0],
+            to.y.value() - o[1],
+            to.z.value() - o[2],
+        ];
+        let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
+        let lat = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
+        let l = lat[0].hypot(lat[1]).hypot(lat[2]);
+        // `s` is +1 for the north pole: the arc starts along `s z` and turns towards the rim's direction `e`.
+        let s = if (pole.x.value() - o[0]) * z[0]
+            + (pole.y.value() - o[1]) * z[1]
+            + (pole.z.value() - o[2]) * z[2]
+            > 0.0
+        {
+            1.0
+        } else {
+            -1.0
+        };
+        let e = lat.map(|c| c / l);
+        let axis = [s * z[0], s * z[1], s * z[2]];
+        let n = cross(axis, e);
+        let v = |a: [f64; 3]| Vector3 {
+            x: Length::new(a[0]),
+            y: Length::new(a[1]),
+            z: Length::new(a[2]),
+        };
+        let frame = Frame {
+            origin: f.origin,
+            x_axis: v(axis),
+            z_axis: v(n),
+        };
+        Ok(circle_arc_3d(
+            &frame,
+            r,
+            Param::new(0.0),
+            Param::new(l.atan2(s * h)),
+        )?)
+    }
+
     /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex, or the rim alone
     /// with the apex implicit (NIST FTC 7 rd's drill-point cone): the rim,
     /// a synthesised generator seam from the apex to the rim's vertex, and the seam back (the form of a
@@ -1415,6 +1502,7 @@ impl Solid<'_> {
     fn apex_seam(
         &mut self,
         sid: u64,
+        q: &Quadric,
         (apex, pa): (VertexId, Point3),
         rims: &[Bound],
     ) -> Result<Bound, Error> {
@@ -1449,8 +1537,13 @@ impl Solid<'_> {
             let [h0, _] = self.halves[&rim.edge];
             (vr, pr) = (self.edges[&h0].end, w);
         }
-        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-        let curve = Curve3D::new(1, ks, vec![pa, pr], None)?;
+        let curve = match q.shape {
+            Shape::Sphere(r) => Self::meridian(q, r, pa, pr)?,
+            _ => {
+                let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+                Curve3D::new(1, ks, vec![pa, pr], None)?
+            }
+        };
         let cid = self.b.add_curve3d(curve.clone());
         let eid = self
             .b
@@ -1698,7 +1791,7 @@ impl Solid<'_> {
         Ok(Some(turned(q, pb, turn)))
     }
 
-    /// Where an apex cone's rim must split: its closed rim's point on the cone's reference direction (angle 0,
+    /// Where an apex cone's or a sphere cap's rim must split: its closed rim's point on the reference direction (angle 0,
     /// where OCCT puts the seam), `None` when the rim's vertex is already there. The rim is the face's only
     /// other bound, one closed edge; any other form is none. Reads the entity, so the rim is not yet built.
     fn apex_rim_split(
@@ -1706,12 +1799,18 @@ impl Solid<'_> {
         q: &Quadric,
         bounds: &[Bound],
     ) -> Result<Option<(u64, Point3)>, Error> {
-        let (Shape::Cone(..), [Bound { trims, .. }]) = (q.shape, bounds) else {
+        let (Shape::Cone(..) | Shape::Sphere(_), [Bound { trims, .. }]) = (q.shape, bounds) else {
             return Ok(None);
         };
         let [rim] = trims.as_slice() else {
             return Ok(None);
         };
+        // A sphere's cap is a rim about the axis; any other rim is no cap and is left whole.
+        if matches!(q.shape, Shape::Sphere(_))
+            && !matches!(self.closed_edge(rim.edge)?, Some((_, _, c)) if self.about_axis(q, &c)?)
+        {
+            return Ok(None);
+        }
         const E: &str = "EDGE_CURVE";
         let ps = entity(self.ix, rim.edge, E)?;
         let (from, to) = (
@@ -1729,6 +1828,39 @@ impl Solid<'_> {
         Ok(Some((rim.edge, turned(q, pr, turn))))
     }
 
+    /// Where the rim of a hemisphere must split: a sphere face bounded by one closed edge that is a great circle
+    /// through both poles (NIST FTC 6 rd's face #351), starting at one pole, splits at the other, so each half is
+    /// a meridian from pole to pole. `None` for any other bound. Reads the entity, so the rim is not yet built.
+    fn hemisphere_split(
+        &mut self,
+        q: &Quadric,
+        bound: &Bound,
+    ) -> Result<Option<(u64, Point3)>, Error> {
+        let (Shape::Sphere(r), [rim]) = (q.shape, bound.trims.as_slice()) else {
+            return Ok(None);
+        };
+        let Some((_, from, curve)) = self.closed_edge(rim.edge)? else {
+            return Ok(None);
+        };
+        let o = q.frame.origin;
+        let z = q.frame.z_axis;
+        let across = Point3 {
+            x: Length::new(2.0 * o.x.value() - from.x.value()),
+            y: Length::new(2.0 * o.y.value() - from.y.value()),
+            z: Length::new(2.0 * o.z.value() - from.z.value()),
+        };
+        let tol = self.tol.length().value();
+        let pole = |sign: f64| Point3 {
+            x: Length::new(o.x.value() + sign * r.value() * z.x.value()),
+            y: Length::new(o.y.value() + sign * r.value() * z.y.value()),
+            z: Length::new(o.z.value() + sign * r.value() * z.z.value()),
+        };
+        let at_pole = dist(from, pole(1.0)).min(dist(from, pole(-1.0))) <= tol;
+        // The edge's own midpoint is the other pole (a great circle's antipode), so the rim is the whole circle.
+        let half = trim_point(&curve, false, 0.5)?;
+        Ok((at_pole && dist(half, across) <= tol).then_some((rim.edge, across)))
+    }
+
     /// Pre-pass for one face: when it is a seamless periodic face whose circles differ in angle, record the
     /// split of its second circle (or, beside a seamless band, its closed circle at the first arc's start angle), so every face using that edge (whichever is built first) uses its halves.
     fn plan_split(&mut self, id: u64) -> Result<(), Error> {
@@ -1736,7 +1868,24 @@ impl Solid<'_> {
         let fps = entity(self.ix, id, F)?;
         let sid = Geometry::reference(id, F, fps, 2)?;
         let bound_ids = references(id, F, fps, 1)?;
-        if bound_ids.len() < 2 || self.g.is_bspline_surface(sid) {
+        if self.g.is_bspline_surface(sid) {
+            return Ok(());
+        }
+        if let [b] = bound_ids.as_slice() {
+            if self.loop_name(*b)?.1 != "VERTEX_LOOP" {
+                let q = self.g.quadric(sid)?;
+                let bound = self.bound(*b)?;
+                let split = match self.hemisphere_split(&q, &bound)? {
+                    Some(at) => Some(at),
+                    None => self.apex_rim_split(&q, &[bound])?,
+                };
+                if let Some((edge, w)) = split {
+                    self.split_at.entry(edge).or_insert(w);
+                }
+            }
+            return Ok(());
+        }
+        if bound_ids.len() < 2 {
             return Ok(());
         }
         let q = self.g.quadric(sid)?;
@@ -2494,7 +2643,21 @@ impl Solid<'_> {
                     }
                     ([near, v(*h)], [far, v(*h)])
                 }
-                Run::Vertical { v0, v1 } => ([u, v(*v0)], [u, v(*v1)]),
+                Run::Vertical { v0, v1 } => {
+                    // A sphere's meridian off the seam (a hemisphere's rim, NIST FTC 6 rd's face #351) keeps its own
+                    // angle inside the range; one on the seam takes the end of the range the loop has reached.
+                    let (t, _, _, reversed, _, _) = &trims[(first + k) % n];
+                    let mid = trim_point(&self.edges[&t.edge].curve, *reversed, 0.5)?;
+                    let a = lo + (q.angle(mid) - lo).rem_euclid(TAU);
+                    let eps = KNOT_ROUND_OFF.param().value();
+                    let at = if matches!(q.shape, Shape::Sphere(_)) && a - lo > eps && hi - a > eps
+                    {
+                        a
+                    } else {
+                        u
+                    };
+                    ([at, v(*v0)], [at, v(*v1)])
+                }
                 Run::Other => unreachable!("handled above"),
             };
             let (t, _, _, reversed, _, run) = &trims[(first + k) % n];
@@ -4583,6 +4746,51 @@ END-ISO-10303-21;
         let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
         let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
         let area = PI * 5.0 * ((5.0f64 * 5.0 + 10.0 * 10.0).sqrt() + 5.0);
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
+        );
+    }
+
+    #[test]
+    fn sphere_cap_bounded_by_its_rim_alone_reads_to_its_implicit_pole() {
+        // oracle: closed form. apex.step re-cut as NIST FTC 6 rd's sphere faces #304, #351 and #353 are: a sphere
+        // (centre (0, 0, 20), radius sqrt(125), so the plane z = 10 cuts it in apex.step's rim of radius 5) whose face
+        // holds that rim alone, no seam and no VERTEX_LOOP, the south pole implicit. The solid is the cap below the
+        // plane: volume pi h^2 (3 R - h) / 3 and area 2 pi R h + pi 25, h = R - 10.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,20.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,0.463647609001)",
+                "SPHERICAL_SURFACE('',#32,11.1803398875)",
+            );
+            swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))")
+        });
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("sphere cap", b);
+        assert_eq!(b.faces().len(), 2);
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let r = 125.0f64.sqrt();
+        let h = r - 10.0;
+        let volume = PI * h * h * (3.0 * r - h) / 3.0;
+        let area = 2.0 * PI * r * h + PI * 25.0;
+        assert!(
+            (got.volume.value() - volume).abs() <= rel * volume,
+            "volume {} against {volume}",
+            got.volume.value()
+        );
         assert!(
             (got.area.value() - area).abs() <= rel * area,
             "area {} against {area}",
