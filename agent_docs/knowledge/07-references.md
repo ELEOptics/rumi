@@ -7,6 +7,7 @@
 - Thompson, Soni, Weatherill, *Handbook of Grid Generation* (1999) — structured/swept meshing (E4-13).
 - Ruppert (1995), "A Delaunay Refinement Algorithm for Quality 2-Dimensional Mesh Generation" — 2D core.
 - Shewchuk (2002), "Delaunay Refinement Algorithms for Triangular Mesh Generation."
+- Shewchuk (1998), "Tetrahedral Mesh Generation by Delaunay Refinement," Proc. 14th Annual Symposium on Computational Geometry (ACM) — 3D refinement: encroachment of subsegments and subfacets, midpoint and concentric-shell splits, the radius-edge bound above 2 and its termination argument (E4-08; Cheng, Dey, Shewchuk 2012, ch. 8 is the same algorithm). Paper only; section numbers filled by the item that reads it.
 - Shewchuk (1997), "Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates" — predicates (E2-06).
 - Bowyer (1981); Watson (1981) — incremental insertion.
 - Si (2015), "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator," ACM TOMS — full 3D pipeline, boundary recovery (E4-07): edge recovery, then facet recovery, by flips, and Steiner points where flips fail. Paper only; do not read code (AGPL).
