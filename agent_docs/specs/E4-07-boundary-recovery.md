@@ -103,8 +103,10 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
   - `UnrecoverableFacet { nodes, tag }`: step 6.2 cannot recover a patch (gift-wrapping fails): `nodes` is the least
     triangle of the patch (sorted node ids), `tag` the patch's tag. With no Steiner point in a facet, this is a
     defect or a Schönhardt-like cavity, never a point cap (ADR-0035).
-  - `NotImplemented`: returned by the skeleton ([#1312]) and, after `recover` is built ([#1317]), for a missing edge or
-    facet that needs a Steiner point until Steiner points land ([#1319]); no path of the finished crate returns it.
+  - `NotImplemented`: no path of `recover` returns it. A missing edge past the point cap is `UnrecoverableEdge` (step
+    6.1) and a patch the cavity cannot fill is `UnrecoverableFacet` (step 6.2). The helper `missing_edge` keeps a
+    `NotImplemented` arm for an edge with no tag in `protected`, but `recover` calls it with every tag protected and
+    only on segments that come from tagged patches, so the arm is unreachable from `recover`.
 
 ## Algorithm
 
@@ -323,7 +325,7 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Unit: `recover.rs` pre-flip (a V-valley on a box's top face reports no flip under an unprotected tag and one flip
   `ab` to `cd` under a protected tag; a near-flat protected cap whose same-tag surface diagonals are not the hull's recovers
   with no Steiner point, its flips reported in order; a coplanar quad is not flipped; a flip whose new edge already
-  exists is refused; a surface with nothing to flip returns an empty `flips` and its boundary unchanged); `recover.rs` (box surface returns `NotImplemented` in the skeleton; five-point bipyramid whose apex edge is
+  exists is refused; a surface with nothing to flip returns an empty `flips` and its boundary unchanged); `recover.rs` (five-point bipyramid whose apex edge is
   missing gets it by one 2-3 flip; a box's 8 corners with fixed faces have all 18 edges after; a triangle crossed by one
   tet edge is recovered by a 3-2); `flip.rs` (2-3 on a bipyramid then 3-2 undoes it; 4-4 on an octahedron; 4-4 with two
   ghost tets on the cube; `is_closed()` and every ghost facet `Negative` after each).
