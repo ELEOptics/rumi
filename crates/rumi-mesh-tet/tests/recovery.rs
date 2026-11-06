@@ -161,7 +161,6 @@ fn triplet_solids_recover_under_the_policy() {
 }
 
 #[test]
-#[ignore = "#1321: recover has no Steiner points until #1319"]
 fn cooke_solids_recover_under_the_policy() {
     recovers_under_the_policy("Cooke Triplet Barrel Demo");
 }
