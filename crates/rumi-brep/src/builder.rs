@@ -423,11 +423,15 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
 /// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
 /// trims meet it is far below the parameter gap two pcurves within tolerance of one vertex can have. A gap whose
 /// surface points are farther apart than that is no fit's rounding (a period off, a wrong pcurve): it stays for
-/// the checker to refuse.
+/// the checker to refuse. So does a gap of half a period or more in a closed direction (CR #1728): a whole period
+/// maps to the same 3D point and passes the reach test.
 fn widen_loop_closure(brep: &mut Brep) {
     for li in 0..brep.loops.len() {
         let ids = brep.loops[li].trims.clone();
-        let surface = &brep.surfaces[brep.faces[brep.loops[li].face.index()].surface.index()];
+        let face = &brep.faces[brep.loops[li].face.index()];
+        let surface = &brep.surfaces[face.surface.index()];
+        let period = crate::query::surface_periods(brep, face, "brep build")
+            .map_or([None; 2], |p| p.map(|p| p.map(Param::value)));
         let n = ids.len();
         for k in 0..n {
             let (ti, tj) = (ids[k].index(), ids[(k + 1) % n].index());
@@ -457,6 +461,11 @@ fn widen_loop_closure(brep: &mut Brep) {
                 (a.y.value() - z.y.value()).abs(),
             ];
             for (d, &g) in gap.iter().enumerate() {
+                // A gap of half a period or more in a closed direction is a pcurve on the wrong branch (CR #1728):
+                // it maps to the same 3D point, so the reach test passes it; the checker must see it.
+                if period[d].is_some_and(|p| g >= p / 2.0) {
+                    continue;
+                }
                 let have = brep.trims[ti].tolerance[d]
                     .param()
                     .value()
@@ -1485,6 +1494,62 @@ mod tests {
             a < 5e-3 && b < 5e-3,
             "a gap past the tolerances is left: {a} {b}"
         );
+    }
+
+    #[test]
+    fn loop_closure_gap_of_a_period_in_a_closed_direction_is_not_widened() {
+        // oracle: closed form, a square prism closed in u (period 4): S(0, v) = S(4, v), so a pcurve a whole
+        // period off meets its neighbour in 3D. CR #1728: the widening must leave that gap to the checker.
+        let ku = vec![0., 0., 1., 2., 3., 4., 4.]
+            .into_iter()
+            .map(Param::new)
+            .collect();
+        let kv = vec![0., 0., 1., 1.].into_iter().map(Param::new).collect();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        let mut b = BrepBuilder::new(NoChecker);
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || {
+            vec![0., 0., 1., 2., 2.]
+                .into_iter()
+                .map(Param::new)
+                .collect::<Vec<_>>()
+        };
+        let dom = (Param::new(0.0), Param::new(2.0));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |u0: f64| {
+            let pts = (0..3).map(|i| p2(u0 + i as f64, 0.)).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let c_b = b.add_curve3d(line3([c[0], c[1], c[2]]));
+        // The first trim ends at u = 4, the second starts at u = 0: a period apart.
+        let (p_a, p_b) = (b.add_curve2d(line2(2.)), b.add_curve2d(line2(0.)));
+        let (v0, v1) = (b.add_vertex(p3(1., 1., 0.)), b.add_vertex(p3(0., 0., 0.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        // Unwidened, `rumi-validate`'s LoopClosure (gap 4 > ParamTol) reports it.
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(have < 1.0, "u ParamTol stays unwidened: {have}");
     }
 
     #[test]
