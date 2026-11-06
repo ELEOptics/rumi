@@ -1090,11 +1090,13 @@ impl Solid<'_> {
                 bounds.push(self.bound(b)?);
             }
         }
-        // A cone face of one single-edge bound (`apex_seam` refuses it unless closed) reaches the apex, which the file leaves implicit.
+        // A cone face of one single-edge bound that runs about the axis reaches the apex, which the file leaves implicit.
         if apex.is_none()
             && matches!(quadric.shape, Shape::Cone(..))
             && let [Bound { trims, .. }] = bounds.as_slice()
-            && trims.len() == 1
+            && let [rim] = trims.as_slice()
+            && let Some((_, _, curve)) = self.closed_edge(rim.edge)?
+            && self.about_axis(&quadric, &curve)?
         {
             let at = quadric.at_apex().frame.origin;
             apex = Some((self.b.add_vertex_tol(at, self.tol), at));
@@ -4760,6 +4762,35 @@ END-ISO-10303-21;
             "centroid z {} against 7.5",
             got.centroid.z.value()
         );
+    }
+
+    #[test]
+    fn cone_face_bounded_by_a_circle_off_its_axis_gets_no_apex() {
+        // oracle: property. The rim-alone cone of the test below with the cone placed 3 mm off the circle's centre: the
+        // one closed edge is no rim about the axis, so it closes at no apex and the face is refused, as before the
+        // apex rule (review M3 r1, finding 9).
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let text = std::fs::read_to_string(format!(
+            "{}/../../fixtures/step/apex.step",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let t = swap(
+            &text,
+            "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+            "#33 = CARTESIAN_POINT('',(3.,0.,10.));",
+        );
+        let t = swap(
+            &t,
+            "CONICAL_SURFACE('',#32,0.,",
+            "CONICAL_SURFACE('',#32,5.,",
+        );
+        let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+        let e = read(t.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::Unsupported { .. }), "{e:?}");
     }
 
     #[test]
