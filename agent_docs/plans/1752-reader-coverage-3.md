@@ -244,8 +244,10 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 [#1773] (user): approve
 - 2026-11-06 headless: CR [#1775] accepted (row: Split, CR triage, commit order, wave dispatch): unskipping O2 ([#1757]) fails on area alone, 6.2e-6 relative over `MASS_OCCT_REL`; fix item [#1776] in M1, [#1757] runs after it. A CR on case A's mapping: a mismatch on the octant after [#1776] is AA / R5's kill signal.
 - 2026-11-06 headless: CR [#1777] accepted (row: Split, CR triage, commit order, wave dispatch): [#1776]'s worker measured per-face areas; the pole-trimmed sphere patch is exact and each planar quarter-disc is +2.01e-4 mm² from a cubic fitted pcurve of its circle arc, so [#1776] (a `mass.rs` fix) is closed as wrong and fix item [#1778] (`rumi-step`) takes its place before [#1757]. Not case A's mapping, so not AA / R5's kill signal.
+- 2026-11-06 [#1792] (user): continue
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
+[#1792]: https://github.com/ELEOptics/rumi/issues/1792
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
 [#1619]: https://github.com/ELEOptics/rumi/issues/1619
 [#1621]: https://github.com/ELEOptics/rumi/issues/1621
