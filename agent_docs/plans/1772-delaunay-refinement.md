@@ -54,7 +54,7 @@ What it shows:
 3. **Sharp boundary pairs are few.** Only Cooke Lens 2 (128 edges, 75.7°) and the Cooke Barrel (64, 52.2°) have them:
    the row's input-derived exception (finding 5) is empty on the bar and the triplet.
 4. **The shortest features are tiny.** The triplet lenses have edges of 5.5 to 8.1 µm, below the Cooke's 0.1 mm rim
-   (finding 12): radius-edge refinement grades from them, so the cap (4 times Gmsh's count) is where the lenses are tested.
+   (finding 12): radius-edge refinement grades from them, so the cap (the larger of 4 times Gmsh's count and 2 times the input's, [#1801]) is where the lenses are tested.
 
 ### Code
 
@@ -87,7 +87,7 @@ each new boundary node is reported with its tag, as `recover`'s Steiner points a
 | -- | -- | -- | -- | -- |
 | O1 | Spec E4-08 approved | given `agent_docs/specs/E4-08-delaunay-refinement.md` / when the user reads it on its issue / then the user approves it (ADR-0012) | `user` approval on the spec's issue | the spec issue's approval comment |
 | O2 | The bar refines | given `recover`'s output of `bar.step` (as plan [#1310]'s O2 reads it) / when `rumi_mesh_tet::refine` with the spec's default bound, a maximum edge length of 10 mm and a node cap of 4 times Gmsh's node count on the bar at mesh size 10 mm (the spec's Facts) / then it returns `Ok` under the cap; the mesh passes `Check::ALL` and `Check::ConstrainedDelaunay` (E4-02: every face of two tets that is not a boundary face is locally Delaunay); its boundary refines the input's: per tag the area equals the input's, every boundary node is an input node or a reported Steiner point, each Steiner point is a node of a boundary triangle of its tag and lies on an input triangle of that tag (within `COINCIDENT`); no tet is above the bound and no edge longer than 10 mm; the input-derived exception is empty | `property` Cheng, Dey and Shewchuk 2012 ch. 8 (radius-edge bound above 2, encroachment) with `rumi-validate`'s checkers; `closed-form` the bar's angles are all 90°, so its exception is empty; `fixture` spec E4-08's Facts (Gmsh 4.15.2 node count, the cap only) | `crates/rumi-mesh-tet/tests/refinement.rs::bar_refines` |
-| O3 | The triplet and the Cooke refine | as O2 on each `triplet.step` solid and each Cooke solid (every `opt:` tag renamed as plan [#1310]'s O3), at a maximum edge length of 1 mm and a cap of 4 times Gmsh's node count on that solid alone at mesh size 1 mm (the spec's Facts: each solid meshed by itself, since `mesh_step`'s Cooke heal sidecar drops Lens 2 and the Image Plane and cuts the Barrel); no tet above the bound outside the input-derived exception (the spec's rule, computed from the input alone); the exception's share and the Steiner points per tag are printed | `property` as O2; `fixture` spec E4-08's Facts (Gmsh 4.15.2 node counts, the cap only, R6's `reference`) | `refinement.rs::fixture_solids_refine` |
+| O3 | The triplet and the Cooke refine | as O2 on each `triplet.step` solid and each Cooke solid (every `opt:` tag renamed as plan [#1310]'s O3), at a maximum edge length of 1 mm and a cap of the larger of 4 times Gmsh's node count on that solid alone at mesh size 1 mm and 2 times `recover`'s node count (the user's `cap2x` on [#1801]) (the spec's Facts: each solid meshed by itself, since `mesh_step`'s Cooke heal sidecar drops Lens 2 and the Image Plane and cuts the Barrel); no tet above the bound outside the input-derived exception (the spec's rule, computed from the input alone); the exception's share and the Steiner points per tag are printed | `property` as O2; `fixture` spec E4-08's Facts (Gmsh 4.15.2 node counts, the cap only, R6's `reference`) | `refinement.rs::fixture_solids_refine` |
 
 ## Non-goals
 
@@ -215,6 +215,10 @@ Proves: O3
 - 2026-11-06 headless: plan approved, 11 work items in 2 milestones; no contested Approach cell (row: Choose, add or
   reorder rows).
 - 2026-11-06 [#1801] (user): cap2x
+- 2026-11-06 headless: `cap2x` read as the Options row `approve cap2x`, the only one naming it: spec E4-08 approved (O1)
+  and O3's cap set to max(4 x Gmsh, 2 x `recover`'s nodes) in plan and spec. The rule also raises triplet lens3, 4520
+  to 6774 (2 x 3387), which the escalation's "every other cap unchanged" missed; the rule as answered is applied
+  (row: changing an oracle or acceptance test, the user's, answered on [#1801]).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -228,6 +232,7 @@ Proves: O3
 [#1723]: https://github.com/ELEOptics/rumi/issues/1723
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
+[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
 [#1801]: https://github.com/ELEOptics/rumi/issues/1801

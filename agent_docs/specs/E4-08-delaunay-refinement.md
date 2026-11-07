@@ -1,6 +1,6 @@
 # E4-08 ([#1779]): Delaunay refinement with boundary splits
 
-- Status: draft (the user approves it on [#1779], ADR-0012; plan [#1772], row AB). The user's `split` on [#1774] is the
+- Status: approved 2026-11-06 (the user's `cap2x` on [#1801], the escalation of [#1779], ADR-0012; plan [#1772], row AB). The user's `split` on [#1774] is the
   scope: the boundary is not frozen.
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
@@ -41,7 +41,8 @@ bounds the radius-edge ratio, never the dihedral, `04-meshing.md`).
 - `max_edge`: when `Some(l)`, a tet with an edge longer than `l` is bad too (step 3). `None`: no size bound. `l` must be
   finite and positive (`InvalidBound`). No default (ADR-0009).
 - `max_nodes`: the cap on the result's node count, input nodes included. No default. An input already over the cap is
-  `NodeCap` at once.
+  `NodeCap` at once. Plan [#1772]'s tests pass the larger of 4 x Gmsh's count on the solid alone and 2 x the input's
+  node count (the user's `cap2x` on [#1801]; Facts).
 - Tolerance: `COINCIDENT` (a refinement point within it of a node is a refusal of that point, step 3), `PLANAR_SNAP` and
   `MESH_ANGLE` for the exception (below), all of `rumi-core::tolerance`. **No new constant** (plan [#1772] Non-goals).
   Every other decision is a predicate sign or the encroachment test of "The `f64` decision".
@@ -297,13 +298,13 @@ for tag, name in vols:
     gmsh.finalize()
 ```
 
-| Solid | Mesh size (mm) | Gmsh nodes | Cap (4 x) | `recover`'s nodes | Headroom |
+| Solid | Mesh size (mm) | Gmsh nodes | Cap (max of 4 x Gmsh, 2 x `recover`) | `recover`'s nodes | Headroom |
 | -- | -- | -- | -- | -- | -- |
 | bar | 10 | 90 | 360 | 8 | 352 |
 | triplet barrel | 1 | 8672 | 34688 | 1504 | 33184 |
-| triplet lens1 | 1 | 1963 | 7852 | 4241 | 3611 |
-| triplet lens2 | 1 | 544 | 2176 | 2139 | **37** |
-| triplet lens3 | 1 | 1130 | 4520 | 3387 | 1133 |
+| triplet lens1 | 1 | 1963 | 8482 | 4241 | 4241 |
+| triplet lens2 | 1 | 544 | 4278 | 2139 | 2139 |
+| triplet lens3 | 1 | 1130 | 6774 | 3387 | 3387 |
 | Cooke Lens 1 | 1 | 1332 | 5328 | 795 | 4533 |
 | Cooke Lens 3 | 1 | 968 | 3872 | 582 | 3290 |
 | Cooke Image Plane | 1 | 2948 | 11792 | 256 | 11536 |
@@ -343,6 +344,7 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
 [#1779]: https://github.com/ELEOptics/rumi/issues/1779
+[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1781]: https://github.com/ELEOptics/rumi/issues/1781
 [#1782]: https://github.com/ELEOptics/rumi/issues/1782
 [#1783]: https://github.com/ELEOptics/rumi/issues/1783
