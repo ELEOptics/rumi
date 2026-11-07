@@ -142,7 +142,7 @@ fn matches_oracle(stem: &str) -> f64 {
 /// Plan #1366 O1: the boss (two `TOROIDAL_SURFACE`s, the concave (6, 1) and the convex (4, 1)) reads, passes
 /// `validate()`, matches the oracle's counts and both box tiers (spec E3-06 "Bounding box"), and its area, volume and
 /// centroid match OCCT; the volume also matches the Pappus closed form. The solid's planar faces bounded by circles
-/// have fitted pcurves, so the mass tier is `MASS_OCCT_BSPLINE_REL` (ADR-0029).
+/// have exact rational-quadratic pcurves (degree 2), so the mass tier is `MASS_OCCT_BSPLINE_REL` (ADR-0029).
 #[test]
 fn boss_matches_the_oracle() {
     let volume = matches_oracle("boss");
