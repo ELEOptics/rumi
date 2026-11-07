@@ -1,6 +1,6 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310).
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), and `refine`, its Delaunay refinement (spec E4-08; plan #1772).
 
 Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
@@ -23,6 +23,18 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   triangles of one tag named in `protected` that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
   reported in `flips` in order (so `mesh.boundary` is the input surface after the flips, then the Steiner splits, each patch replaced by its triangles); then the Delaunay mesh of the surface's nodes and the patches of the working surface (spec E4-07 step 6.0, ADR-0040: same-tag, edge-connected, exactly coplanar triangles; a *segment* is a patch outline or an edge between two patches). The segments are recovered by flips (a crossing tet edge, a hull edge included (its ring holds ghost tets), is removed by edge removal first, 3-2 being its ring-of-3 case, then by 4-4; a crossed facet by 2-3) and, when flips cannot, by a Steiner point on the segment at Si's split point (step 6.1), put in by a located split and reported in `steiner` in insertion order, on an unprotected segment first and a protected one as the last resort, with its tag. Then each patch is recovered as one facet with no point (a patch of one triangle by flips; any missing patch by the cavity of the tets it crosses, retetrahedralized by Delaunay or gift-wrapped, step 6.2), then the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. An edge inside a patch is no segment: a patch the store covers by another triangulation of its polygon is reported by the store's triangles in `patches` and `mesh.boundary` (step 6.3); the outline, plane, tag and area are the input's. Past the cap of
   `4 * triangles` Steiner points, with a segment still missing, the result is `UnrecoverableEdge`; a patch the cavity cannot fill is `UnrecoverableFacet`.
+
+- `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>`: Shewchuk's Delaunay refinement of
+  a `recover`ed solid (spec E4-08), with `DEFAULT_RADIUS_EDGE` (2.5; `RadiusEdge::new(Ratio)` is `InvalidBound` at 2 or below or not finite, where the
+  termination argument fails; so is a `max_edge` that is not finite and positive). The queue is encroached subsegments, then encroached subfacets, then bad tets (a radius-edge
+  ratio above the bound, or an edge over the size bound); a bad tet's circumcentre goes in through the walled insertion, and one
+  that a wall refuses splits what it encroaches. The boundary is not frozen: each boundary point is reported in
+  `Refined { mesh, steiner, exception }` with its tag, as `recover`'s are. `NodeCap { nodes, max_nodes }` past the cap (no partial
+  mesh) and `NotDelaunay { faces }` for an input with interior faces that fail `Check::ConstrainedDelaunay`. `exception` is empty
+  until plan #1772's M2. Encroachment is decided in `f64` (the spec's recorded decision); the debug build runs the
+  `rumi-validate` hook once per call. Measured 2026-11-07, plan #1772: the bar at a 10 mm size bound refines from 8 to 154 nodes (cap 360), no tet above 2.5
+  (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
+  `target/refine/bar.vtk`).
 
 ## Throughput and the Gmsh comparison
 

@@ -12,9 +12,12 @@
 
 mod surface;
 
+use std::collections::BTreeMap;
+
 use rumi_core::units::{Length, Point3};
-use rumi_mesh::SurfaceMesh;
-use rumi_mesh_tet::{Steiner, recover};
+use rumi_mesh::{SurfaceMesh, write_vtk};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Steiner, recover, refine};
+use rumi_validate::{Check, Validate, constrained_delaunay};
 
 use surface::boundary_refines;
 
@@ -27,16 +30,101 @@ fn bar() -> SurfaceMesh {
     surfaces.remove(0)
 }
 
+/// The circumradius over the shortest edge of the tet `p`, by Crelle's formula (the circumradius from the three
+/// products of opposite edge lengths and the volume): it shares no code with `refine`.
+fn radius_edge(p: [Point3; 4]) -> f64 {
+    let at = |q: Point3| [q.x.value(), q.y.value(), q.z.value()];
+    let q = p.map(at);
+    let d = |i: usize, j: usize| {
+        let v = [0, 1, 2].map(|k| q[i][k] - q[j][k]);
+        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    };
+    let (a, b, c) = (d(0, 1) * d(2, 3), d(0, 2) * d(1, 3), d(0, 3) * d(1, 2));
+    let u = [0, 1, 2].map(|k| q[1][k] - q[0][k]);
+    let v = [0, 1, 2].map(|k| q[2][k] - q[0][k]);
+    let w = [0, 1, 2].map(|k| q[3][k] - q[0][k]);
+    let det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+        + u[2] * (v[0] * w[1] - v[1] * w[0]);
+    let volume = det.abs() / 6.0;
+    let radius = ((a + b + c) * (a + b - c) * (a - b + c) * (-a + b + c)).sqrt() / (24.0 * volume);
+    let shortest = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+        .iter()
+        .map(|&(i, j)| d(i, j))
+        .fold(f64::INFINITY, f64::min);
+    radius / shortest
+}
+
+fn longest_edge(nodes: &[Point3], t: &[usize; 4]) -> f64 {
+    let at = |i: usize| {
+        let q = nodes[i];
+        [q.x.value(), q.y.value(), q.z.value()]
+    };
+    let mut longest = 0.0_f64;
+    for (i, &a) in t.iter().enumerate() {
+        for &b in &t[i + 1..] {
+            let (p, q) = (at(a), at(b));
+            let l = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>().sqrt();
+            longest = longest.max(l);
+        }
+    }
+    longest
+}
+
+fn above(mesh: &rumi_mesh::VolumeMesh, bound: f64) -> usize {
+    mesh.tets
+        .iter()
+        .filter(|t| radius_edge(t.map(|i| mesh.nodes[i])) > bound)
+        .count()
+}
+
 #[test]
-#[ignore = "#1785: `refine` lands there"]
 fn bar_refines() {
     let s = bar();
     let r = recover(&s, &[]).expect("the bar recovers");
     assert!(r.mesh.nodes.len() <= BAR_CAP, "the input is over the cap");
-    unimplemented!(
-        "#1785: refine(&r, DEFAULT_RADIUS_EDGE, Some(10 mm), BAR_CAP), then Check::ALL, \
-         Check::ConstrainedDelaunay, the bound, the edge length and boundary_refines"
+    let bound = DEFAULT_RADIUS_EDGE.value().value();
+    let max_edge = 10.0;
+    let before = (r.mesh.nodes.len(), above(&r.mesh, bound));
+    let refined = refine(
+        &r,
+        DEFAULT_RADIUS_EDGE,
+        Some(Length::new(max_edge)),
+        BAR_CAP,
+    )
+    .expect("the bar refines under the cap");
+    let m = &refined.mesh;
+    assert!(m.nodes.len() <= BAR_CAP, "{} nodes", m.nodes.len());
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for check in Check::ALL {
+        assert!(report.ran().contains(&check), "{check} did not run");
+    }
+    let report = constrained_delaunay(m);
+    assert!(report.is_pass(), "{report}");
+    assert_eq!(above(m, bound), 0, "tets above the bound");
+    let longest = m
+        .tets
+        .iter()
+        .map(|t| longest_edge(&m.nodes, t))
+        .fold(0.0_f64, f64::max);
+    assert!(longest <= max_edge, "longest edge {longest} mm");
+    boundary_refines(&s, &m.nodes, &m.boundary, &refined.steiner);
+    assert!(refined.exception.is_empty(), "the bar has no acute angle");
+    let mut per_tag: BTreeMap<&str, usize> = BTreeMap::new();
+    for st in &refined.steiner {
+        *per_tag.entry(st.tag.as_str()).or_default() += 1;
+    }
+    let tags: Vec<String> = per_tag.iter().map(|(t, k)| format!("{t}: {k}")).collect();
+    println!(
+        "bar: nodes {} -> {} (cap {BAR_CAP}), tets above {bound} {} -> 0, steiner {}, max edge {longest} mm",
+        before.0,
+        m.nodes.len(),
+        before.1,
+        tags.join(", ")
     );
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/refine");
+    std::fs::create_dir_all(dir).expect("target/refine");
+    std::fs::write(format!("{dir}/bar.vtk"), write_vtk(m, None, None)).expect("bar.vtk");
 }
 
 fn pt(x: f64, y: f64, z: f64) -> Point3 {

@@ -70,17 +70,13 @@ pub struct Recovered {
     pub patches: Vec<RecoveredPatch>,
     /// The store before the carve (ghost shell and exterior tets) and the working surface's triangles; `carve`
     /// of it gives `mesh.tets`.
-    // Read by the walled insertion of #1783; until then only the test below reads it.
-    #[allow(dead_code)]
     pub(crate) store: Store,
 }
 
 /// The pre-carve triangulation and the working surface's triangles of a [`Recovered`].
 #[derive(Debug, Clone)]
 pub(crate) struct Store {
-    #[allow(dead_code)]
     pub(crate) tri: Triangulation,
-    #[allow(dead_code)]
     pub(crate) tris: Vec<[u32; 3]>,
 }
 
@@ -523,7 +519,7 @@ fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetE
 /// The finite tets not reached by a flood from the ghost tets across every facet that is not one of
 /// `tris`, as node-index quadruples. Each surface triangle must separate one kept tet from one dropped
 /// tet, the kept one on its inner side (`Negative` against the outward winding); else `InvalidSurface`.
-fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetError> {
+pub(crate) fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     let surface: HashSet<[u32; 3]> = tris
         .iter()
