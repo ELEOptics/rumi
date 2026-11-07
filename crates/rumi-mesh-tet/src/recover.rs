@@ -68,6 +68,20 @@ pub struct Recovered {
     /// Per patch of spec E4-07 step 6.0, in its order and after the splits, the tag and the triangles that now
     /// represent it (step 6.3). Their union is `mesh.boundary`.
     pub patches: Vec<RecoveredPatch>,
+    /// The store before the carve (ghost shell and exterior tets) and the working surface's triangles; `carve`
+    /// of it gives `mesh.tets`.
+    // Read by the walled insertion of #1783; until then only the test below reads it.
+    #[allow(dead_code)]
+    pub(crate) store: Store,
+}
+
+/// The pre-carve triangulation and the working surface's triangles of a [`Recovered`].
+#[derive(Debug, Clone)]
+pub(crate) struct Store {
+    #[allow(dead_code)]
+    pub(crate) tri: Triangulation,
+    #[allow(dead_code)]
+    pub(crate) tris: Vec<[u32; 3]>,
 }
 
 /// The region of every tet (spec E4-07).
@@ -147,7 +161,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         .collect();
     let tets = carve(&tri, &tris)?;
     let mesh = VolumeMesh {
-        nodes: tri.points,
+        nodes: tri.points.clone(),
         regions: vec![REGION.to_string(); tets.len()],
         tets,
         boundary: work.boundary,
@@ -173,6 +187,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         flips,
         steiner,
         patches,
+        store: Store { tri, tris },
     })
 }
 
@@ -1078,6 +1093,15 @@ mod tests {
             shells: vec![faces.iter().map(|(t, _)| t.to_string()).collect()],
             genus: vec![0],
         }
+    }
+
+    // oracle: #1782: the kept pre-carve store carved again is the mesh's tets.
+    #[test]
+    fn the_kept_store_carved_again_equals_the_meshs_tets() {
+        let r = recover(&box_surface(), &[]).expect("the box recovers");
+        let again = carve(&r.store.tri, &r.store.tris).expect("the kept store carves");
+        assert!(!again.is_empty());
+        assert_eq!(again, r.mesh.tets);
     }
 
     // oracle: spec E4-07 Errors, "not one closed shell". Two disjoint boxes are two shells; the carve would mesh them.
