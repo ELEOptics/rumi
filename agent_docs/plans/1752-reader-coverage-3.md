@@ -187,10 +187,11 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1758] | O3 acceptance tests for B and D skipped, and their fixtures | forced (TDD, first item); CR [#1803]: both are Part 21 text written directly, as `gap.py` does (`seam_fillet` copies FTC 7 ap242-e2's fillet face #2953; `band` tilts its caps so neither bound is an iso-curve), because `occ.fillet` always puts `u = 0` at an arc's end, `addBSplineSurface` writes one bound with a seam, and the fused quarter-round cylinders CR [#1803] first named read today with no red; `step_import` records both as it records the others; considered NIST fragments (the risk's fallback; a CR if OCCT refuses the hand-written band) | `fixtures/step/seam_fillet.py`, `fixtures/step/band.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::{seam_fillet,band}_matches_the_oracle` (ignored) | [#1757] |
+| [#1758] | O3 acceptance tests for B and D skipped, and their fixtures | forced (TDD, first item); CR [#1803]: both are Part 21 text written directly, as `gap.py` does (`seam_fillet` copies FTC 7 ap242-e2's fillet face [#2953]; `band` tilts its caps so neither bound is an iso-curve), because `occ.fillet` always puts `u = 0` at an arc's end, `addBSplineSurface` writes one bound with a seam, and the fused quarter-round cylinders CR [#1803] first named read today with no red; `step_import` records both as it records the others; considered NIST fragments (the risk's fallback; a CR if OCCT refuses the hand-written band) | `fixtures/step/seam_fillet.py`, `fixtures/step/band.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::{seam_fillet,band}_matches_the_oracle` (ignored) | [#1757] |
 | [#1759] | O3 acceptance test for C skipped, and its fixture | forced (TDD); the STEP text written directly, as `gap.py` does, because OCCT never writes a 3.1e-3 mm closure gap; its edges lie off the surface within the declared value, as FTC 11 ap242-e2's do, so they widen and `widen_loop_closure`'s reach (`builder.rs`, the sum of the two edges' tolerances) covers the gap; considered on-surface edges, which keep 1e-3 mm each and leave the loop to `validate()`'s refusal; considered cutting FTC 11 ap242-e2's face (2 MB file, harder to read) | `fixtures/step/closure_gap.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::closure_gap_matches_the_oracle` (ignored) | [#1757] |
 | ~~[#1760]~~ | Merged into [#1761] by CR [#1807] (no code): on `seam_fillet.step` the chains are continuous and the gap is case C's. Was: Case B: a periodic loop whose vertices straddle the knot range's end unwraps by one period | in `periodic_trims` because the fitted path already unwraps pcurves; considered rotating the surface's frame, which changes face geometry the oracle compares | `crates/rumi-step/src/topology.rs` | `topology.rs::a_loop_across_u0_unwraps_by_one_period` | [#1758] |
-| [#1761] | Case C: the fitted closure compares with the builder's ceiling, not the edge tolerance | forced (ADR-0037: the ceiling is the declared value; `topology.rs` compares with `self.tol`) | `crates/rumi-step/src/topology.rs` | `topology.rs::a_closure_gap_within_the_declared_uncertainty_reads`; stop: a CR if `validate()` refuses the loop on the reach (a `rumi-brep` change) | [#1759] |
+| [#1809] | CR \[#1808\]: `widen_loop_closure`'s reach covers a loop gap up to the builder's ceiling (`seam_fillet.step` face [#173]: B-spline edges overshoot their vertices by 0.0395 mm, declared 0.127 mm), the half-period guard kept | in `widen_loop_closure` because it already widens a trim's `ParamTol` for a loop gap and only its reach (the summed edge tolerances) is short; considered widening the two edges' tolerances to the gap in `rumi-step`, which needs a new builder API (Core) | `crates/rumi-brep/src/builder.rs` | `builder.rs::a_loop_gap_within_the_ceiling_widens_the_trims`; stop: a CR if the gap is a wrong pcurve, not an overshoot |  |
+| [#1761] | Case C: the fitted closure compares with the builder's ceiling, not the edge tolerance | forced (ADR-0037: the ceiling is the declared value; `topology.rs` compares with `self.tol`) | `crates/rumi-step/src/topology.rs` | `topology.rs::a_closure_gap_within_the_declared_uncertainty_reads`; stop: a CR if `validate()` refuses the loop on the reach (a `rumi-brep` change) | [#1759], [#1809] |
 | [#1762] | Case D: a closed-one-way band bounded by two `FACE_BOUND`s takes one as outer by its winding in the closed direction | in the outer-bound choice because the spec's rule names the candidates; considered synthesising a seam ([#1733]'s path), which the count does not need | `crates/rumi-step/src/topology.rs` | `topology.rs::a_band_of_two_inner_bounds_picks_one_outer` | [#1758], [#1761] |
 | [#1763] | Unskip O3 | forced (TDD, last item) | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1762] |
 
@@ -258,10 +259,10 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: M1 accepted on [#1802]'s `go`; ADR-0041 was already accepted on [#1771] (row: milestone acceptance within the plan).
 - 2026-11-06 headless: CR [#1803] accepted (row: Split, CR triage, commit order, wave dispatch): Gmsh writes neither of [#1758]'s fixtures as planned; `seam_fillet` becomes fused quarter-round cylinders and `band` direct STEP text (the Risks row's fallback), in the same Files; [#1758] re-dispatched.
 - 2026-11-06 headless: [#1758] sent back once: its Gmsh fixtures read today (no red); `seam_fillet` became direct STEP text too, each fixture reproducing its NIST file's refusal class (row: Split, CR triage, commit order, wave dispatch). Workers' notes filed as [#1804], [#1805], [#1806].
-- 2026-11-06 headless: CR [#1807] accepted (row: Split, CR triage, commit order, wave dispatch): [#1760] (case B) merged into [#1761] and closed. On `seam_fillet.step` face #173, both pcurve chains are continuous from trim to trim and the first u (6.03) already lies in the knot range. The 0.0395 mm `LoopNotClosed` gap is the B-spline edges overshooting their vertices (0.658 rad on r = 0.06 mm) within the declared 0.127 mm, which is case C's rule. No acceptance test changes. [#1763] unskips `seam_fillet_matches_the_oracle` after [#1761]. If FTC 7 or FTC 10 ap242-e2 still refuse at [#1768], AA's kill check reads that refusal.
+- 2026-11-06 headless: CR [#1807] accepted (row: Split, CR triage, commit order, wave dispatch): [#1760] (case B) merged into [#1761] and closed. On `seam_fillet.step` face [#173], both pcurve chains are continuous from trim to trim and the first u (6.03) already lies in the knot range. The 0.0395 mm `LoopNotClosed` gap is the B-spline edges overshooting their vertices (0.658 rad on r = 0.06 mm) within the declared 0.127 mm, which is case C's rule. No acceptance test changes. [#1763] unskips `seam_fillet_matches_the_oracle` after [#1761]. If FTC 7 or FTC 10 ap242-e2 still refuse at [#1768], AA's kill check reads that refusal.
+- 2026-11-06 headless: CR [#1808] accepted (row: Split, CR triage, commit order, wave dispatch): with [#1761]'s closure fix in place, `seam_fillet.step` fails the builder's loop-closure check. `widen_loop_closure`'s reach (the summed edge tolerances) is below the 0.0395 mm overshoot. Fix item [#1809] (`rumi-brep`, a private function, no API change) runs first, and [#1761] is re-dispatched after it. The worker's note on `closure_gap`'s bbox is filed on [#1763].
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
-[#1792]: https://github.com/ELEOptics/rumi/issues/1792
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
 [#1619]: https://github.com/ELEOptics/rumi/issues/1619
 [#1621]: https://github.com/ELEOptics/rumi/issues/1621
@@ -269,6 +270,7 @@ holds the final rate. Proves: O4, O5
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1719]: https://github.com/ELEOptics/rumi/issues/1719
 [#1723]: https://github.com/ELEOptics/rumi/issues/1723
+[#173]: https://github.com/ELEOptics/rumi/issues/173
 [#1733]: https://github.com/ELEOptics/rumi/issues/1733
 [#1734]: https://github.com/ELEOptics/rumi/issues/1734
 [#1735]: https://github.com/ELEOptics/rumi/issues/1735
@@ -300,12 +302,7 @@ holds the final rate. Proves: O4, O5
 [#1776]: https://github.com/ELEOptics/rumi/issues/1776
 [#1777]: https://github.com/ELEOptics/rumi/issues/1777
 [#1778]: https://github.com/ELEOptics/rumi/issues/1778
-[#1771]: https://github.com/ELEOptics/rumi/issues/1771
-[#875]: https://github.com/ELEOptics/rumi/issues/875
-[#883]: https://github.com/ELEOptics/rumi/issues/883
-[#884]: https://github.com/ELEOptics/rumi/issues/884
-[#955]: https://github.com/ELEOptics/rumi/issues/955
-[#988]: https://github.com/ELEOptics/rumi/issues/988
+[#1792]: https://github.com/ELEOptics/rumi/issues/1792
 [#1793]: https://github.com/ELEOptics/rumi/issues/1793
 [#1794]: https://github.com/ELEOptics/rumi/issues/1794
 [#1795]: https://github.com/ELEOptics/rumi/issues/1795
@@ -320,3 +317,11 @@ holds the final rate. Proves: O4, O5
 [#1805]: https://github.com/ELEOptics/rumi/issues/1805
 [#1806]: https://github.com/ELEOptics/rumi/issues/1806
 [#1807]: https://github.com/ELEOptics/rumi/issues/1807
+[#1808]: https://github.com/ELEOptics/rumi/issues/1808
+[#1809]: https://github.com/ELEOptics/rumi/issues/1809
+[#2953]: https://github.com/ELEOptics/rumi/issues/2953
+[#875]: https://github.com/ELEOptics/rumi/issues/875
+[#883]: https://github.com/ELEOptics/rumi/issues/883
+[#884]: https://github.com/ELEOptics/rumi/issues/884
+[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#988]: https://github.com/ELEOptics/rumi/issues/988
