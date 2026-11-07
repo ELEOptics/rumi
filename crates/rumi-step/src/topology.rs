@@ -2082,8 +2082,8 @@ impl Solid<'_> {
         Ok((Curve3D::new(1, ks, vec![plow, phigh], None)?, a_first))
     }
 
-    /// A B-spline face closed in u whose bounds are two closed edges and no seam edge (the Cooke's ruled
-    /// annulus): the one bound that joins them with a synthesised seam along the surface at the u ends, as
+    /// A B-spline face closed in u or in v whose bounds are two closed edges and no seam edge (the Cooke's ruled
+    /// annulus, a band closed in v): the one bound that joins them with a synthesised seam along the surface at the ends of the closed direction, as
     /// the first rim, seam, the second rim, seam back (spec E3-06, "Poles, seams, the whole sphere"). `None`
     /// when the face is not that form.
     fn synthesise_closed_seam(
@@ -2097,7 +2097,7 @@ impl Solid<'_> {
         let ([ta], [tb]) = (a.trims.as_slice(), b.trims.as_slice()) else {
             return Ok(None);
         };
-        if ta.edge == tb.edge || !closed_in_u(surface)? {
+        if ta.edge == tb.edge || closed_axis(surface)?.is_none() {
             return Ok(None);
         }
         let mut ends = Vec::new();
@@ -2135,10 +2135,10 @@ impl Solid<'_> {
         }))
     }
 
-    /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the u end it runs
-    /// away from, the seam at the u end it reaches, the second rim fitted from there (it runs back), and
-    /// the seam at the end it reaches. A rim not starting at a u end, or a seam the surface does not
-    /// run straight along, is [`Error::Unsupported`] naming the surface.
+    /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the end of the closed
+    /// direction (u or v) it runs away from, the seam at the end it reaches, the second rim fitted from there
+    /// (it runs back), and the seam at the end it reaches. A rim not starting at an end, or a seam the surface
+    /// does not run straight along, is [`Error::Unsupported`] naming the surface.
     fn closed_seam_trims(
         &mut self,
         face: u64,
@@ -2149,7 +2149,11 @@ impl Solid<'_> {
         let [ra, sf, rb, sb] = bound.trims.as_slice() else {
             unreachable!("synthesise_closed_seam makes four trims")
         };
-        let ((lo, hi), _) = surface.domains();
+        // `k` is the closed direction (0 for u, 1 for v); points are `[u, v]`, built by `uv(along k, other)`.
+        let k = closed_axis(surface)?.unwrap_or(0);
+        let uv = |c: f64, x: f64| if k == 0 { [c, x] } else { [x, c] };
+        let (us, vs) = surface.domains();
+        let (lo, hi) = if k == 0 { us } else { vs };
         let (lo, hi) = (lo.value(), hi.value());
         let round = KNOT_ROUND_OFF.param().value();
         let refused = |this: &Self| -> Error {
@@ -2166,7 +2170,14 @@ impl Solid<'_> {
                 pc.evaluate(c).map_err(nurbs)?,
                 pc.evaluate(d).map_err(nurbs)?,
             );
-            Ok(([p.x.value(), p.y.value()], [q.x.value(), q.y.value()]))
+            let at = |p: Point2| {
+                if k == 0 {
+                    [p.x.value(), p.y.value()]
+                } else {
+                    [p.y.value(), p.x.value()]
+                }
+            };
+            Ok((at(p), at(q)))
         };
         let fit = |this: &mut Self, t: &RawTrim, start: Option<[f64; 2]>| {
             #[cfg(test)]
@@ -2192,7 +2203,7 @@ impl Solid<'_> {
                 pc,
             })
         };
-        // Two u values at height `v` are one end when they agree to `KNOT_ROUND_OFF` or the surface points
+        // Two values along the closed direction at `v` (the other coordinate) are one end when they agree to `KNOT_ROUND_OFF` or the surface points
         // lie within the import tolerance (inversion of 12-digit file coordinates is about 1e-10 off).
         let tol = self.tol.length().value();
         // Not across the closed surface: u at `lo` and at `hi` are one point in 3D and two ends in the pcurve.
@@ -2204,8 +2215,9 @@ impl Solid<'_> {
                 return Ok(false);
             }
             let at = |u: f64| {
+                let [su, sv] = uv(u.clamp(lo, hi), v);
                 surface
-                    .evaluate(Param::new(u.clamp(lo, hi)), Param::new(v))
+                    .evaluate(Param::new(su), Param::new(sv))
                     .map_err(nurbs)
             };
             let (p, q) = (at(x)?, at(y)?);
@@ -2216,29 +2228,29 @@ impl Solid<'_> {
         // The direction is read a quarter along the rim: a full circle's two ends are one u end up to noise.
         let ([su, sv], _) = ends(&a.pc)?;
         let (c, d) = a.pc.domain();
-        let quarter =
+        let q =
             a.pc.evaluate(Param::new(c.value() + 0.25 * (d.value() - c.value())))
-                .map_err(nurbs)?
-                .x
-                .value();
+                .map_err(nurbs)?;
+        let quarter = if k == 0 { q.x.value() } else { q.y.value() };
         let want = if quarter > su { lo } else { hi };
         if !near(su, want, sv)? {
-            a = fit(self, ra, Some([want, sv]))?;
+            a = fit(self, ra, Some(uv(want, sv)))?;
         }
         let ([au, av], [a1, _]) = ends(&a.pc)?;
         if !near(au, want, av)? {
             return Err(refused(self));
         }
         let a1 = a1.clamp(lo, hi);
-        let b = fit(self, rb, Some([a1, av]))?;
+        let b = fit(self, rb, Some(uv(a1, av)))?;
         let ([bu, bv], [a2, _]) = ends(&b.pc)?;
         if !near(bu, a1, bv)? {
             return Err(refused(self));
         }
         let a2 = a2.clamp(lo, hi);
         // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
+        let [mu, mv] = uv(a1, 0.5 * (av + bv));
         let mid = surface
-            .evaluate(Param::new(a1), Param::new(0.5 * (av + bv)))
+            .evaluate(Param::new(mu), Param::new(mv))
             .map_err(nurbs)?;
         let (pa, pb) = (a.points[0], b.points[0]);
         let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
@@ -2257,7 +2269,7 @@ impl Solid<'_> {
                 vertices,
                 points,
                 reversed,
-                pc: segment([u, from], [u, to])?,
+                pc: segment(uv(u, from), uv(u, to))?,
             })
         };
         let down = seam(self, sf, a1, av, bv)?;
@@ -2794,18 +2806,29 @@ fn sample_points(curve: &Curve3D) -> Result<Vec<Point3>, Error> {
         .collect()
 }
 
-/// True when the surface's first and last u ends coincide along v (a closed, not necessarily periodic, form).
-fn closed_in_u(surface: &Surface) -> Result<bool, Error> {
-    let ((u0, u1), (v0, v1)) = surface.domains();
-    let at = |u: Param, v: f64| surface.evaluate(u, Param::new(v)).map_err(nurbs);
-    for f in [0.0, 0.5, 1.0] {
-        let v = v0.value() + f * (v1.value() - v0.value());
-        let (p, q) = (at(u0, v)?, at(u1, v)?);
-        if dist(p, q) > COINCIDENT.length().value() {
-            return Ok(false);
+/// The direction (0 for u, 1 for v) in which the surface's first and last ends coincide, u first (a closed, not necessarily periodic, form); `None` if neither.
+fn closed_axis(surface: &Surface) -> Result<Option<usize>, Error> {
+    let (us, vs) = surface.domains();
+    for (k, (a0, a1), (o0, o1)) in [(0, us, vs), (1, vs, us)] {
+        let ev = |c: f64, x: f64| {
+            let [u, v] = if k == 0 { [c, x] } else { [x, c] };
+            surface
+                .evaluate(Param::new(u), Param::new(v))
+                .map_err(nurbs)
+        };
+        let mut closed = true;
+        for f in [0.0, 0.5, 1.0] {
+            let x = o0.value() + f * (o1.value() - o0.value());
+            if dist(ev(a0.value(), x)?, ev(a1.value(), x)?) > COINCIDENT.length().value() {
+                closed = false;
+                break;
+            }
+        }
+        if closed {
+            return Ok(Some(k));
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
 /// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
@@ -6081,6 +6104,17 @@ END-ISO-10303-21;
         })
         .unwrap_err();
         assert!(matches!(e, Error::OuterBound { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn a_band_of_two_inner_bounds_picks_one_outer() {
+        // oracle: fixture band.step (fixtures/step/band.py): a rational B-spline band closed in v, bounded by
+        // two FACE_BOUNDs that are each one closed ellipse on a tilted cap; three faces (spec E3-06, "Poles,
+        // seams, the whole sphere").
+        let m = read_fixture("band");
+        let b = &m.solids[0].brep;
+        assert_eq!(b.faces().len(), 3);
+        passes("band", b);
     }
 
     #[test]
