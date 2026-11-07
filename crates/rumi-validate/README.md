@@ -67,6 +67,9 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `SurfaceEuler`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
+- `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
+  `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;
+  cospherical passes). Not in `Check::ALL` and not run by `validate` (ADR-0021): Gmsh's meshes need not be Delaunay.
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
   `BrepShell` by arena index, `Brep`; `#[non_exhaustive]`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
