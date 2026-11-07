@@ -1,0 +1,579 @@
+//! The walled insertion of refinement (spec E4-08 step 3, plan #1772): Bowyer-Watson on the store `recover`
+//! kept, where the input's triangles are walls that neither the walk nor the flood crosses.
+//!
+//! `Triangulation::insert` floods through every face (E4-06); here a wall bounds the cavity, and a point that
+//! encroaches a wall, or that the walk or a cavity facet finds on or past one, is not inserted: the walls it
+//! encroaches are returned for the caller to split. Encroachment is decided in `f64` (the spec's recorded
+//! decision: a misjudged ball costs a point or a split, never validity); the walk and the flood go through
+//! `rumi-predicates`.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use rumi_core::Point3;
+use rumi_predicates::{Orientation, insphere_sos, orient3d};
+
+use crate::flip::facet;
+use crate::recover::Store;
+use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
+use crate::within_coincident;
+
+/// The walls a refused point encroaches or lies on or past: sorted node-id keys.
+#[allow(dead_code)] // read by the boundary splits of #1784
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Encroached {
+    /// Subsegments (edges of a patch outline), lower node id first.
+    pub(crate) subsegments: Vec<[u32; 2]>,
+    /// Subfacets (triangles of a patch), sorted node ids.
+    pub(crate) subfacets: Vec<[u32; 3]>,
+}
+
+/// What [`Store::insert_walled`] did.
+#[allow(dead_code)] // read by the boundary splits of #1784
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Walled {
+    /// The point went in as this node id.
+    Inserted(u32),
+    /// Nothing changed: these walls are encroached. Empty when the walk left the hull without meeting a wall.
+    Refused(Encroached),
+    /// Nothing changed: the point is within `COINCIDENT` of this existing node.
+    Coincident(u32),
+}
+
+impl Store {
+    /// Insert `p` into the domain tet containing it, walking from the finite tet `from`. `segments` are the
+    /// subsegments (sorted node-id pairs), which the store does not know: a patch's outline is not in its triangles.
+    ///
+    /// The walk steps across non-wall facets only and stops at the first wall `p` lies beyond: that subfacet (and the
+    /// subsegments of its outline that `p` encroaches) is refused. Else the cavity floods from the tet holding `p` by
+    /// `insphere_sos` across non-wall facets. The point is refused, with the walls of the cavity whose ball holds it,
+    /// when any does, and with the cavity's walls that `p` does not see strictly (`orient3d` not `Positive`
+    /// against the outward facet) when any does: `p` is then on or past that wall. A refusal changes nothing.
+    // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
+    #[allow(dead_code)] // read by the boundary splits of #1784
+    pub(crate) fn insert_walled(
+        &mut self,
+        p: Point3,
+        from: TetId,
+        segments: &HashSet<[u32; 2]>,
+    ) -> Walled {
+        let walls: HashSet<[u32; 3]> = self.tris.iter().map(|&t| sorted(t)).collect();
+        let tri = &mut self.tri;
+        let x = tri.points.len() as u32;
+        let seed = match walk(tri, &walls, from, p) {
+            Walk::Found(t) => t,
+            Walk::Wall(f) => {
+                let mut e = Encroached::default();
+                e.subfacets.push(f);
+                outline(tri, p, &[f], segments, &mut e);
+                return Walled::Refused(e);
+            }
+            Walk::Outside => return Walled::Refused(Encroached::default()),
+        };
+        if let Some(&v) = tri.tets[seed as usize]
+            .v
+            .iter()
+            .find(|&&v| within_coincident(&tri.points[v as usize], &p))
+        {
+            return Walled::Coincident(v);
+        }
+        // The cavity: the seed, and every tet across a non-wall facet whose circumsphere holds `p`.
+        let mut in_cavity: HashSet<TetId> = HashSet::from([seed]);
+        let mut cavity = vec![seed];
+        let mut k = 0;
+        while k < cavity.len() {
+            let t = tri.tets[cavity[k] as usize];
+            k += 1;
+            for i in 0..4 {
+                let n = t.adj[i];
+                if in_cavity.contains(&n)
+                    || tri.tets[n as usize].is_ghost()
+                    || walls.contains(&facet(t.v, i))
+                    || !conflicts(tri, n, p, x)
+                {
+                    continue;
+                }
+                in_cavity.insert(n);
+                cavity.push(n);
+            }
+        }
+        // The boundary: (cavity tet, slot, outside tet, outside tet's slot back).
+        let mut boundary = Vec::new();
+        for &t in &cavity {
+            for i in 0..4 {
+                let n = tri.tets[t as usize].adj[i];
+                if !in_cavity.contains(&n) {
+                    let j = (0..4)
+                        .find(|&j| tri.tets[n as usize].adj[j] == t)
+                        .expect("adjacency is symmetric");
+                    boundary.push((t, i, n, j));
+                }
+            }
+        }
+        // The cavity's walls, the ball test, and the visibility of every boundary facet from `p`.
+        let mut cavity_walls = BTreeSet::new();
+        let mut unseen = BTreeSet::new();
+        let mut unseen_open = false;
+        for &(t, i, _, _) in &boundary {
+            let tet = tri.tets[t as usize];
+            let key = facet(tet.v, i);
+            let mut q = tet.v.map(|j| tri.points[j as usize]);
+            q[i] = p;
+            let sees = orient3d(q[0], q[1], q[2], q[3]) == Orientation::Positive;
+            if walls.contains(&key) {
+                cavity_walls.insert(key);
+                if !sees {
+                    unseen.insert(key);
+                }
+            } else if !sees {
+                unseen_open = true;
+            }
+        }
+        let mut e = Encroached::default();
+        let cavity_walls: Vec<[u32; 3]> = cavity_walls.into_iter().collect();
+        for &f in &cavity_walls {
+            if in_subfacet_ball(tri, f, p) {
+                e.subfacets.push(f);
+            }
+        }
+        outline(tri, p, &cavity_walls, segments, &mut e);
+        // A non-wall facet `p` does not see means the walls truncated the cavity into a shape `p` cannot star: every wall
+        // of the cavity is then a candidate, and the caller splits one.
+        if unseen_open && unseen.is_empty() {
+            unseen.extend(cavity_walls.iter().copied());
+        }
+        e.subfacets.extend(unseen);
+        e.subfacets.sort_unstable();
+        e.subfacets.dedup();
+        if !e.subfacets.is_empty() || !e.subsegments.is_empty() {
+            return Walled::Refused(e);
+        }
+        if let Some(v) = cavity
+            .iter()
+            .flat_map(|&t| tri.tets[t as usize].v)
+            .find(|&v| v != INFINITE && within_coincident(&tri.points[v as usize], &p))
+        {
+            return Walled::Coincident(v);
+        }
+        tri.points.push(p);
+        retriangulate(tri, x, &cavity, &boundary);
+        Walled::Inserted(x)
+    }
+}
+
+/// How the walk ended.
+enum Walk {
+    /// A finite tet with `p` inside or on its boundary.
+    Found(TetId),
+    /// The first wall `p` lies strictly beyond, a sorted key.
+    Wall([u32; 3]),
+    /// A ghost tet: `p` is outside the hull and no wall was met.
+    Outside,
+}
+
+/// The remembering stochastic walk of `locate`, refusing to cross a wall.
+fn walk(tri: &Triangulation, walls: &HashSet<[u32; 3]>, from: TetId, p: Point3) -> Walk {
+    let mut cur = from;
+    if tri.tets[cur as usize].is_ghost() {
+        cur = tri.tets[cur as usize].adj[3];
+    }
+    let mut rng: u32 = 0x9E37_79B9;
+    'walk: loop {
+        let tet = &tri.tets[cur as usize];
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let first = (rng & 3) as usize;
+        for k in 0..4 {
+            let i = (first + k) % 4;
+            let mut v = tet.v.map(|j| tri.points[j as usize]);
+            v[i] = p;
+            if orient3d(v[0], v[1], v[2], v[3]) == Orientation::Negative {
+                let key = facet(tet.v, i);
+                if walls.contains(&key) {
+                    return Walk::Wall(key);
+                }
+                let next = tet.adj[i];
+                if tri.tets[next as usize].is_ghost() {
+                    return Walk::Outside;
+                }
+                cur = next;
+                continue 'walk;
+            }
+        }
+        return Walk::Found(cur);
+    }
+}
+
+fn sorted(mut t: [u32; 3]) -> [u32; 3] {
+    t.sort_unstable();
+    t
+}
+
+/// Whether the finite tet or ghost `t` conflicts with `p`, the new vertex `x`: `insphere_sos` `Positive` (ids are the
+/// vertex ids, so ties break as `Triangulation::insert` breaks them). Called on finite tets only.
+fn conflicts(tri: &Triangulation, t: TetId, p: Point3, x: u32) -> bool {
+    let tet = &tri.tets[t as usize];
+    let q = tet.v.map(|i| tri.points[i as usize]);
+    let ids = tet.v.map(|i| i as usize);
+    insphere_sos(
+        [q[0], q[1], q[2], q[3], p],
+        [ids[0], ids[1], ids[2], ids[3], x as usize],
+    ) == Orientation::Positive
+}
+
+fn xyz(q: Point3) -> [f64; 3] {
+    [q.x.value(), q.y.value(), q.z.value()]
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Whether `p` is strictly inside the equatorial ball of subfacet `f`: the ball centred on its circumcentre with its
+/// circumcircle on the boundary. In `f64`. A degenerate triangle has no ball.
+fn in_subfacet_ball(tri: &Triangulation, f: [u32; 3], p: Point3) -> bool {
+    let [a, b, c] = f.map(|v| xyz(tri.points[v as usize]));
+    let (u, v) = (sub(b, a), sub(c, a));
+    let w = cross(u, v);
+    let w2 = dot(w, w);
+    if w2 == 0. {
+        return false;
+    }
+    let (vw, wu) = (cross(v, w), cross(w, u));
+    let to = [0, 1, 2].map(|d| (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2));
+    let d = sub(xyz(p), a);
+    let off = sub(d, to);
+    dot(off, off) < dot(to, to)
+}
+
+/// Whether `p` is strictly inside the diametral ball of subsegment `s`. In `f64`.
+fn in_subsegment_ball(tri: &Triangulation, s: [u32; 2], p: Point3) -> bool {
+    let [a, b] = s.map(|v| xyz(tri.points[v as usize]));
+    let (c, q) = (sub(xyz(p), a), sub(b, a));
+    // |p - mid|^2 < |ab|^2 / 4  <=>  (p - a) . (p - b) < 0
+    dot(c, sub(xyz(p), b)) < 0. && dot(q, q) > 0.
+}
+
+/// Add to `e` the subsegments among the edges of `facets` whose diametral ball holds `p`.
+fn outline(
+    tri: &Triangulation,
+    p: Point3,
+    facets: &[[u32; 3]],
+    segments: &HashSet<[u32; 2]>,
+    e: &mut Encroached,
+) {
+    for f in facets {
+        for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[0], f[2])] {
+            let s = [a.min(b), a.max(b)];
+            if segments.contains(&s) && in_subsegment_ball(tri, s, p) && !e.subsegments.contains(&s)
+            {
+                e.subsegments.push(s);
+            }
+        }
+    }
+    e.subsegments.sort_unstable();
+}
+
+/// Replace `cavity` by the star of vertex `x` over `boundary` (the cavity's boundary facets), as `insert_at` does.
+fn retriangulate(
+    tri: &mut Triangulation,
+    x: u32,
+    cavity: &[TetId],
+    boundary: &[(TetId, usize, TetId, usize)],
+) {
+    let mut slots = cavity.to_vec();
+    slots.sort_unstable();
+    // Read every vertex list first: a reused slot overwrites a cavity tet a later facet still needs.
+    let verts: Vec<[u32; 4]> = boundary
+        .iter()
+        .map(|&(t, i, _, _)| {
+            let mut v = tri.tets[t as usize].v;
+            v[i] = x;
+            v
+        })
+        .collect();
+    let mut fresh = Vec::with_capacity(boundary.len());
+    for (m, &(_, i, n, j)) in boundary.iter().enumerate() {
+        let v = verts[m];
+        let id = if m < slots.len() {
+            slots[m]
+        } else {
+            tri.tets.push(Tet { v, adj: [0; 4] });
+            (tri.tets.len() - 1) as TetId
+        };
+        let mut adj = [TetId::MAX; 4];
+        adj[i] = n;
+        tri.tets[id as usize] = Tet { v, adj };
+        tri.tets[n as usize].adj[j] = id;
+        debug_assert!(
+            v.contains(&INFINITE) || {
+                let [a, b, c, d] = v.map(|i| tri.points[i as usize]);
+                orient3d(a, b, c, d) == Orientation::Positive
+            },
+            "walled insertion {x} made a non-positive finite tet {v:?}"
+        );
+        fresh.push(id);
+    }
+    tri.last = *fresh
+        .iter()
+        .rev()
+        .find(|&&id| !tri.tets[id as usize].is_ghost())
+        .expect("a new point makes a finite tet");
+    // Link the new tets to each other across the facets that hold `x`.
+    let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+    for &id in &fresh {
+        for i in 0..4 {
+            if tri.tets[id as usize].v[i] == x {
+                continue;
+            }
+            let key = facet(tri.tets[id as usize].v, i);
+            if let Some((other, j)) = open.remove(&key) {
+                tri.tets[id as usize].adj[i] = other;
+                tri.tets[other as usize].adj[j] = id;
+            } else {
+                open.insert(key, (id, i));
+            }
+        }
+    }
+    // Cavity slots beyond the new tets are dead: fill each from the end of the list.
+    for &f in slots.iter().skip(boundary.len()).rev() {
+        let last = (tri.tets.len() - 1) as TetId;
+        if f != last {
+            let moved = tri.tets[last as usize];
+            tri.tets[f as usize] = moved;
+            for n in moved.adj {
+                for j in 0..4 {
+                    if tri.tets[n as usize].adj[j] == last {
+                        tri.tets[n as usize].adj[j] = f;
+                    }
+                }
+            }
+        }
+        tri.tets.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flip::facet;
+    use crate::locate::locate;
+    use crate::recover::recover;
+    use rumi_core::Length;
+    use rumi_mesh::{SurfaceMesh, VolumeMesh};
+    use rumi_validate::Validate;
+
+    const N: usize = 3;
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// The boundary of the cube `[0, N]^3`, each face a grid of unit squares cut in two outward triangles, one
+    /// tag per face. Small faces keep the equatorial balls of the walls away from the cube's middle.
+    fn grid_box() -> SurfaceMesh {
+        let mut ids: HashMap<[usize; 3], usize> = HashMap::new();
+        let mut nodes = Vec::new();
+        let mut node = |c: [usize; 3]| {
+            *ids.entry(c).or_insert_with(|| {
+                nodes.push(p(c[0] as f64, c[1] as f64, c[2] as f64));
+                nodes.len() - 1
+            })
+        };
+        let mut boundary = std::collections::BTreeMap::new();
+        for axis in 0..3 {
+            for side in [0, N] {
+                let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+                let at = |i: usize, j: usize| {
+                    let mut x = [0; 3];
+                    x[axis] = side;
+                    x[b] = i;
+                    x[c] = j;
+                    x
+                };
+                let mut tris = Vec::new();
+                for i in 0..N {
+                    for j in 0..N {
+                        let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                        for t in [[0, 1, 2], [0, 2, 3]] {
+                            let v = t.map(|k| q[k]);
+                            let u = [0, 1, 2].map(|d| v[1][d] as f64 - v[0][d] as f64);
+                            let w = [0, 1, 2].map(|d| v[2][d] as f64 - v[0][d] as f64);
+                            let nz = u[b] * w[c] - u[c] * w[b];
+                            let outward = (nz > 0.) == (side == N);
+                            let v = if outward { v } else { [v[0], v[2], v[1]] };
+                            tris.push(v.map(&mut node));
+                        }
+                    }
+                }
+                boundary.insert(format!("a{axis}s{side}"), tris);
+            }
+        }
+        let shells = vec![boundary.keys().cloned().collect()];
+        SurfaceMesh {
+            nodes,
+            boundary,
+            shells,
+            genus: vec![0],
+        }
+    }
+
+    /// The subsegments: edges used by exactly one triangle of their patch.
+    fn subsegments(r: &crate::Recovered) -> HashSet<[u32; 2]> {
+        let mut all = HashSet::new();
+        for patch in &r.patches {
+            let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+            for t in &patch.triangles {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *uses.entry([a.min(b) as u32, a.max(b) as u32]).or_default() += 1;
+                }
+            }
+            all.extend(uses.into_iter().filter(|&(_, n)| n == 1).map(|(e, _)| e));
+        }
+        all
+    }
+
+    /// The store carved as a mesh: the finite tets not reached from a ghost across a non-wall facet.
+    fn carved(r: &crate::Recovered, s: &Store) -> VolumeMesh {
+        let walls: HashSet<[u32; 3]> = s
+            .tris
+            .iter()
+            .map(|t| {
+                let mut k = *t;
+                k.sort_unstable();
+                k
+            })
+            .collect();
+        let tets = &s.tri.tets;
+        let mut outside = vec![false; tets.len()];
+        let mut stack: Vec<usize> = (0..tets.len()).filter(|&i| tets[i].is_ghost()).collect();
+        stack.iter().for_each(|&i| outside[i] = true);
+        while let Some(i) = stack.pop() {
+            for k in 0..4 {
+                let n = tets[i].adj[k] as usize;
+                if !outside[n] && !walls.contains(&facet(tets[i].v, k)) {
+                    outside[n] = true;
+                    stack.push(n);
+                }
+            }
+        }
+        let kept: Vec<[usize; 4]> = (0..tets.len())
+            .filter(|&i| !outside[i])
+            .map(|i| tets[i].v.map(|v| v as usize))
+            .collect();
+        VolumeMesh {
+            nodes: s.tri.points.clone(),
+            regions: vec!["delaunay".to_string(); kept.len()],
+            tets: kept,
+            boundary: r.mesh.boundary.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn start(s: &Store) -> TetId {
+        locate(&s.tri.points, &s.tri.tets, s.tri.last, p(1.5, 1.5, 1.5))
+    }
+
+    fn coords(s: &Store, v: u32) -> [f64; 3] {
+        let q = s.tri.points[v as usize];
+        [q.x.value(), q.y.value(), q.z.value()]
+    }
+
+    // oracle: property: a walled insertion keeps the store closed and the carved mesh valid.
+    #[test]
+    fn an_interior_point_goes_in_and_the_carved_mesh_passes_check_all() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let mut s = r.store.clone();
+        let (nodes, segs) = (s.tri.points.len(), subsegments(&r));
+        let from = start(&s);
+        let w = s.insert_walled(p(1.37, 1.52, 1.61), from, &segs);
+        assert_eq!(w, Walled::Inserted(nodes as u32));
+        assert_eq!(s.tri.points.len(), nodes + 1);
+        assert!(s.tri.is_closed());
+        let mesh = carved(&r, &s);
+        assert!(mesh.tets.iter().any(|t| t.contains(&nodes)));
+        let report = mesh.validate();
+        assert!(report.is_pass(), "{report}");
+    }
+
+    // oracle: closed-form: the triangle of the floor holding (1.4, 1.6) has its circumcentre on the floor and radius
+    // sqrt(2)/2 (a right isoceles triangle with legs 1); (1.4, 1.6, 0.05) is inside that ball.
+    #[test]
+    fn a_point_in_a_subfacets_equatorial_ball_is_refused_with_that_subfacet() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let mut s = r.store.clone();
+        let segs = subsegments(&r);
+        let floor: Vec<[u32; 3]> = s
+            .tris
+            .iter()
+            .filter(|t| t.iter().all(|&v| coords(&s, v)[2] == 0.))
+            .map(|t| {
+                let mut k = *t;
+                k.sort_unstable();
+                k
+            })
+            .collect();
+        // The floor triangle whose xy footprint holds (1.4, 1.6): its three nodes lie on the unit square [1,2]x[1,2]
+        // and the point is on the side of the diagonal the third node picks.
+        let under: Vec<[u32; 3]> = floor
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.iter().all(|&v| {
+                    let c = coords(&s, v);
+                    (1. ..=2.).contains(&c[0]) && (1. ..=2.).contains(&c[1])
+                })
+            })
+            .collect();
+        assert!(!under.is_empty(), "floor triangles {floor:?}");
+        let before = s.tri.clone();
+        let from = start(&s);
+        let Walled::Refused(e) = s.insert_walled(p(1.4, 1.6, 0.05), from, &segs) else {
+            panic!("expected a refusal");
+        };
+        assert!(
+            e.subfacets.iter().any(|f| under.contains(f)),
+            "{e:?} vs {under:?}"
+        );
+        assert_eq!(s.tri.tets, before.tets);
+        assert_eq!(s.tri.points, before.points);
+    }
+
+    // oracle: property: a refused point changes nothing, and what the walk hit is a floor wall (the point is below z = 0).
+    #[test]
+    fn a_point_past_a_wall_leaves_the_exterior_untouched() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let mut s = r.store.clone();
+        let segs = subsegments(&r);
+        let before = s.tri.clone();
+        let from = start(&s);
+        let Walled::Refused(e) = s.insert_walled(p(1.5, 1.5, -1.), from, &segs) else {
+            panic!("expected a refusal");
+        };
+        assert!(!e.subfacets.is_empty());
+        assert!(
+            e.subfacets
+                .iter()
+                .all(|f| f.iter().all(|&v| coords(&s, v)[2] == 0.)),
+            "{e:?}"
+        );
+        assert_eq!(s.tri.tets, before.tets);
+        assert_eq!(s.tri.points, before.points);
+    }
+}

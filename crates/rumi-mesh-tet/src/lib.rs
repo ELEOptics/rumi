@@ -5,6 +5,7 @@
 mod triangulation;
 
 mod cavity;
+mod constrained;
 mod flip;
 mod locate;
 mod patch;
