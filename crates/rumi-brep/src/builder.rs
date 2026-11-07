@@ -446,9 +446,21 @@ fn widen_loop_closure(brep: &mut Brep, ceiling: DistTol) {
             ) else {
                 continue;
             };
+            // A pcurve end a hair past the seam of a closed direction is off the knot range, though its 3D point is
+            // on the surface: wrap it into the range to evaluate. An open direction is not clamped (an end outside
+            // it stays an error, so an open loop is left to the checker).
+            let ((u0, _), (v0, _)) = surface.domains();
+            let lo = [u0.value(), v0.value()];
+            let at = |c: [f64; 2]| {
+                let w = |d: usize| match period[d] {
+                    Some(p) if p > 0.0 => lo[d] + (c[d] - lo[d]).rem_euclid(p),
+                    _ => c[d],
+                };
+                surface.evaluate(Param::new(w(0)), Param::new(w(1)))
+            };
             let (Ok(pa), Ok(pz)) = (
-                surface.evaluate(Param::new(a.x.value()), Param::new(a.y.value())),
-                surface.evaluate(Param::new(z.x.value()), Param::new(z.y.value())),
+                at([a.x.value(), a.y.value()]),
+                at([z.x.value(), z.y.value()]),
             ) else {
                 continue;
             };
@@ -1571,6 +1583,161 @@ mod tests {
         // Unwidened, `rumi-validate`'s LoopClosure (gap 4 > ParamTol) reports it.
         let have = brep.trim(t_a).tolerance[0].param().value();
         assert!(have < 1.0, "u ParamTol stays unwidened: {have}");
+    }
+
+    #[test]
+    fn a_loop_gap_over_the_seam_of_a_closed_direction_widens_the_trims() {
+        // oracle: closed form, a square prism closed in u (period 4), S(u, v) = (u, 0, v) along its first side, so a
+        // pcurve end 4e-3 past the seam (u = 4.004, off the knot range) is the point at u = 0.004: 4e-3 mm from
+        // the next trim's start at u = 4 (the point at u = 0). Within the ceiling, it widens; evaluating the end
+        // must wrap it into the range instead of failing and skipping the gap.
+        let ku = vec![0., 0., 1., 2., 3., 4., 4.]
+            .into_iter()
+            .map(Param::new)
+            .collect();
+        let kv = vec![0., 0., 1., 1.].into_iter().map(Param::new).collect();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1e-2)));
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || {
+            vec![0., 0., 1., 2., 2.]
+                .into_iter()
+                .map(Param::new)
+                .collect::<Vec<_>>()
+        };
+        let dom = (Param::new(0.0), Param::new(2.0));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |u0: f64, du: f64| {
+            let pts = (0..3).map(|i| p2(u0 + du * i as f64, 0.)).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let c_b = b.add_curve3d(line3([c[4], c[3], c[2]]));
+        let (p_a, p_b) = (
+            b.add_curve2d(line2(2.004, 1.)),
+            b.add_curve2d(line2(4., -1.)),
+        );
+        let (v0, v1) = (b.add_vertex(p3(1., 1., 0.)), b.add_vertex(p3(0., 0., 0.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(
+            have >= 0.999 * 4e-3,
+            "u ParamTol widened to the gap: {have}"
+        );
+    }
+
+    /// A two-trim loop across the seam of a cylinder of radius `R` (angle `u` over TAU, height `v` over 0..1),
+    /// with its vertices on the seam: the first trim's pcurve runs at `u = TAU + gap / 2`, the second's at
+    /// `u = TAU - gap / 2`. Returns the build result and the first trim's id.
+    fn seam_loop_on_a_small_cylinder(
+        gap: f64,
+        ceiling: DistTol,
+    ) -> (Result<Brep, BrepError>, TrimId) {
+        const R: f64 = 0.06;
+        let tau = std::f64::consts::TAU;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut ring = Vec::new();
+        for k in 0..4 {
+            let a = k as f64 * tau / 4.0;
+            ring.push((a.cos(), a.sin(), 1.0));
+            let m = a + tau / 8.0;
+            ring.push((m.cos() / w, m.sin() / w, w));
+        }
+        ring.push((1.0, 0.0, 1.0));
+        let mut ku = vec![0.0; 3];
+        for k in 1..4 {
+            ku.extend([k as f64 * tau / 4.0; 2]);
+        }
+        ku.extend([tau; 3]);
+        let net = ring
+            .iter()
+            .map(|&(x, y, _)| vec![p3(R * x, R * y, 0.), p3(R * x, R * y, 1.)])
+            .collect();
+        let weights = ring
+            .iter()
+            .map(|&(_, _, w)| vec![Ratio::new(w); 2])
+            .collect();
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(ceiling);
+        let s = b.add_surface(
+            Surface::new(
+                2,
+                1,
+                ku.into_iter().map(Param::new).collect(),
+                [0., 0., 1., 1.].map(Param::new).to_vec(),
+                net,
+                Some(weights),
+            )
+            .unwrap(),
+        );
+        let g2 = gap / 2.0;
+        let k = || [0., 0., 1., 1.].map(Param::new).to_vec();
+        let dom = (Param::new(0.0), Param::new(1.0));
+        let line3 = |a: Point3, z: Point3| Curve3D::new(1, k(), vec![a, z], None).unwrap();
+        let line2 = |u: f64, v0: f64, v1: f64| {
+            Curve2D::new(1, k(), vec![p2(u, v0), p2(u, v1)], None).unwrap()
+        };
+        let (x, y) = (R * g2.cos(), R * g2.sin());
+        let c_a = b.add_curve3d(line3(p3(x, y, 0.), p3(x, y, 1.)));
+        let c_b = b.add_curve3d(line3(p3(x, -y, 1.), p3(x, -y, 0.)));
+        let p_a = b.add_curve2d(line2(tau + g2, 0., 1.));
+        let p_b = b.add_curve2d(line2(tau - g2, 1., 0.));
+        let (v0, v1) = (b.add_vertex(p3(R, 0., 0.)), b.add_vertex(p3(R, 0., 1.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        (b.build(), t_a)
+    }
+
+    #[test]
+    fn a_small_radius_loop_gap_within_the_ceiling_widens_the_trims() {
+        // oracle: closed form, S(u, v) = (R cos u, R sin u, v) with R = 0.06 mm. Two pcurves at u = TAU -+ gap / 2
+        // across the seam are 2 R sin(gap / 2) ~ 0.0395 mm apart for gap = 0.6588 rad, and each edge is
+        // R sin(gap / 2) ~ 0.0198 mm off its vertex: within a 0.127 mm ceiling, past a 0.01 mm one. The end at
+        // TAU + gap / 2 is off the knot range and must be wrapped to evaluate; the trims' u ParamTol widens to
+        // the gap.
+        let gap = 0.6588;
+        let (brep, t_a) = seam_loop_on_a_small_cylinder(gap, DistTol::new(Length::new(0.127)));
+        let brep = brep.expect("builds under the 0.127 mm ceiling");
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(have >= 0.999 * gap, "u ParamTol widened to the gap: {have}");
+        match seam_loop_on_a_small_cylinder(gap, DistTol::new(Length::new(0.01))).0 {
+            Err(BrepError::ToleranceAboveCeiling { ceiling, .. }) => {
+                assert_eq!(ceiling, DistTol::new(Length::new(0.01)));
+            }
+            other => panic!("a gap above the ceiling is refused: {other:?}"),
+        }
     }
 
     #[test]
