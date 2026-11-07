@@ -64,7 +64,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,
-  `SurfaceEuler`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
+  `SurfaceEuler`, and `ConstrainedDelaunay`, run by `constrained_delaunay`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
