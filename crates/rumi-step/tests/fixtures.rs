@@ -613,6 +613,21 @@ fn seam_fillet_matches_the_oracle() {
     matches_the_records("seam_fillet", MASS_OCCT_REL.ratio().value());
 }
 
+/// Plan #1752 O3, case C: a quarter cylinder (`fixtures/step/closure_gap.py`) whose cylinder face has 4 edges, two
+/// cubic B-spline arcs lying up to 2.5e-3 mm off the surface (declared uncertainty 5e-3 mm) and a fitted loop that
+/// misses closing by 3.1e-3 mm, as NIST FTC 11 ap242-e2's does: face and edge counts, bbox, area and volume match
+/// the `step_import` records, and it validates. Red today: `LoopNotClosed`, gap 3.1e-3 mm against the 1e-3 mm edge
+/// tolerance.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0030 classes a solid with a fitted pcurve at that tier.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/closure_gap.oracle.json`, `closure_gap.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1761: case C, a closure gap within the declared uncertainty, is refused"]
+fn closure_gap_matches_the_oracle() {
+    matches_the_records("closure_gap", MASS_OCCT_BSPLINE_REL.ratio().value());
+}
+
 /// Plan #1752 O3, case D: a cylinder whose band is a rational B-spline surface closed one way and bounded by two
 /// `FACE_BOUND`s (`fixtures/step/band.py`, as NIST CTC 2 ap203's): face and edge counts, bbox, area and volume match
 /// the `step_import` records, and it validates. Red today: `OuterBound`.
