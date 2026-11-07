@@ -26,15 +26,15 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
-- `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, computed by
-  `Surface::invert` at 8 samples (doubled to 64) and a cubic interpolation, or one segment for a straight edge on a
-  plane; accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
+- `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, tried in
+  this order: a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image (`conic_on_plane`,
+  each span split in 4); a straight edge on a plane is one segment; any other trim is inverted by `Surface::invert`
+  at 8 samples (doubled to 64) and cubic-fitted. Accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
   `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, and the edge lies within `Trim::ceiling` of that
   projection, else `Error::PcurveFit { face, edge, gap, spans }`. An edge off its surface within the ceiling is
   widened to the gap by `BrepBuilder::build()` (ADR-0027). Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
-  A circle on a plane is fitted, not `circle_arc_2d`.
 - `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence, reversed_loops }` (`reversed_loops`: the ids of the `FACE_BOUND`s the shell-wide edge-use repair reversed, as OCCT writes a concave fillet's loop running the same way as its neighbours over two edges), and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
