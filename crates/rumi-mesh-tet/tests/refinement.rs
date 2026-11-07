@@ -182,3 +182,70 @@ fn a_steiner_point_off_the_plane_fails() {
     let (nodes, boundary, steiner) = split_square(1.0);
     boundary_refines(&square(), &nodes, &boundary, &steiner);
 }
+
+/// An L-shaped prism: a 20 x 20 mm L (arms 10 mm wide) extruded 10 mm in z. Its reflex edge is the concave dihedral
+/// the walls of a non-convex solid make; faces are tagged `top`, `bottom` and `side`.
+fn l_prism() -> SurfaceMesh {
+    let outline = [
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 20.0),
+        (0.0, 20.0),
+    ];
+    let n = outline.len();
+    let mut nodes: Vec<Point3> = outline.iter().map(|&(x, y)| pt(x, y, 0.0)).collect();
+    nodes.extend(outline.iter().map(|&(x, y)| pt(x, y, 10.0)));
+    // The fan from corner 0 covers the L (corner 0 sees every other corner).
+    let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];
+    let top: Vec<[usize; 3]> = fan.iter().map(|t| t.map(|i| i + n)).collect();
+    let bottom: Vec<[usize; 3]> = fan.iter().map(|&[a, b, c]| [a, c, b]).collect();
+    let mut side = Vec::new();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        side.push([i, j, j + n]);
+        side.push([i, j + n, i + n]);
+    }
+    SurfaceMesh {
+        nodes,
+        boundary: [
+            ("top".to_string(), top),
+            ("bottom".to_string(), bottom),
+            ("side".to_string(), side),
+        ]
+        .into(),
+        shells: vec![vec![
+            "top".to_string(),
+            "bottom".to_string(),
+            "side".to_string(),
+        ]],
+        genus: vec![0],
+    }
+}
+
+#[test]
+fn l_prism_refines() {
+    let s = l_prism();
+    let r = recover(&s, &[]).expect("the L prism recovers");
+    let bound = DEFAULT_RADIUS_EDGE.value().value();
+    let max_edge = 6.0;
+    let refined = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(max_edge)), 2000)
+        .expect("the L prism refines");
+    let m = &refined.mesh;
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for check in Check::ALL {
+        assert!(report.ran().contains(&check), "{check} did not run");
+    }
+    let report = constrained_delaunay(m);
+    assert!(report.is_pass(), "{report}");
+    assert_eq!(above(m, bound), 0, "tets above the bound");
+    let longest = m
+        .tets
+        .iter()
+        .map(|t| longest_edge(&m.nodes, t))
+        .fold(0.0_f64, f64::max);
+    assert!(longest <= max_edge, "longest edge {longest} mm");
+    boundary_refines(&s, &m.nodes, &m.boundary, &refined.steiner);
+}

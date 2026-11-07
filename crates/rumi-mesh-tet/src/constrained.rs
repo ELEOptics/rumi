@@ -172,7 +172,8 @@ impl Store {
     /// cavity floods by `insphere_sos` across them on both sides, and, since every wall of a solid on the convex hull
     /// has a ghost tet beyond it, a ghost tet joins the cavity as `Triangulation::insert` says (`p` strictly outside its
     /// facet, or on its plane and the finite tet across conflicts) when its facet is no other wall. No other wall is
-    /// crossed. `seed` is a finite tet with `p` in its closure, or any tet of the cavity. The refusal is
+    /// crossed, but on a non-convex solid the flood can reach both tets of one by another path: that swallowed wall is
+    /// refused as unseen. `seed` is a finite tet with `p` in its closure, or any tet of the cavity. The refusal is
     /// `insert_walled`'s for the walls `p` does not see strictly (it is on or past them), with no ball test: a split
     /// point may encroach walls, which the queue then splits. A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
     /// triangle `(x, a, b)` whose `a` and `b` are coplanar with an open wall and are nodes of the open walls, wound as
@@ -242,6 +243,18 @@ impl Store {
         let mut cavity_walls = BTreeSet::new();
         let mut unseen = BTreeSet::new();
         let mut unseen_open = false;
+        // A wall with both its tets in the cavity was swallowed: the flood reached its far side around a non-convex
+        // solid. It is not on the boundary, so no visibility test sees it; it is unseen, and the caller opens it or
+        // refuses.
+        for &t in &cavity {
+            for i in 0..4 {
+                let key = facet(tri.tets[t as usize].v, i);
+                if walls.contains(&key) && in_cavity.contains(&tri.tets[t as usize].adj[i]) {
+                    cavity_walls.insert(key);
+                    unseen.insert(key);
+                }
+            }
+        }
         for &(t, i, _, _) in &boundary {
             let tet = tri.tets[t as usize];
             if tet.is_ghost() {
