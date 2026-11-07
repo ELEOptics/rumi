@@ -162,7 +162,7 @@ have chosen the option).
 
 ## Milestones
 
-### M1: a sphere pole patch reads, and the import rule is decided GitHub: `P1752 M1: Sphere pole patch and the import rule`
+### M1: a sphere pole patch reads, and the import rule is decided ✅ done 2026-11-06 GitHub: `P1752 M1: Sphere pole patch and the import rule`
 
 Demo: `cargo test -p rumi-step --test fixtures octant` passes; ADR-0041 and the amendment are decided on their issues;
 the scoreboard re-run's Facts line shows the rate after case A (the kill check, AA / R5). Proves: O1, O2
@@ -252,6 +252,8 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: review M1 round 1, 2 blocking: CRs [#1793] (README) and [#1794] (the spec's approval line) accepted, items [#1799] and [#1800]; [#1794] is a Core spec's status line, decided here because it records the user's own approval on [#1773] and changes no rule (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-06 headless: backlog [#1796] into M1 (row: milestone acceptance within the plan).
 - 2026-11-06 headless: backlog [#1797] into M1 (row: milestone acceptance within the plan). Findings 3 and 6 stay plain issues: [#1795] (a Core spec's text, the next amendment) and [#1798] (ADR-0041's rewrite CR, before M3).
+- 2026-11-06 headless: review M1 round 2: 0 blocking, nothing pulled in; CRs [#1775], [#1777], [#1793], [#1794] resolved.
+- 2026-11-06 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1792]: https://github.com/ELEOptics/rumi/issues/1792
