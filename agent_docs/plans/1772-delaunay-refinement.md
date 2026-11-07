@@ -214,6 +214,7 @@ Proves: O3
   Rejected: none (row: Choose, add or reorder rows).
 - 2026-11-06 headless: plan approved, 11 work items in 2 milestones; no contested Approach cell (row: Choose, add or
   reorder rows).
+- 2026-11-06 [#1801] (user): cap2x
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -229,6 +230,7 @@ Proves: O3
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
+[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1779]: https://github.com/ELEOptics/rumi/issues/1779
 [#1780]: https://github.com/ELEOptics/rumi/issues/1780
 [#1781]: https://github.com/ELEOptics/rumi/issues/1781
