@@ -187,7 +187,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1758] | O3 acceptance tests for B and D skipped, and their fixtures | forced (TDD, first item); Gmsh `occ` fillet of a box edge cut at `u = 0` and a B-spline band, because `step_import` records them as it records the others; considered NIST fragments (the risk's fallback) | `fixtures/step/seam_fillet.py`, `fixtures/step/band.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::{seam_fillet,band}_matches_the_oracle` (ignored) | [#1757] |
+| [#1758] | O3 acceptance tests for B and D skipped, and their fixtures | forced (TDD, first item); CR [#1803]: `seam_fillet` is two Gmsh `occ` quarter-round cylinders (`addCylinder(..., 10, -1, π/4)`, the second rotated by −π/4 about z) fused, so `OCCUnionUnify` merges one `CYLINDRICAL_SURFACE` spanning ±45° across `u = 0`, and `band` is Part 21 text written directly, as `gap.py` does, because `occ.fillet` always puts `u = 0` at an arc's end and `addBSplineSurface` writes one bound with a seam; `step_import` records both as it records the others; considered NIST fragments (the risk's fallback; a CR if OCCT refuses the hand-written band) | `fixtures/step/seam_fillet.py`, `fixtures/step/band.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::{seam_fillet,band}_matches_the_oracle` (ignored) | [#1757] |
 | [#1759] | O3 acceptance test for C skipped, and its fixture | forced (TDD); the STEP text written directly, as `gap.py` does, because OCCT never writes a 3.1e-3 mm closure gap; its edges lie off the surface within the declared value, as FTC 11 ap242-e2's do, so they widen and `widen_loop_closure`'s reach (`builder.rs`, the sum of the two edges' tolerances) covers the gap; considered on-surface edges, which keep 1e-3 mm each and leave the loop to `validate()`'s refusal; considered cutting FTC 11 ap242-e2's face (2 MB file, harder to read) | `fixtures/step/closure_gap.py` (+ outputs), `fixtures/README.md`, `fixtures.rs` | `fixtures.rs::closure_gap_matches_the_oracle` (ignored) | [#1757] |
 | [#1760] | Case B: a periodic loop whose vertices straddle the knot range's end unwraps by one period | in `periodic_trims` because the fitted path already unwraps pcurves; considered rotating the surface's frame, which changes face geometry the oracle compares | `crates/rumi-step/src/topology.rs` | `topology.rs::a_loop_across_u0_unwraps_by_one_period` | [#1758] |
 | [#1761] | Case C: the fitted closure compares with the builder's ceiling, not the edge tolerance | forced (ADR-0037: the ceiling is the declared value; `topology.rs` compares with `self.tol`) | `crates/rumi-step/src/topology.rs` | `topology.rs::a_closure_gap_within_the_declared_uncertainty_reads`; stop: a CR if `validate()` refuses the loop on the reach (a `rumi-brep` change) | [#1759], [#1760] |
@@ -256,6 +256,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
 - 2026-11-06 [#1802] (user): go
 - 2026-11-06 headless: M1 accepted on [#1802]'s `go`; ADR-0041 was already accepted on [#1771] (row: milestone acceptance within the plan).
+- 2026-11-06 headless: CR [#1803] accepted (row: Split, CR triage, commit order, wave dispatch): Gmsh writes neither of [#1758]'s fixtures as planned; `seam_fillet` becomes fused quarter-round cylinders and `band` direct STEP text (the Risks row's fallback), in the same Files; [#1758] re-dispatched.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1792]: https://github.com/ELEOptics/rumi/issues/1792
@@ -312,3 +313,4 @@ holds the final rate. Proves: O4, O5
 [#1799]: https://github.com/ELEOptics/rumi/issues/1799
 [#1800]: https://github.com/ELEOptics/rumi/issues/1800
 [#1802]: https://github.com/ELEOptics/rumi/issues/1802
+[#1803]: https://github.com/ELEOptics/rumi/issues/1803
