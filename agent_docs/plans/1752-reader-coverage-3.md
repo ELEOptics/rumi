@@ -254,6 +254,8 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: backlog [#1797] into M1 (row: milestone acceptance within the plan). Findings 3 and 6 stay plain issues: [#1795] (a Core spec's text, the next amendment) and [#1798] (ADR-0041's rewrite CR, before M3).
 - 2026-11-06 headless: review M1 round 2: 0 blocking, nothing pulled in; CRs [#1775], [#1777], [#1793], [#1794] resolved.
 - 2026-11-06 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
+- 2026-11-06 [#1802] (user): go
+- 2026-11-06 headless: M1 accepted on [#1802]'s `go`; ADR-0041 was already accepted on [#1771] (row: milestone acceptance within the plan).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1792]: https://github.com/ELEOptics/rumi/issues/1792
@@ -309,3 +311,4 @@ holds the final rate. Proves: O4, O5
 [#1798]: https://github.com/ELEOptics/rumi/issues/1798
 [#1799]: https://github.com/ELEOptics/rumi/issues/1799
 [#1800]: https://github.com/ELEOptics/rumi/issues/1800
+[#1802]: https://github.com/ELEOptics/rumi/issues/1802
