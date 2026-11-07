@@ -496,7 +496,7 @@ pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> 
 mod tests {
     use super::*;
     use rumi_core::units::{Point2, Point3, Vector3};
-    use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
+    use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch, ellipse_arc_3d};
 
     /// The edge tolerance of a fresh edge.
     const TOL: f64 = rumi_core::tolerance::BREP_DEFAULT.length().value();
@@ -803,6 +803,73 @@ mod tests {
         let last = c.evaluate(b).unwrap().x.value();
         assert!(first.abs() <= TOL, "first u = {first:e}");
         assert!((last + tau).abs() <= TOL, "last u = {last:e}");
+    }
+
+    /// `conic_on_plane` directly: a full circle (several spans) and an ellipse arc on the plane z = 2 (uv = xy),
+    /// forward and reversed, fit as degree 2 (a cubic fit would be degree 3) with every point on the conic.
+    #[test]
+    fn a_conic_on_a_plane_is_its_exact_image() {
+        let net = vec![
+            vec![p3(0.0, 0.0, 2.0), p3(0.0, 10.0, 2.0)],
+            vec![p3(10.0, 0.0, 2.0), p3(10.0, 10.0, 2.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 10.0, 10.0]);
+        let plane = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let frame = Frame {
+            origin: p3(5.0, 5.0, 2.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let (a, b) = (3.0, 2.0);
+        let circle =
+            circle_arc_3d(&frame, Length::new(a), Param::new(0.0), Param::new(tau)).unwrap();
+        let ellipse = ellipse_arc_3d(
+            &frame,
+            Length::new(a),
+            Length::new(b),
+            Param::new(0.4),
+            Param::new(2.5),
+        )
+        .unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        for (edge, (ra, rb)) in [(&circle, (a, a)), (&ellipse, (a, b))] {
+            for reversed in [false, true] {
+                let t = Trim {
+                    surface: &plane,
+                    edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit(&t).unwrap();
+                assert_eq!(c.degree(), 2, "rx {ra} ry {rb} reversed {reversed}");
+                let (d0, d1) = c.domain();
+                for i in 0..=64 {
+                    let s = d0.value() + (d1.value() - d0.value()) * f64::from(i) / 64.0;
+                    let q: Point2 = c.evaluate(Param::new(s)).unwrap();
+                    let (x, y) = (q.x.value() - 5.0, q.y.value() - 5.0);
+                    // Implicit residual over its gradient: the distance to the conic to first order.
+                    let f = (x / ra).powi(2) + (y / rb).powi(2) - 1.0;
+                    let g = 2.0 * ((x / (ra * ra)).powi(2) + (y / (rb * rb)).powi(2)).sqrt();
+                    assert!(
+                        f.abs() / g <= tol,
+                        "rx {ra} ry {rb} reversed {reversed} s {s}: {}",
+                        f.abs() / g
+                    );
+                }
+            }
+        }
     }
 
     #[test]
