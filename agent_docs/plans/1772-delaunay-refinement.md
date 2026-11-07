@@ -166,6 +166,14 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1783] | Walled insertion: `insert_walled(p, from)` on the store: the walk from tet `from` toward `p` stops at a wall (that subfacet is encroached), the cavity floods by `insphere_sos` without crossing a wall, each cavity facet is checked visible from `p` by `orient3d`; it returns the encroached subsegments and subfacets (f64 balls) instead of inserting when any is | a walled flood beside `Triangulation::insert` because `insert` floods through every face and its committed tests pin it ([#1280]); considered a wall flag in `insert_at`, which edits its hot path for every caller | `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/src/lib.rs` | inline: an interior point of the bar goes in and the carved mesh passes `Check::ALL`; a point inside a subfacet's equatorial ball is refused with that subfacet; a point past a wall leaves the exterior untouched | [#1782] |
 | [#1784] | Boundary splits: a subsegment split (Shewchuk's midpoint, concentric shells about an acute vertex) and a subfacet split (circumcentre on its wall; its patch kept Delaunay in its plane by flips decided by `insphere` with an off-plane apex), each through the walled insertion, each reported as a `Steiner` | Shewchuk's split points because his termination argument needs them; considered reusing `split_point`, which is Si's recovery rule (a node in the ball, else the midpoint) with no shells, and degenerates to midpoints when the encroacher is a rejected circumcentre | `crates/rumi-mesh-tet/src/subdivide.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/src/constrained.rs` | inline: one of the bar's 10 x 100 mm triangles split at its circumcentre gives triangles of its tag whose areas sum to it; a subsegment split is a node of both its patches; a shell split near a 45° vertex lands at a power-of-two distance | [#1783] |
 | [#1785] | `refine` driver and unskip O2: `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>` with `DEFAULT_RADIUS_EDGE`; the queue; `TetError::NodeCap` past the cap and `NotDelaunay` on a non-Delaunay input; the carve at the end; the debug hook; O2's test prints the demo line and writes `target/refine/bar.vtk`; the crate README gains `refine` | forced (spec E4-08's queue and API); one driver because the spec's order is the termination argument; the unskip in this item because nothing else lands after it in M1; considered tets first and encroachment repaired after, which the termination proof does not cover | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/README.md` | `bar_refines`; inline: a regular tet needs no point; V's bipyramid pair in a box returns `NotDelaunay` | [#1784], [#1781], [#1780] |
+| [#1822] | Swallowed walls: the on-wall cavity opens or refuses every wall it contains (CR [#1821]) | forced (review M1 finding 1: the flood crosses unopened walls on a non-convex solid); `unseen` because `Complex::insert` already opens or refuses those; considered stopping the flood at every wall not being split, which refuses the reflex-edge split the L prism needs | `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/tests/refinement.rs` | `l_prism_refines` in `tests/refinement.rs` (red today: `InvalidSurface`) |  |
+| [#1824] | On-wall split by construction: the cavity is seeded with every tet around the split element (CR [#1823]) | forced (review M1 finding 2; spec E4-08 step 5: on the wall by construction, not by a predicate's answer); seeding by the split element because its tets are known exactly; considered snapping the point onto the line, which `f64` cannot do for a non-axis-aligned segment | `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/src/subdivide.rs`, `crates/rumi-mesh-tet/tests/refinement.rs` | `hex_prism_refines` in `tests/refinement.rs` (red today: `InvalidSurface`) | [#1822] |
+| [#1826] | Subfacet split at a circumcentre elsewhere in its patch; no Ok with a bad tet left (CR [#1825]) | forced (review M1 finding 3; spec E4-08 step 5 diverts only a circumcentre outside the patch or encroaching a subsegment); a final check because the queue's correctness is the termination argument and must not fail silently; considered re-queuing the tet, which loops when the split is never made | `crates/rumi-mesh-tet/src/subdivide.rs`, `crates/rumi-mesh-tet/src/refine.rs` | inline in `subdivide.rs`: the hex prism's bottom fan triangle [0,1,2], circumcentre (0,0) on diagonal 0-3, splits and is no longer a wall; inline in `refine.rs`: the final check refuses a result with a bad interior tet | [#1824] |
+| [#1828] | One circumcircle: refine and the walled insertion call subdivide's (CR [#1827]) | forced (review M1 finding 4: three copies with no reason); in `subdivide.rs` because the subfacet split owns it; considered `rumi-core`, which is Core | `crates/rumi-mesh-tet/src/subdivide.rs`, `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/src/recover.rs` | inline in `subdivide.rs`: the circumcircle of a right triangle is its hypotenuse's midpoint and half its length; every existing test passes unchanged | [#1826] |
+| [#1831] | refine's debug hook runs Check::ALL only, not constrained_delaunay (review backlog) | forced (spec E4-08's Checkers run; #1781's Approach cell); in the debug block because the release build skips it as the other checks do; considered only the acceptance test, which misses every other caller | `crates/rumi-mesh-tet/src/refine.rs` | inline in `refine.rs` (debug): a regular tet and the bar refine with the hook running both checks; `bar_refines` in a debug build stays green | [#1828] |
+| [#1832] | constrained.rs: five stale #[allow(dead_code)] for #1784 (review backlog) | forced (review M1 finding 8: stale since #1784); considered leaving them, which hides real dead code later | `crates/rumi-mesh-tet/src/constrained.rs` | none (an attribute removal): clippy `-D warnings` in `scripts/check.sh --fast` is the check | [#1828] |
+| [#1833] | rumi-validate README: Check variant list omits ConstrainedDelaunay (review backlog) | forced (review M1 finding 9: stale doc from #1781); considered nothing else | `crates/rumi-validate/README.md` | none (doc) |  |
+| [#1834] | subdivide.rs: `found` bound then discarded (review backlog) | forced (review M1 finding 10); considered nothing else | `crates/rumi-mesh-tet/src/subdivide.rs` | none (no behaviour change): the existing inline tests pass unchanged | [#1828] |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -229,6 +237,11 @@ Proves: O3
   order, wave dispatch).
 - 2026-11-07 headless: CR [#1820] accepted: [#1785]'s Files gain `crates/rumi-mesh-tet/src/lib.rs` for `mod refine;`,
   the re-exports and the two `TetError` variants (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-07 headless: review M1 round 1: 4 blocking filed as CRs [#1821], [#1823], [#1825], [#1827], each accepted
+  (no Core path, every invariant kept), fixed by [#1822], [#1824], [#1826], [#1828] in that order (row: Split, CR triage, commit
+  order, wave dispatch).
+- 2026-11-07 headless: backlog [#1831], [#1832], [#1833], [#1834] into M1 (row: milestone acceptance within the plan); [#1829] (refine's
+  quadratic rescans) and [#1830] (`NotDelaunay` read on `mesh`, not the store) stay plain issues for M2's [#1787] and [#1789].
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -259,3 +272,17 @@ Proves: O3
 [#1812]: https://github.com/ELEOptics/rumi/issues/1812
 [#1813]: https://github.com/ELEOptics/rumi/issues/1813
 [#1820]: https://github.com/ELEOptics/rumi/issues/1820
+[#1821]: https://github.com/ELEOptics/rumi/issues/1821
+[#1822]: https://github.com/ELEOptics/rumi/issues/1822
+[#1823]: https://github.com/ELEOptics/rumi/issues/1823
+[#1824]: https://github.com/ELEOptics/rumi/issues/1824
+[#1825]: https://github.com/ELEOptics/rumi/issues/1825
+[#1826]: https://github.com/ELEOptics/rumi/issues/1826
+[#1827]: https://github.com/ELEOptics/rumi/issues/1827
+[#1828]: https://github.com/ELEOptics/rumi/issues/1828
+[#1829]: https://github.com/ELEOptics/rumi/issues/1829
+[#1830]: https://github.com/ELEOptics/rumi/issues/1830
+[#1831]: https://github.com/ELEOptics/rumi/issues/1831
+[#1832]: https://github.com/ELEOptics/rumi/issues/1832
+[#1833]: https://github.com/ELEOptics/rumi/issues/1833
+[#1834]: https://github.com/ELEOptics/rumi/issues/1834
