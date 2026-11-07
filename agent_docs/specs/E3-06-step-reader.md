@@ -4,7 +4,7 @@
 - Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
 - Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
-- Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approves it on [#1747] (ADR-0012)
+- Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -529,3 +529,4 @@ Gmsh path to `rumi-step`.
 [#1590]: https://github.com/ELEOptics/rumi/issues/1590
 [#1747]: https://github.com/ELEOptics/rumi/issues/1747
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
+[#1773]: https://github.com/ELEOptics/rumi/issues/1773
