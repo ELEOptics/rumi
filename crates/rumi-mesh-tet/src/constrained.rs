@@ -39,6 +39,16 @@ pub(crate) enum Walled {
     Coincident(u32),
 }
 
+/// What [`Store::insert_on_walls`] did when the point went in.
+#[allow(dead_code)] // read by the boundary splits of #1784
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fan {
+    /// The new node's id.
+    pub(crate) node: u32,
+    /// Each new wall of the fan of the point, with the open wall (sorted key) it replaced, which it lies in.
+    pub(crate) replaced: Vec<([u32; 3], [u32; 3])>,
+}
+
 impl Store {
     /// Insert `p` into the domain tet containing it, walking from the finite tet `from`. `segments` are the
     /// subsegments (sorted node-id pairs), which the store does not know: a patch's outline is not in its triangles.
@@ -157,6 +167,191 @@ impl Store {
         tri.points.push(p);
         retriangulate(tri, x, &cavity, &boundary);
         Walled::Inserted(x)
+    }
+    /// Insert `p`, a point on the walls `open` (spec E4-08 steps 4 and 5): the walls it splits. Those walls pass: the
+    /// cavity floods by `insphere_sos` across them on both sides, and, since every wall of a solid on the convex hull
+    /// has a ghost tet beyond it, a ghost tet joins the cavity as `Triangulation::insert` says (`p` strictly outside its
+    /// facet, or on its plane and the finite tet across conflicts) when its facet is no other wall. No other wall is
+    /// crossed. `seed` is a finite tet with `p` in its closure, or any tet of the cavity. The refusal is
+    /// `insert_walled`'s for the walls `p` does not see strictly (it is on or past them), with no ball test: a split
+    /// point may encroach walls, which the queue then splits. A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
+    /// triangle `(x, a, b)` whose `a` and `b` are coplanar with an open wall and are nodes of the open walls, wound as
+    /// that wall.
+    // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
+    #[allow(dead_code)] // read by the boundary splits of #1784
+    pub(crate) fn insert_on_walls(
+        &mut self,
+        p: Point3,
+        seed: TetId,
+        open: &[[u32; 3]],
+    ) -> Result<Fan, Walled> {
+        let open: HashSet<[u32; 3]> = open.iter().map(|&t| sorted(t)).collect();
+        let walls: HashSet<[u32; 3]> = self
+            .tris
+            .iter()
+            .map(|&t| sorted(t))
+            .filter(|t| !open.contains(t))
+            .collect();
+        let tri = &mut self.tri;
+        let x = tri.points.len() as u32;
+        // A ghost tet joins when p is strictly outside its facet, or on its plane and the finite tet across conflicts; a
+        // ghost over another wall never joins.
+        let joins = |tri: &Triangulation, n: TetId| -> bool {
+            let tet = &tri.tets[n as usize];
+            if !tet.is_ghost() {
+                return conflicts(tri, n, p, x);
+            }
+            let f = [tet.v[0], tet.v[1], tet.v[2]];
+            if walls.contains(&sorted(f)) {
+                return false;
+            }
+            let [a, b, c] = f.map(|v| tri.points[v as usize]);
+            match orient3d(a, b, c, p) {
+                Orientation::Positive => true,
+                Orientation::Negative => false,
+                Orientation::Zero => conflicts(tri, tet.adj[3], p, x),
+            }
+        };
+        let mut in_cavity: HashSet<TetId> = HashSet::from([seed]);
+        let mut cavity = vec![seed];
+        let mut k = 0;
+        while k < cavity.len() {
+            let t = tri.tets[cavity[k] as usize];
+            k += 1;
+            for i in 0..4 {
+                let n = t.adj[i];
+                if in_cavity.contains(&n) || walls.contains(&facet(t.v, i)) || !joins(tri, n) {
+                    continue;
+                }
+                in_cavity.insert(n);
+                cavity.push(n);
+            }
+        }
+        let mut boundary = Vec::new();
+        for &t in &cavity {
+            for i in 0..4 {
+                let n = tri.tets[t as usize].adj[i];
+                if !in_cavity.contains(&n) {
+                    let j = (0..4)
+                        .find(|&j| tri.tets[n as usize].adj[j] == t)
+                        .expect("adjacency is symmetric");
+                    boundary.push((t, i, n, j));
+                }
+            }
+        }
+        let mut cavity_walls = BTreeSet::new();
+        let mut unseen = BTreeSet::new();
+        let mut unseen_open = false;
+        for &(t, i, _, _) in &boundary {
+            let tet = tri.tets[t as usize];
+            if tet.is_ghost() {
+                // A ghost's finite facet on the boundary is a hull facet `p` is not strictly beyond: flat.
+                if i == 3 {
+                    let key = facet(tet.v, 3);
+                    if walls.contains(&key) {
+                        cavity_walls.insert(key);
+                        unseen.insert(key);
+                    } else {
+                        unseen_open = true;
+                    }
+                }
+                continue;
+            }
+            let key = facet(tet.v, i);
+            let mut q = tet.v.map(|j| tri.points[j as usize]);
+            q[i] = p;
+            let sees = orient3d(q[0], q[1], q[2], q[3]) == Orientation::Positive;
+            if walls.contains(&key) {
+                cavity_walls.insert(key);
+                if !sees {
+                    unseen.insert(key);
+                }
+            } else if !sees {
+                unseen_open = true;
+            }
+        }
+        // No ball test: a split point may encroach other walls (the queue splits them next, spec step 2); only a wall
+        // the point is on or past blocks the insertion, since it would make a flat or inverted tet.
+        let mut e = Encroached::default();
+        if unseen_open && unseen.is_empty() {
+            unseen.extend(cavity_walls.iter().copied());
+        }
+        e.subfacets.extend(unseen);
+        e.subfacets.sort_unstable();
+        if !e.subfacets.is_empty() || unseen_open {
+            return Err(Walled::Refused(e));
+        }
+        if let Some(v) = cavity
+            .iter()
+            .flat_map(|&t| tri.tets[t as usize].v)
+            .find(|&v| v != INFINITE && within_coincident(&tri.points[v as usize], &p))
+        {
+            return Err(Walled::Coincident(v));
+        }
+        tri.points.push(p);
+        retriangulate(tri, x, &cavity, &boundary);
+        // The fan: the new faces `(x, a, b)` in the plane of an open wall, over nodes of the open walls.
+        let old: Vec<[u32; 3]> = self
+            .tris
+            .iter()
+            .copied()
+            .filter(|t| open.contains(&sorted(*t)))
+            .collect();
+        let nodes: HashSet<u32> = old.iter().flatten().copied().collect();
+        let pts = &self.tri.points;
+        let normal = |t: [u32; 3]| {
+            let [a, b, c] = t.map(|v| xyz(pts[v as usize]));
+            cross(sub(b, a), sub(c, a))
+        };
+        let mut fan: Vec<([u32; 3], [u32; 3])> = Vec::new();
+        let mut seen = HashSet::new();
+        for tet in self
+            .tri
+            .tets
+            .iter()
+            .filter(|t| !t.is_ghost() && t.v.contains(&x))
+        {
+            for i in 0..4 {
+                if tet.v[i] == x {
+                    continue;
+                }
+                let f = facet(tet.v, i);
+                if !f.contains(&x) || !seen.insert(f) {
+                    continue;
+                }
+                let [a, b] = [0, 1, 2]
+                    .map(|k| f[k])
+                    .into_iter()
+                    .filter(|&v| v != x)
+                    .collect::<Vec<_>>()[..]
+                else {
+                    continue;
+                };
+                if !nodes.contains(&a) || !nodes.contains(&b) {
+                    continue;
+                }
+                let Some(&w) = old.iter().find(|w| {
+                    let [pa, pb, pc] = w.map(|v| pts[v as usize]);
+                    [a, b]
+                        .iter()
+                        .all(|&v| orient3d(pa, pb, pc, pts[v as usize]) == Orientation::Zero)
+                }) else {
+                    continue;
+                };
+                let t = if dot(normal([x, a, b]), normal(w)) > 0. {
+                    [x, a, b]
+                } else {
+                    [x, b, a]
+                };
+                fan.push((sorted(w), t));
+            }
+        }
+        self.tris.retain(|t| !open.contains(&sorted(*t)));
+        self.tris.extend(fan.iter().map(|&(_, t)| t));
+        Ok(Fan {
+            node: x,
+            replaced: fan,
+        })
     }
 }
 
@@ -575,5 +770,66 @@ mod tests {
         );
         assert_eq!(s.tri.tets, before.tets);
         assert_eq!(s.tri.points, before.points);
+    }
+
+    // oracle: property: a point on the diagonal of two coplanar floor walls goes in through them (ghosts beyond the hull wall
+    // join the cavity), the two walls become the fan of the point (four triangles), every fan wall is a face of the store,
+    // the store is closed and the carved mesh passes `check_all`; the other walls are untouched.
+    #[test]
+    fn a_point_on_a_hull_wall_goes_in_through_the_open_walls_and_the_fan_replaces_them() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let mut s = r.store.clone();
+        let nodes = s.tri.points.len() as u32;
+        // The floor triangle whose xy footprint is the unit square [1,2]^2 and its diagonal's midpoint (1.5, 1.5, 0).
+        let floor: Vec<[u32; 3]> = s
+            .tris
+            .iter()
+            .copied()
+            .filter(|t| {
+                t.iter().all(|&v| {
+                    let c = coords(&s, v);
+                    c[2] == 0. && (1. ..=2.).contains(&c[0]) && (1. ..=2.).contains(&c[1])
+                })
+            })
+            .collect();
+        assert_eq!(floor.len(), 2, "{floor:?}");
+        let before = s.tris.len();
+        let seed = s
+            .tri
+            .tets
+            .iter()
+            .position(|t| !t.is_ghost() && (0..4).any(|i| facet(t.v, i) == sorted(floor[0])))
+            .expect("a tet on the wall") as TetId;
+        let fan = s
+            .insert_on_walls(p(1.5, 1.5, 0.), seed, &floor)
+            .expect("the point goes in");
+        assert_eq!(fan.node, nodes);
+        assert_eq!(fan.replaced.len(), 4);
+        assert_eq!(s.tris.len(), before + 2);
+        assert!(s.tri.is_closed());
+        let faces: HashSet<[u32; 3]> = s
+            .tri
+            .tets
+            .iter()
+            .flat_map(|t| (0..4).map(move |i| facet(t.v, i)))
+            .collect();
+        assert!(
+            s.tris.iter().all(|t| faces.contains(&sorted(*t))),
+            "a wall is no face"
+        );
+        let mut mesh = carved(&r, &s);
+        // The boundary follows the walls: the floor's two triangles leave their tag, the fan joins it.
+        let gone: Vec<[u32; 3]> = floor.iter().map(|&t| sorted(t)).collect();
+        for tris in mesh.boundary.values_mut() {
+            if tris
+                .iter()
+                .any(|t| gone.contains(&sorted(t.map(|v| v as u32))))
+            {
+                tris.retain(|t| !gone.contains(&sorted(t.map(|v| v as u32))));
+                tris.extend(fan.replaced.iter().map(|&(_, t)| t.map(|v| v as usize)));
+            }
+        }
+        let report = mesh.validate();
+        assert!(report.is_pass(), "{report}");
     }
 }

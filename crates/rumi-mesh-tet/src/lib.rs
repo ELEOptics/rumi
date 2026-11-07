@@ -11,6 +11,8 @@ mod locate;
 mod patch;
 mod recover;
 mod segment;
+#[allow(dead_code)] // read by `refine` (#1785)
+mod subdivide;
 
 pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 
