@@ -2455,6 +2455,14 @@ impl Solid<'_> {
         Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
     }
 
+    /// The loop-closure limit: the larger of the edge tolerance and the builder's ceiling (ADR-0037).
+    fn closure_limit(&self) -> f64 {
+        self.tol
+            .length()
+            .value()
+            .max(self.b.ceiling().length().value())
+    }
+
     /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
     /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
     /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
@@ -2581,7 +2589,7 @@ impl Solid<'_> {
             // a rim that turns the other way closes only from the far end. Try both.
             let mut pcs = chain(self, None)?;
             let (mut gap, start) = closure(&pcs)?;
-            if gap > self.tol.length().value() {
+            if gap > self.closure_limit() {
                 let far = if start[0] - lo < hi - start[0] {
                     hi
                 } else {
@@ -2593,7 +2601,7 @@ impl Solid<'_> {
                     (pcs, gap) = (again, g2);
                 }
             }
-            if gap > self.tol.length().value() {
+            if gap > self.closure_limit() {
                 return Err(Error::LoopNotClosed {
                     face,
                     gap: Length::new(gap),
@@ -6004,6 +6012,20 @@ END-ISO-10303-21;
         for k in 0..3 {
             assert!((a.0[k] - b.0[k]).abs() <= tol && (a.1[k] - b.1[k]).abs() <= tol);
         }
+    }
+
+    #[test]
+    fn a_closure_gap_within_the_declared_uncertainty_reads() {
+        // oracle: ADR-0037, the builder's ceiling is the declared uncertainty. closure_gap.step declares
+        // 5e-3 mm and its cylinder face (#164) closes with a 3.1e-3 mm gap, above the import tolerance
+        // 1e-3 mm and under the ceiling: it reads.
+        let path = format!(
+            "{}/../../fixtures/step/closure_gap.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        read(&bytes, IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("reads within the declared 5e-3 mm: {e:?}"));
     }
 
     #[test]
