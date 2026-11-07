@@ -165,7 +165,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1782] | Keep the store: `recover` keeps its pre-carve `Triangulation` and working-surface triangles in a crate-private field of `Recovered`; `carve` of the kept store gives `mesh`'s tets | forced (the store, Constraints: `locate` and the flips need the closed triangulation with ghosts, which the carved `VolumeMesh` is not); considered a new store built from `Recovered.mesh` with walls, which needs its own walk and flips because `locate` and `flip.rs` assume a closed convex shell | `crates/rumi-mesh-tet/src/recover.rs` | inline: on the bar, the kept store carved again equals `r.mesh.tets` | [#1779] |
 | [#1783] | Walled insertion: `insert_walled(p, from)` on the store: the walk from tet `from` toward `p` stops at a wall (that subfacet is encroached), the cavity floods by `insphere_sos` without crossing a wall, each cavity facet is checked visible from `p` by `orient3d`; it returns the encroached subsegments and subfacets (f64 balls) instead of inserting when any is | a walled flood beside `Triangulation::insert` because `insert` floods through every face and its committed tests pin it ([#1280]); considered a wall flag in `insert_at`, which edits its hot path for every caller | `crates/rumi-mesh-tet/src/constrained.rs`, `crates/rumi-mesh-tet/src/lib.rs` | inline: an interior point of the bar goes in and the carved mesh passes `Check::ALL`; a point inside a subfacet's equatorial ball is refused with that subfacet; a point past a wall leaves the exterior untouched | [#1782] |
 | [#1784] | Boundary splits: a subsegment split (Shewchuk's midpoint, concentric shells about an acute vertex) and a subfacet split (circumcentre on its wall; its patch kept Delaunay in its plane by flips decided by `insphere` with an off-plane apex), each through the walled insertion, each reported as a `Steiner` | Shewchuk's split points because his termination argument needs them; considered reusing `split_point`, which is Si's recovery rule (a node in the ball, else the midpoint) with no shells, and degenerates to midpoints when the encroacher is a rejected circumcentre | `crates/rumi-mesh-tet/src/subdivide.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/src/constrained.rs` | inline: one of the bar's 10 x 100 mm triangles split at its circumcentre gives triangles of its tag whose areas sum to it; a subsegment split is a node of both its patches; a shell split near a 45° vertex lands at a power-of-two distance | [#1783] |
-| [#1785] | `refine` driver and unskip O2: `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>` with `DEFAULT_RADIUS_EDGE`; the queue; `TetError::NodeCap` past the cap and `NotDelaunay` on a non-Delaunay input; the carve at the end; the debug hook; O2's test prints the demo line and writes `target/refine/bar.vtk`; the crate README gains `refine` | forced (spec E4-08's queue and API); one driver because the spec's order is the termination argument; the unskip in this item because nothing else lands after it in M1; considered tets first and encroachment repaired after, which the termination proof does not cover | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/README.md` | `bar_refines`; inline: a regular tet needs no point; V's bipyramid pair in a box returns `NotDelaunay` | [#1784], [#1781], [#1780] |
+| [#1785] | `refine` driver and unskip O2: `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>` with `DEFAULT_RADIUS_EDGE`; the queue; `TetError::NodeCap` past the cap and `NotDelaunay` on a non-Delaunay input; the carve at the end; the debug hook; O2's test prints the demo line and writes `target/refine/bar.vtk`; the crate README gains `refine` | forced (spec E4-08's queue and API); one driver because the spec's order is the termination argument; the unskip in this item because nothing else lands after it in M1; considered tets first and encroachment repaired after, which the termination proof does not cover | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/recover.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/tests/refinement.rs`, `crates/rumi-mesh-tet/README.md` | `bar_refines`; inline: a regular tet needs no point; V's bipyramid pair in a box returns `NotDelaunay` | [#1784], [#1781], [#1780] |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -227,6 +227,8 @@ Proves: O3
   on-wall insertion that floods both sides of the split wall (spec E4-08 steps 4-5), because `insert_walled` refuses a
   point on a wall and the worker's split-plus-flips could leave non-Delaunay faces (row: Split, CR triage, commit
   order, wave dispatch).
+- 2026-11-07 headless: CR [#1820] accepted: [#1785]'s Files gain `crates/rumi-mesh-tet/src/lib.rs` for `mod refine;`,
+  the re-exports and the two `TetError` variants (row: Split, CR triage, commit order, wave dispatch).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -240,10 +242,8 @@ Proves: O3
 [#1723]: https://github.com/ELEOptics/rumi/issues/1723
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1766]: https://github.com/ELEOptics/rumi/issues/1766
-[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
-[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1779]: https://github.com/ELEOptics/rumi/issues/1779
 [#1780]: https://github.com/ELEOptics/rumi/issues/1780
 [#1781]: https://github.com/ELEOptics/rumi/issues/1781
@@ -255,5 +255,7 @@ Proves: O3
 [#1787]: https://github.com/ELEOptics/rumi/issues/1787
 [#1788]: https://github.com/ELEOptics/rumi/issues/1788
 [#1789]: https://github.com/ELEOptics/rumi/issues/1789
+[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1812]: https://github.com/ELEOptics/rumi/issues/1812
 [#1813]: https://github.com/ELEOptics/rumi/issues/1813
+[#1820]: https://github.com/ELEOptics/rumi/issues/1820
