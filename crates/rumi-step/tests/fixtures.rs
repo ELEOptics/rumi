@@ -560,3 +560,69 @@ fn octant_matches_the_oracle() {
         "{stem}: {got:?} vs {want:?}"
     );
 }
+
+/// One fixture of plan #1752 against its `step_import` records: the same checks as `octant_matches_the_oracle`, with
+/// the mass tolerance the case's class takes.
+fn matches_the_records(stem: &str, mass_rel: f64) {
+    let model = read_solids(stem);
+    for s in &model.solids {
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "{stem}: {report}");
+    }
+    let r = record(stem);
+    let summary = model.summary().unwrap();
+    assert_eq!(summary.free_curves, 0, "{stem}");
+    assert_eq!(summary.solids.len(), r.volumes.len(), "{stem}");
+    let tol = ORACLE_BBOX.length().value();
+    let v = &r.volumes[0];
+    let s = &summary.solids[0];
+    let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
+    assert_eq!(s.faces, v.faces, "{stem}: faces");
+    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    for a in 0..3 {
+        assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
+        assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
+    }
+    let text = std::fs::read_to_string(fixtures().join(format!("{stem}.mass.json"))).unwrap();
+    let mass: MassRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(model.solids.len(), mass.volumes.len(), "{stem}");
+    let m = &mass.volumes[0];
+    let got = mass_of(
+        &model.solids[0].brep,
+        model.solids[0].brep.solid_ids().next().unwrap(),
+    );
+    let want = Mass {
+        area: m.area,
+        volume: m.volume,
+        centroid: m.centroid,
+    };
+    assert!(
+        mass_within(&got, &want, mass_rel),
+        "{stem}: {got:?} vs {want:?}"
+    );
+}
+
+/// Plan #1752 O3, case B: the cylinder fillet face of NIST FTC 7 ap242-e2 as a small solid
+/// (`fixtures/step/seam_fillet.py`), its loop across the cylinder's `u = 0` with B-spline edges: face and edge
+/// counts, bbox, area and volume match the `step_import` records, and it validates. Red today: `LoopNotClosed`.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/seam_fillet.oracle.json`, `seam_fillet.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1760: case B, a loop across u = 0, is unmapped"]
+fn seam_fillet_matches_the_oracle() {
+    matches_the_records("seam_fillet", MASS_OCCT_REL.ratio().value());
+}
+
+/// Plan #1752 O3, case D: a cylinder whose band is a rational B-spline surface closed one way and bounded by two
+/// `FACE_BOUND`s (`fixtures/step/band.py`, as NIST CTC 2 ap203's): face and edge counts, bbox, area and volume match
+/// the `step_import` records, and it validates. Red today: `OuterBound`.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0030 classes a solid with a B-spline face at that tier, and
+/// OCCT's own mass of this band is off its closed form by a few parts in 1e4 (centroid x 0.013 mm).
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/band.oracle.json`, `band.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1762: case D, a band of two inner bounds, is unmapped"]
+fn band_matches_the_oracle() {
+    matches_the_records("band", MASS_OCCT_BSPLINE_REL.ratio().value());
+}
