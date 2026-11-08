@@ -246,6 +246,7 @@ Proves: O3
 - 2026-11-08 headless: CR [#1835] accepted through [#1836]: spec E4-08 step 5 amended in [#1824], re-scoped as the
   CR's Fix item (spec in its Files, the right-subfacet edge split, an inline test); [#1824] unblocked (row: approved
   spec is Core, the user's, answered on [#1836]).
+- 2026-11-08 [#1848] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -292,3 +293,5 @@ Proves: O3
 [#1834]: https://github.com/ELEOptics/rumi/issues/1834
 [#1835]: https://github.com/ELEOptics/rumi/issues/1835
 [#1836]: https://github.com/ELEOptics/rumi/issues/1836
+[#1847]: https://github.com/ELEOptics/rumi/issues/1847
+[#1848]: https://github.com/ELEOptics/rumi/issues/1848
