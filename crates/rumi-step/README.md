@@ -68,7 +68,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   angles inside the `u` range: the pcurve after a generator that ends at the apex leaves from that next generator's angle.
   A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
-  `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself. A B-spline face closed in u or v (first and last ends coincide; u is checked first)
+  `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself, cut to its vertices (each projected onto the curve, the curve split there by knot insertion, degree kept) when they lie inside it. A B-spline face closed in u or v (first and last ends coincide; u is checked first)
   bounded by two closed edges and no seam edge gets a synthesised straight seam at the ends of its closed direction; the rims' ends
   in that direction match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
   The AP242 solid chain is read: only an SDR whose definition is a `PRODUCT_DEFINITION_SHAPE` yields a solid (a

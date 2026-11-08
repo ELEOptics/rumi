@@ -3000,6 +3000,38 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_across_u0_with_bspline_edges_bounds_the_oracle_volume() {
+        // oracle: reference OCCT through Gmsh's occ kernel (fixtures/step/seam_fillet.mass.json, ADR-0004):
+        // volume 6.3976e-4 mm3, area 0.42282 mm2, centroid (4.6146, -1.7705, 3.8372) mm. Face #173's loop crosses
+        // the cylinder's u = 0 with B-spline edges #156 and #145, which run past their vertices unless the
+        // reader clips them (CR #1840). The tier is MASS_OCCT_BSPLINE_REL (ADR-0030: a fitted pcurve).
+        let m = read_fixture("seam_fillet");
+        let b = &m.solids[0].brep;
+        passes("seam_fillet", b);
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let close = |a: f64, w: f64| (a - w).abs() <= rel * w.abs();
+        assert!(
+            close(got.volume.value(), 0.0006397597285972286),
+            "volume {}",
+            got.volume.value()
+        );
+        assert!(
+            close(got.area.value(), 0.42281885273579917),
+            "area {}",
+            got.area.value()
+        );
+        let c = got.centroid;
+        for (a, w) in [
+            (c.x.value(), 4.614620564904592),
+            (c.y.value(), -1.7705462649710402),
+            (c.z.value(), 3.837249828752886),
+        ] {
+            assert!(close(a, w), "centroid {c:?}");
+        }
+    }
+
+    #[test]
     fn cooke_free_curve_sets_are_in_the_model() {
         // fixture: the Cooke file has 40 GEOMETRIC_CURVE_SETs of 279 TRIMMED_CURVEs (spec E3-06, "Free curves").
         let m = read_fixture("Cooke Triplet Barrel Demo");
