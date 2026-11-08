@@ -419,14 +419,13 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
 }
 
 /// Raises a trim's `ParamTol` to cover its pcurve end's gap to the next trim's start in a loop, where the two
-/// surface points are within the larger of the sum of the two edges' tolerances and the builder's ceiling (CR #1684,
-/// CR #1808: a B-spline edge overshooting its vertex by less than the file's declared uncertainty, ADR-0037). `ParamTol` is the edge tolerance over
+/// surface points are within the sum of the two edges' tolerances (CR #1684). `ParamTol` is the edge tolerance over
 /// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
 /// trims meet it is far below the parameter gap two pcurves within tolerance of one vertex can have. A gap whose
 /// surface points are farther apart than that is no fit's rounding (a period off, a wrong pcurve): it stays for
 /// the checker to refuse. So does a gap of half a period or more in a closed direction (CR #1728): a whole period
 /// maps to the same 3D point and passes the reach test.
-fn widen_loop_closure(brep: &mut Brep, ceiling: DistTol) {
+fn widen_loop_closure(brep: &mut Brep) {
     for li in 0..brep.loops.len() {
         let ids = brep.loops[li].trims.clone();
         let face = &brep.faces[brep.loops[li].face.index()];
@@ -464,9 +463,8 @@ fn widen_loop_closure(brep: &mut Brep, ceiling: DistTol) {
             ) else {
                 continue;
             };
-            let reach = (brep.edges[ei.index()].tolerance.length().value()
-                + brep.edges[ej.index()].tolerance.length().value())
-            .max(ceiling.length().value());
+            let reach = brep.edges[ei.index()].tolerance.length().value()
+                + brep.edges[ej.index()].tolerance.length().value();
             if dist(pa, pz) > reach {
                 continue;
             }
@@ -873,7 +871,7 @@ impl BrepBuilder {
             });
             brep.trims[i].tolerance = tol;
         }
-        widen_loop_closure(&mut brep, ceiling);
+        widen_loop_closure(&mut brep);
         for (i, k) in kinds.iter().enumerate() {
             if k.is_some() {
                 continue;
@@ -1450,12 +1448,11 @@ mod tests {
     /// A two-trim loop at the small end of a patch whose `|S_u|` is 1000 at `v = 0` and 1 at `v = 1`: the first
     /// trim's pcurve ends at `u = 0.5`, the second's starts `du` past it. Returns the first trim's `ParamTol` in u.
     fn loop_at_the_small_end(du: f64) -> (f64, f64) {
-        loop_at_the_small_end_under(du, IMPORT_BOOLEAN)
+        loop_at_the_small_end_with(du, DistTol::new(Length::new(1e-3)))
     }
 
-    fn loop_at_the_small_end_under(du: f64, ceiling: DistTol) -> (f64, f64) {
-        let tol = DistTol::new(Length::new(1e-3));
-        let mut b = BrepBuilder::new(NoChecker).with_ceiling(ceiling);
+    fn loop_at_the_small_end_with(du: f64, tol: DistTol) -> (f64, f64) {
+        let mut b = BrepBuilder::new(NoChecker);
         let k = vec![Param::new(0.0); 2]
             .into_iter()
             .chain(vec![Param::new(1.0); 2])
@@ -1515,21 +1512,6 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_gap_within_the_ceiling_widens_the_trims() {
-        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm. CR #1808, ADR-0037: with
-        // the ceiling at 1e-2 mm, a gap of 5e-3 mm (past the two edges' 2e-3) is an overshoot within it and widens
-        // the trims; a gap of 2e-2 mm is past the ceiling and is left for the checker.
-        let ceiling = DistTol::new(Length::new(1e-2));
-        let (a, _) = loop_at_the_small_end_under(5e-3, ceiling);
-        assert!(a >= 0.999 * 5e-3, "widened to the gap: {a}");
-        let (a, b) = loop_at_the_small_end_under(2e-2, ceiling);
-        assert!(
-            a < 2e-2 && b < 2e-2,
-            "a gap past the ceiling is left: {a} {b}"
-        );
-    }
-
-    #[test]
     fn loop_closure_gap_of_a_period_in_a_closed_direction_is_not_widened() {
         // oracle: closed form, a square prism closed in u (period 4): S(0, v) = S(4, v), so a pcurve a whole
         // period off meets its neighbour in 3D. CR #1728: the widening must leave that gap to the checker.
@@ -1583,6 +1565,17 @@ mod tests {
         // Unwidened, `rumi-validate`'s LoopClosure (gap 4 > ParamTol) reports it.
         let have = brep.trim(t_a).tolerance[0].param().value();
         assert!(have < 1.0, "u ParamTol stays unwidened: {have}");
+    }
+
+    #[test]
+    fn a_loop_gap_beyond_the_edges_tolerances_is_left_for_the_checker() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm. Specs E1-06, E3-06: the
+        // reach is the sum of the two edges' tolerances (2e-6 mm), not the ceiling; a 5e-4 mm gap is left.
+        let (a, b) = loop_at_the_small_end_with(5e-4, DistTol::new(Length::new(1e-6)));
+        assert!(
+            a < 5e-4 && b < 5e-4,
+            "a gap past the tolerances is left: {a} {b}"
+        );
     }
 
     #[test]
