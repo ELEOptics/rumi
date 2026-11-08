@@ -528,8 +528,9 @@ impl<'a> Geometry<'a> {
     /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` between the points of its edge's vertices `a` and `b`, in the
     /// curve's own sense (CR #1840): each vertex is projected onto the curve and the curve is cut there by
     /// knot insertion, keeping its degree, so the edge, its pcurves and the mass agree. A vertex within
-    /// `COINCIDENT` of an end of the curve is that end, and `a` and `b` coincident (a closed edge), or `b`
-    /// not after `a` along the curve, leave the whole curve.
+    /// `COINCIDENT` of an end of the curve is that end, and `a` and `b` coincident (a closed edge) leave the whole
+    /// curve. On a closed curve, `b` not after `a` is the edge across the closing point (the piece from `a` to
+    /// the end joined to the piece from the start to `b`); on an open curve it is [`Error::Unsupported`].
     fn clipped_bspline_curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
         let whole = self.bspline_curve(id)?;
         let (d0, d1) = whole.domain();
@@ -553,11 +554,8 @@ impl<'a> Geometry<'a> {
             }
         };
         let (ta, tb) = (locate(a, true), locate(b, false));
-        if tb <= ta || (ta <= d0.value() && tb >= d1.value()) {
-            return Ok(whole);
-        }
         let (degree, knots, points, weights) = self.bspline_curve_parts(id)?;
-        let mut hom: Vec<[f64; 4]> = points
+        let hom: Vec<[f64; 4]> = points
             .iter()
             .enumerate()
             .map(|(i, q)| {
@@ -565,19 +563,36 @@ impl<'a> Geometry<'a> {
                 [q.x.value() * w, q.y.value() * w, q.z.value() * w, w]
             })
             .collect();
-        let mut ks: Vec<f64> = knots.iter().map(|k| k.value()).collect();
-        if ta > d0.value() {
-            insert_to(&mut ks, &mut hom, degree, ta);
-            let m = ks.iter().position(|k| *k == ta).unwrap_or(0);
-            ks.drain(..m);
-            hom.drain(..m);
-        }
-        if tb < d1.value() {
-            insert_to(&mut ks, &mut hom, degree, tb);
-            let m = ks.iter().position(|k| *k == tb).unwrap_or(0);
-            ks.truncate(m + degree + 1);
-            hom.truncate(m);
-        }
+        let ks: Vec<f64> = knots.iter().map(|k| k.value()).collect();
+        let (lo, hi) = (d0.value(), d1.value());
+        let (ks, hom) = if tb > ta {
+            if ta <= lo && tb >= hi {
+                return Ok(whole);
+            }
+            cut(ks, hom, degree, ta, tb, (lo, hi))
+        } else if dist(e0, e1) <= tol {
+            // Across the closing point of a closed curve: the piece from `a` to the end, then the start to `b`.
+            let (ka, ha) = cut(ks.clone(), hom.clone(), degree, ta, hi, (lo, hi));
+            let (kb, hb) = cut(ks, hom, degree, lo, tb, (lo, hi));
+            // The ends are one point (the closed-curve test above); scaling homogeneous points uniformly leaves a
+            // NURBS unchanged, so `b`'s piece is scaled to the weight `a`'s piece ends with.
+            let f = ha[ha.len() - 1][3] / hb[0][3];
+            let hb: Vec<[f64; 4]> = hb.into_iter().map(|h| h.map(|c| c * f)).collect();
+            let shift = hi - lo;
+            // Joined with the end knot of `a`'s piece of multiplicity `degree` (a C0 join at the closing point).
+            let mut k = ka;
+            k.pop();
+            k.extend(kb.iter().skip(degree + 1).map(|x| x + shift));
+            let mut h = ha;
+            h.extend(hb.into_iter().skip(1));
+            (k, h)
+        } else {
+            return Err(Error::Unsupported {
+                entity: "B_SPLINE_CURVE_WITH_KNOTS edge running backwards along an open curve"
+                    .into(),
+                id,
+            });
+        };
         let pts: Vec<Point3> = hom
             .iter()
             .map(|h| Point3 {
@@ -1213,6 +1228,31 @@ fn project_onto(c: &Curve3D, p: Point3) -> f64 {
         Ok(q) if dist(q, p) <= best.0 => t,
         _ => best.1,
     }
+}
+
+/// The part of the clamped curve `(ks, hom)` between parameters `ta < tb` of its domain `(lo, hi)`, by knot
+/// insertion, keeping its degree; an end at the domain's end is left as it is.
+fn cut(
+    mut ks: Vec<f64>,
+    mut hom: Vec<[f64; 4]>,
+    degree: usize,
+    ta: f64,
+    tb: f64,
+    (lo, hi): (f64, f64),
+) -> (Vec<f64>, Vec<[f64; 4]>) {
+    if ta > lo {
+        insert_to(&mut ks, &mut hom, degree, ta);
+        let m = ks.iter().position(|k| *k == ta).unwrap_or(0);
+        ks.drain(..m);
+        hom.drain(..m);
+    }
+    if tb < hi {
+        insert_to(&mut ks, &mut hom, degree, tb);
+        let m = ks.iter().position(|k| *k == tb).unwrap_or(0);
+        ks.truncate(m + degree + 1);
+        hom.truncate(m);
+    }
+    (ks, hom)
 }
 
 /// Insert the knot `u` into the homogeneous curve (`ks`, `hom`) of `degree` until its multiplicity is
@@ -2005,6 +2045,67 @@ mod tests {
         assert!(dist(at(d1.value()), pt(0.0, 0.0)) < tol);
         assert!(dist(at(2.0), pt(2.0, 2.0)) < tol);
         assert!(dist(at(3.0), pt(0.0, 2.0)) < tol);
+    }
+
+    // oracle: closed-form the closed square polyline of the test above: an edge from (0,1) (t = 7/2) across the
+    // closing point (0,0) to (2,1) (t = 3/2) is the piece (0,1) -> (0,0) -> (2,0) -> (2,1): it starts and ends
+    // at the vertices, passes the corners (0,0) and (2,0), and every point of it is on the square's boundary
+    // below y = 1 on x = 2 or x = 0, or on y = 0.
+    #[test]
+    fn a_bspline_edge_across_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let c = g.curve(7, pt(0.0, 1.0), pt(2.0, 1.0)).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(d1.value()), pt(2.0, 1.0)) < tol);
+        // The piece (0,1) -> (0,0) -> (2,0) -> (2,1) is 1 + 2 + 1 = 4 long. Its parameter runs from 7/2 to 11/2:
+        // 1/2 for the first leg, so (0,0) is at 4, and 1 more for the second, so (2,0) is at 5.
+        assert!(dist(at(4.0), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(5.0), pt(2.0, 0.0)) < tol);
+        let n = 400;
+        let mut len = 0.0;
+        let mut prev = at(d0.value());
+        for k in 1..=n {
+            let q = at(d0.value() + (d1.value() - d0.value()) * f64::from(k) / f64::from(n));
+            len += dist(prev, q);
+            assert!(q.y.value() <= 1.0 + tol, "{q:?}");
+            prev = q;
+        }
+        assert!((len - 4.0).abs() < tol, "{len}");
+    }
+
+    // oracle: closed-form an open polyline (0,0), (1,0), (2,0) at knots 0..2 (degree 1) has no closing point, so an
+    // edge from (1.5,0) back to (0.5,0) (b before a) has no piece of it: Unsupported, naming the curve.
+    #[test]
+    fn a_bspline_edge_running_backwards_along_an_open_curve_is_unsupported() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,2),(0.,1.,2.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        match g.curve(7, pt(1.5), pt(0.5)) {
+            Err(Error::Unsupported { id, .. }) => assert_eq!(id, 7),
+            other => panic!("{other:?}"),
+        }
     }
 
     // oracle: spec ISO 10303-42 `b_spline_curve_with_knots`: multiplicities (4, 4) over (0, 1) is a Bezier.
