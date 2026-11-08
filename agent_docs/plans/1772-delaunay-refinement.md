@@ -242,6 +242,7 @@ Proves: O3
   order, wave dispatch).
 - 2026-11-07 headless: backlog [#1831], [#1832], [#1833], [#1834] into M1 (row: milestone acceptance within the plan); [#1829] (refine's
   quadratic rescans) and [#1830] (`NotDelaunay` read on `mesh`, not the store) stay plain issues for M2's [#1787] and [#1789].
+- 2026-11-08 [#1836] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -286,3 +287,5 @@ Proves: O3
 [#1832]: https://github.com/ELEOptics/rumi/issues/1832
 [#1833]: https://github.com/ELEOptics/rumi/issues/1833
 [#1834]: https://github.com/ELEOptics/rumi/issues/1834
+[#1835]: https://github.com/ELEOptics/rumi/issues/1835
+[#1836]: https://github.com/ELEOptics/rumi/issues/1836
