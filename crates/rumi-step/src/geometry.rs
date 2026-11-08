@@ -553,7 +553,17 @@ impl<'a> Geometry<'a> {
                 project_onto(&whole, p)
             }
         };
-        let (ta, tb) = (locate(a, true), locate(b, false));
+        let (mut ta, mut tb) = (locate(a, true), locate(b, false));
+        // A projection onto the closing point of a closed curve is the end for an end vertex and the start for a
+        // start vertex: only the vertex's role says which, and the tie of `project_onto` picks one.
+        if dist(e0, e1) <= tol {
+            if tb <= d0.value() {
+                tb = d1.value();
+            }
+            if ta >= d1.value() {
+                ta = d0.value();
+            }
+        }
         let (degree, knots, points, weights) = self.bspline_curve_parts(id)?;
         let hom: Vec<[f64; 4]> = points
             .iter()
@@ -2085,6 +2095,36 @@ mod tests {
             prev = q;
         }
         assert!((len - 4.0).abs() < tol, "{len}");
+    }
+
+    // oracle: closed-form the square polyline above: an edge from (0,1) to a vertex 1e-4 mm off the closing point
+    // (0,0) ends where the curve is (0,0) (the domain's end, the piece from t = 3.5 to 4), and starts at (0,1).
+    #[test]
+    fn a_bspline_edge_ending_just_off_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let c = g.curve(7, pt(0.0, 1.0), pt(-1e-4, 0.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 0.0)) < tol);
+        // The mirror: a start vertex 1e-4 mm off the closing point, the edge to (0,1) is the whole way round.
+        let c = g.curve(7, pt(-1e-4, 0.0), pt(0.0, 1.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
     }
 
     // oracle: closed-form an open polyline (0,0), (1,0), (2,0) at knots 0..2 (degree 1) has no closing point, so an
