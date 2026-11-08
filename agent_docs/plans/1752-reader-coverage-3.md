@@ -195,7 +195,8 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 | [#1761] | Case C: the fitted closure compares with the builder's ceiling, not the edge tolerance | forced (ADR-0037: the ceiling is the declared value; `topology.rs` compares with `self.tol`) | `crates/rumi-step/src/topology.rs` | `topology.rs::a_closure_gap_within_the_declared_uncertainty_reads`; stop: a CR if `validate()` refuses the loop on the reach (a `rumi-brep` change) | [#1759], [#1809], [#1811] |
 | ~~[#1762]~~ | Merged into [#1815] by CR [#1814] (no code): the outer choice reads one outer loop, but each bound winds a whole period and `LoopClosure` refuses it. Was: Case D: a closed-one-way band bounded by two `FACE_BOUND`s takes one as outer by its winding in the closed direction | in the outer-bound choice because the spec's rule names the candidates; considered synthesising a seam ([#1733]'s path), which the count does not need | `crates/rumi-step/src/topology.rs` | `topology.rs::a_band_of_two_inner_bounds_picks_one_outer` | [#1758], [#1761] |
 | [#1815] | CR \[#1814\]: case D, a band closed in v bounded by two whole-period `FACE_BOUND`s, reads through a synthesised seam; `synthesise_closed_seam` and `closed_seam_trims` take either closed direction and rims off the iso-curves | in the seam synthesis because it already makes the Cooke annulus's closed-in-u band one loop, and only its direction and its iso-curve rims are hard-wired; considered a period-aware `LoopClosure` in `rumi-validate`, which reverses CR [#1728]'s guard outside the plan's Files | `crates/rumi-step/src/topology.rs` | `topology.rs::a_band_of_two_inner_bounds_picks_one_outer`; stop: a CR if the seam needs `rumi-brep` or `rumi-validate`, or a rule spec E3-06 does not state | [#1758], [#1761] |
-| [#1817] | CR \[#1816\] (stale doc): `rumi-step`'s README says the synthesised seam of a closed B-spline face is in either closed direction (u checked first), as [#1815] built | forced (CR [#1816]: the README describes the reader; [#1815]'s worker named the line) | `crates/rumi-step/README.md` | none (docs; the gate's docs build) | [#1815] |
+| [#1817] | CR [#1816] (stale doc): `rumi-step`'s README says the synthesised seam of a closed B-spline face is in either closed direction (u checked first), as [#1815] built | forced (CR [#1816]: the README describes the reader; [#1815]'s worker named the line) | `crates/rumi-step/README.md` | none (docs; the gate's docs build) | [#1815] |
+| [#1837] | CR [#1818] (stale doc, Core spec; user `accept` on [#1819]): spec E3-06's closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction at the ends of the closed one, as [#1815] built | the CR's sentence in the existing bullet because the rule is unchanged and only its direction was hard-wired; considered a new bullet for v, which repeats the rule | `agent_docs/specs/E3-06-step-reader.md` | none (spec; the gate's docs build) | [#1815] |
 | [#1763] | Unskip O3 | forced (TDD, last item) | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815] |
 
 ### M3: the import report and the bounded ceiling GitHub: `P1752 M3: Import report and ceiling`
@@ -268,6 +269,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-07 headless: CR [#1814] accepted (row: Split, CR triage, commit order, wave dispatch): on `band.step` the winding choice picks one outer loop, but each bound is one closed edge winding a whole period, which `LoopClosure` refuses (CR [#1728]'s guard). [#1762] merged into [#1815] and closed; [#1815] synthesises a seam in either closed direction, the option [#1762]'s stop condition named. [#1733] (a hole across the seam) stays related. [#1763] runs after [#1815].
 - 2026-11-07 headless: [#1815]'s worker named two stale docs. CR [#1816] (`crates/rumi-step/README.md:71`, not Core) accepted as [#1817] in M2 (row: Split, CR triage, commit order, wave dispatch). CR [#1818] (spec E3-06's closed B-spline face rule names u only; an approved spec, Core) escalated to the user.
 - 2026-11-08 [#1819] (user): accept
+- 2026-11-08 headless: CR [#1818] accepted on [#1819]'s `accept` as [#1837] in M2, a spec amendment sentence the user approved (row: Split, CR triage, commit order, wave dispatch).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -277,8 +279,8 @@ holds the final rate. Proves: O4, O5
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1719]: https://github.com/ELEOptics/rumi/issues/1719
 [#1723]: https://github.com/ELEOptics/rumi/issues/1723
-[#173]: https://github.com/ELEOptics/rumi/issues/173
 [#1728]: https://github.com/ELEOptics/rumi/issues/1728
+[#173]: https://github.com/ELEOptics/rumi/issues/173
 [#1733]: https://github.com/ELEOptics/rumi/issues/1733
 [#1734]: https://github.com/ELEOptics/rumi/issues/1734
 [#1735]: https://github.com/ELEOptics/rumi/issues/1735
@@ -335,6 +337,7 @@ holds the final rate. Proves: O4, O5
 [#1817]: https://github.com/ELEOptics/rumi/issues/1817
 [#1818]: https://github.com/ELEOptics/rumi/issues/1818
 [#1819]: https://github.com/ELEOptics/rumi/issues/1819
+[#1837]: https://github.com/ELEOptics/rumi/issues/1837
 [#2953]: https://github.com/ELEOptics/rumi/issues/2953
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
