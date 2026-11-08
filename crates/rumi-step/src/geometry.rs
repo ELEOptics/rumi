@@ -2119,12 +2119,44 @@ mod tests {
         let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
         assert!(dist(at(d0.value()), pt(0.0, 1.0)) < tol);
         assert!(dist(at(d1.value()), pt(0.0, 0.0)) < tol);
-        // The mirror: a start vertex 1e-4 mm off the closing point, the edge to (0,1) is the whole way round.
+        // The mirror of the end vertex, not of the start role: a start vertex 1e-4 mm off the closing point projects
+        // to `lo` (`project_onto` keeps the first of two equal samples), so it never reaches the start-vertex guard.
+        // The test below does.
         let c = g.curve(7, pt(-1e-4, 0.0), pt(0.0, 1.0)).unwrap();
         let (d0, d1) = c.domain();
         let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
         assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
         assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
+    }
+
+    // oracle: closed-form the square polyline above with its last point (0,-5e-7), inside COINCIDENT of the first
+    // (0,0), so the curve is closed and the end is the strictly nearer to a start vertex (0,-1e-4) below it: the
+    // vertex projects to the domain's end (4), which reads as the curve's start. The edge from it to (0,1) (t = 3.5)
+    // is the piece from the start: domain 0 to about 3.5, from (0,0) round (2,0), (2,2), (0,2) to (0,1).
+    #[test]
+    fn a_bspline_edge_starting_just_off_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,-5.E-07,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let c = g.curve(7, pt(0.0, -1e-4), pt(0.0, 1.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        // The last leg is 2 + 5e-7 long, so (0,1) is a hair before 3.5; the unguarded piece starts at 4 instead.
+        assert_eq!(d0.value(), 0.0);
+        assert!((d1.value() - 3.5).abs() < tol, "{d1:?}");
+        assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(2.0), pt(2.0, 2.0)) < tol);
     }
 
     // oracle: closed-form an open polyline (0,0), (1,0), (2,0) at knots 0..2 (degree 1) has no closing point, so an
