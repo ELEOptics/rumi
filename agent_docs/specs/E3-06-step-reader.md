@@ -6,6 +6,7 @@
 - Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
+- Amended: plan [#1752] ([#1850]): the B-spline edge clip to its vertices ([#1839], [#1844]); the user approved it on [#1849] (`accept` of CR [#1842]; ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -111,7 +112,7 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `LINE` | all | a degree-1 `Curve3D` over the edge's two vertices |
 | `ELLIPSE` (plan [#1569]) | CTC 1 rd, FTC 6 rd, FTC 7 rd (NIST corpus) | `ellipse_arc_3d` over the sweep between the edge's vertices in the ellipse's sense, the `CIRCLE` row's rule on the eccentric angle: the point at parameter `t` is `c + a cos t X + b sin t Y` (`a` = `semi_axis_1` along the frame's X, `b` = `semi_axis_2` along Y), so a trim's angle is read from the vertex's coordinates scaled by `1/a` and `1/b`; a closed edge sweeps 2 pi. The curve is the circle's net mapped through the two radii with the circle's weights (a NURBS is affine invariant). A semi-axis <= 0 is `BadParameter` |
 | `CIRCLE` | triplet 49, Cooke 16 | `circle_arc_3d` over the sweep between the edge's vertices in the circle's sense; a closed edge sweeps 2 pi; the edge's curve domain is the full knot range |
-| `B_SPLINE_CURVE_WITH_KNOTS` | Cooke 6 | `Curve3D::new`, knots expanded from (values, multiplicities); weights absent (non-rational) as a simple instance, a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row; `B_SPLINE_CURVE_FORM` ignored |
+| `B_SPLINE_CURVE_WITH_KNOTS` | Cooke 6 | `Curve3D::new`, knots expanded from (values, multiplicities); weights absent (non-rational) as a simple instance, a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row; `B_SPLINE_CURVE_FORM` ignored; an edge's curve is cut to its vertices by knot insertion, degree kept, when they lie inside it (a closed edge, or an end vertex within `COINCIDENT`, keeps the whole curve); an edge across a closed curve's closing point is its piece, the two pieces joined at a C0 knot, and an open curve with the end vertex not after the start is `Unsupported` ([#1842]) |
 | `PLANE` | all but sphere | degree-1 bilinear `Surface` over the face's uv box ("Surface extent") |
 | `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1), `SPHERICAL_SURFACE` | triplet, sphere, Cooke | `cylinder_patch`, `cone_patch` (radius at the placement, `semi_angle`), `sphere_patch`: one full-revolution patch whose v range covers the face. An apex cone (plan [#1569]) is the exception: see "Poles, seams, the whole sphere" |
 | `B_SPLINE_SURFACE_WITH_KNOTS` | Cooke 8 | `Surface::new`, non-rational as a simple instance (a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row), knots expanded |
@@ -177,7 +178,7 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
 | STEP | `rumi-brep` |
 | -- | -- |
 | `VERTEX_POINT` | `Vertex` (tolerance = the importer's), one per instance |
-| `EDGE_CURVE(start, end, geometry, same_sense)` | `Edge`: the curve is built along the geometry's sense, so `vertices` are `[start, end]` when `same_sense`, else `[end, start]`; `domain` is the curve's full knot range; tolerance = the importer's. A closed edge (start = end) is one edge with `vertices[0] == vertices[1]` |
+| `EDGE_CURVE(start, end, geometry, same_sense)` | `Edge`: the curve is built along the geometry's sense, so `vertices` are `[start, end]` when `same_sense`, else `[end, start]`; `domain` is the curve's full knot range, or the clipped piece's range for a B-spline edge cut to its vertices; tolerance = the importer's. A closed edge (start = end) is one edge with `vertices[0] == vertices[1]` |
 | `ORIENTED_EDGE` | each `ORIENTED_EDGE` is one `Trim`. Let `o` be its `orientation` XOR (`FACE_BOUND.orientation` is false). The trim travels start to end of the `EDGE_CURVE` when `o`, else end to start; the 3D edge runs along the geometry. So `reversed = (o != same_sense)`, trim `vertices` in travel order. A `FACE_BOUND` with `orientation` false also reverses the order of its trims |
 | `EDGE_LOOP` / `VERTEX_LOOP` | `Loop` (kind `Outer` or `Inner`) |
 | `ADVANCED_FACE(bounds, surface, same_sense)` | `Face { reversed: !same_sense }`, loops outer first |
@@ -536,3 +537,8 @@ Gmsh path to `rumi-step`.
 [#1818]: https://github.com/ELEOptics/rumi/issues/1818
 [#1819]: https://github.com/ELEOptics/rumi/issues/1819
 [#1837]: https://github.com/ELEOptics/rumi/issues/1837
+[#1839]: https://github.com/ELEOptics/rumi/issues/1839
+[#1842]: https://github.com/ELEOptics/rumi/issues/1842
+[#1844]: https://github.com/ELEOptics/rumi/issues/1844
+[#1849]: https://github.com/ELEOptics/rumi/issues/1849
+[#1850]: https://github.com/ELEOptics/rumi/issues/1850
