@@ -5,6 +5,7 @@
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
 - Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
+- Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -294,13 +295,14 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   of the way along it. When fitting pcurves on a closed surface (closed in u without being periodic), u = lo and
   u = hi are two ends of the knot range and are not treated as one place when unwrapping a trim to its predecessor
   (the Cooke's face #242 does not refit without it).
-- The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u (its surface at the first and last knot
-  of u coincide along v, within `COINCIDENT`, without being periodic) whose bounds are two closed edges, each one
-  `EDGE_CURVE` from a vertex to itself, and no seam edge (the Cooke's ruled annulus, face #239) gets the same
-  synthesised seam: one `LINE` `Edge` between the two rims' vertices, and one loop of four trims in place of the
-  two bounds: the first rim, the seam, the second rim, the seam back. The first rim's pcurve starts at the u end it
-  runs away from; the second is fitted from the u end the seam reached. The seam counts once. A rim not starting at a
-  u end, or a surface not straight along the seam, is `Unsupported` with the `id` of the surface.
+- The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u or in v (u checked first; its surface at
+  the first and last knot of that direction coincide along the other, within `COINCIDENT`, without being periodic)
+  whose bounds are two closed edges, each one `EDGE_CURVE` from a vertex to itself, and no seam edge (the Cooke's ruled
+  annulus, face #239) gets the same synthesised seam: one `LINE` `Edge` between the two rims' vertices, and one loop
+  of four trims in place of the two bounds: the first rim, the seam, the second rim, the seam back. The seam runs
+  along the other direction, at the ends of the closed one. The first rim's pcurve starts at the end of the closed
+  direction it runs away from; the second is fitted from the end the seam reached. The seam counts once. A rim not
+  starting at such an end, or a surface not straight along the seam, is `Unsupported` with the `id` of the surface.
 
 ## Pcurves
 
@@ -530,3 +532,7 @@ Gmsh path to `rumi-step`.
 [#1747]: https://github.com/ELEOptics/rumi/issues/1747
 [#1752]: https://github.com/ELEOptics/rumi/issues/1752
 [#1773]: https://github.com/ELEOptics/rumi/issues/1773
+[#1815]: https://github.com/ELEOptics/rumi/issues/1815
+[#1818]: https://github.com/ELEOptics/rumi/issues/1818
+[#1819]: https://github.com/ELEOptics/rumi/issues/1819
+[#1837]: https://github.com/ELEOptics/rumi/issues/1837
