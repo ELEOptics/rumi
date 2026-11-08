@@ -205,6 +205,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 | [#1856] | CR [#1855] (review M2 round 2, finding 1): on a closed curve, an end vertex projected onto the start reads as the end (and a start projected onto the end as the start), so an edge ending just off the closing point is its piece and the closing branch never cuts an empty piece | before the branch in `clipped_bspline_curve` because `locate`'s projection tie picks `lo` and only the role knows which end is meant; considered changing `project_onto`'s tie rule, which every other caller shares | `crates/rumi-step/src/geometry.rs` | `geometry.rs::a_bspline_edge_ending_just_off_the_closing_point_of_a_closed_curve_is_its_piece` | [#1844] |
 | [#1857] | Backlog (review M2 round 2, finding 2): `rumi-step`'s README names [#1844]'s closing-point piece and backwards-edge refusal | one clause on the existing line because the line already states the clip; considered a new paragraph, which repeats it | `crates/rumi-step/README.md` | none (docs) | [#1844] |
 | [#1858] | Backlog (review M2 round 2, finding 3): row [#1809] struck as backed out by [#1846] | the plan file is the orchestrator's, fixed in the commit that files it, as [#1845] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) | |
+| [#1860] | Backlog (review M2 round 3, finding 1): a test reaches [#1856]'s start-vertex guard (a start vertex projecting onto `hi` of a closed curve reads as the start), and the existing test's mirror comment no longer claims it | a new test in `geometry.rs` because the guard is [#1856]'s and only its test is missing; considered rewording the comment alone, which leaves the branch untested | `crates/rumi-step/src/geometry.rs` (tests) | `geometry.rs::a_bspline_edge_starting_just_off_the_closing_point_of_a_closed_curve_is_its_piece`; stop: a CR to remove the guard if no closed curve reaches it | [#1856] |
 | [#1763] | Unskip O3; CR \[#1838\]: the plan's helper compares the box by spec E3-06's two tiers | forced (TDD, last item); the two tiers as `cooke_matches_the_oracle` applies them because rumi's box equals the tessellation box on the B-spline fixtures; a separate helper so no assertion on `main` is removed; considered editing `matches_the_records` in place, which `check-immutable`'s merge-base diff aligns against `apex_matches_the_oracle`'s identical lines | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815], [#1839] |
 
 ### M3: the import report and the bounded ceiling GitHub: `P1752 M3: Import report and ceiling`
@@ -291,6 +292,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: review M2 round 2, 1 blocking. CR [#1855] accepted as [#1856] (row: Split, CR triage, commit order, wave dispatch): [#1844]'s closing-point branch panics on a vertex more than `COINCIDENT` off the closing point.
 - 2026-11-08 headless: backlog [#1857] into M2 (row: milestone acceptance within the plan).
 - 2026-11-08 headless: backlog [#1858] into M2 (row: milestone acceptance within the plan): row [#1809] struck, fixed in this commit.
+- 2026-11-08 headless: review M2 round 3, 0 blocking. Backlog [#1860] into M2 (row: milestone acceptance within the plan): [#1856]'s test misses its start-vertex guard; M2 is reviewed again after it lands.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -381,3 +383,4 @@ holds the final rate. Proves: O4, O5
 [#1856]: https://github.com/ELEOptics/rumi/issues/1856
 [#1857]: https://github.com/ELEOptics/rumi/issues/1857
 [#1858]: https://github.com/ELEOptics/rumi/issues/1858
+[#1860]: https://github.com/ELEOptics/rumi/issues/1860
