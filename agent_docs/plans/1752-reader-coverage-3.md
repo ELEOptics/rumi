@@ -279,6 +279,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: review M2 round 1, 2 blocking. CR [#1841] accepted as [#1846]: back out [#1809]'s ceiling, keep [#1811]'s wrap (row: Split, CR triage, commit order, wave dispatch). CR [#1842] (spec E3-06's rows for the B-spline clip; an approved spec, Core) escalated to the user. Backlog [#1843] (CTC 2 ap203 now `Unsupported` behind case D) stays a plain issue, read before [#1768].
 - 2026-11-08 headless: backlog [#1844] into M2 (row: milestone acceptance within the plan).
 - 2026-11-08 headless: backlog [#1845] into M2 (row: milestone acceptance within the plan): the plan file's STEP entity ids (`#108`, `#145`, `#156`, `#173`, `#2953`) are escaped, not linked, fixed in this commit (the plan file is the orchestrator's).
+- 2026-11-08 [#1849] (user): accept
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -355,6 +356,7 @@ holds the final rate. Proves: O4, O5
 [#1844]: https://github.com/ELEOptics/rumi/issues/1844
 [#1845]: https://github.com/ELEOptics/rumi/issues/1845
 [#1846]: https://github.com/ELEOptics/rumi/issues/1846
+[#1849]: https://github.com/ELEOptics/rumi/issues/1849
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
 [#884]: https://github.com/ELEOptics/rumi/issues/884
