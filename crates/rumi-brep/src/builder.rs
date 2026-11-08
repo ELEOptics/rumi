@@ -1589,8 +1589,9 @@ mod tests {
     fn a_loop_gap_over_the_seam_of_a_closed_direction_widens_the_trims() {
         // oracle: closed form, a square prism closed in u (period 4), S(u, v) = (u, 0, v) along its first side, so a
         // pcurve end 4e-3 past the seam (u = 4.004, off the knot range) is the point at u = 0.004: 4e-3 mm from
-        // the next trim's start at u = 4 (the point at u = 0). Within the ceiling, it widens; evaluating the end
-        // must wrap it into the range instead of failing and skipping the gap.
+        // the next trim's start at u = 4 (the point at u = 0). Within the edges' summed tolerances (2 x 3e-3 mm,
+        // the ceiling only admitting them), it widens; evaluating the end must wrap it into the range instead
+        // of failing and skipping the gap.
         let ku = vec![0., 0., 1., 2., 3., 4., 4.]
             .into_iter()
             .map(Param::new)
@@ -1601,7 +1602,8 @@ mod tests {
             .iter()
             .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
             .collect();
-        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1e-2)));
+        let tol = DistTol::new(Length::new(3e-3));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
         let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
         let k = || {
             vec![0., 0., 1., 2., 2.]
@@ -1624,9 +1626,12 @@ mod tests {
             b.add_curve2d(line2(2.004, 1.)),
             b.add_curve2d(line2(4., -1.)),
         );
-        let (v0, v1) = (b.add_vertex(p3(1., 1., 0.)), b.add_vertex(p3(0., 0., 0.)));
-        let e_a = b.add_edge(c_a, dom, [v0, v1]);
-        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let (v0, v1) = (
+            b.add_vertex_tol(p3(1., 1., 0.), tol),
+            b.add_vertex_tol(p3(0., 0., 0.), tol),
+        );
+        let e_a = b.add_edge_tol(c_a, dom, [v0, v1], tol);
+        let e_b = b.add_edge_tol(c_b, dom, [v1, v0], tol);
         let trim = |edge, vertices, curve| TrimInput {
             edge: Some(edge),
             vertices,
