@@ -181,7 +181,7 @@ the scoreboard re-run's Facts line shows the rate after case A (the kill check, 
 | [#1796] | Backlog (review M1 round 1, finding 4): two test comments call the planar circle pcurves fitted | comments only because the routing still holds (degree 2 > 1); considered rechecking the boss at `MASS_OCCT_REL`, a separate question | `crates/rumi-step/tests/coverage.rs`, `crates/rumi-step/tests/common/mod.rs` | none (comments) | [#1778] |
 | [#1797] | Backlog (review M1 round 1, finding 5): `conic_on_plane` gets a direct unit test (reversed, ellipse, full circle) | a unit test in `pcurve.rs`'s tests module because a wrong conic falls back silently to the fit; considered asserting the path in the octant test, which covers one quarter arc | `crates/rumi-step/src/pcurve.rs` (tests) | `pcurve.rs::a_conic_on_a_plane_is_its_exact_image`; stop: a CR if it fails | [#1778] |
 
-### M2: the other three loop cases read GitHub: `P1752 M2: Seam fillet, closure gap, band`
+### M2: the other three loop cases read ✅ done 2026-11-08 GitHub: `P1752 M2: Seam fillet, closure gap, band`
 
 Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` passes. Proves: O3
 
@@ -293,6 +293,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: backlog [#1857] into M2 (row: milestone acceptance within the plan).
 - 2026-11-08 headless: backlog [#1858] into M2 (row: milestone acceptance within the plan): row [#1809] struck, fixed in this commit.
 - 2026-11-08 headless: review M2 round 3, 0 blocking. Backlog [#1860] into M2 (row: milestone acceptance within the plan): [#1856]'s test misses its start-vertex guard; M2 is reviewed again after it lands.
+- 2026-11-08 headless: review M2 round 4, 0 blocking, nothing pulled in. M2 accepted: O3's oracle is `reference` OCCT, a machine oracle, and its three tests pass on the pushed head (row: milestone acceptance within the plan).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
