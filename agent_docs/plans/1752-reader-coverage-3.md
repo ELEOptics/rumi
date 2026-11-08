@@ -267,6 +267,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-06 headless: CR [#1810] accepted as [#1811] in M2, a `rumi-brep` builder item (no Core, no public API; [#1761]'s stop condition names it); [#1761] runs after it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-07 headless: CR [#1814] accepted (row: Split, CR triage, commit order, wave dispatch): on `band.step` the winding choice picks one outer loop, but each bound is one closed edge winding a whole period, which `LoopClosure` refuses (CR [#1728]'s guard). [#1762] merged into [#1815] and closed; [#1815] synthesises a seam in either closed direction, the option [#1762]'s stop condition named. [#1733] (a hole across the seam) stays related. [#1763] runs after [#1815].
 - 2026-11-07 headless: [#1815]'s worker named two stale docs. CR [#1816] (`crates/rumi-step/README.md:71`, not Core) accepted as [#1817] in M2 (row: Split, CR triage, commit order, wave dispatch). CR [#1818] (spec E3-06's closed B-spline face rule names u only; an approved spec, Core) escalated to the user.
+- 2026-11-08 [#1819] (user): accept
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -333,6 +334,7 @@ holds the final rate. Proves: O4, O5
 [#1816]: https://github.com/ELEOptics/rumi/issues/1816
 [#1817]: https://github.com/ELEOptics/rumi/issues/1817
 [#1818]: https://github.com/ELEOptics/rumi/issues/1818
+[#1819]: https://github.com/ELEOptics/rumi/issues/1819
 [#2953]: https://github.com/ELEOptics/rumi/issues/2953
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
