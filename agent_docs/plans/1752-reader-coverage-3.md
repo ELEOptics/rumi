@@ -197,7 +197,8 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 | [#1815] | CR \[#1814\]: case D, a band closed in v bounded by two whole-period `FACE_BOUND`s, reads through a synthesised seam; `synthesise_closed_seam` and `closed_seam_trims` take either closed direction and rims off the iso-curves | in the seam synthesis because it already makes the Cooke annulus's closed-in-u band one loop, and only its direction and its iso-curve rims are hard-wired; considered a period-aware `LoopClosure` in `rumi-validate`, which reverses CR [#1728]'s guard outside the plan's Files | `crates/rumi-step/src/topology.rs` | `topology.rs::a_band_of_two_inner_bounds_picks_one_outer`; stop: a CR if the seam needs `rumi-brep` or `rumi-validate`, or a rule spec E3-06 does not state | [#1758], [#1761] |
 | [#1817] | CR [#1816] (stale doc): `rumi-step`'s README says the synthesised seam of a closed B-spline face is in either closed direction (u checked first), as [#1815] built | forced (CR [#1816]: the README describes the reader; [#1815]'s worker named the line) | `crates/rumi-step/README.md` | none (docs; the gate's docs build) | [#1815] |
 | [#1837] | CR [#1818] (stale doc, Core spec; user `accept` on [#1819]): spec E3-06's closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction at the ends of the closed one, as [#1815] built | the CR's sentence in the existing bullet because the rule is unchanged and only its direction was hard-wired; considered a new bullet for v, which repeats the rule | `agent_docs/specs/E3-06-step-reader.md` | none (spec; the gate's docs build) | [#1815] |
-| [#1763] | Unskip O3 | forced (TDD, last item) | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815] |
+| [#1839] | CR \[#1838\]: `seam_fillet.step` reads with OCCT's volume and centroid (today volume 1.15e-3 against 6.40e-4 mm³, area within 0.7%), the wrong face located first by per-face mass | in `topology.rs` because face [#173]'s loop across u = 0 is the case the plan maps and its trims are the ones [#1809]/[#1811] widened; per-face mass first, as CR [#1777] found its fault; considered fixing in `rumi-brep`'s mass integral, which matches closed forms elsewhere (a CR if the fault is there) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::a_loop_across_u0_with_bspline_edges_bounds_the_oracle_volume`; stop: a CR if the fault is in `rumi-brep` or needs a public API | [#1815] |
+| [#1763] | Unskip O3; CR \[#1838\]: the plan's helper compares the box by spec E3-06's two tiers | forced (TDD, last item); the two tiers as `cooke_matches_the_oracle` applies them because rumi's box equals the tessellation box on the B-spline fixtures; a separate helper so no assertion on `main` is removed; considered editing `matches_the_records` in place, which `check-immutable`'s merge-base diff aligns against `apex_matches_the_oracle`'s identical lines | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815], [#1839] |
 
 ### M3: the import report and the bounded ceiling GitHub: `P1752 M3: Import report and ceiling`
 
@@ -270,6 +271,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-07 headless: [#1815]'s worker named two stale docs. CR [#1816] (`crates/rumi-step/README.md:71`, not Core) accepted as [#1817] in M2 (row: Split, CR triage, commit order, wave dispatch). CR [#1818] (spec E3-06's closed B-spline face rule names u only; an approved spec, Core) escalated to the user.
 - 2026-11-08 [#1819] (user): accept
 - 2026-11-08 headless: CR [#1818] accepted on [#1819]'s `accept` as [#1837] in M2, a spec amendment sentence the user approved (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-08 headless: CR [#1838] accepted (row: Split, CR triage, commit order, wave dispatch). [#1763]'s unskip found two faults. (1) The plan's own helper `matches_the_records` compares with the loose box only, where spec E3-06 sets two tiers. The fix is in [#1763]'s Files and in this plan's own test code: no assertion on `main` changes, and the `check-immutable` hit on `apex_matches_the_oracle`'s lines is a diff-alignment artifact, so a separate helper avoids it. (2) `seam_fillet` reads with 1.8× OCCT's volume, a reader defect on case B's face. Fix item [#1839] in M2, and [#1763] runs after it. If [#1839] finds the fault in case B's mapping, AA / R5's kill check reads it.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -338,6 +340,8 @@ holds the final rate. Proves: O4, O5
 [#1818]: https://github.com/ELEOptics/rumi/issues/1818
 [#1819]: https://github.com/ELEOptics/rumi/issues/1819
 [#1837]: https://github.com/ELEOptics/rumi/issues/1837
+[#1838]: https://github.com/ELEOptics/rumi/issues/1838
+[#1839]: https://github.com/ELEOptics/rumi/issues/1839
 [#2953]: https://github.com/ELEOptics/rumi/issues/2953
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#883]: https://github.com/ELEOptics/rumi/issues/883
