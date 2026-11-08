@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_brep::{
-    Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId,
+    Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId, Widened,
 };
 use rumi_core::tolerance::{COINCIDENT, DistTol, KNOT_ROUND_OFF};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
@@ -80,6 +80,10 @@ pub struct StepSolid {
     pub occurrence: Option<u64>,
     /// The `FACE_BOUND` ids whose loops the edge-use repair reversed (empty for a consistent shell; spec E3-06).
     pub reversed_loops: Vec<u64>,
+    /// The uncertainty the solid's own context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, in mm), if any.
+    pub declared: Option<DistTol>,
+    /// The tolerances `build()` widened (`BrepBuilder::widened`), largest `to` first.
+    pub widened: Vec<Widened>,
 }
 
 type Ix<'a> = &'a HashMap<u64, &'a Instance>;
@@ -278,18 +282,17 @@ fn read_with(
                     }
                 }
                 // The ceiling is the larger of the caller's and the uncertainty the solid's own context declares
-                // (the first of the representations listing it that declares one); the value is not reported.
-                let ceiling = listing[&item]
+                // (the first of the representations listing it that declares one), which `StepSolid::declared` keeps.
+                let declared = listing[&item]
                     .iter()
                     .find_map(|rep| match ix.get(rep)?.parts.first()?.params.get(2) {
                         Some(P::Ref(c)) => index.context_uncertainty(*c),
                         _ => None,
                     })
-                    .map(|mm| DistTol::new(Length::new(mm)))
-                    .filter(|u| *u > tolerance)
-                    .unwrap_or(tolerance);
+                    .map(|mm| DistTol::new(Length::new(mm)));
+                let ceiling = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let (brep, report, reversed_loops) = match tr {
+                    let (brep, report, reversed_loops, widened) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
@@ -304,6 +307,8 @@ fn read_with(
                         instance: item,
                         occurrence,
                         reversed_loops,
+                        declared,
+                        widened,
                     });
                     Ok(())
                 };
@@ -795,7 +800,7 @@ fn solid(
     ceiling: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<(Brep, HealReport, Vec<u64>), Error> {
+) -> Result<(Brep, HealReport, Vec<u64>, Vec<Widened>), Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -846,10 +851,12 @@ fn solid(
         Some(h) => s.b.heal(h)?,
         None => HealReport::default(),
     };
+    let mut widened = s.b.widened();
+    widened.sort_by(|a, b| b.to.partial_cmp(&a.to).unwrap_or(std::cmp::Ordering::Equal));
     if heal.is_some() {
         report.widened = s.b.widened();
     }
-    Ok((s.b.build()?, report, reversed_loops))
+    Ok((s.b.build()?, report, reversed_loops, widened))
 }
 
 /// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
@@ -3470,6 +3477,29 @@ END-ISO-10303-21;
             Err(e) => panic!("{e}"),
             Ok(_) => None,
         }
+    }
+
+    #[test]
+    fn read_reports_widened_edges_largest_first_with_the_declared_value() {
+        // oracle: closed-form. An inch context declaring 0.002 in is 0.0508 mm; vertex #21 rising 0.0001 in
+        // leaves a 0.00254 mm gap, over IMPORT_BOOLEAN, so `build()` widens, and `widened` is in descending `to`.
+        let f = cap_declaring(INCH, Some("0.002"), "10.0001", "");
+        let m = read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
+        let s = &m.solids[0];
+        let d = s.declared.expect("declares").length().value();
+        assert!(
+            (d - 0.0508).abs() <= rumi_core::tolerance::BREP_DEFAULT.length().value(),
+            "declared {d}"
+        );
+        assert!(!s.widened.is_empty(), "the gap widens something");
+        assert!(
+            s.widened.windows(2).all(|w| w[0].to >= w[1].to),
+            "{:?}",
+            s.widened
+        );
+        let none = cap_declaring(MM, None, "10", "");
+        let m = read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
+        assert_eq!(m.solids[0].declared, None);
     }
 
     #[test]
