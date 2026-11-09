@@ -290,19 +290,34 @@ fn read_with(
                     })
                     .map(|mm| DistTol::new(Length::new(mm)));
                 // `read_healed` has no edge ceiling (ADR-0041): the builder's largest, so any widening reads.
+                let bounded = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
                 let ceiling = if heal.is_some() {
                     DistTol::new(Length::new(f64::MAX))
                 } else {
-                    declared.filter(|u| *u > tolerance).unwrap_or(tolerance)
+                    bounded
                 };
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops, widened) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
-                            solid(&g, item, tolerance, ceiling, heal, checker.clone())?
+                            solid(
+                                &g,
+                                item,
+                                tolerance,
+                                (ceiling, bounded),
+                                heal,
+                                checker.clone(),
+                            )?
                         }
-                        _ => solid(&g, item, tolerance, ceiling, heal, checker.clone())?,
+                        _ => solid(
+                            &g,
+                            item,
+                            tolerance,
+                            (ceiling, bounded),
+                            heal,
+                            checker.clone(),
+                        )?,
                     };
                     reports.push(report);
                     solids.push(StepSolid {
@@ -780,6 +795,9 @@ struct Solid<'a> {
     ix: Ix<'a>,
     b: BrepBuilder,
     tol: DistTol,
+    /// What `read` uses as its edge ceiling: the larger of `tol` and the declared uncertainty. `read_healed` has
+    /// no ceiling (ADR-0041) but still picks `periodic_trims`' mapping against this.
+    bounded: DistTol,
     vertices: HashMap<u64, (VertexId, Point3)>,
     /// Per `VERTEX_POINT`, the point the pre-pass heals it to (spec E3-10); a `LINE` is built through these.
     healed: HashMap<u64, Point3>,
@@ -801,7 +819,7 @@ fn solid(
     g: &Geometry,
     id: u64,
     tol: DistTol,
-    ceiling: DistTol,
+    (ceiling, bounded): (DistTol, DistTol),
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
 ) -> Result<(Brep, HealReport, Vec<u64>, Vec<Widened>), Error> {
@@ -814,6 +832,7 @@ fn solid(
         ix,
         b: BrepBuilder::new(checker).with_ceiling(ceiling),
         tol,
+        bounded,
         healed: HashMap::new(),
         vertices: HashMap::new(),
         edges: HashMap::new(),
@@ -2486,6 +2505,12 @@ impl Solid<'_> {
             .max(self.b.ceiling().length().value())
     }
 
+    /// The limit below which the near-end chain of a loop is kept: `read`'s ceiling, which `read_healed` keeps for
+    /// this choice of mapping (ADR-0041 drops only the refusal, not the retry).
+    fn bounded_limit(&self) -> f64 {
+        self.tol.length().value().max(self.bounded.length().value())
+    }
+
     /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
     /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
     /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
@@ -2612,7 +2637,7 @@ impl Solid<'_> {
             // a rim that turns the other way closes only from the far end. Try both.
             let mut pcs = chain(self, None)?;
             let (mut gap, start) = closure(&pcs)?;
-            if gap > self.closure_limit() {
+            if gap > self.bounded_limit() {
                 let far = if start[0] - lo < hi - start[0] {
                     hi
                 } else {
@@ -3987,6 +4012,7 @@ END-ISO-10303-21;
             ix: g.instances(),
             b: BrepBuilder::new(BrepChecks),
             tol: IMPORT_BOOLEAN,
+            bounded: IMPORT_BOOLEAN,
             healed: HashMap::new(),
             vertices: HashMap::new(),
             edges: HashMap::new(),
@@ -4357,6 +4383,7 @@ END-ISO-10303-21;
             ix: g.instances(),
             b: BrepBuilder::new(BrepChecks),
             tol,
+            bounded: tol,
             healed: HashMap::new(),
             vertices: HashMap::new(),
             edges: HashMap::new(),
@@ -6295,5 +6322,46 @@ END-ISO-10303-21;
             ),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn read_healed_retries_a_rim_from_the_far_end_as_read_does() {
+        // oracle: metamorphic. `read` and `read_healed` map a rim that closes only from the far end of the knot range
+        // the same way (ADR-0041 drops the ceiling, not the retry), so the brep mass is `Ok` and equal on both: measured
+        // difference 0 in area and volume, within `MASS_OCCT_REL` (1e-10), the tolerance for two sums of one quadrature.
+        // fixture: nist_ftc_06_asme1_rd.stp (NIST FTC 6, committed), whose rims turn the other way.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/nist/nist_ftc_06_asme1_rd.stp");
+        let bytes = std::fs::read(path).unwrap();
+        let mass = |m: &StepModel| {
+            m.solids
+                .iter()
+                .map(|s| {
+                    let id = s.brep.solid_ids().next().unwrap();
+                    rumi_brep::mass::properties(&s.brep, id)
+                        .map(|p| (p.area.value(), p.volume.value()))
+                        .map_err(|e| e.to_string())
+                })
+                .collect::<Vec<_>>()
+        };
+        let r = read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("read reads");
+        let h = read_healed(
+            &bytes,
+            IMPORT_BOOLEAN,
+            rumi_core::tolerance::IMPORT_HEAL,
+            BrepChecks,
+        )
+        .expect("read_healed reads");
+        let (a, b) = (mass(&r), mass(&h.model));
+        assert!(a.iter().all(Result::is_ok), "read mass {a:?}");
+        assert!(b.iter().all(Result::is_ok), "healed mass {b:?}");
+        for (x, y) in a.iter().zip(&b) {
+            let (x, y) = (x.as_ref().unwrap(), y.as_ref().unwrap());
+            let rel = rumi_core::tolerance::MASS_OCCT_REL.ratio().value();
+            assert!(
+                (x.1 - y.1).abs() <= rel * x.1.abs().max(1.0)
+                    && (x.0 - y.0).abs() <= rel * x.0.abs().max(1.0)
+            );
+        }
     }
 }
