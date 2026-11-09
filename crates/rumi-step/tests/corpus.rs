@@ -43,26 +43,31 @@ struct Entry {
 struct Widening {
     count: usize,
     largest: f64,
-    declared: f64,
+    /// The largest value a solid declares, as declared; `None` when no solid declares one.
+    declared: Option<f64>,
 }
 
 impl Widening {
-    /// `none widened`, or `widened <n>, largest <to> mm, declared <u> mm (<to/u>x)`.
+    /// `none widened`, or `widened <n>, largest <to> mm, declared <u> mm | none (<to/max(u, IMPORT_BOOLEAN)>x)`.
     fn line(widening: Option<Self>) -> String {
         match widening {
             Some(w) if w.count > 0 => format!(
-                "widened {}, largest {:e} mm, declared {:e} mm ({:.2}×)",
+                "widened {}, largest {:e} mm, declared {} ({:.2}×)",
                 w.count,
                 w.largest,
-                w.declared,
-                w.largest / w.declared
+                w.declared
+                    .map_or("none".to_string(), |d| format!("{d:e} mm")),
+                w.largest
+                    / w.declared
+                        .unwrap_or(0.0)
+                        .max(IMPORT_BOOLEAN.length().value())
             ),
             _ => "none widened".to_string(),
         }
     }
 }
 
-/// The widened edges of `model`'s solids over the largest declared value (the import tolerance when none declares).
+/// The widened edges of `model`'s solids over the largest declared value (`None` when none declares).
 fn widening_of(model: &rumi_step::StepModel) -> Widening {
     let edges = model.solids.iter().flat_map(|s| &s.widened);
     let declared = model
@@ -70,7 +75,7 @@ fn widening_of(model: &rumi_step::StepModel) -> Widening {
         .iter()
         .filter_map(|s| s.declared)
         .map(|d| d.length().value())
-        .fold(IMPORT_BOOLEAN.length().value(), f64::max);
+        .reduce(f64::max);
     Widening {
         count: edges.clone().filter(|w| w.entity == "edge").count(),
         largest: edges
@@ -903,4 +908,23 @@ fn off_surface_edges_widen_within_the_uncertainty() {
             other.map(|m| m.solids.len())
         ),
     }
+}
+
+/// O5's line names the file's own declared value, even below `IMPORT_BOOLEAN` (the ratio keeps the floor).
+#[test]
+fn the_print_line_names_the_declared_value_below_the_floor() {
+    // oracle: spec plan 1752 O5 line format `declared <u>`; 1e-6 mm is NIST's declared uncertainty
+    let w = Widening {
+        count: 1,
+        largest: 2e-3,
+        declared: Some(1e-6),
+    };
+    let line = Widening::line(Some(w));
+    assert!(line.contains("declared 1e-6 mm"), "{line}");
+    assert!(line.contains("(2.00×)"), "{line}");
+    let none = Widening {
+        declared: None,
+        ..w
+    };
+    assert!(Widening::line(Some(none)).contains("declared none"));
 }
