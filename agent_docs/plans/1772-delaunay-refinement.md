@@ -257,6 +257,7 @@ Proves: O3
 - 2026-11-09 [#1870] (user): accept
 - 2026-11-09 headless: CR [#1869] accepted through [#1870]: [#1824] re-scoped as its fix item (a ray crossing a subsegment that is not an edge of the subfacet splits the subfacet's longest edge as an edge split; `Complex::insert` refuses a non-star-shaped open set with `Refused::Blocked`, moved in from [#1826]; spec E4-08 step 5 amended; inline tests in `refine.rs` and `constrained.rs`; Files unchanged) and unblocked. [#1826] keeps its depth-1 `Blocked` branch rule (row: approved spec is Core, the user's, answered on [#1870]).
 - 2026-11-09 headless: CR [#1872] (`hex_prism_refines` still red after CR [#1869]: `split_facet`'s depth-0 `Blocked` arm splits every wall in the blocked set, 1780 of 1809 subfacet splits, to `NodeCap`; with encroached-only splits, 2 interior faces near off-plane circumcentres fail `constrained_delaunay`) parks [#1824], escalated as [#1873] (row: approved spec is Core, the user's).
+- 2026-11-09 [#1873] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
