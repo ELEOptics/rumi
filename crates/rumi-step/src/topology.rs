@@ -6374,6 +6374,7 @@ END-ISO-10303-21;
         let (a, b) = (mass(&r), mass(&h.model));
         assert!(a.iter().all(Result::is_ok), "read mass {a:?}");
         assert!(b.iter().all(Result::is_ok), "healed mass {b:?}");
+        assert!(!a.is_empty(), "the fixture has solids");
         assert_eq!(a.len(), b.len(), "both routes return the same solids");
         for (x, y) in a.iter().zip(&b) {
             let (x, y) = (x.as_ref().unwrap(), y.as_ref().unwrap());
