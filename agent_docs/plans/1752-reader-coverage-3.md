@@ -209,9 +209,9 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 | [#1860] | Backlog (review M2 round 3, finding 1): a test reaches [#1856]'s start-vertex guard (a start vertex projecting onto `hi` of a closed curve reads as the start), and the existing test's mirror comment no longer claims it | a new test in `geometry.rs` because the guard is [#1856]'s and only its test is missing; considered rewording the comment alone, which leaves the branch untested | `crates/rumi-step/src/geometry.rs` (tests) | `geometry.rs::a_bspline_edge_starting_just_off_the_closing_point_of_a_closed_curve_is_its_piece`; stop: a CR to remove the guard if no closed curve reaches it | [#1856] |
 | [#1763] | Unskip O3; CR \[#1838\]: the plan's helper compares the box by spec E3-06's two tiers | forced (TDD, last item); the two tiers as `cooke_matches_the_oracle` applies them because rumi's box equals the tessellation box on the B-spline fixtures; a separate helper so no assertion on `main` is removed; considered editing `matches_the_records` in place, which `check-immutable`'s merge-base diff aligns against `apex_matches_the_oracle`'s identical lines | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815], [#1839] |
 
-### M3: the import report and the bounded ceiling GitHub: `P1752 M3: Import report and ceiling`
+### M3: the import report and the healed-apart route GitHub: `P1752 M3: Import report and ceiling`
 
-Demo: `cargo test -p rumi-step --test report` passes; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints, per matched file, `nist_stc_07_asme1_ap242-e3: widened <n>, largest 5.16e-3 mm, declared 5.0e-3 mm (1.03×)`; Facts
+Demo: `cargo test -p rumi-step --test report` passes; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints, per matched file, `nist_ftc_07_asme1_rd: widened 40, largest 5.92e-3 mm, declared 1.0e-2 mm (0.59×)`, and STC 7 (which `read` refuses `PcurveFit`) in the healed column (CR [#1882]); Facts
 holds the final rate. Proves: O4, O5
 
 | Issue | Work item | Approach | Files | Test | After |
@@ -224,6 +224,13 @@ holds the final rate. Proves: O4, O5
 | [#1767] | Unskip O4, rewritten to `healed-apart` by CR [#1864] (`beyond.step` through `read_healed`; `read_refuses_an_edge_past_the_declared_value`); the corpus print shows each file's largest edge gap over its declared value, and ADR-0041's healed column beside R5's rate | forced (TDD, last item); the print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (O5) in the scoreboard because it is the user's report on real files; considered a JSON report file, which no consumer reads yet | `crates/rumi-step/tests/report.rs`, `crates/rumi-step/tests/corpus.rs` | the two O4 tests | [#1866] |
 | [#1768] | The final scoreboard on the 33 fetched files, re-recorded, in roadmap Facts, and whether R5's 90% is met | forced (the row's exit; O5) | `agent_docs/roadmap.md` | none (measurement); stop: below 90%, the escalation the row names | [#1763], [#1767] |
 | [#1876] | CR [#1875]: the scoreboard scores a solid whose mass fails as `Mismatched("mass")` instead of panicking, so FTC 6 ap242-e2 ([#1874]) no longer hides the other 32 lines | `score_model` matches on `rumi_brep::mass::properties`, because the scoreboard scores every file; considered `common::mass_of` returning `Result`, which changes its other callers | `crates/rumi-step/tests/corpus.rs` | `corpus.rs::a_solid_whose_mass_fails_scores_mismatched` | [#1768] |
+| [#1883] | CR [#1879] (review M3 round 1, finding 1): `read_healed` keeps `periodic_trims`' far-end retry at `read`'s bounded limit, so a rim that closes only from the far end maps as `read` maps it | the retry compared with `max(tol, declared)` and only the final `LoopNotClosed` check on the unbounded `closure_limit()`, because the retry picks a mapping and is not a ceiling (ADR-0041 drops only the refusal); considered a finite ceiling for `read_healed`, which ADR-0041 rejects | `crates/rumi-step/src/topology.rs` | `topology.rs::read_healed_retries_a_rim_from_the_far_end_as_read_does`; stop: a CR if no committed or scripted loop reaches the retry |  |
+| [#1884] | Backlog (review M3 round 1, findings 5 and 6): the healed route reuses the sorted `widened` list instead of a second `widened()` pass, and the comment at `topology.rs:853` says only the heal pass is skipped | reuse because it is the same list and `HealReport.widened`'s order is read nowhere; considered computing it inside `heal`, a `rumi-brep` API change (Core) | `crates/rumi-step/src/topology.rs` | none (no behaviour change; `heal.rs` and `report.rs` stay green) | [#1883] |
+| [#1885] | Backlog (review M3 round 1, finding 7): the scoreboard prints a declared value below `IMPORT_BOOLEAN` as declared, the ratio against `max(declared, IMPORT_BOOLEAN)` | the value and the denominator kept apart because O5 reports the file's own value; considered dropping the floor, which divides by 1e-7 | `crates/rumi-step/tests/corpus.rs` | `corpus.rs::the_print_line_names_the_declared_value_below_the_floor` |  |
+| [#1886] | Backlog (review M3 round 1, finding 8): `report.rs`'s O4 tests check the report is non-empty and match the edge's ends within `ORACLE_BBOX` | an assert and the existing constant because the exact `f64` match passes only while `beyond.py` keeps the ends on the vertices; considered leaving it | `crates/rumi-step/tests/report.rs` | the two O4 tests (no expected value changes; this plan's own file) |  |
+| [#1887] | CR [#1881] (review M3 round 1, finding 3): `fixtures/README.md` says `read` refuses both `beyond` files and `read_healed` reads both | the CR's sentence in place because the line is the fixture's description; considered a pointer to ADR-0041, which leaves the wrong sentence | `fixtures/README.md` | none (doc) |  |
+| [#1888] | CR [#1880] (review M3 round 1, finding 2): roadmap Facts re-records row AA's final scoreboard on all 33 files after [#1883] (FTC 6 ap242-e2 is `read`'s `ToleranceAboveCeiling`, no panic) | the paragraph re-recorded in place because Facts holds one final run; considered a correction paragraph, which leaves two | `agent_docs/roadmap.md` | none (measurement) | [#1883], [#1885] |
+| [#1889] | CR [#1882] (review M3 round 1, finding 4): M3's heading and Demo state `healed-apart` | the plan file is the orchestrator's, fixed in the commit that files it, as [#1858] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) |  |
 
 ## Risks and spikes
 
@@ -305,6 +312,8 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 headless: CR [#1867] accepted on [#1868]'s `accept` as [#1871] in M3, after [#1866] so the spec states the built ceiling (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-09 headless: [#1768]'s run gives 24 of 32 (75%), so R5's 90% is not met. FTC 6 ap242-e2 now reads, but its face 17 fails brep mass ([#1874], backlog) and the panic stops the scoreboard. CR [#1875] (scoreboard, test code only, keeps every invariant) accepted as [#1876] in M3 (row: Split, CR triage, commit order, wave dispatch). The AA / R5 kill criterion goes to the user.
 - 2026-11-09 [#1877] (user): continue
+- 2026-11-09 headless: review M3 round 1, 4 blocking (row: Split, CR triage, commit order, wave dispatch). CR [#1879] accepted as [#1883]: [#1866]'s unbounded ceiling also unbounds `closure_limit()`, so `periodic_trims`' far-end retry never runs on `read_healed` and loops reverse (the cause of [#1874]'s mass failure). CR [#1880] accepted as [#1888]: Facts misrecords FTC 6 ap242-e2, re-recorded after [#1883]. CR [#1881] accepted as [#1887] (fixtures README, not Core). CR [#1882] accepted as [#1889]: M3's heading and Demo, fixed in this commit.
+- 2026-11-09 headless: backlog [#1884], [#1885] and [#1886] into M3 (row: milestone acceptance within the plan): each is one file this milestone changed, its fix stated in the finding.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -407,3 +416,14 @@ holds the final rate. Proves: O4, O5
 [#1875]: https://github.com/ELEOptics/rumi/issues/1875
 [#1876]: https://github.com/ELEOptics/rumi/issues/1876
 [#1877]: https://github.com/ELEOptics/rumi/issues/1877
+[#1879]: https://github.com/ELEOptics/rumi/issues/1879
+[#1880]: https://github.com/ELEOptics/rumi/issues/1880
+[#1881]: https://github.com/ELEOptics/rumi/issues/1881
+[#1882]: https://github.com/ELEOptics/rumi/issues/1882
+[#1883]: https://github.com/ELEOptics/rumi/issues/1883
+[#1884]: https://github.com/ELEOptics/rumi/issues/1884
+[#1885]: https://github.com/ELEOptics/rumi/issues/1885
+[#1886]: https://github.com/ELEOptics/rumi/issues/1886
+[#1887]: https://github.com/ELEOptics/rumi/issues/1887
+[#1888]: https://github.com/ELEOptics/rumi/issues/1888
+[#1889]: https://github.com/ELEOptics/rumi/issues/1889
