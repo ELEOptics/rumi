@@ -50,11 +50,16 @@ fn the_report_ranks_the_offset_edge_first() {
                 .iter()
                 .map(|&v| xyz(brep.vertex(v).point))
                 .collect();
-            ends.contains(&[0.0, 0.0, 10.0]) && ends.contains(&[10.0, 0.0, 10.0])
+            let near = |want: [f64; 3]| {
+                ends.iter()
+                    .any(|p| (0..3).all(|k| (p[k] - want[k]).abs() <= ORACLE_BBOX.length().value()))
+            };
+            near([0.0, 0.0, 10.0]) && near([10.0, 0.0, 10.0])
         })
         .expect("the top edge along x at y = 0");
 
     let report = &solid.widened;
+    assert!(!report.is_empty(), "beyond reports nothing widened");
     assert_eq!(report[0].entity, "edge");
     assert_eq!(report[0].id as usize, offset_edge);
     let to = report[0].to.length().value();
