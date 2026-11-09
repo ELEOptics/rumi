@@ -254,6 +254,7 @@ Proves: O3
 - 2026-11-09 [#1862] (user): accept
 - 2026-11-09 headless: CR [#1861] accepted through [#1862]: [#1824] re-scoped as its fix item (`refine.rs` in its Files, spec E4-08 step 5 amended so a crossing at an outline node returns `None` and the facet is dropped, an inline test) and unblocked (row: approved spec is Core, the user's, answered on [#1862]).
 - 2026-11-09 headless: CR [#1869] (`split_facet`'s `Elsewhere` arm halves a subsegment that is not an edge of a sliver subfacet, so the sliver never changes and `hex_prism_refines` hits `NodeCap`; also a non-star-shaped open set in `Complex::insert`) parks [#1824], escalated as [#1870] (row: approved spec is Core, the user's).
+- 2026-11-09 [#1870] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
