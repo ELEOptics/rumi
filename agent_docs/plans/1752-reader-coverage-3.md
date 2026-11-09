@@ -209,7 +209,7 @@ Demo: `cargo test -p rumi-step --test fixtures -- seam_fillet closure_gap band` 
 | [#1860] | Backlog (review M2 round 3, finding 1): a test reaches [#1856]'s start-vertex guard (a start vertex projecting onto `hi` of a closed curve reads as the start), and the existing test's mirror comment no longer claims it | a new test in `geometry.rs` because the guard is [#1856]'s and only its test is missing; considered rewording the comment alone, which leaves the branch untested | `crates/rumi-step/src/geometry.rs` (tests) | `geometry.rs::a_bspline_edge_starting_just_off_the_closing_point_of_a_closed_curve_is_its_piece`; stop: a CR to remove the guard if no closed curve reaches it | [#1856] |
 | [#1763] | Unskip O3; CR \[#1838\]: the plan's helper compares the box by spec E3-06's two tiers | forced (TDD, last item); the two tiers as `cooke_matches_the_oracle` applies them because rumi's box equals the tessellation box on the B-spline fixtures; a separate helper so no assertion on `main` is removed; considered editing `matches_the_records` in place, which `check-immutable`'s merge-base diff aligns against `apex_matches_the_oracle`'s identical lines | `crates/rumi-step/tests/fixtures.rs` | the three O3 tests | [#1761], [#1815], [#1839] |
 
-### M3: the import report and the healed-apart route GitHub: `P1752 M3: Import report and ceiling`
+### M3: the import report and the healed-apart route ✅ done 2026-11-09 GitHub: `P1752 M3: Import report and ceiling`
 
 Demo: `cargo test -p rumi-step --test report` passes; `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints, per matched file, `nist_ftc_07_asme1_rd: widened 40, largest 5.92e-3 mm, declared 1.0e-2 mm (0.59×)`, and STC 7 (which `read` refuses `PcurveFit`) in the healed column (CR [#1882]); Facts
 holds the final rate. Proves: O4, O5
@@ -320,6 +320,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 headless: review M3 round 2, 1 blocking; every carried CR resolved (row: Split, CR triage, commit order, wave dispatch). CR [#1890] accepted as [#1893]: O5's print-line text follows [#1885]'s `declared none` and floored ratio. O5's oracle (the measurement) is unchanged. Fixed in this commit.
 - 2026-11-09 headless: backlog [#1892] into M3 (row: milestone acceptance within the plan): two of this milestone's tests in `topology.rs`, the fix stated. [#1891] (`solid()`'s tuple) stays a plain issue: optional, and not smaller.
 - 2026-11-09 headless: review M3 round 3, 0 blocking; backlog [#1894] into M3 (row: milestone acceptance within the plan): one assert in a test this milestone added. M3 is reviewed again after it lands.
+- 2026-11-09 headless: review M3 round 4, 0 blocking, nothing pulled in. M3 accepted (row: milestone acceptance within the plan). O4's oracles are `closed-form` and `reference` OCCT, and its two tests pass on the pushed head. O5's is the `measurement` in Facts (24 of 32, healed 6). No `user` oracle.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
