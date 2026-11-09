@@ -869,7 +869,7 @@ fn solid(
     }
     let sh = s.b.add_shell(ids, genus as u32);
     s.b.add_solid(vec![sh]);
-    // Plain `read` drops the report, and `build()` widens again: skip the discarded pass.
+    // Plain `read` drops the report: skip the heal pass for it.
     let mut report = match heal {
         Some(h) => s.b.heal(h)?,
         None => HealReport::default(),
@@ -877,7 +877,7 @@ fn solid(
     let mut widened = s.b.widened();
     widened.sort_by(|a, b| b.to.partial_cmp(&a.to).unwrap_or(std::cmp::Ordering::Equal));
     if heal.is_some() {
-        report.widened = s.b.widened();
+        report.widened = widened.clone();
     }
     Ok((s.b.build()?, report, reversed_loops, widened))
 }
@@ -3553,6 +3553,24 @@ END-ISO-10303-21;
             "{:?} past {declared:?}",
             s.widened
         );
+    }
+
+    #[test]
+    fn read_healed_reports_the_solids_widened_list_largest_first() {
+        // oracle: closed-form. Vertex #21 rises 0.003 in = 0.0762 mm, so something widens; the report and the
+        // solid carry the one list, in descending `to`.
+        let f = cap_declaring(INCH, Some("0.002"), "10.003", "");
+        let h = read_healed(
+            f.as_bytes(),
+            IMPORT_BOOLEAN,
+            rumi_core::tolerance::IMPORT_HEAL,
+            BrepChecks,
+        )
+        .expect("read_healed reads");
+        let w = &h.reports[0].widened;
+        assert!(!w.is_empty(), "the gap widens something");
+        assert!(w.windows(2).all(|p| p[0].to >= p[1].to), "{w:?}");
+        assert_eq!(w, &h.model.solids[0].widened);
     }
 
     #[test]
