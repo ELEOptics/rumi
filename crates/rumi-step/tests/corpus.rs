@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_REL,
-    ORACLE_BBOX_TESS,
+    IMPORT_BOOLEAN, IMPORT_HEAL, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX,
+    ORACLE_BBOX_REL, ORACLE_BBOX_TESS,
 };
 use rumi_validate::{BrepChecks, Validate};
 
@@ -34,6 +34,53 @@ struct Entry {
     /// `FILE_NAME`'s originating system.
     system: String,
     outcome: Outcome,
+    /// What `read` widened on a matched file: edges widened, the largest `to` and the declared value, both in mm.
+    widening: Option<Widening>,
+    /// `read` refused it and `read_healed` reads and matches it (ADR-0041): shown beside R5's rate, not counted in it.
+    healed: bool,
+}
+
+/// A matched file's widened edges over its declared value.
+#[derive(Debug, Clone, Copy)]
+struct Widening {
+    count: usize,
+    largest: f64,
+    declared: f64,
+}
+
+impl Widening {
+    /// `none widened`, or `widened <n>, largest <to> mm, declared <u> mm (<to/u>x)`.
+    fn line(widening: Option<Self>) -> String {
+        match widening {
+            Some(w) if w.count > 0 => format!(
+                "widened {}, largest {:e} mm, declared {:e} mm ({:.2}×)",
+                w.count,
+                w.largest,
+                w.declared,
+                w.largest / w.declared
+            ),
+            _ => "none widened".to_string(),
+        }
+    }
+}
+
+/// The widened edges of `model`'s solids over the largest declared value (the import tolerance when none declares).
+fn widening_of(model: &rumi_step::StepModel) -> Widening {
+    let edges = model.solids.iter().flat_map(|s| &s.widened);
+    let declared = model
+        .solids
+        .iter()
+        .filter_map(|s| s.declared)
+        .map(|d| d.length().value())
+        .fold(IMPORT_BOOLEAN.length().value(), f64::max);
+    Widening {
+        count: edges.clone().filter(|w| w.entity == "edge").count(),
+        largest: edges
+            .filter(|w| w.entity == "edge")
+            .map(|w| w.to.length().value())
+            .fold(0.0, f64::max),
+        declared,
+    }
 }
 
 /// The originating system of a Part 21 header: `FILE_NAME`'s 6th parameter (Part 21 fixes the order:
@@ -153,13 +200,25 @@ fn analytic_axis_agrees(lo: f64, hi: f64, rec_lo: f64, rec_hi: f64, extent: f64)
 
 /// Score one readable model against `<stem>.oracle.json` and `<stem>.mass.json` in `dir`.
 fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
+    score_widening(dir, stem, bytes).0
+}
+
+/// [`score_model`] and, for a matched file, what `read` widened.
+fn score_widening(dir: &Path, stem: &str, bytes: &[u8]) -> (Outcome, Option<Widening>) {
     let model = match rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks) {
         Ok(m) => m,
         Err(e) => {
             let (variant, entity) = describe(&e);
-            return Outcome::Refused { variant, entity };
+            return (Outcome::Refused { variant, entity }, None);
         }
     };
+    let outcome = score_read(dir, stem, bytes, &model);
+    let widening = (outcome == Outcome::Matched).then(|| widening_of(&model));
+    (outcome, widening)
+}
+
+/// Score a model `read` or `read_healed` returned.
+fn score_read(dir: &Path, stem: &str, bytes: &[u8], model: &rumi_step::StepModel) -> Outcome {
     let record: Record = read_json(dir, &format!("{stem}.oracle.json"));
     let masses: MassRecord = read_json(dir, &format!("{stem}.mass.json"));
     let Ok(summary) = model.summary() else {
@@ -256,15 +315,21 @@ fn score_tier(dir: &Path) -> Vec<Entry> {
         .map(|path| {
             let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let outcome = if dir.join(format!("{stem}.occt-refused.json")).exists() {
-                Outcome::OcctRefused
+            let (outcome, widening) = if dir.join(format!("{stem}.occt-refused.json")).exists() {
+                (Outcome::OcctRefused, None)
             } else {
-                score_model(dir, &stem, &bytes)
+                score_widening(dir, &stem, &bytes)
             };
+            // ADR-0041: a file `read` refuses and `read_healed` reads and matches.
+            let healed = matches!(outcome, Outcome::Refused { .. })
+                && rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+                    .is_ok_and(|h| score_read(dir, &stem, &bytes, &h.model) == Outcome::Matched);
             Entry {
                 file: path.file_name().unwrap().to_string_lossy().into_owned(),
                 system: originating_system(&String::from_utf8_lossy(&bytes)),
                 outcome,
+                widening,
+                healed,
             }
         })
         .collect()
@@ -303,8 +368,27 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
         println!("{s:<28} {:>7} {:>10} {:>8} {:>12}", r[0], r[1], r[2], r[3]);
     }
     for e in entries {
-        println!("{:<44} {:?}", e.file, e.outcome);
+        match e.outcome {
+            Outcome::Matched => println!(
+                "{}: {}",
+                e.file
+                    .rsplit_once('.')
+                    .map_or(e.file.as_str(), |(stem, _)| stem),
+                Widening::line(e.widening)
+            ),
+            _ => println!("{:<44} {:?}", e.file, e.outcome),
+        }
     }
+    // ADR-0041's healed column, beside R5's rate and not counted in it.
+    let healed: Vec<&str> = entries
+        .iter()
+        .filter(|e| e.healed)
+        .map(|e| e.file.as_str())
+        .collect();
+    println!(
+        "healed (read refuses, read_healed matches): {} {healed:?}",
+        healed.len()
+    );
     json!({
         "systems": systems.iter().map(|(s, r)| json!({
             "system": s, "matched": r[0], "mismatched": r[1], "refused": r[2], "occt_refused": r[3],
@@ -315,7 +399,7 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
                 Outcome::Refused { variant, entity } => json!({ "variant": variant, "entity": entity }),
                 _ => json!({}),
             };
-            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "detail": detail })
+            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "healed": e.healed, "detail": detail })
         }).collect::<Vec<_>>(),
     })
 }
