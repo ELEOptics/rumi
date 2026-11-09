@@ -564,6 +564,27 @@ impl Driver {
         Ok(())
     }
 
+    /// The queue's own correctness is the termination argument, so it must not fail silently: `InvalidSurface` when an
+    /// interior tet is still bad (above the radius-edge or the size bound) after the queue is empty.
+    fn finished(&mut self) -> Result<(), TetError> {
+        let inside = self.interior().to_vec();
+        let left = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .enumerate()
+            .find(|&(id, t)| !t.is_ghost() && inside[id] && self.bad(t.v))
+            .map(|(_, t)| sorted4(t.v));
+        match left {
+            Some(v) => Err(TetError::InvalidSurface {
+                detail: format!("refinement ended with the bad interior tet {v:?} left"),
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// The queue of spec step 2 until it is empty.
     fn run(&mut self) -> Result<(), TetError> {
         loop {
@@ -639,6 +660,7 @@ pub fn refine(
             .collect();
     d.tet_q.extend(bad);
     d.run()?;
+    d.finished()?;
     let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for p in &d.c.patches {
@@ -939,5 +961,15 @@ mod tests {
             first_crossing([2., 1., 0.], [6., 1., 0.], &edges),
             Some([1, 2])
         );
+    }
+
+    // oracle: closed-form: the regular tetrahedron's edges are 2 sqrt(2) = 2.83 mm: over a 1 mm size bound it is bad, so
+    // a driver that has run nothing is not finished; with no size bound (ratio 0.61 under the bound) it is
+    #[test]
+    fn the_final_check_refuses_a_result_with_a_bad_interior_tet() {
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        let mut d = Driver::new(&r, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
+        assert!(matches!(d.finished(), Err(TetError::InvalidSurface { .. })));
+        assert_eq!(driver(&r).finished(), Ok(()));
     }
 }

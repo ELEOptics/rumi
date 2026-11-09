@@ -26,7 +26,7 @@ pub(crate) enum Refused {
     /// A subfacet's circumcentre is strictly inside the diametral ball of these subsegments (sorted node pairs): split
     /// them instead.
     Subsegments(Vec<[u32; 2]>),
-    /// A subfacet's circumcentre is not in the subfacet (it is outside it or on a subsegment): the caller picks the
+    /// A subfacet's circumcentre is not in its patch (it is outside it or on a subsegment): the caller picks the
     /// outline subsegment to split, or another subfacet.
     Elsewhere,
     /// The point encroaches these walls (it is on or past a subfacet, or in a ball): split them first.
@@ -319,7 +319,8 @@ impl Complex {
 
     /// Split the subfacet `f` (sorted node ids) at its circumcentre `c` (spec step 5). `Refused::Subsegments` when `c` is
     /// strictly inside the diametral ball of subsegments: split those instead. `Elsewhere` when `c` is not in the
-    /// subfacet, or is on a subsegment. `Coincident` when `c` is within `COINCIDENT` of a node of `f`. `c` is on the
+    /// subfacet's patch, or is on a subsegment. A `c` in the patch but not in `f` splits the patch triangle or edge that
+    /// holds it. `Coincident` when `c` is within `COINCIDENT` of a node of `f`. `c` is on the
     /// subfacet's plane to `f64` rounding: when `orient3d` does not say so but `c` is strictly inside `f`, the facet is
     /// split all the same (the flood decides by `insphere_sos`, so no exact placement is needed). `Blocked` when a wall of
     /// another patch is on or past the point.
@@ -409,13 +410,53 @@ impl Complex {
                         .filter(|t| t.contains(&e[0]) && t.contains(&e[1]))
                         .collect()
                 }
+                Place::Edge(e) if !subs.contains(&e) && self.in_patch(f, e) => self
+                    .store
+                    .tris
+                    .iter()
+                    .copied()
+                    .filter(|t| t.contains(&e[0]) && t.contains(&e[1]))
+                    .collect(),
                 _ if self.strictly_inside(f, c) => vec![walled],
-                _ => return Err(Refused::Elsewhere),
+                _ => match self.holder(f, c) {
+                    Some(g) => vec![g],
+                    None => return Err(Refused::Elsewhere),
+                },
             }
         };
         let seed = self.tet_with(|v| open.iter().any(|w| w.iter().all(|y| v.contains(y))))?;
         self.insert(at, seed, &open)?;
         Ok(Steiner { at, tag })
+    }
+
+    /// Whether every wall on the edge `e` is a triangle of the patch that holds `f`: `e` is inside the patch, not on its
+    /// outline.
+    fn in_patch(&self, f: [u32; 3], e: [u32; 2]) -> bool {
+        let Some(patch) = self
+            .patches
+            .iter()
+            .find(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))
+        else {
+            return false;
+        };
+        let on_e = |t: &[u32; 3]| t.contains(&e[0]) && t.contains(&e[1]);
+        let mut walls = self.store.tris.iter().filter(|t| on_e(t)).peekable();
+        walls.peek().is_some()
+            && walls.all(|t| patch.triangles.iter().any(|&w| key3(to_u32(w)) == key3(*t)))
+    }
+
+    /// The triangle of the patch that holds `f` that strictly contains `c`, other than `f`.
+    fn holder(&self, f: [u32; 3], c: V3) -> Option<[u32; 3]> {
+        let patch = self
+            .patches
+            .iter()
+            .find(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))?;
+        patch
+            .triangles
+            .iter()
+            .map(|&t| key3(to_u32(t)))
+            .find(|&g| g != f && self.strictly_inside(g, c))
+            .and_then(|g| self.store.tris.iter().copied().find(|&t| key3(t) == g))
     }
 
     /// Whether `c` is strictly inside triangle `f` (in `f64`, by its own plane).
@@ -797,6 +838,77 @@ mod tests {
         let after = tris(&c);
         assert_eq!(after.len(), rows + 2);
         assert_eq!(after.iter().filter(|t| t.contains(&nodes)).count(), 4);
+        check(&c, &before);
+    }
+
+    // oracle: closed-form: the twelve points (5, 0), (4, 3), (3, 4), (0, 5), ... are on the circle of radius 5 about the
+    // origin, every coordinate exact in f64, so the circumcentre of any bottom triangle of three of them is exactly
+    // (0, 0). Its chords are at most 3.2 mm, so the origin is outside every diametral ball (radius 1.6). The origin is
+    // inside the bottom face but outside a triangle of three neighbouring points, in another triangle or on an edge of
+    // one: the split lands there, in the patch, not `Elsewhere`.
+    #[test]
+    fn a_circumcentre_elsewhere_in_the_patch_splits_the_patch_there() {
+        let ring = [
+            (5., 0.),
+            (4., 3.),
+            (3., 4.),
+            (0., 5.),
+            (-3., 4.),
+            (-4., 3.),
+            (-5., 0.),
+            (-4., -3.),
+            (-3., -4.),
+            (0., -5.),
+            (3., -4.),
+            (4., -3.),
+        ];
+        let mut nodes: Vec<[f64; 3]> = ring.iter().map(|&(x, y)| [x, y, 0.]).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| [x, y, 5.]));
+        let cells: Vec<[usize; 4]> = (0..12)
+            .map(|i| [i, (i + 1) % 12, (i + 1) % 12 + 12, i + 12])
+            .collect();
+        let tags: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+        let mut faces: Vec<(&str, &[usize])> = vec![
+            ("bottom", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+            ("top", &[12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]),
+        ];
+        faces.extend(tags.iter().zip(&cells).map(|(t, q)| (t.as_str(), &q[..])));
+        let mut c = complex(&solid(&nodes, &faces));
+        let before = bad_faces(&c);
+        // A bottom triangle with the circumcentre outside it, the origin: not a corner, not on an edge of its own.
+        let origin = [0., 0., 0.];
+        let f = c
+            .store
+            .tris
+            .iter()
+            .copied()
+            .map(key3)
+            .find(|&t| {
+                t.iter().all(|&v| c.pt(v)[2] == 0.)
+                    && c.circumcentre(t) == Some(origin)
+                    && !c.strictly_inside(t, origin)
+                    && c.hypotenuse(t).is_none()
+            })
+            .expect("a bottom triangle whose circumcentre is outside it");
+        let bottom = |c: &Complex| {
+            c.patches
+                .iter()
+                .find(|p| p.tag == "bottom")
+                .unwrap()
+                .triangles
+                .len()
+        };
+        let tris = bottom(&c);
+        let s = c
+            .split_subfacet(f)
+            .expect("it splits where the circumcentre is");
+        assert_eq!(s.tag, "bottom");
+        assert_eq!(xyz(s.at), origin);
+        assert!(bottom(&c) > tris);
+        assert!(
+            !c.store.tris.iter().any(|&t| key3(t) == f),
+            "f is no wall now"
+        );
         check(&c, &before);
     }
 }
