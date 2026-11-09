@@ -223,6 +223,7 @@ holds the final rate. Proves: O4, O5
 | [#1871] | CR [#1867] (stale doc from [#1866]; Core spec, user `accept` on [#1868]): spec E3-10's "`read_healed` against `read`" paragraph states `healed-apart`, no edge ceiling, as [#1866] built | the CR's sentences in the existing paragraph plus an `Amended:` line, as [#1837] and [#1850] did, because that paragraph is where `read_healed`'s ceiling is stated; considered a note pointing at ADR-0041, which leaves the wrong sentence in place | `agent_docs/specs/E3-10-brep-healing.md` | none (spec; the gate's docs build) | [#1866] |
 | [#1767] | Unskip O4, rewritten to `healed-apart` by CR [#1864] (`beyond.step` through `read_healed`; `read_refuses_an_edge_past_the_declared_value`); the corpus print shows each file's largest edge gap over its declared value, and ADR-0041's healed column beside R5's rate | forced (TDD, last item); the print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (O5) in the scoreboard because it is the user's report on real files; considered a JSON report file, which no consumer reads yet | `crates/rumi-step/tests/report.rs`, `crates/rumi-step/tests/corpus.rs` | the two O4 tests | [#1866] |
 | [#1768] | The final scoreboard on the 33 fetched files, re-recorded, in roadmap Facts, and whether R5's 90% is met | forced (the row's exit; O5) | `agent_docs/roadmap.md` | none (measurement); stop: below 90%, the escalation the row names | [#1763], [#1767] |
+| [#1876] | CR [#1875]: the scoreboard scores a solid whose mass fails as `Mismatched("mass")` instead of panicking, so FTC 6 ap242-e2 ([#1874]) no longer hides the other 32 lines | `score_model` matches on `rumi_brep::mass::properties`, because the scoreboard scores every file; considered `common::mass_of` returning `Result`, which changes its other callers | `crates/rumi-step/tests/corpus.rs` | `corpus.rs::a_solid_whose_mass_fails_scores_mismatched` | [#1768] |
 
 ## Risks and spikes
 
@@ -302,6 +303,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 headless: CR [#1864] accepted on [#1865]'s `accept` (row: changing an oracle or acceptance test, user: decided on [#1865]). O4, Non-goals, Constraints and Decisions rewritten to ADR-0041's `healed-apart`; [#1798] absorbed; [#1766] closed as superseded; [#1767] re-scoped to the two O4 test rewrites and the healed column. Fix item [#1866] added before [#1767] (row: Split, CR triage, commit order, wave dispatch): ADR-0041 and spec E3-06:43 give `read_healed` no edge ceiling, but `topology.rs:293` still gives it `read`'s, so O4's rewritten first test cannot pass without it. Spec E3-10:76 still says `read_healed` builds with ceiling `import` (an approved spec, Core): [#1866] reports it as a stale doc.
 - 2026-11-09 [#1868] (user): accept
 - 2026-11-09 headless: CR [#1867] accepted on [#1868]'s `accept` as [#1871] in M3, after [#1866] so the spec states the built ceiling (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-09 headless: [#1768]'s run gives 24 of 32 (75%), so R5's 90% is not met. FTC 6 ap242-e2 now reads, but its face 17 fails brep mass ([#1874], backlog) and the panic stops the scoreboard. CR [#1875] (scoreboard, test code only, keeps every invariant) accepted as [#1876] in M3 (row: Split, CR triage, commit order, wave dispatch). The AA / R5 kill criterion goes to the user.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -400,3 +402,6 @@ holds the final rate. Proves: O4, O5
 [#1868]: https://github.com/ELEOptics/rumi/issues/1868
 [#1867]: https://github.com/ELEOptics/rumi/issues/1867
 [#1871]: https://github.com/ELEOptics/rumi/issues/1871
+[#1874]: https://github.com/ELEOptics/rumi/issues/1874
+[#1875]: https://github.com/ELEOptics/rumi/issues/1875
+[#1876]: https://github.com/ELEOptics/rumi/issues/1876
