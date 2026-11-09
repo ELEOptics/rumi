@@ -1,9 +1,17 @@
-//! The Delaunay tetrahedralization of a finite point set (E4-06, plan #1220).
+//! The Delaunay tetrahedralization of a finite point set (`tetrahedralize`, E4-06, plan #1220), and the
+//! conforming tetrahedralization of one solid's surface (`recover`, E4-07, plan #1310).
 
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
+mod cavity;
+mod flip;
 mod locate;
+mod patch;
+mod recover;
+mod segment;
+
+pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 
 use std::collections::HashMap;
 
@@ -19,7 +27,7 @@ const HULL_TAG: &str = "hull";
 /// The region of every tet.
 const REGION: &str = "delaunay";
 
-/// Why a point set was not tetrahedralized.
+/// Why a point set or surface was not tetrahedralized (`tetrahedralize`, and `recover` for E4-07).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TetError {
@@ -37,9 +45,56 @@ pub enum TetError {
     /// Every point lies in one plane: the set has no volume.
     #[error("all points are coplanar")]
     Coplanar,
-    /// The path exists in the API but has no implementation yet.
-    #[error("not implemented: rumi_mesh_tet::tetrahedralize")]
+    /// The skeleton's error (plan #1310, M1); `recover` no longer returns it (ADR-0038, ADR-0040: the point cap
+    /// is `UnrecoverableEdge`, a patch the cavity cannot fill `UnrecoverableFacet`).
+    #[error("not implemented: rumi_mesh_tet::recover (Steiner points)")]
     NotImplemented,
+    /// `recover` hit the cap of `4 * triangles` Steiner points while surface edge `a < b` (node ids)
+    /// was still missing. A node id below `surface.nodes.len()` is a surface node index; a Steiner node's id is
+    /// `surface.nodes.len()` plus its index in insertion order, and the error returns no mesh to look it up in.
+    /// `tag` is the least tag of the edge. A protected tag is no cause: it takes a Steiner
+    /// point as the last resort, after the unprotected ones (ADR-0038).
+    #[error("surface edge ({a}, {b}) (tag {tag}) is still missing at the Steiner point cap")]
+    UnrecoverableEdge {
+        /// Lower node id of the edge (a surface node index, or a Steiner node's id).
+        a: usize,
+        /// Higher node id of the edge (a surface node index, or a Steiner node's id).
+        b: usize,
+        /// The least protected tag of the edge.
+        tag: String,
+    },
+    /// `recover` could not recover a patch as one facet (spec E4-07 step 6.2, ADR-0040): the gift-wrapping of its
+    /// cavity found no apex. `nodes` is the least triangle of the patch (sorted node ids). A node id below
+    /// `surface.nodes.len()` is a surface node index; a Steiner node's id is `surface.nodes.len()` plus its index in
+    /// insertion order, and the error returns no mesh to look it up in. `tag` is the patch's tag. With no Steiner
+    /// point in a facet this is a defect or a Schoenhardt-like cavity.
+    #[error("patch with least triangle {nodes:?} (tag {tag}) cannot be recovered as one facet")]
+    UnrecoverableFacet {
+        /// The triangle's node ids, sorted (a surface node index, or a Steiner node's id).
+        nodes: [usize; 3],
+        /// The triangle's own tag.
+        tag: String,
+    },
+    /// `recover` found a Steiner point (spec E4-07 step 6c) within `COINCIDENT` of an existing node, so the split
+    /// makes no progress. `a < b` are the node ids of the missing working-surface edge being split and `tag` is
+    /// its least tag. The input can be valid, e.g. a tilted face whose nodes are coplanar only to an ulp.
+    #[error(
+        "no progress: a Steiner point on edge ({a}, {b}) (tag {tag}) falls on an existing node"
+    )]
+    NoProgress {
+        /// Lower node id of the edge being split.
+        a: usize,
+        /// Higher node id of the edge being split.
+        b: usize,
+        /// The least tag of the edge.
+        tag: String,
+    },
+    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent.
+    #[error("invalid surface: {detail}")]
+    InvalidSurface {
+        /// What was wrong.
+        detail: String,
+    },
 }
 
 /// The Delaunay tetrahedralization of `points` as a `VolumeMesh`.
@@ -51,6 +106,12 @@ pub enum TetError {
 /// Other degenerate sets (cospherical points, a point on a facet or edge) are meshed: ties are broken by
 /// `insphere_sos`, ordered by input index.
 pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
+    let tri = delaunay(points)?;
+    Ok(to_mesh(tri))
+}
+
+/// The Delaunay triangulation of `points`, with the refusals of `tetrahedralize`.
+pub(crate) fn delaunay(points: &[Point3]) -> Result<Triangulation, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
     }
@@ -62,6 +123,12 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
     for x in (0..points.len()).filter(|i| !seed.contains(i)) {
         tri.insert_at(x as u32);
     }
+    Ok(tri)
+}
+
+/// The `VolumeMesh` of a triangulation: finite tets, the ghost facets as the `hull` boundary. The
+/// `rumi-validate` hook runs here, once, in debug builds.
+pub(crate) fn to_mesh(tri: Triangulation) -> VolumeMesh {
     let mut tets = Vec::new();
     let mut hull = Vec::new();
     for t in &tri.tets {
@@ -86,7 +153,16 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
         let report = mesh.validate();
         assert!(report.is_pass(), "tet mesh check: {report}");
     }
-    Ok(mesh)
+    mesh
+}
+
+/// Whether `p` and `q` are within `COINCIDENT` of each other (the `Coincident` test).
+pub(crate) fn within_coincident(p: &Point3, q: &Point3) -> bool {
+    let h = COINCIDENT.length().value();
+    let d2 = (p.x.value() - q.x.value()).powi(2)
+        + (p.y.value() - q.y.value()).powi(2)
+        + (p.z.value() - q.z.value()).powi(2);
+    d2 <= h * h
 }
 
 /// The pair `(a, b)`, `a < b`, with `b` the first point that has a partner within `COINCIDENT` and `a`
@@ -106,11 +182,7 @@ fn find_coincident(points: &[Point3]) -> Option<(usize, usize)> {
                         continue;
                     };
                     for &i in ids {
-                        let q = &points[i];
-                        let d2 = (p.x.value() - q.x.value()).powi(2)
-                            + (p.y.value() - q.y.value()).powi(2)
-                            + (p.z.value() - q.z.value()).powi(2);
-                        if d2 <= h * h && best.is_none_or(|b| i < b) {
+                        if within_coincident(p, &points[i]) && best.is_none_or(|b| i < b) {
                             best = Some(i);
                         }
                     }
@@ -168,6 +240,13 @@ fn seed(points: &[Point3]) -> Option<[usize; 4]> {
 mod tests {
     use super::*;
     use rumi_core::Length;
+
+    #[test]
+    fn not_implemented_message_names_recover() {
+        // oracle: spec E4-07 Errors (the variant's message)
+        let msg = TetError::NotImplemented.to_string();
+        assert!(msg.contains("rumi_mesh_tet::recover"), "{msg}");
+    }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {

@@ -16,4 +16,8 @@ rumi-validate = { path = "../rumi-validate" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+rumi-brep = { path = "../rumi-brep" }
+rumi-mesh-surf = { path = "../rumi-mesh-surf" }
+rumi-step = { path = "../rumi-step" }
 proptest = { workspace = true }
+serde_json = { workspace = true }

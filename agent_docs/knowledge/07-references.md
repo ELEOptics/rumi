@@ -1,7 +1,7 @@
 # References by topic (what each is used for)
 
 ## Delaunay and meshing
-- Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012) — the standard text; 2D/3D refinement, slivers, proofs. Primary source for E4-06..E4-09 specs.
+- Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012) — the standard text; 2D/3D refinement, slivers, proofs. Primary source for E4-06..E4-09 specs. E4-07: ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (no tetrahedralization without a Steiner point); ch. 4, the Delaunay lemma (E4-06).
 - Frey & George, *Mesh Generation: Application to Finite Elements* (2nd ed. 2008) — advancing front, boundary recovery.
 - de Berg et al., *Computational Geometry* (3rd ed.), ch. 9 — 2D Delaunay basics.
 - Thompson, Soni, Weatherill, *Handbook of Grid Generation* (1999) — structured/swept meshing (E4-13).
@@ -9,7 +9,7 @@
 - Shewchuk (2002), "Delaunay Refinement Algorithms for Triangular Mesh Generation."
 - Shewchuk (1997), "Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates" — predicates (E2-06).
 - Bowyer (1981); Watson (1981) — incremental insertion.
-- Si (2015), "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator," ACM TOMS — full 3D pipeline, boundary recovery (E4-07). Paper only; do not read code (AGPL).
+- Si (2015), "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator," ACM TOMS — full 3D pipeline, boundary recovery (E4-07): edge recovery, then facet recovery, by flips, and Steiner points where flips fail. Paper only; do not read code (AGPL).
 - Marot, Pellerin, Remacle (2019), "One machine, one minute, three billion tetrahedra" — parallel 3D Delaunay; performance ideas only.
 - Cheng, Dey, Edelsbrunner, Facello, Teng (2000), "Sliver Exudation" (E4-09).
 - Owen (1998), "A Survey of Unstructured Mesh Generation Technology."
