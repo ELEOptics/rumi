@@ -3570,6 +3570,7 @@ END-ISO-10303-21;
         let w = &h.reports[0].widened;
         assert!(!w.is_empty(), "the gap widens something");
         assert!(w.windows(2).all(|p| p[0].to >= p[1].to), "{w:?}");
+        // Pins the contract that the solid carries the report's list; since #1884 both are one clone.
         assert_eq!(w, &h.model.solids[0].widened);
     }
 
@@ -6373,12 +6374,14 @@ END-ISO-10303-21;
         let (a, b) = (mass(&r), mass(&h.model));
         assert!(a.iter().all(Result::is_ok), "read mass {a:?}");
         assert!(b.iter().all(Result::is_ok), "healed mass {b:?}");
+        assert_eq!(a.len(), b.len(), "both routes return the same solids");
         for (x, y) in a.iter().zip(&b) {
             let (x, y) = (x.as_ref().unwrap(), y.as_ref().unwrap());
             let rel = rumi_core::tolerance::MASS_OCCT_REL.ratio().value();
             assert!(
                 (x.1 - y.1).abs() <= rel * x.1.abs().max(1.0)
-                    && (x.0 - y.0).abs() <= rel * x.0.abs().max(1.0)
+                    && (x.0 - y.0).abs() <= rel * x.0.abs().max(1.0),
+                "{x:?} vs {y:?}"
             );
         }
     }
