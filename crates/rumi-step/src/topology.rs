@@ -121,8 +121,7 @@ pub struct HealedModel {
     pub reports: Vec<HealReport>,
 }
 
-/// [`read`] with healing (spec E3-10): each solid is built with ceiling `import`, or the uncertainty its context
-/// declares when that is larger, its vertices' healed points
+/// [`read`] with healing (spec E3-10): each solid is built with no edge ceiling (ADR-0041), its vertices' healed points
 /// are computed from their B-spline edge ends and its `LINE` edges built through them, then
 /// `BrepBuilder::heal(heal)` moves each vertex within `heal` of its edges' ends before `build()`. The reports
 /// list what moved and what `build()` widened.
@@ -290,7 +289,12 @@ fn read_with(
                         _ => None,
                     })
                     .map(|mm| DistTol::new(Length::new(mm)));
-                let ceiling = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
+                // `read_healed` has no edge ceiling (ADR-0041): the builder's largest, so any widening reads.
+                let ceiling = if heal.is_some() {
+                    DistTol::new(Length::new(f64::MAX))
+                } else {
+                    declared.filter(|u| *u > tolerance).unwrap_or(tolerance)
+                };
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops, widened) = match tr {
                         Some(t) if !t.is_identity() => {
@@ -3500,6 +3504,30 @@ END-ISO-10303-21;
         let none = cap_declaring(MM, None, "10", "");
         let m = read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
         assert_eq!(m.solids[0].declared, None);
+    }
+
+    #[test]
+    fn read_healed_has_no_edge_ceiling() {
+        // oracle: closed-form. Vertex #21 rises 0.003 in = 0.0762 mm over a context declaring 0.002 in
+        // (0.0508 mm): `read` refuses at that ceiling, `read_healed` has none (ADR-0041) and reports the widening.
+        let f = cap_declaring(INCH, Some("0.002"), "10.003", "");
+        let c = ceiling_refused(read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert!(c.is_some(), "read refuses at its ceiling");
+        let h = read_healed(
+            f.as_bytes(),
+            IMPORT_BOOLEAN,
+            rumi_core::tolerance::IMPORT_HEAL,
+            BrepChecks,
+        )
+        .expect("read_healed reads");
+        let s = &h.model.solids[0];
+        let declared = s.declared.expect("declares");
+        assert!(!s.widened.is_empty(), "the gap is reported");
+        assert!(
+            s.widened[0].to > declared,
+            "{:?} past {declared:?}",
+            s.widened
+        );
     }
 
     #[test]
