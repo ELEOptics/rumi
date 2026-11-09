@@ -264,6 +264,7 @@ impl Complex {
                         e.subfacets
                             .iter()
                             .copied()
+                            .filter(|f| !open.iter().any(|&w| key3(w) == *f))
                             .filter(|f| {
                                 let own = self.patches.iter().position(|p| {
                                     p.triangles.iter().any(|&t| key3(to_u32(t)) == *f)
@@ -305,13 +306,48 @@ impl Complex {
         Some([0, 1, 2].map(|d| a[d] + (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2)))
     }
 
+    /// The hypotenuse of the subfacet `f` when it is right at a corner by the exception's own angle test
+    /// (`|dot(u, w)| <= PLANAR_SNAP * max(|u|, |w|)` for the two edges at the corner): the edge opposite the corner.
+    fn hypotenuse(&self, f: [u32; 3]) -> Option<[u32; 2]> {
+        let snap = PLANAR_SNAP.length().value();
+        (0..3).find_map(|k| {
+            let [o, a, b] = [f[k], f[(k + 1) % 3], f[(k + 2) % 3]];
+            let (u, w) = (sub(self.pt(a), self.pt(o)), sub(self.pt(b), self.pt(o)));
+            (dot(u, w).abs() <= snap * norm(u).max(norm(w))).then(|| key2(a, b))
+        })
+    }
+
     /// Split the subfacet `f` (sorted node ids) at its circumcentre `c` (spec step 5). `Refused::Subsegments` when `c` is
     /// strictly inside the diametral ball of subsegments: split those instead. `Elsewhere` when `c` is not in the
     /// subfacet, or is on a subsegment. `Coincident` when `c` is within `COINCIDENT` of a node of `f`. `c` is on the
     /// subfacet's plane to `f64` rounding: when `orient3d` does not say so but `c` is strictly inside `f`, the facet is
     /// split all the same (the flood decides by `insphere_sos`, so no exact placement is needed). `Blocked` when a wall of
     /// another patch is on or past the point.
+    ///
+    /// A subfacet that is right at a corner has its circumcentre on its hypotenuse, an edge of the patch that `f64`
+    /// rounding puts on neither side of: the facet is split at the hypotenuse's midpoint as an edge split (see
+    /// [`Complex::split_edge`]) when that edge is no subsegment. On a subsegment it goes the circumcentre's way
+    /// (`Elsewhere`, and the caller splits the subsegment).
     pub(crate) fn split_subfacet(&mut self, f: [u32; 3]) -> Result<Steiner, Refused> {
+        match self.hypotenuse(f) {
+            Some(h) if !self.subsegments().contains(&h) => self.split_at(f, Some(h)),
+            _ => self.split_at(f, None),
+        }
+    }
+
+    /// Split the subfacet `f` (sorted node ids) at the midpoint of its edge `e`, an edge split: both walls on `e` are
+    /// open by construction, the point is a node of both and of each of their patches, and the cavity is seeded with
+    /// every tet around `e`, as the split of a subsegment is (step 4). `e` is no subsegment. The refusals are
+    /// [`Complex::split_subfacet`]'s, with the midpoint for the circumcentre.
+    pub(crate) fn split_edge(&mut self, f: [u32; 3], e: [u32; 2]) -> Result<Steiner, Refused> {
+        if !(f.contains(&e[0]) && f.contains(&e[1])) || self.subsegments().contains(&e) {
+            return Err(Refused::Failed);
+        }
+        self.split_at(f, Some(e))
+    }
+
+    /// The split of `f` at its circumcentre, or, with `edge`, at the midpoint of that edge of `f`.
+    fn split_at(&mut self, f: [u32; 3], edge: Option<[u32; 2]>) -> Result<Steiner, Refused> {
         let walled = self
             .store
             .tris
@@ -319,7 +355,13 @@ impl Complex {
             .copied()
             .find(|&t| key3(t) == f)
             .ok_or(Refused::Failed)?;
-        let c = self.circumcentre(f).ok_or(Refused::Failed)?;
+        let c = match edge {
+            Some([a, b]) => {
+                let (pa, pb) = (self.pt(a), self.pt(b));
+                [0, 1, 2].map(|d| (pa[d] + pb[d]) / 2.)
+            }
+            None => self.circumcentre(f).ok_or(Refused::Failed)?,
+        };
         let at = Point3 {
             x: Length::new(c[0]),
             y: Length::new(c[1]),
@@ -349,19 +391,28 @@ impl Complex {
             .ok_or(Refused::Failed)?;
         let tag = patch.tag.clone();
         let subs = self.subsegments();
-        let (found, place) = self.store.tri.place(at);
-        let open: Vec<[u32; 3]> = match place {
-            Place::Edge(e) if f.contains(&e[0]) && f.contains(&e[1]) && !subs.contains(&e) => self
-                .store
+        let open: Vec<[u32; 3]> = if let Some(e) = edge {
+            self.store
                 .tris
                 .iter()
                 .copied()
                 .filter(|t| t.contains(&e[0]) && t.contains(&e[1]))
-                .collect(),
-            _ if self.strictly_inside(f, c) => vec![walled],
-            _ => return Err(Refused::Elsewhere),
+                .collect()
+        } else {
+            let (_, place) = self.store.tri.place(at);
+            match place {
+                Place::Edge(e) if f.contains(&e[0]) && f.contains(&e[1]) && !subs.contains(&e) => {
+                    self.store
+                        .tris
+                        .iter()
+                        .copied()
+                        .filter(|t| t.contains(&e[0]) && t.contains(&e[1]))
+                        .collect()
+                }
+                _ if self.strictly_inside(f, c) => vec![walled],
+                _ => return Err(Refused::Elsewhere),
+            }
         };
-        let _ = found;
         let seed = self.tet_with(|v| open.iter().any(|w| w.iter().all(|y| v.contains(y))))?;
         self.insert(at, seed, &open)?;
         Ok(Steiner { at, tag })
@@ -675,6 +726,77 @@ mod tests {
         let before = bad_faces(&c);
         let s = c.split_subsegment([1, 2]).expect("the midpoint");
         assert!(within_coincident(&s.at, &pt(50., 50., 0.)));
+        check(&c, &before);
+    }
+
+    /// A 12.5 x 10 mm rectangle turned about z by (0.6, 0.8), 30 mm high: its coordinates are not dyadic, so a
+    /// circumcentre computed in `f64` is not on the midpoint of its hypotenuse. Each side face is three rows of
+    /// rectangles (a node on every vertical edge at z = 10 and 20), each cut from its lower left corner.
+    fn turned_prism() -> SurfaceMesh {
+        let (u, v) = ([0.6, 0.8], [-0.8, 0.6]);
+        let p0 = [1.1, 2.3];
+        let quad = [
+            p0,
+            [p0[0] + 12.5 * u[0], p0[1] + 12.5 * u[1]],
+            [
+                p0[0] + 12.5 * u[0] + 10. * v[0],
+                p0[1] + 12.5 * u[1] + 10. * v[1],
+            ],
+            [p0[0] + 10. * v[0], p0[1] + 10. * v[1]],
+        ];
+        // Nodes: the ring at z = 0 is 0..4, then z = 10, 20 and 30.
+        let mut nodes: Vec<[f64; 3]> = Vec::new();
+        for z in [0., 10., 20., 30.] {
+            nodes.extend(quad.iter().map(|q| [q[0], q[1], z]));
+        }
+        let cells: Vec<[usize; 4]> = (0..4)
+            .flat_map(|i| {
+                let j = (i + 1) % 4;
+                (0..3).map(move |r| [i + 4 * r, j + 4 * r, j + 4 * r + 4, i + 4 * r + 4])
+            })
+            .collect();
+        let tags: Vec<String> = (0..4)
+            .flat_map(|i| (0..3).map(move |_| format!("s{i}")))
+            .collect();
+        let mut faces: Vec<(&str, &[usize])> =
+            vec![("bottom", &[0, 1, 2, 3]), ("top", &[12, 13, 14, 15])];
+        faces.extend(tags.iter().zip(&cells).map(|(t, q)| (t.as_str(), &q[..])));
+        solid(&nodes, &faces)
+    }
+
+    // oracle: closed-form: the middle row of side face s0 is the rectangle from node 4 to node 9 (z = 10 to 20, 12.5 mm
+    // wide); its lower triangle (nodes 4, 5, 9) is right at node 5, so its hypotenuse is the cell's diagonal 4-9. Its legs
+    // are the 12.5 mm interior edge and a 10 mm vertical subsegment whose ball (radius 5) is 6.25 mm from the diagonal's
+    // midpoint, and the edges at z = 0 and 30 are 15 mm away, so nothing is encroached. The coordinates are not dyadic: the
+    // circumcentre computed in f64 is near the midpoint, not on it. The split is an edge split at the midpoint of the
+    // two nodes in f64: a node of both triangles on that diagonal, which become four.
+    #[test]
+    fn a_right_subfacet_splits_at_its_hypotenuses_midpoint_as_an_edge_split() {
+        let mut c = complex(&turned_prism());
+        let before = bad_faces(&c);
+        let nodes = c.store.tri.points.len();
+        let tris = |c: &Complex| -> Vec<[usize; 3]> {
+            c.patches
+                .iter()
+                .filter(|p| p.tag == "s0")
+                .flat_map(|p| p.triangles.clone())
+                .collect()
+        };
+        let f = tris(&c)
+            .into_iter()
+            .map(sorted)
+            .find(|&t| t == [4, 5, 9])
+            .expect("the middle row's lower triangle");
+        let rows = tris(&c).len();
+        let mid = [0, 1, 2].map(|k| (c.pt(4)[k] + c.pt(9)[k]) / 2.);
+        let s = c
+            .split_subfacet(f)
+            .expect("the hypotenuse's midpoint splits it");
+        assert_eq!(s.tag, "s0");
+        assert_eq!(xyz(s.at), mid, "the midpoint of the diagonal, exactly");
+        let after = tris(&c);
+        assert_eq!(after.len(), rows + 2);
+        assert_eq!(after.iter().filter(|t| t.contains(&nodes)).count(), 4);
         check(&c, &before);
     }
 }

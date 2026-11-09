@@ -117,14 +117,32 @@ does).
      subsegments and of every patch incident to the subsegment. Every subfacet incident to the subsegment is split in two
      by it, the new point being on their common edge.
 5. **A subfacet split** puts the point at the circumcentre `c` of the subfacet in its plane (computed in `f64`). It is
-   on the wall by construction, not by a predicate's answer: the insertion floods both sides of that one wall (the
-   other walls stay walls). If `c` is outside the subfacet's patch, or strictly inside the diametral ball of a
-   subsegment, the subfacet is not split: the subsegments that `c` encroaches (or, for `c` outside the patch, the first
-   outline subsegment crossed on the way from the subfacet's centroid toward `c`) are split instead (step 4), and the
-   subfacet goes back on the queue. The patch keeps the tag; its triangles become the faces of the flooded cavity on that
-   wall. In-plane Delaunayhood of a patch is not required for validity (the flood makes it the in-plane Delaunay
-   triangulation when nothing encroaches a subfacet); where a flip would restore it, the decision is `insphere` with a
-   tet apex off the plane, never a new `incircle` (a sphere through a plane's circumcircle meets the plane in it).
+   on the wall by construction, not by a predicate's answer: the cavity starts with both tets across the subfacet
+   (ghosts included), and the insertion floods both sides of that one wall (the other walls stay walls). The wall
+   surface must stay a surface: the fan of the new faces around the point must hold each edge from the point in
+   exactly two faces, and no face of it may hold both ends of an edge that two open walls share; a point whose fan
+   does not is refused as blocked (nothing changes), as is one whose open walls are not star-shaped from it.
+   - A subfacet that is **right at a corner** by the exception's own angle test (`|dot(u, w)| <= PLANAR_SNAP *
+     max(|u|, |w|)` for the two edges at that corner) has its circumcentre on its hypotenuse, which `f64` rounding
+     puts on neither side of the plane or the edge. It is split at the hypotenuse's midpoint as an **edge split**: both
+     subfacets on that edge are split in two, both walls are opened by construction, and the cavity is seeded with
+     every tet around the edge, as step 4 does for a subsegment. When the hypotenuse is itself a subsegment, the
+     circumcentre is its midpoint and the subsegment is split (step 4).
+   - If `c` is outside the subfacet's patch, or strictly inside the diametral ball of a subsegment, the subfacet is not
+     split: the subsegments that `c` encroaches are split instead (step 4), and the subfacet goes back on the queue.
+     For `c` outside the patch, the first outline subsegment crossed on the way from the subfacet's centroid toward `c`
+     decides: when the ray leaves the patch exactly at a node of the outline (within `COINCIDENT` of it), no subsegment
+     is crossed, nothing is split and the subfacet is dropped (halving a subsegment that ends at the node never moves
+     the crossing); when that subsegment is an edge of the subfacet it is split (step 4); when it is not (a sliver
+     whose circumcentre is far outside its patch), the subfacet's **longest edge** is split instead, as an edge split
+     (a subsegment as step 4 says), so every split changes the subfacet.
+   - A split that is blocked by walls (the point is on or past them, or the fan is refused as above) splits the walls it
+     encroaches, never the others: a wall in the blocked set that no vertex encroaches is left alone.
+
+   The patch keeps the tag; its triangles become the faces of the flooded cavity on that wall. In-plane Delaunayhood of
+   a patch is not required for validity (the flood makes it the in-plane Delaunay triangulation when nothing encroaches
+   a subfacet); where a flip would restore it, the decision is `insphere` with a tet apex off the plane, never a new
+   `incircle` (a sphere through a plane's circumcircle meets the plane in it).
 6. **Termination.** With `bound > 2` and a complex with no input angle below 90° (a dihedral between two facets, an angle
    between two segments), Shewchuk 1998 and CDS ch. 8 prove that the algorithm halts: each inserted point `p` has an
    *insertion radius* `r(p)` (the distance to the nearest earlier vertex when it was inserted), and the chain from a bad

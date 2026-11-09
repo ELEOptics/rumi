@@ -19,7 +19,7 @@ use crate::constrained::Walled;
 use crate::recover::{Steiner, carve};
 use crate::subdivide::{Complex, Refused};
 use crate::triangulation::TetId;
-use crate::{Recovered, TetError};
+use crate::{Recovered, TetError, within_coincident};
 
 /// The region of every tet (spec E4-07).
 const REGION: &str = "solid";
@@ -139,6 +139,43 @@ fn edge_range(p: [V3; 4]) -> (f64, f64) {
     range
 }
 
+/// The first of the `edges` (node pair and ends) that the segment from `g` to `c` crosses, `None` when it crosses
+/// none or meets the first at one of its ends (a node: it is shared with another subsegment, which the segment
+/// meets too, and halving either never moves the crossing).
+fn first_crossing(g: V3, c: V3, edges: &[([u32; 2], V3, V3)]) -> Option<[u32; 2]> {
+    let d = sub(c, g);
+    let mut best: Option<(f64, [u32; 2])> = None;
+    for &(s, a, b) in edges {
+        let e = sub(b, a);
+        let de = cross(d, e);
+        let n2 = dot(de, de);
+        if n2 == 0. {
+            continue;
+        }
+        let w = sub(a, g);
+        let t = dot(cross(w, e), de) / n2;
+        let u = dot(cross(w, d), de) / n2;
+        if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&u) && best.is_none_or(|(bt, _)| t < bt) {
+            best = Some((t, s));
+        }
+    }
+    let (t, s) = best?;
+    let at = point([0, 1, 2].map(|k| g[k] + t * d[k]));
+    let ends = edges.iter().find(|e| e.0 == s).map(|e| [e.1, e.2])?;
+    if ends.iter().any(|&q| within_coincident(&at, &point(q))) {
+        return None;
+    }
+    Some(s)
+}
+
+fn point(q: V3) -> Point3 {
+    Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(q[2]),
+    }
+}
+
 /// The refinement's state: the store and patches, the queues of spec step 2 and the points reported so far.
 struct Driver {
     c: Complex,
@@ -160,6 +197,27 @@ struct Driver {
 }
 
 impl Driver {
+    /// The state before the first item: the walls and subsegments of `recovered`, nothing queued.
+    fn new(recovered: &Recovered, bound: f64, max_edge: Option<f64>, max_nodes: usize) -> Self {
+        let mut d = Driver {
+            c: Complex::new(recovered),
+            bound,
+            max_edge,
+            max_nodes,
+            steiner: Vec::new(),
+            segs: HashSet::new(),
+            walls: HashSet::new(),
+            seg_q: Vec::new(),
+            seg_in: HashSet::new(),
+            facet_q: Vec::new(),
+            facet_in: HashSet::new(),
+            tet_q: Vec::new(),
+            interior: None,
+        };
+        d.refresh_walls();
+        d
+    }
+
     fn pt(&self, v: u32) -> V3 {
         xyz(&self.c.store.tri.points[v as usize])
     }
@@ -344,27 +402,12 @@ impl Driver {
         let [pa, pb, pc] = f.map(|v| self.pt(v));
         let (centre, _) = circumcircle([pa, pb, pc])?;
         let g = [0, 1, 2].map(|d| (pa[d] + pb[d] + pc[d]) / 3.);
-        let d = sub(centre, g);
-        let mut best: Option<(f64, [u32; 2])> = None;
-        for (s, _) in uses.into_iter().filter(|&(_, n)| n == 1) {
-            let [a, b] = s.map(|v| self.pt(v));
-            let e = sub(b, a);
-            let de = cross(d, e);
-            let n2 = dot(de, de);
-            if n2 == 0. {
-                continue;
-            }
-            let w = sub(a, g);
-            let t = dot(cross(w, e), de) / n2;
-            let u = dot(cross(w, d), de) / n2;
-            if (0. ..=1.).contains(&t)
-                && (0. ..=1.).contains(&u)
-                && best.is_none_or(|(bt, _)| t < bt)
-            {
-                best = Some((t, s));
-            }
-        }
-        best.map(|(_, s)| s)
+        let edges: Vec<([u32; 2], V3, V3)> = uses
+            .into_iter()
+            .filter(|&(_, n)| n == 1)
+            .map(|(s, _)| (s, self.pt(s[0]), self.pt(s[1])))
+            .collect();
+        first_crossing(g, centre, &edges)
     }
 
     /// Split subfacet `f` (spec step 5): at its circumcentre, else the subsegments that are in the way. Whether a
@@ -387,7 +430,7 @@ impl Driver {
             }
             Err(Refused::Elsewhere) => {
                 if let Some(s) = self.outline_crossing(f) {
-                    any = self.split_seg(s)?;
+                    any = self.split_crossed(f, s)?;
                 }
             }
             Err(Refused::Blocked(e)) => {
@@ -395,15 +438,62 @@ impl Driver {
                     any |= self.split_seg(s)?;
                 }
                 if !any && depth == 0 {
-                    for g in e.subfacets.into_iter().filter(|&g| g != f) {
-                        any |= self.split_facet(g, 1)?;
-                    }
+                    let others = e.subfacets.into_iter().filter(|&g| g != f).collect();
+                    any |= self.split_walls(others)?;
                 }
             }
             Err(Refused::Coincident | Refused::Failed) => {}
         }
         if any {
             self.push_facet(f);
+        }
+        Ok(any)
+    }
+
+    /// `f`'s circumcentre is beyond the outline subsegment `s`, the first its centroid's ray crosses (spec step 5).
+    /// When `s` is an edge of `f`, split it. Else `f` is a sliver whose circumcentre is far outside its patch, and halving
+    /// a subsegment it does not touch never changes it: split `f`'s longest edge instead, as an edge split (a subsegment
+    /// is split as step 4 says, an interior edge at its midpoint with both walls on it). Whether a point went in.
+    fn split_crossed(&mut self, f: [u32; 3], s: [u32; 2]) -> Result<bool, TetError> {
+        if s.iter().all(|v| f.contains(v)) {
+            return self.split_seg(s);
+        }
+        let e = [[f[0], f[1]], [f[0], f[2]], [f[1], f[2]]]
+            .into_iter()
+            .max_by(|&a, &b| {
+                let len = |[u, v]: [u32; 2]| dist(self.pt(u), self.pt(v));
+                len(a).total_cmp(&len(b))
+            })
+            .expect("three edges");
+        if self.segs.contains(&e) {
+            return self.split_seg(e);
+        }
+        self.room()?;
+        match self.c.split_edge(f, e) {
+            Ok(st) => {
+                self.committed(st);
+                Ok(true)
+            }
+            Err(Refused::Subsegments(hit)) => {
+                let mut any = false;
+                for h in hit {
+                    any |= self.split_seg(h)?;
+                }
+                Ok(any)
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Split each of the blocked set `walls` that is still a wall and that a vertex encroaches (one level deeper than the
+    /// split that was blocked): a wall that nothing encroaches is no reason to split.
+    /// Whether a point went in.
+    fn split_walls(&mut self, walls: Vec<[u32; 3]>) -> Result<bool, TetError> {
+        let mut any = false;
+        for g in walls {
+            if self.walls.contains(&g) && self.facet_encroached(g) {
+                any |= self.split_facet(g, 1)?;
+            }
         }
         Ok(any)
     }
@@ -523,22 +613,12 @@ pub fn refine(
     if faces > 0 {
         return Err(TetError::NotDelaunay { faces });
     }
-    let mut d = Driver {
-        c: Complex::new(recovered),
-        bound: bound.value().value(),
-        max_edge: max_edge.map(Length::value),
+    let mut d = Driver::new(
+        recovered,
+        bound.value().value(),
+        max_edge.map(Length::value),
         max_nodes,
-        steiner: Vec::new(),
-        segs: HashSet::new(),
-        walls: HashSet::new(),
-        seg_q: Vec::new(),
-        seg_in: HashSet::new(),
-        facet_q: Vec::new(),
-        facet_in: HashSet::new(),
-        tet_q: Vec::new(),
-        interior: None,
-    };
-    d.refresh_walls();
+    );
     let mut segs: Vec<[u32; 2]> = d.segs.iter().copied().collect();
     segs.sort_unstable();
     for s in segs {
@@ -711,5 +791,153 @@ mod tests {
             let e = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(l)), 100).unwrap_err();
             assert!(matches!(e, TetError::InvalidBound { .. }), "{l}: {e:?}");
         }
+    }
+
+    fn driver(r: &crate::Recovered) -> Driver {
+        Driver::new(r, DEFAULT_RADIUS_EDGE.value().value(), None, 1000)
+    }
+
+    /// A 40 x 40 x 10 mm slab on an octagonal outline (a node every 20 mm). Its top face holds a sliver (14, 20), (24, 20),
+    /// (19, 20.2); the bottom is a fan from its centre.
+    fn slab() -> SurfaceMesh {
+        let ring = [
+            (0., 0.),
+            (20., 0.),
+            (40., 0.),
+            (40., 20.),
+            (40., 40.),
+            (20., 40.),
+            (0., 40.),
+            (0., 20.),
+        ];
+        // Nodes: the ring at z = 0 (0..8), the ring at z = 10 (8..16), the bottom centre (16), the sliver's corners (17..20).
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, 10.)));
+        nodes.push(pt(20., 20., 0.));
+        nodes.extend([(14., 20.), (24., 20.), (19., 20.2)].map(|(x, y)| pt(x, y, 10.)));
+        let b = |i: usize| i + 8;
+        let (q1, q2, q3) = (17, 18, 19);
+        let top = [
+            [b(0), b(1), q1],
+            [b(1), q2, q1],
+            [b(1), b(2), q2],
+            [b(2), b(3), q2],
+            [b(3), q3, q2],
+            [b(3), b(4), q3],
+            [b(4), b(5), q3],
+            [b(5), q1, q3],
+            [b(5), b(6), q1],
+            [b(6), b(7), q1],
+            [b(7), b(0), q1],
+            [q1, q2, q3],
+        ]
+        .map(|t| {
+            let [a, bb, c] = t.map(|i| xy(&nodes[i]));
+            if (bb.0 - a.0) * (c.1 - a.1) - (bb.1 - a.1) * (c.0 - a.0) > 0. {
+                t
+            } else {
+                [t[0], t[2], t[1]]
+            }
+        });
+        let bottom: Vec<[usize; 3]> = (0..8).map(|i| [16, (i + 1) % 8, i]).collect();
+        let mut side = Vec::new();
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            side.push([i, j, j + 8]);
+            side.push([i, j + 8, i + 8]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), top.to_vec()),
+                ("bottom".to_string(), bottom),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec![
+                "top".to_string(),
+                "bottom".to_string(),
+                "side".to_string(),
+            ]],
+            genus: vec![0],
+        }
+    }
+
+    fn xy(q: &Point3) -> (f64, f64) {
+        (q.x.value(), q.y.value())
+    }
+
+    /// The patch triangle of `tag` whose nodes are at these (x, y).
+    fn triangle_at(r: &crate::Recovered, tag: &str, at: [(f64, f64); 3]) -> [u32; 3] {
+        let patch = r.patches.iter().find(|p| p.tag == tag).expect("a patch");
+        patch
+            .triangles
+            .iter()
+            .map(|t| sorted3(t.map(|i| i as u32)))
+            .find(|t| {
+                at.iter()
+                    .all(|&a| t.iter().any(|&v| xy(&r.mesh.nodes[v as usize]) == a))
+            })
+            .expect("the triangle")
+    }
+
+    // oracle: closed-form: the sliver (20, 0), (24, 20), (19, 20.2) has its longest edge (20, 0)-(24, 20), an interior edge
+    // of the top face, with midpoint (22, 10, 10). When the ray from its centroid crosses the outline subsegment
+    // (40, 20)-(40, 40), which is not an edge of the sliver, the sliver's longest edge is split there (an edge split, in
+    // the sliver and its neighbour), not the subsegment it does not touch.
+    #[test]
+    fn a_sliver_whose_ray_crosses_a_subsegment_that_is_not_its_edge_splits_its_longest_edge() {
+        let s = slab();
+        let r = recover(&s, &[]).expect("the slab recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
+        let crossed = [11, 12]; // the outline subsegment (40, 20)-(40, 40) at z = 10
+        let segs = d.segs.clone();
+        assert!(!f.contains(&crossed[0]) || !f.contains(&crossed[1]));
+        assert!(d.split_crossed(f, crossed).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].at, pt(22., 10., 10.));
+        assert_eq!(d.steiner[0].tag, "top");
+        assert!(
+            segs.iter().all(|s| d.segs.contains(s)),
+            "a subsegment was split"
+        );
+    }
+
+    // oracle: closed-form: the slab's recovered faces are Delaunay in the plane, so no vertex is in the equatorial ball of
+    // any wall (no tet has an apex inside one); a blocked set of such walls (what the unseen fallback of the on-wall
+    // insertion makes of every wall in a cavity) splits none of them.
+    #[test]
+    fn a_blocked_split_splits_only_the_walls_the_point_encroaches() {
+        let s = slab();
+        let r = recover(&s, &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let mut walls: Vec<[u32; 3]> = d.walls.iter().copied().collect();
+        walls.sort_unstable();
+        assert!(walls.iter().all(|&f| !d.facet_encroached(f)));
+        let before = d.c.store.tri.points.len();
+        assert!(!d.split_walls(walls).expect("it splits none"));
+        assert_eq!(d.c.store.tri.points.len(), before);
+        assert!(d.steiner.is_empty());
+    }
+
+    // oracle: closed-form: the square (0, 0), (4, 0), (4, 4), (0, 4): the segment from (2, 2) to (6, 6) leaves it exactly at
+    // the corner (4, 4), where it meets both subsegments that end there (no first crossing, so none); the segment from
+    // (2, 1) to (6, 1) crosses the edge x = 4 at (4, 1).
+    #[test]
+    fn a_ray_through_an_outline_node_crosses_no_subsegment() {
+        let corners = [[0., 0., 0.], [4., 0., 0.], [4., 4., 0.], [0., 4., 0.]];
+        let edges: Vec<([u32; 2], V3, V3)> = (0..4)
+            .map(|i| {
+                let j = (i + 1) % 4;
+                ([i as u32, j as u32], corners[i], corners[j])
+            })
+            .collect();
+        assert_eq!(first_crossing([2., 2., 0.], [6., 6., 0.], &edges), None);
+        assert_eq!(
+            first_crossing([2., 1., 0.], [6., 1., 0.], &edges),
+            Some([1, 2])
+        );
     }
 }

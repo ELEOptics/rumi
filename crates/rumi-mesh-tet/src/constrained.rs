@@ -175,7 +175,11 @@ impl Store {
     /// crossed, but on a non-convex solid the flood can reach both tets of one by another path: that swallowed wall is
     /// refused as unseen. `seed` is a finite tet with `p` in its closure, or any tet of the cavity. The refusal is
     /// `insert_walled`'s for the walls `p` does not see strictly (it is on or past them), with no ball test: a split
-    /// point may encroach walls, which the queue then splits. A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
+    /// point may encroach walls, which the queue then splits. The cavity starts with every tet around the split element
+    /// (both tets across each open wall, ghosts included, and every tet around an edge two open walls share): `p` is on
+    /// it only up to rounding. The fan must be a surface (each edge from `p` in exactly two faces, no face holding both ends
+    /// of an edge two open walls share): else the open walls are not star-shaped from `p`, and the refusal names them.
+    /// A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
     /// triangle `(x, a, b)` whose `a` and `b` are coplanar with an open wall and are nodes of the open walls, wound as
     /// that wall.
     // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
@@ -213,8 +217,26 @@ impl Store {
                 Orientation::Zero => conflicts(tri, tet.adj[3], p, x),
             }
         };
-        let mut in_cavity: HashSet<TetId> = HashSet::from([seed]);
+        // The cavity starts with every tet around the split element, by construction, not by `insphere_sos`: both tets
+        // across each open wall (ghosts included), and, when the open walls (two or more) share one edge, every tet around
+        // that edge, the edge the point splits. The point is on it only up to rounding, and a ring tet it misses would keep
+        // the edge. (A set grown by the caller's retry has no common edge, and the flood decides.)
+        let shared: Vec<u32> = open.iter().skip(1).fold(
+            open.iter().next().map_or(Vec::new(), |w| w.to_vec()),
+            |acc, w| acc.into_iter().filter(|v| w.contains(v)).collect(),
+        );
+        let edge = (open.len() > 1 && shared.len() == 2).then_some(shared);
         let mut cavity = vec![seed];
+        for (id, t) in tri.tets.iter().enumerate() {
+            let across = (0..4).any(|i| open.contains(&facet(t.v, i)));
+            let around = edge
+                .as_ref()
+                .is_some_and(|e| e.iter().all(|v| t.v.contains(v)));
+            if (across || around) && id as TetId != seed {
+                cavity.push(id as TetId);
+            }
+        }
+        let mut in_cavity: HashSet<TetId> = cavity.iter().copied().collect();
         let mut k = 0;
         while k < cavity.len() {
             let t = tri.tets[cavity[k] as usize];
@@ -301,6 +323,7 @@ impl Store {
         {
             return Err(Walled::Coincident(v));
         }
+        let backup = tri.clone();
         tri.points.push(p);
         retriangulate(tri, x, &cavity, &boundary);
         // The fan: the new faces `(x, a, b)` in the plane of an open wall, over nodes of the open walls.
@@ -318,6 +341,7 @@ impl Store {
         };
         let mut fan: Vec<([u32; 3], [u32; 3])> = Vec::new();
         let mut seen = HashSet::new();
+        let mut ambiguous = false;
         for tet in self
             .tri
             .tets
@@ -343,14 +367,14 @@ impl Store {
                 if !nodes.contains(&a) || !nodes.contains(&b) {
                     continue;
                 }
-                let Some(&w) = old.iter().find(|w| {
-                    let [pa, pb, pc] = w.map(|v| pts[v as usize]);
-                    [a, b]
-                        .iter()
-                        .all(|&v| orient3d(pa, pb, pc, pts[v as usize]) == Orientation::Zero)
-                }) else {
+                // By membership, not by `orient3d`: the point is on the open wall by construction, and a point that
+                // is off its plane by rounding makes near-flat tets whose faces `orient3d` would not call coplanar.
+                let mut owners = old.iter().filter(|w| w.contains(&a) && w.contains(&b));
+                let Some(&w) = owners.next() else {
                     continue;
                 };
+                // An edge of two open walls that stays an edge: the tets around it are not all in the cavity.
+                ambiguous |= owners.next().is_some();
                 let t = if dot(normal([x, a, b]), normal(w)) > 0. {
                     [x, a, b]
                 } else {
@@ -359,6 +383,17 @@ impl Store {
                 fan.push((sorted(w), t));
             }
         }
+        // The fan replaces the open walls in the wall surface, so it has to be a surface itself: each edge from the point
+        // in two faces. Else the open walls are not star-shaped from the point, or an edge of two of them is left in
+        // the triangulation: refuse, naming the open walls, and restore the triangulation.
+        let faces: Vec<[u32; 3]> = fan.iter().map(|&(_, t)| t).collect();
+        if ambiguous || !fan_is_surface(x, &faces) {
+            self.tri = backup;
+            let mut e = Encroached::default();
+            e.subfacets.extend(open.iter().copied());
+            e.subfacets.sort_unstable();
+            return Err(Walled::Refused(e));
+        }
         self.tris.retain(|t| !open.contains(&sorted(*t)));
         self.tris.extend(fan.iter().map(|&(_, t)| t));
         Ok(Fan {
@@ -366,6 +401,17 @@ impl Store {
             replaced: fan,
         })
     }
+}
+
+/// Whether the `faces` around the new node `x` make a surface: every node they share with `x` is in exactly two of them.
+fn fan_is_surface(x: u32, faces: &[[u32; 3]]) -> bool {
+    let mut spokes: HashMap<u32, usize> = HashMap::new();
+    for f in faces {
+        for &v in f.iter().filter(|&&v| v != x) {
+            *spokes.entry(v).or_default() += 1;
+        }
+    }
+    spokes.values().all(|&n| n == 2)
 }
 
 /// How the walk ended.
@@ -844,5 +890,16 @@ mod tests {
         }
         let report = mesh.validate();
         assert!(report.is_pass(), "{report}");
+    }
+    // oracle: closed-form: a fan whose spokes are each in two faces is a surface; one with a spoke in four faces
+    // (four fan faces on one edge, a set of open walls that is not star-shaped from the point) is not.
+    #[test]
+    fn a_fan_is_a_surface_when_every_spoke_is_in_two_faces() {
+        let x = 9;
+        let star = [[x, 0, 1], [x, 1, 2], [x, 2, 0]];
+        assert!(fan_is_surface(x, &star));
+        let four = [[x, 0, 1], [x, 0, 2], [x, 0, 3], [x, 0, 4]];
+        assert!(!fan_is_surface(x, &four));
+        assert!(!fan_is_surface(x, &star[..2]));
     }
 }
