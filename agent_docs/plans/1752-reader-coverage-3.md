@@ -100,7 +100,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 | O2 | A sphere pole patch reads (case A) | given `fixtures/step/octant.step` (Gmsh `occ` sphere octant), when `rumi_step::read` at `IMPORT_BOOLEAN`, then its face and edge counts, bbox, area and volume match `step_import`'s records within `MASS_OCCT_REL` and `ORACLE_BBOX`, and `validate()` passes | `reference` OCCT through `step_import`, recorded | `rumi-step/tests/fixtures.rs::octant_matches_the_oracle` |
 | O3 | A cylinder face split at `u = 0` (B), a closure gap within the declared uncertainty (C) and a B-spline band of two inner bounds (D) read | the same, on `seam_fillet.step`, `closure_gap.step` and `band.step` | `reference` OCCT, recorded | `fixtures.rs::{seam_fillet,closure_gap,band}_matches_the_oracle` |
 | O4 | Every solid read carries its declared uncertainty (`StepSolid::declared: Option<DistTol>`) and what `build()` widened (`StepSolid::widened: Vec<rumi_brep::Widened>`, largest `to` first); an entry past `declared` is the notice; `read` refuses an edge past the declared value, and `read_healed` reads it (ADR-0041, `healed-apart`) | given `fixtures/step/beyond.step` (a 10 mm cube declaring 5e-3 mm, one top B-spline edge's curve offset 1.5 × 5e-3 mm normal to its planar face, scripted), when `read_healed` at `IMPORT_BOOLEAN`, then it reads, `widened[0]` is that edge with `to` 7.5e-3 mm (within `ORACLE_BBOX`), past `declared`, and `bar.step`'s `widened` through `read` is empty; when `read` on `beyond.step`, then it refuses `PcurveFit` | `closed-form` the scripted offset; `reference` OCCT for the cube's mass | `rumi-step/tests/report.rs::{the_report_ranks_the_offset_edge_first,read_refuses_an_edge_past_the_declared_value}` |
-| O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | given `RUMI_CORPUS` on the 33 files, re-recorded, when the corpus test runs, then roadmap Facts carries the date, machine, Gmsh version, the matched count, every remaining first refusal and each matched file's print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (`none widened` when empty), and says whether R5's 90% is met | `measurement` the scoreboard print | (Facts) |
+| O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | given `RUMI_CORPUS` on the 33 files, re-recorded, when the corpus test runs, then roadmap Facts carries the date, machine, Gmsh version, the matched count, every remaining first refusal and each matched file's print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/max(u, IMPORT_BOOLEAN)>×)` (`declared none` when no solid declares one, CR [#1890]; `none widened` when empty), and says whether R5's 90% is met | `measurement` the scoreboard print | (Facts) |
 
 O4 was written for the rule the plan proposed (`bounded`, `k` = 2). ADR-0041 decided `healed-apart` ([#1771]), and CR
 [#1864] (the user's `accept` on [#1865]) rewrote O4 to it: no `k`, `read` keeps ADR-0037's ceiling, `read_healed` has
@@ -231,6 +231,8 @@ holds the final rate. Proves: O4, O5
 | [#1887] | CR [#1881] (review M3 round 1, finding 3): `fixtures/README.md` says `read` refuses both `beyond` files and `read_healed` reads both | the CR's sentence in place because the line is the fixture's description; considered a pointer to ADR-0041, which leaves the wrong sentence | `fixtures/README.md` | none (doc) |  |
 | [#1888] | CR [#1880] (review M3 round 1, finding 2): roadmap Facts re-records row AA's final scoreboard on all 33 files after [#1883] (FTC 6 ap242-e2 is `read`'s `ToleranceAboveCeiling`, no panic) | the paragraph re-recorded in place because Facts holds one final run; considered a correction paragraph, which leaves two | `agent_docs/roadmap.md` | none (measurement) | [#1883], [#1885] |
 | [#1889] | CR [#1882] (review M3 round 1, finding 4): M3's heading and Demo state `healed-apart` | the plan file is the orchestrator's, fixed in the commit that files it, as [#1858] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) |  |
+| [#1892] | Backlog (review M3 round 2, finding 3): the far-end test checks both routes return as many solids and names the pair on failure; the widened-list test's tautological equality reworded or dropped | an added assert and a message because a count mismatch is the one way the metamorphic test passes vacuously; considered leaving it | `crates/rumi-step/src/topology.rs` (tests) | the two tests, hardened (this plan's own, not on `main`) | [#1884] |
+| [#1893] | CR [#1890] (review M3 round 2, finding 1): O5 states the print line as [#1885] built it | the plan file is the orchestrator's, fixed in the commit that files it, as [#1889] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) |  |
 
 ## Risks and spikes
 
@@ -314,6 +316,8 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 [#1877] (user): continue
 - 2026-11-09 headless: review M3 round 1, 4 blocking (row: Split, CR triage, commit order, wave dispatch). CR [#1879] accepted as [#1883]: [#1866]'s unbounded ceiling also unbounds `closure_limit()`, so `periodic_trims`' far-end retry never runs on `read_healed` and loops reverse (the cause of [#1874]'s mass failure). CR [#1880] accepted as [#1888]: Facts misrecords FTC 6 ap242-e2, re-recorded after [#1883]. CR [#1881] accepted as [#1887] (fixtures README, not Core). CR [#1882] accepted as [#1889]: M3's heading and Demo, fixed in this commit.
 - 2026-11-09 headless: backlog [#1884], [#1885] and [#1886] into M3 (row: milestone acceptance within the plan): each is one file this milestone changed, its fix stated in the finding.
+- 2026-11-09 headless: review M3 round 2, 1 blocking; every carried CR resolved (row: Split, CR triage, commit order, wave dispatch). CR [#1890] accepted as [#1893]: O5's print-line text follows [#1885]'s `declared none` and floored ratio. O5's oracle (the measurement) is unchanged. Fixed in this commit.
+- 2026-11-09 headless: backlog [#1892] into M3 (row: milestone acceptance within the plan): two of this milestone's tests in `topology.rs`, the fix stated. [#1891] (`solid()`'s tuple) stays a plain issue: optional, and not smaller.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -427,3 +431,7 @@ holds the final rate. Proves: O4, O5
 [#1887]: https://github.com/ELEOptics/rumi/issues/1887
 [#1888]: https://github.com/ELEOptics/rumi/issues/1888
 [#1889]: https://github.com/ELEOptics/rumi/issues/1889
+[#1890]: https://github.com/ELEOptics/rumi/issues/1890
+[#1891]: https://github.com/ELEOptics/rumi/issues/1891
+[#1892]: https://github.com/ELEOptics/rumi/issues/1892
+[#1893]: https://github.com/ELEOptics/rumi/issues/1893
