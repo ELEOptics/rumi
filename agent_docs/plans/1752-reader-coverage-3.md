@@ -233,6 +233,7 @@ holds the final rate. Proves: O4, O5
 | [#1889] | CR [#1882] (review M3 round 1, finding 4): M3's heading and Demo state `healed-apart` | the plan file is the orchestrator's, fixed in the commit that files it, as [#1858] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) |  |
 | [#1892] | Backlog (review M3 round 2, finding 3): the far-end test checks both routes return as many solids and names the pair on failure; the widened-list test's tautological equality reworded or dropped | an added assert and a message because a count mismatch is the one way the metamorphic test passes vacuously; considered leaving it | `crates/rumi-step/src/topology.rs` (tests) | the two tests, hardened (this plan's own, not on `main`) | [#1884] |
 | [#1893] | CR [#1890] (review M3 round 2, finding 1): O5 states the print line as [#1885] built it | the plan file is the orchestrator's, fixed in the commit that files it, as [#1889] was | `agent_docs/plans/1752-reader-coverage-3.md` | none (plan) |  |
+| [#1894] | Backlog (review M3 round 3, finding 1): the far-end test asserts the fixture has solids | one assert because an empty list is the last way the metamorphic test passes vacuously; considered leaving it | `crates/rumi-step/src/topology.rs` (tests) | `topology.rs::read_healed_retries_a_rim_from_the_far_end_as_read_does` (hardened) | [#1892] |
 
 ## Risks and spikes
 
@@ -318,6 +319,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 headless: backlog [#1884], [#1885] and [#1886] into M3 (row: milestone acceptance within the plan): each is one file this milestone changed, its fix stated in the finding.
 - 2026-11-09 headless: review M3 round 2, 1 blocking; every carried CR resolved (row: Split, CR triage, commit order, wave dispatch). CR [#1890] accepted as [#1893]: O5's print-line text follows [#1885]'s `declared none` and floored ratio. O5's oracle (the measurement) is unchanged. Fixed in this commit.
 - 2026-11-09 headless: backlog [#1892] into M3 (row: milestone acceptance within the plan): two of this milestone's tests in `topology.rs`, the fix stated. [#1891] (`solid()`'s tuple) stays a plain issue: optional, and not smaller.
+- 2026-11-09 headless: review M3 round 3, 0 blocking; backlog [#1894] into M3 (row: milestone acceptance within the plan): one assert in a test this milestone added. M3 is reviewed again after it lands.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -435,3 +437,4 @@ holds the final rate. Proves: O4, O5
 [#1891]: https://github.com/ELEOptics/rumi/issues/1891
 [#1892]: https://github.com/ELEOptics/rumi/issues/1892
 [#1893]: https://github.com/ELEOptics/rumi/issues/1893
+[#1894]: https://github.com/ELEOptics/rumi/issues/1894
