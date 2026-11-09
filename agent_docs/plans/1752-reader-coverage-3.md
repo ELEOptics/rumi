@@ -299,6 +299,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: CR [#1863] accepted, [#1765] re-scoped (row: Split, CR triage, commit order, wave dispatch): its Files gain `crates/rumi-step/src/summary.rs`, whose test `StepSolid` literal needs the two new fields. Test-only, no assertion changes, not Core.
 - 2026-11-09 [#1865] (user): accept
 - 2026-11-09 headless: CR [#1864] accepted on [#1865]'s `accept` (row: changing an oracle or acceptance test, user: decided on [#1865]). O4, Non-goals, Constraints and Decisions rewritten to ADR-0041's `healed-apart`; [#1798] absorbed; [#1766] closed as superseded; [#1767] re-scoped to the two O4 test rewrites and the healed column. Fix item [#1866] added before [#1767] (row: Split, CR triage, commit order, wave dispatch): ADR-0041 and spec E3-06:43 give `read_healed` no edge ceiling, but `topology.rs:293` still gives it `read`'s, so O4's rewritten first test cannot pass without it. Spec E3-10:76 still says `read_healed` builds with ceiling `import` (an approved spec, Core): [#1866] reports it as a stale doc.
+- 2026-11-09 [#1868] (user): accept
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -394,3 +395,4 @@ holds the final rate. Proves: O4, O5
 [#1865]: https://github.com/ELEOptics/rumi/issues/1865
 [#1864]: https://github.com/ELEOptics/rumi/issues/1864
 [#1866]: https://github.com/ELEOptics/rumi/issues/1866
+[#1868]: https://github.com/ELEOptics/rumi/issues/1868
