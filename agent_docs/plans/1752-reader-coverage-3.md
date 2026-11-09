@@ -304,6 +304,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 [#1868] (user): accept
 - 2026-11-09 headless: CR [#1867] accepted on [#1868]'s `accept` as [#1871] in M3, after [#1866] so the spec states the built ceiling (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-09 headless: [#1768]'s run gives 24 of 32 (75%), so R5's 90% is not met. FTC 6 ap242-e2 now reads, but its face 17 fails brep mass ([#1874], backlog) and the panic stops the scoreboard. CR [#1875] (scoreboard, test code only, keeps every invariant) accepted as [#1876] in M3 (row: Split, CR triage, commit order, wave dispatch). The AA / R5 kill criterion goes to the user.
+- 2026-11-09 [#1877] (user): continue
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -405,3 +406,4 @@ holds the final rate. Proves: O4, O5
 [#1874]: https://github.com/ELEOptics/rumi/issues/1874
 [#1875]: https://github.com/ELEOptics/rumi/issues/1875
 [#1876]: https://github.com/ELEOptics/rumi/issues/1876
+[#1877]: https://github.com/ELEOptics/rumi/issues/1877
