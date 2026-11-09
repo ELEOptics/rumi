@@ -251,6 +251,7 @@ Proves: O3
 - 2026-11-08 headless: CR [#1847] accepted through [#1848]. The answer gave no letter, so it is read as letter C, the one the `accept` Options row describes and recommends. [#1824] is re-scoped to an exactly representable hexagonal prism and unblocked. [#1826] also stops `split_facet`'s depth-1 `Blocked` branch splitting the walls `p` does not encroach. The sin/cos sliver becomes [#1851] in M2, before [#1787] and [#1789]: its worker measures the lenses and returns a CR for the user's A or B (row: changing an oracle or acceptance test, the user's, answered on [#1848]).
 - 2026-11-08 headless: CR [#1859] rejected: no item or Core change needed. [#1824] is re-scoped so its new `hex_prism_refines` uses a cap of 2000, as `l_prism_refines` does, and its tests run in the foreground. The worker's other proposal, a `pkill` permission rule, is not taken (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-08 headless: CR [#1861] (`outline_crossing` loops when the ray crosses the outline at a node; spec E4-08 step 5 does not cover it) parks [#1824], escalated as [#1862] (row: approved spec is Core, the user's).
+- 2026-11-09 [#1862] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -300,9 +301,6 @@ Proves: O3
 [#1847]: https://github.com/ELEOptics/rumi/issues/1847
 [#1848]: https://github.com/ELEOptics/rumi/issues/1848
 [#1851]: https://github.com/ELEOptics/rumi/issues/1851
-[#1859]: https://github.com/ELEOptics/rumi/issues/1859
-[#1861]: https://github.com/ELEOptics/rumi/issues/1861
-[#1862]: https://github.com/ELEOptics/rumi/issues/1862
 [#1859]: https://github.com/ELEOptics/rumi/issues/1859
 [#1861]: https://github.com/ELEOptics/rumi/issues/1861
 [#1862]: https://github.com/ELEOptics/rumi/issues/1862
