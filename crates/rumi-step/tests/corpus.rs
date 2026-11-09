@@ -11,9 +11,7 @@ use rumi_core::tolerance::{
 use rumi_validate::{BrepChecks, Validate};
 
 mod common;
-use common::{
-    Mass, MassRecord, Record, Volume, bspline_class, mass_of, mass_within, read_json, xyz,
-};
+use common::{Mass, MassRecord, Record, Volume, bspline_class, mass_within, read_json, xyz};
 
 /// How one STEP file scored against its record.
 #[derive(Debug, Clone, PartialEq)]
@@ -281,7 +279,17 @@ fn score_read(dir: &Path, stem: &str, bytes: &[u8], model: &rumi_step::StepModel
         }
         .ratio()
         .value();
-        let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
+        // The scoreboard scores every file: a solid whose mass refuses (#1874) is a mismatch, not a panic.
+        let Ok(got) =
+            rumi_brep::mass::properties(&solid.brep, solid.brep.solid_ids().next().unwrap())
+        else {
+            return Outcome::Mismatched("mass");
+        };
+        let got = Mass {
+            area: got.area.value(),
+            volume: got.volume.value(),
+            centroid: xyz(got.centroid),
+        };
         let m = &masses.volumes[index];
         let want = Mass {
             area: m.area,
@@ -478,6 +486,42 @@ fn mismatch_names_the_centroid() {
     let entries = score_tier(&tier);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
+}
+
+/// A solid whose mass properties refuse scores `Mismatched("mass")` and does not panic: `bar` with every
+/// `ADVANCED_FACE` orientation flag flipped is inside out, so its volume is not positive (#1874, #1876).
+///
+/// oracle: property `rumi_brep::mass::properties` refuses an inside-out solid (`not both positive`)
+#[test]
+fn a_solid_whose_mass_fails_scores_mismatched() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-mass-fails");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for ext in ["oracle.json", "mass.json"] {
+        let name = format!("bar.{ext}");
+        std::fs::copy(src.join(&name), tier.join(&name)).unwrap();
+    }
+    let flipped: String = std::fs::read_to_string(src.join("bar.step"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.contains("ADVANCED_FACE") {
+                if l.ends_with(".T.);") {
+                    l.replace(".T.);", ".F.);")
+                } else {
+                    l.replace(".F.);", ".T.);")
+                }
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(tier.join("bar.step"), flipped).unwrap();
+    let entries = score_tier(&tier);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Mismatched("mass"));
 }
 
 /// The analytic box check scales with the box (CR #1636): CTC 3 rc's 485 mm box against a record padded by
