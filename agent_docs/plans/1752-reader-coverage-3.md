@@ -295,6 +295,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: review M2 round 3, 0 blocking. Backlog [#1860] into M2 (row: milestone acceptance within the plan): [#1856]'s test misses its start-vertex guard; M2 is reviewed again after it lands.
 - 2026-11-08 headless: review M2 round 4, 0 blocking, nothing pulled in. M2 accepted: O3's oracle is `reference` OCCT, a machine oracle, and its three tests pass on the pushed head (row: milestone acceptance within the plan).
 - 2026-11-08 headless: CR [#1863] accepted, [#1765] re-scoped (row: Split, CR triage, commit order, wave dispatch): its Files gain `crates/rumi-step/src/summary.rs`, whose test `StepSolid` literal needs the two new fields. Test-only, no assertion changes, not Core.
+- 2026-11-09 [#1865] (user): accept
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -387,3 +388,4 @@ holds the final rate. Proves: O4, O5
 [#1858]: https://github.com/ELEOptics/rumi/issues/1858
 [#1860]: https://github.com/ELEOptics/rumi/issues/1860
 [#1863]: https://github.com/ELEOptics/rumi/issues/1863
+[#1865]: https://github.com/ELEOptics/rumi/issues/1865
