@@ -99,12 +99,12 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 | O1 | The E3-06 amendment and ADR-0041 are decided by the user | given the amended spec and ADR-0041 `proposed`, when the user answers on their issues, then the spec reads approved and the ADR accepted on the spike's numbers (a spike ADR: M3 builds it, M1 does not exercise it), each with the date | `user` the spec and ADR issues | (issues) |
 | O2 | A sphere pole patch reads (case A) | given `fixtures/step/octant.step` (Gmsh `occ` sphere octant), when `rumi_step::read` at `IMPORT_BOOLEAN`, then its face and edge counts, bbox, area and volume match `step_import`'s records within `MASS_OCCT_REL` and `ORACLE_BBOX`, and `validate()` passes | `reference` OCCT through `step_import`, recorded | `rumi-step/tests/fixtures.rs::octant_matches_the_oracle` |
 | O3 | A cylinder face split at `u = 0` (B), a closure gap within the declared uncertainty (C) and a B-spline band of two inner bounds (D) read | the same, on `seam_fillet.step`, `closure_gap.step` and `band.step` | `reference` OCCT, recorded | `fixtures.rs::{seam_fillet,closure_gap,band}_matches_the_oracle` |
-| O4 | Every solid read carries its declared uncertainty (`StepSolid::declared: Option<DistTol>`) and what `build()` widened (`StepSolid::widened: Vec<rumi_brep::Widened>`, largest `to` first); an entry past `declared` is the notice; an edge up to `k` times the declared value reads, one beyond refuses | given `fixtures/step/beyond.step` (a 10 mm cube declaring 5e-3 mm, one top B-spline edge's curve offset 1.5 × 5e-3 mm normal to its planar face, scripted), when `read` at `IMPORT_BOOLEAN`, then it reads, `widened[0]` is that edge with `to` 7.5e-3 mm (within `ORACLE_BBOX`), past `declared`, and `bar.step`'s `widened` is empty; given the same file offset 3 × 5e-3, then `read` refuses `PcurveFit` | `closed-form` the scripted offset; `reference` OCCT for the cube's mass | `rumi-step/tests/report.rs::{the_report_ranks_the_offset_edge_first,an_edge_beyond_k_times_declared_refuses}` |
+| O4 | Every solid read carries its declared uncertainty (`StepSolid::declared: Option<DistTol>`) and what `build()` widened (`StepSolid::widened: Vec<rumi_brep::Widened>`, largest `to` first); an entry past `declared` is the notice; `read` refuses an edge past the declared value, and `read_healed` reads it (ADR-0041, `healed-apart`) | given `fixtures/step/beyond.step` (a 10 mm cube declaring 5e-3 mm, one top B-spline edge's curve offset 1.5 × 5e-3 mm normal to its planar face, scripted), when `read_healed` at `IMPORT_BOOLEAN`, then it reads, `widened[0]` is that edge with `to` 7.5e-3 mm (within `ORACLE_BBOX`), past `declared`, and `bar.step`'s `widened` through `read` is empty; when `read` on `beyond.step`, then it refuses `PcurveFit` | `closed-form` the scripted offset; `reference` OCCT for the cube's mass | `rumi-step/tests/report.rs::{the_report_ranks_the_offset_edge_first,read_refuses_an_edge_past_the_declared_value}` |
 | O5 | The scoreboard is re-run on the 33 fetched files and stands in Facts | given `RUMI_CORPUS` on the 33 files, re-recorded, when the corpus test runs, then roadmap Facts carries the date, machine, Gmsh version, the matched count, every remaining first refusal and each matched file's print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (`none widened` when empty), and says whether R5's 90% is met | `measurement` the scoreboard print | (Facts) |
 
-O4's test is written for the rule the plan proposes (`k` bounded, report as the rule). If ADR-0041's decision is another
-option, its implementing items stop at a CR that rewrites O4 to it (changing an acceptance test is the user's, who will
-have chosen the option).
+O4 was written for the rule the plan proposed (`bounded`, `k` = 2). ADR-0041 decided `healed-apart` ([#1771]), and CR
+[#1864] (the user's `accept` on [#1865]) rewrote O4 to it: no `k`, `read` keeps ADR-0037's ceiling, `read_healed` has
+none, and the scoreboard shows healed files beside R5's rate, not in it.
 
 ## Non-goals
 
@@ -118,13 +118,14 @@ have chosen the option).
 - [#1735] (`FACE_GAP_SAMPLES`, gate time), [#1749] (an additive stricter test), [#1746] (`rumi-core::tolerance`, W's file),
   W's M2 backlog [#1719]–[#1723] (`rumi-mesh-tet`).
 - Moving a fetched file into the committed tier (`agent_docs/testing/README.md`'s 5 MB limit; ADR-0011).
-- CTC 4 ap242-e1 (10× its declared value): stays refused under `k` = 2, as healing's.
+- CTC 4 ap242-e1 (10× its declared value) through `read`: refused, as ADR-0041 keeps `read`'s ceiling; it counts as healed if `read_healed` reads and matches it.
 
 ## Existing issues
 
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
 | [#1747] | absorb | the E3-06 amendment (item 2, reuse) |
+| [#1798] | absorb | O4, Constraints and Decisions rewritten to `healed-apart` by CR [#1864] |
 | [#883] | absorb | the amendment's one sentence (no item; the row) |
 | [#1733] | related | the row absorbs it through "the seam rules the count names"; the count names none (no counted face places a hole across a synthesised seam), so it stays open; absorbed by CR only if case D's band synthesises one |
 | [#1745] | related | no counted file carries an oblique cone rim |
@@ -134,29 +135,29 @@ have chosen the option).
 ## Constraints and assumptions
 
 - Independent of W (plan [#1310]) through M2: no file in `rumi-mesh-tet`, spec E4-07, `11-quirks.md`,
-  `rumi-core::tolerance`, the workspace `Cargo.toml` or `rumi-mesh-surf/tests/fixtures.rs`. M3's constant is the one
-  edit to `rumi-core::tolerance`, and its item runs `After` plan [#1310]'s PR merges (the row: a constant waits for W).
+  `rumi-core::tolerance`, the workspace `Cargo.toml` or `rumi-mesh-surf/tests/fixtures.rs`. M3 adds no constant
+  (ADR-0041: there is no `k`), so it no longer waits for plan [#1310].
   The row's learning goes in `crates/rumi-step/README.md` and spec E3-06.
 - ADR numbers: W's branch holds 0038 to 0040 (`plan/1310-boundary-recovery`), so this plan's ADR is 0041.
 - Fixtures: one script per case in `fixtures/step/<stem>.py` (Gmsh `occ`, or the STEP text written directly as `gap.py`
   does, the timestamp pinned), its `.oracle.json` and `.mass.json` from `record_oracle`, listed in `fixtures/README.md`.
 - `StepSolid` is `#[non_exhaustive]`: a new field is additive for phos-core, which calls `read` with `IMPORT_BOOLEAN`
   on Onshape files declaring 1e-7 mm (no flag, no change).
-- The rate under the proposed rule: 16 matched, at most 11 from A, B, D, and STC 7, CTC 5 ap242-e1, FTC 11 ap242-e2
-  and STC 10 under `k` = 2 (STC 10 also needs A): at most 31 of 32 (97%), if nothing waits behind a mapped case.
+- The rate under `healed-apart`: 16 matched, at most 7 more from A, B and D through `read`; STC 7, CTC 5 ap242-e1,
+  FTC 11 ap242-e2, STC 10 and CTC 4 ap242-e1 can only count as healed, beside the rate (ADR-0041's Consequences).
 - Rows of this shape ran four times their planned items: a refusal found behind a mapped case is a CR, not a free item.
 
 ## Decisions
 
 - ADR-0037 (the import ceiling): superseded in part by ADR-0041 (item 1; the user decides it, Decision rights).
-- ADR-0041 (proposed, item 1): the report as the rule and the bounded ceiling `max(tolerance, k × declared)`, from the
-  measured spike; options: `bounded` (recommended), `report-only` (ADR-0037's ceiling stands), `unbounded` (needs
-  `gap.rs`'s and `corpus.rs::off_surface_edges_widen_within_the_uncertainty`'s assertions changed: ADR-0011,
-  `tests-changed-approved`). `k` of 5.4 or more breaks the second as well.
+- ADR-0041 (item 1), accepted as `healed-apart` on [#1771]: the report on every solid; `read` keeps ADR-0037's ceiling
+  `max(tolerance, u)`; `read_healed` builds with no edge ceiling ([#1866]); the scoreboard's healed column stands beside
+  R5's rate, not in it; no constant in `rumi-core::tolerance`. Proposed was `bounded` (`k` = 2); CR [#1864] rewrote O4
+  and M3 to the decision.
 - Spec E3-06 amendment [SPEC] (item 2, [#1747]): cases A to D, [#1747]'s list, [#883]'s sentence, the report in
   "Outputs" and the ceiling in "Inputs" as ADR-0041 decides; the user approves it on its issue (ADR-0012).
 - Core changes approved with this plan: `agent_docs/adr/0041-*.md` (new), `agent_docs/specs/E3-06-step-reader.md`
-  (the amendment), `rumi-core::tolerance` (one constant, `k`, after W), `rumi-step`'s public `StepSolid` (two additive
+  (the amendment), `rumi-step`'s public `StepSolid` (two additive
   fields, `declared` and `widened`, consumed by phos-core: `#[non_exhaustive]`, no follow-up needed there). No
   `rumi-brep` API change: `BrepBuilder::widened()` is public already.
 
@@ -217,8 +218,9 @@ holds the final rate. Proves: O4, O5
 | -- | -- | -- | -- | -- | -- |
 | [#1764] | O4 acceptance tests skipped, and the offset-edge fixture | forced (TDD, first item); a scripted cube with one B-spline top edge offset, as `gap.py` writes text, because the offset is the closed-form gap; considered a NIST file, whose gaps no one knows exactly | `fixtures/step/beyond.py` (+ outputs), `fixtures/README.md`, `crates/rumi-step/tests/report.rs` (new) | `report.rs::{the_report_ranks_the_offset_edge_first,an_edge_beyond_k_times_declared_refuses}` (ignored) | [#1754], [#1747] |
 | [#1765] | The report: `read` keeps `BrepBuilder::widened()` per solid as `read_healed` does, sorted largest `to` first, in `StepSolid::widened`, beside `StepSolid::declared` | reuse of `widened()` because `read_healed` already fills its `HealReport` from it; considered returning the list from `build()`, which saves `widened()`'s second pass but changes `rumi-brep`'s public API (Core, phos-core); considered sorting `Edge::tolerance`, which cannot tell a widened edge from one at the caller's tolerance | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md`, `crates/rumi-step/src/summary.rs` (tests; CR [#1863]) | `topology.rs::read_reports_widened_edges_largest_first_with_the_declared_value` | [#1764] |
-| [#1766] | The ceiling: `max(tolerance, k × declared)`, `k` a `rumi-core::tolerance` constant with its unit and justification (ADR-0041's measured ratios) | forced (ADR-0041; CLAUDE.md: tolerances live in `rumi-core::tolerance`; the row: after W); `k` dimensionless, of the kind ADR-0041 names, under 5.4 (`corpus.rs:753`) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-step/src/topology.rs` | `topology.rs::the_ceiling_is_k_times_the_declared_uncertainty` | [#1765], plan [#1310] merged |
-| [#1767] | Unskip O4; the corpus print shows each file's largest edge gap over its declared value | forced (TDD, last item); the print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (O5) in the scoreboard because it is the user's report on real files; considered a JSON report file, which no consumer reads yet | `crates/rumi-step/tests/report.rs`, `crates/rumi-step/tests/corpus.rs` | the two O4 tests | [#1766] |
+| ~~[#1766]~~ | Superseded by CR [#1864] (no code): ADR-0041 decided `healed-apart`, no `k`. Was: the ceiling `max(tolerance, k × declared)`, `k` a `rumi-core::tolerance` constant | | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-step/src/topology.rs` | `topology.rs::the_ceiling_is_k_times_the_declared_uncertainty` | [#1765], plan [#1310] merged |
+| [#1866] | CR [#1864]: `read_healed` builds with no edge ceiling (ADR-0041; spec E3-06's Inputs); `read`'s ceiling unchanged | in `read_with`, the ceiling chosen from `heal` (`Some`: none), because ADR-0041 keeps `read` and its tests as they are; considered a separate ceiling argument on `read_with`, which only these two callers would set | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::read_healed_has_no_edge_ceiling`; stop: a CR if `heal.rs` or `rumi-mesh-surf`'s `read_healed` tests break | [#1765] |
+| [#1767] | Unskip O4, rewritten to `healed-apart` by CR [#1864] (`beyond.step` through `read_healed`; `read_refuses_an_edge_past_the_declared_value`); the corpus print shows each file's largest edge gap over its declared value, and ADR-0041's healed column beside R5's rate | forced (TDD, last item); the print line `<stem>: widened <n>, largest <to> mm, declared <u> mm (<to/u>×)` (O5) in the scoreboard because it is the user's report on real files; considered a JSON report file, which no consumer reads yet | `crates/rumi-step/tests/report.rs`, `crates/rumi-step/tests/corpus.rs` | the two O4 tests | [#1866] |
 | [#1768] | The final scoreboard on the 33 fetched files, re-recorded, in roadmap Facts, and whether R5's 90% is met | forced (the row's exit; O5) | `agent_docs/roadmap.md` | none (measurement); stop: below 90%, the escalation the row names | [#1763], [#1767] |
 
 ## Risks and spikes
@@ -296,6 +298,7 @@ holds the final rate. Proves: O4, O5
 - 2026-11-08 headless: review M2 round 4, 0 blocking, nothing pulled in. M2 accepted: O3's oracle is `reference` OCCT, a machine oracle, and its three tests pass on the pushed head (row: milestone acceptance within the plan).
 - 2026-11-08 headless: CR [#1863] accepted, [#1765] re-scoped (row: Split, CR triage, commit order, wave dispatch): its Files gain `crates/rumi-step/src/summary.rs`, whose test `StepSolid` literal needs the two new fields. Test-only, no assertion changes, not Core.
 - 2026-11-09 [#1865] (user): accept
+- 2026-11-09 headless: CR [#1864] accepted on [#1865]'s `accept` (row: changing an oracle or acceptance test, user: decided on [#1865]). O4, Non-goals, Constraints and Decisions rewritten to ADR-0041's `healed-apart`; [#1798] absorbed; [#1766] closed as superseded; [#1767] re-scoped to the two O4 test rewrites and the healed column. Fix item [#1866] added before [#1767] (row: Split, CR triage, commit order, wave dispatch): ADR-0041 and spec E3-06:43 give `read_healed` no edge ceiling, but `topology.rs:293` still gives it `read`'s, so O4's rewritten first test cannot pass without it. Spec E3-10:76 still says `read_healed` builds with ceiling `import` (an approved spec, Core): [#1866] reports it as a stale doc.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
@@ -389,3 +392,5 @@ holds the final rate. Proves: O4, O5
 [#1860]: https://github.com/ELEOptics/rumi/issues/1860
 [#1863]: https://github.com/ELEOptics/rumi/issues/1863
 [#1865]: https://github.com/ELEOptics/rumi/issues/1865
+[#1864]: https://github.com/ELEOptics/rumi/issues/1864
+[#1866]: https://github.com/ELEOptics/rumi/issues/1866
