@@ -896,7 +896,7 @@ mod tests {
         assert!(!fan_is_surface(x, &star[..2]));
     }
 
-    /// The floor-and-wall triangles of the grid box with these corner coordinates (any winding).
+    /// The floor-and-wall triangle of the grid box with these corner coordinates (any winding).
     fn wall_at(s: &Store, corners: [[f64; 3]; 3]) -> [u32; 3] {
         *s.tris
             .iter()
@@ -910,11 +910,10 @@ mod tests {
             .expect("a wall with those corners")
     }
 
-    /// `open` is refused by the fan check naming exactly `open`, and nothing changed: not the triangulation (points,
-    /// tets), not the walls.
-    fn assert_fan_refused(open: &[[u32; 3]], at: Point3) {
-        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
-        let mut s = r.store.clone();
+    /// `open` is refused by the fan check on a clone of `store` (the grid box, recovered), naming exactly `open`, and
+    /// nothing changed: not the triangulation (points, tets), not the walls.
+    fn assert_fan_refused(store: &Store, open: &[[u32; 3]], at: Point3) {
+        let mut s = store.clone();
         let seed = s
             .tri
             .tets
@@ -946,7 +945,7 @@ mod tests {
             wall_at(&s, [[0., 0., 0.], [0., 1., 1.], [0., 1., 0.]]),
             wall_at(&s, [[0., 0., 0.], [1., 1., 0.], [1., 0., 0.]]),
         ];
-        assert_fan_refused(&open, p(0.5, 0.5, 0.5));
+        assert_fan_refused(&s, &open, p(0.5, 0.5, 0.5));
     }
 
     // oracle: property: a point on two coplanar open walls with a third open wall on another plane touching them
@@ -960,6 +959,6 @@ mod tests {
             wall_at(&s, [[0., 0., 0.], [0., 0., 1.], [0., 1., 1.]]),
             wall_at(&s, [[0., 0., 0.], [1., 0., 0.], [1., 0., 1.]]),
         ];
-        assert_fan_refused(&open, p(0., 1. / 3., 2. / 3.));
+        assert_fan_refused(&s, &open, p(0., 1. / 3., 2. / 3.));
     }
 }
