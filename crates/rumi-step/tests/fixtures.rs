@@ -667,7 +667,6 @@ fn band_matches_the_oracle() {
 ///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/pole_row.oracle.json`, `pole_row.mass.json`, ADR-0004)
 #[test]
-#[ignore = "#1919: case F not mapped"]
 fn pole_row_matches_the_oracle() {
     matches_the_records("pole_row", MASS_OCCT_BSPLINE_REL.ratio().value());
 }
