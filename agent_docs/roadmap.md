@@ -1,7 +1,6 @@
 # Roadmap: rumi v1
 
 Status: active
-Waiting on: [#1908]
 Goal: the geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
 analysis, driven by agents: STEP + materials + loads in; temperature and displacement fields on tagged faces
 out, every result reproducible. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical half on top (ADR-0014);
@@ -511,6 +510,8 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 ## Change log
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
+
+- 2026-11-10 [#1908] (user): coverage-keep. AC = Reader coverage 4 next, beside AB, for the two reader-side refusals (CTC 2 ap203's degree 1 x 3 band, [#1843]; CTC 2 ap242-e2's `rumi-nurbs` refusal, counted first); R5's bar stays at 90% (29 of 32). The reader reaches at most 26 of 32 (81%) under ADR-0041, so R5 stays unmet at AC's end and the bar question returns then. Applied by the pick above (headless on MacMini1).
 
 - 2026-11-10 (`/roadmap next`, headless on MacMini1): waiting on [#1908], R5's bar after AA, the question row AA's exit reserved for this pick (AA done on PR [#1769] at 24 of 32, 75%; the user's `continue` on [#1877] read as another coverage row, and this pick asks the bar first, as the row says). New since [#1877]: FTC 6 ap242-e2 is `read`'s `ToleranceAboveCeiling` and matches healed ([#1874] closed by [#1883]), so 6 of the 8 refusals are ADR-0041's (the five `PcurveFit` and FTC 6, the healed column) and 2 are the reader's (CTC 2 ap203, [#1843]; CTC 2 ap242-e2, a `rumi-nurbs` refusal, uncounted): a coverage row reaches at most 26 of 32 (81%), the healed column counted 30 of 32 (94%) with no row. Options, recommended first: `coverage` (AC = Reader coverage 4 beside AB, the bar re-set to 81%), `coverage-keep` (the row, the bar at 90%, asked again at its end), `count-healed` (ADR-0041 superseded in part, R5 met now), `lower` (75%), `wait`. Weighed: AB (plan [#1772]) is open on MacMini2; "Volume mesher" is not independent of it; a reader row is (plan [#1772] lists `rumi-mesh-tet`, `rumi-validate`'s Delaunay check, spec E4-08, ADR-0038 and `07-references.md`; a reader row lists `rumi-step`, `rumi-nurbs`, `fixtures/step/` and spec E3-06, no tolerance constant). Backlog since the last pick: AA's review backlog [#1790], [#1795], [#1804], [#1805], [#1806], [#1843], [#1891] (none fails open; a reader row absorbs [#1843] and takes the others as candidates) and AB's [#1829], [#1830], [#1900], [#1901] (plan [#1772]'s files). No row picked; the Deferred table is rewritten by the pick that applies the answer.
 
