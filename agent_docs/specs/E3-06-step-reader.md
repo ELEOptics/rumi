@@ -7,6 +7,7 @@
 - Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
 - Amended: plan [#1752] ([#1850]): the B-spline edge clip to its vertices ([#1839], [#1844]); the user approved it on [#1849] (`accept` of CR [#1842]; ADR-0012)
+- Amended: plan [#1914] ([#1915]): case F (a collapsed row looked for at all four ends of the domain; a `Singular` trim at a B-spline's collapsed row; the `u`-pole sample) and case G (the band rule for a closed B-spline band whose rims' vertices are off the closed direction's end); [#1795]'s sentence; awaiting the user's approval on [#1915] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -221,6 +222,13 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   inserts a `Singular` trim between them: no edge, both `vertices` the pole vertex, a degree-1 `Curve2D` along the
   collapsed iso-curve from the end of trim `i` to the start of trim `i+1` (a spherical cap holding the pole has seam,
   pole, seam reversed).
+- A collapsed B-spline row (case F, plan [#1914]). A collapsed row is looked for at all four ends of the surface's
+  domain (`u` first and last, `v` first and last), not only the two `v` ends: CTC 2 ap242-e2's blend corners collapse
+  along `u = 0`. Where the end of trim `i` and the start of trim `i+1` are one vertex at such a row and their pcurve
+  ends differ in the coordinate along the row, a `Singular` trim joins them, as for a sphere's pole: no edge, both
+  `vertices` the pole vertex, a degree-1 `Curve2D` along the collapsed iso-curve. The trim is inserted even though
+  `BrepBuilder::build()`'s loop-closure widening would cover the gap (the two surface points coincide on a collapsed
+  row), so the loop's trims, and the `Singular` count, match the oracle's topology and not only its closure.
 - A pole vertex on a partial-turn patch (case A, plan [#1752]). A `SPHERICAL_SURFACE` face whose loop is not a
   `VERTEX_LOOP` and has a vertex at a pole (`v = +-pi/2` on the placement, within the vertex's tolerance) is a patch
   of the sphere, for instance a vertex blend's three-edge corner: two edges leave the pole and a partial-turn arc
@@ -279,6 +287,19 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   there into two edges, as the two-circle face above does ([#1643]). The loop is the closed circle (its two parts
   from the split point round, or whole when no split is needed), the seam, the arcs in order, the seam back. A bound of arcs whose sweeps do not sum to a full turn, or that has no closed circle
   beside it, is `Unsupported` with the `id` of the surface.
+- A band whose rims' vertices are off the closed direction's end (case G, plan [#1914]). The closed B-spline face
+  rule above extends the rule for two closed circles at differing angles to a closed B-spline band (CTC 2 ap203:
+  surfaces #414 to #417, #506, #507). The seam runs along the closed direction's iso-line through rim a's vertex, at
+  whatever parameter that vertex has, not only at an end of the knot range. When rim b's vertex is off that iso-line,
+  rim b is split where it crosses it, in two edges that each keep rim b's vertex as one end (OCCT counts 4 edges on
+  a skew band against 3 on a band with both vertices on one iso-line: measured on `fixtures/step/band_skew.step`).
+  Rims whose vertices lie on one iso-line need no split. The rims' pcurves start at their own vertices, unwrapped
+  across the end of the knot range (a rim's pcurve may begin inside the range and cross its end). The seam's 3D curve
+  is that iso-curve of the surface, interpolated through the surface and refined until it lies within the import
+  tolerance of it (exact when the other direction is degree 1), not a straight chord. The loop is rim a, the seam,
+  rim b's parts reversed, the seam back, as for circles. The refusal stays where the fit does not reach the import
+  tolerance, or where rim b does not cross the iso-line: `Unsupported` with the `id` of the surface. The quadric
+  caller (the Cooke's rims) keeps its rule: rims starting at an end of the closed direction and a line or arc seam.
 - Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
   path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
   or neither) compare vertices and an edge's distance from its surface against the import tolerance `tolerance`
@@ -317,9 +338,12 @@ has none. One path serves every file. For each non-singular trim:
    4-per-span grid of the surface; later guesses: the previous inverted point. A periodic direction is
    unwrapped as above. A sample within the edge tolerance of a pole is not inverted (the Jacobian is singular there, so
    `u` is undefined): it takes the pole's `v` and the `u` of its neighbouring sample on the edge, the previous one
-   (the nearest earlier sample not at a pole), else the next.
+   (the nearest earlier sample not at a pole), else the next. A sample at a `u` pole (a collapsed `u` row, case F) is
+   the same with the roles swapped: it takes the pole's `u` and the `v` of its neighbouring sample. An edge all of
+   whose samples are at a pole has no neighbour and is refused naming the pole.
 3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
-   a plane is `circle_arc_2d`), else global interpolation (A9.2, degree 3, uniform `s` parameters).
+   a plane is `circle_arc_2d`; a rational quadratic edge on a plane is its exact rational quadratic image; any other
+   trim is fitted), else global interpolation (A9.2, degree 3, uniform `s` parameters).
 4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
    (`N = 8`, `s = k/8`) and at the eight midpoints `s = (k + 1/2)/8`, where `q(t)` is the projection of the edge's
    point at `t` onto the surface (the inverted point of step 2, mapped back through the surface: `S(invert(p))`), so
@@ -542,3 +566,6 @@ Gmsh path to `rumi-step`.
 [#1844]: https://github.com/ELEOptics/rumi/issues/1844
 [#1849]: https://github.com/ELEOptics/rumi/issues/1849
 [#1850]: https://github.com/ELEOptics/rumi/issues/1850
+[#1795]: https://github.com/ELEOptics/rumi/issues/1795
+[#1914]: https://github.com/ELEOptics/rumi/issues/1914
+[#1915]: https://github.com/ELEOptics/rumi/issues/1915
