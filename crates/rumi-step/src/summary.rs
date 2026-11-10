@@ -178,6 +178,8 @@ mod tests {
                 instance: 1,
                 occurrence: None,
                 reversed_loops: Vec::new(),
+                declared: None,
+                widened: Vec::new(),
             }],
             free_curves: Vec::new(),
         }
