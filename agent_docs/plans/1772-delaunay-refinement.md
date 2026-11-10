@@ -278,6 +278,7 @@ Proves: O3
 - 2026-11-10 [#1913] (user): accept
 - 2026-11-10 headless: dispute [#1913] applied: CR [#1895] stays `cr:accepted`, new M1 fix item [#1925] (a fixture whose longest-edge midpoint is outside the crossed subsegment's diametral ball), run with [#1910] and [#1911] before review round 4 (row: not listed, one level up: user, answered on [#1913]).
 - 2026-11-10 headless: CR [#1926] ([#1910]'s ambiguous-arm mutant is equivalent to `fan_is_surface` on every input the worker searched) accepted, option 2: [#1910] re-scoped as its fix item, a comment at the arm and a quirk entry, no test; the arm stays (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-10 headless: CR [#1927] ([#1925]'s test cannot be built: on a planar Delaunay patch the sliver's longest-edge midpoint is always in the crossed subsegment's diametral ball) parks [#1925], escalated as [#1929] because it undoes the effect of the user's answer on [#1913] (row: not listed, one level up: user).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -355,3 +356,5 @@ Proves: O3
 [#1913]: https://github.com/ELEOptics/rumi/issues/1913
 [#1925]: https://github.com/ELEOptics/rumi/issues/1925
 [#1926]: https://github.com/ELEOptics/rumi/issues/1926
+[#1927]: https://github.com/ELEOptics/rumi/issues/1927
+[#1929]: https://github.com/ELEOptics/rumi/issues/1929
