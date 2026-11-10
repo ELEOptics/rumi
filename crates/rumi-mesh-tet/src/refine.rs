@@ -665,6 +665,8 @@ pub fn refine(
         use rumi_validate::Validate;
         let report = mesh.validate();
         assert!(report.is_pass(), "refined mesh check: {report}");
+        let delaunay = rumi_validate::constrained_delaunay(&mesh);
+        assert!(delaunay.is_pass(), "refined mesh not Delaunay: {delaunay}");
     }
     Ok(Refined {
         mesh,
@@ -729,6 +731,17 @@ mod tests {
         assert_eq!(refined.mesh.tets.len(), 1);
         assert!(refined.steiner.is_empty());
         assert!(refined.exception.is_empty());
+    }
+
+    // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound under the edge
+    // 2 sqrt(2) forces points, and the refined mesh must still pass both (a debug build panics otherwise)
+    #[test]
+    fn a_refined_tet_passes_the_debug_hook() {
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        let refined =
+            refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.5)), 10_000).expect("it refines");
+        assert!(!refined.steiner.is_empty());
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
     }
 
     // oracle: closed-form the cap is checked before a point goes in; 4 nodes at a cap of 4 admit none, and the
