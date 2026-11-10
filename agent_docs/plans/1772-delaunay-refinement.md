@@ -179,6 +179,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1904] | A blocked depth-1 split encroaching one of two walls splits only that one (CR [#1897]) | forced (review M1 round 2 finding 3: the existing test has no encroached wall, so a `split_walls` that always returns `Ok(false)` passes); considered nothing else | `crates/rumi-mesh-tet/src/refine.rs` | inline in `refine.rs`: one Steiner point, on the encroached wall |  |
 | [#1905] | `hex_prism_refines`' ignore reason names the NodeCap (CR [#1899]) | forced (review M1 round 2 finding 5: the test ends in `NodeCap { nodes: 2001, max_nodes: 2000 }`, never reaching `constrained_delaunay`); considered nothing else | `crates/rumi-mesh-tet/tests/refinement.rs` | none (an ignore reason): the bare-`#[ignore]` check |  |
 | [#1906] | constrained.rs: `insert_on_walls` doc says coplanar, code matches by membership (review backlog) | forced (review M1 round 2 finding 8); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | none (doc) |  |
+| [#1909] | refine's final-check `InvalidSurface` is named in spec E4-08's Errors, `refine`'s rustdoc, the variant's doc and the crate README (CR [#1898]) | forced (CR [#1898], the user on [#1907]: `finished()` from [#1826] returns it and no doc names it; `TetError` is public API); one clause in each of the four places because each is read alone; considered the spec alone, which leaves the rustdoc wrong | `agent_docs/specs/E4-08-delaunay-refinement.md`, `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | none (doc): rustdoc `-D warnings` |  |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -268,6 +269,7 @@ Proves: O3
 - 2026-11-09 headless: review M1 round 2 (range c5e03a2..b62febb): 5 blocking filed as CRs [#1895], [#1896], [#1897], [#1898], [#1899]. [#1895], [#1896], [#1897] and [#1899] accepted (no Core path, every invariant kept), fixed by [#1902], [#1903], [#1904] and [#1905]; row [#1878]'s "red today" now names the NodeCap (CR [#1899]). [#1898] (the final check's `InvalidSurface` in no doc) touches spec E4-08, so it goes to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-09 headless: backlog [#1906] into M1 (row: milestone acceptance within the plan); [#1900] (the split edge recomputed on retry) and [#1901] (a full clone and scan per on-wall insertion) stay plain issues.
 - 2026-11-10 [#1907] (user): accept
+- 2026-11-10 headless: CR [#1898] accepted through [#1907]: fix item [#1909] in M1 (spec E4-08's Errors, `refine`'s rustdoc, `TetError::InvalidSurface`'s doc and the crate README name the final check's `InvalidSurface`) (row: approved spec is Core, the user's, answered on [#1907]).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -338,3 +340,4 @@ Proves: O3
 [#1905]: https://github.com/ELEOptics/rumi/issues/1905
 [#1906]: https://github.com/ELEOptics/rumi/issues/1906
 [#1907]: https://github.com/ELEOptics/rumi/issues/1907
+[#1909]: https://github.com/ELEOptics/rumi/issues/1909
