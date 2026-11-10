@@ -383,6 +383,9 @@ impl Store {
         // in two faces. Else the open walls are not star-shaped from the point, or an edge of two of them is left in
         // the triangulation: refuse, naming the open walls, and restore the triangulation.
         let faces: Vec<[u32; 3]> = fan.iter().map(|&(_, t)| t).collect();
+        // The `ambiguous` arm is defence in depth. No input found sets it with a surface fan (when the shared edge
+        // survives, the other wall's own edges put a spoke in 3 or more fan faces), so the mutant that drops it,
+        // `if !fan_is_surface(..)`, is believed equivalent (CR #1926; search in `11-quirks.md`).
         if ambiguous || !fan_is_surface(x, &faces) {
             self.tri = backup;
             let mut e = Encroached::default();
