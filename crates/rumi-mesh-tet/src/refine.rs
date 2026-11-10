@@ -820,6 +820,11 @@ mod tests {
     /// (24, 20), (19, 20.2), but `recover` flips it away: the recovered top is Delaunay, with no sliver and no ray that
     /// leaves its patch; the bottom is a fan from its centre. A sliver that survives recovery is `pinned()`.
     fn slab() -> SurfaceMesh {
+        slab_of(10.)
+    }
+
+    /// `slab`, `height` mm thick.
+    fn slab_of(height: f64) -> SurfaceMesh {
         let ring = [
             (0., 0.),
             (20., 0.),
@@ -832,9 +837,9 @@ mod tests {
         ];
         // Nodes: the ring at z = 0 (0..8), the ring at z = 10 (8..16), the bottom centre (16), the sliver's corners (17..20).
         let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
-        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, 10.)));
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, height)));
         nodes.push(pt(20., 20., 0.));
-        nodes.extend([(14., 20.), (24., 20.), (19., 20.2)].map(|(x, y)| pt(x, y, 10.)));
+        nodes.extend([(14., 20.), (24., 20.), (19., 20.2)].map(|(x, y)| pt(x, y, height)));
         let b = |i: usize| i + 8;
         let (q1, q2, q3) = (17, 18, 19);
         let top = [
@@ -989,6 +994,26 @@ mod tests {
         assert!(!d.split_walls(walls).expect("it splits none"));
         assert_eq!(d.c.store.tri.points.len(), before);
         assert!(d.steiner.is_empty());
+    }
+
+    // oracle: closed-form: in a 1 mm slab, the top triangle (20, 0), (24, 20), (19, 20.2) spans about 20 mm, so the bottom
+    // vertices lie inside its equatorial ball (radius over 10 mm, 1 mm off its plane); the top triangle (20, 40),
+    // (24, 20), (19, 20.2) beside it has none. A blocked set of both splits the first only: one Steiner point, on the
+    // top face at z = 1.
+    #[test]
+    fn a_blocked_split_encroaching_one_of_two_walls_splits_that_one() {
+        let r = recover(&slab_of(1.), &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let hit = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
+        let spared = triangle_at(&r, "top", [(20., 40.), (24., 20.), (19., 20.2)]);
+        assert!(d.walls.contains(&hit) && d.facet_encroached(hit));
+        assert!(d.walls.contains(&spared) && !d.facet_encroached(spared));
+        assert!(d.split_walls(vec![hit, spared]).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].tag, "top");
+        assert_eq!(d.steiner[0].at.z, Length::new(1.));
+        assert!(!d.walls.contains(&hit));
+        assert!(d.walls.contains(&spared));
     }
 
     // oracle: closed-form: the square (0, 0), (4, 0), (4, 4), (0, 4): the segment from (2, 2) to (6, 6) leaves it exactly at
