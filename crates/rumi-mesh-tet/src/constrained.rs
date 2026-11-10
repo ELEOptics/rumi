@@ -892,4 +892,71 @@ mod tests {
         assert!(!fan_is_surface(x, &four));
         assert!(!fan_is_surface(x, &star[..2]));
     }
+
+    /// The floor-and-wall triangles of the grid box with these corner coordinates (any winding).
+    fn wall_at(s: &Store, corners: [[f64; 3]; 3]) -> [u32; 3] {
+        *s.tris
+            .iter()
+            .find(|t| {
+                let mut c = t.map(|v| coords(s, v));
+                let mut w = corners;
+                c.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                w.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                c == w
+            })
+            .expect("a wall with those corners")
+    }
+
+    /// `open` is refused by the fan check naming exactly `open`, and nothing changed: not the triangulation (points,
+    /// tets), not the walls.
+    fn assert_fan_refused(open: &[[u32; 3]], at: Point3) {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let mut s = r.store.clone();
+        let seed = s
+            .tri
+            .tets
+            .iter()
+            .position(|t| {
+                !t.is_ghost() && (0..4).any(|i| open.iter().any(|w| facet(t.v, i) == sorted(*w)))
+            })
+            .expect("a tet on an open wall") as TetId;
+        let (points, tets, tris) = (s.tri.points.clone(), s.tri.tets.clone(), s.tris.clone());
+        let Err(Walled::Refused(e)) = s.insert_on_walls(at, seed, open) else {
+            panic!("expected a refusal");
+        };
+        let mut want: Vec<[u32; 3]> = open.iter().map(|&t| sorted(t)).collect();
+        want.sort_unstable();
+        assert_eq!(e.subfacets, want);
+        assert!(e.subsegments.is_empty());
+        assert_eq!(s.tri.points, points);
+        assert_eq!(s.tri.tets, tets);
+        assert_eq!(s.tris, tris);
+    }
+
+    // oracle: property: two open walls on different planes, with the point inside the cube on neither, are not
+    // star-shaped from it (the fan has a spoke in four faces); the refusal names them and rolls the triangulation back.
+    #[test]
+    fn open_walls_that_are_not_star_shaped_from_the_point_are_refused_and_the_store_is_unchanged() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let s = r.store;
+        let open = [
+            wall_at(&s, [[0., 0., 0.], [0., 1., 1.], [0., 1., 0.]]),
+            wall_at(&s, [[0., 0., 0.], [1., 1., 0.], [1., 0., 0.]]),
+        ];
+        assert_fan_refused(&open, p(0.5, 0.5, 0.5));
+    }
+
+    // oracle: property: a point on two coplanar open walls with a third open wall on another plane touching them
+    // at a vertex makes a fan with a spoke in four faces (non-manifold); the refusal names the three walls and rolls back.
+    #[test]
+    fn a_non_manifold_fan_is_refused_and_the_store_is_unchanged() {
+        let r = recover(&grid_box(), &[]).expect("the grid box recovers");
+        let s = r.store;
+        let open = [
+            wall_at(&s, [[0., 0., 0.], [0., 1., 1.], [0., 1., 0.]]),
+            wall_at(&s, [[0., 0., 0.], [0., 0., 1.], [0., 1., 1.]]),
+            wall_at(&s, [[0., 0., 0.], [1., 0., 0.], [1., 0., 1.]]),
+        ];
+        assert_fan_refused(&open, p(0., 1. / 3., 2. / 3.));
+    }
 }
