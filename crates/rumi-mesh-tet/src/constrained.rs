@@ -19,7 +19,6 @@ use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
 use crate::within_coincident;
 
 /// The walls a refused point encroaches or lies on or past: sorted node-id keys.
-#[allow(dead_code)] // read by the boundary splits of #1784
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Encroached {
     /// Subsegments (edges of a patch outline), lower node id first.
@@ -29,7 +28,6 @@ pub(crate) struct Encroached {
 }
 
 /// What [`Store::insert_walled`] did.
-#[allow(dead_code)] // read by the boundary splits of #1784
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Walled {
     /// The point went in as this node id.
@@ -41,7 +39,6 @@ pub(crate) enum Walled {
 }
 
 /// What [`Store::insert_on_walls`] did when the point went in.
-#[allow(dead_code)] // read by the boundary splits of #1784
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fan {
     /// The new node's id.
@@ -60,7 +57,6 @@ impl Store {
     /// when any does, and with the cavity's walls that `p` does not see strictly (`orient3d` not `Positive`
     /// against the outward facet) when any does: `p` is then on or past that wall. A refusal changes nothing.
     // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
-    #[allow(dead_code)] // read by the boundary splits of #1784
     pub(crate) fn insert_walled(
         &mut self,
         p: Point3,
@@ -184,7 +180,6 @@ impl Store {
     /// triangle `(x, a, b)` whose `a` and `b` are coplanar with an open wall and are nodes of the open walls, wound as
     /// that wall.
     // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
-    #[allow(dead_code)] // read by the boundary splits of #1784
     pub(crate) fn insert_on_walls(
         &mut self,
         p: Point3,
