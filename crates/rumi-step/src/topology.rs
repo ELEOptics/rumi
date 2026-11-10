@@ -2807,11 +2807,6 @@ impl PoleRows<'_> {
 /// Where two trims of a loop meet at a pole or apex with different coordinates along its row, a `Singular` trim
 /// between them.
 fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>, Error> {
-    if let PoleRows::Surface(r) = rows
-        && r.is_empty()
-    {
-        return Ok(out);
-    }
     let n = out.len();
     let mut poles = Vec::new();
     for i in 0..n {
