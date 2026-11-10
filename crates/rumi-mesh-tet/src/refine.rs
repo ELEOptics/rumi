@@ -816,8 +816,9 @@ mod tests {
         Driver::new(r, DEFAULT_RADIUS_EDGE.value().value(), None, 1000)
     }
 
-    /// A 40 x 40 x 10 mm slab on an octagonal outline (a node every 20 mm). Its top face holds a sliver (14, 20), (24, 20),
-    /// (19, 20.2); the bottom is a fan from its centre.
+    /// A 40 x 40 x 10 mm slab on an octagonal outline (a node every 20 mm). Its top face is given a sliver (14, 20),
+    /// (24, 20), (19, 20.2), but `recover` flips it away: the recovered top is Delaunay, with no sliver and no ray that
+    /// leaves its patch; the bottom is a fan from its centre. A sliver that survives recovery is `pinned()`.
     fn slab() -> SurfaceMesh {
         let ring = [
             (0., 0.),
@@ -922,6 +923,55 @@ mod tests {
             segs.iter().all(|s| d.segs.contains(s)),
             "a subsegment was split"
         );
+    }
+
+    fn pinned() -> SurfaceMesh {
+        let ring = [(-8., -0.1), (10., 0.), (5., 0.3), (0., 0.)];
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, 10.)));
+        let mut side = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            side.push([i, j, j + 4]);
+            side.push([i, j + 4, i + 4]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), vec![[7, 5, 6], [7, 4, 5]]),
+                ("bottom".to_string(), vec![[0, 3, 1], [1, 3, 2]]),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec![
+                "top".to_string(),
+                "bottom".to_string(),
+                "side".to_string(),
+            ]],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form: ABC = (0, 0), (10, 0), (5, 0.3) has its longest edge AB, an interior edge of the top face with
+    // midpoint M = (5, 0, 10). Its circumcentre (5, -41.5) lies beyond BD = (10, 0)-(-8, -0.1), an outline subsegment
+    // that is not an edge of ABC and that the ray from its centroid crosses first. M is inside the diametral ball of BD
+    // (centre (1, -0.05), radius 9.0, distance 4.0), so the edge split is refused for that subsegment, which is split at
+    // (1, -0.05, 10) instead.
+    #[test]
+    fn a_recovered_sliver_reaches_the_non_edge_split_through_outline_crossing() {
+        let r = recover(&pinned(), &[]).expect("the prism recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(0., 0.), (10., 0.), (5., 0.3)]);
+        let s = d.outline_crossing(f).expect("the ray leaves the patch");
+        assert!(
+            !s.iter().all(|v| f.contains(v)),
+            "{s:?} is an edge of {f:?}"
+        );
+        assert!(d.split_facet(f, 0).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].at, pt(1., -0.05, 10.));
+        assert_eq!(d.steiner[0].tag, "side");
     }
 
     // oracle: closed-form: the slab's recovered faces are Delaunay in the plane, so no vertex is in the equatorial ball of
