@@ -180,6 +180,8 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1905] | `hex_prism_refines`' ignore reason names the NodeCap (CR [#1899]) | forced (review M1 round 2 finding 5: the test ends in `NodeCap { nodes: 2001, max_nodes: 2000 }`, never reaching `constrained_delaunay`); considered nothing else | `crates/rumi-mesh-tet/tests/refinement.rs` | none (an ignore reason): the bare-`#[ignore]` check |  |
 | [#1906] | constrained.rs: `insert_on_walls` doc says coplanar, code matches by membership (review backlog) | forced (review M1 round 2 finding 8); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | none (doc) |  |
 | [#1909] | refine's final-check `InvalidSurface` is named in spec E4-08's Errors, `refine`'s rustdoc, the variant's doc and the crate README (CR [#1898]) | forced (CR [#1898], the user on [#1907]: `finished()` from [#1826] returns it and no doc names it; `TetError` is public API); one clause in each of the four places because each is read alone; considered the spec alone, which leaves the rustdoc wrong | `agent_docs/specs/E4-08-delaunay-refinement.md`, `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | none (doc): rustdoc `-D warnings` |  |
+| [#1910] | `insert_on_walls`' ambiguous fan refusal is tested (review backlog) | forced (review M1 round 3 finding 2: CR [#1896] named the `ambiguous` arm, and [#1903] tested only the non-star-shaped and non-manifold cases); a new test beside [#1903]'s because existing tests are immutable (ADR-0011); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | inline in `constrained.rs`: two open walls sharing an edge whose tets are not all in the cavity give `Walled::Refused`, the store unchanged |  |
+| [#1911] | constrained.rs: `assert_fan_refused` takes its callers' store (review backlog) | forced (review M1 round 3 finding 4: a second `recover`, and a plural doc for one triangle); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | none (test helper): the existing inline tests pass unchanged | [#1910] |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -270,6 +272,8 @@ Proves: O3
 - 2026-11-09 headless: backlog [#1906] into M1 (row: milestone acceptance within the plan); [#1900] (the split edge recomputed on retry) and [#1901] (a full clone and scan per on-wall insertion) stay plain issues.
 - 2026-11-10 [#1907] (user): accept
 - 2026-11-10 headless: CR [#1898] accepted through [#1907]: fix item [#1909] in M1 (spec E4-08's Errors, `refine`'s rustdoc, `TetError::InvalidSurface`'s doc and the crate README name the final check's `InvalidSurface`) (row: approved spec is Core, the user's, answered on [#1907]).
+- 2026-11-10 headless: review M1 round 3 (range b62febb..8366405): 2 blocking, both one defect: carried CR [#1895] is still open after [#1902] (its test's longest-edge split is refused into the crossed subsegment, so it cannot tell CR [#1869]'s rule from the old one). It is a dispute, the user's, escalated with no second CR (row: not listed, one level up: user).
+- 2026-11-10 headless: backlog [#1910], [#1911] into M1 (row: milestone acceptance within the plan); [#1912] (the carve's `InvalidSurface` not named in `refine`'s rustdoc, README and spec E4-08; the spec part is Core) stays a plain issue.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -341,3 +345,6 @@ Proves: O3
 [#1906]: https://github.com/ELEOptics/rumi/issues/1906
 [#1907]: https://github.com/ELEOptics/rumi/issues/1907
 [#1909]: https://github.com/ELEOptics/rumi/issues/1909
+[#1910]: https://github.com/ELEOptics/rumi/issues/1910
+[#1911]: https://github.com/ELEOptics/rumi/issues/1911
+[#1912]: https://github.com/ELEOptics/rumi/issues/1912
