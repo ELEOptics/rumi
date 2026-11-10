@@ -414,6 +414,10 @@ impl Driver {
             }
             Err(Refused::Elsewhere) => {
                 if let Some(s) = self.outline_crossing(f) {
+                    // On a planar Delaunay patch the sliver's longest-edge midpoint always lies inside
+                    // s's diametral ball, so `split_edge` is refused into s and `split_seg(s)` would do
+                    // the same: that mutant is believed equivalent here (CR #1927, quirks 2026-11-10). It
+                    // differs only where f's circumcircle is no in-plane emptiness condition (a curved patch).
                     any = self.split_crossed(f, s)?;
                 }
             }
