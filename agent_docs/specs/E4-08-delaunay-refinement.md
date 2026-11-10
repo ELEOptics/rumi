@@ -68,7 +68,7 @@ bounds the radius-edge ratio, never the dihedral, `04-meshing.md`).
 Errors: `InvalidBound` (a bound at most 2 or not finite, a non-positive or non-finite `l`); `NodeCap`: the next point
 would exceed `max_nodes` (no partial mesh is returned); `NotDelaunay { faces }`: the input still has `faces` interior
 faces that fail the constrained Delaunay check after the restoring step (below), so a mesh from a non-Delaunay cavity is
-never returned. Until item [#1787] lands the restoring step is absent and `NotDelaunay` is returned for any such face
+never returned; `InvalidSurface` when an interior tet is still bad once the queue is empty. Until item [#1787] lands the restoring step is absent and `NotDelaunay` is returned for any such face
 (on the baseline: four Cooke solids). Debug builds run the `rumi-validate` hook once per call (as `tetrahedralize`
 does).
 

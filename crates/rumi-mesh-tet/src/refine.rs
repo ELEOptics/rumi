@@ -594,7 +594,7 @@ impl Driver {
 /// `max_nodes` caps the result's node count, the input's included: `NodeCap` when the input is over it or the next
 /// point would exceed it, with no partial mesh. `NotDelaunay` when the input has interior faces that are not
 /// locally Delaunay (the restoring step is plan #1772's M2). `InvalidBound` when `max_edge` is not finite and
-/// positive.
+/// positive. `InvalidSurface` when an interior tet is still bad once the queue is empty.
 pub fn refine(
     recovered: &Recovered,
     bound: RadiusEdge,

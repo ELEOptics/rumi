@@ -30,7 +30,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   ratio above the bound, or an edge over the size bound); a bad tet's circumcentre goes in through the walled insertion, and one
   that a wall refuses splits what it encroaches. The boundary is not frozen: each boundary point is reported in
   `Refined { mesh, steiner, exception }` with its tag, as `recover`'s are. `NodeCap { nodes, max_nodes }` past the cap (no partial
-  mesh) and `NotDelaunay { faces }` for an input with interior faces that fail `Check::ConstrainedDelaunay`. `exception` is empty
+  mesh) and `NotDelaunay { faces }` for an input with interior faces that fail `Check::ConstrainedDelaunay`; `InvalidSurface` when an interior tet is still bad once the queue is empty. `exception` is empty
   until plan #1772's M2. Encroachment is decided in `f64` (the spec's recorded decision); the debug build runs the
   `rumi-validate` hook once per call. Measured 2026-11-07, plan #1772: the bar at a 10 mm size bound refines from 8 to 154 nodes (cap 360), no tet above 2.5
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes

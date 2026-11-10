@@ -116,7 +116,8 @@ pub enum TetError {
         /// How many interior faces fail the constrained Delaunay check.
         faces: usize,
     },
-    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent.
+    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent;
+    /// `refine` returns it when an interior tet is still bad once the queue is empty.
     #[error("invalid surface: {detail}")]
     InvalidSurface {
         /// What was wrong.
