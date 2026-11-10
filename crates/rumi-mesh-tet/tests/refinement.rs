@@ -294,7 +294,7 @@ fn hex_prism() -> SurfaceMesh {
 // oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; closed-form the side faces
 // are rectangles, so each of their triangles is right at a corner and its circumcentre is the midpoint of its diagonal
 #[test]
-#[ignore = "#1878: non-Delaunay faces near off-plane circumcentres wait for the restoring step"]
+#[ignore = "#1878: ends in NodeCap at 2000 (blocked on-wall splits loop); waits for the restoring step and #1851"]
 fn hex_prism_refines() {
     let s = hex_prism();
     let r = recover(&s, &[]).expect("the hex prism recovers");
