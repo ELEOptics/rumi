@@ -182,6 +182,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1909] | refine's final-check `InvalidSurface` is named in spec E4-08's Errors, `refine`'s rustdoc, the variant's doc and the crate README (CR [#1898]) | forced (CR [#1898], the user on [#1907]: `finished()` from [#1826] returns it and no doc names it; `TetError` is public API); one clause in each of the four places because each is read alone; considered the spec alone, which leaves the rustdoc wrong | `agent_docs/specs/E4-08-delaunay-refinement.md`, `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/lib.rs`, `crates/rumi-mesh-tet/README.md` | none (doc): rustdoc `-D warnings` |  |
 | [#1910] | `insert_on_walls`' ambiguous fan refusal is tested (review backlog) | forced (review M1 round 3 finding 2: CR [#1896] named the `ambiguous` arm, and [#1903] tested only the non-star-shaped and non-manifold cases); a new test beside [#1903]'s because existing tests are immutable (ADR-0011); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | inline in `constrained.rs`: two open walls sharing an edge whose tets are not all in the cavity give `Walled::Refused`, the store unchanged |  |
 | [#1911] | constrained.rs: `assert_fan_refused` takes its callers' store (review backlog) | forced (review M1 round 3 finding 4: a second `recover`, and a plural doc for one triangle); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | none (test helper): the existing inline tests pass unchanged | [#1910] |
+| [#1925] | A sliver's non-edge split lands at its longest edge's midpoint (CR [#1895], round 3) | forced (CR [#1895], the user on [#1913]: [#1902]'s fixture has the midpoint inside the crossed subsegment's diametral ball, so the split is refused into it and the old rule's point results); a new test beside [#1902]'s because existing tests are immutable (ADR-0011); considered nothing else | `crates/rumi-mesh-tet/src/refine.rs` | inline in `refine.rs`: a recovered sliver whose longest edge's midpoint is outside the crossed subsegment's diametral ball gets one Steiner point there, tag `top`, `d.segs` unchanged; the mutant `split_crossed` → `split_seg` fails it |  |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -275,6 +276,7 @@ Proves: O3
 - 2026-11-10 headless: review M1 round 3 (range b62febb..8366405): 2 blocking, both one defect: carried CR [#1895] is still open after [#1902] (its test's longest-edge split is refused into the crossed subsegment, so it cannot tell CR [#1869]'s rule from the old one). It is a dispute, the user's, escalated with no second CR (row: not listed, one level up: user).
 - 2026-11-10 headless: backlog [#1910], [#1911] into M1 (row: milestone acceptance within the plan); [#1912] (the carve's `InvalidSurface` not named in `refine`'s rustdoc, README and spec E4-08; the spec part is Core) stays a plain issue.
 - 2026-11-10 [#1913] (user): accept
+- 2026-11-10 headless: dispute [#1913] applied: CR [#1895] stays `cr:accepted`, new M1 fix item [#1925] (a fixture whose longest-edge midpoint is outside the crossed subsegment's diametral ball), run with [#1910] and [#1911] before review round 4 (row: not listed, one level up: user, answered on [#1913]).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -350,3 +352,4 @@ Proves: O3
 [#1911]: https://github.com/ELEOptics/rumi/issues/1911
 [#1912]: https://github.com/ELEOptics/rumi/issues/1912
 [#1913]: https://github.com/ELEOptics/rumi/issues/1913
+[#1925]: https://github.com/ELEOptics/rumi/issues/1925
