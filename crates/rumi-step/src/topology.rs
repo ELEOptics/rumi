@@ -2380,7 +2380,7 @@ impl Solid<'_> {
                 pc,
             });
         }
-        Ok(out)
+        insert_pole_trims(&PoleRows::Surface(pcurve::poles(surface)?), out)
     }
 
     /// Set a torus's tube cut opposite the midpoint of the seam's tube arc (with no seam, opposite the circular
@@ -2666,7 +2666,7 @@ impl Solid<'_> {
                     pc,
                 })
                 .collect();
-            return insert_pole_trims(q, fitted);
+            return insert_pole_trims(&PoleRows::Quadric(q), fitted);
         }
         // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
         // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
@@ -2769,13 +2769,47 @@ impl Solid<'_> {
         }
         out.sort_by_key(|t| t.0);
         let out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
-        insert_pole_trims(q, out)
+        insert_pole_trims(&PoleRows::Quadric(q), out)
     }
 }
 
-/// Where two trims of a loop meet at a pole or apex with different `u`, a `Singular` trim between them.
-fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Error> {
-    if !has_pole(q) {
+/// Where a face's collapsed rows are: a quadric's pole or apex, or the rows `pcurve::poles` finds on a surface.
+enum PoleRows<'a> {
+    Quadric(&'a Quadric),
+    Surface(Vec<pcurve::Pole>),
+}
+
+impl PoleRows<'_> {
+    /// The collapsed row `point` lies on, as (fixed axis, its value); `None` if it is on none.
+    fn at(&self, point: Point3) -> Option<(usize, f64)> {
+        let coincident = COINCIDENT.length().value();
+        match self {
+            PoleRows::Quadric(q) => {
+                if !has_pole(q) || q.lateral(point) > coincident {
+                    return None;
+                }
+                // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
+                let vp = if matches!(q.shape, Shape::Cone(..)) {
+                    0.0
+                } else {
+                    FRAC_PI_2.copysign(q.coords(point)[1])
+                };
+                Some((1, vp))
+            }
+            PoleRows::Surface(rows) => rows
+                .iter()
+                .find(|p| dist(p.point, point) <= coincident)
+                .map(|p| (p.axis, p.value)),
+        }
+    }
+}
+
+/// Where two trims of a loop meet at a pole or apex with different coordinates along its row, a `Singular` trim
+/// between them.
+fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>, Error> {
+    if let PoleRows::Surface(r) = rows
+        && r.is_empty()
+    {
         return Ok(out);
     }
     let n = out.len();
@@ -2785,16 +2819,20 @@ fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Err
         let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
         let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
         let pole = a.points[1];
-        if a.vertices[1] == b.vertices[0]
-            && q.lateral(pole) <= COINCIDENT.length().value()
-            && (end.x.value() - start.x.value()).abs() > KNOT_ROUND_OFF.param().value()
-        {
-            // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
-            let vp = if matches!(q.shape, Shape::Cone(..)) {
-                0.0
-            } else {
-                FRAC_PI_2.copysign(q.coords(pole)[1])
-            };
+        if a.vertices[1] != b.vertices[0] {
+            continue;
+        }
+        let Some((axis, value)) = rows.at(pole) else {
+            continue;
+        };
+        // The coordinate along the row: `u` for a collapsed `v` row, `v` for a collapsed `u` row.
+        let (e, s) = if axis == 1 {
+            (end.x.value(), start.x.value())
+        } else {
+            (end.y.value(), start.y.value())
+        };
+        if (e - s).abs() > KNOT_ROUND_OFF.param().value() {
+            let uv = |x: f64| if axis == 1 { [x, value] } else { [value, x] };
             poles.push((
                 i + 1,
                 Built {
@@ -2802,7 +2840,7 @@ fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Err
                     vertices: [a.vertices[1]; 2],
                     points: [pole, pole],
                     reversed: false,
-                    pc: segment([end.x.value(), vp], [start.x.value(), vp])?,
+                    pc: segment(uv(e), uv(s))?,
                 },
             ));
         }
@@ -3013,6 +3051,23 @@ mod tests {
             .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
             .count();
         assert_eq!(singular, 1);
+    }
+
+    #[test]
+    fn a_collapsed_row_maps_its_pole_as_a_singular_trim() {
+        // oracle: fixture pole_row.step (fixtures/step/pole_row.py, modelled on NIST CTC 2 ap242-e2 face #2891): a
+        // pyramid whose four B-spline sides each collapse their u = 0 row onto the apex, so each side's loop meets
+        // itself at the apex at two different v and a Singular trim joins them; 4 sides, 4 Singular trims, as the
+        // octant's pole is one.
+        let m = read_fixture("pole_row");
+        let b = &m.solids[0].brep;
+        passes("pole_row", b);
+        let singular = b
+            .trims()
+            .iter()
+            .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
+            .count();
+        assert_eq!(singular, 4);
     }
 
     #[test]
