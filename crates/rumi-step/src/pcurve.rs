@@ -40,14 +40,58 @@ fn nurbs(e: impl ToString) -> Error {
     Error::Nurbs(rumi_nurbs::Error::Inversion(e.to_string()))
 }
 
+/// A collapsed row of a surface's domain: the whole row sits at one point (a cone's apex, a sphere's pole, a
+/// B-spline net's repeated row).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pole {
+    /// The coordinate the row fixes: 0 for a collapsed `u` end, 1 for a collapsed `v` end.
+    pub(crate) axis: usize,
+    /// That coordinate's value, the domain end the row lies on.
+    pub(crate) value: f64,
+    /// The point the row collapses to.
+    pub(crate) point: rumi_core::units::Point3,
+}
+
+/// The collapsed rows at the four ends of `surface`'s domain, `v` ends first (E3-06 "Pole": a row is collapsed
+/// only if all five samples along it meet).
+pub(crate) fn poles(surface: &Surface) -> Result<Vec<Pole>, Error> {
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
+    let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+    let mut out = Vec::new();
+    for axis in [1, 0] {
+        let free = 1 - axis;
+        for value in [lo[axis], hi[axis]] {
+            let row: Vec<_> = [0.0, 0.25, 0.5, 0.75, 1.0]
+                .iter()
+                .map(|f| {
+                    let x = lo[free] + f * (hi[free] - lo[free]);
+                    let (u, v) = if axis == 1 { (x, value) } else { (value, x) };
+                    surface
+                        .evaluate(Param::new(u), Param::new(v))
+                        .map_err(nurbs)
+                })
+                .collect::<Result<_, _>>()?;
+            if row.iter().all(|p| dist(*p, row[0]) <= coincident) {
+                out.push(Pole {
+                    axis,
+                    value,
+                    point: row[0],
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// A surface with its domain and which directions close on themselves.
 struct Face<'a> {
     surface: &'a Surface,
     lo: Uv,
     hi: Uv,
     closed: [bool; 2],
-    /// The collapsed edges of the domain (a cone's apex row, a sphere's pole): `v` and the point they sit at.
-    poles: Vec<(f64, rumi_core::units::Point3)>,
+    /// The collapsed rows of the domain (a cone's apex row, a sphere's pole, a B-spline's repeated row).
+    poles: Vec<Pole>,
 }
 
 impl<'a> Face<'a> {
@@ -66,22 +110,12 @@ impl<'a> Face<'a> {
             closed[0] &= dist(at(lo[0], vm)?, at(hi[0], vm)?) <= coincident;
             closed[1] &= dist(at(um, lo[1])?, at(um, hi[1])?) <= coincident;
         }
-        let mut poles = Vec::new();
-        for v in [lo[1], hi[1]] {
-            let row: Vec<_> = [0.0, 0.25, 0.5, 0.75, 1.0]
-                .iter()
-                .map(|f| at(lo[0] + f * (hi[0] - lo[0]), v))
-                .collect::<Result<_, _>>()?;
-            if row.iter().all(|p| dist(*p, row[0]) <= coincident) {
-                poles.push((v, row[0]));
-            }
-        }
         Ok(Self {
             surface,
             lo,
             hi,
             closed,
-            poles,
+            poles: poles(surface)?,
         })
     }
 
@@ -135,17 +169,20 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 /// The pcurve points for the `n + 1` samples `s = k / n`, unwrapped along the trim; the first is shifted
 /// by whole periods of a closed direction to lie within half a period of `start` when given.
 ///
-/// A sample at a pole or apex has no `u` of its own (the Jacobian is singular there): it takes `v` of the pole
-/// and the `u` of its neighbouring sample on the same edge, the previous one, else the next (spec E3-06,
-/// "Pcurves" step 2), so a generator through the apex is a straight pcurve of constant `u`.
+/// A sample at a pole or apex has no coordinate along the collapsed row (the Jacobian is singular there): it
+/// takes the pole's coordinate (`v` at a collapsed `v` end, `u` at a collapsed `u` end) and the other one from
+/// its neighbouring sample on the same edge, the previous one, else the next (spec E3-06, "Pcurves" step 2),
+/// so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
     let tol = trim.tolerance.value();
     let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
     let mut last: Option<Uv> = None;
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
-        if let Some(&(v, _)) = face.poles.iter().find(|(_, q)| dist(*q, p) <= tol) {
-            out.push([f64::NAN, v]);
+        if let Some(pole) = face.pole_at(p, tol) {
+            let mut uv = [f64::NAN; 2];
+            uv[pole.axis] = pole.value;
+            out.push(uv);
             continue;
         }
         let guess = match last {
@@ -167,20 +204,32 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
         last = Some(uv);
         out.push(uv);
     }
-    // The pole samples (u is NaN) take the u of the nearest earlier sample, else the nearest later one.
-    let anchor = out.iter().find(|q| !q[0].is_nan()).map(|q| q[0]);
-    let mut prev = anchor.ok_or_else(|| nurbs("every sample of the edge is at a pole"))?;
-    for q in &mut out {
-        if q[0].is_nan() {
-            q[0] = prev;
-        } else {
-            prev = q[0];
+    // The pole samples take the other coordinate of the nearest earlier sample, else the nearest later one.
+    for k in 0..2 {
+        let anchor = out.iter().map(|q| q[k]).find(|x| !x.is_nan());
+        let mut prev = anchor.ok_or_else(|| {
+            nurbs(format!(
+                "every sample of edge {} on face {} is at a pole",
+                trim.edge_id, trim.face
+            ))
+        })?;
+        for q in &mut out {
+            if q[k].is_nan() {
+                q[k] = prev;
+            } else {
+                prev = q[k];
+            }
         }
     }
     Ok(out)
 }
 
 impl Face<'_> {
+    /// The pole whose point `p` lies within `tol` of, if any.
+    fn pole_at(&self, p: rumi_core::units::Point3, tol: f64) -> Option<&Pole> {
+        self.poles.iter().find(|q| dist(q.point, p) <= tol)
+    }
+
     /// `uv` clamped into the domain when it lies outside and the surface point moves by no more than
     /// `tol` (inversion of 12-digit file coordinates lands about 1e-10 outside a knot range, and a pcurve
     /// must lie inside it); a coordinate unwrapped by whole periods moves the point's parameter, not the
@@ -328,7 +377,7 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
         let on_pcurve = face.eval([q.x.value(), q.y.value()])?;
         let p = edge_at(trim, s)?;
         // A pole has no inverse; the edge point there is its own projection.
-        let projection = if face.poles.iter().any(|(_, q)| dist(*q, p) <= tol) {
+        let projection = if face.pole_at(p, tol).is_some() {
             p
         } else {
             let g = face.fit_into([q.x.value(), q.y.value()]);
@@ -603,6 +652,86 @@ mod tests {
         // The first sample took the next one's u, the last the previous one's: exactly.
         assert_eq!(out[0][0], out[1][0]);
         assert_eq!(out[4][0], out[3][0]);
+    }
+
+    /// A cone-like patch `S(u, v) = (1 - u) * (v-line) ...` per pole axis: `axis` 1 collapses `v = 0`
+    /// (`S = v ((1 - u) (10, 0, 0) + u (0, 10, 0))`), axis 0 collapses `u = 0` (the same with u and v swapped).
+    fn cone(axis: usize) -> Surface {
+        let (a, b, o) = (p3(10.0, 0.0, 0.0), p3(0.0, 10.0, 0.0), p3(0.0, 0.0, 0.0));
+        let net = if axis == 1 {
+            vec![vec![o, a], vec![o, b]]
+        } else {
+            vec![vec![o, o], vec![a, b]]
+        };
+        let k = ks(&[0.0, 0.0, 1.0, 1.0]);
+        Surface::new(1, 1, k.clone(), k, net, None).unwrap()
+    }
+
+    fn trim_of<'a>(surface: &'a Surface, edge: &'a Curve3D) -> Trim<'a> {
+        Trim {
+            surface,
+            edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 7,
+            edge_id: 9,
+        }
+    }
+
+    #[test]
+    fn a_collapsed_u_row_is_a_pole() {
+        // oracle: spec E3-06, "Pcurves" step 2 and case F: a collapsed row at a `u` end is a pole as a `v` end
+        // is. S(u, v) = u ((1 - v) (10, 0, 0) + v (0, 10, 0)) has its u = 0 row at the origin; the edge leaves
+        // the origin along v = 1/2 to (5, 5, 0) and returns, so S(u, 1/2) = u (5, 5, 0) and the samples at
+        // s = k/4 sit at u = 0, 3/4, 1, 3/4, 0. The pole samples take v of their neighbour.
+        let s = cone(0);
+        let found = poles(&s).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].axis, found[0].value), (0, 0.0));
+        let edge = Curve3D::new(
+            2,
+            ks(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            vec![p3(0.0, 0.0, 0.0), p3(10.0, 10.0, 0.0), p3(0.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let out = invert_samples(&t, &face, 4, None).unwrap();
+        for (q, u) in out.iter().zip([0.0, 0.75, 1.0, 0.75, 0.0]) {
+            assert!(
+                (q[1] - 0.5).abs() <= TOL && (q[0] - u).abs() <= TOL,
+                "{q:?}"
+            );
+        }
+        assert_eq!(out[0][1], out[1][1]);
+        assert_eq!(out[4][1], out[3][1]);
+        // The fit's gap check skips the pole sample too.
+        assert!(fit(&t).is_ok());
+    }
+
+    #[test]
+    fn an_edge_wholly_at_a_pole_is_refused_naming_it() {
+        // oracle: spec E3-06 step 2: an edge with every sample at a pole has no neighbour to take a coordinate
+        // from. A degenerate edge at the origin, on a surface collapsed at a `v` end and at a `u` end.
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.0, 0.0, 0.0), p3(0.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        for axis in [0, 1] {
+            let s = cone(axis);
+            let t = trim_of(&s, &edge);
+            let face = Face::new(&s).unwrap();
+            let e = invert_samples(&t, &face, 4, None).unwrap_err().to_string();
+            assert!(
+                e.contains("edge 9") && e.contains("face 7") && e.contains("pole"),
+                "axis {axis}: {e}"
+            );
+        }
     }
 
     #[test]
