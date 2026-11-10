@@ -183,6 +183,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1910] | `insert_on_walls`' ambiguous fan refusal: its equivalent mutant recorded (review backlog; CR [#1926]) | CR [#1926] option 2 (the worker found no input setting `ambiguous` with a surface fan, so the mutant is believed equivalent): keep the arm as defence in depth because its redundancy is measured, not proved; considered removing it as dead code, which reverses CR [#1896]'s wording on an unproved claim | `crates/rumi-mesh-tet/src/constrained.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 | [#1911] | constrained.rs: `assert_fan_refused` takes its callers' store (review backlog) | forced (review M1 round 3 finding 4: a second `recover`, and a plural doc for one triangle); considered nothing else | `crates/rumi-mesh-tet/src/constrained.rs` | none (test helper): the existing inline tests pass unchanged | [#1910] |
 | [#1925] | `split_crossed`'s equivalent mutant on planar patches recorded (CR [#1895], round 3; CR [#1927]) | CR [#1927] option 1, the user on [#1929] (on a planar Delaunay patch the sliver's longest-edge midpoint is always inside the crossed subsegment's diametral ball, so the mutant `split_crossed` → `split_seg` is believed equivalent there): keep `split_crossed` and record the argument and search; considered a curved-patch fixture (option 2, may need a spike) and dropping `split_crossed` (option 3, changes spec E4-08 step 5, Core) | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
+| [#1937] | refine.rs and 11-quirks: [#1925]'s equivalence argument states \|Mg\| = h/3 only for an apex above M (review backlog) | forced (review M1 round 4 finding 1: M − g = (M − C)/3, so \|Mg\| = \|MC\|/3, h/3 only when the apex projects onto M); a new quirk entry correcting the 2026-11-10 one because `11-quirks.md` is append-only; considered editing that entry in place, which breaks append-only | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 
 ### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
@@ -281,6 +282,7 @@ Proves: O3
 - 2026-11-10 headless: CR [#1927] ([#1925]'s test cannot be built: on a planar Delaunay patch the sliver's longest-edge midpoint is always in the crossed subsegment's diametral ball) parks [#1925], escalated as [#1929] because it undoes the effect of the user's answer on [#1913] (row: not listed, one level up: user).
 - 2026-11-10 [#1929] (user): accept
 - 2026-11-10 headless: CR [#1927] accepted through [#1929] (option 1): [#1925] re-scoped as its fix item, a comment at `refine.rs:417` and a quirk entry, no test; CR [#1895] rests on [#1902]'s test plus this record (row: not listed, one level up: user, answered on [#1929]).
+- 2026-11-10 headless: review M1 round 4 (range 8366405..1e47fe4): 0 blocking, 1 backlog; backlog [#1937] into M1 (row: milestone acceptance within the plan), so M1 is reviewed again after it lands, not ticked.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -360,3 +362,4 @@ Proves: O3
 [#1926]: https://github.com/ELEOptics/rumi/issues/1926
 [#1927]: https://github.com/ELEOptics/rumi/issues/1927
 [#1929]: https://github.com/ELEOptics/rumi/issues/1929
+[#1937]: https://github.com/ELEOptics/rumi/issues/1937
