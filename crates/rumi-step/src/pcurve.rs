@@ -764,6 +764,9 @@ mod tests {
             let e = invert_samples(&t, &face, 4, None).unwrap_err().to_string();
             let named = format!("pole {} = {}", ["u", "v"][axis], pole.value);
             assert!(e.contains(&named), "axis {axis}: want {named:?} in {e}");
+            // The analytic value, not `Face::new`'s: `cone(axis)` collapses its row at the domain start.
+            let literal = ["pole u = 0 at ", "pole v = 0 at "][axis];
+            assert!(e.contains(literal), "axis {axis}: want {literal:?} in {e}");
         }
     }
 
