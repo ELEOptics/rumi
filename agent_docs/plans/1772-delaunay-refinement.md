@@ -151,7 +151,7 @@ each new boundary node is reported with its tag, as `recover`'s Steiner points a
 
 ## Milestones
 
-### M1: The bar refines GitHub: `P1772 M1: The bar refines`
+### M1: The bar refines ✅ done 2026-11-10 GitHub: `P1772 M1: The bar refines`
 
 Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints
 `bar: nodes 8 -> <n> (cap <c>), tets above <b> 6 -> 0, steiner <tag>: <k> ..., max edge <l> mm` and writes
@@ -283,6 +283,7 @@ Proves: O3
 - 2026-11-10 [#1929] (user): accept
 - 2026-11-10 headless: CR [#1927] accepted through [#1929] (option 1): [#1925] re-scoped as its fix item, a comment at `refine.rs:417` and a quirk entry, no test; CR [#1895] rests on [#1902]'s test plus this record (row: not listed, one level up: user, answered on [#1929]).
 - 2026-11-10 headless: review M1 round 4 (range 8366405..1e47fe4): 0 blocking, 1 backlog; backlog [#1937] into M1 (row: milestone acceptance within the plan), so M1 is reviewed again after it lands, not ticked.
+- 2026-11-10 headless: review M1 round 5 (range 1e47fe4..79faa5e): 0 blocking, nothing pulled in; M1 ticked. O1's oracle is `user`, so a demo request is escalated before M2 (row: milestone acceptance within the plan).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
