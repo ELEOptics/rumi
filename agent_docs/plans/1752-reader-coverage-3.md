@@ -1,6 +1,6 @@
 # Plan [#1752]: Reader coverage 3
 
-Status: approved 2026-11-06
+Status: done 2026-11-09
 Branch: `plan/1752-reader-coverage-3` PR: pending Depends on: plan [#1569] (done) Roadmap: `agent_docs/roadmap.md`, row AA
 
 ## Problem
@@ -321,6 +321,10 @@ holds the final rate. Proves: O4, O5
 - 2026-11-09 headless: backlog [#1892] into M3 (row: milestone acceptance within the plan): two of this milestone's tests in `topology.rs`, the fix stated. [#1891] (`solid()`'s tuple) stays a plain issue: optional, and not smaller.
 - 2026-11-09 headless: review M3 round 3, 0 blocking; backlog [#1894] into M3 (row: milestone acceptance within the plan): one assert in a test this milestone added. M3 is reviewed again after it lands.
 - 2026-11-09 headless: review M3 round 4, 0 blocking, nothing pulled in. M3 accepted (row: milestone acceptance within the plan). O4's oracles are `closed-form` and `reference` OCCT, and its two tests pass on the pushed head. O5's is the `measurement` in Facts (24 of 32, healed 6). No `user` oracle.
+- 2026-11-09 headless: catch-up merge of `origin/main` (d89f886): `zensical.toml`'s nav conflict resolved (ADR-0038–0040 beside 0041), the roadmap by rule; review M3 round 5 on the resolution, 0 blocking.
+- 2026-11-09 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green on d89f886 (pushed through `scripts/push.sh`, the Gmsh venv on `PATH`), `rumi tools` lists the tools, `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` are `rumi-mcp`'s bins, `scripts/setup.sh`, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` exist.
+- 2026-11-09 headless: plan done; roadmap row AA done. R5's 90% is not met (24 of 32, healed 6; [#1877] answered `continue`), which the next `/roadmap` pick escalates as the row says.
+- 2026-11-09 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1569]: https://github.com/ELEOptics/rumi/issues/1569
