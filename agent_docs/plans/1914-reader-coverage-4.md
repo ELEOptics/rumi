@@ -148,7 +148,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: the spec amended, and a collapsed `u` row reads GitHub: `P1914 M1: Spec and collapsed row`
+### M1: the spec amended, and a collapsed `u` row reads ✅ done 2026-11-10 GitHub: `P1914 M1: Spec and collapsed row`
 
 Demo: `cargo test --release -p rumi-step --test fixtures pole_row_matches_the_oracle` passes; `cargo test -p rumi-step --lib a_collapsed_row_maps_its_pole_as_a_singular_trim` passes; the spec issue shows the user's approval. Proves: O1, O2
 
@@ -162,7 +162,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures pole_row_matches_the_or
 | [#1931] | Drop `insert_pole_trims`' early return for an empty `PoleRows::Surface` (CR [#1930], review M1 round 1) | delete it because the loop already returns `out` unchanged when no point is on a row; considered keeping it as a fast path, ruled out because no commit gave a reason and it costs a branch for two evaluations per trim | `crates/rumi-step/src/topology.rs` | (existing: `a_collapsed_row_maps_its_pole_as_a_singular_trim`, `pole_row_matches_the_oracle`) |  |
 | [#1932] | The all-at-a-pole refusal names the pole: axis and value (review M1 round 1, backlog pulled in) | in the message `invert_samples` already formats because the amended spec says "refused naming the pole"; considered amending the spec to "naming the edge", ruled out because the code change is one line and needs no approval | `crates/rumi-step/src/pcurve.rs` | `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_the_pole` |  |
 | [#1934] | The pole-naming test checks the analytic pole value, 0 on both cones (review M1 round 2, backlog pulled in) | an added literal assertion because the expected value came from `Face::new`, the code under test; considered replacing the computed check, ruled out because an added assertion keeps the existing one (ADR-0011) | `crates/rumi-step/src/pcurve.rs` | `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_the_pole` (an assertion added) |  |
-| [#1935] | `insert_pole_trims` evaluates the pcurve ends only after `rows.at` finds a pole (review M1 round 2, backlog pulled in) | a reorder because the evaluations are needed only at a pole; considered restoring the early return, ruled out because CR [#1930] removed it and the reorder covers quadric faces too | `crates/rumi-step/src/topology.rs` | (existing: `a_collapsed_row_maps_its_pole_as_a_singular_trim`, `pole_row_matches_the_oracle`) |  |
+| [#1935] | `insert_pole_trims` evaluates the pcurve ends only after `rows.at` finds a pole (review M1 round 2, backlog pulled in) | a reorder because the evaluations are needed only at a pole; considered restoring the early return, ruled out because CR [#1930] removed it and the reorder covers quadric faces too | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::insert_pole_trims_leaves_a_loop_with_no_pole_unchanged` (added; the pre-commit hook asks for one), and the existing `a_collapsed_row_maps_its_pole_as_a_singular_trim`, `pole_row_matches_the_oracle` |  |
 
 ### M2: a band with its vertices anywhere reads, and the scoreboard GitHub: `P1914 M2: Band seam and scoreboard`
 
@@ -197,6 +197,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-10 headless: CR [#1930] (review M1 round 1, the unneeded early return in `insert_pole_trims`) accepted, keeps every invariant; fixed by [#1931] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-10 headless: backlog [#1932] into M1 (row: milestone acceptance within the plan). [#1933] (pole-membership tolerance) stays backlog: it needs the spec's lines 51 and 220 settled first.
 - 2026-11-10 headless: backlog [#1934] and [#1935] into M1, from review M1 round 2 (0 blocking) (row: milestone acceptance within the plan).
+- 2026-11-10 headless: review M1 round 3: 0 blocking, nothing pulled in; CR [#1930] resolved; its one backlog finding (row [#1935]'s Tests cell) fixed here.
+- 2026-11-10 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
