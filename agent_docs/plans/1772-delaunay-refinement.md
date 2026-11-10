@@ -267,6 +267,7 @@ Proves: O3
 - 2026-11-09 headless: CR [#1872] accepted through [#1873] (proposal B): [#1824] re-scoped as its fix item (the depth-0 `Blocked` arm splits only encroached walls; `insert_on_walls` matches fan faces by vertex membership and refuses a non-manifold fan; spec E4-08 step 5 amended; `hex_prism_refines` written ignored; inline tests in `refine.rs` and `constrained.rs`; Files unchanged) and unblocked; new M2 item [#1878] unskips `hex_prism_refines` After [#1824], [#1787], [#1851] (row: approved spec is Core, the user's, answered on [#1873]).
 - 2026-11-09 headless: review M1 round 2 (range c5e03a2..b62febb): 5 blocking filed as CRs [#1895], [#1896], [#1897], [#1898], [#1899]. [#1895], [#1896], [#1897] and [#1899] accepted (no Core path, every invariant kept), fixed by [#1902], [#1903], [#1904] and [#1905]; row [#1878]'s "red today" now names the NodeCap (CR [#1899]). [#1898] (the final check's `InvalidSurface` in no doc) touches spec E4-08, so it goes to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-09 headless: backlog [#1906] into M1 (row: milestone acceptance within the plan); [#1900] (the split edge recomputed on retry) and [#1901] (a full clone and scan per on-wall insertion) stay plain issues.
+- 2026-11-10 [#1907] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -336,3 +337,4 @@ Proves: O3
 [#1904]: https://github.com/ELEOptics/rumi/issues/1904
 [#1905]: https://github.com/ELEOptics/rumi/issues/1905
 [#1906]: https://github.com/ELEOptics/rumi/issues/1906
+[#1907]: https://github.com/ELEOptics/rumi/issues/1907
