@@ -658,3 +658,16 @@ fn closure_gap_matches_the_oracle() {
 fn band_matches_the_oracle() {
     matches_the_records("band", MASS_OCCT_BSPLINE_REL.ratio().value());
 }
+
+/// Plan #1914 O2, case F: a square pyramid whose four sides are degree 1 x 2 B-spline surfaces with their `u = 0`
+/// row collapsed onto the apex, as NIST CTC 2 ap242-e2 face #2891 is (`fixtures/step/pole_row.py`): face and edge
+/// counts, bbox, area and volume match the `step_import` records, and it validates.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0030 classes a solid with a B-spline face at that tier.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/pole_row.oracle.json`, `pole_row.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1919: case F not mapped"]
+fn pole_row_matches_the_oracle() {
+    matches_the_records("pole_row", MASS_OCCT_BSPLINE_REL.ratio().value());
+}
