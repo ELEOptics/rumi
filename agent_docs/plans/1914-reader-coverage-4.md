@@ -23,10 +23,10 @@ committed) was instrumented and patched. Fetched files in `fixtures/fetched/nist
 
 - `{e:?}`: `Nurbs(Inversion("singular Jacobian at (0, 0), a pole or an apex"))`. The inner variant is
   `rumi_nurbs::Error::Inversion`, raised by `Surface::invert` (`crates/rumi-nurbs/src/inversion.rs:143`).
-- Call site: `pcurve::invert_samples` (`crates/rumi-step/src/pcurve.rs:156-159`), face #2891, edge #8326, sample
+- Call site: `pcurve::invert_samples` (`crates/rumi-step/src/pcurve.rs:156-159`), face [#2891], edge [#8326], sample
   `k = 1` of 8 (the cubic `interpolate` loop, `pcurve.rs:481-486`), guess `(0, 0)`.
-- Entity: #1712, a bicubic `B_SPLINE_SURFACE_WITH_KNOTS` (8 x 5 control points). Its first `u` row is five copies of
-  #15958, so the surface collapses along `u = 0`. Edge #8326 (a cubic `B_SPLINE_CURVE_WITH_KNOTS`) ends at #15958.
+- Entity: [#1712], a bicubic `B_SPLINE_SURFACE_WITH_KNOTS` (8 x 5 control points). Its first `u` row is five copies of
+  [#15958], so the surface collapses along `u = 0`. Edge [#8326] (a cubic `B_SPLINE_CURVE_WITH_KNOTS`) ends at [#15958].
   `Face::new` (`pcurve.rs:69-78`) looks for collapsed rows at the two `v` ends only, so `face.poles` is empty. The pole
   sample is inverted to `(0, 0)` and seeds the next Newton step at the collapsed row, where `S_v = 0`. Four faces of
   the file have this form (blend corners; collapsed points at (±80.84, 351.65, -330) and (±49.76, 410.84, -330)).
@@ -51,18 +51,19 @@ committed) was instrumented and patched. Fetched files in `fixtures/fetched/nist
 
 | Face | Surface | Form | Closed | Rim vertices `(u, v)` | Checks that fire |
 | -- | -- | -- | -- | -- | -- |
-| #1167 | #506 | degree 1 x 3 | v | (0.685, 0.526), (1.0, 0.5) | start, rim b, seam (239.9 mm) |
-| #1169 | #507 | degree 1 x 3 | v | (0.663, 0.512), (1.0, 0.5) | start, rim b, seam (240.5 mm) |
-| #1473 | #414 | rational 3 x 2 | u | (1.0, 1.0), (0, 0) | seam (2.63 mm) |
-| #1474 | #415 | rational 3 x 2 | u | (0.970, 1.0), (0.970, 0) | start, seam (20.2 mm) |
-| #1475 | #416 | rational 3 x 2 | u | (0.953, 0), (0.953, 1.0) | seam (2.73 mm) |
-| #1476 | #417 | rational 3 x 2 | u | (0, 1.0), (0, 0) | seam (2.63 mm) |
+| [#1167] | [#506] | degree 1 x 3 | v | (0.685, 0.526), (1.0, 0.5) | start, rim b, seam (239.9 mm) |
+| [#1169] | [#507] | degree 1 x 3 | v | (0.663, 0.512), (1.0, 0.5) | start, rim b, seam (240.5 mm) |
+| [#1473] | [#414] | rational 3 x 2 | u | (1.0, 1.0), (0, 0) | seam (2.63 mm) |
+| [#1474] | [#415] | rational 3 x 2 | u | (0.970, 1.0), (0.970, 0) | start, seam (20.2 mm) |
+| [#1475] | [#416] | rational 3 x 2 | u | (0.953, 0), (0.953, 1.0) | seam (2.73 mm) |
+| [#1476] | [#417] | rational 3 x 2 | u | (0, 1.0), (0, 0) | seam (2.63 mm) |
 
-  So the form is general, not degree 1 x 3 only. The rims' vertices sit at the closed direction's end (#414, #417),
-  inside it on one iso-line (#415, #416), or on two different iso-lines (#506, #507: `v` 0.526 against 0.5; rim a
-  also lies inside the surface, `u` 0.685). On the rational bands the iso-curve is curved, while the reader builds
-  the seam as a straight chord (`synthesise_closed_seam`, `topology.rs:2141-2144`).
-- Behind it: with the three checks bypassed (scratch), the read refuses `Brep(ToleranceAboveCeiling)` on edge #420,
+So the form is general, not degree 1 x 3 only. The rims' vertices sit at the closed direction's end ([#414], [#417]),
+inside it on one iso-line ([#415], [#416]), or on two different iso-lines ([#506], [#507]: `v` 0.526 against 0.5; rim a
+also lies inside the surface, `u` 0.685). On the rational bands the iso-curve is curved, while the reader builds
+the seam as a straight chord (`synthesise_closed_seam`, `topology.rs:2141-2144`).
+
+- Behind it: with the three checks bypassed (scratch), the read refuses `Brep(ToleranceAboveCeiling)` on edge [#420],
   needed 240 mm. That is the bypass's wrong seam, not a second case. Nothing behind case G can be seen until G is
   mapped. A refusal found then is a CR (the row).
 - What OCCT does with the skew form (measured, so the rule is not a guess): a scratch `band_skew.step`, `band.py`
@@ -73,7 +74,7 @@ committed) was instrumented and patched. Fetched files in `fixtures/fetched/nist
   That is spec E3-06's existing rule for two closed circles at differing angles on a periodic face (`plan_split`,
   `topology.rs:1887-1889`). A fitted skew seam between the two vertices, with no split, would count 3 and mismatch.
   On `main` the scratch file refuses `Brep(ToleranceAboveCeiling)`, edge 2 needing 5.65 mm (the chord seam). Two
-  vertices on one iso-line (#414–#417) need no split.
+  vertices on one iso-line ([#414]–[#417]) need no split.
 - [#1733] (Deferred: "AC's planner's check"): checked on the scratch copy. The test
   `seamless_cylinder_with_a_closed_hole_reads_with_a_synthesised_seam`, with its hole mirrored to +X (across the
   seam at `u = 0`), still refuses `OuterBound { face: 120 }`. It stays open. Its other condition ("the next item
@@ -133,7 +134,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
   `a_sphere_octant_maps_its_pole_as_a_singular_trim`, and `fixtures.rs::{band,cooke,octant,apex}_matches_the_oracle`.
 - Independent of plan [#1772] (AB): no file in `rumi-mesh-tet`, `rumi-validate`'s Delaunay check, spec E4-08 or
   `07-references.md`.
-- Every fixture's records come from `step_import` (`cargo run --release -p rumi-mesh-gmsh --example record_oracle --
+- Every fixture's records come from `step_import` (\`cargo run --release -p rumi-mesh-gmsh --example record_oracle --
   <dir>`, as AA's did). A fixture written as STEP text pins `FILE_NAME`, as `band.py` and `gap.py` do.
 - A refusal found behind case F or G is a CR, not a free item (Z's and AA's rule).
 
@@ -153,8 +154,8 @@ Demo: `cargo test --release -p rumi-step --test fixtures pole_row_matches_the_or
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1915] | E3-06 amendment \[SPEC\]. Case F: in "Poles, seams, the whole sphere", a collapsed row is looked for at all four ends of the domain, and where two trims meet at a B-spline's collapsed row with different coordinates along it a `Singular` trim joins them; in "Pcurves" step 2, a sample at a `u` pole takes the pole's `u` and its neighbour's `v`. Case G: the band rule extends "two closed circles at differing angles" to a closed B-spline band. The seam runs along the closed direction's iso-line through rim a's vertex; rim b is split where it crosses that line when its vertex is off it (OCCT's 4 edges on `band_skew`, Ground truth); the rims' pcurves start at their vertices, unwrapped across the knot range's end; the seam's 3D curve is the iso-curve, fitted within the import tolerance; the refusal stays where the fit or the crossing fails, naming the surface. [#1795]'s sentence ("a rational quadratic edge on a plane is its exact rational quadratic image; any other trim is fitted") | one amendment for the row because the row asks for one and ADR-0012 puts each through the user; considered a separate case G amendment after M1, ruled out because OCCT's count was measured at planning (Ground truth), so the rule rests on no unmeasured fact | `agent_docs/specs/E3-06-step-reader.md` | (the user's approval on the issue) | |
-| [#1916] | M1 acceptance test, skipped: `pole_row.py` writes `pole_row.step` as STEP text (modelled on NIST CTC 2 ap242-e2 face #2891: a square pyramid, at least 1 mm³, whose four sides are degree 1 x 2 `B_SPLINE_SURFACE_WITH_KNOTS` with a collinear middle control column, so they stay flat and are not classed as planes, their `u = 0` row collapsed onto the apex; one apex edge a cubic `B_SPLINE_CURVE_WITH_KNOTS`; the base a plane; `FILE_NAME` pinned), records from `step_import`, and `pole_row_matches_the_oracle` `#[ignore = "#1919: case F not mapped"]` | STEP text because OCCT writes a pyramid side as a `PLANE`, not as a collapsed B-spline; considered a Gmsh `occ` script, ruled out because it does not write the form (the row, finding 7). Degree 1 x 2 and the cubic edge because `fit_from` classes a degree 1 x 1 surface as a plane and fits degree-1 edges in the two-sample branch (`pcurve.rs:459`, `:475-480`), not the 8-sample loop where face #2891 fails. Stop: the read on `main` must refuse `Nurbs` from the 8-sample loop as CTC 2 ap242-e2 does, else CR with face #2891's bicubic patch | `fixtures/step/pole_row.py` (and its `.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::pole_row_matches_the_oracle` (ignored) | |
+| [#1915] | E3-06 amendment [SPEC]. Case F: in "Poles, seams, the whole sphere", a collapsed row is looked for at all four ends of the domain, and where two trims meet at a B-spline's collapsed row with different coordinates along it a `Singular` trim joins them; in "Pcurves" step 2, a sample at a `u` pole takes the pole's `u` and its neighbour's `v`. Case G: the band rule extends "two closed circles at differing angles" to a closed B-spline band. The seam runs along the closed direction's iso-line through rim a's vertex; rim b is split where it crosses that line when its vertex is off it (OCCT's 4 edges on `band_skew`, Ground truth); the rims' pcurves start at their vertices, unwrapped across the knot range's end; the seam's 3D curve is the iso-curve, fitted within the import tolerance; the refusal stays where the fit or the crossing fails, naming the surface. [#1795]'s sentence ("a rational quadratic edge on a plane is its exact rational quadratic image; any other trim is fitted") | one amendment for the row because the row asks for one and ADR-0012 puts each through the user; considered a separate case G amendment after M1, ruled out because OCCT's count was measured at planning (Ground truth), so the rule rests on no unmeasured fact | `agent_docs/specs/E3-06-step-reader.md` | (the user's approval on the issue) |  |
+| [#1916] | M1 acceptance test, skipped: `pole_row.py` writes `pole_row.step` as STEP text (modelled on NIST CTC 2 ap242-e2 face [#2891]: a square pyramid, at least 1 mm³, whose four sides are degree 1 x 2 `B_SPLINE_SURFACE_WITH_KNOTS` with a collinear middle control column, so they stay flat and are not classed as planes, their `u = 0` row collapsed onto the apex; one apex edge a cubic `B_SPLINE_CURVE_WITH_KNOTS`; the base a plane; `FILE_NAME` pinned), records from `step_import`, and `pole_row_matches_the_oracle` `#[ignore = "#1919: case F not mapped"]` | STEP text because OCCT writes a pyramid side as a `PLANE`, not as a collapsed B-spline; considered a Gmsh `occ` script, ruled out because it does not write the form (the row, finding 7). Degree 1 x 2 and the cubic edge because `fit_from` classes a degree 1 x 1 surface as a plane and fits degree-1 edges in the two-sample branch (`pcurve.rs:459`, `:475-480`), not the 8-sample loop where face [#2891] fails. Stop: the read on `main` must refuse `Nurbs` from the 8-sample loop as CTC 2 ap242-e2 does, else CR with face [#2891]'s bicubic patch | `fixtures/step/pole_row.py` (and its `.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::pole_row_matches_the_oracle` (ignored) |  |
 | [#1917] | Case F, pcurves: `Face::new` looks for collapsed rows at the two `u` ends as well as the two `v` ends, behind a `pub(crate)` pole query `topology.rs` can call; `invert_samples` and `gap` skip a sample at either kind of pole (it takes the pole's coordinate and its neighbour's other one); the all-samples-at-a-pole refusal covers both kinds, with its test (absorbs [#1619]); the quirk that `widen_loop_closure` hides a missing `Singular` trim goes in the quirks file | in `pcurve.rs` because the pole guard is already there and the scratch patch read CTC 2 ap242-e2 with it (Ground truth); considered a fallback in `rumi_nurbs::Surface::invert` at a singular Jacobian, ruled out because it changes the behaviour of a `rumi-nurbs` function phos-core consumes, and the row keeps such changes out (Kill criteria, AC / R5) | `crates/rumi-step/src/pcurve.rs`, `agent_docs/knowledge/11-quirks.md` | `pcurve.rs::tests::a_collapsed_u_row_is_a_pole`, `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_it` | [#1915], [#1916] |
 | [#1918] | Case F, topology: `insert_pole_trims` generalised from `&Quadric` to any face with a pole (the quadric's, or `pcurve`'s query on a B-spline), so a B-spline's collapsed row gets its `Singular` trim; the README's pole rule updated | one generalised function because `insert_pole_trims` already does this for quadrics; considered a B-spline copy, ruled out because it duplicates the loop walk and its tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::tests::a_collapsed_row_maps_its_pole_as_a_singular_trim` (on `pole_row.step`, counting `TrimKind::Singular` as `a_sphere_octant_maps_its_pole_as_a_singular_trim` does) | [#1917] |
 | [#1919] | Unskip M1's acceptance test | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::pole_row_matches_the_oracle` | [#1918] |
@@ -165,7 +166,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#1920] | M2 acceptance test, skipped: `band.py` gains a `--skew` mode (Ground truth's scratch: rows at `z` = -2 and 12, the rims' vertices at 0.6 and 1.2 rad; its default output byte-identical, checked by regenerating `band.step`) writing `band_skew.step`, records from `step_import` (3 faces, 4 edges), and `band_skew_matches_the_oracle` `#[ignore = "#1923: case G not mapped"]` | a mode of `band.py` because the skew band differs in four lines; considered a copied `band_skew.py`, ruled out because it duplicates about 130 lines. Stop: the read on `main` must refuse (Ground truth: `ToleranceAboveCeiling`, 5.65 mm), else CR | `fixtures/step/band.py` (and `band_skew.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::band_skew_matches_the_oracle` (ignored) | |
+| [#1920] | M2 acceptance test, skipped: `band.py` gains a `--skew` mode (Ground truth's scratch: rows at `z` = -2 and 12, the rims' vertices at 0.6 and 1.2 rad; its default output byte-identical, checked by regenerating `band.step`) writing `band_skew.step`, records from `step_import` (3 faces, 4 edges), and `band_skew_matches_the_oracle` `#[ignore = "#1923: case G not mapped"]` | a mode of `band.py` because the skew band differs in four lines; considered a copied `band_skew.py`, ruled out because it duplicates about 130 lines. Stop: the read on `main` must refuse (Ground truth: `ToleranceAboveCeiling`, 5.65 mm), else CR | `fixtures/step/band.py` (and `band_skew.step`, `.oracle.json`, `.mass.json`), `fixtures/README.md`, `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::band_skew_matches_the_oracle` (ignored) |  |
 | [#1921] | Case G, rims: `closed_seam_trims` hints each rim at its own vertex's parameter, unwrapped across the closed direction's end, still through its `fit` closure so `SEAM_HINTS` records it (absorbs [#955]) | through `fit` because `closed_seam_hint_carries_the_rim_v` reads `SEAM_HINTS` (ADR-0011); considered inverting the vertices outside `fit`, ruled out because that test would change | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::each_rim_is_hinted_at_its_own_vertex` (added; the existing hint test unchanged) | [#1915], [#1920] |
 | [#1843] reuse | Case G, seam: on the B-spline band path only, the seam's vertices are found before its edge is made (in the pre-pass, as `plan_split` does for circles, so the cap face sharing rim b uses its halves too); the seam runs on the closed direction's iso-line through rim a's vertex, and rim b is split there when its vertex is off it, as one edge on a sub-domain of its curve; the seam's 3D curve is the iso-curve interpolated through the surface and doubled until within the import tolerance, with `pcurve::interpolate` generalised over dimension, not a second solver; one seam-edge helper for both synthesisers (absorbs [#954]); the refusal where the fit or the crossing fails names the surface; the quadric caller keeps its three checks; the README's seam rule updated | the split form because OCCT counts 4 edges on `band_skew` (Ground truth) and the spec already splits circles this way; considered a fitted seam between the two vertices with no split, ruled out because it counts 3 edges and mismatches OCCT | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/README.md` | `topology.rs::tests::a_skew_band_splits_its_second_rim_at_the_seam`, `topology.rs::tests::a_band_whose_seam_cannot_be_fitted_is_unsupported_naming_its_surface` | [#1921] |
 | [#1922] | The scoreboard: O4's command on the 33 fetched files; a record found wrong is re-recorded first (`fixtures/fetched/nist/<stem>.oracle.json`, not committed, as Z and AA did), and named in Facts | forced (the row's exit: one corpus run, at the row's end, with Facts' `--release` command) | `agent_docs/roadmap.md` | (Facts) | [#1919], [#1843] |
@@ -175,7 +176,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
-| The flat degree 1 x 2 sides do not reproduce case F's singular Jacobian | no red test for M1 | M1's fixture item checks the refusal on `main` first. Its stop is a CR with face #2891's bicubic patch |
+| The flat degree 1 x 2 sides do not reproduce case F's singular Jacobian | no red test for M1 | M1's fixture item checks the refusal on `main` first. Its stop is a CR with face [#2891]'s bicubic patch |
 | `band_skew`'s 4th edge is not the rim split (Ground truth infers it from the count) | O3's counts or masses disagree | the seam item's test compares the edges' ends with OCCT's; else CR |
 | A refusal waits behind case G on CTC 2 ap203 (unseen at planning) | the file stays refused | a CR (the row). The Kill criteria, AC / R5, fire after one CR on the case's mapping |
 | The fitted seam needs a new tolerance | a Core change | the row: CR. The fit uses `self.tol` |
@@ -185,14 +186,20 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 One bullet per entry (bare lines render as one paragraph).
 
 - 2026-11-10 headless: the count run at planning, before any item (Ground truth; the row's "first, the count"), and written to roadmap Facts with the plan's publish (row: Choose, add or reorder rows).
-- 2026-11-10 headless: case G's rule departs from the row's wording ("its seam on any isoparametric line, or the refusal kept"): #506 and #507's vertices lie on two iso-lines, and OCCT's 4 edges on the scratch `band_skew` show the seam on one and a split of the other rim. The row's rule is kept for #414–#417, and the split is spec E3-06's existing rule for circles (row: Choose, add or reorder rows).
+- 2026-11-10 headless: case G's rule departs from the row's wording ("its seam on any isoparametric line, or the refusal kept"): [#506] and [#507]'s vertices lie on two iso-lines, and OCCT's 4 edges on the scratch `band_skew` show the seam on one and a split of the other rim. The row's rule is kept for [#414]–[#417], and the split is spec E3-06's existing rule for circles (row: Choose, add or reorder rows).
 - 2026-11-10 headless: plan critic (Fable) applied: case F split into pcurve and topology items, with a `Singular` count test (the scratch read hid the missing trim); OCCT's count on the skew band measured at planning, which changed case G from a fitted skew seam to the split form; the rim item kept apart from the seam item, with the hint test unchanged; the quadric caller keeps its checks; [#954] and [#1619] absorbed (their Deferred conditions name these items); [#1733]'s check run; READMEs moved into the items that change the behaviour; O4 carries the exact command and line form; the pyramid sides made degree 1 x 2 with a cubic edge so the 8-sample loop runs. Rejected: none (row: Choose, add or reorder rows).
 - 2026-11-10 headless: one fixture per case, as the row sizes it; ten items against the row's "about six", each added for a test the critic found missing (row: Choose, add or reorder rows).
+- 2026-11-10 [#1928] (user): approve
 
-[#886]: https://github.com/ELEOptics/rumi/issues/886
-[#954]: https://github.com/ELEOptics/rumi/issues/954
-[#955]: https://github.com/ELEOptics/rumi/issues/955
+[#1167]: https://github.com/ELEOptics/rumi/issues/1167
+[#1169]: https://github.com/ELEOptics/rumi/issues/1169
+[#1473]: https://github.com/ELEOptics/rumi/issues/1473
+[#1474]: https://github.com/ELEOptics/rumi/issues/1474
+[#1475]: https://github.com/ELEOptics/rumi/issues/1475
+[#1476]: https://github.com/ELEOptics/rumi/issues/1476
+[#15958]: https://github.com/ELEOptics/rumi/issues/15958
 [#1619]: https://github.com/ELEOptics/rumi/issues/1619
+[#1712]: https://github.com/ELEOptics/rumi/issues/1712
 [#1733]: https://github.com/ELEOptics/rumi/issues/1733
 [#1745]: https://github.com/ELEOptics/rumi/issues/1745
 [#1746]: https://github.com/ELEOptics/rumi/issues/1746
@@ -219,3 +226,16 @@ One bullet per entry (bare lines render as one paragraph).
 [#1921]: https://github.com/ELEOptics/rumi/issues/1921
 [#1922]: https://github.com/ELEOptics/rumi/issues/1922
 [#1923]: https://github.com/ELEOptics/rumi/issues/1923
+[#1928]: https://github.com/ELEOptics/rumi/issues/1928
+[#2891]: https://github.com/ELEOptics/rumi/issues/2891
+[#414]: https://github.com/ELEOptics/rumi/issues/414
+[#415]: https://github.com/ELEOptics/rumi/issues/415
+[#416]: https://github.com/ELEOptics/rumi/issues/416
+[#417]: https://github.com/ELEOptics/rumi/issues/417
+[#420]: https://github.com/ELEOptics/rumi/issues/420
+[#506]: https://github.com/ELEOptics/rumi/issues/506
+[#507]: https://github.com/ELEOptics/rumi/issues/507
+[#8326]: https://github.com/ELEOptics/rumi/issues/8326
+[#886]: https://github.com/ELEOptics/rumi/issues/886
+[#954]: https://github.com/ELEOptics/rumi/issues/954
+[#955]: https://github.com/ELEOptics/rumi/issues/955
