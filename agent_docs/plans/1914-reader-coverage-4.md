@@ -159,6 +159,8 @@ Demo: `cargo test --release -p rumi-step --test fixtures pole_row_matches_the_or
 | [#1917] | Case F, pcurves: `Face::new` looks for collapsed rows at the two `u` ends as well as the two `v` ends, behind a `pub(crate)` pole query `topology.rs` can call; `invert_samples` and `gap` skip a sample at either kind of pole (it takes the pole's coordinate and its neighbour's other one); the all-samples-at-a-pole refusal covers both kinds, with its test (absorbs [#1619]); the quirk that `widen_loop_closure` hides a missing `Singular` trim goes in the quirks file | in `pcurve.rs` because the pole guard is already there and the scratch patch read CTC 2 ap242-e2 with it (Ground truth); considered a fallback in `rumi_nurbs::Surface::invert` at a singular Jacobian, ruled out because it changes the behaviour of a `rumi-nurbs` function phos-core consumes, and the row keeps such changes out (Kill criteria, AC / R5) | `crates/rumi-step/src/pcurve.rs`, `agent_docs/knowledge/11-quirks.md` | `pcurve.rs::tests::a_collapsed_u_row_is_a_pole`, `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_it` | [#1915], [#1916] |
 | [#1918] | Case F, topology: `insert_pole_trims` generalised from `&Quadric` to any face with a pole (the quadric's, or `pcurve`'s query on a B-spline), so a B-spline's collapsed row gets its `Singular` trim; the README's pole rule updated | one generalised function because `insert_pole_trims` already does this for quadrics; considered a B-spline copy, ruled out because it duplicates the loop walk and its tests | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology.rs::tests::a_collapsed_row_maps_its_pole_as_a_singular_trim` (on `pole_row.step`, counting `TrimKind::Singular` as `a_sphere_octant_maps_its_pole_as_a_singular_trim` does) | [#1917] |
 | [#1919] | Unskip M1's acceptance test | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::pole_row_matches_the_oracle` | [#1918] |
+| [#1931] | Drop `insert_pole_trims`' early return for an empty `PoleRows::Surface` (CR [#1930], review M1 round 1) | delete it because the loop already returns `out` unchanged when no point is on a row; considered keeping it as a fast path, ruled out because no commit gave a reason and it costs a branch for two evaluations per trim | `crates/rumi-step/src/topology.rs` | (existing: `a_collapsed_row_maps_its_pole_as_a_singular_trim`, `pole_row_matches_the_oracle`) |  |
+| [#1932] | The all-at-a-pole refusal names the pole: axis and value (review M1 round 1, backlog pulled in) | in the message `invert_samples` already formats because the amended spec says "refused naming the pole"; considered amending the spec to "naming the edge", ruled out because the code change is one line and needs no approval | `crates/rumi-step/src/pcurve.rs` | `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_the_pole` |  |
 
 ### M2: a band with its vertices anywhere reads, and the scoreboard GitHub: `P1914 M2: Band seam and scoreboard`
 
@@ -190,6 +192,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-10 headless: plan critic (Fable) applied: case F split into pcurve and topology items, with a `Singular` count test (the scratch read hid the missing trim); OCCT's count on the skew band measured at planning, which changed case G from a fitted skew seam to the split form; the rim item kept apart from the seam item, with the hint test unchanged; the quadric caller keeps its checks; [#954] and [#1619] absorbed (their Deferred conditions name these items); [#1733]'s check run; READMEs moved into the items that change the behaviour; O4 carries the exact command and line form; the pyramid sides made degree 1 x 2 with a cubic edge so the 8-sample loop runs. Rejected: none (row: Choose, add or reorder rows).
 - 2026-11-10 headless: one fixture per case, as the row sizes it; ten items against the row's "about six", each added for a test the critic found missing (row: Choose, add or reorder rows).
 - 2026-11-10 [#1928] (user): approve
+- 2026-11-10 headless: CR [#1930] (review M1 round 1, the unneeded early return in `insert_pole_trims`) accepted, keeps every invariant; fixed by [#1931] (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-10 headless: backlog [#1932] into M1 (row: milestone acceptance within the plan). [#1933] (pole-membership tolerance) stays backlog: it needs the spec's lines 51 and 220 settled first.
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -227,6 +231,10 @@ One bullet per entry (bare lines render as one paragraph).
 [#1922]: https://github.com/ELEOptics/rumi/issues/1922
 [#1923]: https://github.com/ELEOptics/rumi/issues/1923
 [#1928]: https://github.com/ELEOptics/rumi/issues/1928
+[#1930]: https://github.com/ELEOptics/rumi/issues/1930
+[#1931]: https://github.com/ELEOptics/rumi/issues/1931
+[#1932]: https://github.com/ELEOptics/rumi/issues/1932
+[#1933]: https://github.com/ELEOptics/rumi/issues/1933
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#414]: https://github.com/ELEOptics/rumi/issues/414
 [#415]: https://github.com/ELEOptics/rumi/issues/415
