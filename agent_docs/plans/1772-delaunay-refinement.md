@@ -274,6 +274,7 @@ Proves: O3
 - 2026-11-10 headless: CR [#1898] accepted through [#1907]: fix item [#1909] in M1 (spec E4-08's Errors, `refine`'s rustdoc, `TetError::InvalidSurface`'s doc and the crate README name the final check's `InvalidSurface`) (row: approved spec is Core, the user's, answered on [#1907]).
 - 2026-11-10 headless: review M1 round 3 (range b62febb..8366405): 2 blocking, both one defect: carried CR [#1895] is still open after [#1902] (its test's longest-edge split is refused into the crossed subsegment, so it cannot tell CR [#1869]'s rule from the old one). It is a dispute, the user's, escalated with no second CR (row: not listed, one level up: user).
 - 2026-11-10 headless: backlog [#1910], [#1911] into M1 (row: milestone acceptance within the plan); [#1912] (the carve's `InvalidSurface` not named in `refine`'s rustdoc, README and spec E4-08; the spec part is Core) stays a plain issue.
+- 2026-11-10 [#1913] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -348,3 +349,4 @@ Proves: O3
 [#1910]: https://github.com/ELEOptics/rumi/issues/1910
 [#1911]: https://github.com/ELEOptics/rumi/issues/1911
 [#1912]: https://github.com/ELEOptics/rumi/issues/1912
+[#1913]: https://github.com/ELEOptics/rumi/issues/1913
