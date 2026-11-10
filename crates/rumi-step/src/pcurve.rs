@@ -177,11 +177,13 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
     let tol = trim.tolerance.value();
     let mut out: Vec<Uv> = Vec::with_capacity(n + 1);
     let mut last: Option<Uv> = None;
+    let mut at_pole: Option<Pole> = None;
     for k in 0..=n {
         let p = edge_at(trim, k as f64 / n as f64)?;
         if let Some(pole) = face.pole_at(p, tol) {
             let mut uv = [f64::NAN; 2];
             uv[pole.axis] = pole.value;
+            at_pole = Some(*pole);
             out.push(uv);
             continue;
         }
@@ -208,9 +210,14 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
     for k in 0..2 {
         let anchor = out.iter().map(|q| q[k]).find(|x| !x.is_nan());
         let mut prev = anchor.ok_or_else(|| {
+            let p = at_pole.expect("a NaN coordinate comes from a pole sample");
             nurbs(format!(
-                "every sample of edge {} on face {} is at a pole",
-                trim.edge_id, trim.face
+                "every sample of edge {} on face {} is at a pole: pole {} = {} at {:?}",
+                trim.edge_id,
+                trim.face,
+                ["u", "v"][p.axis],
+                p.value,
+                p.point
             ))
         })?;
         for q in &mut out {
@@ -731,6 +738,32 @@ mod tests {
                 e.contains("edge 9") && e.contains("face 7") && e.contains("pole"),
                 "axis {axis}: {e}"
             );
+        }
+    }
+
+    #[test]
+    fn an_edge_wholly_at_a_pole_is_refused_naming_the_pole() {
+        // oracle: spec E3-06 step 2: the refusal names the pole, its axis and value. The degenerate edge at the
+        // origin on the surface collapsed at a `v` end and at a `u` end; the pole is the one the surface has.
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.0, 0.0, 0.0), p3(0.0, 0.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        for axis in [0, 1] {
+            let s = cone(axis);
+            let t = trim_of(&s, &edge);
+            let face = Face::new(&s).unwrap();
+            let pole = face
+                .poles
+                .iter()
+                .find(|q| q.axis == axis)
+                .expect("the cone's pole");
+            let e = invert_samples(&t, &face, 4, None).unwrap_err().to_string();
+            let named = format!("pole {} = {}", ["u", "v"][axis], pole.value);
+            assert!(e.contains(&named), "axis {axis}: want {named:?} in {e}");
         }
     }
 
