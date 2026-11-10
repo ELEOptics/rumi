@@ -2811,8 +2811,6 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>,
     let mut poles = Vec::new();
     for i in 0..n {
         let (a, b) = (&out[i], &out[(i + 1) % n]);
-        let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
-        let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
         let pole = a.points[1];
         if a.vertices[1] != b.vertices[0] {
             continue;
@@ -2820,6 +2818,8 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>,
         let Some((axis, value)) = rows.at(pole) else {
             continue;
         };
+        let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
+        let start = b.pc.evaluate(b.pc.domain().0).map_err(nurbs)?;
         // The coordinate along the row: `u` for a collapsed `v` row, `v` for a collapsed `u` row.
         let (e, s) = if axis == 1 {
             (end.x.value(), start.x.value())
@@ -3063,6 +3063,50 @@ mod tests {
             .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
             .count();
         assert_eq!(singular, 4);
+    }
+
+    #[test]
+    fn insert_pole_trims_leaves_a_loop_with_no_pole_unchanged() {
+        // oracle: closed-form: a two-trim loop whose shared vertex is 1 mm off the only collapsed row, and one with
+        // no collapsed row at all, meet at no pole, so no Singular trim joins them (length 2 in, length 2 out).
+        let pt = |x: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        let mut b = BrepBuilder::new(BrepChecks);
+        let v = [b.add_vertex(pt(0.0)), b.add_vertex(pt(1.0))];
+        let built = || {
+            vec![
+                Built {
+                    edge: None,
+                    vertices: [v[0], v[1]],
+                    points: [pt(0.0), pt(1.0)],
+                    reversed: false,
+                    pc: segment([0.0, 0.0], [1.0, 0.0]).unwrap(),
+                },
+                Built {
+                    edge: None,
+                    vertices: [v[1], v[0]],
+                    points: [pt(1.0), pt(0.0)],
+                    reversed: false,
+                    pc: segment([2.0, 0.0], [3.0, 0.0]).unwrap(),
+                },
+            ]
+        };
+        let off_row = PoleRows::Surface(vec![pcurve::Pole {
+            axis: 1,
+            value: 0.0,
+            point: pt(2.0),
+        }]);
+        for rows in [PoleRows::Surface(vec![]), off_row] {
+            let out = insert_pole_trims(&rows, built()).unwrap();
+            assert_eq!(out.len(), 2);
+            assert!(
+                out.iter()
+                    .all(|t| t.edge.is_none() && t.vertices[0] != t.vertices[1])
+            );
+        }
     }
 
     #[test]
