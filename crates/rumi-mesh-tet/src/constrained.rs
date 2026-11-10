@@ -14,6 +14,7 @@ use rumi_predicates::{Orientation, insphere_sos, orient3d};
 
 use crate::flip::facet;
 use crate::recover::Store;
+use crate::subdivide::circumcircle;
 use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
 use crate::within_coincident;
 
@@ -498,18 +499,12 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// Whether `p` is strictly inside the equatorial ball of subfacet `f`: the ball centred on its circumcentre with its
 /// circumcircle on the boundary. In `f64`. A degenerate triangle has no ball.
 fn in_subfacet_ball(tri: &Triangulation, f: [u32; 3], p: Point3) -> bool {
-    let [a, b, c] = f.map(|v| xyz(tri.points[v as usize]));
-    let (u, v) = (sub(b, a), sub(c, a));
-    let w = cross(u, v);
-    let w2 = dot(w, w);
-    if w2 == 0. {
+    let abc = f.map(|v| xyz(tri.points[v as usize]));
+    let Some((centre, r2)) = circumcircle(abc) else {
         return false;
-    }
-    let (vw, wu) = (cross(v, w), cross(w, u));
-    let to = [0, 1, 2].map(|d| (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2));
-    let d = sub(xyz(p), a);
-    let off = sub(d, to);
-    dot(off, off) < dot(to, to)
+    };
+    let off = sub(xyz(p), centre);
+    dot(off, off) < r2
 }
 
 /// Whether `p` is strictly inside the diametral ball of subsegment `s`. In `f64`.

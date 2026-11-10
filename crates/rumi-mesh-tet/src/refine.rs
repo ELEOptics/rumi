@@ -16,13 +16,10 @@ use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
 use crate::constrained::Walled;
-use crate::recover::{Steiner, carve};
-use crate::subdivide::{Complex, Refused};
+use crate::recover::{REGION, Steiner, carve};
+use crate::subdivide::{Complex, Refused, circumcircle};
 use crate::triangulation::TetId;
 use crate::{Recovered, TetError, within_coincident};
-
-/// The region of every tet (spec E4-07).
-const REGION: &str = "solid";
 
 /// The radius-edge bound: a tet whose circumradius over its shortest edge is above it is bad. Above 2, the spec's
 /// termination argument (Shewchuk 1998; Cheng, Dey and Shewchuk 2012, ch. 8).
@@ -99,19 +96,6 @@ fn sorted3(mut t: [u32; 3]) -> [u32; 3] {
 fn sorted4(mut t: [u32; 4]) -> [u32; 4] {
     t.sort_unstable();
     t
-}
-
-/// The circumcentre of triangle `a, b, c` in its plane and its squared radius; `None` when it is degenerate.
-fn circumcircle([a, b, c]: [V3; 3]) -> Option<(V3, f64)> {
-    let (u, v) = (sub(b, a), sub(c, a));
-    let w = cross(u, v);
-    let w2 = dot(w, w);
-    if w2 == 0. {
-        return None;
-    }
-    let (vw, wu) = (cross(v, w), cross(w, u));
-    let to = [0, 1, 2].map(|d| (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2));
-    Some(([0, 1, 2].map(|d| a[d] + to[d]), dot(to, to)))
 }
 
 /// The circumcentre of tet `p` and its radius; `None` when it is flat.

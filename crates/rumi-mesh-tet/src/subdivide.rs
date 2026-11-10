@@ -44,7 +44,7 @@ pub(crate) struct Complex {
     pub(crate) shells: BTreeMap<u32, f64>,
 }
 
-type V3 = [f64; 3];
+pub(crate) type V3 = [f64; 3];
 
 fn xyz(p: &Point3) -> V3 {
     [p.x.value(), p.y.value(), p.z.value()]
@@ -56,6 +56,19 @@ fn sub(a: V3, b: V3) -> V3 {
 
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The circumcentre of triangle `a, b, c` in its plane and its squared radius; `None` when it is degenerate.
+pub(crate) fn circumcircle([a, b, c]: [V3; 3]) -> Option<(V3, f64)> {
+    let (u, v) = (sub(b, a), sub(c, a));
+    let w = cross(u, v);
+    let w2 = dot(w, w);
+    if w2 == 0. {
+        return None;
+    }
+    let (vw, wu) = (cross(v, w), cross(w, u));
+    let to = [0, 1, 2].map(|d| (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2));
+    Some(([0, 1, 2].map(|d| a[d] + to[d]), dot(to, to)))
 }
 
 fn cross(a: V3, b: V3) -> V3 {
@@ -295,15 +308,7 @@ impl Complex {
 
     /// The circumcentre of triangle `t` in its plane, `None` when it is degenerate.
     fn circumcentre(&self, t: [u32; 3]) -> Option<V3> {
-        let [a, b, c] = t.map(|v| self.pt(v));
-        let (u, v) = (sub(b, a), sub(c, a));
-        let w = cross(u, v);
-        let w2 = dot(w, w);
-        if w2 == 0. {
-            return None;
-        }
-        let (vw, wu) = (cross(v, w), cross(w, u));
-        Some([0, 1, 2].map(|d| a[d] + (dot(u, u) * vw[d] + dot(v, v) * wu[d]) / (2. * w2)))
+        circumcircle(t.map(|v| self.pt(v))).map(|(centre, _)| centre)
     }
 
     /// The hypotenuse of the subfacet `f` when it is right at a corner by the exception's own angle test
@@ -476,6 +481,16 @@ mod tests {
     use rumi_core::tolerance::COINCIDENT;
     use rumi_mesh::SurfaceMesh;
     use rumi_predicates::{Orientation, insphere};
+
+    // oracle: closed-form: the circumcircle of a right triangle is centred on its hypotenuse's midpoint, radius half it
+    #[test]
+    fn the_circumcircle_of_a_right_triangle_is_its_hypotenuses() {
+        let (centre, r2) =
+            circumcircle([[0., 0., 1.], [4., 0., 1.], [0., 3., 1.]]).expect("not degenerate");
+        assert_eq!(centre, [2., 1.5, 1.]);
+        assert_eq!(r2, 6.25);
+        assert!(circumcircle([[0., 0., 0.], [1., 1., 1.], [2., 2., 2.]]).is_none());
+    }
 
     fn pt(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {

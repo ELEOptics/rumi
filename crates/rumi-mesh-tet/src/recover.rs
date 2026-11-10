@@ -81,7 +81,7 @@ pub(crate) struct Store {
 }
 
 /// The region of every tet (spec E4-07).
-const REGION: &str = "solid";
+pub(crate) const REGION: &str = "solid";
 
 /// The conforming tetrahedral mesh of the solid bounded by `surface`, with a Steiner point on a face
 /// whose tag is in `protected` only as the last resort. Tags are opaque strings.
