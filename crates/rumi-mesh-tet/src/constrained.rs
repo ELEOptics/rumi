@@ -177,7 +177,7 @@ impl Store {
     /// it only up to rounding. The fan must be a surface (each edge from `p` in exactly two faces, no face holding both ends
     /// of an edge two open walls share): else the open walls are not star-shaped from `p`, and the refusal names them.
     /// A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
-    /// triangle `(x, a, b)` whose `a` and `b` are coplanar with an open wall and are nodes of the open walls, wound as
+    /// triangle `(x, a, b)` whose `a` and `b` are both nodes of one open wall, wound as
     /// that wall.
     // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
     pub(crate) fn insert_on_walls(
