@@ -506,7 +506,8 @@ pub(crate) fn crossing(
     }
     let mut line = samples[0];
     line[axis] = target;
-    if dist(face.eval(line)?, start) <= tolerance {
+    // Two surface points: the edge's own distance off the surface is not the vertex's distance from the line.
+    if dist(face.eval(line)?, face.eval(samples[0])?) <= tolerance {
         return Ok(None);
     }
     // In periods from the target: the line is an integer.
@@ -1080,6 +1081,50 @@ mod tests {
         let line = iso_curve(&surf, 0, 1.5, 0.0, 10.0, TOL).unwrap();
         let q = line.evaluate(Param::new(0.3)).unwrap();
         assert!(dist(q, want) <= TOL);
+    }
+
+    #[test]
+    fn a_rim_off_its_band_with_its_vertex_on_the_line_is_not_split() {
+        // oracle: reference, the surface's own evaluation. A cylinder of radius 5; the circle at height 3 has
+        // radius 5 + 2e-5, so it lies 2e-5 mm off the surface (inside the import tolerance, over `BAND_SPLIT`)
+        // and starts on the generator at its own u. The vertex is on the iso-line through its projection.
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let off = 2e-5;
+        assert!(off > rumi_core::tolerance::BAND_SPLIT.length().value());
+        let circle = circle_arc_3d(
+            &at3,
+            Length::new(5.0 + off),
+            Param::new(0.5),
+            Param::new(0.5 + tau),
+        )
+        .unwrap();
+        let band = rumi_core::tolerance::BAND_SPLIT.length().value();
+        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap()).unwrap()[0];
+        assert!(crossing(&surf, &circle, 0, u0, band).unwrap().is_none());
     }
 
     #[test]
