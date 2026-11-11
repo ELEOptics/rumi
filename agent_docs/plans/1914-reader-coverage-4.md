@@ -210,6 +210,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 headless: CR [#1947] accepted on [#1948] (a new Core tolerance and an approved-spec sentence: the user's); core item [#1949] created, [#1946] runs after it with `BAND_SPLIT` as `crossing`'s threshold (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 [#1953] (user): accept
 - 2026-11-11 headless: CR [#1952] accepted on [#1953] (plan scope and the kill criterion: the user's): [#1946] re-scoped to the count fix, its stop "counts match"; new item [#1954] finds the area mismatch, runs after it, and does the Facts update (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-11 [#1956] (user): accept
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -264,6 +265,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1948]: https://github.com/ELEOptics/rumi/issues/1948
 [#1949]: https://github.com/ELEOptics/rumi/issues/1949
 [#1953]: https://github.com/ELEOptics/rumi/issues/1953
+[#1956]: https://github.com/ELEOptics/rumi/issues/1956
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#414]: https://github.com/ELEOptics/rumi/issues/414
 [#415]: https://github.com/ELEOptics/rumi/issues/415
