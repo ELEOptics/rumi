@@ -293,7 +293,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   whatever parameter that vertex has, not only at an end of the knot range. When rim b's vertex is off that iso-line,
   rim b is split where it crosses it, in two edges that each keep rim b's vertex as one end (OCCT counts 4 edges on
   a skew band against 3 on a band with both vertices on one iso-line: measured on `fixtures/step/band_skew.step`).
-  Rims whose vertices lie on one iso-line need no split. The rims' pcurves start at their own vertices, unwrapped
+  Rims whose vertices lie on one iso-line (within `BAND_SPLIT` of it) need no split. The rims' pcurves start at their own vertices, unwrapped
   across the end of the knot range (a rim's pcurve may begin inside the range and cross its end). The seam's 3D curve
   is that iso-curve of the surface, interpolated through the surface and refined until it lies within the import
   tolerance of it (exact when the other direction is degree 1), not a straight chord. The loop is rim a, the seam,
