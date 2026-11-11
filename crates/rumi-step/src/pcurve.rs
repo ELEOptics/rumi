@@ -1,6 +1,6 @@
 //! Pcurves computed by inversion and fit (spec E3-06, "Pcurves").
 
-use rumi_core::units::{Length, Param, Ratio};
+use rumi_core::units::{Length, Param, Point3, Ratio};
 use rumi_nurbs::{Curve2D, Curve3D, Surface};
 
 use crate::Error;
@@ -33,6 +33,10 @@ const MAX_SPANS: usize = 64;
 const CHECK_SAMPLES: usize = 8;
 /// First-guess grid points per direction over the surface's domain.
 const GUESS_GRID: usize = 16;
+/// Samples along an edge when [`crossing`] looks for where it meets an iso-line.
+const CROSSING_SAMPLES: usize = 32;
+/// Halvings of the sample interval [`crossing`] bisects (2^-50 of it, past the f64 noise of a parameter).
+const BISECTIONS: usize = 50;
 
 type Uv = [f64; 2];
 
@@ -322,9 +326,12 @@ fn basis(knots: &[f64], t: f64, count: usize) -> Vec<f64> {
     b
 }
 
-/// Global cubic interpolation through `pts` at uniform parameters on `[0, 1]` (Piegl and Tiller A9.2,
-/// averaged knots), the system solved by Gaussian elimination with partial pivoting.
-fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
+/// Global cubic interpolation through `pts` (points of any dimension `D`) at uniform parameters on `[0, 1]`
+/// (Piegl and Tiller A9.2, averaged knots), the system solved by Gaussian elimination with partial pivoting.
+/// Returns the knots and the control points.
+fn interpolate_points<const D: usize>(
+    pts: &[[f64; D]],
+) -> Result<(Vec<Param>, Vec<[f64; D]>), Error> {
     let n = pts.len(); // control points
     let spans = n - 1;
     let ubar: Vec<f64> = (0..n).map(|k| k as f64 / spans as f64).collect();
@@ -359,14 +366,180 @@ fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
         }
     }
     let ctrl = (0..n)
-        .map(|i| point2([a[i][n] / a[i][i], a[i][n + 1] / a[i][i]]))
+        .map(|i| std::array::from_fn(|j| a[i][n + j] / a[i][i]))
         .collect();
+    Ok((knots.into_iter().map(Param::new).collect(), ctrl))
+}
+
+/// Cubic interpolation through `pts` in the plane.
+fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
+    let (knots, ctrl) = interpolate_points(pts)?;
     Ok(Curve2D::new(
         3,
-        knots.into_iter().map(Param::new).collect(),
-        ctrl,
+        knots,
+        ctrl.into_iter().map(point2).collect(),
         None,
     )?)
+}
+
+/// The point of `surface` nearest `p`, as `(u, v)` inside the domain: inversion from the best of a grid.
+pub(crate) fn invert_point(surface: &Surface, p: Point3) -> Result<Uv, Error> {
+    let face = Face::new(surface)?;
+    let g = face.grid_guess(p)?;
+    let (u, v) = surface
+        .invert(p, (Param::new(g[0]), Param::new(g[1])))
+        .map_err(Error::Nurbs)?;
+    Ok([u.value(), v.value()])
+}
+
+/// The iso-curve of `surface` along the direction `1 - axis`, with the `axis` coordinate fixed at `at`, from
+/// the other coordinate `from` to `to`, as a cubic through its points (spec E3-06, "Poles, seams, the whole
+/// sphere"): the curve at parameter `s` is meant to lie at the other coordinate `from + s (to - from)`. It is
+/// the chord when the surface runs straight along it (at `N0 = 8` samples), else interpolated at `N0 = 8` samples, doubled until the curve lies within `tolerance` of the surface at the
+/// samples' midpoints; more than 64 spans is an error.
+pub(crate) fn iso_curve(
+    surface: &Surface,
+    axis: usize,
+    at: f64,
+    from: f64,
+    to: f64,
+    tolerance: f64,
+) -> Result<Curve3D, Error> {
+    let on = |x: f64| {
+        let [u, v] = if axis == 0 { [at, x] } else { [x, at] };
+        surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map_err(nurbs)
+    };
+    let xyz = |p: Point3| [p.x.value(), p.y.value(), p.z.value()];
+    // A ruled surface's iso-curve is straight: the chord, as one segment, when it follows the surface.
+    let (p0, p1) = (on(from)?, on(to)?);
+    let mut straight = true;
+    for k in 1..N0 {
+        let s = k as f64 / N0 as f64;
+        let q = Point3 {
+            x: Length::new(p0.x.value() + s * (p1.x.value() - p0.x.value())),
+            y: Length::new(p0.y.value() + s * (p1.y.value() - p0.y.value())),
+            z: Length::new(p0.z.value() + s * (p1.z.value() - p0.z.value())),
+        };
+        straight &= dist(q, on(from + (to - from) * s)?) <= tolerance;
+    }
+    if straight {
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        return Ok(Curve3D::new(1, ks, vec![p0, p1], None)?);
+    }
+    let mut n = N0;
+    while n <= MAX_SPANS {
+        let pts = (0..=n)
+            .map(|k| on(from + (to - from) * k as f64 / n as f64).map(xyz))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (knots, ctrl) = interpolate_points(&pts)?;
+        let curve = Curve3D::new(
+            3,
+            knots,
+            ctrl.into_iter()
+                .map(|[x, y, z]| Point3 {
+                    x: Length::new(x),
+                    y: Length::new(y),
+                    z: Length::new(z),
+                })
+                .collect(),
+            None,
+        )?;
+        let mut worst: f64 = 0.0;
+        for k in 0..n {
+            let s = (k as f64 + 0.5) / n as f64;
+            let q = curve.evaluate(Param::new(s)).map_err(nurbs)?;
+            worst = worst.max(dist(q, on(from + (to - from) * s)?));
+        }
+        if worst <= tolerance {
+            return Ok(curve);
+        }
+        n *= 2;
+    }
+    Err(nurbs(format!(
+        "the iso-curve at {at} is not within {tolerance} of a cubic in {MAX_SPANS} spans"
+    )))
+}
+
+/// Where the closed edge `edge`, which winds once round the closed direction `axis` of `surface`, crosses the
+/// iso-line with that coordinate at `target` (modulo the period), as the point of the edge: `None` when the
+/// edge's start already lies on that line within `tolerance`. An edge that crosses it other than once at its
+/// `CROSSING_SAMPLES` samples is an error. The crossing is found by bisection on the edge's parameter, the
+/// surface inverted along the edge as [`fit`] does.
+pub(crate) fn crossing(
+    surface: &Surface,
+    edge: &Curve3D,
+    axis: usize,
+    target: f64,
+    tolerance: f64,
+) -> Result<Option<Point3>, Error> {
+    let face = Face::new(surface)?;
+    let width = face.hi[axis] - face.lo[axis];
+    let (c, d) = edge.domain();
+    let at = |s: f64| {
+        edge.evaluate(Param::new(c.value() + s * (d.value() - c.value())))
+            .map_err(nurbs)
+    };
+    let invert = |p: Point3, prev: Option<Uv>| -> Result<Uv, Error> {
+        let g = match prev {
+            Some(q) => q,
+            None => face.grid_guess(p)?,
+        };
+        let g = face.fit_into(g);
+        let (u, v) = surface
+            .invert(p, (Param::new(g[0]), Param::new(g[1])))
+            .map_err(Error::Nurbs)?;
+        let uv = [u.value(), v.value()];
+        Ok(prev.map_or(uv, |q| face.unwrap_near(uv, q)))
+    };
+    let start = at(0.0)?;
+    let mut samples: Vec<Uv> = Vec::with_capacity(CROSSING_SAMPLES + 1);
+    for k in 0..=CROSSING_SAMPLES {
+        let p = if k == 0 {
+            start
+        } else {
+            at(k as f64 / CROSSING_SAMPLES as f64)?
+        };
+        let uv = invert(p, samples.last().copied())?;
+        samples.push(uv);
+    }
+    let mut line = samples[0];
+    line[axis] = target;
+    if dist(face.eval(line)?, start) <= tolerance {
+        return Ok(None);
+    }
+    // In periods from the target: the line is an integer.
+    let level = |x: f64| (x - target) / width;
+    let crossings: Vec<usize> = (0..CROSSING_SAMPLES)
+        .filter(|&k| level(samples[k][axis]).floor() != level(samples[k + 1][axis]).floor())
+        .collect();
+    let [k] = crossings.as_slice() else {
+        return Err(nurbs(format!(
+            "the edge crosses the iso-line at {target} {} times, not once",
+            crossings.len()
+        )));
+    };
+    let m = level(samples[*k][axis])
+        .floor()
+        .max(level(samples[*k + 1][axis]).floor());
+    let (mut lo, mut hi) = (
+        *k as f64 / CROSSING_SAMPLES as f64,
+        (*k + 1) as f64 / CROSSING_SAMPLES as f64,
+    );
+    let below = level(samples[*k][axis]) < m;
+    let mut guess = samples[*k];
+    for _ in 0..BISECTIONS {
+        let mid = 0.5 * (lo + hi);
+        let uv = invert(at(mid)?, Some(guess))?;
+        guess = uv;
+        if (level(uv[axis]) < m) == below {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(0.5 * (lo + hi)).map(Some)
 }
 
 /// At the `PcurveOnEdge` samples and their midpoints, `(fit, off)`: the largest distance from the pcurve's
@@ -859,6 +1032,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_circle_crosses_an_iso_line_where_the_angle_says_and_the_iso_curve_runs_along_it() {
+        // oracle: reference, the surface's own evaluation (`rumi-nurbs`, not the code under test). A cylinder of
+        // radius 5 over u in [0, 2 pi], v the height; the circle at height 3 crosses the generator at u = 1.5 at
+        // S(1.5, 3), and starts on the one at its own u (no crossing). The generator at u = 1.5 from v = 0 to 10
+        // is a line, whose parameter 0.3 is at height 3 (the cylinder's z is linear in v).
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let circle = circle_arc_3d(
+            &at3,
+            Length::new(5.0),
+            Param::new(0.5),
+            Param::new(0.5 + tau),
+        )
+        .unwrap();
+        let want = surf.evaluate(Param::new(1.5), Param::new(3.0)).unwrap();
+        let w = crossing(&surf, &circle, 0, 1.5, TOL).unwrap().unwrap();
+        assert!(dist(w, want) <= TOL, "{w:?} vs {want:?}");
+        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap()).unwrap()[0];
+        assert!(crossing(&surf, &circle, 0, u0, TOL).unwrap().is_none());
+        let line = iso_curve(&surf, 0, 1.5, 0.0, 10.0, TOL).unwrap();
+        let q = line.evaluate(Param::new(0.3)).unwrap();
+        assert!(dist(q, want) <= TOL);
     }
 
     #[test]

@@ -743,6 +743,26 @@ fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
+/// The seam of a B-spline band: the iso-line with the closed direction's coordinate `at` (direction `axis`),
+/// from the other coordinate `from` at rim a's vertex to `to` at `end` on rim b, where rim b is `split` when
+/// its vertex is off the line.
+struct BandSeam {
+    axis: usize,
+    at: f64,
+    from: f64,
+    to: f64,
+    end: Point3,
+    split: Option<Point3>,
+}
+
+/// A trim along the synthesised seam.
+const fn seam_trim(forward: bool) -> RawTrim {
+    RawTrim {
+        edge: SYNTHESISED_SEAM,
+        forward,
+    }
+}
+
 /// The key in `Solid::edges` of half `k` (0 or 1) of the `n`th split edge: no `EDGE_CURVE` has this number.
 const fn half_key(n: usize, k: usize) -> u64 {
     u64::MAX - 1 - 2 * n as u64 - k as u64
@@ -1196,7 +1216,7 @@ impl Solid<'_> {
             } else if self.synthesised_off_analytic(&quadric, bound)? {
                 // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle, so the analytic
                 // segments would miss them: fit them as the closed B-spline annulus's are.
-                self.closed_seam_trims(id, sid, &surface, bound)?
+                self.closed_seam_trims(id, sid, &surface, bound, false)?
             } else {
                 self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
             };
@@ -1241,7 +1261,7 @@ impl Solid<'_> {
         for b in bound_ids {
             bounds.push(self.bound(b)?);
         }
-        let seamed = self.synthesise_closed_seam(&surface, &bounds)?;
+        let seamed = self.synthesise_closed_seam(sid, &surface, &bounds)?;
         if let Some(bound) = seamed {
             bounds = vec![bound];
         }
@@ -1250,7 +1270,7 @@ impl Solid<'_> {
         let mut loops = Vec::new();
         for bound in &bounds {
             let built = if bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
-                self.closed_seam_trims(id, sid, &surface, bound)?
+                self.closed_seam_trims(id, sid, &surface, bound, true)?
             } else {
                 self.plane_trims(id, &surface, bound)?
             };
@@ -1892,7 +1912,7 @@ impl Solid<'_> {
         let sid = Geometry::reference(id, F, fps, 2)?;
         let bound_ids = references(id, F, fps, 1)?;
         if self.g.is_bspline_surface(sid) {
-            return Ok(());
+            return self.plan_band_split(sid, &bound_ids);
         }
         if let [b] = bound_ids.as_slice() {
             if self.loop_name(*b)?.1 != "VERTEX_LOOP" {
@@ -1940,6 +1960,103 @@ impl Solid<'_> {
             self.split_at.entry(tc.edge).or_insert(w);
         }
         Ok(())
+    }
+
+    /// Pre-pass for a B-spline band face: when its second rim's vertex is off the seam's iso-line (the one
+    /// through the first rim's vertex), record the rim's split there, so every face using that edge (the cap
+    /// beside the band too) uses its halves. A face that is not that form, or whose crossing is not found,
+    /// records nothing; the face's own pass refuses it.
+    fn plan_band_split(&mut self, sid: u64, bound_ids: &[u64]) -> Result<(), Error> {
+        let [a, b] = bound_ids else {
+            return Ok(());
+        };
+        let surface = self.g.bspline_surface(sid)?;
+        let (ba, bb) = (self.bound(*a)?, self.bound(*b)?);
+        let ([ta], [tb]) = (ba.trims.as_slice(), bb.trims.as_slice()) else {
+            return Ok(());
+        };
+        let (Some((_, pa, _)), Some((_, pb, curve))) =
+            (self.closed_edge(ta.edge)?, self.closed_edge(tb.edge)?)
+        else {
+            return Ok(());
+        };
+        if ta.edge == tb.edge {
+            return Ok(());
+        }
+        if let Some(seam) = self.band_seam(sid, &surface, pa, pb, &curve)?
+            && let Some(w) = seam.split
+        {
+            self.split_at.entry(tb.edge).or_insert(w);
+        }
+        Ok(())
+    }
+
+    /// The seam of a B-spline band closed in one direction, between rim a's vertex at `pa` and rim b's at
+    /// `pb` (rim b's edge `curve` is closed): on the iso-line of the closed direction through `pa`, ending on
+    /// rim b at its crossing with that line, or at `pb` when it is already on it. `None` when the surface is
+    /// closed in neither direction; a crossing not found is [`Error::Unsupported`] naming the surface.
+    fn band_seam(
+        &self,
+        sid: u64,
+        surface: &Surface,
+        pa: Point3,
+        pb: Point3,
+        curve: &Curve3D,
+    ) -> Result<Option<BandSeam>, Error> {
+        let Some(axis) = closed_axis(surface)? else {
+            return Ok(None);
+        };
+        let refused = |_| Error::Unsupported {
+            entity: name_of(self.ix, sid)
+                .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                .to_string(),
+            id: sid,
+        };
+        let tol = self.tol.length().value();
+        let ua = pcurve::invert_point(surface, pa).map_err(refused)?;
+        let split = pcurve::crossing(surface, curve, axis, ua[axis], tol).map_err(refused)?;
+        let end = split.unwrap_or(pb);
+        let ub = pcurve::invert_point(surface, end).map_err(refused)?;
+        Ok(Some(BandSeam {
+            axis,
+            at: ua[axis],
+            from: ua[1 - axis],
+            to: ub[1 - axis],
+            end,
+            split,
+        }))
+    }
+
+    /// Add the synthesised seam edge: `curve` from `vertices[0]` at `points[0]` to `vertices[1]`.
+    fn add_seam_edge(&mut self, curve: Curve3D, vertices: [VertexId; 2], points: [Point3; 2]) {
+        let cid = self.b.add_curve3d(curve.clone());
+        let eid = self.b.add_edge_tol(cid, curve.domain(), vertices, self.tol);
+        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
+        self.edges.insert(
+            SYNTHESISED_SEAM,
+            EdgeInfo {
+                id: eid,
+                curve,
+                start: vertices[0],
+                end: vertices[1],
+                same_sense: true,
+                points,
+            },
+        );
+    }
+
+    /// The parts of the split edge `cut` as a loop runs them from the split point: the rest of the edge,
+    /// then the part up to the split point. The edge is built, so its halves exist.
+    fn parts_from_split(&mut self, cut: RawTrim) -> Result<Vec<RawTrim>, Error> {
+        self.edge(cut.edge)?;
+        let mut halves = [Bound {
+            declared_outer: false,
+            trims: vec![cut],
+        }];
+        self.expand_splits(&mut halves)?;
+        let [Bound { mut trims, .. }] = halves;
+        trims.rotate_left(1);
+        Ok(trims)
     }
 
     /// Replace each trim of a split edge by its two halves, in the order they run from the edge's vertex.
@@ -2010,18 +2127,13 @@ impl Solid<'_> {
                         id: sid,
                     });
                 }
-                self.edge(cut.edge)?;
-                let [h0, _] = self.halves[&cut.edge];
+                let [h0, _] = {
+                    self.edge(cut.edge)?;
+                    self.halves[&cut.edge]
+                };
                 let wv = self.edges[&h0].end;
                 // From the split point round the circle: the rest of it, then the part to the split point.
-                let mut halves = [Bound {
-                    declared_outer: false,
-                    trims: vec![cut],
-                }];
-                self.expand_splits(&mut halves)?;
-                let [Bound { trims, .. }] = halves;
-                parts = trims;
-                parts.rotate_left(1);
+                parts = self.parts_from_split(cut)?;
                 (wv, w)
             }
         };
@@ -2031,31 +2143,12 @@ impl Solid<'_> {
         };
         let (curve, a_first) = self.seam_curve(q, pa, pb)?;
         let (low, high) = if a_first { (va, vb) } else { (vb, va) };
-        let cid = self.b.add_curve3d(curve.clone());
-        let eid = self
-            .b
-            .add_edge_tol(cid, curve.domain(), [low, high], self.tol);
         let points = if a_first { [pa, pb] } else { [pb, pa] };
-        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
-        self.edges.insert(
-            SYNTHESISED_SEAM,
-            EdgeInfo {
-                id: eid,
-                curve,
-                start: low,
-                end: high,
-                same_sense: true,
-                points,
-            },
-        );
-        let seam = |forward| RawTrim {
-            edge: SYNTHESISED_SEAM,
-            forward,
-        };
+        self.add_seam_edge(curve, [low, high], points);
         let mut trims = first;
-        trims.push(seam(a_first));
+        trims.push(seam_trim(a_first));
         trims.extend(second);
-        trims.push(seam(!a_first));
+        trims.push(seam_trim(!a_first));
         Ok(Some(Bound {
             declared_outer: false,
             trims,
@@ -2113,11 +2206,15 @@ impl Solid<'_> {
     }
 
     /// A B-spline face closed in u or in v whose bounds are two closed edges and no seam edge (the Cooke's ruled
-    /// annulus, a band closed in v): the one bound that joins them with a synthesised seam along the surface at the ends of the closed direction, as
-    /// the first rim, seam, the second rim, seam back (spec E3-06, "Poles, seams, the whole sphere"). `None`
-    /// when the face is not that form.
+    /// annulus, a band closed in v): the one bound that joins them with a synthesised seam along the surface's
+    /// iso-line of the closed direction through the first rim's vertex, as the first rim, seam, the second
+    /// rim, seam back (spec E3-06, "Poles, seams, the whole sphere"). When the second rim's vertex is off that
+    /// line the seam ends on the rim at its crossing, which splits it there ([`Self::plan_split`]), and the
+    /// loop runs the rim's two parts from that point. `None` when the face is not that form; a seam that
+    /// cannot be fitted or a crossing that was not planned is [`Error::Unsupported`] naming the surface.
     fn synthesise_closed_seam(
         &mut self,
+        sid: u64,
         surface: &Surface,
         bounds: &[Bound],
     ) -> Result<Option<Bound>, Error> {
@@ -2139,45 +2236,70 @@ impl Solid<'_> {
             ends.push((e.start, e.points[0]));
         }
         let ((va, pa), (vb, pb)) = (ends[0], ends[1]);
-        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-        let curve = Curve3D::new(1, ks, vec![pa, pb], None)?;
-        let cid = self.b.add_curve3d(curve.clone());
-        let eid = self.b.add_edge_tol(cid, curve.domain(), [va, vb], self.tol);
-        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
-        self.edges.insert(
-            SYNTHESISED_SEAM,
-            EdgeInfo {
-                id: eid,
-                curve,
-                start: va,
-                end: vb,
-                same_sense: true,
-                points: [pa, pb],
-            },
-        );
-        let seam = |forward| RawTrim {
-            edge: SYNTHESISED_SEAM,
-            forward,
+        let refused = || Error::Unsupported {
+            entity: name_of(self.ix, sid)
+                .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                .to_string(),
+            id: sid,
         };
+        let curve_b = self.edges[&tb.edge].curve.clone();
+        let Some(seam) = self.band_seam(sid, surface, pa, pb, &curve_b)? else {
+            return Ok(None);
+        };
+        let (end_vertex, parts) = match seam.split {
+            None => (vb, vec![*tb]),
+            Some(w) => {
+                // Another face may have split the edge elsewhere; the halves must meet this seam.
+                if self
+                    .split_at
+                    .get(&tb.edge)
+                    .is_none_or(|at| dist(*at, w) > self.tol.length().value())
+                {
+                    return Err(refused());
+                }
+                let [h0, _] = self.halves[&tb.edge];
+                (self.edges[&h0].end, self.parts_from_split(*tb)?)
+            }
+        };
+        let curve = pcurve::iso_curve(
+            surface,
+            seam.axis,
+            seam.at,
+            seam.from,
+            seam.to,
+            self.tol.length().value(),
+        )
+        .map_err(|_| refused())?;
+        self.add_seam_edge(curve, [va, end_vertex], [pa, seam.end]);
+        let mut trims = vec![*ta, seam_trim(true)];
+        trims.extend(parts);
+        trims.push(seam_trim(false));
         Ok(Some(Bound {
             declared_outer: false,
-            trims: vec![*ta, seam(true), *tb, seam(false)],
+            trims,
         }))
     }
 
     /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the end of the closed
     /// direction (u or v) it runs away from, the seam at the end it reaches, the second rim fitted from there
-    /// (it runs back), and the seam at the end it reaches. A rim not starting at an end, or a seam the surface
-    /// does not run straight along, is [`Error::Unsupported`] naming the surface.
+    /// (it runs back), and the seam at the end it reaches. On a quadric face (`band` false) a rim not starting
+    /// at an end, or a seam the surface does not run straight along, is [`Error::Unsupported`] naming the
+    /// surface. On a B-spline band (`band` true) the seam is the iso-curve the loop's synthesiser fitted, so the
+    /// first rim may start anywhere in the closed direction, its pcurve unwrapped across the knot range's end,
+    /// and the second rim may be the two parts of a split.
     fn closed_seam_trims(
         &mut self,
         face: u64,
         sid: u64,
         surface: &Surface,
         bound: &Bound,
+        band: bool,
     ) -> Result<Vec<Built>, Error> {
-        let [ra, sf, rb, sb] = bound.trims.as_slice() else {
-            unreachable!("synthesise_closed_seam makes four trims")
+        let [ra, sf, rims @ .., sb] = bound.trims.as_slice() else {
+            unreachable!("synthesise_closed_seam makes at least four trims")
+        };
+        let [rb, more @ ..] = rims else {
+            unreachable!("synthesise_closed_seam makes at least four trims")
         };
         // `k` is the closed direction (0 for u, 1 for v); points are `[u, v]`, built by `uv(along k, other)`.
         let k = closed_axis(surface)?.unwrap_or(0);
@@ -2244,8 +2366,14 @@ impl Solid<'_> {
             if (x - y).abs() >= 0.5 * (hi - lo) {
                 return Ok(false);
             }
+            // A coordinate unwrapped across the knot range's end is the same point of the closed surface.
             let at = |u: f64| {
-                let [su, sv] = uv(u.clamp(lo, hi), v);
+                let u = if (lo..=hi).contains(&u) {
+                    u
+                } else {
+                    lo + (u - lo).rem_euclid(hi - lo)
+                };
+                let [su, sv] = uv(u, v);
                 surface
                     .evaluate(Param::new(su), Param::new(sv))
                     .map_err(nurbs)
@@ -2263,14 +2391,17 @@ impl Solid<'_> {
                 .map_err(nurbs)?;
         let quarter = if k == 0 { q.x.value() } else { q.y.value() };
         let want = if quarter > su { lo } else { hi };
-        if !near(su, want, sv)? {
+        // A band's first rim may start between the ends: its pcurve then starts there and runs a period.
+        let interior = band && !near(su, lo, sv)? && !near(su, hi, sv)?;
+        if !interior && !near(su, want, sv)? {
             a = fit(self, ra, Some(uv(want, sv)))?;
         }
         let ([au, av], [a1, _]) = ends(&a.pc)?;
-        if !near(au, want, av)? {
+        if !interior && !near(au, want, av)? {
             return Err(refused(self));
         }
-        let a1 = a1.clamp(lo, hi);
+        let keep = |x: f64| if interior { x } else { x.clamp(lo, hi) };
+        let a1 = keep(a1);
         // Rim b starts at its own vertex: its parameter on the surface, unwrapped to the seam's end `a1`
         // (half a period of it), else rim a's `v` at `a1` when the inversion fails.
         let own = {
@@ -2290,26 +2421,33 @@ impl Solid<'_> {
                     uv(x, y)
                 })
         };
-        let b = fit(self, rb, Some(own.unwrap_or_else(|| uv(a1, av))))?;
-        let ([bu, bv], [a2, _]) = ends(&b.pc)?;
+        // The second rim's parts, each starting where the one before ended.
+        let mut bs = vec![fit(self, rb, Some(own.unwrap_or_else(|| uv(a1, av))))?];
+        for t in more {
+            let [c, x] = ends(&bs[bs.len() - 1].pc)?.1;
+            bs.push(fit(self, t, Some(uv(c, x)))?);
+        }
+        let ([bu, bv], _) = ends(&bs[0].pc)?;
         if !near(bu, a1, bv)? {
             return Err(refused(self));
         }
-        let a2 = a2.clamp(lo, hi);
-        // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
-        let [mu, mv] = uv(a1, 0.5 * (av + bv));
-        let mid = surface
-            .evaluate(Param::new(mu), Param::new(mv))
-            .map_err(nurbs)?;
-        let (pa, pb) = (a.points[0], b.points[0]);
-        let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
-        let centre = Point3 {
-            x: Length::new(half(pa.x, pb.x)),
-            y: Length::new(half(pa.y, pb.y)),
-            z: Length::new(half(pa.z, pb.z)),
-        };
-        if dist(mid, centre) > self.tol.length().value() {
-            return Err(refused(self));
+        let a2 = keep(ends(&bs[bs.len() - 1].pc)?.1[0]);
+        if !band {
+            // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
+            let [mu, mv] = uv(a1, 0.5 * (av + bv));
+            let mid = surface
+                .evaluate(Param::new(mu), Param::new(mv))
+                .map_err(nurbs)?;
+            let (pa, pb) = (a.points[0], bs[0].points[0]);
+            let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
+            let centre = Point3 {
+                x: Length::new(half(pa.x, pb.x)),
+                y: Length::new(half(pa.y, pb.y)),
+                z: Length::new(half(pa.z, pb.z)),
+            };
+            if dist(mid, centre) > self.tol.length().value() {
+                return Err(refused(self));
+            }
         }
         let seam = |this: &mut Self, t: &RawTrim, u: f64, from: f64, to: f64| {
             let (eid, vertices, reversed, points) = this.travel(t)?;
@@ -2323,7 +2461,10 @@ impl Solid<'_> {
         };
         let down = seam(self, sf, a1, av, bv)?;
         let back = seam(self, sb, a2, bv, av)?;
-        Ok(vec![a, down, b, back])
+        let mut out = vec![a, down];
+        out.extend(bs);
+        out.push(back);
+        Ok(out)
     }
 
     /// Commit built trims to the builder: their pcurves, trims, and the vertices and edges they use. Also
@@ -4011,6 +4152,54 @@ END-ISO-10303-21;
             near(&hints[1], [1.0, 1.0]) && near(&hints[3], [1.0, 0.0]),
             "rim b not hinted at its own vertex: {hints:?}"
         );
+    }
+
+    #[test]
+    fn a_skew_band_splits_its_second_rim_at_the_seam() {
+        // oracle: closed-form from `fixtures/step/band_skew.py`: the band is the cylinder of radius 5 mm; rim a's
+        // vertex is at 0.6 rad (z about 0.0087), rim b's at 1.2 rad on the plane through (0, 0, 9.95) whose
+        // normal is (-0.0099995, 0, 0.99995), z = 9.95 + 0.0099995 / 0.99995 * x. The seam runs on the iso-line
+        // at 0.6 rad, so rim b is split at (5 cos 0.6, 5 sin 0.6, z there): three vertices, four edges (OCCT's
+        // count on `band_skew.step`, the record).
+        let m = read_fixture("band_skew");
+        let b = &m.solids[0].brep;
+        passes("band_skew", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 4));
+        let (x, y) = (5.0 * 0.6_f64.cos(), 5.0 * 0.6_f64.sin());
+        let z = 9.95 + 0.0099995 / 0.99995 * x;
+        let at = |p: Point3, want: [f64; 3]| {
+            let got = [p.x.value(), p.y.value(), p.z.value()];
+            got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 1e-4)
+        };
+        assert_eq!(b.vertices().len(), 3);
+        assert!(
+            b.vertices().iter().any(|v| at(v.point, [x, y, z])),
+            "no vertex at the seam's end on rim b"
+        );
+    }
+
+    #[test]
+    fn a_band_whose_seam_cannot_be_fitted_is_unsupported_naming_its_surface() {
+        // oracle: by construction, `band_skew.step` with rim b made a 0.5 mm circle about (2.3, 4.66, 10.0):
+        // it winds round no part of the band, so it never crosses the seam's iso-line and the face is refused,
+        // naming the band's surface (#162) as the importer's other refusals do.
+        let path = format!(
+            "{}/../../fixtures/step/band_skew.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let text = text
+            .replace(
+                "#23 = CARTESIAN_POINT('',(0.,0.,9.95));",
+                "#23 = CARTESIAN_POINT('',(2.311538772383368,4.660195429836131,9.973117887723833));",
+            )
+            .replace(
+                "ELLIPSE('',#51,5.000249993750312,5.0)",
+                "ELLIPSE('',#51,0.5,0.5)",
+            );
+        let err =
+            read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the band is refused");
+        assert!(matches!(err, Error::Unsupported { id: 162, .. }), "{err}");
     }
 
     #[test]
