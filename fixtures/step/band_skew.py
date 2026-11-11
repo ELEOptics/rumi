@@ -1,6 +1,8 @@
 """Source of band_skew.step (plan #1914, O3, case G, CR #1941), a copy of band.py (plan #1752, O3, case D, CR #1803) with
 the skew lines: the band surface is 14 mm tall (rows at z = -2 and 12, so both rims lie inside it in the ruled
-direction) and the rims' vertices sit at 0.6 and 1.2 rad round the closed direction, neither at its end. band.py's own text follows. Source of band.step: a cylinder of radius 5 mm and about 10 mm tall as a solid of
+direction) and the rims' vertices sit at 0.6 and 1.2 rad round the closed direction, neither at its end. The solid is named `band_skew`, and `rumi_step::read` reads it since case G (#1843). The rest of this
+docstring is band.py's own, and describes band.step, not this file (its name, and that `rumi_step::read` refuses it).
+Source of band.step: a cylinder of radius 5 mm and about 10 mm tall as a solid of
 three faces, modelled on the bands of NIST CTC 2 ap203 (face #1169): a rational `B_SPLINE_SURFACE_WITH_KNOTS` band
 (degree 1 x 2 here, 1 x 3 there; closed in v, the 17 control points of a full circle in eight arcs) bounded by two
 `FACE_BOUND`s, each one closed edge, neither a `FACE_OUTER_BOUND`, with no seam edge. Closed in v, not u, the band

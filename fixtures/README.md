@@ -176,7 +176,7 @@ Committed `band.step`: SHA-256 `819a4f72819f4248038c3e36e7440e43d0f4e0976621bb3a
 python3 band_skew.py
 ```
 
-`band.py` with the skew lines, a copy so that `band.py` stays untouched (plan #1914, O3, case G, CR #1941): the same cylinder of three faces, but the band is 14 mm tall (rows at `z` = -2 and 12, so both rims lie inside the surface in the ruled direction) and the rims' vertices sit at 0.6 and 1.2 rad round the closed direction, neither at its end, as NIST CTC 2 ap203's bands do. OCCT reads 3 faces and 4 edges (the seam, and a split of the second rim) and one volume of 777.48 mm³. `rumi_step::read` refuses it until case G reads. No Gmsh needed; `FILE_NAME` is pinned.
+`band.py` with the skew lines, a copy so that `band.py` stays untouched (plan #1914, O3, case G, CR #1941): the same cylinder of three faces, but the band is 14 mm tall (rows at `z` = -2 and 12, so both rims lie inside the surface in the ruled direction) and the rims' vertices sit at 0.6 and 1.2 rad round the closed direction, neither at its end, as NIST CTC 2 ap203's bands do. OCCT reads 3 faces and 4 edges (the seam, and a split of the second rim) and one volume of 777.48 mm³. `rumi_step::read` reads it since #1843 (`band_skew_matches_the_oracle`). No Gmsh needed; `FILE_NAME` is pinned.
 Committed `band_skew.step`: SHA-256 `8ecdd031e00d2c547bc5a037b6ebfa6603415a52982c3182d517889ebdbfa27f`.
 `band_skew.oracle.json` and `band_skew.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
