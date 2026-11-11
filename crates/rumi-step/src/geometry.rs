@@ -542,6 +542,7 @@ impl<'a> Geometry<'a> {
         let (Ok(e0), Ok(e1)) = ends else {
             return Ok(whole);
         };
+        let closed = dist(e0, e1) <= tol;
         // On a closed curve both ends are one point: the edge starts at the first end and finishes at the last.
         let locate = |p: Point3, first: bool| -> f64 {
             let (at0, at1) = (dist(p, e0) <= tol, dist(p, e1) <= tol);
@@ -550,7 +551,12 @@ impl<'a> Geometry<'a> {
             } else if at1 {
                 d1.value()
             } else {
-                project_onto(&whole, p)
+                let t = project_onto(&whole, p);
+                if closed && (t == d0.value() || t == d1.value()) {
+                    off_closing_point(&whole, p).unwrap_or(t)
+                } else {
+                    t
+                }
             }
         };
         let (mut ta, mut tb) = (locate(a, true), locate(b, false));
@@ -1185,6 +1191,33 @@ impl Quadric {
                 });
             }
         })
+    }
+}
+
+/// The parameter of a point `p` a little off the closing point of the closed curve `c`, when `project_onto` has
+/// clamped it to an end of the domain (a tie between the two ends): the first-order parameter on the side of the
+/// closing point `p` lies on, read from the tangent at the start (a point after it) or at the end (a point before
+/// it). `None` when the tangents disagree on the side (a corner), leaving the projection as it is.
+fn off_closing_point(c: &Curve3D, p: Point3) -> Option<f64> {
+    let (d0, d1) = c.domain();
+    let offset = |t: Param| -> Option<f64> {
+        let d = c.derivatives(t, 1).ok()?;
+        let r = [
+            p.x.value() - d[0].x.value(),
+            p.y.value() - d[0].y.value(),
+            p.z.value() - d[0].z.value(),
+        ];
+        let v = [d[1].x.value(), d[1].y.value(), d[1].z.value()];
+        let vv = dot(v, v);
+        (vv > 0.0).then(|| dot(r, v) / vv)
+    };
+    let (s0, s1) = (offset(d0)?, offset(d1)?);
+    if s0 > 0.0 && s1 >= 0.0 {
+        Some(d0.value() + s0)
+    } else if s1 < 0.0 && s0 <= 0.0 {
+        Some(d1.value() + s1)
+    } else {
+        None
     }
 }
 
@@ -2157,6 +2190,61 @@ mod tests {
         assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
         assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
         assert!(dist(at(2.0), pt(2.0, 2.0)) < tol);
+    }
+
+    // oracle: closed-form the unit circle as a closed rational quadratic B-spline (nine control points, weights 1 and
+    // sqrt(2)/2, closing point (1,0)): an edge between the closing point and a point 8.65e-5 mm along the circle
+    // (CTC 2 ap203's rim b, #1963) is a sliver of that length, and the edge from there round to the closing point
+    // is the rest, 2 pi - 8.65e-5 long; each side of the closing point, in both vertex orders.
+    #[test]
+    fn a_closed_bspline_split_near_its_closing_point_keeps_the_sliver() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n#5=CARTESIAN_POINT('',(-1.,1.,0.));\n\
+             #6=CARTESIAN_POINT('',(-1.,0.,0.));\n#7=CARTESIAN_POINT('',(-1.,-1.,0.));\n\
+             #8=CARTESIAN_POINT('',(0.,-1.,0.));\n#9=CARTESIAN_POINT('',(1.,-1.,0.));\n\
+             #10=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #11=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4,#5,#6,#7,#8,#9,#10),.UNSPECIFIED.,.T.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.,\
+             0.7071067811865476,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let len = |c: &Curve3D| {
+            let (d0, d1) = c.domain();
+            let n = 20000;
+            let mut prev = c.evaluate(d0).unwrap();
+            let mut sum = 0.0;
+            for i in 1..=n {
+                let t = d0.value() + (d1.value() - d0.value()) * i as f64 / n as f64;
+                let q = c.evaluate(Param::new(t)).unwrap();
+                sum += dist(prev, q);
+                prev = q;
+            }
+            sum
+        };
+        let sliver = 8.65e-5_f64;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let full = 2.0 * std::f64::consts::PI;
+        let p = pt(1.0, 0.0);
+        for sign in [1.0, -1.0] {
+            let th = sign * sliver;
+            let w = pt(th.cos(), th.sin());
+            let short = len(&g.curve(11, p, w).unwrap());
+            let long = len(&g.curve(11, w, p).unwrap());
+            let (s, l) = if sign > 0.0 {
+                (short, long)
+            } else {
+                (long, short)
+            };
+            assert!((s - sliver).abs() < tol, "sign {sign}: sliver {s}");
+            assert!((l - (full - sliver)).abs() < tol, "sign {sign}: rest {l}");
+        }
     }
 
     // oracle: closed-form an open polyline (0,0), (1,0), (2,0) at knots 0..2 (degree 1) has no closing point, so an
