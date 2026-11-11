@@ -7,19 +7,28 @@
 //! `rumi-validate`'s checkers; closed-form the bar's angles are all 90 degrees; fixture spec E4-08's Facts
 //! (the cap only)
 //!
+//! Plan #1772 O3: as O2 on each `triplet.step` and Cooke solid (every `opt:` tag renamed and protected, as plan #1310's
+//! O3), at a maximum edge length of 1 mm and a cap of the larger of 4 times Gmsh 4.15.2's node count on that solid
+//! alone and 2 times `recover`'s node count (spec E4-08 Facts). No tet is above the bound outside
+//! `Refined.exception`. Prints per solid the nodes, tets above the bound, exception share, Steiner points per tag,
+//! minimum dihedral and seconds, and writes `target/refine/<solid>.vtk`.
+//!
+//! oracle: property as O2; fixture spec E4-08's Facts (Gmsh 4.15.2 node counts, the cap only)
+//!
 //! Plan #1772 #1780: helper tests of `surface::boundary_refines`.
 //! oracle: closed-form a 10 mm square in z = 0 split by hand at the midpoint of one edge
 
 mod surface;
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::{SurfaceMesh, write_vtk};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Steiner, recover, refine};
 use rumi_validate::{Check, Validate, constrained_delaunay};
 
-use surface::boundary_refines;
+use surface::{boundary_refines, rename_opt};
 
 /// Gmsh 4.15.2's node count on the bar at 10 mm (90) times 4, spec E4-08 Facts.
 const BAR_CAP: usize = 360;
@@ -309,4 +318,113 @@ fn hex_prism_refines() {
     let report = constrained_delaunay(m);
     assert!(report.is_pass(), "{report}");
     boundary_refines(&s, &m.nodes, &m.boundary, &refined.steiner);
+}
+
+/// Per solid of `stem`, in the model's order: its name for the output, Gmsh 4.15.2's node count on it alone at
+/// 1 mm (spec E4-08 Facts), and `recover`'s node count (plan #1772 Baseline), which checks the order.
+type Solids = [(&'static str, usize, usize)];
+
+const TRIPLET: &Solids = &[
+    ("triplet_barrel", 8672, 1504),
+    ("triplet_lens1", 1963, 4241),
+    ("triplet_lens2", 544, 2139),
+    ("triplet_lens3", 1130, 3387),
+];
+
+const COOKE: &Solids = &[
+    ("cooke_lens1", 1332, 795),
+    ("cooke_lens3", 968, 582),
+    ("cooke_image_plane", 2948, 256),
+    ("cooke_lens2", 4990, 372),
+    ("cooke_barrel", 6623, 2073),
+];
+
+/// Refines each solid of `stem` at 1 mm and checks it as `bar_refines` does, with the exception left out of the
+/// bound.
+fn refines_at_one_mm(stem: &str, solids: &Solids) {
+    let (model, mut surfaces) = surface::read(stem);
+    rename_opt(stem, &model, &mut surfaces);
+    assert_eq!(surfaces.len(), solids.len(), "{stem}: solid count");
+    let bound = DEFAULT_RADIUS_EDGE.value().value();
+    let max_edge = 1.0;
+    for (s, &(name, gmsh, recovered)) in surfaces.iter().zip(solids) {
+        let protected: Vec<&str> = s
+            .boundary
+            .keys()
+            .map(String::as_str)
+            .filter(|t| t.starts_with("opt:"))
+            .collect();
+        let r = recover(s, &protected).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(r.mesh.nodes.len(), recovered, "{name}: solid order");
+        let cap = (4 * gmsh).max(2 * recovered);
+        // The surface `recover` left (its flips and Steiner points applied): what `refine` refines.
+        let input = SurfaceMesh {
+            nodes: r.mesh.nodes.clone(),
+            boundary: r.mesh.boundary.clone(),
+            ..SurfaceMesh::default()
+        };
+        let before = above(&r.mesh, bound);
+        let start = Instant::now();
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(max_edge)), cap)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let seconds = start.elapsed().as_secs_f64();
+        let m = &refined.mesh;
+        assert!(m.nodes.len() <= cap, "{name}: {} nodes", m.nodes.len());
+        let report = m.validate();
+        assert!(report.is_pass(), "{name}: {report}");
+        for check in Check::ALL {
+            assert!(report.ran().contains(&check), "{name}: {check} did not run");
+        }
+        let cd = constrained_delaunay(m);
+        assert!(cd.is_pass(), "{name}: {cd}");
+        let covered: std::collections::BTreeSet<usize> =
+            refined.exception.iter().copied().collect();
+        let outside = |t: usize| !covered.contains(&t);
+        let after = m
+            .tets
+            .iter()
+            .enumerate()
+            .filter(|&(i, t)| outside(i) && radius_edge(t.map(|v| m.nodes[v])) > bound)
+            .count();
+        assert_eq!(
+            after, 0,
+            "{name}: tets above the bound outside the exception"
+        );
+        let longest = m
+            .tets
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| outside(i))
+            .map(|(_, t)| longest_edge(&m.nodes, t))
+            .fold(0.0_f64, f64::max);
+        assert!(longest <= max_edge, "{name}: longest edge {longest} mm");
+        boundary_refines(&input, &m.nodes, &m.boundary, &refined.steiner);
+        let mut per_tag: BTreeMap<&str, usize> = BTreeMap::new();
+        for st in &refined.steiner {
+            *per_tag.entry(st.tag.as_str()).or_default() += 1;
+        }
+        let tags: Vec<String> = per_tag.iter().map(|(t, k)| format!("{t}: {k}")).collect();
+        let dihedral = report
+            .min_dihedral()
+            .map_or(f64::NAN, |d| d.radians().to_degrees());
+        println!(
+            "{name}: nodes {} (cap {cap}), tets above {bound} {before} -> {after}, exception {} ({:.1}%), steiner {}, min dihedral {dihedral:.1}\u{b0}, {seconds:.1} s",
+            m.nodes.len(),
+            covered.len(),
+            100.0 * covered.len() as f64 / m.tets.len() as f64,
+            tags.join(", ")
+        );
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/refine");
+        std::fs::create_dir_all(dir).expect("target/refine");
+        std::fs::write(format!("{dir}/{name}.vtk"), write_vtk(m, None, None)).expect("vtk");
+    }
+}
+
+// oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; fixture spec E4-08's Facts
+// (Gmsh 4.15.2 node counts, the cap only)
+#[test]
+#[ignore = "#1786: waits for the restoring step, the sliver on-wall split and the exception (#1787, #1788, #1851); unskipped by #1789"]
+fn fixture_solids_refine() {
+    refines_at_one_mm("triplet", TRIPLET);
+    refines_at_one_mm("Cooke Triplet Barrel Demo", COOKE);
 }
