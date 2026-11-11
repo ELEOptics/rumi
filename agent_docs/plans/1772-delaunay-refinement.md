@@ -292,6 +292,7 @@ Proves: O3
 - 2026-11-11 [#1944] (user): accept
 - 2026-11-11 headless: CR [#1943] accepted through [#1944] (option A): [#1787] re-scoped as its fix item (spec E4-08 step 1 amended so a 3-2 flip may replace a wall quad's diagonal within its patch; `restore` takes the patches and triangles `&mut` and `refine` passes them; Files gain the spec and `lib.rs`) and unblocked. The first CR on the restoring step: kill row AB / R6 is now armed (it fires if `refine` on a triplet or Cooke solid then stops at the cap, leaves a tet above the bound outside the exception, or the exception exceeds 5%). The existing assertion in `a_non_delaunay_pair_is_not_delaunay` stays immutable (ADR-0011): if the restoring step breaks it, the worker returns a CR (row: approved spec is Core, the user's, answered on [#1944]).
 - 2026-11-11 headless: CR [#1950] ([#1787]'s re-dispatch under CR [#1943] option A: on Cooke Lens 1 the 9 faces' wall quads lie across two single-triangle patches of tag `brep:0`, not in one patch, so the amended rule makes 0 flips; the worker proposes a same-tag diagonal swap on a near-planar quad, which touches spec E4-08's boundary outputs) parks [#1787], escalated as [#1951] (row: approved spec is Core, the user's).
+- 2026-11-11 [#1951] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
