@@ -2433,6 +2433,11 @@ impl Solid<'_> {
             return Err(refused(self));
         }
         let a2 = keep(ends(&bs[bs.len() - 1].pc)?.1[0]);
+        // Rim b's last part must end where rim a started: else `back` joins points a period apart, which the
+        // loop's closure widening would hide.
+        if !near(a2, au, av)? {
+            return Err(refused(self));
+        }
         if !band {
             // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
             let [mu, mv] = uv(a1, 0.5 * (av + bv));
@@ -4232,6 +4237,24 @@ END-ISO-10303-21;
                 "ELLIPSE('',#51,5.000249993750312,5.0)",
                 "ELLIPSE('',#51,0.5,0.5)",
             );
+        let err =
+            read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the band is refused");
+        assert!(matches!(err, Error::Unsupported { id: 162, .. }), "{err}");
+    }
+
+    #[test]
+    fn a_band_whose_rims_do_not_meet_on_the_seam_is_refused() {
+        // oracle: by construction, `band_skew.step` with rim b run the same way as rim a (its oriented edge
+        // `.F.` made `.T.`): rim b then ends a period from rim a's start, not on it, and the band is refused
+        // naming its surface (#162) rather than read with a seam joining points a period apart.
+        let path = format!(
+            "{}/../../fixtures/step/band_skew.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap().replace(
+            "#83 = ORIENTED_EDGE('',*,*,#71,.F.);",
+            "#83 = ORIENTED_EDGE('',*,*,#71,.T.);",
+        );
         let err =
             read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the band is refused");
         assert!(matches!(err, Error::Unsupported { id: 162, .. }), "{err}");
