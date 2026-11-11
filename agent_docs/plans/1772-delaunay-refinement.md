@@ -304,6 +304,7 @@ Proves: O3
 - 2026-11-11 [#1966] (user): accept
 - 2026-11-11 headless: CR [#1959] accepted through [#1965] (option A): [#1788] re-scoped as its fix item (ADR-0042, Status accepted on the user's answer, records the three regular-tet assertions it changes; new box tests for the debug-hook and `NodeCap` cases; Files gain the ADR) and unblocked. The roadmap row's "no ADR" yields to the user's answer; ADR-0041 is on `main`, so 0042 collides with no open plan. The PR needs the human's `tests-changed-approved` label (ADR-0011) (row: changing an oracle or acceptance test, the user's, answered on [#1965]).
 - 2026-11-11 headless: CR [#1964] accepted through [#1966] (option A): [#1961] re-scoped as defect 1's fix item (plane drift) and unblocked; new items [#1967] (defect 2, coincidence check) and [#1968] (defect 3, in-plane wall flips, spec E4-08 step 1 amended); [#1878] and [#1789] After them (row: approved spec is Core, the user's, answered on [#1966]).
+- 2026-11-11 headless: CR [#1976] ([#1788]'s re-dispatch under CR [#1959] option A: the exception also breaks a fourth existing assertion, `the_final_check_refuses_a_result_with_a_bad_interior_tet`, which expects `finished()` to refuse the all-exception regular tet; the user approved three on [#1965]) parks [#1788], its changes discarded; escalated (row: changing an oracle or acceptance test, the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -399,3 +400,4 @@ Proves: O3
 [#1966]: https://github.com/ELEOptics/rumi/issues/1966
 [#1967]: https://github.com/ELEOptics/rumi/issues/1967
 [#1968]: https://github.com/ELEOptics/rumi/issues/1968
+[#1976]: https://github.com/ELEOptics/rumi/issues/1976
