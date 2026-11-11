@@ -299,6 +299,7 @@ Proves: O3
 - 2026-11-11 headless: CR [#1960] accepted ([#1878]'s worker: both hex prisms still end at `NodeCap { nodes: 2001, max_nodes: 2000 }` after [#1787] and [#1851]); fix item [#1961] added to M2, [#1878] After it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 headless: CR [#1964] ([#1961]'s worker: no refusal path stalls; the prisms run away through successful splits: off-plane circumcentre drift in `split_at`, exact duplicate nodes from cocircular neighbours, and a feature-size cascade from sliver walls that are not Delaunay in their plane) parks [#1961]; its cascade options amend spec E4-08, `rumi-core::tolerance` or an acceptance bound, escalated (row: approved spec is Core, the user's).
 - 2026-11-11 [#1965] (user): accept
+- 2026-11-11 [#1966] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -391,3 +392,4 @@ Proves: O3
 [#1961]: https://github.com/ELEOptics/rumi/issues/1961
 [#1964]: https://github.com/ELEOptics/rumi/issues/1964
 [#1965]: https://github.com/ELEOptics/rumi/issues/1965
+[#1966]: https://github.com/ELEOptics/rumi/issues/1966
