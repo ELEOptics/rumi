@@ -7,8 +7,8 @@
 //! encroached or bad) is dropped. A bad tet's circumcentre goes in by the walled insertion; a refused one splits
 //! what it encroaches (`subdivide.rs` splits the walls). Encroachment is decided in `f64` (the spec's recorded
 //! decision: it only chooses which point goes in); every topological decision is in the insertion and the flood.
-//! The restoring step and the input-derived exception are M2's: `NotDelaunay` is returned for a non-Delaunay input
-//! and `Refined::exception` is empty until then.
+//! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
+//! is M2's: `Refined::exception` is empty until then.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -17,6 +17,7 @@ use rumi_mesh::VolumeMesh;
 
 use crate::constrained::Walled;
 use crate::recover::{REGION, Steiner, carve};
+use crate::restore::restore;
 use crate::subdivide::{Complex, Refused, circumcircle};
 use crate::triangulation::TetId;
 use crate::{Recovered, TetError, within_coincident};
@@ -597,7 +598,7 @@ impl Driver {
 ///
 /// `max_nodes` caps the result's node count, the input's included: `NodeCap` when the input is over it or the next
 /// point would exceed it, with no partial mesh. `NotDelaunay` when the input has interior faces that are not
-/// locally Delaunay (the restoring step is plan #1772's M2). `InvalidBound` when `max_edge` is not finite and
+/// locally Delaunay and the restoring step cannot flip away. `InvalidBound` when `max_edge` is not finite and
 /// positive. `InvalidSurface` when an interior tet is still bad once the queue is empty.
 pub fn refine(
     recovered: &Recovered,
@@ -616,14 +617,23 @@ pub fn refine(
     if nodes > max_nodes {
         return Err(TetError::NodeCap { nodes, max_nodes });
     }
-    let faces = rumi_validate::constrained_delaunay(&recovered.mesh)
-        .violations()
-        .len();
+    let mut input = recovered.clone();
+    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches. When it flipped nothing the
+    // input mesh's own count stands: the store has nothing to say about a mesh that disagrees with it.
+    let restored = restore(&mut input.store, &mut input.patches);
+    let faces = if restored.flips == 0 {
+        rumi_validate::constrained_delaunay(&recovered.mesh)
+            .violations()
+            .len()
+    } else {
+        restored.faces
+    };
     if faces > 0 {
         return Err(TetError::NotDelaunay { faces });
     }
+    // The driver starts from the restored store: its subsegments and shells follow a wall swap.
     let mut d = Driver::new(
-        recovered,
+        &input,
         bound.value().value(),
         max_edge.map(Length::value),
         max_nodes,
@@ -796,6 +806,67 @@ mod tests {
         };
         let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 100).unwrap_err();
         assert_eq!(e, TetError::NotDelaunay { faces: 1 });
+    }
+
+    /// V's bipyramid as a closed surface, one tag per face, wound outward: nodes 0..3 the equator, 3 the top apex, 4 the
+    /// bottom apex.
+    fn bipyramid() -> SurfaceMesh {
+        let nodes = vec![
+            pt(2., 0., 0.),
+            pt(-1., 2., 0.),
+            pt(-1., -2., 0.),
+            pt(0., 0., 1.),
+            pt(0., 0., -1.),
+        ];
+        let faces = [
+            [0, 1, 3],
+            [1, 2, 3],
+            [2, 0, 3],
+            [1, 0, 4],
+            [2, 1, 4],
+            [0, 2, 4],
+        ];
+        SurfaceMesh {
+            nodes,
+            boundary: faces
+                .iter()
+                .enumerate()
+                .map(|(i, &f)| (format!("f{i}"), vec![f]))
+                .collect(),
+            shells: vec![(0..6).map(|i| format!("f{i}")).collect()],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form V's bipyramid (rumi-validate/tests/delaunay.rs): the pair of tets on the equator is not
+    // Delaunay (the upper circumsphere holds the lower apex) and the triple around the axis 3-4 is; the 6 faces are
+    // walls, so the one flip that restores it is the 2-3 on the equator's face, and the triple refines
+    #[test]
+    fn a_non_delaunay_pair_is_restored_and_refines() {
+        let mut r = recover(&bipyramid(), &[]).expect("the bipyramid recovers");
+        assert_eq!(r.mesh.tets.len(), 3, "the Delaunay triple");
+        // The pair: the 3-2 flip on the axis.
+        let start = r.store.tri.find_edge(3, 4).expect("the axis is an edge");
+        assert!(r.store.tri.flip32(start, 3, 4));
+        r.mesh.tets = crate::recover::carve(&r.store.tri, &r.store.tris).expect("it carves");
+        r.mesh.regions = vec![REGION.to_string(); r.mesh.tets.len()];
+        assert_eq!(r.mesh.tets.len(), 2);
+        assert_eq!(
+            rumi_validate::constrained_delaunay(&r.mesh)
+                .violations()
+                .len(),
+            1
+        );
+        let mut store = r.store.clone();
+        let mut patches = r.patches.clone();
+        assert_eq!(
+            crate::restore::restore(&mut store, &mut patches),
+            crate::restore::Restored { flips: 1, faces: 0 }
+        );
+        assert_eq!(store.tri.live_count(), 3);
+        assert_eq!(patches, r.patches, "no wall changed");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 100).expect("the triple refines");
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
     }
 
     // oracle: spec E4-08 Errors: a bound at most 2 or not finite, a non-positive or non-finite size bound

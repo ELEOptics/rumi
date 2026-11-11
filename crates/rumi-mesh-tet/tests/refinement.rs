@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::{SurfaceMesh, write_vtk};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Steiner, recover, refine};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Steiner, TetError, recover, refine};
 use rumi_validate::{Check, Validate, constrained_delaunay};
 
 use surface::{boundary_refines, rename_opt};
@@ -432,4 +432,39 @@ fn refines_at_one_mm(stem: &str, solids: &Solids) {
 fn fixture_solids_refine() {
     refines_at_one_mm("triplet", TRIPLET);
     refines_at_one_mm("Cooke Triplet Barrel Demo", COOKE);
+}
+
+// oracle: property Cheng, Dey and Shewchuk 2012, ch. 4 (the Delaunay lemma) with `rumi-validate`'s
+// `constrained_delaunay`; fixture Cooke Lens 1's `recover` leaves 9 interior faces that are not locally Delaunay
+// (plan #1772 CR #1950), each on a near-planar wall quad across two single-triangle patches of one tag. `refine`
+// restores before it splits anything, so a cap at the input's node count stops it at the first split: it ends in
+// `NodeCap` when the restoring step left no face (Cooke Lens 1's refinement itself is #1789's), in `NotDelaunay`
+// when it left some.
+#[test]
+fn cooke_lens_1_is_restored() {
+    let stem = "Cooke Triplet Barrel Demo";
+    let (model, mut surfaces) = surface::read(stem);
+    rename_opt(stem, &model, &mut surfaces);
+    let s = &surfaces[0];
+    let protected: Vec<&str> = s
+        .boundary
+        .keys()
+        .map(String::as_str)
+        .filter(|t| t.starts_with("opt:"))
+        .collect();
+    let r = recover(s, &protected).expect("Cooke Lens 1 recovers");
+    assert_eq!(r.mesh.nodes.len(), 795, "solid order");
+    let faces = constrained_delaunay(&r.mesh).violations().len();
+    assert_eq!(faces, 9, "the faces recover leaves");
+    let result = refine(
+        &r,
+        DEFAULT_RADIUS_EDGE,
+        Some(Length::new(1.0)),
+        r.mesh.nodes.len(),
+    );
+    assert!(
+        matches!(result, Err(TetError::NodeCap { .. })),
+        "{:?}",
+        result.map(|r| r.mesh.nodes.len())
+    );
 }

@@ -68,8 +68,8 @@ bounds the radius-edge ratio, never the dihedral, `04-meshing.md`).
 Errors: `InvalidBound` (a bound at most 2 or not finite, a non-positive or non-finite `l`); `NodeCap`: the next point
 would exceed `max_nodes` (no partial mesh is returned); `NotDelaunay { faces }`: the input still has `faces` interior
 faces that fail the constrained Delaunay check after the restoring step (below), so a mesh from a non-Delaunay cavity is
-never returned; `InvalidSurface` when an interior tet is still bad once the queue is empty. Until item [#1787] lands the restoring step is absent and `NotDelaunay` is returned for any such face
-(on the baseline: four Cooke solids). Debug builds run the `rumi-validate` hook once per call (as `tetrahedralize`
+never returned; `InvalidSurface` when an interior tet is still bad once the queue is empty.
+Debug builds run the `rumi-validate` hook once per call (as `tetrahedralize`
 does).
 
 ## Algorithm
@@ -83,7 +83,21 @@ does).
    solids have 1 to 9 interior faces that fail `insphere` (Facts). Before any insertion, every interior face (not a
    wall) shared by two tets that is not locally Delaunay is flipped (2-3 on a convex pair, 3-2 on a degree-3 edge,
    E4-07 ch. 5), repeatedly, under a cap of `8 * tets + 32` flips in all (E4-07's step 4 constants). A face that
-   remains is counted: `NotDelaunay { faces }`. A flip never removes a wall.
+   remains is counted: `NotDelaunay { faces }`. A flip never changes a patch's outline, plane or tag, except that two
+   single-triangle patches of one tag on a near-planar quad may swap their diagonal. The exceptions are 3-2 flips on an
+   edge of degree 3 whose ring is two interior tets and one exterior tet, the two ring faces on the exterior tet being the
+   two wall triangles of a quad (CR [#1943], CR [#1950]):
+   - both triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the patch's
+     plane, which is exact: a patch is exactly coplanar);
+   - they are in two single-triangle patches of one tag and the angle between their outward normals is at most
+     `MESH_ANGLE` (0.3 rad): the two patches become the two single-triangle patches of the other diagonal, with the tag and
+     the outward winding kept, in `patches` and in the store's wall triangles. `MESH_ANGLE` because it is the surface
+     mesher's own bound on the angle between neighbouring triangles of one smooth face, so the swap moves the surface by no
+     more than a sag the mesh already admits (ADR-0039's pre-flip does the same); `PLANAR_SNAP` (1e-9 mm) is a distance
+     for float noise and refuses every quad of a curved face, whose triangles are in separate patches because they are not
+     coplanar. The new walls must keep the quad's remaining vertex on their inner side. The swap count is not reported: it
+     is one of the flips (the cap above counts it) and `Refined` has no field for it.
+
 2. **The queue and its order** (Shewchuk 1998; the order is the termination argument's, so it is part of the spec):
    1. encroached subsegments,
    2. encroached subfacets (only when no subsegment is encroached),
@@ -372,3 +386,5 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#1782]: https://github.com/ELEOptics/rumi/issues/1782
 [#1783]: https://github.com/ELEOptics/rumi/issues/1783
 [#1787]: https://github.com/ELEOptics/rumi/issues/1787
+[#1943]: https://github.com/ELEOptics/rumi/issues/1943
+[#1950]: https://github.com/ELEOptics/rumi/issues/1950

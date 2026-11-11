@@ -12,6 +12,7 @@ mod locate;
 mod patch;
 mod recover;
 mod refine;
+mod restore;
 mod segment;
 mod subdivide;
 
