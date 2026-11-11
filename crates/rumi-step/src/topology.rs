@@ -1964,8 +1964,8 @@ impl Solid<'_> {
 
     /// Pre-pass for a B-spline band face: when its second rim's vertex is off the seam's iso-line (the one
     /// through the first rim's vertex), record the rim's split there, so every face using that edge (the cap
-    /// beside the band too) uses its halves. A face that is not that form, or whose crossing is not found,
-    /// records nothing; the face's own pass refuses it.
+    /// beside the band too) uses its halves. A face that is not that form records nothing; a band whose
+    /// crossing is not found is refused here ([`Error::Unsupported`] naming its surface), as `band_seam` does.
     fn plan_band_split(&mut self, sid: u64, bound_ids: &[u64]) -> Result<(), Error> {
         let [a, b] = bound_ids else {
             return Ok(());
@@ -4231,6 +4231,51 @@ END-ISO-10303-21;
             .replace(
                 "ELLIPSE('',#51,5.000249993750312,5.0)",
                 "ELLIPSE('',#51,0.5,0.5)",
+            );
+        let err =
+            read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the band is refused");
+        assert!(matches!(err, Error::Unsupported { id: 162, .. }), "{err}");
+    }
+
+    #[test]
+    fn a_band_whose_iso_curve_cannot_be_fitted_is_unsupported_naming_its_surface() {
+        // oracle: by construction, `band_skew.step` with a kink in the band's parameterisation along the seam:
+        // a middle row of poles on the same cylinder at z = 9.9 mm, u = 1, so z runs 12 to 9.9 over u in [0, 1]
+        // and 9.9 to -2 over [1, 10]. The surface and both rims are the same cylinder, the crossing is found,
+        // but the iso-line between the rims (u from 0.976 to 8.45) is not a chord and has a kink 0.003 of the
+        // way along from rim b, which a cubic misses by about 0.01 mm at 64 spans, above `IMPORT_BOOLEAN`
+        // (1e-3 mm). The read is refused naming the band's surface (#162), by the iso-curve fit, not the crossing.
+        let path = format!(
+            "{}/../../fixtures/step/band_skew.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let top: Vec<String> = (120..=136)
+            .map(|id| {
+                let line = text
+                    .lines()
+                    .find(|l| l.starts_with(&format!("#{id} = ")))
+                    .unwrap();
+                line.replace(&format!("#{id} "), &format!("#{} ", id + 200))
+                    .replace(",12.0))", ",9.9))")
+            })
+            .collect();
+        let middle = (320..=336)
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let weights = "1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0";
+        let text = text
+            .replace(
+                "#162 = ( BOUNDED",
+                &format!("{}\n#162 = ( BOUNDED", top.join("\n")),
+            )
+            .replace("#136),(#137", &format!("#136),({middle}),(#137"))
+            .replace("(2,2),(3,2,", "(2,1,2),(3,2,")
+            .replace("(0.,10.)", "(0.,1.,10.)")
+            .replace(
+                &format!("{weights}),({weights}"),
+                &format!("{weights}),({weights}),({weights}"),
             );
         let err =
             read(text.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the band is refused");
