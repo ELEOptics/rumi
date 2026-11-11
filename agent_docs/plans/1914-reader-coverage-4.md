@@ -200,6 +200,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-10 headless: review M1 round 3: 0 blocking, nothing pulled in; CR [#1930] resolved; its one backlog finding (row [#1935]'s Tests cell) fixed here.
 - 2026-11-10 headless: M1 demo escalated, not accepted: O1's oracle is `user` (row: milestone acceptance within the plan).
 - 2026-11-10 [#1936] (user): go
+- 2026-11-10 [#1942] (user): accept
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -244,6 +245,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1934]: https://github.com/ELEOptics/rumi/issues/1934
 [#1935]: https://github.com/ELEOptics/rumi/issues/1935
 [#1936]: https://github.com/ELEOptics/rumi/issues/1936
+[#1942]: https://github.com/ELEOptics/rumi/issues/1942
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#414]: https://github.com/ELEOptics/rumi/issues/414
 [#415]: https://github.com/ELEOptics/rumi/issues/415
