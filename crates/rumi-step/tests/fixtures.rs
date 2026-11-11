@@ -670,3 +670,17 @@ fn band_matches_the_oracle() {
 fn pole_row_matches_the_oracle() {
     matches_the_records("pole_row", MASS_OCCT_BSPLINE_REL.ratio().value());
 }
+
+/// Plan #1914 O3, case G: a cylinder whose band is a rational B-spline surface closed one way, 14 mm tall so both rims
+/// lie inside it, the rims' vertices at 0.6 and 1.2 rad round the closed direction, as NIST CTC 2 ap203's are
+/// (`fixtures/step/band_skew.py`): OCCT reads 3 faces and 4 edges (the seam, and a split of the second rim). Face and
+/// edge counts, bbox, area and volume match the `step_import` records, and it validates.
+///
+/// The mass compares at `MASS_OCCT_BSPLINE_REL`: ADR-0030 classes a solid with a B-spline face at that tier.
+///
+/// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/band_skew.oracle.json`, `band_skew.mass.json`, ADR-0004)
+#[test]
+#[ignore = "#1923: case G not mapped"]
+fn band_skew_matches_the_oracle() {
+    matches_the_records("band_skew", MASS_OCCT_BSPLINE_REL.ratio().value());
+}
