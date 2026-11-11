@@ -287,6 +287,7 @@ Proves: O3
 - 2026-11-10 [#1938] (user): go
 - 2026-11-10 headless: M1 accepted on [#1938]'s go (row: milestone acceptance within the plan).
 - 2026-11-10 headless: CR [#1939] ([#1851]'s measurement: the curved triplet lenses refuse 6 to 16 on-wall splits each on near-flat slivers with a rounding `orient3d` sign; the worker recommends letter A, which amends spec E4-08 steps 3 and 5; `sincos_hex_prism_refines` also needs [#1787]) parks [#1851], escalated as [#1940] (row: approved spec is Core, the user's).
+- 2026-11-10 [#1940] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
