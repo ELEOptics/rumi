@@ -174,6 +174,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 | [#1921] | Case G, rims: `closed_seam_trims` hints each rim at its own vertex's parameter, unwrapped across the closed direction's end, still through its `fit` closure so `SEAM_HINTS` records it (absorbs [#955]) | through `fit` because `closed_seam_hint_carries_the_rim_v` reads `SEAM_HINTS` (ADR-0011); considered inverting the vertices outside `fit`, ruled out because that test would change | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::each_rim_is_hinted_at_its_own_vertex` (added; the existing hint test unchanged) | [#1915], [#1920] |
 | [#1843] reuse | Case G, seam: on the B-spline band path only, the seam's vertices are found before its edge is made (in the pre-pass, as `plan_split` does for circles, so the cap face sharing rim b uses its halves too); the seam runs on the closed direction's iso-line through rim a's vertex, and rim b is split there when its vertex is off it, as one edge on a sub-domain of its curve; the seam's 3D curve is the iso-curve interpolated through the surface and doubled until within the import tolerance, with `pcurve::interpolate` generalised over dimension, not a second solver; one seam-edge helper for both synthesisers (absorbs [#954]); the refusal where the fit or the crossing fails names the surface; the quadric caller keeps its three checks; the README's seam rule updated | the split form because OCCT counts 4 edges on `band_skew` (Ground truth) and the spec already splits circles this way; considered a fitted seam between the two vertices with no split, ruled out because it counts 3 edges and mismatches OCCT | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/README.md` | `topology.rs::tests::a_skew_band_splits_its_second_rim_at_the_seam`, `topology.rs::tests::a_band_whose_seam_cannot_be_fitted_is_unsupported_naming_its_surface` | [#1921] |
 | [#1922] | The scoreboard: O4's command on the 33 fetched files; a record found wrong is re-recorded first (`fixtures/fetched/nist/<stem>.oracle.json`, not committed, as Z and AA did), and named in Facts | forced (the row's exit: one corpus run, at the row's end, with Facts' `--release` command) | `agent_docs/roadmap.md` | (Facts) | [#1919], [#1843] |
+| [#1946] | CTC 2 ap203's one-edge count difference behind case G (CR [#1945], found by [#1922]): find the edge by comparing per-face edge counts on the six bands, map it so the file scores `Matched`, test the cause on a fixture-free form, re-run O4's command and update Facts' row AC paragraph | bisect by face then edge class because faces match (487) and the record re-records byte-identically, so the reader's band split or seam is the first suspect; considered taking it as Gmsh's convention, ruled out until the per-face counts show it (that outcome is a CR: a spec E3-06 counting rule) | `crates/rumi-step/src/topology.rs`, `agent_docs/roadmap.md` | `topology.rs::tests::<the cause>` (named when found) |  |
 | [#1923] | Unskip M2's acceptance test | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::band_skew_matches_the_oracle` | [#1843], [#1922] |
 
 ## Risks and spikes
@@ -202,6 +203,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-10 [#1936] (user): go
 - 2026-11-10 [#1942] (user): accept
 - 2026-11-10 headless: CR [#1941] accepted on [#1942]: [#1920] re-scoped to a new `band_skew.py`, `band.py` untouched, its stop reading the `Unsupported` refusal from `closed_seam_trims` too (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-11 headless: [#1922]'s scoreboard: 25 of 32 matched, CTC 2 ap242-e2 `Matched`, CTC 2 ap203 `Mismatched("counts")` (1200 edges against 1201; the record re-records byte-identically). CR [#1945] filed and accepted, keeps every invariant, its fix in `topology.rs`, on the plan's Files; fixed by [#1946]. It is case G's first CR on the mapping: a mismatch left on a case G entity after it fires AC / R5 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -248,6 +250,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#1936]: https://github.com/ELEOptics/rumi/issues/1936
 [#1941]: https://github.com/ELEOptics/rumi/issues/1941
 [#1942]: https://github.com/ELEOptics/rumi/issues/1942
+[#1945]: https://github.com/ELEOptics/rumi/issues/1945
+[#1946]: https://github.com/ELEOptics/rumi/issues/1946
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#414]: https://github.com/ELEOptics/rumi/issues/414
 [#415]: https://github.com/ELEOptics/rumi/issues/415
