@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use rumi_brep::{
     Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId, Widened,
 };
-use rumi_core::tolerance::{COINCIDENT, DistTol, KNOT_ROUND_OFF};
+use rumi_core::tolerance::{BAND_SPLIT, COINCIDENT, DistTol, KNOT_ROUND_OFF};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
 use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
 use rumi_predicates::{Orientation, orient3d};
@@ -2012,7 +2012,8 @@ impl Solid<'_> {
                 .to_string(),
             id: sid,
         };
-        let tol = self.tol.length().value();
+        // Spec E3-06: rim b is split only when its vertex is off the iso-line by more than `BAND_SPLIT`.
+        let tol = BAND_SPLIT.length().value();
         let ua = pcurve::invert_point(surface, pa).map_err(refused)?;
         let split = pcurve::crossing(surface, curve, axis, ua[axis], tol).map_err(refused)?;
         let end = split.unwrap_or(pb);
@@ -4176,6 +4177,40 @@ END-ISO-10303-21;
             b.vertices().iter().any(|v| at(v.point, [x, y, z])),
             "no vertex at the seam's end on rim b"
         );
+    }
+
+    /// `band_skew.step` with rim b's vertex moved along rim b to `offset` mm past rim a's iso-line (0.6 rad).
+    fn band_skew_with_rim_b_off_by(offset: f64) -> String {
+        let path = format!(
+            "{}/../../fixtures/step/band_skew.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let phi = 0.6 + offset / 5.0;
+        let (x, y) = (5.0 * f64::cos(phi), 5.0 * f64::sin(phi));
+        let z = 9.95 + 0.0099995 / 0.99995 * x;
+        std::fs::read_to_string(path).unwrap().replace(
+            "#24 = CARTESIAN_POINT('',(1.811788772383368,4.660195429836131,9.968117887723833));",
+            &format!("#24 = CARTESIAN_POINT('',({x:?},{y:?},{z:?}));"),
+        )
+    }
+
+    #[test]
+    fn a_band_rim_off_the_seam_line_by_more_than_band_split_is_split() {
+        // oracle: CR #1947's measurements on NIST CTC 2 ap203, where OCCT splits rim b of band #1474 at 8.6e-5 mm
+        // off rim a's iso-line and not rim b of #1475 at 3.3e-6 mm. The same on the skew band (the cylinder of
+        // radius 5 mm, rim a's vertex at 0.6 rad) with rim b's vertex moved to those offsets along rim b:
+        // 3 faces, 4 edges when split, 3 when not (OCCT's count on `band_skew.step` is 4 for a vertex far off).
+        for (offset, edges) in [(8.6e-5, 4), (3.3e-6, 3)] {
+            let step = band_skew_with_rim_b_off_by(offset);
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+                .unwrap_or_else(|e| panic!("offset {offset}: {e}"));
+            let b = &m.solids[0].brep;
+            assert_eq!(
+                (b.faces().len(), b.edges().len()),
+                (3, edges),
+                "rim b off by {offset} mm"
+            );
+        }
     }
 
     #[test]
