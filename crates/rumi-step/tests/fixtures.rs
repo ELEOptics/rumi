@@ -680,7 +680,6 @@ fn pole_row_matches_the_oracle() {
 ///
 /// oracle: reference OCCT through Gmsh's `occ` kernel (`fixtures/step/band_skew.oracle.json`, `band_skew.mass.json`, ADR-0004)
 #[test]
-#[ignore = "#1923: case G not mapped"]
 fn band_skew_matches_the_oracle() {
     matches_the_records("band_skew", MASS_OCCT_BSPLINE_REL.ratio().value());
 }
