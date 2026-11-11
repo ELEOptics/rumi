@@ -285,6 +285,8 @@ Proves: O3
 - 2026-11-10 headless: review M1 round 4 (range 8366405..1e47fe4): 0 blocking, 1 backlog; backlog [#1937] into M1 (row: milestone acceptance within the plan), so M1 is reviewed again after it lands, not ticked.
 - 2026-11-10 headless: review M1 round 5 (range 1e47fe4..79faa5e): 0 blocking, nothing pulled in; M1 ticked. O1's oracle is `user`, so a demo request is escalated before M2 (row: milestone acceptance within the plan).
 - 2026-11-10 [#1938] (user): go
+- 2026-11-10 headless: M1 accepted on [#1938]'s go (row: milestone acceptance within the plan).
+- 2026-11-10 headless: CR [#1939] ([#1851]'s measurement: the curved triplet lenses refuse 6 to 16 on-wall splits each on near-flat slivers with a rounding `orient3d` sign; the worker recommends letter A, which amends spec E4-08 steps 3 and 5; `sincos_hex_prism_refines` also needs [#1787]) parks [#1851], escalated as [#1940] (row: approved spec is Core, the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -366,3 +368,5 @@ Proves: O3
 [#1929]: https://github.com/ELEOptics/rumi/issues/1929
 [#1937]: https://github.com/ELEOptics/rumi/issues/1937
 [#1938]: https://github.com/ELEOptics/rumi/issues/1938
+[#1939]: https://github.com/ELEOptics/rumi/issues/1939
+[#1940]: https://github.com/ELEOptics/rumi/issues/1940
