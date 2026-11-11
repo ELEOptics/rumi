@@ -207,6 +207,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 headless: [#1922]'s scoreboard: 25 of 32 matched, CTC 2 ap242-e2 `Matched`, CTC 2 ap203 `Mismatched("counts")` (1200 edges against 1201; the record re-records byte-identically). CR [#1945] filed and accepted, keeps every invariant, its fix in `topology.rs`, on the plan's Files; fixed by [#1946]. It is case G's first CR on the mapping: a mismatch left on a case G entity after it fires AC / R5 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 [#1948] (user): accept
 - 2026-11-11 headless: CR [#1947] accepted on [#1948] (a new Core tolerance and an approved-spec sentence: the user's); core item [#1949] created, [#1946] runs after it with `BAND_SPLIT` as `crossing`'s threshold (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-11 [#1953] (user): accept
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -258,6 +259,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#1947]: https://github.com/ELEOptics/rumi/issues/1947
 [#1948]: https://github.com/ELEOptics/rumi/issues/1948
 [#1949]: https://github.com/ELEOptics/rumi/issues/1949
+[#1953]: https://github.com/ELEOptics/rumi/issues/1953
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#414]: https://github.com/ELEOptics/rumi/issues/414
 [#415]: https://github.com/ELEOptics/rumi/issues/415
