@@ -2271,7 +2271,26 @@ impl Solid<'_> {
             return Err(refused(self));
         }
         let a1 = a1.clamp(lo, hi);
-        let b = fit(self, rb, Some(uv(a1, av)))?;
+        // Rim b starts at its own vertex: its parameter on the surface, unwrapped to the seam's end `a1`
+        // (half a period of it), else rim a's `v` at `a1` when the inversion fails.
+        let own = {
+            let p = self.travel(rb)?.3[0];
+            let w = hi - lo;
+            let g = uv(a1, av);
+            surface
+                .invert(p, (Param::new(g[0]), Param::new(g[1])))
+                .ok()
+                .map(|(pu, pv)| {
+                    let [x, y] = if k == 0 {
+                        [pu.value(), pv.value()]
+                    } else {
+                        [pv.value(), pu.value()]
+                    };
+                    let x = x + w * ((a1 - x) / w).round();
+                    uv(x, y)
+                })
+        };
+        let b = fit(self, rb, Some(own.unwrap_or_else(|| uv(a1, av))))?;
         let ([bu, bv], [a2, _]) = ends(&b.pc)?;
         if !near(bu, a1, bv)? {
             return Err(refused(self));
@@ -3965,6 +3984,32 @@ END-ISO-10303-21;
             vs.iter()
                 .any(|v| (v - 1.0).abs() <= KNOT_ROUND_OFF.param().value()),
             "no hint carries a rim at v = 1: {vs:?}"
+        );
+    }
+
+    #[test]
+    fn each_rim_is_hinted_at_its_own_vertex() {
+        // oracle: by construction, the rims' vertices. The annulus wall's rims sit at v = 0 and v = 1 and
+        // the cap's at v = 1 and v = 0 (each face's first bound is its rim a), and both vertices lie at the
+        // closed direction's end u = 1; so rim b's hint is (1, v of b), where it was rim a's v.
+        SEAM_HINTS.with(|h| h.borrow_mut().clear());
+        read(
+            closed_bspline_annulus_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let hints = SEAM_HINTS.with(|h| h.borrow().clone());
+        let near = |h: &Option<[f64; 2]>, want: [f64; 2]| {
+            h.is_some_and(|h| {
+                h.iter()
+                    .zip(want)
+                    .all(|(x, w)| (x - w).abs() <= KNOT_ROUND_OFF.param().value())
+            })
+        };
+        assert!(
+            near(&hints[1], [1.0, 1.0]) && near(&hints[3], [1.0, 0.0]),
+            "rim b not hinted at its own vertex: {hints:?}"
         );
     }
 
