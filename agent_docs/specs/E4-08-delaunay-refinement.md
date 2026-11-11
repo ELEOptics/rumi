@@ -104,6 +104,9 @@ does).
    - else it is inserted: the cavity floods from the tet containing `c` by `insphere_sos`, not crossing a wall; each
      cavity facet is checked visible from `c` by `orient3d` (a facet `c` does not see strictly means `c` lies on or past
      a wall: the point is rejected as above); the cavity is retriangulated as a star of `c`.
+     (This test is for a point inserted inside a tet. A point on a wall, step 4 or 5, has no such test: its star is built
+     from the facets of the tets around the split element, by construction, because on a near-flat sliver a point on the
+     wall to `f64` rounding gets `orient3d`'s rounding sign against those facets, which would refuse a split that is sound.)
      A point within `COINCIDENT` of an existing node is refused, and the tet is dropped from the queue (never a
      duplicate node). A point that would exceed `max_nodes` is `NodeCap`.
 4. **A subsegment split** (Shewchuk 1998; CDS ch. 8) puts the new point `m` on the subsegment `[a, b]`, by the point's
@@ -118,7 +121,9 @@ does).
      by it, the new point being on their common edge.
 5. **A subfacet split** puts the point at the circumcentre `c` of the subfacet in its plane (computed in `f64`). It is
    on the wall by construction, not by a predicate's answer: the cavity starts with both tets across the subfacet
-   (ghosts included), and the insertion floods both sides of that one wall (the other walls stay walls). The wall
+   (ghosts included), and the insertion floods both sides of that one wall (the other walls stay walls). The facets of
+   those seed tets that bound the cavity are in the star with no `orient3d` visibility test, so a near-flat sliver's
+   rounding sign refuses no split (a facet of a tet the flood added is still tested). The wall
    surface must stay a surface: the fan of the new faces around the point must hold each edge from the point in
    exactly two faces, and no face of it may hold both ends of an edge that two open walls share; a point whose fan
    does not is refused as blocked (nothing changes), as is one whose open walls are not star-shaped from it.

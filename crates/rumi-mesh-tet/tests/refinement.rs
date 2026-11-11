@@ -203,6 +203,12 @@ fn l_prism() -> SurfaceMesh {
         (10.0, 20.0),
         (0.0, 20.0),
     ];
+    prism(&outline)
+}
+
+/// The prism of height 10 mm over a six-corner counterclockwise `outline` that corner 0 sees entirely, faces tagged
+/// `top`, `bottom` and `side`.
+fn prism(outline: &[(f64, f64); 6]) -> SurfaceMesh {
     let n = outline.len();
     let mut nodes: Vec<Point3> = outline.iter().map(|&(x, y)| pt(x, y, 0.0)).collect();
     nodes.extend(outline.iter().map(|&(x, y)| pt(x, y, 10.0)));
@@ -271,33 +277,7 @@ fn hex_prism() -> SurfaceMesh {
         (-5.0, -8.75),
         (5.0, -8.75),
     ];
-    let n = outline.len();
-    let mut nodes: Vec<Point3> = outline.iter().map(|&(x, y)| pt(x, y, 0.0)).collect();
-    nodes.extend(outline.iter().map(|&(x, y)| pt(x, y, 10.0)));
-    let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];
-    let top: Vec<[usize; 3]> = fan.iter().map(|t| t.map(|i| i + n)).collect();
-    let bottom: Vec<[usize; 3]> = fan.iter().map(|&[a, b, c]| [a, c, b]).collect();
-    let mut side = Vec::new();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        side.push([i, j, j + n]);
-        side.push([i, j + n, i + n]);
-    }
-    SurfaceMesh {
-        nodes,
-        boundary: [
-            ("top".to_string(), top),
-            ("bottom".to_string(), bottom),
-            ("side".to_string(), side),
-        ]
-        .into(),
-        shells: vec![vec![
-            "top".to_string(),
-            "bottom".to_string(),
-            "side".to_string(),
-        ]],
-        genus: vec![0],
-    }
+    prism(&outline)
 }
 
 // oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; closed-form the side faces
@@ -309,6 +289,31 @@ fn hex_prism_refines() {
     let r = recover(&s, &[]).expect("the hex prism recovers");
     let refined = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(5.0)), 2000)
         .expect("the hex prism refines");
+    let m = &refined.mesh;
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for check in Check::ALL {
+        assert!(report.ran().contains(&check), "{check} did not run");
+    }
+    let report = constrained_delaunay(m);
+    assert!(report.is_pass(), "{report}");
+    boundary_refines(&s, &m.nodes, &m.boundary, &refined.steiner);
+}
+
+// oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; the vertices are not dyadic
+// (radius 10 mm at multiples of 60 degrees by `cos` and `sin`), so the split points are off their face planes by
+// rounding, as on a lens
+#[test]
+#[ignore = "#1878: off-plane circumcentres wait for the restoring step #1787"]
+fn sincos_hex_prism_refines() {
+    let outline: [(f64, f64); 6] = std::array::from_fn(|k| {
+        let a = k as f64 * std::f64::consts::FRAC_PI_3;
+        (10.0 * a.cos(), 10.0 * a.sin())
+    });
+    let s = prism(&outline);
+    let r = recover(&s, &[]).expect("the sin/cos hex prism recovers");
+    let refined = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(5.0)), 2000)
+        .expect("the sin/cos hex prism refines");
     let m = &refined.mesh;
     let report = m.validate();
     assert!(report.is_pass(), "{report}");
