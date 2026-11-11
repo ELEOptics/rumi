@@ -216,6 +216,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 [#1956] (user): accept
 - 2026-11-11 headless: CR [#1955] accepted on [#1956] (the kill criterion and plan scope: the user's): `#1474`'s 2× area taken as a narrower band defect, not AC / R5 fired; new items [#1957] (band face `#1474`) and [#1958] (reversed plane `#1129`); [#1954] re-scoped to the corpus re-run and Facts, after both (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 headless: CR [#1962] (from [#1957]: a closed B-spline edge cut near its closing point clips to the whole curve twice, so #1474's rim b is covered twice) accepted, keeps every invariant, no Core path; fix item [#1963] in `geometry.rs`, [#1957] runs after it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-11 headless: [#1958] resolved by [#1963] (41f0dc6), no change of its own: at HEAD `#1129`'s outer loop is the 10-edge one, as `finish_face` picks it, and both two-loop planes read within 6.5e-5 of OCCT's 50023.80. At 41f0dc6~1 the read fails on loop closure behind the closed B-spline hole's split, so the 0.17× came from that split, not from the outer-bound choice. [#1954]'s corpus re-run is its check (row: Split, CR triage, commit order, wave dispatch).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
