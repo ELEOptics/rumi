@@ -289,6 +289,7 @@ Proves: O3
 - 2026-11-10 headless: CR [#1939] ([#1851]'s measurement: the curved triplet lenses refuse 6 to 16 on-wall splits each on near-flat slivers with a rounding `orient3d` sign; the worker recommends letter A, which amends spec E4-08 steps 3 and 5; `sincos_hex_prism_refines` also needs [#1787]) parks [#1851], escalated as [#1940] (row: approved spec is Core, the user's).
 - 2026-11-10 [#1940] (user): accept
 - 2026-11-10 headless: CR [#1939] accepted through [#1940] (letter A): [#1851] re-scoped as its fix item (spec E4-08 steps 3 and 5 amended, the on-wall star by construction with no `orient3d` visibility test on the walled path, an inline sliver test, `sincos_hex_prism_refines` written ignored) and unblocked; [#1878] also unskips `sincos_hex_prism_refines`, after [#1787] (row: approved spec is Core, the user's, answered on [#1940]).
+- 2026-11-11 [#1944] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -372,3 +373,4 @@ Proves: O3
 [#1938]: https://github.com/ELEOptics/rumi/issues/1938
 [#1939]: https://github.com/ELEOptics/rumi/issues/1939
 [#1940]: https://github.com/ELEOptics/rumi/issues/1940
+[#1944]: https://github.com/ELEOptics/rumi/issues/1944
