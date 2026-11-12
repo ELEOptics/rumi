@@ -44,7 +44,7 @@ index 20e64d2..e953716 100644
      ORACLE_BBOX_REL, ORACLE_BBOX_TESS,
  };
  use rumi_validate::{BrepChecks, Validate};
-@@ -928,3 +928,325 @@ fn the_print_line_names_the_declared_value_below_the_floor() {
+@@ -928,3 +928,329 @@ fn the_print_line_names_the_declared_value_below_the_floor() {
      };
      assert!(Widening::line(Some(none)).contains("declared none"));
  }
@@ -79,9 +79,13 @@ index 20e64d2..e953716 100644
 +        self.edge_max.max(self.vertex_max)
 +    }
 +
-+    /// Largest widening over edges only, as `widening_of` measures it.
-+    fn largest_edge(&self) -> f64 {
-+        self.edge_max
++    /// The closure limit as printed: `none` with no fitted loops or no ceiling, else `{:e} mm`.
++    fn gap_limit_str(&self) -> String {
++        if self.loops == 0 || self.gap_limit == f64::MAX {
++            "none".to_string()
++        } else {
++            format!("{:e} mm", self.gap_limit)
++        }
 +    }
 +
 +    /// The faces as `(solid, face) tag: largest mm`, for printing.
@@ -168,7 +172,7 @@ index 20e64d2..e953716 100644
 +    let chord = rumi_core::tolerance::MESH_CHORD.length().value();
 +    println!(
 +        "{label}: edges widened {} (largest {:e} mm), vertices widened {} (largest {:e} mm), moved {} (largest {:e} mm), \
-+         fitted periodic loops {} (largest gap {:e} mm, closure limit {:e} mm), \
++         fitted periodic loops {} (largest gap {:e} mm, closure limit {}), \
 +         largest edge widening {:e} mm {} MESH_CHORD, largest edge-or-vertex widening {:e} mm {} MESH_CHORD",
 +        row.edges,
 +        row.edge_max,
@@ -178,9 +182,9 @@ index 20e64d2..e953716 100644
 +        row.moved_max,
 +        row.loops,
 +        row.gap_max,
-+        row.gap_limit,
-+        row.largest_edge(),
-+        over(row.largest_edge(), chord),
++        row.gap_limit_str(),
++        row.edge_max,
++        over(row.edge_max, chord),
 +        row.largest(),
 +        over(row.largest(), chord),
 +    );
@@ -256,7 +260,7 @@ index 20e64d2..e953716 100644
 +                let m = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
 +                let gaps = rumi_step::topology::q1_take_gaps();
 +                let row = q1_row(&m.solids, &[], &gaps);
-+                if row.largest_edge() > chord {
++                if row.edge_max > chord {
 +                    matched_over += 1;
 +                }
 +                if row.largest() > chord {
@@ -268,7 +272,7 @@ index 20e64d2..e953716 100644
 +                healed += 1;
 +                let (h, row) = healed_read.as_ref().unwrap();
 +                let widening = widening_of(&h.model);
-+                if row.largest_edge() > chord {
++                if row.edge_max > chord {
 +                    healed_over += 1;
 +                }
 +                if row.largest() > chord {

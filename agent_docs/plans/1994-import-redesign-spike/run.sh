@@ -45,7 +45,7 @@ elif [ -f "$FOLDER/$name.patch" ]; then
   patches+=("$name.patch")
 fi
 for p in ${patches[@]+"${patches[@]}"}; do
-  git -C "$SCRATCH" apply "$FOLDER/$p"
+  GIT_CEILING_DIRECTORIES="$T" git -C "$SCRATCH" apply "$FOLDER/$p"
 done
 
 gmsh_version=$("$REPO/tools/oracle-gmsh/.venv/bin/python" -c 'import gmsh; print(gmsh.__version__)' 2>/dev/null || echo unknown)
