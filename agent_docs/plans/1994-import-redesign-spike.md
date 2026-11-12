@@ -78,7 +78,7 @@ into the scratch `crates/rumi-step/src/`, applies the patches `<name>.deps` list
 runs `<name>.cmd` with an absolute `RUMI_CORPUS`, the real repo's Gmsh venv on `PATH` and a persistent
 `CARGO_TARGET_DIR`. Seeded and scratch STEP copies live under `$TMPDIR`, never `fixtures/`.
 
-### M1: Question 1 GitHub: `P1994 M1: Question 1`
+### M1: Question 1 ✅ done 2026-11-12 GitHub: `P1994 M1: Question 1`
 
 Demo: `run.sh q1` prints O1's table at `BASE`. Proves: O1
 
@@ -145,6 +145,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 - 2026-11-12 orchestrator: review M1 round 2: 0 blocking, CRs [#2007], [#2016], [#2017] resolved; 3 backlog, filed as
   [#2020] to [#2022], small and in files M1 changed, so pulled into M1 as item [#2023]. Breaker counts: round 1 7 (2 + 5
   pulled in), round 2 3 (0 + 3).
+- 2026-11-12 orchestrator: review M1 round 3: 0 blocking, nothing pulled in; CRs [#2007], [#2016], [#2017] resolved. M1
+  ticked; the demo is the user's (O1's acceptance is a manual re-run).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
