@@ -42,6 +42,10 @@ pub(crate) struct Complex {
     pub(crate) patches: Vec<RecoveredPatch>,
     /// For each acute vertex of the input, the length of its shortest input subsegment: the unit `u(v)` of its shells.
     pub(crate) shells: BTreeMap<u32, f64>,
+    /// For each patch (same index), the plane of the input wall it came from: a point on it and the unit normal, fixed
+    /// when the complex is made. A split point is projected onto it, so rounding does not compound from generation to
+    /// generation as it does in the plane of the wall's own nodes.
+    planes: Vec<Option<(V3, V3)>>,
 }
 
 pub(crate) type V3 = [f64; 3];
@@ -107,9 +111,43 @@ impl Complex {
             store: r.store.clone(),
             patches: r.patches.clone(),
             shells: BTreeMap::new(),
+            planes: Vec::new(),
         };
+        c.planes = (0..c.patches.len()).map(|i| c.input_plane(i)).collect();
         c.shells = c.acute_vertices();
         c
+    }
+
+    /// The plane of patch `i` as it stands: through its triangle of the largest area (the best conditioned), `None` for
+    /// a patch with no triangle of area.
+    fn input_plane(&self, i: usize) -> Option<(V3, V3)> {
+        self.patches[i]
+            .triangles
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = t.map(|v| self.pt(v as u32));
+                (a, cross(sub(b, a), sub(c, a)))
+            })
+            .map(|(a, n)| (a, n, norm(n)))
+            .filter(|&(_, _, len)| len > 0.)
+            .max_by(|x, y| x.2.total_cmp(&y.2))
+            .map(|(a, n, len)| (a, n.map(|x| x / len)))
+    }
+
+    /// `c` moved along the normal onto the input plane of the patch that holds `f`; `c` itself without one.
+    fn onto_input_plane(&self, f: [u32; 3], c: V3) -> V3 {
+        let plane = self
+            .patches
+            .iter()
+            .position(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))
+            .and_then(|i| self.planes[i]);
+        match plane {
+            Some((a, n)) => {
+                let off = dot(sub(c, a), n);
+                [0, 1, 2].map(|d| c[d] - off * n[d])
+            }
+            None => c,
+        }
     }
 
     fn pt(&self, v: u32) -> V3 {
@@ -368,6 +406,7 @@ impl Complex {
             }
             None => self.circumcentre(f).ok_or(Refused::Failed)?,
         };
+        let c = self.onto_input_plane(f, c);
         let at = Point3 {
             x: Length::new(c[0]),
             y: Length::new(c[1]),
@@ -581,6 +620,35 @@ mod tests {
         let r = crate::recover(s, &[]).expect("the solid recovers");
         assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
         Complex::new(&r)
+    }
+
+    // oracle: closed-form the z1 face of the bar is the plane z = 100; a split point is on it to rounding even when a node
+    // of the wall is 1e-10 mm off it (plane drift, CR #1964), because the point is projected onto the input wall's plane
+    // and not taken from the drifted nodes
+    #[test]
+    fn a_split_point_is_on_the_input_plane_when_the_wall_has_drifted() {
+        let mut c = complex(&bar());
+        // Node 4 is a corner of z1: move it 1e-10 mm off the plane, as a generation of rounding would a Steiner node.
+        let p = c.store.tri.points[4];
+        c.store.tri.points[4] = Point3 {
+            z: Length::new(p.z.value() + 1e-10),
+            ..p
+        };
+        let walls: Vec<[u32; 3]> = c
+            .patches
+            .iter()
+            .find(|p| p.tag == "z1")
+            .expect("the z1 patch")
+            .triangles
+            .iter()
+            .map(|&t| key3(to_u32(t)))
+            .collect();
+        // One of the two walls has the drifted corner on its hypotenuse, whose midpoint is the split point.
+        for f in walls {
+            let at = c.clone().split_subfacet(f).expect("the split").at;
+            // The plane is z = 100 and its normal (0, 0, 1) exactly, so the projection lands on it exactly.
+            assert_eq!(at.z.value(), 100., "wall {f:?}");
+        }
     }
 
     fn area(c: &Complex, t: [usize; 3]) -> f64 {
