@@ -23,7 +23,12 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 | `seeded` | the 2 x 3 seeded-defect table | #2000 |
 | `census <dir>` | the census and loop table per originating system | #2001 |
 
-Only `baseline` exists so far; the others arrive with their items.
+`baseline` and `q1` exist so far; the others arrive with their items.
+
+`q1` has two switches:
+
+- `run.sh q1 <file>` reads that one bare file through `read_healed` and prints its row, with no record.
+- `RUMI_Q1_COOKE_ONLY=1 run.sh q1` runs the Cooke only: seconds instead of about 9 minutes for the whole tier.
 
 ## The fetched tier
 
