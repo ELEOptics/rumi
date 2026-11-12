@@ -87,6 +87,8 @@ Demo: `run.sh q1` prints O1's table at `BASE`. Proves: O1
 | [#1995] | Harness and fetched tier: `run.sh`; `rsync mini1:~/code/ELEOptics/rumi/fixtures/fetched/nist/` here; each `.stp`'s sha256 against `fixtures/corpus.toml`; the reader paths' `git diff --stat` against the newest final scoreboard; the unpatched scoreboard (`run.sh baseline`, the printing test only, since `scoreboard_is_the_committed_tier` fails on the fetched directory) reproduces Facts' matched and healed counts and print lines | `git archive` of a pinned `BASE` into `$TMPDIR` because `Quadric` is `pub(crate)`, the row keeps sources in the plan folder and workers never commit, so `HEAD` moves under the patches; considered `git worktree add --detach`, which registers a tree in the repo the director reads. Copying the tier because it keeps the records AA's scoreboard read (user); considered `fetch.py` and `record_oracle` afresh, which can differ from re-recorded files | `<folder>/run.sh`, `<folder>/README.md` | none (spike); stop: a sha256 mismatch, or the baseline differs from Facts |  |
 | [#1996] | Question 1's print: per healed-column file, `widening_of` on the healed model, the vertex widenings, `HealReport`'s moved vertices, and each loop's closure gap (`Widened` carries only edges and vertices, so the patch prints the gap where the scratch `topology.rs` computes it); the same print on the Cooke, its widened edges mapped to faces (the escalation's part 3 faces); the print also runs on a bare file through `read_healed`, with no record (item 6 uses it) | patches to the scratch `tests/corpus.rs` and `topology.rs` because the scoreboard already computes the healed column and the closure gap is a private local (findings 7, 8); considered a new probe binary, which re-implements the match | `<folder>/q1.patch`, `<folder>/q1.cmd` | O1 re-run | [#1995] |
 | [#2008] | The README lists `q1` with `run.sh q1 <file>` and `RUMI_Q1_COOKE_ONLY=1` (CR [#2007], stale doc) | edit the line in place because the table already names each probe; considered deleting the line, which loses the "arrives with its item" hint | `<folder>/README.md` | none (doc); `scripts/check.sh --fast` | [#1996] |
+| [#2018] | `run.sh` applies patches with plain `git apply` (no `patch -p1` fallback, no `2>/dev/null`); `q1 <file>` accepts a path relative to the caller (CR [#2017], backlog [#2011]) | drop the fallback because `BASE` is pinned, so a fuzzy hunk means a stale patch; considered `patch --fuzz=0`, which still hides git's reason. Resolve the path in `q1.cmd` because `run.sh` stays generic; considered resolving every argument in `run.sh` | `<folder>/run.sh`, `<folder>/q1.cmd`, `<folder>/README.md` | none (spike); a relative `q1 <file>` run and a broken patch copy stop | |
+| [#2019] | `q1.patch`: faces and moved vertices keyed by solid (CR [#2016]); no-gate count split by moved vertices ([#2012]); edge-only chord count ([#2013]); closure limit printed, label `fitted periodic loops` ([#2014]); `RUMI_Q1_COOKE_ONLY=1` only ([#2015]) | one item because all five are print changes in one patch and need one 9-minute re-run; considered five items | `<folder>/q1.patch` | O1 re-run | [#2018] |
 
 ### M2: Question 2, the seeded defects and the Verdict GitHub: `P1994 M2: Question 2 and Verdict`
 
@@ -134,6 +136,11 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   ("They should be moved into the fixtures directory"); the planner chose the gitignored tier, so nothing is committed.
 - 2026-11-12 orchestrator: stale doc from [#1996] (the README names only `baseline`) filed as CR [#2007], accepted (a
   doc outside Core), item [#2008] in M1.
+- 2026-11-12 orchestrator: review M1 round 1 (code-reviewer, claude-opus-5-5): 2 blocking, filed as CRs [#2016] and
+  [#2017], both accepted (plan-folder scratch code, no invariant); 5 backlog, filed as [#2011] to [#2015], all small and
+  in files M1 changed, so pulled into M1. Items [#2018] (`run.sh`, CR [#2017], [#2011]) and [#2019] (`q1.patch`, CR
+  [#2016], [#2012] to [#2015]).
+- 2026-11-12 interactive: backlog [#2011] to [#2015] into M1 (row: milestone work within the plan).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
@@ -151,3 +158,12 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 [#2003]: https://github.com/ELEOptics/rumi/issues/2003
 [#2007]: https://github.com/ELEOptics/rumi/issues/2007
 [#2008]: https://github.com/ELEOptics/rumi/issues/2008
+[#2011]: https://github.com/ELEOptics/rumi/issues/2011
+[#2012]: https://github.com/ELEOptics/rumi/issues/2012
+[#2013]: https://github.com/ELEOptics/rumi/issues/2013
+[#2014]: https://github.com/ELEOptics/rumi/issues/2014
+[#2015]: https://github.com/ELEOptics/rumi/issues/2015
+[#2016]: https://github.com/ELEOptics/rumi/issues/2016
+[#2017]: https://github.com/ELEOptics/rumi/issues/2017
+[#2018]: https://github.com/ELEOptics/rumi/issues/2018
+[#2019]: https://github.com/ELEOptics/rumi/issues/2019
