@@ -4288,6 +4288,17 @@ END-ISO-10303-21;
             .collect::<Vec<_>>()
             .join(",");
         let weights = "1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0,0.9238795325112867,1.0";
+        let weights_from = format!("{weights}),({weights}");
+        // each edit below must match exactly once, or the refusal could come from the crossing instead
+        for pattern in [
+            "#162 = ( BOUNDED",
+            "#136),(#137",
+            "(2,2),(3,2,",
+            "(0.,10.)",
+            weights_from.as_str(),
+        ] {
+            assert_eq!(text.matches(pattern).count(), 1, "{pattern}");
+        }
         let text = text
             .replace(
                 "#162 = ( BOUNDED",
