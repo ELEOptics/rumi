@@ -27,7 +27,7 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 
 `q1` has two switches:
 
-- `run.sh q1 <file>` reads that one bare file through `read_healed` and prints its row, with no record.
+- `run.sh q1 <file>` (a relative path is fine, taken from where you run it) reads that one bare file through `read_healed` and prints its row, with no record.
 - `RUMI_Q1_COOKE_ONLY=1 run.sh q1` runs the Cooke only: seconds instead of about 9 minutes for the whole tier.
 
 ## The fetched tier

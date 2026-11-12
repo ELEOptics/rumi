@@ -4,7 +4,7 @@
 # Exports BASE with `git archive` into $TMPDIR (so `pub(crate)` items are reachable and HEAD can move), copies this
 # folder's *.rs into the scratch crates/rumi-step/src/, applies the patches <name>.deps lists (one file name per line,
 # in order; no .deps file means <name>.patch if it exists), then runs <name>.cmd with `bash` in the scratch root.
-# <name>.cmd sees: SCRATCH (the export), CORPUS (absolute fetched NIST tier), FOLDER (this folder), REPO, and "$@".
+# <name>.cmd sees: CALLER_PWD (where run.sh was called from), SCRATCH (the export), CORPUS (absolute fetched NIST tier), FOLDER (this folder), REPO, and "$@".
 # Built-in: `baseline` = the unpatched scoreboard, the printing test `committed_tier_scores` only.
 # Nothing is written to the repo: scratch and the Cargo target live under $TMPDIR.
 set -euo pipefail
@@ -45,7 +45,7 @@ elif [ -f "$FOLDER/$name.patch" ]; then
   patches+=("$name.patch")
 fi
 for p in ${patches[@]+"${patches[@]}"}; do
-  git -C "$SCRATCH" apply --whitespace=nowarn "$FOLDER/$p" 2>/dev/null || patch -p1 -d "$SCRATCH" <"$FOLDER/$p"
+  git -C "$SCRATCH" apply "$FOLDER/$p"
 done
 
 gmsh_version=$("$REPO/tools/oracle-gmsh/.venv/bin/python" -c 'import gmsh; print(gmsh.__version__)' 2>/dev/null || echo unknown)
@@ -66,8 +66,9 @@ echo "Gmsh:    $gmsh_version"
 echo "corpus:  $CORPUS ($(ls "$CORPUS"/*.stp 2>/dev/null | wc -l | tr -d ' ') .stp)"
 echo "command: run.sh $name $* -> $cmd"
 echo
+CALLER_PWD=$PWD
 cd "$SCRATCH"
-export SCRATCH CORPUS FOLDER REPO
+export CALLER_PWD SCRATCH CORPUS FOLDER REPO
 set +e
 bash -c "$cmd" bash "$@"
 status=$?
