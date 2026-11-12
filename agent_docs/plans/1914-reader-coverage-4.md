@@ -230,6 +230,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 headless: review M2 round 1: 0 blocking, 7 backlog. Backlog [#1969], [#1970], [#1971] and [#1972] into M2, each one file or two and named (row: milestone acceptance within the plan). [#1973] (seam trims found by position), [#1974] (an inline epsilon: an assertion change or a Core constant) and [#1975] (pre-pass cost) stay backlog.
 - 2026-11-11 headless: review M2 round 2: 1 blocking, 3 backlog. CR [#1978] (`crossing`'s stale doc) accepted, keeps every invariant, fixed by [#1979] (row: Split, CR triage, commit order, wave dispatch). Backlog [#1980], [#1981] and [#1982] into M2, each one file and named (row: milestone acceptance within the plan).
 - 2026-11-11 headless: review M2 round 3: 0 blocking, 1 backlog; CR [#1978] resolved by [#1979]. Backlog [#1984] into M2, one file and named (row: milestone acceptance within the plan).
+- 2026-11-12 [#1985] (user): retry and re-examine the 30min timeout. I would prefer if there was a way to test if work was still being done and not have a numeric timeout.
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -315,3 +316,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1981]: https://github.com/ELEOptics/rumi/issues/1981
 [#1982]: https://github.com/ELEOptics/rumi/issues/1982
 [#1984]: https://github.com/ELEOptics/rumi/issues/1984
+[#1985]: https://github.com/ELEOptics/rumi/issues/1985
