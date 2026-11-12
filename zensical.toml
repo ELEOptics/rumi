@@ -29,5 +29,6 @@ nav = [
     { "ADR-0039 Recover pre-flips surface diagonals" = "adr/0039-recover-pre-flips-surface-diagonals.md" },
     { "ADR-0040 Coplanar patches as one facet" = "adr/0040-coplanar-patches-as-one-facet.md" },
     { "ADR-0041 Import report and ceiling" = "adr/0041-import-report-and-ceiling.md" },
+    { "ADR-0042 Import topology, analytic surfaces, measured gaps" = "adr/0042-import-topology-analytic-surfaces-measured-gaps.md" },
   ] },
 ]
