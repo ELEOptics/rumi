@@ -189,6 +189,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 | [#1981] | The iso-curve fit test asserts each of its fixture edits matched once (review M2 round 2, backlog pulled in) | added assertions because a silent no-op replace would pass through the crossing refusal; considered matching the error message, ruled out because both refusals format the same `Unsupported` | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::a_band_whose_iso_curve_cannot_be_fitted_is_unsupported_naming_its_surface` (assertions added) |  |
 | [#1982] | `closed_seam_trims`' doc lists the rim-meet refusal (review M2 round 2, backlog pulled in) | docs only because #1971 added a refusal the doc does not list; considered nothing smaller | `crates/rumi-step/src/topology.rs` | (none, docs) |  |
 | [#1984] | #1980's quadric rim-guard test builds its fixture with `edited` (review M2 round 3, backlog pulled in) | the existing helper because it asserts each edit changed the text, the check #1981 added to the sibling test; considered a per-pattern count as #1981 did, ruled out because `edited` already does it nine lines above | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused` (its edits checked; new on this branch) |  |
+| [#2004] | Roadmap Facts' row AC scoreboard paragraph links its six issues (review M2 round 5, backlog pulled in) | add the six link definitions because the paragraph's text is right and only the definitions are missing; considered unlinking the numbers, ruled out because every other issue in Facts is linked | `agent_docs/roadmap.md` | (none, docs: every `[#n]` used in the roadmap is defined) |  |
 | [#1923] | Unskip M2's acceptance test | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::band_skew_matches_the_oracle` | [#1843], [#1922] |
 
 ## Risks and spikes
@@ -233,6 +234,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-12 [#1985] (user): retry and re-examine the 30min timeout. I would prefer if there was a way to test if work was still being done and not have a numeric timeout.
 - 2026-11-12 headless: review M2 round 4: 0 blocking, 0 backlog, nothing pulled in; every carried CR resolved. #1984 labelled `done` (316198a, pushed with 254be69).
 - 2026-11-12 headless: M2 accepted, its oracles (O3 `reference`, O4 `measurement`) all machine (row: milestone acceptance within the plan).
+- 2026-11-12 headless: catch-up merge of `main` (d69c865): the roadmap conflict resolved as main's row AC with `[#1914]` and `active`, main's row AD kept, and row AC's count paragraph moved from inside the Plans table into Facts. Review M2 round 5 on the merge: 0 blocking, 1 backlog; backlog [#2004] into M2, one file and named (row: milestone acceptance within the plan). M2's tick stands; the plan is not marked done until [#2004] lands and a round says 0 blocking with nothing pulled in.
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -319,3 +321,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1982]: https://github.com/ELEOptics/rumi/issues/1982
 [#1984]: https://github.com/ELEOptics/rumi/issues/1984
 [#1985]: https://github.com/ELEOptics/rumi/issues/1985
+[#2004]: https://github.com/ELEOptics/rumi/issues/2004
