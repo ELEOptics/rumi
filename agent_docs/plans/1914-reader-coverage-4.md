@@ -188,6 +188,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_o
 | [#1980] | #1971's rim guard is tested on the quadric closed-seam path (review M2 round 2, backlog pulled in) | an added test because the guard runs on both paths and only the band path is covered; considered scoping the guard to the band path, ruled out because the same gap is the same defect there | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused` |  |
 | [#1981] | The iso-curve fit test asserts each of its fixture edits matched once (review M2 round 2, backlog pulled in) | added assertions because a silent no-op replace would pass through the crossing refusal; considered matching the error message, ruled out because both refusals format the same `Unsupported` | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::a_band_whose_iso_curve_cannot_be_fitted_is_unsupported_naming_its_surface` (assertions added) |  |
 | [#1982] | `closed_seam_trims`' doc lists the rim-meet refusal (review M2 round 2, backlog pulled in) | docs only because #1971 added a refusal the doc does not list; considered nothing smaller | `crates/rumi-step/src/topology.rs` | (none, docs) |  |
+| [#1984] | #1980's quadric rim-guard test builds its fixture with `edited` (review M2 round 3, backlog pulled in) | the existing helper because it asserts each edit changed the text, the check #1981 added to the sibling test; considered a per-pattern count as #1981 did, ruled out because `edited` already does it nine lines above | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused` (its edits checked; new on this branch) |  |
 | [#1923] | Unskip M2's acceptance test | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-step/tests/fixtures.rs` | `fixtures.rs::band_skew_matches_the_oracle` | [#1843], [#1922] |
 
 ## Risks and spikes
@@ -228,6 +229,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 headless: [#1957] resolved by [#1963] (41f0dc6), no change of its own: at HEAD a scratch read of CTC 2 ap203 gives area 2481838.30 mm² against OCCT's 2481829.95 (3.4e-6 relative) and volume within 6.8e-5, so band face `#1474`'s doubling (about 10494 mm², 0.4%) is gone; its rim b was the closed B-spline whose clamped projection tied at the closing point. No red-first test (the defect does not reproduce at HEAD); `geometry.rs::tests::a_closed_bspline_split_near_its_closing_point_keeps_the_sliver` guards the cause and [#1954]'s corpus re-run is its check (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 headless: review M2 round 1: 0 blocking, 7 backlog. Backlog [#1969], [#1970], [#1971] and [#1972] into M2, each one file or two and named (row: milestone acceptance within the plan). [#1973] (seam trims found by position), [#1974] (an inline epsilon: an assertion change or a Core constant) and [#1975] (pre-pass cost) stay backlog.
 - 2026-11-11 headless: review M2 round 2: 1 blocking, 3 backlog. CR [#1978] (`crossing`'s stale doc) accepted, keeps every invariant, fixed by [#1979] (row: Split, CR triage, commit order, wave dispatch). Backlog [#1980], [#1981] and [#1982] into M2, each one file and named (row: milestone acceptance within the plan).
+- 2026-11-11 headless: review M2 round 3: 0 blocking, 1 backlog; CR [#1978] resolved by [#1979]. Backlog [#1984] into M2, one file and named (row: milestone acceptance within the plan).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -312,3 +314,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1980]: https://github.com/ELEOptics/rumi/issues/1980
 [#1981]: https://github.com/ELEOptics/rumi/issues/1981
 [#1982]: https://github.com/ELEOptics/rumi/issues/1982
+[#1984]: https://github.com/ELEOptics/rumi/issues/1984
