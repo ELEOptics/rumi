@@ -1,7 +1,7 @@
 # Plan #1994: Import redesign spike
 
 Status: approved 2026-11-12
-Branch: `plan/1994-import-redesign-spike` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AD
+Branch: `plan/1994-import-redesign-spike` PR: #2003 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AD
 
 ## Problem
 
