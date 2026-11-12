@@ -319,6 +319,10 @@ Proves: O3
   [#1990]'s negative tet at node 42): option A, [#1990] runs first and [#1968] After it, Behaviour unchanged (the user's
   option A on [#1966]); the kill row AB / R6 is not fired (the prisms are not its solids). The partial diff is in
   `git stash` on MacMini2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-12 headless: CR [#2009] ([#1990]'s worker: the inverted tet starts at an on-wall split on a rounding-flat
+  sliver, which `an_on_wall_split_on_a_sliver_is_accepted_whatever_the_rounding_sign` requires accepted; its diff only
+  normalises orientation in `conflicts`, leaving inverted tets in the store) parks [#1990], its diff in `git stash` on
+  MacMini2; escalated as [#2010] (row: changing an oracle or acceptance test, and approved spec is Core, the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -425,3 +429,5 @@ Proves: O3
 [#1992]: https://github.com/ELEOptics/rumi/issues/1992
 [#1993]: https://github.com/ELEOptics/rumi/issues/1993
 [#2006]: https://github.com/ELEOptics/rumi/issues/2006
+[#2009]: https://github.com/ELEOptics/rumi/issues/2009
+[#2010]: https://github.com/ELEOptics/rumi/issues/2010
