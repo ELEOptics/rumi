@@ -164,7 +164,7 @@ Demo: `cargo test --release -p rumi-step --test fixtures pole_row_matches_the_or
 | [#1934] | The pole-naming test checks the analytic pole value, 0 on both cones (review M1 round 2, backlog pulled in) | an added literal assertion because the expected value came from `Face::new`, the code under test; considered replacing the computed check, ruled out because an added assertion keeps the existing one (ADR-0011) | `crates/rumi-step/src/pcurve.rs` | `pcurve.rs::tests::an_edge_wholly_at_a_pole_is_refused_naming_the_pole` (an assertion added) |  |
 | [#1935] | `insert_pole_trims` evaluates the pcurve ends only after `rows.at` finds a pole (review M1 round 2, backlog pulled in) | a reorder because the evaluations are needed only at a pole; considered restoring the early return, ruled out because CR [#1930] removed it and the reorder covers quadric faces too | `crates/rumi-step/src/topology.rs` | `topology.rs::tests::insert_pole_trims_leaves_a_loop_with_no_pole_unchanged` (added; the pre-commit hook asks for one), and the existing `a_collapsed_row_maps_its_pole_as_a_singular_trim`, `pole_row_matches_the_oracle` |  |
 
-### M2: a band with its vertices anywhere reads, and the scoreboard GitHub: `P1914 M2: Band seam and scoreboard`
+### M2: a band with its vertices anywhere reads, and the scoreboard ✅ done 2026-11-12 GitHub: `P1914 M2: Band seam and scoreboard`
 
 Demo: `cargo test --release -p rumi-step --test fixtures band_skew_matches_the_oracle` passes, and roadmap Facts holds the dated 33-file run with CTC 2 ap203 and ap242-e2 `Matched` (or their next refusal and its CR). Proves: O3, O4
 
@@ -231,6 +231,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-11 headless: review M2 round 2: 1 blocking, 3 backlog. CR [#1978] (`crossing`'s stale doc) accepted, keeps every invariant, fixed by [#1979] (row: Split, CR triage, commit order, wave dispatch). Backlog [#1980], [#1981] and [#1982] into M2, each one file and named (row: milestone acceptance within the plan).
 - 2026-11-11 headless: review M2 round 3: 0 blocking, 1 backlog; CR [#1978] resolved by [#1979]. Backlog [#1984] into M2, one file and named (row: milestone acceptance within the plan).
 - 2026-11-12 [#1985] (user): retry and re-examine the 30min timeout. I would prefer if there was a way to test if work was still being done and not have a numeric timeout.
+- 2026-11-12 headless: review M2 round 4: 0 blocking, 0 backlog, nothing pulled in; every carried CR resolved. #1984 labelled `done` (316198a, pushed with 254be69).
+- 2026-11-12 headless: M2 accepted, its oracles (O3 `reference`, O4 `measurement`) all machine (row: milestone acceptance within the plan).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
