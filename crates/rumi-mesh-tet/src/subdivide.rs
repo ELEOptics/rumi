@@ -363,7 +363,7 @@ impl Complex {
     /// Split the subfacet `f` (sorted node ids) at its circumcentre `c` (spec step 5). `Refused::Subsegments` when `c` is
     /// strictly inside the diametral ball of subsegments: split those instead. `Elsewhere` when `c` is not in the
     /// subfacet's patch, or is on a subsegment. A `c` in the patch but not in `f` splits the patch triangle or edge that
-    /// holds it. `Coincident` when `c` is within `COINCIDENT` of a node of `f`. `c` is on the
+    /// holds it. `Coincident` when `c` is within `COINCIDENT` of a node of the store. `c` is on the
     /// subfacet's plane to `f64` rounding: when `orient3d` does not say so but `c` is strictly inside `f`, the facet is
     /// split all the same (the flood decides by `insphere_sos`, so no exact placement is needed). `Blocked` when a wall of
     /// another patch is on or past the point.
@@ -412,8 +412,12 @@ impl Complex {
             y: Length::new(c[1]),
             z: Length::new(c[2]),
         };
-        if f.iter()
-            .any(|&v| within_coincident(&at, &self.store.tri.points[v as usize]))
+        if self
+            .store
+            .tri
+            .points
+            .iter()
+            .any(|p| within_coincident(&at, p))
         {
             return Err(Refused::Coincident);
         }
@@ -620,6 +624,31 @@ mod tests {
         let r = crate::recover(s, &[]).expect("the solid recovers");
         assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
         Complex::new(&r)
+    }
+
+    // oracle: closed-form the z1 face of the bar is the plane z = 100 and its two walls share the diagonal from (0, 0, 100)
+    // to (10, 10, 100), whose midpoint is (5, 5, 100). A node of the store is there (the hex prisms reach such a state
+    // at a midpoint, #1967), not a node of the wall: the edge split is refused as `Coincident`, inserting nothing
+    #[test]
+    fn a_split_at_a_node_that_is_not_the_walls_is_refused() {
+        let mut c = complex(&bar());
+        let f = *c
+            .store
+            .tris
+            .iter()
+            .find(|t| t.iter().all(|&v| c.pt(v)[2] == 100.))
+            .expect("a wall of z1");
+        let e = [[f[0], f[1]], [f[0], f[2]], [f[1], f[2]]]
+            .into_iter()
+            .find(|e| !c.subsegments().contains(e))
+            .expect("the diagonal");
+        let [a, b] = e.map(|v| c.pt(v));
+        let m = [0, 1, 2].map(|d| (a[d] + b[d]) / 2.);
+        c.store.tri.points.push(pt(m[0], m[1], m[2]));
+        let nodes = c.store.tri.points.len();
+        let r = c.split_edge(f, e);
+        assert!(matches!(r, Err(Refused::Coincident)), "{r:?}");
+        assert_eq!(c.store.tri.points.len(), nodes);
     }
 
     // oracle: closed-form the z1 face of the bar is the plane z = 100; a split point is on it to rounding even when a node
