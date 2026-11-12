@@ -464,7 +464,8 @@ pub(crate) fn iso_curve(
 
 /// Where the closed edge `edge`, which winds once round the closed direction `axis` of `surface`, crosses the
 /// iso-line with that coordinate at `target` (modulo the period), as the point of the edge: `None` when the
-/// edge's start already lies on that line within `tolerance`. An edge that crosses it other than once at its
+/// edge's start, projected onto the surface, lies within `tolerance` of that line (the edge's own distance off
+/// the surface is not counted). An edge that crosses it other than once at its
 /// `CROSSING_SAMPLES` samples is an error. The crossing is found by bisection on the edge's parameter, the
 /// surface inverted along the edge as [`fit`] does.
 pub(crate) fn crossing(
