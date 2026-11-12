@@ -312,6 +312,7 @@ Proves: O3
 - 2026-11-11 headless: [#1788]'s ADR is ADR-0043, not 0042 (0042 is taken on `main`, as the issue allowed); plan row and issue Files follow. CR [#1986] (stale doc, [#1788]'s worker: the crate README says `exception` is empty until M2) accepted, fix item [#1987] in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 headless: CR [#1988] accepted ([#1961]'s worker: the hex prism plane test cannot run, the debug run panics at 89 nodes before any drift): [#1961]'s Test becomes a drifted bar wall, the prism plane claim moves to [#1878]; no acceptance test or existing assertion changes. CR [#1989] (that panic: `insphere` precondition from `constrained::conflicts`) accepted, fix item [#1990] after [#1968], [#1878] after it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-11 headless: CR [#1991] accepted ([#1967]'s worker: one patch rebuilds as a star around the split node, so two cocircular triangles of one rectangle wall never leave a second wall to duplicate): [#1967]'s Test becomes two cocircular triangles in two patches across a subsegment, Files and fix unchanged; no acceptance test or existing assertion changes (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-12 [#1993] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -415,3 +416,4 @@ Proves: O3
 [#1989]: https://github.com/ELEOptics/rumi/issues/1989
 [#1990]: https://github.com/ELEOptics/rumi/issues/1990
 [#1991]: https://github.com/ELEOptics/rumi/issues/1991
+[#1993]: https://github.com/ELEOptics/rumi/issues/1993
