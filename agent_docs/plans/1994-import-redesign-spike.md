@@ -89,6 +89,7 @@ Demo: `run.sh q1` prints O1's table at `BASE`. Proves: O1
 | [#2008] | The README lists `q1` with `run.sh q1 <file>` and `RUMI_Q1_COOKE_ONLY=1` (CR [#2007], stale doc) | edit the line in place because the table already names each probe; considered deleting the line, which loses the "arrives with its item" hint | `<folder>/README.md` | none (doc); `scripts/check.sh --fast` | [#1996] |
 | [#2018] | `run.sh` applies patches with plain `git apply` (no `patch -p1` fallback, no `2>/dev/null`); `q1 <file>` accepts a path relative to the caller (CR [#2017], backlog [#2011]) | drop the fallback because `BASE` is pinned, so a fuzzy hunk means a stale patch; considered `patch --fuzz=0`, which still hides git's reason. Resolve the path in `q1.cmd` because `run.sh` stays generic; considered resolving every argument in `run.sh` | `<folder>/run.sh`, `<folder>/q1.cmd`, `<folder>/README.md` | none (spike); a relative `q1 <file>` run and a broken patch copy stop | |
 | [#2019] | `q1.patch`: faces and moved vertices keyed by solid (CR [#2016]); no-gate count split by moved vertices ([#2012]); edge-only chord count ([#2013]); closure limit printed, label `fitted periodic loops` ([#2014]); `RUMI_Q1_COOKE_ONLY=1` only ([#2015]) | one item because all five are print changes in one patch and need one 9-minute re-run; considered five items | `<folder>/q1.patch` | O1 re-run | [#2018] |
+| [#2023] | `run.sh` applies with `GIT_CEILING_DIRECTORIES` ([#2020]); `q1.patch` prints closure limit `none` for no loops or no ceiling ([#2021]) and drops `largest_edge` ([#2022]) | one item because the three are one line each in two files and need one re-run; considered three items | `<folder>/run.sh`, `<folder>/q1.patch` | O1 re-run | |
 
 ### M2: Question 2, the seeded defects and the Verdict GitHub: `P1994 M2: Question 2 and Verdict`
 
@@ -141,6 +142,9 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   in files M1 changed, so pulled into M1. Items [#2018] (`run.sh`, CR [#2017], [#2011]) and [#2019] (`q1.patch`, CR
   [#2016], [#2012] to [#2015]).
 - 2026-11-12 interactive: backlog [#2011] to [#2015] into M1 (row: milestone work within the plan).
+- 2026-11-12 orchestrator: review M1 round 2: 0 blocking, CRs [#2007], [#2016], [#2017] resolved; 3 backlog, filed as
+  [#2020] to [#2022], small and in files M1 changed, so pulled into M1 as item [#2023]. Breaker counts: round 1 7 (2 + 5
+  pulled in), round 2 3 (0 + 3).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
@@ -167,3 +171,7 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 [#2017]: https://github.com/ELEOptics/rumi/issues/2017
 [#2018]: https://github.com/ELEOptics/rumi/issues/2018
 [#2019]: https://github.com/ELEOptics/rumi/issues/2019
+[#2020]: https://github.com/ELEOptics/rumi/issues/2020
+[#2021]: https://github.com/ELEOptics/rumi/issues/2021
+[#2022]: https://github.com/ELEOptics/rumi/issues/2022
+[#2023]: https://github.com/ELEOptics/rumi/issues/2023
