@@ -4891,6 +4891,32 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused() {
+        // oracle: by construction, `seamless_cylinder_step` with the top circle's oriented edge on the cylinder
+        // (#126), fitted B-spline rims as the Cooke's, run the same way as the bottom's (`.F.` made `.T.`): rim b then ends a period from rim a's start,
+        // not on it, and the quadric closed-seam path refuses naming the cylinder (#72) rather than reading a
+        // seam joining points a period apart.
+        let step = seamless_cylinder_step()
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0))
+            .replace(
+                "#62 = EDGE_CURVE('',#52,#52,#60,.T.);",
+                "#62 = EDGE_CURVE('',#52,#52,#200,.T.);",
+            )
+            .replace(
+                "#63 = EDGE_CURVE('',#53,#53,#61,.T.);",
+                "#63 = EDGE_CURVE('',#53,#53,#210,.T.);",
+            )
+            .replace(
+                "#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#126 = ORIENTED_EDGE('',*,*,#63,.T.);",
+            );
+        let err =
+            read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect_err("the cylinder is refused");
+        assert!(matches!(err, Error::Unsupported { id: 72, .. }), "{err}");
+    }
+
+    #[test]
     fn seamless_cylinder_circles_at_differing_angles_read_with_a_split() {
         // oracle: spec E3-06 as amended (plan #1569, #1581), "The seamless periodic face": circles 90 and 180
         // degrees apart; the seam at the first circle's angle splits the second circle there, so the solid has
