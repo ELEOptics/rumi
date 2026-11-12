@@ -841,3 +841,9 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#1919]: https://github.com/ELEOptics/rumi/issues/1919
 [#1922]: https://github.com/ELEOptics/rumi/issues/1922
 [#1945]: https://github.com/ELEOptics/rumi/issues/1945
+[#1952]: https://github.com/ELEOptics/rumi/issues/1952
+[#1954]: https://github.com/ELEOptics/rumi/issues/1954
+[#1955]: https://github.com/ELEOptics/rumi/issues/1955
+[#1957]: https://github.com/ELEOptics/rumi/issues/1957
+[#1958]: https://github.com/ELEOptics/rumi/issues/1958
+[#1963]: https://github.com/ELEOptics/rumi/issues/1963
