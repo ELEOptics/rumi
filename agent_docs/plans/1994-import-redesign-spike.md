@@ -25,7 +25,7 @@ Oracle: OCCT through the pinned Gmsh 4.15.2 (`record_oracle`'s `.oracle.json` an
 | O1 | Question 1 (part 3) answered: for each file `read` refuses and `read_healed` matches, its widened edges, largest gap, loop closure and the vertices healing moved (a file where healing moved a vertex is named healed, not ungated); the count that would read with no gate; each file's largest gap over `MESH_CHORD`; the count of today's matched files whose largest widened gap exceeds `MESH_CHORD` (AA's Facts: three) | given the fetched tier recorded on this Mac, when the orchestrator runs `run.sh q1` at the recorded head, then it prints the table on the item's issue comment, row for row | `reference` OCCT via Gmsh 4.15.2 (the match); `measurement` the gaps | manual re-run, M1 acceptance (spike) |
 | O2 | Question 2 (parts 1 and 2) answered: on every analytic face of the 33 files and the Cooke, the unwrapped loops' turn counts, closure residuals and failures (face, reason); each all-analytic solid's area by Green's theorem against `.mass.json`, beside the current reader's residual; per analytic case rule of rows Y to AA (torus fillet, apex cone, seamless cylinder and torus, cases A and B), the faces it fires on and whether it falls away | given O1's setup, when the orchestrator runs `run.sh q2`, then the three tables match the issue comments | `reference` `step_import` area (`.mass.json`); `closed-form` the integer turn count | manual re-run, M2 acceptance |
 | O3 | Two seeded defects a STEP file can carry (a face given its neighbour's surface; a flipped `ORIENTED_EDGE` or `FACE_BOUND` orientation, 3D gap zero), each recorded as flagged or not by the gap over the chord, by question 2's checks, and by the OCCT comparison | given `seed.py`'s two edited copies of a committed-tier file, when the orchestrator runs `run.sh seeded`, then it prints the 2 × 3 flagged table on the issue | `fixture` the seeded copies, the edit named by `seed.py` | manual re-run, M2 acceptance |
-| O5 | Parts 1 and 2's premise checked beyond NIST: on a folder of STEP exports from other CAD systems that the user supplies outside the tree, ADR-0042's census (faces by surface type, edges by curve type, per originating system from `FILE_NAME`) and question 2's loop check (turns, closure, failures) | given the user's folder, when the orchestrator runs `run.sh census <folder>`, then it prints the census and loop table per originating system on the issue, files named only by the label the user gives | `measurement` the census by entity reference; `closed-form` the integer turn count | manual re-run, M2 acceptance |
+| O5 | Parts 1 and 2's premise checked beyond NIST: on the user's STEP exports from other CAD systems in `fixtures/fetched/thorlabs/` (gitignored), ADR-0042's census (faces by surface type, edges by curve type, per originating system from `FILE_NAME`) and question 2's loop check (turns, closure, failures) | given that folder, when the orchestrator runs `run.sh census fixtures/fetched/thorlabs`, then it prints the census and loop table per originating system on the issue, files named only by the label the user gives | `measurement` the census by entity reference; `closed-form` the integer turn count | manual re-run, M2 acceptance |
 | O4 | ADR-0042 has a Verdict section with both questions' numbers (date, machine, head, Gmsh version, commands) and the user has answered one escalation: part 3 go or drop; parts 1 and 2 go, drop, or the question 3 row first; R5's bar `count-healed`, `lower` or `wait`. It states the matched files over `MESH_CHORD` and, per part, which of the Cooke's 26 faces it changes | given the PR, when the user reads ADR-0042 and the escalation, then each claim cites an issue comment's table, and `git diff --stat` against the base shows only the plan file and folder, ADR-0042 and the roadmap | `user` the verdict | M2 review and the escalation |
 
 ## Non-goals
@@ -52,8 +52,9 @@ No issue is absorbed or superseded: the spike changes no code.
 - `Quadric` and `coords` are `pub(crate)` (`crates/rumi-step/src/geometry.rs:1029`, `:1109`) and `widening_of` lives in
   `tests/corpus.rs:71`, so a probe compiles inside a scratch copy of `rumi-step` (patches applied by `run.sh`), never as an
   example in the tree. The `.rs` and `.patch` files under `agent_docs/plans/` are outside `SRC_RE` (`scripts/workflow.env`).
-- The user's other-system exports (O5) stay outside the tree and out of every commit and comment: only counts and the
-  user's labels are published. The user gives the folder's path at plan approval (critic finding 8).
+- The user's other-system exports (O5) are in `fixtures/fetched/thorlabs/` on Isaacs-MacBook-Pro (gitignored, as the
+  fetched tier is; four SolidWorks exports) and stay out of every commit and comment: only counts and the user's labels
+  are published.
 - The fetched tier is not on this Mac: item 1 rsyncs `mini1:~/code/ELEOptics/rumi/fixtures/fetched/nist/` (ssh host
   `mini1`; 33 `.stp`, 65 records, checked 2026-11-12), MacMini1's `fixtures/fetched/nist` (the `.stp` files and the
   `.oracle.json` and `.mass.json` records AA's final scoreboard read, re-records included) into the gitignored
@@ -128,6 +129,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   per-face OCCT areas from a scratch Gmsh script instead of Green's theorem on all-analytic solids only.
 - 2026-11-12 approval (user): item 4 stays Green's theorem on all-analytic solids; the plan approved, 8 items in 2
   milestones; issues #1995 to #2002.
+- 2026-11-12 (user): the exports are four STEP files, moved from `CAD Files/` to `fixtures/fetched/thorlabs/`
+  ("They should be moved into the fixtures directory"); the planner chose the gitignored tier, so nothing is committed.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
