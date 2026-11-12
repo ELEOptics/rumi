@@ -65,7 +65,10 @@ Three parts. Each can be taken alone (Options).
    callers.
 
 The alarm for a wrong mapping moves from `read`'s refusal to three places: part 2's integer test, the mesher's
-chord gate, and the corpus comparison with OCCT.
+chord gate, and the corpus comparison with OCCT. Two limits, from the roadmap review of 2026-11-11: a loop closed
+in 3D unwraps to a whole number of turns by construction, so the integer test catches a wrong turn count and
+nothing else; and a pcurve one period off, ADR-0041's example, lies on the same 3D points, so no gap flags it. Under
+part 2 that defect cannot arise, because the period is recomputed and no file carries a pcurve.
 
 This does not remove tolerances. Round-off floors, oracle comparisons and the caller's mesh chord stay. It removes
 the import constants fitted to fixtures.
@@ -87,8 +90,12 @@ Timeboxed, in a scratch copy outside the tree as ADR-0041's was, no production c
    face and edge counts still match OCCT's?
 
 Kill criteria: drop parts 1 and 2 if fewer than half of the analytic case rules above become unnecessary, or if a
-mass residual gets worse. Drop part 3 if a mapping broken on purpose (a pcurve one period off, a face on the wrong
-surface) passes both the integer test and the mesher's gate.
+mass residual gets worse. Drop part 3 if a defect seeded on purpose that a STEP file can carry (a face on a
+neighbouring surface, a flipped edge or bound orientation) passes both question 2's checks and the mesher's gate.
+
+Roadmap row AD runs questions 1 and 2. Question 3 and `triplet`'s mass residual need prototype edits to production
+types and wait for a follow-up row. In row AD the external check on question 2 is the area of each solid whose faces
+are all analytic, computed from the unwrapped loops and compared with the area OCCT recorded.
 
 ## Options
 
@@ -111,6 +118,12 @@ surface) passes both the integer test and the mesher's gate.
 - Existing tests change: `tests/gap.rs` asserts `read` refuses `gap.step`, and
   `off_surface_edges_widen_within_the_uncertainty` asserts a `PcurveFit` refusal. Part 3 needs this ADR and the
   user's `tests-changed-approved` (ADR-0011).
+- A gate at the mesher's default chord would refuse files that read and match today: at AA's end three of the 24
+  matched files carry a widened gap above `MESH_CHORD` (0.01 mm): CTC 2 rc 3.86e-2 mm, FTC 7 ap242-e2 3.46e-2 and
+  CTC 5 rd 1.82e-2 (roadmap Facts). The spike counts them, and part 3's verdict decides whether the gate refuses or
+  reports.
+- Parts 1 and 2 leave the Cooke's 8 B-spline faces alone, its optical faces among them; they change its 18 analytic
+  faces.
 - The scoreboard's rate changes meaning under part 3 (the healed column merges into the read), so R5's bar is asked
   of the user again.
 - Much of rows Y to AA's code in `topology.rs` is replaced, not extended.
