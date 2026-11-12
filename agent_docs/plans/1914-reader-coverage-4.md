@@ -1,7 +1,7 @@
 # Plan [#1914]: Reader coverage 4
 
-Status: approved 2026-11-10
-Branch: `plan/1914-reader-coverage-4` PR: pending Depends on: plan [#1752] (done) Roadmap: `agent_docs/roadmap.md`, row AC
+Status: done 2026-11-12
+Branch: `plan/1914-reader-coverage-4` PR: [#1924] Depends on: plan [#1752] (done) Roadmap: `agent_docs/roadmap.md`, row AC
 
 ## Problem
 
@@ -237,6 +237,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-12 headless: M2 accepted, its oracles (O3 `reference`, O4 `measurement`) all machine (row: milestone acceptance within the plan).
 - 2026-11-12 headless: catch-up merge of `main` (d69c865): the roadmap conflict resolved as main's row AC with `[#1914]` and `active`, main's row AD kept, and row AC's count paragraph moved from inside the Plans table into Facts. Review M2 round 5 on the merge: 0 blocking, 1 backlog; backlog [#2004] into M2, one file and named (row: milestone acceptance within the plan). M2's tick stands; the plan is not marked done until [#2004] lands and a round says 0 blocking with nothing pulled in.
 - 2026-11-12 headless: review M2 round 6: 0 blocking, 1 backlog. Backlog [#2005] (a duplicate `[#1914]` definition the catch-up merge kept) into M2, one file and named (row: milestone acceptance within the plan).
+- 2026-11-12 headless: review M2 round 7: 0 blocking, nothing pulled in; [#2004] and [#2005] done (dbcb175, 6d0f1b3).
+- 2026-11-12 headless: `CLAUDE.md`'s commands re-verified: `scripts/check.sh` green in full at the start of this run and on each `scripts/push.sh`, `scripts/check.sh --fast` green, `rumi tools` lists the tools, and `scripts/setup.sh`, the Gmsh venv, `tools/oracle-onshape/mass.py`, `docs/agent-guide.md` and the three `rumi-mcp-*` binaries exist.
+- 2026-11-12 headless: plan done; roadmap row AC marked done (26 of 32 matched, R5 not met; the bar waits for AD's verdict).
+- 2026-11-12 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1167]: https://github.com/ELEOptics/rumi/issues/1167
 [#1169]: https://github.com/ELEOptics/rumi/issues/1169
@@ -325,3 +329,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#1985]: https://github.com/ELEOptics/rumi/issues/1985
 [#2004]: https://github.com/ELEOptics/rumi/issues/2004
 [#2005]: https://github.com/ELEOptics/rumi/issues/2005
+[#1924]: https://github.com/ELEOptics/rumi/pull/1924
