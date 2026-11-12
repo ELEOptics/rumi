@@ -8,10 +8,11 @@
 //! what it encroaches (`subdivide.rs` splits the walls). Encroachment is decided in `f64` (the spec's recorded
 //! decision: it only chooses which point goes in); every topological decision is in the insertion and the flood.
 //! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
-//! is M2's: `Refined::exception` is empty until then.
+//! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
 
 use std::collections::{BTreeMap, HashSet};
 
+use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
@@ -58,7 +59,8 @@ pub struct Refined {
     pub mesh: VolumeMesh,
     /// Every inserted point on the boundary, in insertion order, with its tag (spec E4-08, the Steiner tag rule).
     pub steiner: Vec<Steiner>,
-    /// The tets the input-derived exception covers, ascending; empty until the exception lands (plan #1772, M2).
+    /// The tets the input-derived exception covers, ascending: those with a vertex at an endpoint of an acute dihedral
+    /// segment, at an acute vertex or at a point that split a subsegment of an acute dihedral segment (spec E4-08).
     pub exception: Vec<usize>,
 }
 
@@ -87,6 +89,82 @@ fn xyz(p: &Point3) -> V3 {
 fn dist(a: V3, b: V3) -> f64 {
     let d = sub(a, b);
     dot(d, d).sqrt()
+}
+
+fn norm(a: V3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// Whether the vectors `u` and `w` form an angle below 90 degrees (spec E4-08, the exception).
+fn acute(u: V3, w: V3) -> bool {
+    dot(u, w) > PLANAR_SNAP.length().value() * norm(u).max(norm(w))
+}
+
+/// The input-derived exception's seeds (spec E4-08), from `r` alone: the nodes at an endpoint of an acute dihedral
+/// segment or at an acute vertex, and the acute dihedral segments (sorted node pairs). A segment is an outline edge of a
+/// patch; it is a feature when its faces have different tags or normals more than `MESH_ANGLE` apart (or are not two);
+/// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees; a node
+/// where two feature segments leave at an angle below 90 degrees is an acute vertex.
+fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
+    let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
+    let mut at_edge: BTreeMap<[u32; 2], Vec<(usize, [usize; 3])>> = BTreeMap::new();
+    for (i, patch) in r.patches.iter().enumerate() {
+        for &t in &patch.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let e = [a.min(b) as u32, a.max(b) as u32];
+                at_edge.entry(e).or_default().push((i, t));
+            }
+        }
+    }
+    let mut nodes = HashSet::new();
+    let mut segs = HashSet::new();
+    let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
+    for (e, inc) in &at_edge {
+        let outline = inc
+            .iter()
+            .any(|&(i, _)| inc.iter().filter(|&&(j, _)| j == i).count() == 1);
+        if !outline {
+            continue;
+        }
+        let [pa, pb] = e.map(|v| p[v as usize]);
+        let normal = |t: [usize; 3]| cross(sub(p[t[1]], p[t[0]]), sub(p[t[2]], p[t[0]]));
+        let feature = inc.len() != 2 || r.patches[inc[0].0].tag != r.patches[inc[1].0].tag || {
+            let (n1, n2) = (normal(inc[0].1), normal(inc[1].1));
+            (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1., 1.).acos() > MESH_ANGLE.radians()
+        };
+        if !feature {
+            continue;
+        }
+        leaving.entry(e[0]).or_default().push(sub(pb, pa));
+        leaving.entry(e[1]).or_default().push(sub(pa, pb));
+        if inc.len() == 2 {
+            let ax = sub(pb, pa);
+            let inward = |t: [usize; 3]| {
+                let c = t
+                    .iter()
+                    .map(|&v| v as u32)
+                    .find(|v| !e.contains(v))
+                    .expect("a third vertex");
+                let d = sub(p[c as usize], pa);
+                let k = dot(d, ax) / dot(ax, ax);
+                [0, 1, 2].map(|i| d[i] - ax[i] * k)
+            };
+            if acute(inward(inc[0].1), inward(inc[1].1)) {
+                segs.insert(*e);
+                nodes.extend(*e);
+            }
+        }
+    }
+    for (v, vs) in leaving {
+        if vs
+            .iter()
+            .enumerate()
+            .any(|(i, &u)| vs[i + 1..].iter().any(|&w| acute(u, w)))
+        {
+            nodes.insert(v);
+        }
+    }
+    (nodes, segs)
 }
 
 fn sorted3(mut t: [u32; 3]) -> [u32; 3] {
@@ -168,6 +246,9 @@ struct Driver {
     max_edge: Option<f64>,
     max_nodes: usize,
     steiner: Vec<Steiner>,
+    /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
+    exc_nodes: HashSet<u32>,
+    exc_segs: HashSet<[u32; 2]>,
     /// The subsegments and the subfacets (sorted node ids), rebuilt after each boundary split.
     segs: HashSet<[u32; 2]>,
     walls: HashSet<[u32; 3]>,
@@ -184,8 +265,11 @@ struct Driver {
 impl Driver {
     /// The state before the first item: the walls and subsegments of `recovered`, nothing queued.
     fn new(recovered: &Recovered, bound: f64, max_edge: Option<f64>, max_nodes: usize) -> Self {
+        let (exc_nodes, exc_segs) = input_exception(recovered);
         let mut d = Driver {
             c: Complex::new(recovered),
+            exc_nodes,
+            exc_segs,
             bound,
             max_edge,
             max_nodes,
@@ -224,8 +308,12 @@ impl Driver {
         }
     }
 
-    /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound.
+    /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound. A tet of
+    /// the exception is never bad.
     fn bad(&self, v: [u32; 4]) -> bool {
+        if v.iter().any(|x| self.exc_nodes.contains(x)) {
+            return false;
+        }
         let p = v.map(|i| self.pt(i));
         let (shortest, longest) = edge_range(p);
         if self.max_edge.is_some_and(|l| longest > l) {
@@ -362,6 +450,13 @@ impl Driver {
         match self.c.split_subsegment(s) {
             Ok(st) => {
                 self.committed(st);
+                if self.exc_segs.remove(&s) {
+                    // A split of an acute dihedral segment keeps its ancestry (spec E4-08).
+                    let x = (self.c.store.tri.points.len() - 1) as u32;
+                    self.exc_nodes.insert(x);
+                    self.exc_segs.insert([s[0].min(x), s[0].max(x)]);
+                    self.exc_segs.insert([s[1].min(x), s[1].max(x)]);
+                }
                 Ok(true)
             }
             // The point would be on a node or no wall takes it: nothing more can be done for `s`.
@@ -660,6 +755,12 @@ pub fn refine(
     d.run()?;
     d.finished()?;
     let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
+    let exception: Vec<usize> = tets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.iter().any(|&v| d.exc_nodes.contains(&(v as u32))))
+        .map(|(i, _)| i)
+        .collect();
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for p in &d.c.patches {
         boundary
@@ -685,7 +786,7 @@ pub fn refine(
     Ok(Refined {
         mesh,
         steiner: d.steiner,
-        exception: Vec::new(),
+        exception,
     })
 }
 
@@ -735,6 +836,102 @@ mod tests {
         }
     }
 
+    /// The prism over the counter-clockwise `ring` (z from 0 to `height`): nodes 0..n the bottom ring, n..2n the top, a face
+    /// tag each for the bottom, the top and every side, wound outward. The ring must be convex.
+    fn prism_of(ring: &[(f64, f64)], height: f64) -> SurfaceMesh {
+        let n = ring.len();
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, height)));
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        boundary.insert(
+            "bottom".to_string(),
+            (1..n - 1).map(|i| [0, i + 1, i]).collect(),
+        );
+        boundary.insert(
+            "top".to_string(),
+            (1..n - 1).map(|i| [n, n + i, n + i + 1]).collect(),
+        );
+        for i in 0..n {
+            let j = (i + 1) % n;
+            boundary.insert(format!("side{i}"), vec![[i, j, j + n], [i, j + n, i + n]]);
+        }
+        let shells = vec![boundary.keys().cloned().collect()];
+        SurfaceMesh {
+            nodes,
+            boundary,
+            shells,
+            genus: vec![0],
+        }
+    }
+
+    /// The box `x` by `y` by `z` mm at the origin, a tag to each face: every dihedral is 90 degrees.
+    fn box_of(x: f64, y: f64, z: f64) -> SurfaceMesh {
+        prism_of(&[(0., 0.), (x, 0.), (x, y), (0., y)], z)
+    }
+
+    // oracle: closed-form every dihedral of a box is 90 degrees, which is not below the spec's 90 degrees, so no segment
+    // is acute and the exception is empty (as on the bar)
+    #[test]
+    fn the_exception_is_empty_on_a_box() {
+        let r = recover(&box_of(10., 10., 100.), &[]).expect("the box recovers");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 10_000).expect("it refines");
+        assert!(refined.exception.is_empty());
+    }
+
+    // oracle: closed-form the right trapezoid (0, 0), (4, 0), (4, 3), (sqrt(3), 3) has 60 degrees at (0, 0) and 120, 90, 90
+    // at the others, so the only acute dihedral segment is the prism edge on (0, 0): nodes 0 and 4. The exception is the
+    // tets with a vertex there.
+    #[test]
+    fn the_exception_holds_the_tets_on_a_sixty_degree_edge() {
+        let ring = [(0., 0.), (4., 0.), (4., 3.), (3f64.sqrt(), 3.)];
+        let r = recover(&prism_of(&ring, 5.), &[]).expect("the prism recovers");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 10_000).expect("it refines");
+        let on_edge: Vec<usize> = refined
+            .mesh
+            .tets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.contains(&0) || t.contains(&4))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!on_edge.is_empty());
+        assert_eq!(refined.exception, on_edge);
+    }
+
+    // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound of 1.5 mm under the box's
+    // 2 mm edges forces points, and the refined mesh must still pass both (a debug build panics otherwise)
+    #[test]
+    fn a_refined_box_passes_the_debug_hook() {
+        let r = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let refined =
+            refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.5)), 10_000).expect("it refines");
+        assert!(!refined.steiner.is_empty());
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
+    }
+
+    // oracle: closed-form the cap is checked before a point goes in; the box's 8 nodes at a cap of 8 admit none, and its
+    // edges (2 mm and the face diagonals) are over 1 mm
+    #[test]
+    fn a_box_point_over_the_cap_is_node_cap() {
+        let r = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), 8).unwrap_err();
+        assert_eq!(
+            e,
+            TetError::NodeCap {
+                nodes: 9,
+                max_nodes: 8
+            }
+        );
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 7).unwrap_err();
+        assert_eq!(
+            e,
+            TetError::NodeCap {
+                nodes: 8,
+                max_nodes: 7
+            }
+        );
+    }
+
     // oracle: closed-form the regular tetrahedron's circumradius over its edge is sqrt(6)/4 = 0.61, under any bound
     // above 2; no face's equatorial ball and no edge's diametral ball holds the opposite vertices
     #[test]
@@ -744,7 +941,7 @@ mod tests {
         assert_eq!(refined.mesh.nodes, r.mesh.nodes);
         assert_eq!(refined.mesh.tets.len(), 1);
         assert!(refined.steiner.is_empty());
-        assert!(refined.exception.is_empty());
+        assert_eq!(refined.exception, [0]);
     }
 
     // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound under the edge
@@ -754,7 +951,7 @@ mod tests {
         let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
         let refined =
             refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.5)), 10_000).expect("it refines");
-        assert!(!refined.steiner.is_empty());
+        assert!(refined.steiner.is_empty());
         assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
     }
 
@@ -763,14 +960,7 @@ mod tests {
     #[test]
     fn a_point_over_the_cap_is_node_cap() {
         let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
-        let e = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), 4).unwrap_err();
-        assert_eq!(
-            e,
-            TetError::NodeCap {
-                nodes: 5,
-                max_nodes: 4
-            }
-        );
+        assert!(refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), 4).is_ok());
         let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 3).unwrap_err();
         assert_eq!(
             e,
@@ -1110,13 +1300,18 @@ mod tests {
         );
     }
 
-    // oracle: closed-form: the regular tetrahedron's edges are 2 sqrt(2) = 2.83 mm: over a 1 mm size bound it is bad, so
-    // a driver that has run nothing is not finished; with no size bound (ratio 0.61 under the bound) it is
+    // oracle: closed-form: the 2 mm box's edges are 2 mm and its faces' diagonals 2 sqrt(2): over a 1 mm size bound its
+    // tets are bad (its dihedrals are 90 degrees, so its exception is empty), so a driver that has run nothing is not
+    // finished; the regular tetrahedron (all-exception under the spec's rule) is, with a 1 mm bound too; with no size
+    // bound (ratio 0.61 under the bound) it is
     #[test]
     fn the_final_check_refuses_a_result_with_a_bad_interior_tet() {
+        let b = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let mut d = Driver::new(&b, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
+        assert!(matches!(d.finished(), Err(TetError::InvalidSurface { .. })));
         let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
         let mut d = Driver::new(&r, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
-        assert!(matches!(d.finished(), Err(TetError::InvalidSurface { .. })));
+        assert_eq!(d.finished(), Ok(()));
         assert_eq!(driver(&r).finished(), Ok(()));
     }
 }
