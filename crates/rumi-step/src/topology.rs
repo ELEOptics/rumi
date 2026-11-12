@@ -2287,7 +2287,8 @@ impl Solid<'_> {
     /// at an end, or a seam the surface does not run straight along, is [`Error::Unsupported`] naming the
     /// surface. On a B-spline band (`band` true) the seam is the iso-curve the loop's synthesiser fitted, so the
     /// first rim may start anywhere in the closed direction, its pcurve unwrapped across the knot range's end,
-    /// and the second rim may be the two parts of a split.
+    /// and the second rim may be the two parts of a split. On either, a second rim that does not end where the
+    /// first started is refused too.
     fn closed_seam_trims(
         &mut self,
         face: u64,
