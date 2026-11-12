@@ -1,0 +1,310 @@
+diff --git a/crates/rumi-step/src/topology.rs b/crates/rumi-step/src/topology.rs
+index eea0d44..c650fb4 100644
+--- a/crates/rumi-step/src/topology.rs
++++ b/crates/rumi-step/src/topology.rs
+@@ -86,6 +86,20 @@ pub struct StepSolid {
+     pub widened: Vec<Widened>,
+ }
+ 
++thread_local! {
++    /// Plan #1994 probe: (face instance, closure gap in mm, closure limit in mm) of every fitted periodic loop.
++    static Q1_GAPS: std::cell::RefCell<Vec<(u64, f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++fn q1_record(face: u64, gap: f64, limit: f64) {
++    Q1_GAPS.with(|g| g.borrow_mut().push((face, gap, limit)));
++}
++
++/// Plan #1994 probe: drain the closure gaps this thread's last reads recorded.
++pub fn q1_take_gaps() -> Vec<(u64, f64, f64)> {
++    Q1_GAPS.with(|g| std::mem::take(&mut *g.borrow_mut()))
++}
++
+ type Ix<'a> = &'a HashMap<u64, &'a Instance>;
+ type V = [f64; 3];
+ 
+@@ -2649,6 +2663,7 @@ fn periodic_trims(
+                     (pcs, gap) = (again, g2);
+                 }
+             }
++            q1_record(face, gap, self.closure_limit());
+             if gap > self.closure_limit() {
+                 return Err(Error::LoopNotClosed {
+                     face,
+diff --git a/crates/rumi-step/tests/corpus.rs b/crates/rumi-step/tests/corpus.rs
+index 20e64d2..6ac9f77 100644
+--- a/crates/rumi-step/tests/corpus.rs
++++ b/crates/rumi-step/tests/corpus.rs
+@@ -5,7 +5,7 @@
+ use std::path::{Path, PathBuf};
+ 
+ use rumi_core::tolerance::{
+-    IMPORT_BOOLEAN, IMPORT_HEAL, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX,
++    IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX,
+     ORACLE_BBOX_REL, ORACLE_BBOX_TESS,
+ };
+ use rumi_validate::{BrepChecks, Validate};
+@@ -928,3 +928,263 @@ fn the_print_line_names_the_declared_value_below_the_floor() {
+     };
+     assert!(Widening::line(Some(none)).contains("declared none"));
+ }
++
++// ---- Plan #1994 question 1 probe (scratch only; never in the tree) ----
++
++/// What one healed read widened, moved and closed, as printed.
++struct Q1Row {
++    /// Largest widened edge `to`, mm.
++    edge_max: f64,
++    /// Widened edges.
++    edges: usize,
++    /// Largest widened vertex `to`, mm.
++    vertex_max: f64,
++    /// Widened vertices.
++    vertices: usize,
++    /// Moved vertices and the largest move, mm.
++    moved: usize,
++    moved_max: f64,
++    /// Loops whose closure gap was computed, the largest gap and the limit it met, mm.
++    loops: usize,
++    gap_max: f64,
++    /// Faces (arena index) whose edges were widened, with the largest `to` on each.
++    faces: Vec<(usize, f64)>,
++}
++
++impl Q1Row {
++    fn largest(&self) -> f64 {
++        self.edge_max.max(self.vertex_max)
++    }
++}
++
++/// Widened entities of every solid of `widened`, mapped to faces through each edge's trims and loops.
++fn q1_row(
++    solids: &[rumi_step::StepSolid],
++    moved: &[&rumi_brep::Moved],
++    gaps: &[(u64, f64, f64)],
++) -> Q1Row {
++    let mut row = Q1Row {
++        edge_max: 0.0,
++        edges: 0,
++        vertex_max: 0.0,
++        vertices: 0,
++        moved: moved.len(),
++        moved_max: moved.iter().map(|m| m.distance.value()).fold(0.0, f64::max),
++        loops: gaps.len(),
++        gap_max: gaps.iter().map(|g| g.1).fold(0.0, f64::max),
++        faces: Vec::new(),
++    };
++    let mut faces = std::collections::BTreeMap::<usize, f64>::new();
++    for s in solids {
++        for w in &s.widened {
++            let to = w.to.length().value();
++            if w.entity == "edge" {
++                row.edges += 1;
++                row.edge_max = row.edge_max.max(to);
++                let brep = &s.brep;
++                for t in &brep.edges()[w.id as usize].trims {
++                    let f = brep.loops()[brep.trims()[t.index()].loop_.index()]
++                        .face
++                        .index();
++                    let e = faces.entry(f).or_insert(0.0);
++                    *e = e.max(to);
++                }
++            } else {
++                row.vertices += 1;
++                row.vertex_max = row.vertex_max.max(to);
++            }
++        }
++    }
++    row.faces = faces.into_iter().collect();
++    row
++}
++
++fn q1_print_row(label: &str, row: &Q1Row) {
++    let chord = rumi_core::tolerance::MESH_CHORD.length().value();
++    println!(
++        "{label}: edges widened {} (largest {:e} mm), vertices widened {} (largest {:e} mm), moved {} (largest {:e} mm), \
++         loops closed {} (largest gap {:e} mm), largest widening {:e} mm {} MESH_CHORD",
++        row.edges,
++        row.edge_max,
++        row.vertices,
++        row.vertex_max,
++        row.moved,
++        row.moved_max,
++        row.loops,
++        row.gap_max,
++        row.largest(),
++        if row.largest() > chord {
++            "OVER"
++        } else {
++            "under"
++        }
++    );
++}
++
++/// One healed read of `bytes`: the model (or the error) and its row.
++fn q1_healed(
++    bytes: &[u8],
++    import: rumi_core::tolerance::DistTol,
++) -> Result<(rumi_step::HealedModel, Q1Row), rumi_step::Error> {
++    let _ = rumi_step::topology::q1_take_gaps();
++    let h = rumi_step::read_healed(bytes, import, IMPORT_HEAL, BrepChecks)?;
++    let gaps = rumi_step::topology::q1_take_gaps();
++    let moved: Vec<&rumi_brep::Moved> = h.reports.iter().flat_map(|r| &r.moved).collect();
++    let row = q1_row(&h.model.solids, &moved, &gaps);
++    Ok((h, row))
++}
++
++/// Question 1's print. `RUMI_Q1_FILE` set: that bare file through `read_healed`, no record. Otherwise every file
++/// of the tier (matched, healed, refused) and the Cooke.
++///
++/// measurement: `Widened`, `HealReport`, the closure gap the scratch `topology.rs` records
++#[test]
++fn q1_print() {
++    let chord = rumi_core::tolerance::MESH_CHORD.length().value();
++    if let Some(file) = std::env::var_os("RUMI_Q1_FILE").filter(|v| !v.is_empty()) {
++        let bytes = std::fs::read(&file).unwrap();
++        match q1_healed(&bytes, IMPORT_BOOLEAN) {
++            Ok((_, row)) => {
++                q1_print_row("bare read_healed", &row);
++                println!("  faces with widened edges: {:?}", row.faces);
++            }
++            Err(e) => println!("bare read_healed: refused {e:?}"),
++        }
++        return;
++    }
++    let cooke_only = std::env::var_os("RUMI_Q1_COOKE_ONLY").is_some();
++    let dir = corpus_dir();
++    let entries = if cooke_only {
++        Vec::new()
++    } else {
++        score_tier(&dir)
++    };
++    let (mut matched, mut healed, mut matched_over, mut healed_over, mut no_gate) = (0, 0, 0, 0, 0);
++    let mut refused_rest = 0;
++    println!("--- per file ({} files) ---", entries.len());
++    for e in &entries {
++        let stem = e.file.rsplit_once('.').map_or(e.file.as_str(), |(s, _)| s);
++        let bytes = std::fs::read(dir.join(&e.file)).unwrap();
++        // The healed read of every file OCCT reads, scored against the record: "reads with no gate".
++        let healed_read = (e.outcome != Outcome::OcctRefused)
++            .then(|| q1_healed(&bytes, IMPORT_BOOLEAN))
++            .and_then(Result::ok);
++        let healed_matches = healed_read
++            .as_ref()
++            .is_some_and(|(h, _)| score_read(&dir, stem, &bytes, &h.model) == Outcome::Matched);
++        if healed_matches {
++            no_gate += 1;
++        }
++        match &e.outcome {
++            Outcome::Matched => {
++                matched += 1;
++                // The unhealed read's own widenings and gaps (what `read` does today).
++                let _ = rumi_step::topology::q1_take_gaps();
++                let m = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap();
++                let gaps = rumi_step::topology::q1_take_gaps();
++                let row = q1_row(&m.solids, &[], &gaps);
++                if row.largest() > chord {
++                    matched_over += 1;
++                }
++                q1_print_row(&format!("{stem} [matched]"), &row);
++            }
++            Outcome::Refused { variant, entity } if e.healed => {
++                healed += 1;
++                let (h, row) = healed_read.as_ref().unwrap();
++                let widening = widening_of(&h.model);
++                if row.largest() > chord {
++                    healed_over += 1;
++                }
++                q1_print_row(
++                    &format!("{stem} [healed; read refuses {variant} {entity}]"),
++                    row,
++                );
++                println!(
++                    "  widening_of(healed): {}; moved vertices: {:?}; faces with widened edges: {:?}",
++                    Widening::line(Some(widening)),
++                    h.reports
++                        .iter()
++                        .flat_map(|r| &r.moved)
++                        .map(|m| (m.vertex, m.distance.value()))
++                        .collect::<Vec<_>>(),
++                    row.faces
++                );
++            }
++            other => {
++                refused_rest += 1;
++                match &healed_read {
++                    Some((_, row)) => q1_print_row(
++                        &format!("{stem} [{other:?}; read_healed reads, no match]"),
++                        row,
++                    ),
++                    None => println!("{stem} [{other:?}; read_healed refuses or OCCT refused]"),
++                }
++            }
++        }
++    }
++    println!("--- counts ---");
++    println!(
++        "matched (read): {matched}; of them with largest widening over MESH_CHORD ({chord:e} mm): {matched_over}"
++    );
++    println!(
++        "healed column (read refuses, read_healed matches): {healed}; of them over MESH_CHORD: {healed_over}"
++    );
++    println!("read_healed matches the record (no ceiling gate): {no_gate}");
++    println!("other (mismatched, refused and not healed, OCCT-refused): {refused_rest}");
++
++    // The Cooke at IMPORT_COOKE, as `read` reads it (#1155): its widened edges mapped to faces.
++    let cooke = std::fs::read(
++        Path::new(env!("CARGO_MANIFEST_DIR"))
++            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step"),
++    )
++    .unwrap();
++    println!("--- Cooke Triplet Barrel Demo ---");
++    let _ = rumi_step::topology::q1_take_gaps();
++    match rumi_step::read(&cooke, IMPORT_COOKE, BrepChecks) {
++        Ok(m) => {
++            let gaps = rumi_step::topology::q1_take_gaps();
++            let row = q1_row(&m.solids, &[], &gaps);
++            q1_print_row("read at IMPORT_COOKE", &row);
++            println!(
++                "  faces with widened edges (face index, largest mm): {:?}",
++                row.faces
++            );
++            println!(
++                "  faces in the model: {}",
++                m.solids.iter().map(|s| s.brep.faces().len()).sum::<usize>()
++            );
++        }
++        Err(e) => println!("read at IMPORT_COOKE: refused {e:?}"),
++    }
++    // At IMPORT_BOOLEAN the Cooke's 1.253 um edge-to-face gap exceeds the tolerance, so `build()` widens: part 3's faces.
++    match q1_healed(&cooke, IMPORT_BOOLEAN) {
++        Ok((h, row)) => {
++            q1_print_row("read_healed at IMPORT_BOOLEAN", &row);
++            println!(
++                "  widening_of(healed): {}; faces with widened edges (face index, largest mm): {:?}",
++                Widening::line(Some(widening_of(&h.model))),
++                row.faces
++            );
++            println!(
++                "  face count {}, faces changed {}",
++                h.model
++                    .solids
++                    .iter()
++                    .map(|s| s.brep.faces().len())
++                    .sum::<usize>(),
++                row.faces.len()
++            );
++        }
++        Err(e) => println!("read_healed at IMPORT_BOOLEAN: refused {e:?}"),
++    }
++    match q1_healed(&cooke, IMPORT_COOKE) {
++        Ok((_, row)) => {
++            q1_print_row("read_healed at IMPORT_COOKE", &row);
++            println!(
++                "  faces with widened edges (face index, largest mm): {:?}",
++                row.faces
++            );
++        }
++        Err(e) => println!("read_healed at IMPORT_COOKE: refused {e:?}"),
++    }
++}
