@@ -106,6 +106,9 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 | [#2000] | The seeded defects: two copies under `$TMPDIR`, each run through item 2's bare-file print, item 3's loops and item 4's area against the original's `.mass.json`, and `record_oracle` against the original's record; cells `flagged`, `not` or `refused(<error>)` | `seed.py` edits the smallest committed-tier file with a cylinder beside a plane because the row asks for all three detectors on a defect with a named source; considered hand-edited STEP copies, which leave no source | `<folder>/seed.py`, `<folder>/seeded.cmd` | O3 re-run; stop: a defect flagged by neither the gap nor question 2's checks (kill signal) | [#1996], [#1998], [#2027] |
 | [#2001] | Other systems' exports: the census, first reproducing ADR-0042's table on the committed tier and the Cooke (1278 / 1248 / 30; 26 / 18 / 8), then with item 3's loop check on the user's folder, per originating system | `run.sh census <dir>` reusing `ad_probe`'s loop walk and `corpus.rs`'s `originating_system`, because the census needs no reader and both exist; considered OCCT records and areas for these files too, which adds `record_oracle` runs the premise does not need | `<folder>/ad_probe.rs`, `<folder>/census.patch` (+ `census.cmd`), `<folder>/README.md` (the `cases` and `census` rows, CR [#2024]) | O5 re-run; stop: the calibration differs from ADR-0042's table | [#1997] |
 | [#2002] | ADR-0042's Verdict (links to the plan folder as reference-style GitHub URLs: the ADR is built from `dev_docs/adr/`) and the escalation | forced (row AD exit: one escalation, per part, with R5's bar) | `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | full `scripts/check.sh` green (the site build); stop: the user's answer | [#1999], [#2000], [#2001] |
+| [#2041] | `ad_probe.rs` reads the Cooke's reader area at `IMPORT_COOKE`; `files()` takes any-case extensions; the census panic names no path ([#2037], [#2040]) | one item because both are small edits to one file; considered two items | `<folder>/ad_probe.rs` | O2 re-run | [#2002] |
+| [#2042] | `census.patch` builds the total from the per-system rows; `cases.patch` runs the reader once per file and drops dead lines ([#2038], [#2039]) | reuse the per-system rows and one reader run because neither depends on what is recomputed; considered caching inside `probe` | `<folder>/cases.patch`, `<folder>/census.patch` | O2, O5 re-run | [#2041] |
+| [#2043] | `seed.py` prints widening and loop-closure gap as two columns; the Verdict says part 3's loop-closure distance flags the flipped copy, words the surface copy's record-free flag and the round-off counts as measured (CR [#2032], [#2033] to [#2036]) | correct the Verdict where the measurement contradicts it because ADR-0042:61 puts loop-closure distance in part 3's report; considered keeping widening as "the gap" | `<folder>/seed.py`, `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | O3 re-run; full `scripts/check.sh` | [#2042] |
 
 ## Risks and spikes
 
@@ -165,6 +168,11 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   built in a follow-up row (its test changes need ADR-0011 and `tests-changed-approved`). Parts 1 and 2: question 3
   as a prototype row first. R5's bar: count the healed column once part 3 makes it the read (30 of 32 measured).
   ADR-0042 stays `proposed`; the follow-up rows are `/roadmap`'s.
+- 2026-11-13 orchestrator: review M2 round 1 (code-reviewer, claude-opus-5-5): 1 blocking, CR [#2032] (accepted): the
+  Verdict said the gap measure flags neither seeded defect, but part 3's loop-closure distance (201 mm) flags the
+  flipped copy; the "not" on [#2000] was the orchestrator's hand edit. The user is told, since they decided on that
+  text. 8 backlog, [#2033] to [#2040], all small and in M2's files, pulled into M2 as [#2041], [#2042], [#2043].
+  Breaker count: round 1, 9 (1 + 8).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
@@ -200,3 +208,15 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 [#2026]: https://github.com/ELEOptics/rumi/issues/2026
 [#2027]: https://github.com/ELEOptics/rumi/issues/2027
 [#2028]: https://github.com/ELEOptics/rumi/issues/2028
+[#2032]: https://github.com/ELEOptics/rumi/issues/2032
+[#2033]: https://github.com/ELEOptics/rumi/issues/2033
+[#2034]: https://github.com/ELEOptics/rumi/issues/2034
+[#2035]: https://github.com/ELEOptics/rumi/issues/2035
+[#2036]: https://github.com/ELEOptics/rumi/issues/2036
+[#2037]: https://github.com/ELEOptics/rumi/issues/2037
+[#2038]: https://github.com/ELEOptics/rumi/issues/2038
+[#2039]: https://github.com/ELEOptics/rumi/issues/2039
+[#2040]: https://github.com/ELEOptics/rumi/issues/2040
+[#2041]: https://github.com/ELEOptics/rumi/issues/2041
+[#2042]: https://github.com/ELEOptics/rumi/issues/2042
+[#2043]: https://github.com/ELEOptics/rumi/issues/2043
