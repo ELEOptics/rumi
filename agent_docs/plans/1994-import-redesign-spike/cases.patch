@@ -1,133 +1,20 @@
-diff --git a/crates/rumi-step/src/lib.rs b/crates/rumi-step/src/lib.rs
-index 7f0ebdd..96a2963 100644
---- a/crates/rumi-step/src/lib.rs
-+++ b/crates/rumi-step/src/lib.rs
-@@ -3,6 +3,7 @@
- //! [`part21`] is the one module that knows the file syntax (ADR-0028); everything above it sees
- //! instances and parameters only.
- 
-+pub mod ad_probe;
- pub mod geometry;
- pub mod part21;
- pub mod pcurve;
-diff --git a/crates/rumi-step/src/topology.rs b/crates/rumi-step/src/topology.rs
-index eea0d44..81f46df 100644
---- a/crates/rumi-step/src/topology.rs
-+++ b/crates/rumi-step/src/topology.rs
-@@ -20,6 +20,28 @@ use crate::geometry::{Geometry, Quadric, Shape, cross, dist, full_turn_floor};
- use crate::part21::{self, File, Instance, Param as P};
- use crate::pcurve::{self, Trim};
- 
-+thread_local! {
-+    static AD_FACE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-+    static AD_CASES: std::cell::RefCell<Vec<(&'static str, u64, &'static str)>> =
-+        const { std::cell::RefCell::new(Vec::new()) };
-+}
-+
-+/// Plan #1994 (scratch): the face being built.
-+fn ad_enter(face: u64) {
-+    AD_FACE.with(|f| f.set(face));
-+}
-+
-+/// Plan #1994 (scratch): the case rule `rule` fired on the face being built, at `route`.
-+fn ad_case(rule: &'static str, route: &'static str) {
-+    let face = AD_FACE.with(|f| f.get());
-+    AD_CASES.with(|c| c.borrow_mut().push((rule, face, route)));
-+}
-+
-+/// Plan #1994 (scratch): the firings since the last call: (rule, ADVANCED_FACE id, route).
-+pub fn ad_cases_take() -> Vec<(&'static str, u64, &'static str)> {
-+    AD_CASES.with(|c| std::mem::take(&mut *c.borrow_mut()))
-+}
-+
- /// The solids of a file.
- #[derive(Debug, Clone, PartialEq)]
- #[non_exhaustive]
-@@ -1098,6 +1120,7 @@ impl Solid<'_> {
- 
-     fn face(&mut self, id: u64) -> Result<rumi_brep::FaceId, Error> {
-         const F: &str = "ADVANCED_FACE";
-+        ad_enter(id);
-         let fps = entity(self.ix, id, F)?;
-         let sid = Geometry::reference(id, F, fps, 2)?;
-         let same_sense = boolean(id, F, fps, 3)?;
-@@ -1142,12 +1165,30 @@ impl Solid<'_> {
-         let holes;
-         (bounds, holes) = self.split_holes(&quadric, bounds)?;
-         if let Some(apex) = apex {
-+            // Plan #1994 (scratch): an apex cone's seam, or a sphere cap's pole (case A).
-+            if matches!(quadric.shape, Shape::Sphere(_)) {
-+                ad_case("case A", "apex_seam (sphere cap pole)");
-+            } else {
-+                ad_case("apex cone", "apex_seam");
-+            }
-             bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
-         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
-+            // Plan #1994 (scratch): a seamless periodic face's synthesised seam.
-+            match quadric.shape {
-+                Shape::Cylinder(..) | Shape::Cone(..) => {
-+                    ad_case("seamless cylinder", "synthesise_seam")
-+                }
-+                Shape::Torus(..) => ad_case("seamless torus", "synthesise_seam"),
-+                _ => ad_case("seamless other", "synthesise_seam"),
-+            }
-             bounds = vec![bound];
-         }
-         bounds.extend(holes);
-         self.expand_splits(&mut bounds)?;
-+        // Plan #1994 (scratch): the torus fillet's tube cut.
-+        if matches!(quadric.shape, Shape::Torus(..)) {
-+            ad_case("torus fillet", "set_tube_cut");
-+        }
-         self.set_tube_cut(&mut quadric, &bounds)?;
-         let mut samples = Vec::new();
-         for t in bounds.iter().flat_map(|b| &b.trims) {
-@@ -2533,6 +2574,29 @@ impl Solid<'_> {
-         }
-         let v = |x: f64| x.clamp(v_lo, v_hi);
-         if trims.iter().any(|t| matches!(t.5, Run::Other)) {
-+            // Plan #1994 (scratch): case B fires on a fitted loop whose vertices straddle `u = 0`, the end of the
-+            // knot range: the smallest arc of angles that holds every vertex contains 0 in its interior.
-+            let mut ang: Vec<f64> = trims
-+                .iter()
-+                .flat_map(|t| t.4.iter().map(|p| q.angle(*p)))
-+                .collect();
-+            ang.sort_by(f64::total_cmp);
-+            if let Some(&first) = ang.first() {
-+                let n = ang.len();
-+                let (mut gap, mut at) = (first + TAU - ang[n - 1], 0usize);
-+                for k in 1..n {
-+                    if ang[k] - ang[k - 1] > gap {
-+                        (gap, at) = (ang[k] - ang[k - 1], k);
-+                    }
-+                }
-+                let start = ang[at];
-+                let span = TAU - gap;
-+                let x = (0.0 - start).rem_euclid(TAU);
-+                let eps = KNOT_ROUND_OFF.param().value();
-+                if x > eps && x < span - eps {
-+                    ad_case("case B", "periodic_trims (fitted loop straddles u = 0)");
-+                }
-+            }
-             // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
-             // at the far end of the knot range is followed by one that starts there, not at the near end.
-             let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
-@@ -2791,8 +2855,10 @@ fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Err
-         {
-             // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
-             let vp = if matches!(q.shape, Shape::Cone(..)) {
-+                ad_case("apex cone", "insert_pole_trims (Singular trim)");
-                 0.0
-             } else {
-+                ad_case("case A", "insert_pole_trims (Singular trim)");
-                 FRAC_PI_2.copysign(q.coords(pole)[1])
-             };
-             poles.push((
 diff --git a/crates/rumi-step/src/ad_probe.rs b/crates/rumi-step/src/ad_probe.rs
-index aacf2a5..04fe844 100644
+index 9468dfb..fbd7972 100644
 --- a/crates/rumi-step/src/ad_probe.rs
 +++ b/crates/rumi-step/src/ad_probe.rs
-@@ -1116,3 +1116,322 @@ fn q2_print() {
+@@ -381,8 +381,9 @@ fn face_loops_n(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64], samples: usiz
+             })
+         })
+         .map(|mut l| {
+-            // A loop closes when its unwrapped ends meet within the largest import tolerance (`IMPORT_COOKE`).
+-            let limit = IMPORT_COOKE.length().value();
++            // A loop closes when its unwrapped ends meet within the limit: `IMPORT_COOKE`, or `CLOSE_LIMIT` (#2028, cases.patch).
++            let limit = CLOSE_LIMIT.with(|c| c.get());
++            let limit = if limit.is_nan() { IMPORT_COOKE.length().value() } else { limit };
+             if l.failure.is_none() && l.residual > limit {
+                 l.failure = Some(format!("not closed: residual {:e} mm", l.residual));
+             }
+@@ -1159,3 +1160,484 @@ fn q2_print() {
          unread.len()
      );
  }
@@ -144,6 +31,69 @@ index aacf2a5..04fe844 100644
 +
 +/// Round-off for an area residual (relative): the five solids of #1998's kill check that were at 1e-15 to 1e-12.
 +const ROUND_OFF: f64 = 1e-12;
++
++/// The two closure limits (#2028): `IMPORT_COOKE`, then the file's declared uncertainty.
++const LIMITS: [&str; 2] = ["IMPORT_COOKE", "declared uncertainty"];
++
++/// The three area readings (#2028), in the order `Reading::ok` holds them.
++const READINGS: [&str; 3] = [
++    "user (Green <= reader, round-off, or both under the bar)",
++    "no bar (Green <= reader or round-off)",
++    "strict (Green <= reader)",
++];
++
++thread_local! {
++    /// The loop-closure limit in mm for `face_loops_n`; NaN means `IMPORT_COOKE`.
++    static CLOSE_LIMIT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
++}
++
++/// The distance uncertainty, in mm, the file declares for its solids: the first context, among the representations
++/// that list a `MANIFOLD_SOLID_BREP`, with a `UNCERTAINTY_MEASURE_WITH_UNIT`, read by `Geometry::context_uncertainty`
++/// (units applied) as `read` reads it.
++fn declared_uncertainty(bytes: &[u8]) -> Option<f64> {
++    let file = part21::parse(bytes).ok()?;
++    let index = Geometry::indexed(&file);
++    let solid_ids: std::collections::HashSet<u64> = file
++        .instances
++        .iter()
++        .filter(|i| matches!(i.parts.as_slice(), [p] if p.name == "MANIFOLD_SOLID_BREP"))
++        .map(|i| i.id)
++        .collect();
++    file.instances.iter().find_map(|i| {
++        let p = i.parts.first()?;
++        let listed = matches!(p.params.get(1), Some(P::List(items))
++            if items.iter().any(|x| matches!(x, P::Ref(r) if solid_ids.contains(r))));
++        match (listed, p.params.get(2)) {
++            (true, Some(P::Ref(c))) => index.context_uncertainty(*c),
++            _ => None,
++        }
++    })
++}
++
++/// Case B (#2028): whether the face's sampled `u`, taken along each unwrapped loop, straddles the seam (`u` a whole
++/// number of turns, the end of the knot range). `Err(why)` for a face case B excludes: a full-turn loop, a pole
++/// sample, or a loop the walk could not unwrap.
++fn straddles_seam(f: &Face) -> Result<bool, &'static str> {
++    if f.loops.is_empty() || f.loops.iter().any(|l| l.coords.is_empty()) {
++        return Err("loop not unwrapped");
++    }
++    if f.loops.iter().any(|l| l.turns[0] != 0) {
++        return Err("full-turn loop");
++    }
++    if f.loops.iter().any(|l| l.poles > 0) {
++        return Err("pole sample");
++    }
++    let eps = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
++    Ok(f.loops.iter().any(|l| {
++        let (lo, hi) = l.coords.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| {
++            (a.min(c[0]), b.max(c[0]))
++        });
++        // The first whole number of turns above `lo`.
++        let seam = (((lo + eps) / TAU).floor() + 1.0) * TAU;
++        seam > lo + eps && seam < hi - eps
++    }))
++}
++
 +
 +/// How one reader call went: `read`, `healed` or `refused(<variant>)`, and each solid's scoreboard class (true when
 +/// its B-rep has a curved pcurve, `tests/common`'s `bspline_class`: the bar is then `MASS_OCCT_BSPLINE_REL`).
@@ -174,27 +124,104 @@ index aacf2a5..04fe844 100644
 +    }
 +}
 +
-+/// One firing joined with items 3 and 4.
-+struct Firing {
-+    rule: &'static str,
-+    file: String,
-+    how: String,
-+    face: u64,
-+    surface: String,
-+    route: &'static str,
-+    loops: String,
-+    /// `None` when the loops closed.
++/// One firing's result at one closure limit.
++#[derive(Clone, Default)]
++struct Reading {
++    /// `None` when the loops closed at the limit.
 +    loop_failure: Option<String>,
-+    solid: Option<u64>,
-+    /// The solid's area comparison: (label, no worse by the user's reading, no worse strictly), `None` when not measured.
-+    area: Option<(String, bool, bool)>,
++    /// The solid's area comparison: its label and, per `READINGS`, whether Green's area is no worse than the reader's.
++    area: Option<(String, [bool; 3])>,
 +    /// Why there is no area comparison.
 +    unmeasured: Option<String>,
 +    /// How the solid's area comparison read, for the per-solid count.
 +    category: &'static str,
 +}
 +
-+/// Question 2's case-rule count (#1999): `RUMI_CORPUS` (the 33 files) and the Cooke, or only `RUMI_Q2_FILE`.
++/// One (rule, face) pair that fired, joined with items 3 and 4 at both closure limits.
++struct Firing {
++    rule: &'static str,
++    file: String,
++    how: String,
++    face: u64,
++    surface: String,
++    /// The routes that fired the rule on this face, de-duplicated.
++    routes: String,
++    loops: String,
++    solid: Option<u64>,
++    at: [Reading; 2],
++}
++
++/// `face`'s result in `report`/`rows` (items 3 and 4 at the limit the report was probed at).
++fn reading(
++    report: &FileReport,
++    rows: &[AreaRow],
++    class: &HashMap<u64, bool>,
++    face: u64,
++    bars: (f64, f64),
++) -> Reading {
++    use rumi_core::tolerance::{MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL};
++    let _ = (MASS_OCCT_REL, MASS_OCCT_BSPLINE_REL);
++    let hit = report
++        .solids
++        .iter()
++        .find_map(|s| s.faces.iter().find(|f| f.id == face).map(|f| (s, f)));
++    let Some((s, f)) = hit else {
++        return Reading {
++            loop_failure: Some("face not among the probe's analytic faces".into()),
++            unmeasured: Some("no solid".into()),
++            ..Reading::default()
++        };
++    };
++    let mut r = Reading {
++        loop_failure: f.failure.clone(),
++        ..Reading::default()
++    };
++    if !s.all_analytic() {
++        r.unmeasured = Some("mixed solid".into());
++    } else if let Some(row) = rows.iter().find(|r| r.solid == s.id) {
++        match (row.green, row.want) {
++            (None, _) => {
++                r.unmeasured = Some(format!("{} of {} faces omitted", row.omitted, row.faces))
++            }
++            (Some(_), None) => r.unmeasured = Some("no record".into()),
++            (Some(green), Some((want, _))) => {
++                let g = rel(green, want);
++                let x = row.reader.as_ref().ok().map(|(a, _)| rel(*a, want));
++                let curved = class.get(&s.id).copied().unwrap_or(true);
++                let b = if curved { bars.1 } else { bars.0 };
++                // A refused reader has no residual: the plan holds the probe's area to the bar.
++                let strict = x.map_or(g <= b, |x| g <= x);
++                let round = g <= ROUND_OFF;
++                let under = g <= b && x.is_none_or(|x| x <= b);
++                let ok = [strict || round || under, strict || round, strict];
++                let yes = |k: usize| if ok[k] { "no worse" } else { "WORSE" };
++                let label = format!(
++                    "Green {g:.1e}, reader {}, bar {b:e}: user {}, no-bar {}, strict {}",
++                    x.map_or("refused".to_string(), |x| format!("{x:.1e}")),
++                    yes(0),
++                    yes(1),
++                    yes(2)
++                );
++                r.area = Some((label, ok));
++                r.category = if strict {
++                    "Green <= reader (or reader refused and Green under the bar)"
++                } else if round {
++                    "round-off"
++                } else if under {
++                    "both under the bar"
++                } else {
++                    "WORSE"
++                };
++            }
++        }
++    } else {
++        r.unmeasured = Some("no area row".into());
++    }
++    r
++}
++
++/// Question 2's case-rule count (#1999, #2028): `RUMI_CORPUS` (the 33 files) and the Cooke, or only `RUMI_Q2_FILE`.
++/// Firings are (rule, face) pairs; the loops close, and the areas compare, at both closure limits.
 +#[test]
 +fn cases_print() {
 +    use crate::topology::ad_cases_take;
@@ -210,123 +237,114 @@ index aacf2a5..04fe844 100644
 +            v
 +        }
 +    };
-+    let (bar, bar_curved) = (
++    let bars = (
 +        MASS_OCCT_REL.ratio().value(),
 +        MASS_OCCT_BSPLINE_REL.ratio().value(),
 +    );
 +    let mut firings: Vec<Firing> = Vec::new();
-+    let mut files_out: Vec<(String, String)> = Vec::new();
++    let mut files_out: Vec<(String, String, Option<f64>)> = Vec::new();
 +    let mut unparsed = Vec::new();
++    let mut b_excluded: std::collections::BTreeMap<&str, usize> = Default::default();
++    let mut b_kept = 0usize;
++    let cooke_mm = IMPORT_COOKE.length().value();
 +    for p in &paths {
 +        let label = p.file_stem().unwrap().to_string_lossy().into_owned();
 +        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-+        let report = match probe(&bytes) {
-+            Ok(r) => r,
-+            Err(e) => {
-+                unparsed.push(format!("{label}: {e}"));
-+                continue;
-+            }
-+        };
++        let declared = declared_uncertainty(&bytes);
++        let limits = [cooke_mm, declared.unwrap_or(cooke_mm)];
 +        // The reader runs on the same terms as the scoreboard; its rule counters are read at once.
 +        let _ = ad_cases_take();
 +        let (how, class) = reader_class(&bytes, label.starts_with("Cooke"));
-+        let mut fired = ad_cases_take();
-+        fired.sort();
-+        fired.dedup();
-+        files_out.push((label.clone(), how.clone()));
-+        let mut rows = Vec::new();
-+        area_rows(p, &bytes, &report, &mut rows);
-+        let _ = ad_cases_take();
++        let fired = ad_cases_take();
++        files_out.push((label.clone(), how.clone(), declared));
++        // One firing per (rule, face): the routes that reached it are joined.
++        let mut grouped: std::collections::BTreeMap<(&'static str, u64), Vec<&'static str>> =
++            Default::default();
 +        for (rule, face, route) in fired {
-+            let hit = report
-+                .solids
-+                .iter()
-+                .find_map(|s| s.faces.iter().find(|f| f.id == face).map(|f| (s, f)));
-+            let Some((s, f)) = hit else {
-+                firings.push(Firing {
-+                    rule,
-+                    file: label.clone(),
-+                    how: how.clone(),
-+                    face,
-+                    surface: "?".into(),
-+                    route,
-+                    loops: String::new(),
-+                    loop_failure: Some("face not among the probe's analytic faces".into()),
-+                    solid: None,
-+                    area: None,
-+                    unmeasured: Some("no solid".into()),
-+                    category: "",
-+                });
-+                continue;
-+            };
-+            let mut fire = Firing {
-+                rule,
-+                file: label.clone(),
-+                how: how.clone(),
-+                face,
-+                surface: f.surface.clone(),
-+                route,
-+                loops: f.loops.iter().map(loop_str).collect::<Vec<_>>().join(" "),
-+                loop_failure: f.failure.clone(),
-+                solid: Some(s.id),
-+                area: None,
-+                unmeasured: None,
-+                category: "",
-+            };
-+            if !s.all_analytic() {
-+                fire.unmeasured = Some("mixed solid".into());
-+            } else if let Some(r) = rows.iter().find(|r| r.solid == s.id) {
-+                match (r.green, r.want) {
-+                    (None, _) => {
-+                        fire.unmeasured =
-+                            Some(format!("{} of {} faces omitted", r.omitted, r.faces))
-+                    }
-+                    (Some(_), None) => fire.unmeasured = Some("no record".into()),
-+                    (Some(green), Some((want, _))) => {
-+                        let g = rel(green, want);
-+                        let x = r.reader.as_ref().ok().map(|(a, _)| rel(*a, want));
-+                        let curved = class.get(&s.id).copied().unwrap_or(true);
-+                        let b = if curved { bar_curved } else { bar };
-+                        // A refused reader has no residual: the plan holds the probe's area to the bar.
-+                        let strict = x.map_or(g <= b, |x| g <= x);
-+                        let round = g <= ROUND_OFF;
-+                        let under = g <= b && x.is_none_or(|x| x <= b);
-+                        let label = format!(
-+                            "Green {g:.1e}, reader {}, bar {b:e}: {}",
-+                            x.map_or("refused".to_string(), |x| format!("{x:.1e}")),
-+                            if strict {
-+                                "no worse (Green <= reader)"
-+                            } else if round {
-+                                "no worse (round-off)"
-+                            } else if under {
-+                                "no worse (both under the bar)"
-+                            } else {
-+                                "WORSE"
-+                            }
-+                        );
-+                        fire.area = Some((label, strict || round || under, strict));
-+                        fire.category = if strict {
-+                            "Green <= reader (or reader refused and Green under the bar)"
-+                        } else if round {
-+                            "round-off"
-+                        } else if under {
-+                            "both under the bar"
-+                        } else {
-+                            "WORSE"
-+                        };
-+                    }
-+                }
-+            } else {
-+                fire.unmeasured = Some("no area row".into());
-+            }
-+            firings.push(fire);
++            grouped.entry((rule, face)).or_default().push(route);
 +        }
++        let mut mine: Vec<Firing> = Vec::new();
++        for k in 0..2 {
++            CLOSE_LIMIT.with(|c| c.set(limits[k]));
++            let report = match probe(&bytes) {
++                Ok(r) => r,
++                Err(e) => {
++                    if k == 0 {
++                        unparsed.push(format!("{label}: {e}"));
++                    }
++                    break;
++                }
++            };
++            let mut rows = Vec::new();
++            area_rows(p, &bytes, &report, &mut rows);
++            let _ = ad_cases_take();
++            if k == 0 {
++                for ((rule, face), routes) in &grouped {
++                    let hit = report
++                        .solids
++                        .iter()
++                        .find_map(|s| s.faces.iter().find(|f| f.id == *face).map(|f| (s, f)));
++                    if *rule == "case B" {
++                        match hit.map(|(_, f)| straddles_seam(f)) {
++                            Some(Ok(true)) => b_kept += 1,
++                            Some(Ok(false)) => {
++                                *b_excluded.entry("range does not straddle u = 0").or_default() += 1;
++                                continue;
++                            }
++                            Some(Err(why)) => {
++                                *b_excluded.entry(why).or_default() += 1;
++                                continue;
++                            }
++                            None => {
++                                *b_excluded.entry("face not among the probe's faces").or_default() += 1;
++                                continue;
++                            }
++                        }
++                    }
++                    let mut routes = routes.clone();
++                    routes.sort();
++                    routes.dedup();
++                    mine.push(Firing {
++                        rule,
++                        file: label.clone(),
++                        how: how.clone(),
++                        face: *face,
++                        surface: hit.map_or("?".into(), |(_, f)| f.surface.clone()),
++                        routes: routes.join(" + "),
++                        loops: hit.map_or(String::new(), |(_, f)| {
++                            f.loops.iter().map(loop_str).collect::<Vec<_>>().join(" ")
++                        }),
++                        solid: hit.map(|(s, _)| s.id),
++                        at: Default::default(),
++                    });
++                }
++            }
++            for f in &mut mine {
++                f.at[k] = reading(&report, &rows, &class, f.face, bars);
++            }
++        }
++        CLOSE_LIMIT.with(|c| c.set(f64::NAN));
++        firings.extend(mine);
 +    }
 +    println!(
-+        "--- case-rule firings: a rule fires on a face when the scratch topology.rs reaches its entry while building it (read, else read_healed, as the scoreboard) ---"
++        "--- case-rule firings: one per (rule, face); a rule fires on a face when the scratch topology.rs reaches its entry while building it (read, else read_healed, as the scoreboard); case B only where the face's sampled u, along its unwrapped loop, straddles u = 0 ---"
 +    );
 +    println!(
-+        "  rule | file (reader) | solid | face | surface | route | loops (item 3) | solid area (item 4) | face"
++        "  case B: kept {b_kept}, excluded {} ({})",
++        b_excluded.values().sum::<usize>(),
++        b_excluded
++            .iter()
++            .map(|(k, v)| format!("{k}: {v}"))
++            .collect::<Vec<_>>()
++            .join(", ")
++    );
++    println!(
++        "  closure limits: {} = {cooke_mm:e} mm; {} = the file's UNCERTAINTY_MEASURE_WITH_UNIT in mm (IMPORT_COOKE where none is declared)",
++        LIMITS[0], LIMITS[1]
++    );
++    println!(
++        "  rule | file (reader) | solid | face | surface | routes | loops (item 3) | at {} (solid area (item 4) | face) | at {} (solid area (item 4) | face)",
++        LIMITS[0], LIMITS[1]
 +    );
 +    firings.sort_by_key(|f| {
 +        (
@@ -335,18 +353,19 @@ index aacf2a5..04fe844 100644
 +            f.face,
 +        )
 +    });
-+    for f in &firings {
-+        let area = match (&f.area, &f.unmeasured) {
-+            (Some((l, _, _)), _) => l.clone(),
++    let face_str = |r: &Reading| {
++        let area = match (&r.area, &r.unmeasured) {
++            (Some((l, _)), _) => l.clone(),
 +            (None, Some(u)) => format!("not measured ({u})"),
 +            _ => "-".into(),
 +        };
-+        let face = match (&f.loop_failure, &f.area) {
-+            (Some(r), _) => format!("LOOP FAILS: {r}"),
-+            (None, Some((_, true, _))) => "closes, no worse".into(),
-+            (None, Some((_, false, _))) => "closes, area WORSE".into(),
-+            (None, None) => "closes, area not measured".into(),
++        let closure = match &r.loop_failure {
++            Some(why) => format!("LOOP FAILS: {why}"),
++            None => "closes".into(),
 +        };
++        format!("{area} | {closure}")
++    };
++    for f in &firings {
 +        println!(
 +            "  {} | {} ({}) | {} | #{} | {} | {} | {} | {} | {}",
 +            f.rule,
@@ -355,98 +374,233 @@ index aacf2a5..04fe844 100644
 +            f.solid.map_or("-".into(), |s| format!("#{s}")),
 +            f.face,
 +            f.surface,
-+            f.route,
++            f.routes,
 +            if f.loops.is_empty() { "-" } else { &f.loops },
-+            area,
-+            face
++            face_str(&f.at[0]),
++            face_str(&f.at[1]),
 +        );
 +    }
 +    println!(
-+        "--- files whose reader refused (read and read_healed): the rules fired before the refusal only ---"
++        "--- files: how the reader went, and the declared uncertainty (mm); the rules fired before a refusal only ---"
 +    );
-+    for (l, h) in files_out.iter().filter(|(_, h)| h.starts_with("refused")) {
-+        println!("  {l}: {h}");
++    for (l, h, d) in &files_out {
++        println!(
++            "  {l}: {h}, declared {}",
++            d.map_or("none".to_string(), |d| format!("{d:e}"))
++        );
 +    }
 +    for u in &unparsed {
 +        println!("  not parsed: {u}");
 +    }
 +    println!(
-+        "--- the case rules ---\n  falls away: every firing face's loops close and every measured solid's area residual is no worse than the reader's (read as: Green <= reader, or Green within round-off {ROUND_OFF:e}, or both under the solid's scoreboard bar: {bar:e}, {bar_curved:e} for a solid with a curved pcurve; the strict reading, Green <= reader only, is the last column).\n  stays: a firing face's loops do not close, or a measured solid's area is worse.\n  not measured: no firing face is on an all-analytic solid with an area comparison."
++        "--- the case rules ---\n  falls away: every firing face's loops close (at the limit) and every measured solid's area residual is no worse than the reader's, read three ways: user = Green <= reader, or Green within round-off {ROUND_OFF:e}, or both under the solid's scoreboard bar ({:e}, {:e} for a solid with a curved pcurve); no-bar = Green <= reader or within round-off; strict = Green <= reader only.\n  stays: a firing face's loops do not close, or a measured solid's area is worse.\n  not measured: no firing face is on an all-analytic solid with an area comparison.",
++        bars.0, bars.1
 +    );
-+    println!("  rule | faces | closed | on measured solids | loop fails | area worse | verdict | strict area reading");
-+    let (mut measured, mut away, mut away_strict) = (0usize, 0usize, 0usize);
-+    for rule in RULES {
-+        let mine: Vec<&Firing> = firings.iter().filter(|f| f.rule == rule).collect();
-+        let fails = mine.iter().filter(|f| f.loop_failure.is_some()).count();
-+        let on_measured: Vec<&&Firing> = mine.iter().filter(|f| f.area.is_some()).collect();
-+        let worse = on_measured.iter().filter(|f| !f.area.as_ref().unwrap().1).count();
-+        let worse_strict = on_measured.iter().filter(|f| !f.area.as_ref().unwrap().2).count();
-+        let mixed = mine
-+            .iter()
-+            .filter(|f| f.area.is_none() && f.unmeasured.as_deref() == Some("mixed solid"))
-+            .count();
-+        let verdict = if fails > 0 || worse > 0 {
-+            "stays".to_string()
-+        } else if !on_measured.is_empty() {
-+            "falls away".to_string()
-+        } else if mine.is_empty() {
-+            "not measured (fires on no face)".to_string()
-+        } else if mixed == mine.len() {
-+            "not measured (mixed solids only)".to_string()
-+        } else {
-+            "not measured (all-analytic solids without an area comparison)".to_string()
-+        };
-+        let strict = if fails > 0 || worse_strict > 0 {
-+            "stays"
-+        } else if !on_measured.is_empty() {
-+            "falls away"
-+        } else {
-+            "not measured"
-+        };
-+        if !verdict.starts_with("not measured") {
-+            measured += 1;
-+            away += (verdict == "falls away") as usize;
-+            away_strict += (strict == "falls away") as usize;
++    println!(
++        "  rule | closure at | faces | closed | on measured | loop fails | area worse (user/no-bar/strict) | verdict user | verdict no-bar | verdict strict"
++    );
++    // (measured, fall away) per limit and reading.
++    let mut kill = [[(0usize, 0usize); 3]; 2];
++    for k in 0..2 {
++        for rule in RULES {
++            let mine: Vec<&Firing> = firings.iter().filter(|f| f.rule == rule).collect();
++            let fails = mine.iter().filter(|f| f.at[k].loop_failure.is_some()).count();
++            let on_measured: Vec<&&Firing> = mine.iter().filter(|f| f.at[k].area.is_some()).collect();
++            let worse: Vec<usize> = (0..3)
++                .map(|r| on_measured.iter().filter(|f| !f.at[k].area.as_ref().unwrap().1[r]).count())
++                .collect();
++            let mixed = mine
++                .iter()
++                .filter(|f| {
++                    f.at[k].area.is_none() && f.at[k].unmeasured.as_deref() == Some("mixed solid")
++                })
++                .count();
++            let mut verdicts = Vec::new();
++            for r in 0..3 {
++                let v = if fails > 0 || worse[r] > 0 {
++                    "stays".to_string()
++                } else if !on_measured.is_empty() {
++                    "falls away".to_string()
++                } else if mine.is_empty() {
++                    "not measured (fires on no face)".to_string()
++                } else if mixed == mine.len() {
++                    "not measured (mixed solids only)".to_string()
++                } else {
++                    "not measured (all-analytic solids without an area comparison)".to_string()
++                };
++                if !v.starts_with("not measured") {
++                    kill[k][r].0 += 1;
++                    kill[k][r].1 += (v == "falls away") as usize;
++                }
++                verdicts.push(v);
++            }
++            println!(
++                "  {rule} | {} | {} | {} | {} | {fails} | {}/{}/{} | {} | {} | {}",
++                LIMITS[k],
++                mine.len(),
++                mine.len() - fails,
++                on_measured.len(),
++                worse[0],
++                worse[1],
++                worse[2],
++                verdicts[0],
++                verdicts[1],
++                verdicts[2]
++            );
 +        }
-+        println!(
-+            "  {rule} | {} | {} | {} | {fails} | {worse} | {verdict} | {strict}",
-+            mine.len(),
-+            mine.len() - fails,
-+            on_measured.len()
-+        );
-+    }
-+    let mut solids_by: std::collections::BTreeMap<&str, std::collections::BTreeSet<(String, u64)>> =
-+        Default::default();
-+    for f in firings.iter().filter(|f| f.area.is_some()) {
-+        solids_by
-+            .entry(f.category)
-+            .or_default()
-+            .insert((f.file.clone(), f.solid.unwrap_or(0)));
 +    }
 +    println!("--- all-analytic solids behind the measured firings, by how their area read ---");
-+    for (k, v) in &solids_by {
-+        println!(
-+            "  {k}: {}{}",
-+            v.len(),
-+            if *k == "Green <= reader (or reader refused and Green under the bar)" {
-+                String::new()
-+            } else {
-+                format!(" ({})", v.iter().map(|(f, s)| format!("{f} #{s}")).collect::<Vec<_>>().join(", "))
-+            }
-+        );
++    for k in 0..2 {
++        let mut solids_by: std::collections::BTreeMap<
++            &str,
++            std::collections::BTreeSet<(String, u64)>,
++        > = Default::default();
++        for f in firings.iter().filter(|f| f.at[k].area.is_some()) {
++            solids_by
++                .entry(f.at[k].category)
++                .or_default()
++                .insert((f.file.clone(), f.solid.unwrap_or(0)));
++        }
++        println!("  closure at {}:", LIMITS[k]);
++        for (c, v) in &solids_by {
++            println!(
++                "    {c}: {}{}",
++                v.len(),
++                if *c == "Green <= reader (or reader refused and Green under the bar)" {
++                    String::new()
++                } else {
++                    format!(
++                        " ({})",
++                        v.iter().map(|(f, s)| format!("{f} #{s}")).collect::<Vec<_>>().join(", ")
++                    )
++                }
++            );
++        }
 +    }
 +    let other = firings.iter().filter(|f| f.rule == "seamless other").count();
 +    println!(
-+        "--- kill check (AD / R5): rules {}, measured {measured}, fall away {away} (strict area reading: {away_strict}); seamless faces on a sphere or other shape (no rule): {other} ---",
++        "--- kill check (AD / R5), per closure limit and area reading: rules {}; seamless faces on a sphere or other shape (no rule): {other} ---",
 +        RULES.len()
 +    );
-+    if measured < 3 {
-+        println!(
-+            "  fewer than 3 measurable rules: the kill criterion's \"cannot be answered\" ({measured} measured)"
-+        );
-+    } else if away * 2 < measured {
-+        println!("  KILL: fewer than half of the measured rules fall away ({away} of {measured})");
-+    } else {
-+        println!("  no kill: {away} of {measured} measured rules fall away (half is {})", measured as f64 / 2.0);
++    for k in 0..2 {
++        for r in 0..3 {
++            let (measured, away) = kill[k][r];
++            let verdict = if measured < 3 {
++                format!("fewer than 3 measurable rules: the kill criterion's \"cannot be answered\" ({measured} measured)")
++            } else if away * 2 < measured {
++                format!("KILL: fewer than half of the measured rules fall away ({away} of {measured})")
++            } else {
++                format!(
++                    "no kill: {away} of {measured} measured rules fall away (half is {})",
++                    measured as f64 / 2.0
++                )
++            };
++            println!("  closure at {}, {}: {verdict}", LIMITS[k], READINGS[r]);
++        }
 +    }
 +}
+diff --git a/crates/rumi-step/src/lib.rs b/crates/rumi-step/src/lib.rs
+index 7f0ebdd..96a2963 100644
+--- a/crates/rumi-step/src/lib.rs
++++ b/crates/rumi-step/src/lib.rs
+@@ -3,6 +3,7 @@
+ //! [`part21`] is the one module that knows the file syntax (ADR-0028); everything above it sees
+ //! instances and parameters only.
+ 
++pub mod ad_probe;
+ pub mod geometry;
+ pub mod part21;
+ pub mod pcurve;
+diff --git a/crates/rumi-step/src/topology.rs b/crates/rumi-step/src/topology.rs
+index eea0d44..63da1d4 100644
+--- a/crates/rumi-step/src/topology.rs
++++ b/crates/rumi-step/src/topology.rs
+@@ -20,6 +20,28 @@
+ use crate::part21::{self, File, Instance, Param as P};
+ use crate::pcurve::{self, Trim};
+ 
++thread_local! {
++    static AD_FACE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++    static AD_CASES: std::cell::RefCell<Vec<(&'static str, u64, &'static str)>> =
++        const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// Plan #1994 (scratch): the face being built.
++fn ad_enter(face: u64) {
++    AD_FACE.with(|f| f.set(face));
++}
++
++/// Plan #1994 (scratch): the case rule `rule` fired on the face being built, at `route`.
++fn ad_case(rule: &'static str, route: &'static str) {
++    let face = AD_FACE.with(|f| f.get());
++    AD_CASES.with(|c| c.borrow_mut().push((rule, face, route)));
++}
++
++/// Plan #1994 (scratch): the firings since the last call: (rule, ADVANCED_FACE id, route).
++pub fn ad_cases_take() -> Vec<(&'static str, u64, &'static str)> {
++    AD_CASES.with(|c| std::mem::take(&mut *c.borrow_mut()))
++}
++
+ /// The solids of a file.
+ #[derive(Debug, Clone, PartialEq)]
+ #[non_exhaustive]
+@@ -1098,6 +1120,7 @@ fn bound(&mut self, id: u64) -> Result<Bound, Error> {
+ 
+     fn face(&mut self, id: u64) -> Result<rumi_brep::FaceId, Error> {
+         const F: &str = "ADVANCED_FACE";
++        ad_enter(id);
+         let fps = entity(self.ix, id, F)?;
+         let sid = Geometry::reference(id, F, fps, 2)?;
+         let same_sense = boolean(id, F, fps, 3)?;
+@@ -1142,12 +1165,30 @@ fn face(&mut self, id: u64) -> Result<rumi_brep::FaceId, Error> {
+         let holes;
+         (bounds, holes) = self.split_holes(&quadric, bounds)?;
+         if let Some(apex) = apex {
++            // Plan #1994 (scratch): an apex cone's seam, or a sphere cap's pole (case A).
++            if matches!(quadric.shape, Shape::Sphere(_)) {
++                ad_case("case A", "apex_seam (sphere cap pole)");
++            } else {
++                ad_case("apex cone", "apex_seam");
++            }
+             bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
+         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
++            // Plan #1994 (scratch): a seamless periodic face's synthesised seam.
++            match quadric.shape {
++                Shape::Cylinder(..) | Shape::Cone(..) => {
++                    ad_case("seamless cylinder", "synthesise_seam")
++                }
++                Shape::Torus(..) => ad_case("seamless torus", "synthesise_seam"),
++                _ => ad_case("seamless other", "synthesise_seam"),
++            }
+             bounds = vec![bound];
+         }
+         bounds.extend(holes);
+         self.expand_splits(&mut bounds)?;
++        // Plan #1994 (scratch): the torus fillet's tube cut.
++        if matches!(quadric.shape, Shape::Torus(..)) {
++            ad_case("torus fillet", "set_tube_cut");
++        }
+         self.set_tube_cut(&mut quadric, &bounds)?;
+         let mut samples = Vec::new();
+         for t in bounds.iter().flat_map(|b| &b.trims) {
+@@ -2533,6 +2574,9 @@ fn periodic_trims(
+         }
+         let v = |x: f64| x.clamp(v_lo, v_hi);
+         if trims.iter().any(|t| matches!(t.5, Run::Other)) {
++            // Plan #1994 (scratch): case B's entry, a fitted loop; `cases_print` keeps the faces whose unwrapped `u`
++            // straddles 0.
++            ad_case("case B", "periodic_trims (fitted loop)");
+             // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
+             // at the far end of the knot range is followed by one that starts there, not at the near end.
+             let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
+@@ -2791,8 +2835,10 @@ fn insert_pole_trims(q: &Quadric, mut out: Vec<Built>) -> Result<Vec<Built>, Err
+         {
+             // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
+             let vp = if matches!(q.shape, Shape::Cone(..)) {
++                ad_case("apex cone", "insert_pole_trims (Singular trim)");
+                 0.0
+             } else {
++                ad_case("case A", "insert_pole_trims (Singular trim)");
+                 FRAC_PI_2.copysign(q.coords(pole)[1])
+             };
+             poles.push((
