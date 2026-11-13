@@ -50,6 +50,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
   A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
   A sphere face of three edges with a vertex at a pole (an octant, Plan #1752 case A) closes its loop at the pole whatever the `u` there, and `insert_pole_trims` adds the `Singular` trim between the two meridians.
+  A B-spline face's collapsed row (found at any of the four ends of its domain by `pcurve::poles`, NIST CTC 2 ap242-e2's `#2891`) gets its `Singular` trim the same way, where two trims meet at the row with different coordinates along it.
   A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
   that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. Bounds beside
@@ -69,8 +70,12 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself, cut to its vertices (each projected onto the curve, the curve split there by knot insertion, degree kept) when they lie inside it. An edge across a closed curve's closing point reads as its piece, the two pieces joined at a C0 knot; an open curve with the end vertex not after the start is `Error::Unsupported`. A B-spline face closed in u or v (first and last ends coincide; u is checked first)
-  bounded by two closed edges and no seam edge gets a synthesised straight seam at the ends of its closed direction; the rims' ends
-  in that direction match the range ends by surface distance within the import tolerance, not `KNOT_ROUND_OFF`.
+  bounded by two closed edges and no seam edge gets a synthesised seam on the closed direction's iso-line through the first rim's
+  vertex: the iso-curve, interpolated through the surface and doubled until within the import tolerance (`pcurve::iso_curve`); a seam
+  that cannot be fitted is `Error::Unsupported` with the surface's id. When the second rim's vertex is off that line, the rim is
+  split where it crosses it (`plan_split`, so the cap sharing the rim uses the halves too) and the loop runs the halves from that
+  point; the rims' pcurves start at their vertices, unwrapped across the knot range's end, and rims' ends that meet match by surface
+  distance within the import tolerance, not `KNOT_ROUND_OFF`. A quadric face with fitted rims keeps a straight seam at the ends of its closed direction.
   The AP242 solid chain is read: only an SDR whose definition is a `PRODUCT_DEFINITION_SHAPE` yields a solid (a
   geometric-validation-property SDR, on a `SHAPE_ASPECT`, is skipped silently); its `SHAPE_REPRESENTATION` that lists a
   `MANIFOLD_SOLID_BREP` yields it, and one joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP` (either order)
