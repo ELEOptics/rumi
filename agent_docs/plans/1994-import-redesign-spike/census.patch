@@ -257,7 +257,7 @@ index 3c668bf..fa6fb04 100644
 +    };
 +    let mut by_system: std::collections::BTreeMap<String, CensusRow> = Default::default();
 +    for p in &paths {
-+        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
++        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("read error: {e}"));
 +        let system = part21::parse(&bytes)
 +            .map_or_else(|_| "(not parsed)".to_string(), |f| census_system(&f));
 +        census_add(by_system.entry(system).or_default(), &bytes);
