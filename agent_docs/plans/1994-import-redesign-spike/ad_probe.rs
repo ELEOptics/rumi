@@ -818,7 +818,10 @@ fn json(path: std::path::PathBuf) -> Option<serde_json::Value> {
 }
 
 /// The reader's area per `MANIFOLD_SOLID_BREP` instance: `read`, else `read_healed` (the scoreboard's order).
-fn reader_areas(bytes: &[u8]) -> Result<(HashMap<u64, f64>, &'static str), String> {
+fn reader_areas(
+    bytes: &[u8],
+    import: rumi_core::tolerance::DistTol,
+) -> Result<(HashMap<u64, f64>, &'static str), String> {
     use rumi_core::tolerance::IMPORT_HEAL;
     use rumi_validate::BrepChecks;
     let areas = |m: &crate::StepModel| -> HashMap<u64, f64> {
@@ -836,7 +839,7 @@ fn reader_areas(bytes: &[u8]) -> Result<(HashMap<u64, f64>, &'static str), Strin
         }
         out
     };
-    match crate::read(bytes, rumi_core::tolerance::IMPORT_BOOLEAN, BrepChecks) {
+    match crate::read(bytes, import, BrepChecks) {
         Ok(m) => Ok((areas(&m), "read")),
         Err(e) => {
             let first = format!("{e:?}");
@@ -845,12 +848,7 @@ fn reader_areas(bytes: &[u8]) -> Result<(HashMap<u64, f64>, &'static str), Strin
                 .next()
                 .unwrap_or("")
                 .to_string();
-            match crate::read_healed(
-                bytes,
-                rumi_core::tolerance::IMPORT_BOOLEAN,
-                IMPORT_HEAL,
-                BrepChecks,
-            ) {
+            match crate::read_healed(bytes, import, IMPORT_HEAL, BrepChecks) {
                 Ok(h) => Ok((areas(&h.model), "healed")),
                 Err(_) => Err(first),
             }
@@ -884,7 +882,13 @@ fn area_rows(path: &std::path::Path, bytes: &[u8], r: &FileReport, rows: &mut Ve
     let solids: Vec<&SolidReport> = r.solids.iter().filter(|s| s.all_analytic()).collect();
     let measured = solids.iter().any(|s| s.area().is_some());
     let reader = if measured {
-        Some(reader_areas(bytes))
+        // The Cooke's export lies off its faces, so it alone reads at `IMPORT_COOKE` (as `reader_class` does).
+        let import = if label.starts_with("Cooke") {
+            IMPORT_COOKE
+        } else {
+            rumi_core::tolerance::IMPORT_BOOLEAN
+        };
+        Some(reader_areas(bytes, import))
     } else {
         None
     };
@@ -1009,9 +1013,9 @@ fn print_areas(rows: &[AreaRow]) {
 
 fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut v: Vec<_> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .unwrap_or_else(|e| panic!("read_dir: {e}"))
         .map(|e| e.unwrap().path())
-        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("stp" | "step")))
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some(x) if x.eq_ignore_ascii_case("stp") || x.eq_ignore_ascii_case("step")))
         .collect();
     v.sort();
     v
@@ -1056,7 +1060,7 @@ fn q2_print() {
     let mut reports: Vec<(String, FileReport)> = Vec::new();
     for p in &paths {
         let label = p.file_stem().unwrap().to_string_lossy().into_owned();
-        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("read error: {e}"));
         match probe(&bytes) {
             Ok(r) => {
                 let t = print_file(
