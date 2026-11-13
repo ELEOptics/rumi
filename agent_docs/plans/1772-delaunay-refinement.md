@@ -326,6 +326,7 @@ Proves: O3
 - 2026-11-12 [#2010] (user): accept
 - 2026-11-12 headless: CR [#2009] accepted through [#2010]: [#1990] re-scoped to refuse and divert an on-wall split that would invert a tet, ADR-0044 for the changed sliver test, spec E4-08 steps 4-5; the PR needs `tests-changed-approved`; the parked mitigation stash is not landed (row: changing an oracle or acceptance test, the user's, on [#2010]).
 - 2026-11-12 headless: CR [#2029] accepted, option (b) ([#1990]'s worker: the diversion keeps the prism all-positive to 120 nodes but the full run passes 1900): [#1990] lands the diversion with ADR-0044 and the spec amendment; termination stays with [#1878] After [#1968]; no new item, no acceptance test or existing assertion changes beyond ADR-0044's (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-13 headless: CR [#2030] ([#1968]'s worker: in-plane flips leave every patch Delaunay in its plane, yet both hex prisms still reach `NodeCap` 2001, the corner edge x=10, y=0 halved about 15 times to 3.05e-4 mm; `locate` cycles on a valid, non-Delaunay store, fixed by starting the walk on the wall) parks [#1968], its diff in `git stash` on MacMini2; escalated as [#2031] (row: CR triage is the orchestrator's, but the item's prism criterion and CR [#1964]'s options B and C are the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -435,3 +436,5 @@ Proves: O3
 [#2009]: https://github.com/ELEOptics/rumi/issues/2009
 [#2010]: https://github.com/ELEOptics/rumi/issues/2010
 [#2029]: https://github.com/ELEOptics/rumi/issues/2029
+[#2030]: https://github.com/ELEOptics/rumi/issues/2030
+[#2031]: https://github.com/ELEOptics/rumi/issues/2031
