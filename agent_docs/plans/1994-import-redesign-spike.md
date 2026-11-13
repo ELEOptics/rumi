@@ -173,6 +173,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   flipped copy; the "not" on [#2000] was the orchestrator's hand edit. The user is told, since they decided on that
   text. 8 backlog, [#2033] to [#2040], all small and in M2's files, pulled into M2 as [#2041], [#2042], [#2043].
   Breaker count: round 1, 9 (1 + 8).
+- 2026-11-13 (user), told of CR [#2032]'s correction (part 3's loop-closure distance flags the flipped copy): "Verdict
+  stands". go3, question3, count-healed hold.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
