@@ -150,6 +150,9 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 - 2026-11-12 M1 demo (user): "Go, start M2".
 - 2026-11-12 orchestrator: [#1998] also lists `q2`'s switches in the README (`run.sh q2 <file>`, `RUMI_Q2_FACES`), which
   [#1997]'s worker noted outside its Files; folded in, not a separate item.
+- 2026-11-12 [#1998] kill check (user): "I don't think the kill signal applies here, and the errors here are small". It fired
+  formally on 6 of 21 all-analytic solids: five at round-off (1e-15 to 1e-12), and `ftc_06_rd`, Green 2.4e-9 against
+  the reader's 3.2e-10, both under the 1e-2 bar. Not a kill; M2 continues. The Verdict states the six.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
