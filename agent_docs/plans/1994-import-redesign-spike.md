@@ -161,6 +161,10 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   with a round-off floor. Probe defects filed as CRs [#2025] (a hemisphere's area from a level with the wrong turn
   count; item [#2027]) and [#2026] (de-duplication per route, case B's arc, the closure limit; item [#2028]), both
   accepted (plan-folder scratch code). [#2000] runs after [#2027]. The caveats for the Verdict are on [#2002].
+- 2026-11-13 ADR-0042 verdict (user), on the Verdict ([#2002], 8992567): "go3, question3, count-healed". Part 3: go,
+  built in a follow-up row (its test changes need ADR-0011 and `tests-changed-approved`). Parts 1 and 2: question 3
+  as a prototype row first. R5's bar: count the healed column once part 3 makes it the read (30 of 32 measured).
+  ADR-0042 stays `proposed`; the follow-up rows are `/roadmap`'s.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
