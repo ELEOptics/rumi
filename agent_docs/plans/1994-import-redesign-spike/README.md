@@ -30,6 +30,23 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 - `run.sh q1 <file>` (a relative path is fine, taken from where you run it) reads that one bare file through `read_healed` and prints its row, with no record.
 - `RUMI_Q1_COOKE_ONLY=1 run.sh q1` runs the Cooke only: seconds instead of about 9 minutes for the whole tier.
 
+`q2` has three switches:
+
+- `run.sh q2 <file>` (a relative path is fine, taken from where you run it) probes that one bare file; its records are
+  read from beside it. With none it runs `RUMI_CORPUS` (the 33 files) and the Cooke.
+- `RUMI_Q2_FACES=notable|all` adds faces to the loop listing: `notable` the faces with a turn, a pole or a vertex
+  loop; `all` every analytic face. The failed faces and every Cooke face always print.
+- `RUMI_Q2_AREAS=faces` lists every face of an all-analytic solid with its area, `flipped` when its signed integral
+  came out negative, and the reason a face is omitted.
+
+`RUMI_Q2_DUMP=<face id>` prints that face's unwrapped `(u, v)` samples, and `RUMI_Q2_DUMP=levels` the three quadrature
+levels of every face that touches a pole (both for debugging).
+
+The area table pairs a solid with a `.mass.json` entry by face count, then by the closest area (`=` when an unused
+entry had the solid's face count, `?` when none did). The reader column is `read`, else `read_healed` (as the
+scoreboard), with its area from `rumi_brep::mass`; `refused(<variant>)` when neither reads the file. The whole tier
+takes about two minutes after the first build.
+
 ## The fetched tier
 
 `fixtures/fetched/nist/` is gitignored. It is a copy of MacMini1's tier (the 33 `.stp` and their `.oracle.json` and

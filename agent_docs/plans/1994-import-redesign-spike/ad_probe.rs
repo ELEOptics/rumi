@@ -7,7 +7,12 @@
 //! sampled through `Geometry::curve` (no healing), every sample goes through `Quadric::coords`, and `(u, v)` is
 //! unwrapped around the loop (a step of more than half a period is a wrap). Not redone: the shell-wide edge-use repair
 //! (it reverses a loop, which changes an area's sign, not a closure), placements (rigid), and `read`'s
-//! split and synthesised seams (a seamless face's loops are measured as the file gives them).
+//! split and synthesised seams (a seamless face's loops are measured as the file gives them). Lengths are in mm: the
+//! units are those of the representations that hold a solid, as `read` binds them.
+//!
+//! Areas (#1998): for a solid with no face off the five analytic surfaces, each face's area is the line integral of
+//! its surface's closed-form 1-form over its unwrapped loops (see [`antiderivative`], [`face_area`]), summed per solid
+//! and printed beside `.mass.json` and the reader's own area.
 
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -53,6 +58,10 @@ pub struct Face {
     pub same_sense: bool,
     pub loops: Vec<Loop>,
     pub failure: Option<String>,
+    /// Green's-theorem area in mm^2 (absolute value), for a face of an all-analytic solid whose loops all closed.
+    pub area: Option<Result<f64, String>>,
+    /// The signed integral came out negative: the loops run against the face's sense (the shell-wide repair is not redone).
+    pub flipped: bool,
 }
 
 /// One `MANIFOLD_SOLID_BREP`.
@@ -66,6 +75,33 @@ pub struct SolidReport {
 }
 
 impl SolidReport {
+    /// Faces whose area could not be measured (a failed loop or an unsupported loop).
+    pub fn omitted(&self) -> usize {
+        self.faces
+            .iter()
+            .filter(|f| !matches!(f.area, Some(Ok(_))))
+            .count()
+    }
+
+    /// Green's-theorem area, mm^2: the sum over all faces, `None` unless this solid is all-analytic and no face is omitted.
+    pub fn area(&self) -> Option<f64> {
+        if !self.all_analytic() || self.omitted() > 0 {
+            return None;
+        }
+        Some(
+            self.faces
+                .iter()
+                .map(|f| {
+                    f.area
+                        .as_ref()
+                        .and_then(|a| a.as_ref().ok())
+                        .copied()
+                        .unwrap_or(0.0)
+                })
+                .sum(),
+        )
+    }
+
     pub fn all_analytic(&self) -> bool {
         self.other_faces == 0
     }
@@ -145,6 +181,7 @@ fn walk(
     ix: Ix,
     uses: &[(u64, bool)],
     bound_ori: bool,
+    samples: usize,
 ) -> Result<Vec<Vec<Point3>>, String> {
     let mut order: Vec<(u64, bool)> = uses.to_vec();
     if !bound_ori {
@@ -173,9 +210,9 @@ fn walk(
             .map_err(|e| format!("edge #{ec} curve #{geom}: {e}"))?;
         let reversed = forward != same_sense;
         let (c, d) = curve.domain();
-        let mut pts = Vec::with_capacity(SAMPLES + 1);
-        for k in 0..=SAMPLES {
-            let s = k as f64 / SAMPLES as f64;
+        let mut pts = Vec::with_capacity(samples + 1);
+        for k in 0..=samples {
+            let s = k as f64 / samples as f64;
             let s = if reversed { 1.0 - s } else { s };
             let t = c.value() + s * (d.value() - c.value());
             pts.push(
@@ -274,6 +311,11 @@ fn unwrap_loop(q: &Quadric, edges: &[Vec<Point3>]) -> Loop {
 }
 
 fn face_loops(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64]) -> Vec<Loop> {
+    face_loops_n(g, ix, q, bounds, SAMPLES)
+}
+
+/// [`face_loops`] with `samples` per edge.
+fn face_loops_n(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64], samples: usize) -> Vec<Loop> {
     let one = |b: u64| -> Result<Loop, String> {
         let outer = name_of(ix, b) == "FACE_OUTER_BOUND";
         let ps = params(
@@ -298,7 +340,7 @@ fn face_loops(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64]) -> Vec<Loop> {
                 if uses.is_empty() {
                     return Err(format!("loop #{lp} has no edges"));
                 }
-                let edges = walk(g, ix, &uses, bound_ori)?;
+                let edges = walk(g, ix, &uses, bound_ori, samples)?;
                 unwrap_loop(q, &edges)
             }
             "VERTEX_LOOP" => {
@@ -349,12 +391,156 @@ fn face_loops(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64]) -> Vec<Loop> {
         .collect()
 }
 
+/// Samples per edge of the three area levels: the area is the trapezoid sum at each, Romberg-extrapolated (the
+/// error of a chord sum is even in the step), because 64 samples leave a full circle 1.6e-3 short.
+const AREA_LEVELS: [usize; 3] = [512, 1024, 2048];
+
+/// The antiderivative in `v` of the surface's area element (`Quadric::coords`' `v`): area = `-∮ G(v) du` over a loop
+/// that bounds the face counterclockwise in `(u, v)`. Cylinder `r v`; cone `sqrt(1 + t^2) (r0 v + t v^2 / 2)` (radius
+/// `r0 + v t`, `t = tan(semi-angle)`); sphere `r^2 sin v`; torus `r (R v + r sin v)`. A plane has no `G`: its form is `u dv`.
+fn antiderivative(q: &Quadric, v: f64) -> f64 {
+    match q.shape {
+        Shape::Plane => 0.0,
+        Shape::Cylinder(r) => r.value() * v,
+        Shape::Cone(r0, half) => {
+            let t = half.value().tan();
+            t.hypot(1.0) * (r0.value() * v + t * v * v / 2.0)
+        }
+        Shape::Sphere(r) => r.value() * r.value() * v.sin(),
+        Shape::Torus(big, r) => r.value() * (big.value() * v + r.value() * v.sin()),
+    }
+}
+
+/// `∮` of the surface's 1-form over one unwrapped loop, with `pole` subtracted from `G` (the pole row's value, so a
+/// loop around a pole closes on it; 0 elsewhere). The form is `G du` and not `u dv` because `u` is periodic.
+fn loop_integral(q: &Quadric, l: &Loop, pole: f64) -> f64 {
+    l.coords
+        .windows(2)
+        .map(|w| match q.shape {
+            Shape::Plane => 0.5 * (w[0][0] + w[1][0]) * (w[1][1] - w[0][1]),
+            _ => {
+                -0.5 * (antiderivative(q, w[0][1]) + antiderivative(q, w[1][1]) - 2.0 * pole)
+                    * (w[1][0] - w[0][0])
+            }
+        })
+        .sum()
+}
+
+/// The signed area of one face (positive when the loops run counterclockwise about the face's own normal), mm^2.
+fn face_area(
+    g: &Geometry,
+    ix: Ix,
+    sid: u64,
+    same_sense: bool,
+    bounds: &[u64],
+) -> Result<f64, String> {
+    let mut q = g.quadric(sid).map_err(|e| format!("surface: {e}"))?;
+    if matches!(q.shape, Shape::Torus(..)) {
+        // Put the tube angle's cut opposite the loops' circular mean, so a band across the default cut at pi is not
+        // split between branches of the non-periodic `G`.
+        let (mut s, mut c) = (0.0, 0.0);
+        for l in face_loops_n(g, ix, &q, bounds, SAMPLES) {
+            for p in &l.coords {
+                s += p[1].sin();
+                c += p[1].cos();
+            }
+        }
+        q.tube_cut = s.atan2(c) + PI;
+    }
+    let sign = if same_sense { 1.0 } else { -1.0 };
+    let mut level = [0.0; 3];
+    for (k, &n) in AREA_LEVELS.iter().enumerate() {
+        let loops = face_loops_n(g, ix, &q, bounds, n);
+        if let Some(l) = loops.iter().find(|l| l.failure.is_some()) {
+            return Err(l.failure.clone().unwrap_or_default());
+        }
+        if matches!(q.shape, Shape::Torus(..)) && loops.iter().any(|l| l.turns[1] != 0) {
+            return Err("loop turns around the tube: not measured".into());
+        }
+        let net: i64 = loops.iter().map(|l| l.turns[0]).sum();
+        if net.abs() > 1 {
+            return Err(format!("net turn {net} about the axis"));
+        }
+        let touches = loops.iter().any(|l| l.poles > 0) || net != 0;
+        let pole = match q.shape {
+            _ if !touches => 0.0,
+            Shape::Sphere(r) => {
+                // A loop around a pole runs +u about the north pole when the face's sense is +, -u about the south.
+                let north = if net != 0 {
+                    net * (sign as i64) > 0
+                } else {
+                    let top = loops
+                        .iter()
+                        .flat_map(|l| &l.coords)
+                        .map(|p| p[1])
+                        .fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+                    top > 0.0
+                };
+                (if north { 1.0 } else { -1.0 }) * r.value() * r.value()
+            }
+            Shape::Cone(r0, half) => {
+                let t = half.value().tan();
+                if t.is_finite() && t != 0.0 {
+                    antiderivative(&q, -r0.value() / t)
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
+        };
+        level[k] = loops
+            .iter()
+            .map(|l| loop_integral(&q, l, pole))
+            .sum::<f64>()
+            * sign;
+        if std::env::var("RUMI_Q2_DUMP").as_deref() == Ok("levels") && touches {
+            println!(
+                "    levels n={n} surface #{sid} area={:.9} poles={:?} turns={:?} pole_c={pole}",
+                level[k],
+                loops.iter().map(|l| l.poles).collect::<Vec<_>>(),
+                loops.iter().map(|l| l.turns).collect::<Vec<_>>()
+            );
+        }
+    }
+    // A loop through both poles whose jump in `u` is exactly pi (a hemisphere) unwraps either way, so the signed area of
+    // the two hemispheres flips between levels at equal magnitude: match the finest level's sign before extrapolating.
+    for k in 0..2 {
+        if level[k] * level[2] < 0.0
+            && (level[k].abs() - level[2].abs()).abs() <= 1e-2 * level[2].abs()
+        {
+            level[k] = -level[k];
+        }
+    }
+    let a1 = (4.0 * level[1] - level[0]) / 3.0;
+    let a2 = (4.0 * level[2] - level[1]) / 3.0;
+    Ok((16.0 * a2 - a1) / 15.0)
+}
+
 /// Probes every `MANIFOLD_SOLID_BREP` of a Part 21 file.
 pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
     let file = part21::parse(bytes)?;
     let mut notes = Vec::new();
-    let g = match Geometry::new(&file) {
-        Ok(g) => g,
+    // The units of the representations that hold a solid, as `read` binds them (not the file's first units).
+    let index = Geometry::indexed(&file);
+    let solid_ids: std::collections::HashSet<u64> = file
+        .instances
+        .iter()
+        .filter(|i| matches!(i.parts.as_slice(), [p] if p.name == "MANIFOLD_SOLID_BREP"))
+        .map(|i| i.id)
+        .collect();
+    let mut contexts: Vec<Option<u64>> = file
+        .instances
+        .iter()
+        .filter_map(|i| i.parts.first().map(|p| (i.id, p)))
+        .filter(|(_, p)| matches!(p.params.get(1), Some(P::List(items)) if items.iter().any(|x| matches!(x, P::Ref(r) if solid_ids.contains(r)))))
+        .map(|(id, p)| (id, match p.params.get(2) { Some(P::Ref(c)) => Some(*c), _ => None }))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|(_, c)| c)
+        .collect();
+    contexts.sort();
+    let g = match index.context_units(&file, &contexts) {
+        Ok(u) => Geometry::indexed(&file).bound(u),
         Err(e) => {
             notes.push(format!("units fell back to 1 mm / 1 rad: {e}"));
             Geometry::indexed(&file)
@@ -383,6 +569,7 @@ pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
             let sps = params(ix, s, "CLOSED_SHELL")?;
             refs(s, sps, 1)
         });
+        let mut pending: Vec<(usize, u64, Vec<u64>)> = Vec::new();
         let mut report = SolidReport {
             id: inst.id,
             faces: Vec::new(),
@@ -412,6 +599,8 @@ pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
                 same_sense,
                 loops: Vec::new(),
                 failure: None,
+                area: None,
+                flipped: false,
             };
             match (g.quadric(sid), refs(f, ps, 1)) {
                 (Ok(q), Ok(bounds)) => {
@@ -421,11 +610,29 @@ pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
                         .iter()
                         .find_map(|l| l.failure.clone())
                         .map(|r| format!("bound: {r}"));
+                    pending.push((report.faces.len(), sid, bounds));
                 }
                 (Err(e), _) => face.failure = Some(format!("surface: {e}")),
                 (_, Err(e)) => face.failure = Some(e),
             }
             report.faces.push(face);
+        }
+        // Areas only for an all-analytic solid: a mixed solid has no closed-form total to compare.
+        if report.all_analytic() {
+            for (k, sid, bounds) in pending {
+                let face = &mut report.faces[k];
+                if let Some(r) = &face.failure {
+                    face.area = Some(Err(r.clone()));
+                    continue;
+                }
+                match face_area(&g, ix, sid, face.same_sense, &bounds) {
+                    Ok(signed) => {
+                        face.flipped = signed < 0.0;
+                        face.area = Some(Ok(signed.abs()));
+                    }
+                    Err(e) => face.area = Some(Err(e)),
+                }
+            }
         }
         solids.push(report);
     }
@@ -544,6 +751,17 @@ fn print_file(
                     .entry(class.split(" residual").next().unwrap_or("").to_string())
                     .or_default() += 1;
             }
+            if std::env::var("RUMI_Q2_DUMP")
+                .ok()
+                .and_then(|x| x.parse::<u64>().ok())
+                == Some(f.id)
+            {
+                for l in &f.loops {
+                    for (k, c) in l.coords.iter().enumerate() {
+                        println!("    dump #{} [{k}] u={:.5} v={:.5}", f.id, c[0], c[1]);
+                    }
+                }
+            }
             if !(mode >= 2 || (mode == 1 && notable) || f.failure.is_some()) {
                 continue;
             }
@@ -562,6 +780,219 @@ fn print_file(
         }
     }
     [faces, loops, failed, solids, all_analytic]
+}
+
+/// One all-analytic solid's area row.
+struct AreaRow {
+    file: String,
+    solid: u64,
+    faces: usize,
+    omitted: usize,
+    flipped: usize,
+    green: Option<f64>,
+    /// `.mass.json`'s area and how the entry was paired (`=` same face count, `?` none had it).
+    want: Option<(f64, char)>,
+    /// `read`'s (or `read_healed`'s) area for this solid, or why neither read the file.
+    reader: Result<(f64, &'static str), String>,
+}
+
+/// `|got - want| / max(1, |want|)`: the scoreboard's comparison (`mass_within`).
+fn rel(got: f64, want: f64) -> f64 {
+    (got - want).abs() / want.abs().max(1.0)
+}
+
+fn json(path: std::path::PathBuf) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The reader's area per `MANIFOLD_SOLID_BREP` instance: `read`, else `read_healed` (the scoreboard's order).
+fn reader_areas(bytes: &[u8]) -> Result<(HashMap<u64, f64>, &'static str), String> {
+    use rumi_core::tolerance::IMPORT_HEAL;
+    use rumi_validate::BrepChecks;
+    let areas = |m: &crate::StepModel| -> HashMap<u64, f64> {
+        let mut out = HashMap::new();
+        for s in &m.solids {
+            let a = s
+                .brep
+                .solid_ids()
+                .next()
+                .and_then(|id| rumi_brep::mass::properties(&s.brep, id).ok())
+                .map(|m| m.area.value());
+            if let Some(a) = a {
+                out.entry(s.instance).or_insert(a);
+            }
+        }
+        out
+    };
+    match crate::read(bytes, rumi_core::tolerance::IMPORT_BOOLEAN, BrepChecks) {
+        Ok(m) => Ok((areas(&m), "read")),
+        Err(e) => {
+            let first = format!("{e:?}");
+            let first = first
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            match crate::read_healed(
+                bytes,
+                rumi_core::tolerance::IMPORT_BOOLEAN,
+                IMPORT_HEAL,
+                BrepChecks,
+            ) {
+                Ok(h) => Ok((areas(&h.model), "healed")),
+                Err(_) => Err(first),
+            }
+        }
+    }
+}
+
+/// The area rows of one file: its all-analytic solids against the records beside it.
+fn area_rows(path: &std::path::Path, bytes: &[u8], r: &FileReport, rows: &mut Vec<AreaRow>) {
+    let label = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    let mass = json(dir.join(format!("{label}.mass.json")));
+    let oracle = json(dir.join(format!("{label}.oracle.json")));
+    // `[(faces, area)]` per OCCT volume, in the record's order.
+    let entries: Vec<(Option<u64>, f64)> = mass
+        .as_ref()
+        .and_then(|m| m["volumes"].as_array())
+        .map(|vs| {
+            vs.iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let faces = oracle
+                        .as_ref()
+                        .and_then(|o| o["volumes"][i]["faces"].as_u64());
+                    (faces, v["area"].as_f64().unwrap_or(f64::NAN))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut used = vec![false; entries.len()];
+    let solids: Vec<&SolidReport> = r.solids.iter().filter(|s| s.all_analytic()).collect();
+    let measured = solids.iter().any(|s| s.area().is_some());
+    let reader = if measured {
+        Some(reader_areas(bytes))
+    } else {
+        None
+    };
+    for s in solids {
+        let green = s.area();
+        let want = green.and_then(|g| {
+            let pick = |same: bool| {
+                (0..entries.len())
+                    .filter(|&i| !used[i] && (!same || entries[i].0 == Some(s.faces.len() as u64)))
+                    .min_by(|&a, &b| {
+                        (entries[a].1 - g)
+                            .abs()
+                            .total_cmp(&(entries[b].1 - g).abs())
+                    })
+            };
+            let (i, how) = match pick(true) {
+                Some(i) => (i, '='),
+                None => (pick(false)?, '?'),
+            };
+            used[i] = true;
+            Some((entries[i].1, how))
+        });
+        rows.push(AreaRow {
+            file: label.clone(),
+            solid: s.id,
+            faces: s.faces.len(),
+            omitted: s.omitted(),
+            flipped: s.faces.iter().filter(|f| f.flipped).count(),
+            green,
+            want,
+            reader: match &reader {
+                Some(Ok((m, how))) => m
+                    .get(&s.id)
+                    .map(|a| (*a, *how))
+                    .ok_or_else(|| "solid not in the model".to_string()),
+                Some(Err(e)) => Err(e.clone()),
+                None => Err("-".into()),
+            },
+        });
+    }
+}
+
+fn print_areas(rows: &[AreaRow]) {
+    use rumi_core::tolerance::{MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL};
+    let (bar, bar_curved) = (
+        MASS_OCCT_REL.ratio().value(),
+        MASS_OCCT_BSPLINE_REL.ratio().value(),
+    );
+    println!(
+        "--- areas of all-analytic solids: Green's theorem against .mass.json, beside the reader's residual (res = |got - oracle| / max(1, oracle)); scoreboard rel {bar:e} (a solid with curved pcurves: {bar_curved:e}) ---"
+    );
+    println!(
+        "  file | solid | faces | omitted | flipped | Green mm^2 | oracle mm^2 (= paired by face count, ? not) | Green res | reader | reader res | verdict"
+    );
+    let (mut measured, mut paired, mut worse, mut refused_out, mut over_bar) = (0, 0, 0, 0, 0);
+    let mut worst = 0.0f64;
+    let mut worst_at = String::new();
+    let mut greens = Vec::new();
+    for r in rows {
+        let g_res = r.green.zip(r.want).map(|(g, (w, _))| rel(g, w));
+        let (reader, reader_res) = match &r.reader {
+            Ok((a, how)) => ((*how).to_string(), r.want.map(|(w, _)| rel(*a, w))),
+            Err(e) if e == "-" => ("-".to_string(), None),
+            Err(e) => (format!("refused({e})"), None),
+        };
+        let verdict = match (r.green, g_res) {
+            (None, _) => format!("not measured ({} of {} faces omitted)", r.omitted, r.faces),
+            (Some(_), None) => "no record".to_string(),
+            (Some(_), Some(g)) => {
+                measured += 1;
+                greens.push(g);
+                over_bar += (g > bar) as usize;
+                if g > worst {
+                    worst = g;
+                    worst_at = format!("{} #{}", r.file, r.solid);
+                }
+                match reader_res {
+                    Some(x) if g > x => {
+                        worse += 1;
+                        format!("WORSE than reader ({x:.1e})")
+                    }
+                    Some(_) => "no worse than reader".to_string(),
+                    None => {
+                        refused_out += (g > bar) as usize;
+                        format!(
+                            "reader refused: {} {bar:e}; {} {bar_curved:e}",
+                            if g > bar { "above" } else { "within" },
+                            if g > bar_curved { "above" } else { "within" }
+                        )
+                    }
+                }
+            }
+        };
+        if g_res.is_some() {
+            paired += 1;
+        }
+        let f = |x: Option<f64>| x.map_or("-".to_string(), |x| format!("{x:.6}"));
+        println!(
+            "  {} | #{} | {} | {} | {} | {} | {} {} | {} | {} | {} | {}",
+            r.file,
+            r.solid,
+            r.faces,
+            r.omitted,
+            r.flipped,
+            f(r.green),
+            f(r.want.map(|w| w.0)),
+            r.want.map_or(' ', |w| w.1),
+            g_res.map_or("-".to_string(), |g| format!("{g:.1e}")),
+            reader,
+            reader_res.map_or("-".to_string(), |x| format!("{x:.1e}")),
+            verdict
+        );
+    }
+    greens.sort_by(f64::total_cmp);
+    println!(
+        "--- areas total: all-analytic solids {}, measured {measured} (with a record {paired}), not measured {}; Green res median {:.1e}, worst {worst:.1e} ({worst_at}); worse than the reader {worse}; above the scoreboard's {bar:e}: {over_bar}; reader refused and Green above {bar:e}: {refused_out} ---",
+        rows.len(),
+        rows.iter().filter(|r| r.green.is_none()).count(),
+        greens.get(greens.len() / 2).copied().unwrap_or(f64::NAN)
+    );
 }
 
 fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -609,6 +1040,8 @@ fn q2_print() {
     let mut fails: HashMap<String, usize> = HashMap::new();
     let mut total = [0usize; 5];
     let mut unread = Vec::new();
+    let mut area: Vec<AreaRow> = Vec::new();
+    let mut reports: Vec<(String, FileReport)> = Vec::new();
     for p in &paths {
         let label = p.file_stem().unwrap().to_string_lossy().into_owned();
         let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
@@ -624,6 +1057,8 @@ fn q2_print() {
                 for k in 0..5 {
                     total[k] += t[k];
                 }
+                area_rows(p, &bytes, &r, &mut area);
+                reports.push((label.clone(), r));
             }
             Err(e) => {
                 println!("--- {label} ---\n  not parsed: {e}");
@@ -642,6 +1077,33 @@ fn q2_print() {
     rows.sort();
     for (k, n) in rows {
         println!("  {k}: {n}");
+    }
+    print_areas(&area);
+    if std::env::var("RUMI_Q2_AREAS").as_deref() == Ok("faces") {
+        println!(
+            "--- per-face areas (absolute, mm^2; flipped = the signed integral was negative) ---"
+        );
+        for r in &reports {
+            for s in r.1.solids.iter().filter(|s| s.all_analytic()) {
+                for f in &s.faces {
+                    println!(
+                        "  {} solid #{} face #{} {}{}: {} {} loops {}",
+                        r.0,
+                        s.id,
+                        f.id,
+                        f.surface,
+                        if f.same_sense { "" } else { " (reversed)" },
+                        match &f.area {
+                            Some(Ok(a)) => format!("{a:.6}"),
+                            Some(Err(e)) => format!("omitted: {e}"),
+                            None => "-".to_string(),
+                        },
+                        if f.flipped { "flipped" } else { "" },
+                        f.loops.iter().map(loop_str).collect::<Vec<_>>().join(" ")
+                    );
+                }
+            }
+        }
     }
     println!(
         "--- total: files {}, solids {}, all-analytic solids {}, analytic faces {}, loops {}, failed faces {}, not parsed {} ---",
