@@ -109,6 +109,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 | [#2041] | `ad_probe.rs` reads the Cooke's reader area at `IMPORT_COOKE`; `files()` takes any-case extensions; the census panic names no path ([#2037], [#2040]) | one item because both are small edits to one file; considered two items | `<folder>/ad_probe.rs` | O2 re-run | [#2002] |
 | [#2042] | `census.patch` builds the total from the per-system rows; `cases.patch` runs the reader once per file and drops dead lines ([#2038], [#2039]) | reuse the per-system rows and one reader run because neither depends on what is recomputed; considered caching inside `probe` | `<folder>/cases.patch`, `<folder>/census.patch` | O2, O5 re-run | [#2041] |
 | [#2043] | `seed.py` prints widening and loop-closure gap as two columns; the Verdict says part 3's loop-closure distance flags the flipped copy, words the surface copy's record-free flag and the round-off counts as measured (CR [#2032], [#2033] to [#2036]) | correct the Verdict where the measurement contradicts it because ADR-0042:61 puts loop-closure distance in part 3's report; considered keeping widening as "the gap" | `<folder>/seed.py`, `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | O3 re-run; full `scripts/check.sh` | [#2042] |
+| [#2047] | `census.patch`'s file-read panic prints no path (CR [#2044]) | the same message as `ad_probe.rs` because both guard the same private folder; considered a counter of unreadable files | `<folder>/census.patch` | O5 re-run | |
+| [#2048] | `seed.py`'s non-closure regex is #2035's pattern; ADR-0042:202-203 states the round-off count as lines 196 and 218 do ([#2045], [#2046]) | #2035's pattern because it rejects both closure messages; considered `re.I` with a fixed lookahead | `<folder>/seed.py`, `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | O3 re-run; full `scripts/check.sh` | [#2047] |
 
 ## Risks and spikes
 
@@ -177,6 +179,10 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   stands". go3, question3, count-healed hold.
 - 2026-11-13 orchestrator: [#2043]'s README line for `seeded` ("2 x 3") was stale after the two gap columns; fixed in
   [#2043]'s commit, README added to its Files (one line, a doc outside Core).
+- 2026-11-13 orchestrator: review M2 round 2: 1 blocking, CR [#2044] (accepted: `census.patch` still printed a private
+  file's path; #2041's done comment overstated its fix and is corrected); CRs [#2024], [#2025], [#2026], [#2032]
+  resolved; 2 backlog, [#2045] and [#2046], pulled into M2. Items [#2047], [#2048]. Breaker counts: round 1, 9;
+  round 2, 3.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
@@ -224,3 +230,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
 [#2041]: https://github.com/ELEOptics/rumi/issues/2041
 [#2042]: https://github.com/ELEOptics/rumi/issues/2042
 [#2043]: https://github.com/ELEOptics/rumi/issues/2043
+[#2044]: https://github.com/ELEOptics/rumi/issues/2044
+[#2045]: https://github.com/ELEOptics/rumi/issues/2045
+[#2046]: https://github.com/ELEOptics/rumi/issues/2046
+[#2047]: https://github.com/ELEOptics/rumi/issues/2047
+[#2048]: https://github.com/ELEOptics/rumi/issues/2048
