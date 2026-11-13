@@ -162,7 +162,7 @@ impl Store {
             return Walled::Coincident(v);
         }
         tri.points.push(p);
-        retriangulate(tri, x, &cavity, &boundary, true);
+        retriangulate(tri, x, &cavity, &boundary);
         Walled::Inserted(x)
     }
     /// Insert `p`, a point on the walls `open` (spec E4-08 steps 4 and 5): the walls it splits. Those walls pass: the
@@ -171,9 +171,9 @@ impl Store {
     /// facet, or on its plane and the finite tet across conflicts) when its facet is no other wall. No other wall is
     /// crossed, but on a non-convex solid the flood can reach both tets of one by another path: that swallowed wall is
     /// refused as unseen. `seed` is a finite tet with `p` in its closure, or any tet of the cavity. The refusal is
-    /// `insert_walled`'s for the walls `p` does not see strictly (it is on or past them) from a facet of a tet the flood
-    /// added, never from a facet of a seed tet below (its star is by construction, so a sliver's rounding sign refuses
-    /// nothing), with no ball test: a split
+    /// `insert_walled`'s for the walls `p` does not see strictly (it is on or past them) from any boundary facet, a seed
+    /// tet's too (ADR-0044): the retriangulation would build a flat or inverted tet there, so that wall is split instead,
+    /// with no ball test: a split
     /// point may encroach walls, which the queue then splits. The cavity starts with every tet around the split element
     /// (both tets across each open wall, ghosts included, and every tet around an edge two open walls share): `p` is on
     /// it only up to rounding. The fan must be a surface (each edge from `p` in exactly two faces, no face holding both ends
@@ -234,7 +234,6 @@ impl Store {
                 cavity.push(id as TetId);
             }
         }
-        let seeds: HashSet<TetId> = cavity.iter().copied().collect();
         let mut in_cavity: HashSet<TetId> = cavity.iter().copied().collect();
         let mut k = 0;
         while k < cavity.len() {
@@ -292,13 +291,11 @@ impl Store {
                 continue;
             }
             let key = facet(tet.v, i);
-            // A seed tet's facet is in the star by construction (spec E4-08 steps 3 and 5): on a near-flat sliver the
-            // sign of `orient3d` against it is `p`'s rounding, which refuses no split. A flooded tet's facet is tested.
-            let sees = seeds.contains(&t) || {
-                let mut q = tet.v.map(|j| tri.points[j as usize]);
-                q[i] = p;
-                orient3d(q[0], q[1], q[2], q[3]) == Orientation::Positive
-            };
+            // Every boundary facet is tested, a seed tet's too (ADR-0044): the star of `p` over a facet it does not see
+            // strictly is a flat or inverted tet, and that is refused. Only the open walls pass by construction.
+            let mut q = tet.v.map(|j| tri.points[j as usize]);
+            q[i] = p;
+            let sees = orient3d(q[0], q[1], q[2], q[3]) == Orientation::Positive;
             if walls.contains(&key) {
                 cavity_walls.insert(key);
                 if !sees {
@@ -328,7 +325,7 @@ impl Store {
         }
         let backup = tri.clone();
         tri.points.push(p);
-        retriangulate(tri, x, &cavity, &boundary, false);
+        retriangulate(tri, x, &cavity, &boundary);
         // The fan: the new faces `(x, a, b)` in the plane of an open wall, over nodes of the open walls.
         let old: Vec<[u32; 3]> = self
             .tris
@@ -541,15 +538,13 @@ fn outline(
 }
 
 /// Replace `cavity` by the star of vertex `x` over `boundary` (the cavity's boundary facets), as `insert_at` does.
-/// `positive` is whether every finite new tet must be positive (debug builds assert it): `x` is seen from every
-/// boundary facet. An on-wall split's `x` is on the walls only to rounding, so a sliver's tet may come out flat or
-/// inverted by that rounding (spec E4-08 steps 3 and 5).
+/// Every finite new tet must be positive (debug builds assert it): `x` is seen from every boundary facet, which both
+/// insertions test (an on-wall split's rounding-flat sliver is refused, ADR-0044).
 fn retriangulate(
     tri: &mut Triangulation,
     x: u32,
     cavity: &[TetId],
     boundary: &[(TetId, usize, TetId, usize)],
-    positive: bool,
 ) {
     let mut slots = cavity.to_vec();
     slots.sort_unstable();
@@ -576,7 +571,7 @@ fn retriangulate(
         tri.tets[id as usize] = Tet { v, adj };
         tri.tets[n as usize].adj[j] = id;
         debug_assert!(
-            !positive || v.contains(&INFINITE) || {
+            v.contains(&INFINITE) || {
                 let [a, b, c, d] = v.map(|i| tri.points[i as usize]);
                 orient3d(a, b, c, d) == Orientation::Positive
             },
@@ -973,11 +968,10 @@ mod tests {
         assert_fan_refused(&s, &open, p(0., 1. / 3., 2. / 3.));
     }
     // oracle: property: a split point that is on the floor wall only to rounding, on a sliver (a tet 1e-13 high) whose side
-    // facet's exact `orient3d` sign is that rounding, still goes in: the on-wall star is the seed tets' facets by
-    // construction (spec E4-08 steps 3 and 5), so no visibility sign refuses it. The store stays closed and the fan is the
-    // three faces replacing the one open wall.
+    // facet's exact `orient3d` sign is negative, would build an inverted tet; ADR-0044 changes this test (it asserted the
+    // split was accepted). It is refused naming the side wall, which the caller splits instead, and nothing changes.
     #[test]
-    fn an_on_wall_split_on_a_sliver_is_accepted_whatever_the_rounding_sign() {
+    fn an_on_wall_split_on_a_sliver_is_refused_and_diverted_to_the_wall_it_is_past() {
         // The sliver a, b, c, apex; its side facet (a, b, apex) is a second wall, which the flood never crosses.
         let corners = [
             p(0., 0., 0.),
@@ -1005,16 +999,15 @@ mod tests {
             tris: vec![floor, side],
         };
         // On the floor up to rounding, and past the side wall (a, b, apex) by far less than any tolerance: exact
-        // `orient3d` calls that wall not seen, though it is on the star by construction.
+        // `orient3d` calls that wall not seen.
         let at = p(5., 1e-14, 1e-20);
         let [a, b, d] = [0, 1, 3].map(|v| s.tri.points[v]);
         assert_ne!(orient3d(a, b, d, at), orient3d(a, b, d, p(3., 3., 0.)));
-        let nodes = s.tri.points.len() as u32;
-        let fan = s
-            .insert_on_walls(at, seed, &[floor])
-            .expect("the rounding sign refuses no split");
-        assert_eq!(fan.node, nodes);
-        assert_eq!(fan.replaced.len(), 3);
-        assert!(s.tri.is_closed());
+        let (points, tets, tris) = (s.tri.points.clone(), s.tri.tets.clone(), s.tris.clone());
+        let Err(Walled::Refused(e)) = s.insert_on_walls(at, seed, &[floor]) else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(e.subfacets, vec![side]);
+        assert_eq!((s.tri.points, s.tri.tets, s.tris), (points, tets, tris));
     }
 }

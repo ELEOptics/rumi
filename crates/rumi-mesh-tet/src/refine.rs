@@ -669,21 +669,50 @@ impl Driver {
         }
     }
 
+    /// One item of the queue of spec step 2: `false` when the queue is empty.
+    fn step(&mut self) -> Result<bool, TetError> {
+        if let Some(s) = self.seg_q.pop() {
+            self.seg_in.remove(&s);
+            self.take_seg(s)?;
+        } else if let Some(f) = self.facet_q.pop() {
+            self.facet_in.remove(&f);
+            self.take_facet(f)?;
+        } else if let Some(t) = self.tet_q.pop() {
+            self.take_tet(t)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     /// The queue of spec step 2 until it is empty.
     fn run(&mut self) -> Result<(), TetError> {
-        loop {
-            if let Some(s) = self.seg_q.pop() {
-                self.seg_in.remove(&s);
-                self.take_seg(s)?;
-            } else if let Some(f) = self.facet_q.pop() {
-                self.facet_in.remove(&f);
-                self.take_facet(f)?;
-            } else if let Some(t) = self.tet_q.pop() {
-                self.take_tet(t)?;
-            } else {
-                return Ok(());
-            }
+        while self.step()? {}
+        Ok(())
+    }
+
+    /// Queue every subsegment, subfacet and bad tet of the store.
+    fn seed(&mut self) {
+        let mut segs: Vec<[u32; 2]> = self.segs.iter().copied().collect();
+        segs.sort_unstable();
+        for s in segs {
+            self.push_seg(s);
         }
+        let mut walls: Vec<[u32; 3]> = self.walls.iter().copied().collect();
+        walls.sort_unstable();
+        for f in walls {
+            self.push_facet(f);
+        }
+        let bad: Vec<[u32; 4]> = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .filter(|t| !t.is_ghost() && self.bad(t.v))
+            .map(|t| sorted4(t.v))
+            .collect();
+        self.tet_q.extend(bad);
     }
 }
 
@@ -733,25 +762,7 @@ pub fn refine(
         max_edge.map(Length::value),
         max_nodes,
     );
-    let mut segs: Vec<[u32; 2]> = d.segs.iter().copied().collect();
-    segs.sort_unstable();
-    for s in segs {
-        d.push_seg(s);
-    }
-    let mut walls: Vec<[u32; 3]> = d.walls.iter().copied().collect();
-    walls.sort_unstable();
-    for f in walls {
-        d.push_facet(f);
-    }
-    let bad: Vec<[u32; 4]> =
-        d.c.store
-            .tri
-            .tets
-            .iter()
-            .filter(|t| !t.is_ghost() && d.bad(t.v))
-            .map(|t| sorted4(t.v))
-            .collect();
-    d.tet_q.extend(bad);
+    d.seed();
     d.run()?;
     d.finished()?;
     let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
@@ -1313,5 +1324,34 @@ mod tests {
         let mut d = Driver::new(&r, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
         assert_eq!(d.finished(), Ok(()));
         assert_eq!(driver(&r).finished(), Ok(()));
+    }
+
+    // oracle: closed-form: the hex prism's ring (+-10, 0), (+-5, +-8.75) is dyadic, so every midpoint is exact; a debug run
+    // of the queue used to panic on `orient3d`'s precondition at 89 nodes (an on-wall split of a rounding-flat sliver
+    // built an inverted tet, CR #2009). Now that split is refused and diverted, so it refines to 120 nodes and every
+    // finite tet of the store stays positive after each split.
+    #[test]
+    fn the_exact_hex_prism_refines_past_89_nodes_with_every_tet_positive() {
+        let ring = [
+            (10.0, 0.0),
+            (5.0, 8.75),
+            (-5.0, 8.75),
+            (-10.0, 0.0),
+            (-5.0, -8.75),
+            (5.0, -8.75),
+        ];
+        let r = recover(&prism_of(&ring, 10.), &[]).expect("the hex prism recovers");
+        let mut input = r.clone();
+        restore(&mut input.store, &mut input.patches);
+        let mut d = Driver::new(&input, DEFAULT_RADIUS_EDGE.value().value(), Some(5.), 2000);
+        d.seed();
+        while d.c.store.tri.points.len() < 120 && d.step().expect("the prism refines") {
+            let tri = &d.c.store.tri;
+            for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
+                let [a, b, c, e] = t.v.map(|i| tri.points[i as usize]);
+                assert_eq!(orient3d(a, b, c, e), Orientation::Positive, "{:?}", t.v);
+            }
+        }
+        assert!(d.c.store.tri.points.len() >= 120);
     }
 }
