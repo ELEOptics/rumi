@@ -323,6 +323,7 @@ Proves: O3
   sliver, which `an_on_wall_split_on_a_sliver_is_accepted_whatever_the_rounding_sign` requires accepted; its diff only
   normalises orientation in `conflicts`, leaving inverted tets in the store) parks [#1990], its diff in `git stash` on
   MacMini2; escalated as [#2010] (row: changing an oracle or acceptance test, and approved spec is Core, the user's).
+- 2026-11-12 [#2010] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
