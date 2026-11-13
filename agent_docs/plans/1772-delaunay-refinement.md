@@ -325,6 +325,7 @@ Proves: O3
   MacMini2; escalated as [#2010] (row: changing an oracle or acceptance test, and approved spec is Core, the user's).
 - 2026-11-12 [#2010] (user): accept
 - 2026-11-12 headless: CR [#2009] accepted through [#2010]: [#1990] re-scoped to refuse and divert an on-wall split that would invert a tet, ADR-0044 for the changed sliver test, spec E4-08 steps 4-5; the PR needs `tests-changed-approved`; the parked mitigation stash is not landed (row: changing an oracle or acceptance test, the user's, on [#2010]).
+- 2026-11-12 headless: CR [#2029] accepted, option (b) ([#1990]'s worker: the diversion keeps the prism all-positive to 120 nodes but the full run passes 1900): [#1990] lands the diversion with ADR-0044 and the spec amendment; termination stays with [#1878] After [#1968]; no new item, no acceptance test or existing assertion changes beyond ADR-0044's (row: Split, CR triage, commit order, wave dispatch).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -433,3 +434,4 @@ Proves: O3
 [#2006]: https://github.com/ELEOptics/rumi/issues/2006
 [#2009]: https://github.com/ELEOptics/rumi/issues/2009
 [#2010]: https://github.com/ELEOptics/rumi/issues/2010
+[#2029]: https://github.com/ELEOptics/rumi/issues/2029
