@@ -1,0 +1,261 @@
+diff --git a/crates/rumi-step/src/ad_probe.rs b/crates/rumi-step/src/ad_probe.rs
+index 9468dfb..e0d0e15 100644
+--- a/crates/rumi-step/src/ad_probe.rs
++++ b/crates/rumi-step/src/ad_probe.rs
+@@ -1159,3 +1159,244 @@ fn q2_print() {
+         unread.len()
+     );
+ }
++
++/// #2001 (census.patch): the census and loop table per originating system.
++///
++/// By entity reference, as ADR-0042's table: each `ADVANCED_FACE`'s surface and each `EDGE_CURVE`'s curve, whatever the
++/// solid. The loop check is `probe`'s (turns, closure, failures) on the analytic faces. Files are not named: the group
++/// is the `FILE_NAME` originating system (the sixth parameter, as `corpus.rs`'s `originating_system` reads it), and
++/// only counts are printed.
++#[derive(Default)]
++struct CensusRow {
++    files: usize,
++    not_parsed: usize,
++    faces: usize,
++    surfaces: std::collections::BTreeMap<String, usize>,
++    edges: usize,
++    curves: std::collections::BTreeMap<String, usize>,
++    solids: usize,
++    all_analytic: usize,
++    analytic_faces: usize,
++    other_faces: usize,
++    loops: usize,
++    /// Closed loops by surface, role and turns.
++    closed: std::collections::BTreeMap<String, usize>,
++    failed_faces: usize,
++    failures: std::collections::BTreeMap<String, usize>,
++    level_dependent: usize,
++    residual: f64,
++    joint_gap: f64,
++    notes: std::collections::BTreeMap<String, usize>,
++}
++
++/// The kind of a surface or curve instance: a complex instance with a B-spline part is a B-spline.
++fn census_kind(ix: Ix, id: u64) -> String {
++    let Some(inst) = ix.get(&id) else {
++        return "(missing)".to_string();
++    };
++    if inst.parts.iter().any(|p| p.name.starts_with("B_SPLINE")) {
++        return "B-spline".to_string();
++    }
++    match name_of(ix, id) {
++        "PLANE" => "plane",
++        "CYLINDRICAL_SURFACE" => "cylinder",
++        "CONICAL_SURFACE" => "cone",
++        "SPHERICAL_SURFACE" => "sphere",
++        "TOROIDAL_SURFACE" => "torus",
++        "LINE" => "LINE",
++        "CIRCLE" => "CIRCLE",
++        "ELLIPSE" => "ELLIPSE",
++        other => return format!("other:{other}"),
++    }
++    .to_string()
++}
++
++fn census_system(file: &part21::File) -> String {
++    file.header
++        .iter()
++        .find(|h| h.name == "FILE_NAME")
++        .and_then(|h| match h.params.get(5) {
++            Some(P::Str(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
++            _ => None,
++        })
++        .unwrap_or_else(|| "(unknown)".to_string())
++}
++
++fn census_add(row: &mut CensusRow, bytes: &[u8]) {
++    row.files += 1;
++    let Ok(file) = part21::parse(bytes) else {
++        row.not_parsed += 1;
++        return;
++    };
++    let ix: HashMap<u64, &Instance> = file.instances.iter().map(|i| (i.id, i)).collect();
++    for inst in &file.instances {
++        let Some(p) = inst.parts.first() else {
++            continue;
++        };
++        match (inst.parts.len(), p.name.as_str()) {
++            (1, "ADVANCED_FACE") => {
++                row.faces += 1;
++                let k = refer(inst.id, &p.params, 2)
++                    .map_or_else(|_| "(unreadable)".to_string(), |s| census_kind(&ix, s));
++                *row.surfaces.entry(k).or_default() += 1;
++            }
++            (1, "EDGE_CURVE") => {
++                row.edges += 1;
++                let k = refer(inst.id, &p.params, 3)
++                    .map_or_else(|_| "(unreadable)".to_string(), |c| census_kind(&ix, c));
++                *row.curves.entry(k).or_default() += 1;
++            }
++            _ => {}
++        }
++    }
++    let Ok(r) = probe(bytes) else {
++        return;
++    };
++    for n in &r.notes {
++        *row.notes.entry(n.clone()).or_default() += 1;
++    }
++    for s in &r.solids {
++        row.solids += 1;
++        row.all_analytic += usize::from(s.all_analytic());
++        row.analytic_faces += s.faces.len();
++        row.other_faces += s.other_faces;
++        for f in &s.faces {
++            row.level_dependent += usize::from(f.level_dependent);
++            if let Some(why) = &f.failure {
++                row.failed_faces += 1;
++                let class: String = why
++                    .split(':')
++                    .take(2)
++                    .collect::<Vec<_>>()
++                    .join(":")
++                    .chars()
++                    .filter(|c| !c.is_ascii_digit() && *c != '#')
++                    .collect();
++                let class = class.split(" residual").next().unwrap_or("").to_string();
++                *row.failures
++                    .entry(format!("{} {class}", f.surface))
++                    .or_default() += 1;
++            }
++            for l in &f.loops {
++                row.loops += 1;
++                if l.residual.is_finite() {
++                    row.residual = row.residual.max(l.residual);
++                }
++                if l.joint_gap.is_finite() {
++                    row.joint_gap = row.joint_gap.max(l.joint_gap);
++                }
++                if l.failure.is_none() {
++                    let vertex = if l.kind == "vertex" { " vertex-loop" } else { "" };
++                    let key = format!(
++                        "{} {} turns=({},{}){vertex}",
++                        f.surface,
++                        if l.outer { "outer" } else { "bound" },
++                        l.turns[0],
++                        l.turns[1]
++                    );
++                    *row.closed.entry(key).or_default() += 1;
++                }
++            }
++        }
++    }
++}
++
++fn census_print_row(system: &str, row: &CensusRow) {
++    let count = |m: &std::collections::BTreeMap<String, usize>, ks: &[&str]| -> usize {
++        ks.iter().map(|k| m.get(*k).copied().unwrap_or(0)).sum()
++    };
++    let list = |m: &std::collections::BTreeMap<String, usize>| {
++        m.iter()
++            .map(|(k, n)| format!("{k} {n}"))
++            .collect::<Vec<_>>()
++            .join(", ")
++    };
++    let pct = |a: usize, b: usize| if b == 0 { 0.0 } else { 100.0 * a as f64 / b as f64 };
++    let analytic = count(
++        &row.surfaces,
++        &["plane", "cylinder", "cone", "sphere", "torus"],
++    );
++    let bs = count(&row.surfaces, &["B-spline"]);
++    let lc = count(&row.curves, &["LINE", "CIRCLE"]);
++    let el = count(&row.curves, &["ELLIPSE"]);
++    let cbs = count(&row.curves, &["B-spline"]);
++    println!(
++        "--- [{system}] files {} (not parsed {}) ---",
++        row.files, row.not_parsed
++    );
++    for (n, k) in &row.notes {
++        println!("  note: {n} x{k}");
++    }
++    println!(
++        "  faces {}; on a plane, cylinder, cone, sphere or torus {analytic} ({:.1}%); B-spline {bs}; other {}",
++        row.faces,
++        pct(analytic, row.faces),
++        row.faces - analytic - bs
++    );
++    println!("  surfaces: {}", list(&row.surfaces));
++    println!(
++        "  edges {}; LINE or CIRCLE {lc} ({:.1}%); ELLIPSE {el}; B-spline {cbs}; other {}",
++        row.edges,
++        pct(lc, row.edges),
++        row.edges - lc - el - cbs
++    );
++    println!("  curves: {}", list(&row.curves));
++    println!(
++        "  periodic analytic faces {} (cylinder {}, torus {}, cone {}, sphere {})",
++        count(&row.surfaces, &["cylinder", "cone", "sphere", "torus"]),
++        count(&row.surfaces, &["cylinder"]),
++        count(&row.surfaces, &["torus"]),
++        count(&row.surfaces, &["cone"]),
++        count(&row.surfaces, &["sphere"])
++    );
++    println!(
++        "  loop check: solids {}; all-analytic {}; analytic faces walked {}, other faces {}; loops {}; failed faces {}; level-dependent faces {}; largest residual {:.1e} mm, joint gap {:.1e} mm",
++        row.solids,
++        row.all_analytic,
++        row.analytic_faces,
++        row.other_faces,
++        row.loops,
++        row.failed_faces,
++        row.level_dependent,
++        row.residual,
++        row.joint_gap
++    );
++    println!("  loops that closed, by surface, role and turns:");
++    for (k, n) in &row.closed {
++        println!("    {k}: {n}");
++    }
++    println!("  failed faces by reason:");
++    for (k, n) in &row.failures {
++        println!("    {k}: {n}");
++    }
++}
++
++/// `RUMI_CENSUS_PATH`: one file or a directory of `.stp`/`.step`; printed per originating system, then in total.
++#[test]
++fn census_print() {
++    let path =
++        std::path::PathBuf::from(std::env::var("RUMI_CENSUS_PATH").expect("RUMI_CENSUS_PATH"));
++    let paths = if path.is_dir() {
++        files(&path)
++    } else {
++        vec![path]
++    };
++    let mut by_system: std::collections::BTreeMap<String, CensusRow> = Default::default();
++    let mut total = CensusRow::default();
++    for p in &paths {
++        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
++        let system = part21::parse(&bytes)
++            .map_or_else(|_| "(not parsed)".to_string(), |f| census_system(&f));
++        census_add(by_system.entry(system).or_default(), &bytes);
++        census_add(&mut total, &bytes);
++    }
++    println!(
++        "census of {} files; closure limit {:e} mm (IMPORT_COOKE); {SAMPLES} samples per edge; files are not named",
++        paths.len(),
++        IMPORT_COOKE.length().value()
++    );
++    for (s, r) in &by_system {
++        census_print_row(s, r);
++    }
++    census_print_row("all systems", &total);
++}
+diff --git a/crates/rumi-step/src/lib.rs b/crates/rumi-step/src/lib.rs
+index 7f0ebdd..96a2963 100644
+--- a/crates/rumi-step/src/lib.rs
++++ b/crates/rumi-step/src/lib.rs
+@@ -3,6 +3,7 @@
+ //! [`part21`] is the one module that knows the file syntax (ADR-0028); everything above it sees
+ //! instances and parameters only.
+ 
++pub mod ad_probe;
+ pub mod geometry;
+ pub mod part21;
+ pub mod pcurve;

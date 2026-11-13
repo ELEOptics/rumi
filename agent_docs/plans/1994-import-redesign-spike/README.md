@@ -19,11 +19,12 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 | -- | -- | -- |
 | `baseline` (built in) | the unpatched scoreboard: `committed_tier_scores` only | #1995 |
 | `q1` | question 1's table | #1996 |
-| `q2` | question 2's loops, areas and case-rule tables | #1997 to #1999 |
-| `seeded` | the 2 x 3 seeded-defect table | #2000 |
-| `census <dir>` | the census and loop table per originating system | #2001 |
+| `q2 [<file>]` | question 2's loops and areas | #1997, #1998 |
+| `cases [<file>]` | the case-rule table: which of the six analytic case rules fire on which faces, at two closure limits | #1999, #2028 |
+| `seeded` | the 2 x 3 seeded-defect table (takes no arguments) | #2000 |
+| `census <dir or file>` | the census and loop table per originating system | #2001 |
 
-`baseline` and `q1` exist so far; the others arrive with their items.
+Every probe above exists: `baseline`, `q1`, `q2`, `cases`, `seeded` and `census`.
 
 `q1` has two switches:
 
@@ -39,6 +40,10 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 - `RUMI_Q2_AREAS=faces` lists every face of an all-analytic solid with its area, `flipped` when its signed integral
   came out negative, and the reason a face is omitted.
 
+`q2` also prints, after the area table, the faces whose loops turn a different number of times at the three quadrature
+levels (`level-dependent faces, <file> solid #<id>: ...`, then a total line); only the levels that agree with the finest
+level's counts go into that face's area. `RUMI_Q2_AREAS=faces` marks such a face `level-dependent` beside `flipped`.
+
 `RUMI_Q2_DUMP=<face id>` prints that face's unwrapped `(u, v)` samples, and `RUMI_Q2_DUMP=levels` the three quadrature
 levels of every face that touches a pole (both for debugging).
 
@@ -46,6 +51,14 @@ The area table pairs a solid with a `.mass.json` entry by face count, then by th
 entry had the solid's face count, `?` when none did). The reader column is `read`, else `read_healed` (as the
 scoreboard), with its area from `rumi_brep::mass`; `refused(<variant>)` when neither reads the file. The whole tier
 takes about two minutes after the first build.
+
+`census` takes a directory of `.stp`/`.step` files or one file (a relative path is fine, taken from where you run it). It
+groups the files by originating system (`FILE_NAME`'s sixth parameter) and prints, per system and in total, ADR-0042's
+census by entity reference (each `ADVANCED_FACE`'s surface, each `EDGE_CURVE`'s curve) and `q2`'s loop check (solids,
+loops that closed by surface, role and turns, failed faces by reason, largest residual and joint gap). It names no
+file, part or geometry: counts only. It reads no records and needs no Gmsh. Calibration on the committed tier is
+`run.sh census fixtures/step/nist` (1278 / 1248 / 30 faces; 3066 / 2919 / 84 / 63 edges) and
+`run.sh census "fixtures/step/Cooke Triplet Barrel Demo.step"` (26 / 18 / 8; 22 / 16 / 0 / 6).
 
 ## The fetched tier
 
