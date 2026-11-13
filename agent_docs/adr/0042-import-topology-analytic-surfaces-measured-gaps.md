@@ -199,8 +199,7 @@ round-off, `ftc_06_rd`: it was a probe defect (face #351, a hemisphere, took its
 count), 2.4e-9 on [areas before][] and 1.1e-12 after.
 
 **The kill check, as the user ruled on it.** On [areas before][] the check fired formally on 6 of 21 solids. The user:
-"I don't think the kill signal applies here, and the errors here are small" (2026-11-12). After #2027 it fires on 5,
-all at round-off. The case-rule count reads "falls away" three ways ([cases][]): *user* (Green at most the reader's, or
+"I don't think the kill signal applies here, and the errors here are small" (2026-11-12). After #2027 it fires on 5: 4 at round-off and `stc_09` at 2.3e-12, under the bar. The case-rule count reads "falls away" three ways ([cases][]): *user* (Green at most the reader's, or
 Green within round-off 1e-12, or both under the solid's scoreboard bar), *no-bar* (the same without the bar clause) and
 *strict* (Green at most the reader's):
 

@@ -97,7 +97,7 @@ def loops_at(q2: str, limit: float):
             continue
         vals = [num(v) for v in re.findall(r"(?:res|gap)=(\S+?)(?:\s|\])", l)]
         vals += [num(v) for v in re.findall(r"(?:residual|gap) (\S+) mm", l)]
-        other = re.search(r"fail(?:ed|ure)?:?\s*(?!not closed|edges do not meet)(.+)", l, re.I)  # FAIL, FAILED: too
+        other = re.search(r"FAIL(?:ED)?:? (?!not closed|edges do not meet)", l)  # FAIL and FAILED:; not the two closure messages
         if any(v > limit or math.isnan(v) for v in vals) or other:
             bad += 1
             notes.append(l.strip()[:200])
