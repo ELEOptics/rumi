@@ -62,6 +62,9 @@ pub struct Face {
     pub area: Option<Result<f64, String>>,
     /// The signed integral came out negative: the loops run against the face's sense (the shell-wide repair is not redone).
     pub flipped: bool,
+    /// The loops' turn counts differ between the area's quadrature levels: only the levels with the finest level's counts
+    /// went into the area.
+    pub level_dependent: bool,
 }
 
 /// One `MANIFOLD_SOLID_BREP`.
@@ -433,7 +436,7 @@ fn face_area(
     sid: u64,
     same_sense: bool,
     bounds: &[u64],
-) -> Result<f64, String> {
+) -> Result<(f64, bool), String> {
     let mut q = g.quadric(sid).map_err(|e| format!("surface: {e}"))?;
     if matches!(q.shape, Shape::Torus(..)) {
         // Put the tube angle's cut opposite the loops' circular mean, so a band across the default cut at pi is not
@@ -449,6 +452,7 @@ fn face_area(
     }
     let sign = if same_sense { 1.0 } else { -1.0 };
     let mut level = [0.0; 3];
+    let mut turns: Vec<Vec<[i64; 2]>> = vec![Vec::new(); AREA_LEVELS.len()];
     for (k, &n) in AREA_LEVELS.iter().enumerate() {
         let loops = face_loops_n(g, ix, &q, bounds, n);
         if let Some(l) = loops.iter().find(|l| l.failure.is_some()) {
@@ -457,6 +461,7 @@ fn face_area(
         if matches!(q.shape, Shape::Torus(..)) && loops.iter().any(|l| l.turns[1] != 0) {
             return Err("loop turns around the tube: not measured".into());
         }
+        turns[k] = loops.iter().map(|l| l.turns).collect();
         let net: i64 = loops.iter().map(|l| l.turns[0]).sum();
         if net.abs() > 1 {
             return Err(format!("net turn {net} about the axis"));
@@ -502,18 +507,23 @@ fn face_area(
             );
         }
     }
-    // A loop through both poles whose jump in `u` is exactly pi (a hemisphere) unwraps either way, so the signed area of
-    // the two hemispheres flips between levels at equal magnitude: match the finest level's sign before extrapolating.
-    for k in 0..2 {
-        if level[k] * level[2] < 0.0
-            && (level[k].abs() - level[2].abs()).abs() <= 1e-2 * level[2].abs()
-        {
-            level[k] = -level[k];
+    // A level whose loops turn a different number of times measures another loop (a pole-touching loop can unwrap either
+    // way), so only the levels that agree with the finest go into the extrapolation. The finest has the most samples
+    // near a pole.
+    let agree = |k: usize| turns[k] == turns[2];
+    let dependent = !agree(0) || !agree(1);
+    let area = match (agree(0), agree(1)) {
+        (true, true) => {
+            let a1 = (4.0 * level[1] - level[0]) / 3.0;
+            let a2 = (4.0 * level[2] - level[1]) / 3.0;
+            (16.0 * a2 - a1) / 15.0
         }
-    }
-    let a1 = (4.0 * level[1] - level[0]) / 3.0;
-    let a2 = (4.0 * level[2] - level[1]) / 3.0;
-    Ok((16.0 * a2 - a1) / 15.0)
+        (false, true) => (4.0 * level[2] - level[1]) / 3.0,
+        // Steps 512 and 2048 are a factor 4 apart: the error is even in the step, so the weights are 16 and 1.
+        (true, false) => (16.0 * level[2] - level[0]) / 15.0,
+        (false, false) => level[2],
+    };
+    Ok((area, dependent))
 }
 
 /// Probes every `MANIFOLD_SOLID_BREP` of a Part 21 file.
@@ -601,6 +611,7 @@ pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
                 failure: None,
                 area: None,
                 flipped: false,
+                level_dependent: false,
             };
             match (g.quadric(sid), refs(f, ps, 1)) {
                 (Ok(q), Ok(bounds)) => {
@@ -626,7 +637,8 @@ pub fn probe(bytes: &[u8]) -> Result<FileReport, Error> {
                     continue;
                 }
                 match face_area(&g, ix, sid, face.same_sense, &bounds) {
-                    Ok(signed) => {
+                    Ok((signed, dependent)) => {
+                        face.level_dependent = dependent;
                         face.flipped = signed < 0.0;
                         face.area = Some(Ok(signed.abs()));
                     }
@@ -1079,6 +1091,32 @@ fn q2_print() {
         println!("  {k}: {n}");
     }
     print_areas(&area);
+    let mut dependent_total = (0, std::collections::HashSet::new());
+    for (label, r) in &reports {
+        for s in r.solids.iter().filter(|s| s.all_analytic()) {
+            let list: Vec<String> = s
+                .faces
+                .iter()
+                .filter(|f| f.level_dependent)
+                .map(|f| format!("#{} {}", f.id, f.surface))
+                .collect();
+            if !list.is_empty() {
+                println!(
+                    "  level-dependent faces, {label} solid #{}: {}: {}",
+                    s.id,
+                    list.len(),
+                    list.join(", ")
+                );
+                dependent_total.0 += list.len();
+                dependent_total.1.insert((label.clone(), s.id));
+            }
+        }
+    }
+    println!(
+        "--- level-dependent faces (loop turn counts differ between area levels; only levels with the finest's counts used): {} faces in {} solids ---",
+        dependent_total.0,
+        dependent_total.1.len()
+    );
     if std::env::var("RUMI_Q2_AREAS").as_deref() == Ok("faces") {
         println!(
             "--- per-face areas (absolute, mm^2; flipped = the signed integral was negative) ---"
@@ -1098,7 +1136,12 @@ fn q2_print() {
                             Some(Err(e)) => format!("omitted: {e}"),
                             None => "-".to_string(),
                         },
-                        if f.flipped { "flipped" } else { "" },
+                        match (f.flipped, f.level_dependent) {
+                            (true, true) => "flipped level-dependent",
+                            (true, false) => "flipped",
+                            (false, true) => "level-dependent",
+                            (false, false) => "",
+                        },
                         f.loops.iter().map(loop_str).collect::<Vec<_>>().join(" ")
                     );
                 }
