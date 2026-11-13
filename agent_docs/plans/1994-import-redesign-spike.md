@@ -91,7 +91,7 @@ Demo: `run.sh q1` prints O1's table at `BASE`. Proves: O1
 | [#2019] | `q1.patch`: faces and moved vertices keyed by solid (CR [#2016]); no-gate count split by moved vertices ([#2012]); edge-only chord count ([#2013]); closure limit printed, label `fitted periodic loops` ([#2014]); `RUMI_Q1_COOKE_ONLY=1` only ([#2015]) | one item because all five are print changes in one patch and need one 9-minute re-run; considered five items | `<folder>/q1.patch` | O1 re-run | [#2018] |
 | [#2023] | `run.sh` applies with `GIT_CEILING_DIRECTORIES` ([#2020]); `q1.patch` prints closure limit `none` for no loops or no ceiling ([#2021]) and drops `largest_edge` ([#2022]) | one item because the three are one line each in two files and need one re-run; considered three items | `<folder>/run.sh`, `<folder>/q1.patch` | O1 re-run | |
 
-### M2: Question 2, the seeded defects and the Verdict GitHub: `P1994 M2: Question 2 and Verdict`
+### M2: Question 2, the seeded defects and the Verdict ✅ done 2026-11-13 GitHub: `P1994 M2: Question 2 and Verdict`
 
 Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's and O5's tables; ADR-0042's Verdict
 (O5's census per originating system included) and the escalation. Proves: O2, O3, O5, O4
@@ -186,6 +186,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   round 2, 3.
 - 2026-11-13 orchestrator: review M2 round 3: 0 blocking, CRs [#2024], [#2025], [#2026], [#2032], [#2044] resolved; 1 backlog
   (the last path in a panic, `cases.patch`), pulled into M2 as [#2049]. Breaker counts: 9, 3, 1.
+- 2026-11-13 orchestrator: review M2 round 4: 0 findings, nothing pulled in; all CRs resolved. M2 ticked; the demo is the user's
+  (O4's oracle is `user`).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
