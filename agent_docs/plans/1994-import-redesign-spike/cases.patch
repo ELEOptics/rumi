@@ -288,7 +288,7 @@ index 3c668bf..ae07d6d 100644
 +    let cooke_mm = IMPORT_COOKE.length().value();
 +    for p in &paths {
 +        let label = p.file_stem().unwrap().to_string_lossy().into_owned();
-+        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
++        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("read error: {e}"));
 +        let declared = declared_uncertainty(&bytes);
 +        let limits = [cooke_mm, declared.unwrap_or(cooke_mm)];
 +        // The reader runs on the same terms as the scoreboard; its rule counters are read at once.
