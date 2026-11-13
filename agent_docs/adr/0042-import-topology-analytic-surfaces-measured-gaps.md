@@ -135,6 +135,198 @@ are all analytic, computed from the unwrapped loops and compared with the area O
 - Revisit if the spike's numbers contradict the Decision, or if a corpus of other CAD systems' exports shows mostly
   B-spline faces.
 
+## Verdict
+
+The spike ran (plan [#1994], roadmap row AD). This ADR stays `proposed`: the Verdict is the numbers and their reading,
+and the user's answers (part 3 go or drop; parts 1 and 2 go, drop, or the question 3 row first; R5's bar) are asked on
+one escalation and recorded in the plan's Change log. Every figure below cites the issue comment that printed it;
+nothing is from memory.
+
+- **Runs:** 2026-11-12 and 2026-11-13, Isaacs-MacBook-Pro, `BASE` `e1450ff74d62f5ff2eb54475d8269af4d320e6ee`, Gmsh 4.15.2
+  (OCCT is the oracle through it), the 33 fetched NIST files (all sha256 match `fixtures/corpus.toml`) and the Cooke.
+- **Commands**, each `agent_docs/plans/1994-import-redesign-spike/run.sh <name>` ([`run.sh`][run.sh] exports `BASE` with
+  `git archive` into `$TMPDIR` and applies the folder's patches there): `baseline` ([baseline][]), `q1`
+  ([q1 table][], [q1 re-run][]), `q2` ([loops][], [loops units][], [areas][]), `cases` ([cases][]), `seeded`
+  ([seeded][]), `census` ([census][]). Sources: [`q1.patch`][q1.patch], [`ad_probe.rs`][ad_probe.rs],
+  [`cases.patch`][cases.patch], [`seed.py`][seed.py], [`census.patch`][census.patch].
+- **Baseline:** the unpatched scoreboard reproduces the roadmap's Facts: 24 matched, 0 mismatched, 8 refused, 1
+  OCCT-refused, a healed column of 6 ([baseline][]).
+
+### Question 1: part 3, gaps measured and not gated
+
+From [q1 table][] (counts unchanged on [q1 re-run][]):
+
+| Count | Files |
+| -- | -- |
+| Matched by `read` today | 24 of 32 |
+| `read` refuses and `read_healed` (no ceiling) matches: the healed column | 6: `ctc_04_ap242-e1`, `ctc_05_ap242-e1`, `ftc_06_ap242-e2`, `ftc_11_ap242-e2`, `stc_07`, `stc_10` |
+| `read_healed` matches, nothing moved (the count that reads with no gate and no healing) | 29 |
+| `read_healed` matches, healing moved a vertex (named healed, not ungated) | 1: `ftc_11_ap242-e2`, 20 vertices moved, largest 3.75e-3 mm |
+| Not read by either: `ctc_02_ap203` (`Unsupported`), `ctc_02_ap242-e2` (`Nurbs`), and `ftc_08_ap242-e1-tg` (OCCT refused) | 3 |
+
+**Matched files over `MESH_CHORD` (1e-2 mm):** 3 of the 24 today, by largest widened edge: `ctc_02_rc` 3.86e-2 mm,
+`ftc_07_ap242-e2` 3.46e-2, `ctc_05_rd` 1.82e-2 (the three of AA's Facts, edge-only and edge-or-vertex alike). Of the
+healed column, 4 of 6: `ftc_06_ap242-e2` 2.55e-1, `ctc_04_ap242-e1` 5.06e-2, `ctc_05_ap242-e1` 2.07e-2,
+`ftc_11_ap242-e2` 1.40e-2; `stc_07` (5.19e-3) and `stc_10` (5.98e-3) are under. A mesher gate at the default chord
+would refuse 3 files that match today and 4 of the 6 that part 3 adds: 7 of the 30. The largest closure gap of any
+fitted periodic loop is 2.6e-4 mm on a matched file (`ctc_05_rd`) and 1.0e-5 mm on the healed column (`stc_10`),
+orders below the edge widenings above.
+
+**The Cooke** ([q1 table][]): at `IMPORT_COOKE` nothing widens, so part 3 changes none of its 26 faces. At
+`IMPORT_BOOLEAN`, `read_healed` widens one edge by 1.25e-3 mm (under the chord); part 3 would put a report entry on
+the two faces either side of it, solid 3's faces 0 and 1. Their geometry does not change.
+
+**Reading.** Part 3's own kill criterion needs a seeded defect that passes both question 2's checks and the gate; none
+does (below). The count is a measurement of `read_healed`, which is part 3 without its report: it is not a run of part
+3. Two limits. Without healing, `ftc_11_ap242-e2` does not close: 11 of its 42 faces have loops over `IMPORT_COOKE`
+(2.5e-3 to 3.75e-3 mm), and its case B loops close at the file's declared 5e-3 ([loops][], [cases][]). And the gap measure
+detected neither seeded defect (below): what flagged them is question 2's area stage, which is part 2's, not part 3's.
+
+### Question 2: parts 1 and 2, analytic surfaces
+
+**Loops** ([loops][], units corrected on [loops units][]; `IMPORT_COOKE` as the closure limit): 34 files, 37 solids, 22
+of them all-analytic, 7707 analytic faces and 10210 loops. Every loop that closed has a turn count of -1, 0 or +1.
+11 faces fail, all in `ftc_11_ap242-e2`, the file above (10 not closed, 1 edges not meeting). The Cooke: 5 solids, 2
+all-analytic, 18 analytic faces and 8 other, 34 loops of which 18 make a turn, none at a pole, none failed, largest
+residual 6.2e-14 mm.
+
+**Areas** ([areas][], after #2027; Green's theorem on the unwrapped loops against `.mass.json`): 22 all-analytic solids,
+21 measured, 1 not measured (`ftc_11_ap242-e2`). Green's residual: median 4.5e-11, worst 4.5e-8 (`ctc_04_rd`, where the
+reader's is 6.0e-8). 8 above the scoreboard's 1e-10. Worse than the reader: 5 solids, all at round-off (Green 2.5e-15
+to 2.3e-12). Where the reader refuses and Green is above 1e-10: 0. #2027 removed the one worse-than-reader solid above
+round-off, `ftc_06_rd`: it was a probe defect (face #351, a hemisphere, took its area from a level with the wrong turn
+count), 2.4e-9 on [areas before][] and 1.1e-12 after.
+
+**The kill check, as the user ruled on it.** On [areas before][] the check fired formally on 6 of 21 solids. The user:
+"I don't think the kill signal applies here, and the errors here are small" (2026-11-12). After #2027 it fires on 5,
+all at round-off. The case-rule count reads "falls away" three ways ([cases][]): *user* (Green at most the reader's, or
+Green within round-off 1e-12, or both under the solid's scoreboard bar), *no-bar* (the same without the bar clause) and
+*strict* (Green at most the reader's):
+
+| Rule | Faces | On measured solids (at `IMPORT_COOKE`) | Closure at `IMPORT_COOKE` (user / no-bar / strict) | Closure at the declared uncertainty (same) |
+| -- | -- | -- | -- | -- |
+| torus fillet | 365 | 149 | falls away / falls away / stays | falls away / falls away / stays |
+| apex cone | 502 | 126 | falls away / falls away / falls away | falls away / falls away / falls away |
+| seamless cylinder | 437 | 234 | falls away / falls away / stays | falls away / falls away / stays |
+| seamless torus | 24 | 14 | falls away / falls away / falls away | falls away / falls away / falls away |
+| case A | 172 | 144 | falls away / falls away / stays | falls away / falls away / stays |
+| case B | 692 | 289 | stays / stays / stays | falls away / falls away / stays |
+
+Kill check: **no kill** under the user and no-bar readings, 5 of 6 rules fall away at `IMPORT_COOKE` and 6 of 6 at the
+declared uncertainty (half is 3). Under the strict reading it **is a kill** at both limits, 2 of 6. The solids that make
+the strict reading fire are the 5 at round-off, the case the user ruled not a kill. This Verdict reads the kill check as
+not fired, and says the strict count is 2.
+
+**What the numbers do not show.** A separate review of #1999 ([review inputs][], 2026-11-13) found the result holds with
+caveats; on 21 of 22 all-analytic solids closed-form unwrapping reproduces OCCT's area to 4.5e-8 or better, and the kill
+check does not fire under any reading with a round-off floor. Its seven caveats, each as it stands after #2027 and #2028:
+
+1. **The strict "0 of 6" was a probe defect** (CR #2025, #2027): face #351 of `ftc_06_rd`. After the fix the strict
+   reading is 2 of 6, and 5 of 6 with a round-off floor and no bar clause (6 of 6 at the declared uncertainty).
+2. **The pole rules are replaced, not removed.** On loops through a pole the turn count depends on the sampling: 39
+   apex-cone and case-A faces in 4 solids change turn count between quadrature levels (`ctc_04_ap242-e1` 18,
+   `ctc_04_rd` 14, `ftc_06_ap242-e2` 6, `ftc_06_rd` 1; [areas][]). Part 2's "fixed by continuity, an integer test" is
+   not well defined at a pole, so parts 1 and 2 still need a pole-row trim for the apex cone and case A. What goes is
+   detecting them by sampling.
+3. **Case B's "stays" is about one file, not the rule.** It stays at `IMPORT_COOKE` only because of
+   `ftc_11_ap242-e2`, a vertex gap (part 3) of 3.75e-3 mm against a declared uncertainty of 5e-3 mm; judged at the
+   declared value, case B falls away (692 of 692 close). Case B has no code of its own (CR #1807), so its count is
+   where the fitted branch sees `u = 0` inside the unwrapped arc.
+4. **The six verdicts are not six measurements.** A loop that closes in 3D closes after unwrapping by construction, so
+   the loop check cannot detect a rule that is needed; the area check works per solid, and of the 2192 rule-and-face
+   firings at `IMPORT_COOKE` (the sum of the table's Faces column), 956 are on measured solids and 1236 (56%) have no
+   area comparison (the review counted 1256 of 2226 before #2028). The 21 measured solids are about 8 distinct parts
+   plus the Cooke's two. On `ctc_04_rd`, "Green at most the reader" may be two errors of opposite sign (unconfirmed:
+   about -0.061 mm² on three pole-vertex sphere faces). "5 of 6 fall away" is one observation over the corpus, not a
+   test per rule.
+5. **"Both under the bar" means under 1%.** The 1e-2 bar of a solid with a curved pcurve would pass a 1% area error.
+   The data are far inside it (worst 4.5e-8), so "the errors are small" holds on the data, not on the clause; the
+   no-bar column removes the clause and the verdicts do not change.
+6. **The seam rules depend on question 3.** The seamless cylinder and torus fall away for closure and area, but whether
+   `rumi-brep` and the mesher can do without the seam edge is this ADR's question 3, which row AD leaves out. Until
+   it is run, those two rules fall away in the probe and are still needed in the code.
+7. **The probe has case logic of its own:** the tube cut by circular mean, pole inheritance, the pole constants, an
+   apex inferred from the net turn, and the hemisphere fix. So the spike shows that closed-form unwrapping reproduces
+   the areas, not that it needs no case logic: the cases that remain sit at poles and period cuts.
+
+**Not run (the row leaves them out):** question 3 (the mesher cutting a full-turn face on its sampled boundary, face and
+edge counts against OCCT's) and `triplet`'s mass residual with exact trims; both need prototype edits to
+`rumi-mesh-surf`, `rumi-brep` and `rumi-nurbs`. And a pcurve one period off, as an argument: no file carries a pcurve
+(the reader reads none), so none can be a period off, and part 2 recomputes the period; the same 3D points lie on
+either period, so no gap measure would flag it.
+
+**The Cooke.** Parts 1 and 2 change its 18 analytic faces and leave its 8 B-spline faces, the optical faces among them,
+alone ([loops][]): 9 cylinder and cone faces whose loop pair makes a full turn (entity ids #245 of solid #297, #248
+of #298, and #251, #253, #255, #257, #259, #261, #263 of #299: the seam is where part 1 and question 3 act) and 9
+planes (#246 and #247, #252 to #264 even; their circle trims are recomputed, not fitted). Parts 1 and 2 change none
+of the other 8.
+
+### The seeded defects (O3)
+
+From [seeded][] on `nist_ftc_11_asme1_rb` (6 faces, the smallest committed-tier file with a cylinder beside a plane):
+
+| Defect | Gap over the chord (part 3) | Question 2 at `IMPORT_COOKE` | Question 2 at the declared 1e-2 mm | OCCT comparison |
+| -- | -- | -- | -- | -- |
+| plane face #115 given its neighbour's cylinder #72 | refused (`Unsupported`, cylinder #72) | flagged | flagged | flagged |
+| `ORIENTED_EDGE` #81 of face #95's outer bound, `.F.` to `.T.` | not flagged (widening 0) | flagged | flagged | not flagged |
+
+Question 2 flags both without a record: the first as a face with area 0 whose loops turn -1 and +1; the second as a
+face omitted for a net turn of 2 (outer and inner loops both +1). Loop closure alone flags neither (it is closed in
+3D); both flags come from the area stage, and `read_healed` reads the flipped copy without complaint. No defect is
+flagged by neither the gap nor question 2, so part 3's kill criterion does not fire. But the gap flagged neither
+copy by measurement; if part 3 is built without question 2's turn and area check, the flipped copy passes the reader
+and the gate, and nothing in either flags it. The first copy was refused by both readers on the cylinder
+(`Unsupported`), which is a refusal, not a gap or a loop flag; with part 1 the cylinder is a supported surface, and the
+check then rests on question 2's flag.
+
+### Beyond NIST (O5)
+
+From [census][] (calibration first: the 8 committed NIST files and the Cooke reproduce this ADR's table, 1278 / 1248 /
+30 faces and 26 / 18 / 8, so no stop). The user's exports are 4 SolidWorks files, named by system only:
+
+| System | Files | Faces | Analytic | Edges | `LINE` or `CIRCLE` | B-spline edges | Loops | Failed | Largest residual |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| SolidWorks 2009 | 1 | 162 | 162 (100%) | 912 | 475 (52.1%) | 437 | 0 (no solid) | 0 | none walked |
+| SolidWorks 2014 | 1 | 165 | 165 (100%) | 731 | 424 (58.0%) | 307 | 236 | 0 | 8.4e-14 mm |
+| SolidWorks 2018 | 2 | 125 | 121 (96.8%) | 688 | 342 (49.7%) | 346 | 203 | 0 | 3.9e-13 mm |
+| All | 4 | 452 | 448 (99.1%) | 2331 | 1241 (53.2%) | 1090 | 439 | 0 | 3.9e-13 mm |
+
+- 99.1% of the faces are analytic (NIST 97.7%) and none of the 439 loops fails, so the revisit clause (a corpus that
+  is mostly B-spline faces) does not apply to this sample.
+- 46.8% of the edges are B-spline curves (NIST 2.1%), on analytic faces too. The probe inverts sampled points and does not
+  depend on the curve type; the reader cannot assume an edge on an analytic face is a `LINE` or a `CIRCLE`.
+- Seams and full turns are rare in these files: every cylinder loop has no turn (the exports cut cylinders at the
+  seam), and 5 cone loops make a full turn. The cases parts 1 and 2 address hardly occur here.
+- One system, four files, one of them with no solid: a sample, not a statistic.
+
+### Reading per part
+
+| Part | What the numbers support | What they do not |
+| -- | -- | -- |
+| 3 | 30 of 32 match with no ceiling (29 with nothing moved), against 24 today; 7 of those 30 carry a widened gap over `MESH_CHORD`; no kill | The gap measure caught neither seeded defect; `ftc_11_ap242-e2` needs 20 vertices moved by at most 3.75e-3 mm or a loop limit of 5e-3; `tests/gap.rs` and `off_surface_edges_widen_within_the_uncertainty` change (ADR-0011) |
+| 1 and 2 | No kill under the user and no-bar readings; closed-form areas within 4.5e-8 on 21 solids; 99.1% analytic faces beyond NIST | Strict kill (2 of 6); poles keep a row; the seam rules wait on question 3; 56% of firings are on unmeasured solids; the probe carries case logic; the sample beyond NIST has hardly any seams |
+
+R5's bar: 24 of 32 (75%) matched today; with part 3 the healed column becomes the read, 30 of 32 (94%), 29 (91%) with
+nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 (81%) under ADR-0041.
+
 [#1770]: https://github.com/ELEOptics/rumi/issues/1770
 [#1947]: https://github.com/ELEOptics/rumi/issues/1947
 [#1949]: https://github.com/ELEOptics/rumi/issues/1949
+[#1994]: https://github.com/ELEOptics/rumi/issues/1994
+[baseline]: https://github.com/ELEOptics/rumi/issues/1995#issuecomment-6831455913
+[q1 table]: https://github.com/ELEOptics/rumi/issues/2019#issuecomment-6836849555
+[q1 re-run]: https://github.com/ELEOptics/rumi/issues/2023#issuecomment-6837936220
+[loops]: https://github.com/ELEOptics/rumi/issues/1997#issuecomment-6839682396
+[loops units]: https://github.com/ELEOptics/rumi/issues/1997#issuecomment-6840738654
+[areas before]: https://github.com/ELEOptics/rumi/issues/1998#issuecomment-6840738350
+[areas]: https://github.com/ELEOptics/rumi/issues/2027#issuecomment-6845600613
+[cases]: https://github.com/ELEOptics/rumi/issues/2028#issuecomment-6846233720
+[seeded]: https://github.com/ELEOptics/rumi/issues/2000#issuecomment-6846622997
+[census]: https://github.com/ELEOptics/rumi/issues/2001#issuecomment-6846942984
+[review inputs]: https://github.com/ELEOptics/rumi/issues/2002#issuecomment-6845381623
+[run.sh]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/run.sh
+[q1.patch]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/q1.patch
+[ad_probe.rs]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/ad_probe.rs
+[cases.patch]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/cases.patch
+[seed.py]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/seed.py
+[census.patch]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/census.patch
