@@ -147,6 +147,7 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   pulled in), round 2 3 (0 + 3).
 - 2026-11-12 orchestrator: review M1 round 3: 0 blocking, nothing pulled in; CRs [#2007], [#2016], [#2017] resolved. M1
   ticked; the demo is the user's (O1's acceptance is a manual re-run).
+- 2026-11-12 M1 demo (user): "Go, start M2".
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
