@@ -179,8 +179,9 @@ the two faces either side of it, solid 3's faces 0 and 1. Their geometry does no
 **Reading.** Part 3's own kill criterion needs a seeded defect that passes both question 2's checks and the gate; none
 does (below). The count is a measurement of `read_healed`, which is part 3 without its report: it is not a run of part
 3. Two limits. Without healing, `ftc_11_ap242-e2` does not close: 11 of its 42 faces have loops over `IMPORT_COOKE`
-(2.5e-3 to 3.75e-3 mm), and its case B loops close at the file's declared 5e-3 ([loops][], [cases][]). And the gap measure
-detected neither seeded defect (below): what flagged them is question 2's area stage, which is part 2's, not part 3's.
+(2.5e-3 to 3.75e-3 mm), and its case B loops close at the file's declared 5e-3 ([loops][], [cases][]). And on the seeded
+defects (below) the widening misses the flipped copy; part 3's loop-closure distance flags it (201 mm), and question 2's area stage
+flags both copies.
 
 ### Question 2: parts 1 and 2, analytic surfaces
 
@@ -192,8 +193,8 @@ residual 6.2e-14 mm.
 
 **Areas** ([areas][], after #2027; Green's theorem on the unwrapped loops against `.mass.json`): 22 all-analytic solids,
 21 measured, 1 not measured (`ftc_11_ap242-e2`). Green's residual: median 4.5e-11, worst 4.5e-8 (`ctc_04_rd`, where the
-reader's is 6.0e-8). 8 above the scoreboard's 1e-10. Worse than the reader: 5 solids, all at round-off (Green 2.5e-15
-to 2.3e-12). Where the reader refuses and Green is above 1e-10: 0. #2027 removed the one worse-than-reader solid above
+reader's is 6.0e-8). 8 above the scoreboard's 1e-10. Worse than the reader: 5 solids, 4 at round-off (≤1e-12) and
+`stc_09` at 2.3e-12, under the bar (Green 2.5e-15 to 2.3e-12). Where the reader refuses and Green is above 1e-10: 0. #2027 removed the one worse-than-reader solid above
 round-off, `ftc_06_rd`: it was a probe defect (face #351, a hemisphere, took its area from a level with the wrong turn
 count), 2.4e-9 on [areas before][] and 1.1e-12 after.
 
@@ -214,7 +215,7 @@ Green within round-off 1e-12, or both under the solid's scoreboard bar), *no-bar
 
 Kill check: **no kill** under the user and no-bar readings, 5 of 6 rules fall away at `IMPORT_COOKE` and 6 of 6 at the
 declared uncertainty (half is 3). Under the strict reading it **is a kill** at both limits, 2 of 6. The solids that make
-the strict reading fire are the 5 at round-off, the case the user ruled not a kill. This Verdict reads the kill check as
+the strict reading fire are the 3 solids behind measured firings, at round-off, the case the user ruled not a kill. This Verdict reads the kill check as
 not fired, and says the strict count is 2.
 
 **What the numbers do not show.** A separate review of #1999 ([review inputs][], 2026-11-13) found the result holds with
@@ -265,19 +266,20 @@ of the other 8.
 
 From [seeded][] on `nist_ftc_11_asme1_rb` (6 faces, the smallest committed-tier file with a cylinder beside a plane):
 
-| Defect | Gap over the chord (part 3) | Question 2 at `IMPORT_COOKE` | Question 2 at the declared 1e-2 mm | OCCT comparison |
-| -- | -- | -- | -- | -- |
-| plane face #115 given its neighbour's cylinder #72 | refused (`Unsupported`, cylinder #72) | flagged | flagged | flagged |
-| `ORIENTED_EDGE` #81 of face #95's outer bound, `.F.` to `.T.` | not flagged (widening 0) | flagged | flagged | not flagged |
+| Defect | Widening over the chord | Loop-closure distance over the chord | Question 2 at `IMPORT_COOKE` | Question 2 at the declared 1e-2 mm | OCCT comparison |
+| -- | -- | -- | -- | -- | -- |
+| plane face #115 given its neighbour's cylinder #72 | refused (`Unsupported`, cylinder #72) | refused (same) | flagged | flagged | flagged |
+| `ORIENTED_EDGE` #81 of face #95's outer bound, `.F.` to `.T.` | not flagged (0) | flagged (201 mm) | flagged | flagged | not flagged |
 
-Question 2 flags both without a record: the first as a face with area 0 whose loops turn -1 and +1; the second as a
-face omitted for a net turn of 2 (outer and inner loops both +1). Loop closure alone flags neither (it is closed in
-3D); both flags come from the area stage, and `read_healed` reads the flipped copy without complaint. No defect is
-flagged by neither the gap nor question 2, so part 3's kill criterion does not fire. But the gap flagged neither
-copy by measurement; if part 3 is built without question 2's turn and area check, the flipped copy passes the reader
-and the gate, and nothing in either flags it. The first copy was refused by both readers on the cylinder
-(`Unsupported`), which is a refusal, not a gap or a loop flag; with part 1 the cylinder is a supported surface, and the
-check then rests on question 2's flag.
+Question 2 flags both without a record: the first as a face whose two loops turn in opposite directions (-1 and +1) and
+cancel to a zero area, which the probe does not implement as such (it flags the face when the signed area comes out
+negative, `flipped = signed < 0.0`, and the cancelled value is round-off); the second as a face omitted for a net turn of
+2 (outer and inner loops both +1). Question 2's own loop-closure check flags neither (each loop is closed in 3D); both
+flags come from the area stage. Part 3's report holds the loop-closure distance as well as the widening (above): the
+flipped copy's three fitted periodic loops close 201 mm apart, which flags it, and the widening of 0 does not. The
+first copy was refused by both readers on the cylinder (`Unsupported`), which is a refusal, not a gap or a loop flag;
+with part 1 the cylinder is a supported surface, and the check then rests on question 2's flag. No defect is flagged by
+neither part 3's gap measures nor question 2, so part 3's kill criterion does not fire.
 
 ### Beyond NIST (O5)
 
@@ -303,7 +305,7 @@ From [census][] (calibration first: the 8 committed NIST files and the Cooke rep
 
 | Part | What the numbers support | What they do not |
 | -- | -- | -- |
-| 3 | 30 of 32 match with no ceiling (29 with nothing moved), against 24 today; 7 of those 30 carry a widened gap over `MESH_CHORD`; no kill | The gap measure caught neither seeded defect; `ftc_11_ap242-e2` needs 20 vertices moved by at most 3.75e-3 mm or a loop limit of 5e-3; `tests/gap.rs` and `off_surface_edges_widen_within_the_uncertainty` change (ADR-0011) |
+| 3 | 30 of 32 match with no ceiling (29 with nothing moved), against 24 today; 7 of those 30 carry a widened gap over `MESH_CHORD`; no kill | The widening missed the flipped copy and the loop-closure distance flagged it (201 mm); the surface copy was refused, not measured; `ftc_11_ap242-e2` needs 20 vertices moved by at most 3.75e-3 mm or a loop limit of 5e-3; `tests/gap.rs` and `off_surface_edges_widen_within_the_uncertainty` change (ADR-0011) |
 | 1 and 2 | No kill under the user and no-bar readings; closed-form areas within 4.5e-8 on 21 solids; 99.1% analytic faces beyond NIST | Strict kill (2 of 6); poles keep a row; the seam rules wait on question 3; 56% of firings are on unmeasured solids; the probe carries case logic; the sample beyond NIST has hardly any seams |
 
 R5's bar: 24 of 32 (75%) matched today; with part 3 the healed column becomes the read, 30 of 32 (94%), 29 (91%) with
@@ -321,7 +323,7 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [areas before]: https://github.com/ELEOptics/rumi/issues/1998#issuecomment-6840738350
 [areas]: https://github.com/ELEOptics/rumi/issues/2027#issuecomment-6845600613
 [cases]: https://github.com/ELEOptics/rumi/issues/2028#issuecomment-6846233720
-[seeded]: https://github.com/ELEOptics/rumi/issues/2000#issuecomment-6846622997
+[seeded]: https://github.com/ELEOptics/rumi/issues/2000#issuecomment-6859231731
 [census]: https://github.com/ELEOptics/rumi/issues/2001#issuecomment-6846942984
 [review inputs]: https://github.com/ELEOptics/rumi/issues/2002#issuecomment-6845381623
 [run.sh]: https://github.com/ELEOptics/rumi/blob/f1c2f9ef72a18e76b3e952278cf066609b0200ed/agent_docs/plans/1994-import-redesign-spike/run.sh

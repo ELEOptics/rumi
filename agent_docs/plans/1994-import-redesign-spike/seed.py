@@ -2,7 +2,7 @@
 """Plan #1994, item #2000: the seeded defects.
 
     seed.py make <original.stp> <workdir>   write the two seeded copies under <workdir>
-    seed.py table <original.stp> <workdir>  parse the logs seeded.cmd left in <workdir> and print the 2 x 3 table
+    seed.py table <original.stp> <workdir>  parse the logs seeded.cmd left in <workdir> and print the table
 
 Two defects a STEP file can carry with the 3D gap zero (every edge keeps its curve and its vertices), made by editing
 the smallest committed-tier file with a cylinder beside a plane, nist_ftc_11_asme1_rb:
@@ -72,17 +72,20 @@ def num(s: str) -> float:
 
 
 def gap_cell(log: str):
-    """Item 2's bare-file print: flagged when a widening over the chord is printed; refused when the read refuses."""
+    """Item 2's bare-file print, as two cells: the edge-or-vertex widening over the chord, and the largest fitted-loop
+    closure distance over the chord. Both are refused when the read refuses."""
     m = re.search(r"bare read_healed: refused (.*)", log)
     if m:
-        return f"refused({m.group(1).strip()})", "read_healed refused"
+        cell = f"refused({m.group(1).strip()})"
+        return cell, cell, "read_healed refused"
     line = next((l for l in log.splitlines() if l.startswith("bare read_healed:")), None)
     if line is None:
-        return "refused(no print)", "no q1 line"
+        return "refused(no print)", "refused(no print)", "no q1 line"
     over = "OVER MESH_CHORD" in line
     g = re.search(r"fitted periodic loops \d+ \(largest gap (\S+) mm", line)
     loop_gap = num(g.group(1)) if g else 0.0
-    return ("flagged" if over or loop_gap > MESH_CHORD else "not"), line.split(": ", 1)[1]
+    loop_cell = "flagged" if loop_gap > MESH_CHORD else "not"
+    return ("flagged" if over else "not"), f"{loop_cell} ({loop_gap:g} mm)", line.split(": ", 1)[1]
 
 
 def loops_at(q2: str, limit: float):
@@ -94,7 +97,7 @@ def loops_at(q2: str, limit: float):
             continue
         vals = [num(v) for v in re.findall(r"(?:res|gap)=(\S+?)(?:\s|\])", l)]
         vals += [num(v) for v in re.findall(r"(?:residual|gap) (\S+) mm", l)]
-        other = re.search(r"fail(?:ed|ure)?:?\s*(?!not closed|edges do not meet)(.+)", l)
+        other = re.search(r"fail(?:ed|ure)?:?\s*(?!not closed|edges do not meet)(.+)", l, re.I)  # FAIL, FAILED: too
         if any(v > limit or math.isnan(v) for v in vals) or other:
             bad += 1
             notes.append(l.strip()[:200])
@@ -106,7 +109,7 @@ def q2_cell(q2: str, cases: str):
         return "refused(" + re.search(r"not parsed: (.*)", q2).group(1).strip() + ")", {}
     cooke = float(re.search(r"closure limit (\S+) mm \(IMPORT_COOKE\)", q2).group(1))
     m = re.search(r"declared (\S+)\s*$", cases, re.M)
-    declared = float(m.group(1)) if m and m.group(1) != "None" else cooke
+    declared = float(m.group(1)) if m and m.group(1).lower() != "none" else cooke
     detail = {"IMPORT_COOKE": cooke, "declared": declared}
     # The probe's own count at IMPORT_COOKE, beside the recomputation from the printed residuals at both limits.
     failed = int(re.search(r"failed faces (\d+)", q2).group(1))
@@ -191,27 +194,28 @@ def table(original: Path, work: Path) -> None:
     for name, _, _, what in DEFECTS:
         d = work / name
         stem = stem_of(original, name)
-        gap, gap_note = gap_cell(read(d / "q1.log"))
+        widen, loop_gap, gap_note = gap_cell(read(d / "q1.log"))
         flags, detail = q2_cell(read(d / "q2.log"), read(d / "cases.log"))
         occt, occt_diffs = occt_cell(original, d / "occt", stem)
-        cells[name] = (what, gap, flags, occt, gap_note, detail, occt_diffs)
+        cells[name] = (what, (widen, loop_gap), flags, occt, gap_note, detail, occt_diffs)
 
     print("seeded defects: flagged | not | refused(<error>); the gap and question 2 columns run on a bare file")
     print(
-        f"gap = item 2's bare read_healed, flagged when an edge or vertex widening, or the largest fitted-loop gap, is over MESH_CHORD (0.01 mm); question 2 = item 3's loops "
+        f"widening = item 2's bare read_healed, flagged when an edge or vertex widening is over MESH_CHORD (0.01 mm); "
+        f"loop-closure distance = the same print's largest fitted-periodic-loop gap, flagged when over MESH_CHORD; question 2 = item 3's loops "
         f"(a face whose loop fails to close) or item 4's area (Green's theorem against the original's .mass.json, over {AREA_BAR:g}), "
         f"at IMPORT_COOKE and at the declared uncertainty; OCCT = record_oracle on the copy against the original's record "
         f"(faces, edges, bbox within {OCCT_ABS:g} mm, area and volume within {OCCT_REL:g} relative)"
     )
     print()
-    print("| defect | edit | gap over the chord | question 2 at IMPORT_COOKE | question 2 at declared uncertainty | OCCT comparison |")
-    print("| -- | -- | -- | -- | -- | -- |")
+    print("| defect | edit | widening over the chord | loop-closure distance over the chord | question 2 at IMPORT_COOKE | question 2 at declared uncertainty | OCCT comparison |")
+    print("| -- | -- | -- | -- | -- | -- | -- |")
     for name, (what, gap, flags, occt, *_rest) in cells.items():
         if isinstance(flags, str):  # refused
             q = (flags, flags)
         else:
             q = (flags["IMPORT_COOKE"], flags["declared"])
-        print(f"| {name} | {what} | {gap} | {q[0]} | {q[1]} | {occt} |")
+        print(f"| {name} | {what} | {gap[0]} | {gap[1]} | {q[0]} | {q[1]} | {occt} |")
     print()
     for name, (what, gap, flags, occt, gap_note, detail, occt_diffs) in cells.items():
         print(f"--- {name}: {what}")
@@ -241,8 +245,9 @@ def table(original: Path, work: Path) -> None:
     # The kill signal: a defect flagged by neither the gap nor question 2's checks.
     for name, (_, gap, flags, *_r) in cells.items():
         q_flag = (not isinstance(flags, str)) and "flagged" in flags.values()
-        if gap != "flagged" and not q_flag:
-            print(f"KILL SIGNAL: {name} is flagged by neither the gap nor question 2's checks")
+        gap_flag = gap[0] == "flagged" or gap[1].startswith("flagged")
+        if not gap_flag and not q_flag:
+            print(f"KILL SIGNAL: {name} is flagged by neither the gap (widening or loop-closure distance) nor question 2's checks")
 
 
 if __name__ == "__main__":

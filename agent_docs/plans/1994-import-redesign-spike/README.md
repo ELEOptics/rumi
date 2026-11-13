@@ -21,7 +21,7 @@ a pasted table carries them. The first run compiles in `--release` (several minu
 | `q1` | question 1's table | #1996 |
 | `q2 [<file>]` | question 2's loops and areas | #1997, #1998 |
 | `cases [<file>]` | the case-rule table: which of the six analytic case rules fire on which faces, at two closure limits | #1999, #2028 |
-| `seeded` | the 2 x 3 seeded-defect table (takes no arguments) | #2000 |
+| `seeded` | the seeded-defect table: 2 defects by widening, loop-closure distance, question 2 at two limits and OCCT (takes no arguments) | #2000 |
 | `census <dir or file>` | the census and loop table per originating system | #2001 |
 
 Every probe above exists: `baseline`, `q1`, `q2`, `cases`, `seeded` and `census`.

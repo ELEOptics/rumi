@@ -175,6 +175,8 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   Breaker count: round 1, 9 (1 + 8).
 - 2026-11-13 (user), told of CR [#2032]'s correction (part 3's loop-closure distance flags the flipped copy): "Verdict
   stands". go3, question3, count-healed hold.
+- 2026-11-13 orchestrator: [#2043]'s README line for `seeded` ("2 x 3") was stale after the two gap columns; fixed in
+  [#2043]'s commit, README added to its Files (one line, a doc outside Core).
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
