@@ -1,6 +1,6 @@
 # Plan [#1994]: Import redesign spike
 
-Status: approved 2026-11-12
+Status: done 2026-11-13
 Branch: `plan/1994-import-redesign-spike` PR: [#2003] Depends on: none Roadmap: `agent_docs/roadmap.md`, row AD
 
 ## Problem
@@ -188,6 +188,12 @@ Demo: `run.sh q2`, `run.sh seeded` and `run.sh census <dir>` print O2's, O3's an
   (the last path in a panic, `cases.patch`), pulled into M2 as [#2049]. Breaker counts: 9, 3, 1.
 - 2026-11-13 orchestrator: review M2 round 4: 0 findings, nothing pulled in; all CRs resolved. M2 ticked; the demo is the user's
   (O4's oracle is `user`).
+- 2026-11-13 M2 demo (user): "Go, finish the plan".
+- 2026-11-13 orchestrator: plan end. `catchup.sh` merged `origin/main` (row AC's reader-coverage changes, 60 commits) as
+  `roadmap` (the roadmap resolved by rule). The spike's numbers stay pinned at `BASE` e1450ff, before AC's reader
+  changes. `CLAUDE.md` commands re-verified: every path and script it names exists, `rumi` and the three `rumi-mcp-*`
+  binaries are the workspace's, the Gmsh venv is in place, and `scripts/check.sh` (full and `--fast`) and
+  `cargo test --workspace` ran on every push. 20 work items (6 planned, cap 24). Status done; roadmap row AD done.
 
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
