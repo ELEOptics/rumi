@@ -1,5 +1,5 @@
 diff --git a/crates/rumi-step/src/ad_probe.rs b/crates/rumi-step/src/ad_probe.rs
-index 9468dfb..fbd7972 100644
+index 3c668bf..ae07d6d 100644
 --- a/crates/rumi-step/src/ad_probe.rs
 +++ b/crates/rumi-step/src/ad_probe.rs
 @@ -381,8 +381,9 @@ fn face_loops_n(g: &Geometry, ix: Ix, q: &Quadric, bounds: &[u64], samples: usiz
@@ -14,7 +14,48 @@ index 9468dfb..fbd7972 100644
              if l.failure.is_none() && l.residual > limit {
                  l.failure = Some(format!("not closed: residual {:e} mm", l.residual));
              }
-@@ -1159,3 +1160,484 @@ fn q2_print() {
+@@ -858,6 +859,18 @@ fn reader_areas(
+ 
+ /// The area rows of one file: its all-analytic solids against the records beside it.
+ fn area_rows(path: &std::path::Path, bytes: &[u8], r: &FileReport, rows: &mut Vec<AreaRow>) {
++    area_rows_with(path, bytes, r, rows, &mut None);
++}
++
++/// `area_rows`, with the reader's run kept in `reader_run` (#2042, cases.patch): the first call that needs it fills it,
++/// and a later call for the same file (the other closure limit) reuses it.
++fn area_rows_with(
++    path: &std::path::Path,
++    bytes: &[u8],
++    r: &FileReport,
++    rows: &mut Vec<AreaRow>,
++    reader_run: &mut Option<Result<(HashMap<u64, f64>, &'static str), String>>,
++) {
+     let label = path.file_stem().unwrap().to_string_lossy().into_owned();
+     let dir = path.parent().unwrap_or(std::path::Path::new("."));
+     let mass = json(dir.join(format!("{label}.mass.json")));
+@@ -881,17 +894,16 @@ fn area_rows(path: &std::path::Path, bytes: &[u8], r: &FileReport, rows: &mut Ve
+     let mut used = vec![false; entries.len()];
+     let solids: Vec<&SolidReport> = r.solids.iter().filter(|s| s.all_analytic()).collect();
+     let measured = solids.iter().any(|s| s.area().is_some());
+-    let reader = if measured {
++    if measured && reader_run.is_none() {
+         // The Cooke's export lies off its faces, so it alone reads at `IMPORT_COOKE` (as `reader_class` does).
+         let import = if label.starts_with("Cooke") {
+             IMPORT_COOKE
+         } else {
+             rumi_core::tolerance::IMPORT_BOOLEAN
+         };
+-        Some(reader_areas(bytes, import))
+-    } else {
+-        None
+-    };
++        *reader_run = Some(reader_areas(bytes, import));
++    }
++    let reader = if measured { reader_run.as_ref() } else { None };
+     for s in solids {
+         let green = s.area();
+         let want = green.and_then(|g| {
+@@ -1163,3 +1175,484 @@ fn q2_print() {
          unread.len()
      );
  }
@@ -159,8 +200,6 @@ index 9468dfb..fbd7972 100644
 +    face: u64,
 +    bars: (f64, f64),
 +) -> Reading {
-+    use rumi_core::tolerance::{MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL};
-+    let _ = (MASS_OCCT_REL, MASS_OCCT_BSPLINE_REL);
 +    let hit = report
 +        .solids
 +        .iter()
@@ -264,6 +303,8 @@ index 9468dfb..fbd7972 100644
 +            grouped.entry((rule, face)).or_default().push(route);
 +        }
 +        let mut mine: Vec<Firing> = Vec::new();
++        // The reader's areas, once per file; both closure limits compare against them.
++        let mut reader_run = None;
 +        for k in 0..2 {
 +            CLOSE_LIMIT.with(|c| c.set(limits[k]));
 +            let report = match probe(&bytes) {
@@ -276,7 +317,7 @@ index 9468dfb..fbd7972 100644
 +                }
 +            };
 +            let mut rows = Vec::new();
-+            area_rows(p, &bytes, &report, &mut rows);
++            area_rows_with(p, &bytes, &report, &mut rows, &mut reader_run);
 +            let _ = ad_cases_take();
 +            if k == 0 {
 +                for ((rule, face), routes) in &grouped {

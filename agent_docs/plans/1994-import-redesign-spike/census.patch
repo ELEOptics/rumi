@@ -1,8 +1,8 @@
 diff --git a/crates/rumi-step/src/ad_probe.rs b/crates/rumi-step/src/ad_probe.rs
-index 9468dfb..e0d0e15 100644
+index 3c668bf..fa6fb04 100644
 --- a/crates/rumi-step/src/ad_probe.rs
 +++ b/crates/rumi-step/src/ad_probe.rs
-@@ -1159,3 +1159,244 @@ fn q2_print() {
+@@ -1163,3 +1163,274 @@ fn q2_print() {
          unread.len()
      );
  }
@@ -148,6 +148,33 @@ index 9468dfb..e0d0e15 100644
 +    }
 +}
 +
++/// `into += from`: counts and map entries add; the largest residual and joint gap take the larger.
++fn census_merge(into: &mut CensusRow, from: &CensusRow) {
++    fn add(into: &mut std::collections::BTreeMap<String, usize>, from: &std::collections::BTreeMap<String, usize>) {
++        for (k, n) in from {
++            *into.entry(k.clone()).or_default() += n;
++        }
++    }
++    into.files += from.files;
++    into.not_parsed += from.not_parsed;
++    into.faces += from.faces;
++    add(&mut into.surfaces, &from.surfaces);
++    into.edges += from.edges;
++    add(&mut into.curves, &from.curves);
++    into.solids += from.solids;
++    into.all_analytic += from.all_analytic;
++    into.analytic_faces += from.analytic_faces;
++    into.other_faces += from.other_faces;
++    into.loops += from.loops;
++    add(&mut into.closed, &from.closed);
++    into.failed_faces += from.failed_faces;
++    add(&mut into.failures, &from.failures);
++    into.level_dependent += from.level_dependent;
++    into.residual = into.residual.max(from.residual);
++    into.joint_gap = into.joint_gap.max(from.joint_gap);
++    add(&mut into.notes, &from.notes);
++}
++
 +fn census_print_row(system: &str, row: &CensusRow) {
 +    let count = |m: &std::collections::BTreeMap<String, usize>, ks: &[&str]| -> usize {
 +        ks.iter().map(|k| m.get(*k).copied().unwrap_or(0)).sum()
@@ -229,13 +256,16 @@ index 9468dfb..e0d0e15 100644
 +        vec![path]
 +    };
 +    let mut by_system: std::collections::BTreeMap<String, CensusRow> = Default::default();
-+    let mut total = CensusRow::default();
 +    for p in &paths {
 +        let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
 +        let system = part21::parse(&bytes)
 +            .map_or_else(|_| "(not parsed)".to_string(), |f| census_system(&f));
 +        census_add(by_system.entry(system).or_default(), &bytes);
-+        census_add(&mut total, &bytes);
++    }
++    // The total is the sum of the rows: `probe` runs once per file.
++    let mut total = CensusRow::default();
++    for r in by_system.values() {
++        census_merge(&mut total, r);
 +    }
 +    println!(
 +        "census of {} files; closure limit {:e} mm (IMPORT_COOKE); {SAMPLES} samples per edge; files are not named",
