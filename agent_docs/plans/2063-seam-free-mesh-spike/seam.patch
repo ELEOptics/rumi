@@ -1,0 +1,346 @@
+diff --git a/crates/rumi-step/src/topology.rs b/crates/rumi-step/src/topology.rs
+index 01827ee..9aee096 100644
+--- a/crates/rumi-step/src/topology.rs
++++ b/crates/rumi-step/src/topology.rs
+@@ -98,6 +98,44 @@ const BOX_MARGIN: f64 = 1.0;
+ const EDGE_SAMPLES: usize = 16;
+ /// Spans of a fitted pcurve checked against the surface's `u` range (a half turn of a rim leaves it at a sample).
+ const PCURVE_RANGE_SAMPLES: usize = 8;
++thread_local! {
++    /// Plan #2063 scratch: `read_seam_free` sets it for the duration of one read, on the calling thread.
++    static SEAM_FREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    /// Plan #2063 scratch: per solid read on this thread since the last [`take_probe`], in build order.
++    static PROBE: std::cell::RefCell<Vec<SolidProbe>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// Plan #2063 scratch: what the reader did to one solid.
++#[derive(Debug, Clone, Default)]
++pub struct SolidProbe {
++    /// `EDGE_CURVE`s `plan_split` split.
++    pub splits: usize,
++    /// Per face, in the solid's face order: its surface kind and its closed directions that go once round
++    /// (a full-turn face has 1, a plane or a partial-turn face 0).
++    pub faces: Vec<(&'static str, usize)>,
++}
++
++/// Plan #2063 scratch: the per-solid data of the reads since the last call, in solid order.
++pub fn take_probe() -> Vec<SolidProbe> {
++    PROBE.with(|p| std::mem::take(&mut *p.borrow_mut()))
++}
++
++/// Plan #2063 scratch: [`read`] with a full-turn analytic face given no seam edge.
++pub fn read_seam_free(
++    bytes: &[u8],
++    tolerance: DistTol,
++    checker: impl BrepChecker + Clone + 'static,
++) -> Result<StepModel, Error> {
++    SEAM_FREE.with(|f| f.set(true));
++    let out = read(bytes, tolerance, checker);
++    SEAM_FREE.with(|f| f.set(false));
++    out
++}
++
++fn seam_free() -> bool {
++    SEAM_FREE.with(|f| f.get())
++}
++
+ /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
+ /// tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own
+ /// context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared
+@@ -833,6 +871,8 @@ struct Solid<'a> {
+     /// Per split `EDGE_CURVE`, the `edges` keys of its halves, in the curve's sense: the part from the edge's
+     /// vertex to the split point, then the rest.
+     halves: HashMap<u64, [u64; 2]>,
++    /// Scratch: the current face's surface kind and closed directions that go once round.
++    last: (&'static str, usize),
+ }
+ 
+ fn solid(
+@@ -862,6 +902,7 @@ fn solid(
+         reversed: HashSet::new(),
+         split_at: HashMap::new(),
+         halves: HashMap::new(),
++        last: ("plane", 0),
+     };
+     let reversed_loops = edge_use_repair(ix, &faces)?;
+     s.reversed = reversed_loops.iter().copied().collect();
+@@ -873,9 +914,14 @@ fn solid(
+         let _ = s.plan_split(*f);
+     }
+     let mut ids = Vec::with_capacity(faces.len());
++    let mut probe = SolidProbe::default();
+     for f in &faces {
++        s.last = ("plane", 0);
+         ids.push(s.face(*f)?);
++        probe.faces.push(s.last);
+     }
++    probe.splits = s.halves.len();
++    PROBE.with(|p| p.borrow_mut().push(probe));
+     let (v, e, f, r) = (
+         s.used_vertices.len(),
+         s.used_edges.len(),
+@@ -1123,12 +1169,24 @@ impl Solid<'_> {
+         let same_sense = boolean(id, F, fps, 3)?;
+         let bound_ids = references(id, F, fps, 1)?;
+         if self.g.is_bspline_surface(sid) {
++            self.last = ("bspline", 0);
+             return self.bspline_face(id, sid, same_sense, bound_ids);
+         }
+         let mut quadric = self.g.quadric(sid)?;
++        self.last = (
++            match quadric.shape {
++                Shape::Plane => "plane",
++                Shape::Cylinder(_) => "cylinder",
++                Shape::Cone(..) => "cone",
++                Shape::Sphere(_) => "sphere",
++                Shape::Torus(..) => "torus",
++            },
++            0,
++        );
+         if let [b] = bound_ids.as_slice()
+             && let (lp, "VERTEX_LOOP") = self.loop_name(*b)?
+         {
++            self.last.1 = 1;
+             return self.whole_sphere(id, sid, lp, &quadric, same_sense);
+         }
+         let mut bounds = Vec::new();
+@@ -1161,8 +1219,22 @@ impl Solid<'_> {
+         }
+         let holes;
+         (bounds, holes) = self.split_holes(&quadric, bounds)?;
++        // Scratch (plan #2063): a full-turn face is one that has a seam in the file, or that `synthesise_seam` would
++        // give one. Apex faces keep their seam in both readers.
++        if apex.is_none() && quadric.shape != Shape::Plane {
++            let mut uses: HashMap<u64, usize> = HashMap::new();
++            for t in bounds.iter().flat_map(|b| &b.trims) {
++                *uses.entry(t.edge).or_default() += 1;
++            }
++            let file_seam = uses.values().any(|n| *n > 1);
++            let synthesisable = self.band_beside_circle(sid, &quadric, &bounds)?.is_some()
++                || self.two_circles(&quadric, &bounds)?.is_some();
++            self.last.1 = usize::from(file_seam || synthesisable);
++        }
+         if let Some(apex) = apex {
+             bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
++        } else if seam_free() && self.last.1 == 1 {
++            bounds = self.without_seams(bounds)?;
+         } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
+             bounds = vec![bound];
+         }
+@@ -1226,6 +1298,46 @@ impl Solid<'_> {
+         self.finish_face(id, sface, same_sense, loops)
+     }
+ 
++    /// Scratch (plan #2063): the bounds with every edge used twice in the face (a file's `SEAM_CURVE`) left out, each
++    /// bound then split into one loop per run that closes at its first vertex (a whole period), loop 0 the outer.
++    /// A face with no seam edge (the two-circle form) keeps its bounds, which already are such loops.
++    fn without_seams(&mut self, bounds: Vec<Bound>) -> Result<Vec<Bound>, Error> {
++        let mut uses: HashMap<u64, usize> = HashMap::new();
++        for t in bounds.iter().flat_map(|b| &b.trims) {
++            *uses.entry(t.edge).or_default() += 1;
++        }
++        let mut out = Vec::new();
++        for b in bounds {
++            let mut run: Vec<RawTrim> = Vec::new();
++            let mut start = None;
++            for t in b.trims {
++                if uses[&t.edge] > 1 {
++                    continue;
++                }
++                let (_, vs, _, _) = self.travel(&t)?;
++                let first = *start.get_or_insert(vs[0]);
++                run.push(t);
++                if vs[1] == first {
++                    out.push(Bound {
++                        declared_outer: false,
++                        trims: std::mem::take(&mut run),
++                    });
++                    start = None;
++                }
++            }
++            if !run.is_empty() {
++                out.push(Bound {
++                    declared_outer: false,
++                    trims: run,
++                });
++            }
++        }
++        if let Some(first) = out.first_mut() {
++            first.declared_outer = true;
++        }
++        Ok(out)
++    }
++
+     /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
+     /// the quadric, so [`classify`] cannot give it an analytic pcurve.
+     fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
+@@ -1371,6 +1483,44 @@ impl Solid<'_> {
+         } else {
+             (given, self.b.add_vertex_tol(pole(1.0), self.tol))
+         };
++        if seam_free() {
++            // Scratch (plan #2063): no meridian. Two loops of one edgeless pole trim each, the north one the outer.
++            let turn = full_turn_floor(0.0, TAU);
++            let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
++            let sface = self.b.add_surface(surface);
++            let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
++            let (s, n) = (pole(-1.0), pole(1.0));
++            let pole_trim = |vertex, point, from, to| -> Result<Built, Error> {
++                Ok(Built {
++                    edge: None,
++                    vertices: [vertex, vertex],
++                    points: [point, point],
++                    reversed: false,
++                    pc: segment(from, to)?,
++                })
++            };
++            let (north_ids, north_poly) = self.commit(vec![pole_trim(
++                north,
++                n,
++                [ua, FRAC_PI_2],
++                [ub, FRAC_PI_2],
++            )?])?;
++            let (south_ids, south_poly) = self.commit(vec![pole_trim(
++                south,
++                s,
++                [ub, -FRAC_PI_2],
++                [ua, -FRAC_PI_2],
++            )?])?;
++            return self.finish_face(
++                id,
++                sface,
++                same_sense,
++                vec![
++                    (true, signed_area(&north_poly), north_ids),
++                    (false, signed_area(&south_poly), south_ids),
++                ],
++            );
++        }
+         // The meridian at X: a half circle about the frame's -Y axis, whose angle is the latitude.
+         let meridian = Frame {
+             origin: f.origin,
+@@ -2605,7 +2755,7 @@ impl Solid<'_> {
+         // No seam and a bound that is one closed edge or arcs round a whole turn, after `synthesise_seam` took
+         // the two-circle and band forms: a whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
+         // error names the surface (the entity), not the face.
+-        if seam.is_none() {
++        if seam.is_none() && !(seam_free() && self.last.1 == 1) {
+             for b in bounds {
+                 let whole = match b.trims.as_slice() {
+                     [t] => {
+@@ -2632,6 +2782,14 @@ impl Solid<'_> {
+                     q.angle(z)
+                 }
+             }
++            // Scratch (plan #2063): a full-turn face with no seam is anchored at the first rim vertex's angle.
++            None if seam_free() && self.last.1 == 1 => {
++                let first = bounds.first().and_then(|b| b.trims.first());
++                match first {
++                    Some(t) => q.angle(self.travel(t)?.3[0]),
++                    None => 0.0,
++                }
++            }
+             None => 0.0,
+         };
+         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+@@ -2775,6 +2933,10 @@ impl Solid<'_> {
+                         .is_some_and(|t| q.lateral(t.4[1]) <= COINCIDENT.length().value());
+                 let du = if at_pole {
+                     0.0
++                } else if seam_free() && self.last.1 == 1 {
++                    // Scratch (plan #2063): a seamless loop closes by a whole period; `LoopClosure` counts them.
++                    let d = e1.x.value() - s0.x.value();
++                    d - TAU * (d / TAU).round()
+                 } else {
+                     e1.x.value() - s0.x.value()
+                 };
+diff --git a/crates/rumi-validate/src/brep/trims.rs b/crates/rumi-validate/src/brep/trims.rs
+index eca12a6..b2b3d39 100644
+--- a/crates/rumi-validate/src/brep/trims.rs
++++ b/crates/rumi-validate/src/brep/trims.rs
+@@ -20,6 +20,27 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
+     report.ran.push(Check::LoopClosure);
+     for lp in b.loops() {
+         let n = lp.trims.len();
++        // Scratch (plan #2063, ADR-0042 part 2): a seamless loop of a face closed in a direction may end a whole period
++        // from where it starts, at exactly one junction, when its total travel in that direction is one period.
++        let periods = rumi_brep::query::surface_periods(b, b.face(lp.face), "LoopClosure")
++            .map(|p| p.map(|x| x.map(|x| x.value())))
++            .unwrap_or([None, None]);
++        let mut jumps = [0usize; 2];
++        let mut jump_sum = [0.0_f64; 2];
++        let mut travel = [0.0_f64; 2];
++        let mut tol_total = [0.0_f64; 2];
++        for &t in &lp.trims {
++            let t = b.trim(t);
++            if let (Ok(a), Ok(z)) = (
++                b.curve2d(t.curve).evaluate(t.domain.0),
++                b.curve2d(t.curve).evaluate(t.domain.1),
++            ) {
++                travel[0] += z.x.value() - a.x.value();
++                travel[1] += z.y.value() - a.y.value();
++            }
++            tol_total[0] += t.tolerance[0].param().value();
++            tol_total[1] += t.tolerance[1].param().value();
++        }
+         for k in 0..n {
+             let (ti, tj) = (lp.trims[k], lp.trims[(k + 1) % n]);
+             let (i, j) = (b.trim(ti), b.trim(tj));
+@@ -51,10 +72,30 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
+                         .param()
+                         .value()
+                         .max(j.tolerance[1].param().value());
+-                    let (du, dv) = (
++                    let (mut du, mut dv) = (
+                         (e.x.value() - s.x.value()).abs(),
+                         (e.y.value() - s.y.value()).abs(),
+                     );
++                    for (d, (g, tol)) in [
++                        (s.x.value() - e.x.value(), tol_u),
++                        (s.y.value() - e.y.value(), tol_v),
++                    ]
++                    .into_iter()
++                    .enumerate()
++                    {
++                        if let Some(p) = periods[d]
++                            && g.abs() > tol
++                            && (g.abs() - p).abs() <= tol
++                        {
++                            jumps[d] += 1;
++                            jump_sum[d] += g;
++                            if d == 0 {
++                                du = 0.0;
++                            } else {
++                                dv = 0.0;
++                            }
++                        }
++                    }
+                     if du > tol_u || dv > tol_v {
+                         fail(
+                             report,
+@@ -107,6 +148,25 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
+                 }
+             }
+         }
++        for d in 0..2 {
++            if jumps[d] == 0 {
++                continue;
++            }
++            let p = periods[d].unwrap_or(0.0);
++            let ok = jumps[d] == 1
++                && (travel[d].abs() - p).abs() <= tol_total[d]
++                && (jump_sum[d] + travel[d]).abs() <= tol_total[d];
++            if !ok {
++                fail(
++                    report,
++                    Site::BrepTrim(lp.trims[0].index()),
++                    format!(
++                        "a gap of a whole period at {} junctions, with total travel {:e} against the period {p:e}",
++                        jumps[d], travel[d]
++                    ),
++                );
++            }
++        }
+     }
+ }
+ 
