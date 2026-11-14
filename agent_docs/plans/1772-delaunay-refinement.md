@@ -331,6 +331,7 @@ Proves: O3
 - 2026-11-14 [#2031] (user): accept
 - 2026-11-14 headless: CR [#2030] accepted (option A, the user on [#2031]); fix item [#2072] diagnoses the corner-edge cascade, added to [#1968]'s After, [#1968] unblocked; the B-or-C choice returns to the user with its measurement (row: CR triage).
 - 2026-11-14 headless: [#2072] done, no code change: 224 of 251 splits on edge x=10, y=0 come from rejected facet circumcentres within about 1e-4 mm of the edge, 27 from `split_crossed`, 0 from an existing node; a cap of 6000 still runs away. CR [#2073] (CR [#1964] B, a ratio constant) parks [#1968]; escalated as [#2074] (row: CR triage is the orchestrator's, but a Core tolerance and CR [#1964]'s options B and C are the user's).
+- 2026-11-14 [#2074] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
