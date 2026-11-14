@@ -193,6 +193,15 @@ Proves: O2, O3, O4
   AD's plan filed two CRs for. Finding 10 confirmed the Approach cells of items 1, 4, 5 and 6. No cell is contested.
 * 2026-11-14 approval (user): "Approve": 4 outcomes, 6 items in 2 milestones, the acceptance tests and oracles as one
   batch; plan issue [#2063], items [#2065] to [#2070], [#2064] filed for `boss.step`'s `TooSmall`.
+* 2026-11-14 [#2066] (worker, verified by the orchestrator): two Ground truth facts are wrong. (1) `plan_split` splits
+  no Cooke rim: the probe prints 0 split edges for all 5 Cooke solids in both columns (the counter prints 1 on
+  `band_skew.step`), so the Cooke's 25 edges are not "22 `EDGE_CURVE`s plus 3 halves"; the count rule holds on Cooke
+  solids 0, 1, 2 and 4 and breaks on solid 3 (Lens 2, instance 298) alike in both columns, the `healed` +1
+  `cooke_matches_the_oracle` already allows. The Verdict states the counts as measured, not the 31-without-splits
+  arithmetic. (2) `read` runs no `BrepChecks` in `--release` (`build()` checks under `debug_assertions` only); the
+  probe runs them itself, and later items must too. Also noted for [#2067] and [#2068]: `periodic_trims`' analytic path
+  starts every full-circle rim pcurve at `u0`, so a face whose two rims' vertices sit at different angles may get a
+  misplaced pcurve without its seam.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
