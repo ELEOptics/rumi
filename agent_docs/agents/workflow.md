@@ -28,7 +28,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | What | Where |
 | -- | -- |
 | Plan | `agent_docs/plans/<plan-issue>-<slug>.md`, from `agent_docs/plans/0000-template.md`. A plan that predates adoption keeps a date id, `YYYY-MM-DD-<slug>.md`, and has no plan issue |
-| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. A pinned row (` on <host>` ending the Status cell) is never marked `next`, so it keeps its short name unless it had a letter before; its row pin survives every Status write. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. A pipe inside a cell is written backslash-pipe (`\|`): the format hook refuses a row wider than its header. The Change log keeps its newest 10 bullets, and a done row, its outcome and its kill criterion are cut to a line, by each `/roadmap next` pick; `git log -p` is the history. Refer to a plan as `C (#<n>)` |
+| Roadmap | `agent_docs/roadmap.md`, seeded once: the repo's one living roadmap, its plans as rows (a goal bigger than one plan is a group of rows) plus the tables they share. Edited as plans land. A row gets the next letter when it becomes `next` and keeps it: A to Z, then AA, AB, ..., AZ, BA, ... (as spreadsheet columns); until then it goes by a short name. Letters are never reused or renumbered, so they follow execution order. A pinned row (` on <host>` ending the Status cell) is never marked `next`, so it keeps its short name unless it had a letter before; its row pin survives every Status write. The Plan column holds the plan issue `#<n>` once planned, or an existing issue; no issue is created for a row. A pipe inside a cell is written backslash-pipe (`\|`): the format hook refuses a row wider than its header. The live `roadmap.md` holds the open and unplanned rows in one Plans table (with Topic and After), their outcomes and kill criteria, the `Order:` paragraph, the newest 3 Change log bullets and no link definitions; `/roadmap` runs `director/roadmap-archive.sh` in every roadmap commit on a new-shape roadmap (an old-shape one is migrated by an interactive `/roadmap`) to move the rest to `agent_docs/roadmap-history.md` word for word. The script reports the caps (Scope 300 characters, an outcome 600, Goal 3 lines, no Plans prose but `Order:`, 60,000 bytes). Letters are never reused: read them with `--keys` over both files. Refer to a plan as `C (#<n>)` |
 | Plan issue | GitHub issue, label `plan`. Its number is the plan id `<n>` |
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
@@ -301,7 +301,7 @@ An agent closes an issue only in one of these cases, with a comment giving the e
 - **Fixed elsewhere** by another closed issue or merged PR, linked. A split or a migrated issue cites the issues that now carry its scope.
 - **Moot**: a merged feature removed or changed the behaviour, so the issue can no longer happen. Link the PR and name the code that no longer does it.
 
-Agents never apply `wontfix`: only the user does, and closes that issue at the same time. Deferring is always allowed. A deferral is recorded only in the roadmap's `## Deferred` table, never as an issue comment; its reason names a condition it waits for, or "outranked by <row or issue>".
+Agents never apply `wontfix`: only the user does, and closes that issue at the same time. Deferring is always allowed. A deferral is recorded only in the roadmap's history file, `## Deferred` (`roadmap-history.md`), never as an issue comment; its reason names a condition it waits for, or "outranked by <row or issue>".
 
 ## Commits
 
@@ -310,7 +310,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
   `forced (<what forces it>)`, so a reviewer can attack the reason.
   Plan and status commits: `Plan #<n>: <what>`. Other commits need no issue. Never start a subject with
   `#`: git strips it as a comment.
-- In `agent_docs/`, a bare `#<n>` is this repo's issue (the format hook links it here). Write another
+- In `agent_docs/`, a bare `#<n>` is this repo's issue (the format hook links it here, except in `roadmap.md`, which stays plain). Write another
   repo's issue as `owner/repo#<n>` or its URL, which stay text.
 - Write review and critic finding numbers without `#` (`finding 9`): a bare `#<n>` is an issue.
 - Only the orchestrator commits. Push after each wave with `scripts/push.sh`, which runs the full gate and pushes only when it is green.
