@@ -1,7 +1,7 @@
 # Plan #2051: Gaps measured
 
 Status: approved 2026-11-14
-Branch: `plan/2051-gaps-measured` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AE
+Branch: `plan/2051-gaps-measured` PR: #2062 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AE
 
 ## Problem
 
