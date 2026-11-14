@@ -161,3 +161,4 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 headless: the row's exit names "the two immutable tests"; the code has at least seven assertions on the read route's gap refusals (Constraints). ADR-0045 lists every one the baseline finds, and the user's one `tests-changed-approved` label on the PR approves them; the count is the user's to see on the ADR, not a scope change (row: Choose, add or reorder rows).
 - 2026-11-14 headless: #1804 bucketed related, not absorbed as the row notes suggest: no reproducer is committed and its inputs are not this row's fixtures (row: Choose, add or reorder rows).
 - 2026-11-14 headless: approved as revised, 11 items in 3 milestones, the acceptance tests and oracles O1 to O5 as tabled; no contested Approach cell (every critic alternative was applied or ruled out by its cell's reason) (row: Choose, add or reorder rows).
+- 2026-11-14 #2076 (user): approve
