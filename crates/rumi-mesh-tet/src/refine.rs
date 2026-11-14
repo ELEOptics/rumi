@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
@@ -490,6 +490,29 @@ impl Driver {
         first_crossing(g, centre, &edges)
     }
 
+    /// Whether subsegment `s` is too close to `f`'s circumcentre to be split for `f` (spec step 5, the facet-to-subsegment
+    /// ratio): the circumcentre is within `FACET_SEGMENT_RATIO` x `f`'s circumradius of `s`.
+    fn shielded(&self, f: [u32; 3], s: [u32; 2]) -> bool {
+        let Some((c, r2)) = circumcircle(f.map(|v| self.pt(v))) else {
+            return false;
+        };
+        let (a, b) = (self.pt(s[0]), self.pt(s[1]));
+        let ab = sub(b, a);
+        let len2 = dot(ab, ab);
+        let t = if len2 == 0. {
+            0.
+        } else {
+            (dot(sub(c, a), ab) / len2).clamp(0., 1.)
+        };
+        let near = [0, 1, 2].map(|d| a[d] + t * ab[d]);
+        dist(c, near) <= FACET_SEGMENT_RATIO.ratio().value() * r2.sqrt()
+    }
+
+    /// The subsegments of `hit` that `f` may split (not `shielded`).
+    fn unshielded(&self, f: [u32; 3], hit: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
+        hit.into_iter().filter(|&s| !self.shielded(f, s)).collect()
+    }
+
     /// Split subfacet `f` (spec step 5): at its circumcentre, else the subsegments that are in the way. Whether a
     /// point went in. `depth` bounds the walls a blocked split tries (one level).
     fn split_facet(&mut self, f: [u32; 3], depth: usize) -> Result<bool, TetError> {
@@ -504,7 +527,7 @@ impl Driver {
                 return Ok(true);
             }
             Err(Refused::Subsegments(hit)) => {
-                for s in hit {
+                for s in self.unshielded(f, hit) {
                     any |= self.split_seg(s)?;
                 }
             }
@@ -518,7 +541,7 @@ impl Driver {
                 }
             }
             Err(Refused::Blocked(e)) => {
-                for s in e.subsegments {
+                for s in self.unshielded(f, e.subsegments) {
                     any |= self.split_seg(s)?;
                 }
                 if !any && depth == 0 {
@@ -560,7 +583,7 @@ impl Driver {
             }
             Err(Refused::Subsegments(hit)) => {
                 let mut any = false;
-                for h in hit {
+                for h in self.unshielded(f, hit) {
                     any |= self.split_seg(h)?;
                 }
                 Ok(any)
@@ -1207,7 +1230,12 @@ mod tests {
     }
 
     fn pinned() -> SurfaceMesh {
-        let ring = [(-8., -0.1), (10., 0.), (5., 0.3), (0., 0.)];
+        pinned_at(0.3)
+    }
+
+    /// `pinned`, with the apex of the sliver at height `h`.
+    fn pinned_at(h: f64) -> SurfaceMesh {
+        let ring = [(-8., -0.1), (10., 0.), (5., h), (0., 0.)];
         let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
         nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, 10.)));
         let mut side = Vec::new();
@@ -1253,6 +1281,22 @@ mod tests {
         assert_eq!(d.steiner.len(), 1);
         assert_eq!(d.steiner[0].at, pt(1., -0.05, 10.));
         assert_eq!(d.steiner[0].tag, "side");
+    }
+
+    // oracle: closed-form: ABC = (0, 0), (10, 0), (5, 3) has its circumcentre (5, -8/3) and circumradius 17/3, so the
+    // circumcentre is 2.65 mm from the subsegment BD = (10, 0)-(-8, -0.1), under FACET_SEGMENT_RATIO x 17/3 = 4.0:
+    // the edge split's refusal into BD does not split BD. With the apex at 0.3 the circumcentre is 41.4 from BD,
+    // over the bound (41.5 x ratio = 29.3), and BD splits (the test above).
+    #[test]
+    fn a_circumcentre_within_the_ratio_of_a_subsegment_does_not_split_it() {
+        let r = recover(&pinned_at(3.), &[]).expect("the prism recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(0., 0.), (10., 0.), (5., 3.)]);
+        let before = d.c.store.tri.points.len();
+        assert!(!d.split_facet(f, 0).expect("it is refused"));
+        assert_eq!(d.c.store.tri.points.len(), before);
+        assert!(d.steiner.is_empty());
     }
 
     // oracle: closed-form: the slab's recovered faces are Delaunay in the plane, so no vertex is in the equatorial ball of

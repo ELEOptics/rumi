@@ -132,6 +132,12 @@ does).
      The point lies on the subsegment to `f64` rounding (as `recover`'s Steiner points do) and is a node of both
      subsegments and of every patch incident to the subsegment. Every subfacet incident to the subsegment is split in two
      by it, the new point being on their common edge.
+   - **The facet-to-subsegment ratio** (Shewchuk 1998, the rule his termination proof uses; `FACET_SEGMENT_RATIO`,
+     1/sqrt(2)): when a subfacet's split is refused because its circumcentre encroaches a subsegment `s`, and the
+     circumcentre is within the ratio times the subfacet's circumradius of `s`, `s` is not split for that subfacet.
+     The subfacet takes its fallback (step 5's longest-edge split) or stays unsplit. Without it a facet circumcentre
+     a hair from an edge splits that edge again and again (#2072: 224 of 251 splits on one prism edge, within 1e-4 mm
+     of it). The decision is in `f64`, like the other encroachment decisions; no new predicate.
 5. **A subfacet split** puts the point at the circumcentre `c` of the subfacet in its plane (computed in `f64`). It is
    on the wall by construction, not by a predicate's answer: the cavity starts with both tets across the subfacet
    (ghosts included), and the insertion floods both sides of that one wall (the other walls stay walls). "By
@@ -155,6 +161,8 @@ does).
      the crossing); when that subsegment is an edge of the subfacet it is split (step 4); when it is not (a sliver
      whose circumcentre is far outside its patch), the subfacet's **longest edge** is split instead, as an edge split
      (a subsegment as step 4 says), so every split changes the subfacet.
+   - The ratio of step 4 applies to every subsegment split made for a subfacet here: the encroached subsegments of a
+     refused circumcentre, of a blocked split, and of the longest-edge split of a sliver.
    - A split that is blocked by walls (the point is on or past them, or the fan is refused as above) splits the walls it
      encroaches, never the others: a wall in the blocked set that no vertex encroaches is left alone.
 
