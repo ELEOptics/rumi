@@ -8,6 +8,7 @@
 - Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
 - Amended: plan [#1752] ([#1850]): the B-spline edge clip to its vertices ([#1839], [#1844]); the user approved it on [#1849] (`accept` of CR [#1842]; ADR-0012)
 - Amended: plan [#1914] ([#1915]): case F (a collapsed row looked for at all four ends of the domain; a `Singular` trim at a B-spline's collapsed row; the `u`-pole sample) and case G (the band rule for a closed B-spline band whose rims' vertices are off the closed direction's end); [#1795]'s sentence; the user approved it on [#1928] (`decision: approve`, 2026-11-10; ADR-0012)
+- Amended: plan [#2051] ([#2054]): the gap rule, from refusal to report: `read` refuses on no gap size, the tolerance is the flag threshold, a fitted loop that does not close widens an edge (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -38,9 +39,12 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
   uncertainty, or whose units came from the fallback below, gives no `u`: the ceiling stays the caller's tolerance.
   The value is never a vertex's or an edge's starting tolerance (those start at `tolerance` and widen only where the
   geometry needs it, ADR-0027). Plan [#1752] (ADR-0041, `healed-apart`) splits the ceiling by route:
-  - `read` keeps `max(tolerance, u)`: a file whose edges lie farther off their surfaces than its declared
-    uncertainty is refused (`PcurveFit`, or `Brep(ToleranceAboveCeiling)`), as `tests/gap.rs` and `tests/corpus.rs`
-    assert. On the Onshape file's 1e-7 mm the ceiling stays the caller's.
+  - `read` refuses on no gap size (plan [#2051], ADR-0045, which supersedes ADR-0037 and ADR-0041 in part): it builds
+    with no edge ceiling, as `read_healed` does, and an edge or a vertex keeps the identity the file gave it whatever its
+    distance from the surface. `max(tolerance, u)` is the threshold above which an entity is flagged: every edge or
+    vertex past it is listed in `StepSolid::widened`, and `mesh` refuses a face whose largest gap exceeds its chord
+    (E4-05). What still refuses is not a gap size: `PcurveFit` past 64 spans (step 5), the circle-cursor
+    `LoopNotClosed` (a whole turn), `closed_seam_trims`'s `Unsupported`, and every unsupported entity.
   - `read_healed` builds with no edge ceiling: a file read past its declared value is a healed read by construction.
     Its `HealReport` keeps every edge `build()` widened (`Widened { entity, id, from, to }`).
   - There is no multiplier and no constant in `rumi-core::tolerance`: the tolerance a file needs is
@@ -87,10 +91,10 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching) |
 | `Units { id, detail }` | a length or angle unit outside "Units and placements", or solid-holding contexts whose units disagree |
 | `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
-| `LoopNotClosed { face, gap }` | a loop's pcurves do not close after unwrapping |
-| `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans, missed the edge tolerance against the samples' projections, or the edge lies off its surface by more than the ceiling (`gap` that distance) |
+| `LoopNotClosed { face, gap }` | a circle-cursor loop closes a whole turn short; a fitted periodic loop that does not close is an edge widening, not this (ADR-0045) |
+| `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans, missed the edge tolerance against the samples' projections (an edge off its surface is a widening, not this: ADR-0045) |
 | `Genus { shell, v, e, f, r }` | `V - E + F - R` is odd or above 2 |
-| `Brep(BrepError)` | `build()` refused (including `ToleranceAboveCeiling`: the part needs healing, E3-10) |
+| `Brep(BrepError)` | `build()` refused (`ToleranceAboveCeiling` for a programmatic builder's ceiling, ADR-0027; `read` sets none) |
 | `Nurbs(rumi_core::Error)` | a `rumi-nurbs` constructor refused |
 
 - Refused, and staying refused ([#883]): `UnsupportedSchema` (a header schema outside the two prefixes), `Units` (a
@@ -349,15 +353,16 @@ has none. One path serves every file. For each non-singular trim:
    point at `t` onto the surface (the inverted point of step 2, mapped back through the surface: `S(invert(p))`), so
    the fit is measured against points the surface can reach. Otherwise double `N0` (refit, reinvert) until it does.
    The edge's own distance from the surface is a separate quantity, the largest `|p_k - S(invert(p_k))|`: when it
-   exceeds `edge.tolerance` the edge is widened to it, provided it does not exceed the ceiling of "Inputs and
-   preconditions" (ADR-0037); the widening is `BrepBuilder::build()`'s edge-to-face widening (ADR-0027), the reader
-   adding no tolerance of its own. When it exceeds the ceiling the trim is `PcurveFit`.
+   exceeds `edge.tolerance` the edge is widened to it, whatever the distance (ADR-0045); the widening is
+   `BrepBuilder::build()`'s edge-to-face widening (ADR-0027), the reader adding no tolerance of its own, and the
+   edge is listed in `StepSolid::widened` where it passes the flag threshold of "Inputs and preconditions".
    The fitted closure (case C, plan [#1752]). After unwrapping, a loop of fitted pcurves closes when the end of the
-   last trim is within the builder's ceiling of the start of the first, not within the caller's tolerance: the gap is
-   a sum of the edges' own off-surface distances, which the edge-to-face widening of step 4 has already raised to
-   the declared uncertainty at most, and `widen_loop_closure` (`rumi-brep`, the sum of the two edges' tolerances)
-   covers it. A gap above the ceiling stays `LoopNotClosed`. Under `read_healed` the ceiling does not exist, so the
-   gap that `build()` will cover is the only bound; the loop is refused when `validate()` refuses it.
+   last trim is within the sum of the two edges' tolerances of the start of the first: the gap is a sum of the edges'
+   own off-surface distances, which the edge-to-face widening of step 4 has already raised, and `widen_loop_closure`
+   (`rumi-brep`) covers it. Where a fitted periodic loop still does not close (AD's flipped `ORIENTED_EDGE`, two turns
+   apart in the unwrapped parameters while its 3D points coincide), the reader records the closure distance on the
+   edge where the loop fails to close (`BrepBuilder::widen_edge`, E1-06), kept by `build()` and listed in `widened`,
+   instead of `LoopNotClosed` (ADR-0045; plan [#2051] M2). The circle-cursor `LoopNotClosed`, a whole turn, stays.
 5. More than 64 knot spans is `PcurveFit` (the fit is not converging; this is a CR, not a loosened tolerance).
 
 Expected, not required: a circle edge built by `circle_arc_3d` on a cylinder patch built from the same frame and start
@@ -520,8 +525,7 @@ files each under 0.5 s. No corpus budget (no corpus reaches the reader yet).
 
 ## Out of scope
 
-Code; area, volume and centroid (E3-05); face names and colours (E3-09); healing (E3-10: a part whose gaps exceed the
-tolerance is `ToleranceAboveCeiling`); reading the file's own pcurves; surfaces of
+Code; area, volume and centroid (E3-05); face names and colours (E3-09); healing (E3-10: sewing and vertex moves; a gap is reported, not refused, ADR-0045); reading the file's own pcurves; surfaces of
 revolution and extrusion, offsets, `BREP_WITH_VOIDS`, `OPEN_SHELL`, nested assemblies (each a typed error, added with the fixture that needs it); STEP writing; switching any consumer from the
 Gmsh path to `rumi-step`.
 
@@ -570,3 +574,5 @@ Gmsh path to `rumi-step`.
 [#1914]: https://github.com/ELEOptics/rumi/issues/1914
 [#1915]: https://github.com/ELEOptics/rumi/issues/1915
 [#1928]: https://github.com/ELEOptics/rumi/issues/1928
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2054]: https://github.com/ELEOptics/rumi/issues/2054
