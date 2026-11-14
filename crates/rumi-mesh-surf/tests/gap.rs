@@ -12,7 +12,6 @@ use rumi_mesh_surf::{Params, mesh};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 #[test]
-#[ignore = "#2055: mesh has no chord gate yet; the chord-gate item (#2056) unskips this"]
 fn a_face_over_the_chord_is_refused_and_meshes_under_a_wider_one() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let bytes = std::fs::read(dir.join("gap.step")).unwrap();

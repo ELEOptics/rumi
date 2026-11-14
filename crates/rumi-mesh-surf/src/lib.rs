@@ -49,7 +49,8 @@ const SLIT: Error = Error::NotImplemented {
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face or edge cannot be
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face has an edge or
+/// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
@@ -80,6 +81,31 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
                 }
                 if let Some(e) = brep.trim(t).edge {
                     vertices.extend(brep.edge(e).vertices);
+                }
+            }
+        }
+    }
+    for &f in &faces {
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                let Some(e) = brep.trim(t).edge else { continue };
+                let edge = brep.edge(e);
+                let mut over = vec![("edge", e.index(), edge.tolerance.length().value())];
+                over.extend(edge.vertices.iter().map(|&v| {
+                    (
+                        "vertex",
+                        v.index(),
+                        brep.vertex(v).tolerance.length().value(),
+                    )
+                }));
+                if let Some(&(what, i, tol)) = over.iter().find(|o| o.2 > chord) {
+                    return Err(Error::Failed {
+                        what: "mesh-surf gap",
+                        detail: format!(
+                            "face {}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {tol:.1e} mm, or read with read_healed",
+                            f.index()
+                        ),
+                    });
                 }
             }
         }
