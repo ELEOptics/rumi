@@ -153,6 +153,7 @@ Demo: `run.sh q3 sphere boss` prints O1's tables at `BASE`. Proves: O1
 
 | [#2083] | Review M1 fixes in `af_probe.rs` (CR [#2077], backlog [#2078], [#2079]): a failed read reported as its error with no second, unchecked read; the per-face `diff/bound` on `MESH_OCCT_REL` as "Area bound" fixes it, the per-solid row keeping its Cooke widening; an unmatched boss torus printing `no closed form` | the reviewer's own sketches because each is the smallest change that meets its finding; considered folding the per-face bound into the per-solid `rel` with a flag, which keeps two meanings on one closure. `run.sh counts sphere boss` and `run.sh q3 sphere boss` print [#2066]'s and [#2067]'s rows unchanged | `<folder>/af_probe.rs` | O1 re-run; stop: a row differs from [#2066]'s or [#2067]'s | [#2067] |
 | [#2085] | `run.sh q3`'s header and the README name the per-solid and per-face bounds apart (CR [#2084]), and the README names `no closed form` | the reviewer's own sketch because it is the smallest change that makes the header and README match the two bounds; considered dropping the header line, which leaves a pasted table without its bound. `run.sh q3 sphere boss` prints `sphere: solid bound 5e-3, face bound 5e-3 * max(1, |reference|), Params::default()` | `<folder>/af_probe.rs`, `<folder>/README.md` | O1 re-run; stop: a row other than the headers differs from [#2083]'s | [#2083] |
+| [#2086] | `run.sh q3`'s header says both bounds scale by the reference: `{name}: solid bound {rel:e}, face bound {:e}, each * max(1, \|reference\|)` (Review M1 round 3, backlog) | the reviewer's wording because it is the one-line change that makes a pasted table unambiguous; considered writing the formula out twice, a longer line for the same fact. `run.sh q3 sphere boss` prints `sphere: solid bound 5e-3, face bound 5e-3, each * max(1, \|reference\|), Params::default()` | `<folder>/af_probe.rs` | O1 re-run; stop: a row other than the headers differs from [#2085]'s | [#2085] |
 
 ### M2: The Cooke, mass and the Verdict GitHub: `P2063 M2: Cooke, mass and Verdict`
 
@@ -213,6 +214,7 @@ Proves: O2, O3, O4
   halves" and "34 with the splits, 31 without", and [#2070]'s "what the count is without them", are superseded by the
   [#2066] entry above: [#2070] states the counts as measured.
 * 2026-11-14 Review M1 round 2 (code-reviewer): 1 blocking, 0 backlog; CR [#2077] resolved. The finding (one bound printed and documented, two used on the Cooke since [#2078]) filed as CR [#2084], accepted by the orchestrator (keeps every invariant), fixed by the new item [#2085].
+* 2026-11-14 Review M1 round 3 (code-reviewer): 0 blocking, 1 backlog; CRs [#2077] and [#2084] resolved. The backlog finding (the header's `* max(1, |reference|)` reads as the face bound's alone) pulled into M1 as [#2086] by the orchestrator (small, named, in a file M1 changed); M1 is ticked only after a round that says `0 blocking` with nothing pulled in.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
@@ -240,4 +242,5 @@ Proves: O2, O3, O4
 [#2083]: https://github.com/ELEOptics/rumi/issues/2083
 [#2084]: https://github.com/ELEOptics/rumi/issues/2084
 [#2085]: https://github.com/ELEOptics/rumi/issues/2085
+[#2086]: https://github.com/ELEOptics/rumi/issues/2086
 [#918]: https://github.com/ELEOptics/rumi/issues/918
