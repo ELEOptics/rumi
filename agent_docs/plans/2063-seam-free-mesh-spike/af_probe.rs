@@ -4,17 +4,26 @@
 //! the plan, and per face its index, surface kind and box in both columns. One test function, so one thread; the two
 //! columns come from one build (`rumi_step::read` and the patched `rumi_step::read_seam_free`).
 //!
+//! `q3_print` (item #2067): the same two columns meshed by `rumi_mesh_surf::mesh` (the seam-free one through the
+//! patched `face::triangulate`, the cut): per full-turn face its area against its reference and the nodes and
+//! triangles in both columns, per solid `Check::SURFACE` and the mesh area and volume against `.mass.json`. A mesh
+//! refusal is printed whole, with the (u, v) spade refused.
+//!
 //! Files come from `RUMI_AF_FILES` (space-separated stems of `fixtures/step`, `cooke` for the Cooke triplet).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use rumi_brep::{Brep, BrepChecker, NoChecker};
-use rumi_core::tolerance::{DistTol, IMPORT_BOOLEAN, IMPORT_COOKE, ORACLE_BBOX, ORACLE_BBOX_TESS};
+use rumi_core::tolerance::{
+    DistTol, IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MESH_OCCT_REL, ORACLE_BBOX,
+    ORACLE_BBOX_TESS,
+};
 use rumi_core::units::{Param, Point3};
 use rumi_step::topology::{SolidProbe, read_seam_free, take_probe};
 use rumi_step::{StepModel, read};
-use rumi_validate::BrepChecks;
+use rumi_mesh_surf::{Params, mesh};
+use rumi_validate::{BrepChecks, Check, Validate};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -250,6 +259,213 @@ fn counts_print() {
                             "FACE INDEX MISMATCH"
                         }
                     );
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MassRecord {
+    volumes: Vec<MassVolume>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MassVolume {
+    area: f64,
+    volume: f64,
+}
+
+/// What one solid's mesh gave: the whole mesh, and per face (by index) its area, nodes and triangles.
+struct Meshed {
+    nodes: usize,
+    triangles: usize,
+    area: f64,
+    volume: f64,
+    faces: Vec<(f64, usize, usize)>,
+    surface: String,
+}
+
+fn mesh_solid(brep: &Brep) -> Result<Meshed, String> {
+    let solid = brep.solid_ids().next().ok_or("solid has no id")?;
+    let m = mesh(brep, solid, &Params::default()).map_err(|e| e.to_string())?;
+    let report = m.validate();
+    let surface = if report.is_pass() && report.ran() == Check::SURFACE {
+        "pass".to_string()
+    } else {
+        format!("FAIL: {report}")
+    };
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (mut area, mut volume, mut triangles) = (0.0, 0.0, 0);
+    let mut faces = Vec::new();
+    let tags: Vec<String> = (0..brep.faces().len())
+        .map(|i| {
+            brep.faces()[i]
+                .tag
+                .clone()
+                .unwrap_or_else(|| format!("brep:{i}"))
+        })
+        .collect();
+    for (i, tag) in tags.iter().enumerate() {
+        if tags.iter().filter(|t| *t == tag).count() > 1 {
+            return Err(format!("face {i}: tag {tag} is shared, per-face figures would merge"));
+        }
+        let tris = m.boundary.get(tag).map_or(&[][..], Vec::as_slice);
+        let (mut fa, mut used) = (0.0, HashSet::new());
+        for tri in tris {
+            let [a, b, c] = tri.map(|n| xyz(m.nodes[n]));
+            let n = cross(sub(b, a), sub(c, a));
+            fa += 0.5 * dot(n, n).sqrt();
+            volume += dot(a, cross(b, c)) / 6.0;
+            used.extend(tri.iter().copied());
+        }
+        area += fa;
+        triangles += tris.len();
+        faces.push((fa, used.len(), tris.len()));
+    }
+    Ok(Meshed {
+        nodes: m.nodes.len(),
+        triangles,
+        area,
+        volume,
+        faces,
+        surface,
+    })
+}
+
+/// The closed form of a full-turn face of the three named files (plan "Per-face references"), mm^2, or none (the
+/// Cooke's faces are referenced by today's mesher only).
+fn closed_form(name: &str, kind: &str, bbox: [[f64; 3]; 2]) -> Option<f64> {
+    use std::f64::consts::PI;
+    match (name, kind) {
+        ("sphere", "sphere") => Some(400.0 * PI),
+        ("boss", "cylinder") => Some(80.0 * PI),
+        // The base fillet (6, 1) spans radius 5..6, the top round (4, 1) radius 4..5.
+        ("boss", "torus") if (bbox[1][0] - 6.0).abs() < 0.01 => Some(6.0 * PI * PI - 2.0 * PI),
+        ("boss", "torus") if (bbox[1][0] - 5.0).abs() < 0.01 => Some(4.0 * PI * PI + 2.0 * PI),
+        _ => None,
+    }
+}
+
+#[test]
+fn q3_print() {
+    let names = std::env::var("RUMI_AF_FILES").unwrap_or_default();
+    assert!(!names.trim().is_empty(), "RUMI_AF_FILES names no file");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    for name in names.split_whitespace() {
+        let (stem, import, bspline) = if name == "cooke" {
+            ("Cooke Triplet Barrel Demo", IMPORT_COOKE, true)
+        } else {
+            (name, IMPORT_BOOLEAN, false)
+        };
+        let rel = if bspline {
+            MESH_OCCT_REL
+                .ratio()
+                .value()
+                .max(MASS_OCCT_BSPLINE_REL.ratio().value())
+        } else {
+            MESH_OCCT_REL.ratio().value()
+        };
+        let bound = |r: f64| rel * r.abs().max(1.0);
+        let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
+        let mass: MassRecord = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("{stem}.mass.json"))).unwrap(),
+        )
+        .unwrap();
+        let today = column(&bytes, import, false);
+        let free = column(&bytes, import, true);
+        println!("{name}: mesh bound {rel:e} * max(1, |reference|), Params::default()");
+        for (label, (model, _)) in [("today", &today), ("seam-free", &free)] {
+            if let Err(why) = model {
+                println!("{name} / {label}: read FAILED: {why}");
+            }
+        }
+        let (Ok(fm), Ok(tm)) = (&free.0, &today.0) else {
+            continue;
+        };
+        for k in 0..fm.solids.len().min(tm.solids.len()) {
+            let (sf, st) = (&fm.solids[k], &tm.solids[k]);
+            let (mf, mt) = (mesh_solid(&sf.brep), mesh_solid(&st.brep));
+            // Per solid.
+            for (label, m) in [("today", &mt), ("seam-free", &mf)] {
+                match m {
+                    Err(why) => println!("{name} / solid {k} / {label}: mesh REFUSED: {why}"),
+                    Ok(m) => {
+                        // The OCCT volume nearest this mesh's area and volume (a mass record is not in solid order).
+                        let near = mass.volumes.iter().min_by(|a, b| {
+                            let d = |v: &MassVolume| {
+                                ((m.area - v.area) / v.area.abs().max(1.0)).abs()
+                                    + ((m.volume - v.volume) / v.volume.abs().max(1.0)).abs()
+                            };
+                            d(a).total_cmp(&d(b))
+                        });
+                        let against = near.map_or_else(
+                            || "no .mass.json volume".to_string(),
+                            |w| {
+                                format!(
+                                    "area {:.6} OCCT {:.6} diff/bound {:.3}; volume {:.6} OCCT {:.6} diff/bound {:.3}",
+                                    m.area,
+                                    w.area,
+                                    (m.area - w.area).abs() / bound(w.area),
+                                    m.volume,
+                                    w.volume,
+                                    (m.volume - w.volume).abs() / bound(w.volume)
+                                )
+                            },
+                        );
+                        println!(
+                            "{name} / solid {k} / {label}: Check::SURFACE {}; nodes {} triangles {}; {against}",
+                            m.surface, m.nodes, m.triangles
+                        );
+                    }
+                }
+            }
+            // Per full-turn face.
+            let Some(pf) = free.1.get(k) else { continue };
+            for (i, (kind, dirs)) in pf.faces.iter().enumerate() {
+                if *dirs == 0 {
+                    continue;
+                }
+                let bx = face_box(&sf.brep, i);
+                let today_of = mt.as_ref().ok().map(|m| m.faces[i]);
+                let today_txt = today_of.map_or_else(
+                    || "today: failed".to_string(),
+                    |(_, n, t)| format!("today: nodes {n} triangles {t}"),
+                );
+                match &mf {
+                    Err(why) => println!(
+                        "{name} / solid {k} / face {i} {kind}: seam-free mesh REFUSED: {why} ({today_txt})"
+                    ),
+                    Ok(m) => {
+                        let (area, nodes, tris) = m.faces[i];
+                        let mut refs = String::new();
+                        if let Some(r) = closed_form(name, kind, bx) {
+                            refs += &format!(
+                                "ref {r:.3} (closed form) diff/bound {:.3}",
+                                (area - r).abs() / bound(r)
+                            );
+                        }
+                        if let Some((r, _, _)) = today_of {
+                            if !refs.is_empty() {
+                                refs += "; ";
+                            }
+                            refs += &format!(
+                                "ref {r:.3} (today's mesher) diff/bound {:.3}",
+                                (area - r).abs() / bound(r)
+                            );
+                        }
+                        println!(
+                            "{name} / solid {k} / face {i} {kind}: area {area:.3} {refs}; nodes {nodes} triangles {tris} ({today_txt})"
+                        );
+                    }
                 }
             }
         }
