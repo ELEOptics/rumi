@@ -152,6 +152,7 @@ Demo: `run.sh q3 sphere boss` prints O1's tables at `BASE`. Proves: O1
 | [#2067] | The cut: in the scratch `face::triangulate`, a face whose loops each close by a whole period is cut by a straight `(u, v)` segment from one rim's vertex sample to the nearest sample of the other rim (pole to pole on the sphere). Its interior points come from `edges.rs`'s own bisection (`accepts`, `edges.rs:191`) on the lifted segment, with nodes from `add_node`; the segment and its copy one period away go through `node_of` (`face.rs:185`) as a seam's two trims do today, so both copies and each rim's end at `u + P` land on the same nodes. `run.sh q3 <file>...` prints per full-turn face: area seam-free, its reference, the difference over the bound, nodes and triangles in both columns; per solid: `Check::SURFACE`, mesh area and volume against `.mass.json`. On a `TooSmall` refusal it prints the `(u, v)` spade refused | a cut that ends on existing rim samples and reuses the edge bisection and `node_of`, because every neighbour's edge samples stay as `EdgeCache` made them (watertight by shared node ids) and the crate then has one sampler; considered an iso-`u` cut (the other rim's samples are not at that `u`, so it adds a node on a shared edge), a hand-written sampler for the cut (a second chord test beside `accepts`), and meshing in 3D (the crate has no such path, and ADR-0031 keeps the CDT). `run.sh q3 sphere boss` prints `boss / face 6 cylinder: area 251.3 ref 251.327 (closed form) diff/bound 0.02; nodes 412 (today: failed)` | `<folder>/cut.patch`, `<folder>/af_probe.rs` (+ `q3.cmd`, `q3.deps`, the README's row) | O1 re-run; stop: after one CR on the cut, a full-turn face fails to mesh or its solid fails `Check::SURFACE` (kill signal) | [#2066] |
 
 | [#2083] | Review M1 fixes in `af_probe.rs` (CR [#2077], backlog [#2078], [#2079]): a failed read reported as its error with no second, unchecked read; the per-face `diff/bound` on `MESH_OCCT_REL` as "Area bound" fixes it, the per-solid row keeping its Cooke widening; an unmatched boss torus printing `no closed form` | the reviewer's own sketches because each is the smallest change that meets its finding; considered folding the per-face bound into the per-solid `rel` with a flag, which keeps two meanings on one closure. `run.sh counts sphere boss` and `run.sh q3 sphere boss` print [#2066]'s and [#2067]'s rows unchanged | `<folder>/af_probe.rs` | O1 re-run; stop: a row differs from [#2066]'s or [#2067]'s | [#2067] |
+| [#2085] | `run.sh q3`'s header and the README name the per-solid and per-face bounds apart (CR [#2084]), and the README names `no closed form` | the reviewer's own sketch because it is the smallest change that makes the header and README match the two bounds; considered dropping the header line, which leaves a pasted table without its bound. `run.sh q3 sphere boss` prints `sphere: solid bound 5e-3, face bound 5e-3 * max(1, |reference|), Params::default()` | `<folder>/af_probe.rs`, `<folder>/README.md` | O1 re-run; stop: a row other than the headers differs from [#2083]'s | [#2083] |
 
 ### M2: The Cooke, mass and the Verdict GitHub: `P2063 M2: Cooke, mass and Verdict`
 
@@ -211,6 +212,7 @@ Proves: O2, O3, O4
   and meets the Cooke first; [#2081] also goes in the Verdict. Finding 5: the Risks row "25 = 22 `EDGE_CURVE`s + 3
   halves" and "34 with the splits, 31 without", and [#2070]'s "what the count is without them", are superseded by the
   [#2066] entry above: [#2070] states the counts as measured.
+* 2026-11-14 Review M1 round 2 (code-reviewer): 1 blocking, 0 backlog; CR [#2077] resolved. The finding (one bound printed and documented, two used on the Cooke since [#2078]) filed as CR [#2084], accepted by the orchestrator (keeps every invariant), fixed by the new item [#2085].
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
@@ -236,4 +238,6 @@ Proves: O2, O3, O4
 [#2081]: https://github.com/ELEOptics/rumi/issues/2081
 [#2082]: https://github.com/ELEOptics/rumi/issues/2082
 [#2083]: https://github.com/ELEOptics/rumi/issues/2083
+[#2084]: https://github.com/ELEOptics/rumi/issues/2084
+[#2085]: https://github.com/ELEOptics/rumi/issues/2085
 [#918]: https://github.com/ELEOptics/rumi/issues/918
