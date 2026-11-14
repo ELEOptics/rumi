@@ -366,7 +366,7 @@ fn q3_print() {
         let today = column(&bytes, import, false);
         let free = column(&bytes, import, true);
         println!(
-            "{name}: solid bound {rel:e}, face bound {:e} * max(1, |reference|), Params::default()",
+            "{name}: solid bound {rel:e}, face bound {:e}, each * max(1, |reference|), Params::default()",
             MESH_OCCT_REL.ratio().value()
         );
         for (label, (model, _)) in [("today", &today), ("seam-free", &free)] {
