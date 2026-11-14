@@ -151,6 +151,8 @@ Demo: `run.sh q3 sphere boss` prints O1's tables at `BASE`. Proves: O1
 | [#2066] | The seam-free B-rep and its counts: the scratch reader gains `read_seam_free`, which gives a full-turn analytic face no seam edge: `synthesise_seam` and `whole_sphere`'s meridian skipped, a file's `SEAM_CURVE` trims left out, each bound then split into one loop per run that closes by a whole period (the sphere: its two pole trims), loop 0 the outer; `periodic_surface`'s refusal passed with `u0` anchored at the first rim vertex's angle; `plan_split` untouched. The scratch `LoopClosure` accepts a gap of ±P within `ParamTol` at exactly one junction of a loop whose total travel is ±P. `run.sh counts <file>...` prints per solid, in both columns: read ok or its error (`read` runs `BrepChecks`), faces, edges, split edges, full-turn faces and closed directions, OCCT's faces and edges less degenerate, `holds` or `breaks`; and per face its index, surface type and box | a second `pub` entry in one patch because the probe needs both columns from one build with face indices that line up, and one process cannot flip an environment variable safely (edition 2024's `set_var` is `unsafe` and libtest is threaded); considered two runs (unpatched, patched) joined by hand, which pairs faces by eye. The one-junction whole-period test in `LoopClosure` because it is ADR-0042 part 2's rule and the validator is where a seamless loop stops; considered skipping `LoopClosure` in the copy, which also passes a loop that is open or winds twice. `run.sh counts sphere boss` prints `sphere / solid 0: read ok; faces 1 = 1; edges 0 (0 split) + 1 = 3 - 2; holds` | `<folder>/seam.patch`, `<folder>/af_probe.rs` (+ `counts.cmd`, `counts.deps`, the README's row) | O1 re-run (counts); stop: the count rule breaks on a named file (kill signal), or a face's index differs between the columns | [#2065] |
 | [#2067] | The cut: in the scratch `face::triangulate`, a face whose loops each close by a whole period is cut by a straight `(u, v)` segment from one rim's vertex sample to the nearest sample of the other rim (pole to pole on the sphere). Its interior points come from `edges.rs`'s own bisection (`accepts`, `edges.rs:191`) on the lifted segment, with nodes from `add_node`; the segment and its copy one period away go through `node_of` (`face.rs:185`) as a seam's two trims do today, so both copies and each rim's end at `u + P` land on the same nodes. `run.sh q3 <file>...` prints per full-turn face: area seam-free, its reference, the difference over the bound, nodes and triangles in both columns; per solid: `Check::SURFACE`, mesh area and volume against `.mass.json`. On a `TooSmall` refusal it prints the `(u, v)` spade refused | a cut that ends on existing rim samples and reuses the edge bisection and `node_of`, because every neighbour's edge samples stay as `EdgeCache` made them (watertight by shared node ids) and the crate then has one sampler; considered an iso-`u` cut (the other rim's samples are not at that `u`, so it adds a node on a shared edge), a hand-written sampler for the cut (a second chord test beside `accepts`), and meshing in 3D (the crate has no such path, and ADR-0031 keeps the CDT). `run.sh q3 sphere boss` prints `boss / face 6 cylinder: area 251.3 ref 251.327 (closed form) diff/bound 0.02; nodes 412 (today: failed)` | `<folder>/cut.patch`, `<folder>/af_probe.rs` (+ `q3.cmd`, `q3.deps`, the README's row) | O1 re-run; stop: after one CR on the cut, a full-turn face fails to mesh or its solid fails `Check::SURFACE` (kill signal) | [#2066] |
 
+| [#2083] | Review M1 fixes in `af_probe.rs` (CR [#2077], backlog [#2078], [#2079]): a failed read reported as its error with no second, unchecked read; the per-face `diff/bound` on `MESH_OCCT_REL` as "Area bound" fixes it, the per-solid row keeping its Cooke widening; an unmatched boss torus printing `no closed form` | the reviewer's own sketches because each is the smallest change that meets its finding; considered folding the per-face bound into the per-solid `rel` with a flag, which keeps two meanings on one closure. `run.sh counts sphere boss` and `run.sh q3 sphere boss` print [#2066]'s and [#2067]'s rows unchanged | `<folder>/af_probe.rs` | O1 re-run; stop: a row differs from [#2066]'s or [#2067]'s | [#2067] |
+
 ### M2: The Cooke, mass and the Verdict GitHub: `P2063 M2: Cooke, mass and Verdict`
 
 Demo: `run.sh q3 cooke` and `run.sh mass` print O2's and O3's tables; ADR-0042's question 3 section and the escalation.
@@ -202,6 +204,13 @@ Proves: O2, O3, O4
   probe runs them itself, and later items must too. Also noted for [#2067] and [#2068]: `periodic_trims`' analytic path
   starts every full-circle rim pcurve at `u0`, so a face whose two rims' vertices sit at different angles may get a
   misplaced pcurve without its seam.
+* 2026-11-14 Review M1 round 1 (code-reviewer): 1 blocking, 6 backlog. Finding 1 filed as CR [#2077], accepted by
+  the orchestrator (keeps every invariant); findings 2 and 7 pulled into M1 as [#2078] and [#2079]
+  (the orchestrator's call: small, named, in a file M1 changed); all three fixed by
+  the new item [#2083]. Findings 3, 4 and 6 filed as [#2080], [#2081], [#2082] for [#2068], which extends `seam.patch`
+  and meets the Cooke first; [#2081] also goes in the Verdict. Finding 5: the Risks row "25 = 22 `EDGE_CURVE`s + 3
+  halves" and "34 with the splits, 31 without", and [#2070]'s "what the count is without them", are superseded by the
+  [#2066] entry above: [#2070] states the counts as measured.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
@@ -220,4 +229,11 @@ Proves: O2, O3, O4
 [#2068]: https://github.com/ELEOptics/rumi/issues/2068
 [#2069]: https://github.com/ELEOptics/rumi/issues/2069
 [#2070]: https://github.com/ELEOptics/rumi/issues/2070
+[#2077]: https://github.com/ELEOptics/rumi/issues/2077
+[#2078]: https://github.com/ELEOptics/rumi/issues/2078
+[#2079]: https://github.com/ELEOptics/rumi/issues/2079
+[#2080]: https://github.com/ELEOptics/rumi/issues/2080
+[#2081]: https://github.com/ELEOptics/rumi/issues/2081
+[#2082]: https://github.com/ELEOptics/rumi/issues/2082
+[#2083]: https://github.com/ELEOptics/rumi/issues/2083
 [#918]: https://github.com/ELEOptics/rumi/issues/918
