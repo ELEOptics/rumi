@@ -99,9 +99,10 @@ const EDGE_SAMPLES: usize = 16;
 /// Spans of a fitted pcurve checked against the surface's `u` range (a half turn of a rim leaves it at a sample).
 const PCURVE_RANGE_SAMPLES: usize = 8;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
-/// tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own
-/// context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared
-/// leaves `tolerance`; spec E3-06 "Inputs", ADR-0037). `checker` goes to every `BrepBuilder::new` (ADR-0026).
+/// tolerance and the threshold above which an edge or vertex is listed in `StepSolid::widened`; `read`
+/// refuses on no gap size (no builder ceiling, ADR-0045). `StepSolid::declared` keeps the length uncertainty
+/// the solid's own context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; spec
+/// E3-06 "Inputs", ADR-0037). `checker` goes to every `BrepBuilder::new` (ADR-0026).
 /// An unreached solid, an ABSR `MAPPED_ITEM` or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
 pub fn read(
     bytes: &[u8],
@@ -289,35 +290,16 @@ fn read_with(
                         _ => None,
                     })
                     .map(|mm| DistTol::new(Length::new(mm)));
-                // `read_healed` has no edge ceiling (ADR-0041): the builder's largest, so any widening reads.
+                // Neither route has an edge ceiling (ADR-0041, ADR-0045); `bounded` is the loop-closure limit.
                 let bounded = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
-                let ceiling = if heal.is_some() {
-                    DistTol::new(Length::new(f64::MAX))
-                } else {
-                    bounded
-                };
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
                     let (brep, report, reversed_loops, widened) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
-                            solid(
-                                &g,
-                                item,
-                                tolerance,
-                                (ceiling, bounded),
-                                heal,
-                                checker.clone(),
-                            )?
+                            solid(&g, item, tolerance, bounded, heal, checker.clone())?
                         }
-                        _ => solid(
-                            &g,
-                            item,
-                            tolerance,
-                            (ceiling, bounded),
-                            heal,
-                            checker.clone(),
-                        )?,
+                        _ => solid(&g, item, tolerance, bounded, heal, checker.clone())?,
                     };
                     reports.push(report);
                     solids.push(StepSolid {
@@ -839,7 +821,7 @@ fn solid(
     g: &Geometry,
     id: u64,
     tol: DistTol,
-    (ceiling, bounded): (DistTol, DistTol),
+    bounded: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
 ) -> Result<(Brep, HealReport, Vec<u64>, Vec<Widened>), Error> {
@@ -850,7 +832,7 @@ fn solid(
     let mut s = Solid {
         g,
         ix,
-        b: BrepBuilder::new(checker).with_ceiling(ceiling),
+        b: BrepBuilder::new(checker).with_ceiling(DistTol::new(Length::new(f64::MAX))),
         tol,
         bounded,
         healed: HashMap::new(),
@@ -2664,18 +2646,16 @@ impl Solid<'_> {
         Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
     }
 
-    /// The loop-closure limit: the larger of the edge tolerance and the builder's ceiling (ADR-0037).
+    /// The loop-closure limit: `bounded`, the larger of the edge tolerance and the declared uncertainty (ADR-0037).
+    /// A loop past it is `LoopNotClosed` until plan #2051 M2 widens an edge instead.
     fn closure_limit(&self) -> f64 {
-        self.tol
-            .length()
-            .value()
-            .max(self.b.ceiling().length().value())
+        self.bounded.length().value()
     }
 
     /// The limit below which the near-end chain of a loop is kept: `read`'s ceiling, which `read_healed` keeps for
     /// this choice of mapping (ADR-0041 drops only the refusal, not the retry).
     fn bounded_limit(&self) -> f64 {
-        self.tol.length().value().max(self.bounded.length().value())
+        self.bounded.length().value()
     }
 
     /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
@@ -3698,7 +3678,7 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn bspline_cap_with_a_vertex_moved_is_refused_by_read_and_healed_by_read_healed() {
+    fn bspline_cap_with_a_vertex_moved_is_reported_by_read_and_healed_by_read_healed() {
         // oracle: closed-form. Vertex #31 (0,0,10) moves 1e-2 mm along the vertical edge #125's line, so the
         // cap's B-spline edges still end at (0,0,10): a 1e-2 mm vertex gap, ten times the import tolerance.
         use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_HEAL};
@@ -3707,12 +3687,10 @@ END-ISO-10303-21;
             "#21 = CARTESIAN_POINT('',(0.,0.,10.01));",
             1,
         );
-        assert!(matches!(
-            read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks),
-            Err(Error::Brep(
-                rumi_brep::BrepError::ToleranceAboveCeiling { .. }
-            ))
-        ));
+        // `read` reads it and reports the gap (ADR-0045).
+        let w = widest_widened(read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks))
+            .expect("the gap is reported");
+        assert!(w >= 0.01 - BREP_DEFAULT.length().value(), "widened to {w}");
         let h = read_healed(moved.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
             .unwrap_or_else(|e| panic!("{e}"));
         let b = &h.model.solids[0].brep;
@@ -3759,14 +3737,10 @@ END-ISO-10303-21;
         #9002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
         #9003 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );";
 
-    fn ceiling_refused(r: Result<StepModel, Error>) -> Option<f64> {
-        match r {
-            Err(Error::Brep(rumi_brep::BrepError::ToleranceAboveCeiling { ceiling, .. })) => {
-                Some(ceiling.length().value())
-            }
-            Err(e) => panic!("{e}"),
-            Ok(_) => None,
-        }
+    /// The largest tolerance `read` widened (`None` when nothing widened); `read` never refuses on a gap (ADR-0045).
+    fn widest_widened(r: Result<StepModel, Error>) -> Option<f64> {
+        let m = r.unwrap_or_else(|e| panic!("{e}"));
+        m.solids[0].widened.first().map(|w| w.to.length().value())
     }
 
     #[test]
@@ -3795,10 +3769,10 @@ END-ISO-10303-21;
     #[test]
     fn read_healed_has_no_edge_ceiling() {
         // oracle: closed-form. Vertex #21 rises 0.003 in = 0.0762 mm over a context declaring 0.002 in
-        // (0.0508 mm): `read` refuses at that ceiling, `read_healed` has none (ADR-0041) and reports the widening.
+        // (0.0508 mm): neither route has an edge ceiling (ADR-0041, ADR-0045); both report the widening.
         let f = cap_declaring(INCH, Some("0.002"), "10.003", "");
-        let c = ceiling_refused(read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
-        assert!(c.is_some(), "read refuses at its ceiling");
+        let c = widest_widened(read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert!(c.is_some(), "read reports the widening");
         let h = read_healed(
             f.as_bytes(),
             IMPORT_BOOLEAN,
@@ -3836,42 +3810,44 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn the_declared_uncertainty_sets_the_import_ceiling() {
-        // oracle: closed-form. Vertex #21 rises by `z` - 10 file units. An inch context declaring 0.002 in has a
-        // ceiling of 0.002 * 25.4 = 0.0508 mm: a 0.0001 in (0.00254 mm) gap passes, a 0.003 in (0.0762 mm) one
-        // does not (and a ceiling left unconverted at 0.002 mm would refuse the first).
+    fn the_declared_uncertainty_is_kept_and_nothing_refuses() {
+        // oracle: closed-form. Vertex #21 rises by `z` - 10 file units. An inch context declares 0.002 in =
+        // 0.002 * 25.4 = 0.0508 mm (a value left unconverted would be 0.002 mm). `read` refuses on no gap size
+        // (ADR-0045): a 0.0001 in (0.00254 mm) gap and a 0.003 in (0.0762 mm) one both read, the second widened
+        // to its gap, and the declared value is kept for the caller. The threshold above which an entity is
+        // listed is the caller's tolerance.
         let ok = cap_declaring(INCH, Some("0.002"), "10.0001", "");
-        let r = read(ok.as_bytes(), IMPORT_BOOLEAN, BrepChecks);
-        assert_eq!(ceiling_refused(r), None, "0.00254 mm under 0.0508 mm");
+        let m = read(ok.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
+        let d = m.solids[0].declared.expect("declares").length().value();
+        assert!((d - 0.0508).abs() <= rumi_core::tolerance::BREP_DEFAULT.length().value());
         let h = read_healed(
             ok.as_bytes(),
             IMPORT_BOOLEAN,
             rumi_core::tolerance::IMPORT_HEAL,
             BrepChecks,
         );
-        assert!(h.is_ok(), "read_healed takes the same ceiling");
+        assert!(h.is_ok(), "read_healed reads it too");
         let bad = cap_declaring(INCH, Some("0.002"), "10.003", "");
-        let c = ceiling_refused(read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        let w = widest_widened(read(bad.as_bytes(), IMPORT_BOOLEAN, BrepChecks))
+            .expect("the 0.0762 mm gap is listed");
         assert!(
-            (c.expect("refused") - 0.0508).abs()
-                <= rumi_core::tolerance::BREP_DEFAULT.length().value(),
-            "ceiling {c:?}"
+            w >= 0.0762 - rumi_core::tolerance::BREP_DEFAULT.length().value(),
+            "widened to {w}"
         );
 
-        // 1e-7 mm is below the caller's: IMPORT_BOOLEAN stays.
+        // A gap under the caller's tolerance is not listed; one over it is, declared or not.
         let tiny = cap_declaring(MM, Some("1.E-07"), "10.01", "");
-        let c = ceiling_refused(read(tiny.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
-        assert_eq!(c, Some(IMPORT_BOOLEAN.length().value()));
-
-        // No uncertainty declared: the caller's.
+        let w = widest_widened(read(tiny.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert!(w.expect("listed") >= 0.01 - IMPORT_BOOLEAN.length().value());
         let none = cap_declaring(MM, None, "10.01", "");
-        let c = ceiling_refused(read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
-        assert_eq!(c, Some(IMPORT_BOOLEAN.length().value()));
+        let w = widest_widened(read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
+        assert!(w.is_some(), "listed with no uncertainty declared");
     }
 
     #[test]
     fn the_solids_context_uncertainty_wins_over_another_contexts() {
         // oracle: closed-form. Context #910 is not the solid's; its uncertainty (1 mm / 1e-7 mm) must not count.
+        // `StepSolid::declared` is the flag threshold's source (ADR-0045), so it is what must pick the solid's own.
         let other = |u: &str| {
             format!(
                 "#910 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#911)) \
@@ -3879,16 +3855,21 @@ END-ISO-10303-21;
                  #911 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({u}),#901,'distance_accuracy_value','');\n"
             )
         };
+        let declared = |f: &str| {
+            read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+                .expect("reads")
+                .solids[0]
+                .declared
+                .map(|d| d.length().value())
+        };
         let wide_other = cap_declaring(MM, Some("1.E-07"), "10.0025", &other("1.0"));
-        let c = ceiling_refused(read(wide_other.as_bytes(), IMPORT_BOOLEAN, BrepChecks));
         assert_eq!(
-            c,
-            Some(IMPORT_BOOLEAN.length().value()),
+            declared(&wide_other),
+            Some(1e-7),
             "the other context's 1 mm ignored"
         );
         let wide_own = cap_declaring(MM, Some("0.02"), "10.0025", &other("1.E-07"));
-        let r = read(wide_own.as_bytes(), IMPORT_BOOLEAN, BrepChecks);
-        assert_eq!(ceiling_refused(r), None, "the solid's 0.02 mm wins");
+        assert_eq!(declared(&wide_own), Some(0.02), "the solid's 0.02 mm wins");
     }
 
     #[test]
@@ -5679,13 +5660,13 @@ END-ISO-10303-21;
 ";
 
     #[test]
-    fn an_off_surface_arc_widens_within_the_ceiling_and_refuses_above_it() {
+    fn an_off_surface_arc_widens_to_its_gap_whatever_the_declared_value() {
         // oracle: closed form. HALF_CONE's rim is replaced by a half ellipse with semi-axes 5 (through the two
         // rim vertices) and 5.005 mm: at its crest the rim is 5e-3 mm outside the cone's radius 5. The cone ends
         // at the rim, so the nearest point of the face to the crest is the rim point beside it, 5e-3 mm away. An
         // ellipse is no circle about the axis, so the rim is fitted, not analytic. Declared 1e-2 mm (the ceiling)
-        // it reads and the edge widens to that gap (ADR-0027); declared 1e-3 mm the fit refuses as `PcurveFit`,
-        // the pcurve's refusal and not the builder's `ToleranceAboveCeiling`.
+        // it reads and the edge widens to that gap (ADR-0027); declared 1e-3 mm it reads the same, since `read`
+        // refuses on no gap size (ADR-0045).
         let off = |u: &str| {
             let t = HALF_CONE.to_string();
             assert!(t.contains("#62 = CIRCLE('',#90,5.);"));
@@ -5710,9 +5691,18 @@ END-ISO-10303-21;
             (widest - gap).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
             "the rim widens to its {gap} mm gap, got {widest}"
         );
-        let e = read(off("1.E-03").as_bytes(), IMPORT_BOOLEAN, BrepChecks)
-            .expect_err("refuses above the ceiling");
-        assert!(matches!(e, Error::PcurveFit { .. }), "{e:?}");
+        let m = read(off("1.E-03").as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("reads past the declared 1e-3 mm: {e:?}"));
+        let widest = m.solids[0]
+            .brep
+            .edges()
+            .iter()
+            .map(|e| e.tolerance.length().value())
+            .fold(0.0, f64::max);
+        assert!(
+            (widest - gap).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
+            "the rim widens to its {gap} mm gap, got {widest}"
+        );
     }
 
     #[test]

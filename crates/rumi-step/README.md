@@ -30,15 +30,14 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   this order: a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image (`conic_on_plane`,
   each span split in 4); a straight edge on a plane is one segment; any other trim is inverted by `Surface::invert`
   at 8 samples (doubled to 64) and cubic-fitted. Accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
-  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, and the edge lies within `Trim::ceiling` of that
-  projection, else `Error::PcurveFit { face, edge, gap, spans }`. An edge off its surface within the ceiling is
-  widened to the gap by `BrepBuilder::build()` (ADR-0027). Over `[0, 1]`, linear in the trim fraction; a closed direction is
+  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
+  widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
 - `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence, reversed_loops, declared, widened }` (`declared`: the uncertainty the solid's own context declares, `Option<DistTol>`; `widened`: what `BrepBuilder::widened()` reports for the solid, largest `to` first; `reversed_loops`: the ids of the `FACE_BOUND`s the shell-wide edge-use repair reversed, as OCCT writes a concave fillet's loop running the same way as its neighbours over two edges), and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
-  vertex's and edge's tolerance; the builder's ceiling is the larger of `tolerance` and the length uncertainty the solid's own context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; none declared leaves `tolerance`; spec E3-06 "Inputs", ADR-0037); `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
+  vertex's and edge's tolerance; `read` refuses on no gap size (no builder ceiling; `tolerance` is the threshold above which an edge or vertex is listed in `widened`, ADR-0045); `StepSolid::declared` keeps the length uncertainty the solid's own context declares (`GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`, converted by its length unit; spec E3-06 "Inputs", ADR-0037); `checker` goes to each `BrepBuilder::new`. `same_sense` of face, bound
   and edge compose into `Face::reversed` and `Trim::reversed`; the outer loop is a `FACE_OUTER_BOUND`, a lone bound, or
   the one loop with positive signed area seen with the outward normal (`rumi-predicates` `orient3d` on lifted points,
   as there is no `orient2d`), else `Error::OuterBound`. Genus is `(2 - (V - E + F - R)) / 2` per shell, else
@@ -85,7 +84,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   and `classify` compare against the import tolerance; a periodic B-spline rim of a cylinder or cone takes the fitted
   pcurve path.
   Anything else (any other entity) is `Error::Unsupported`.
-- `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the tolerance the build starts from (the Cooke reads at `IMPORT_COOKE`); the build has no edge ceiling (ADR-0041), so an edge any distance past its declared value reads and is listed in `widened`; each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
+- `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the tolerance the build starts from (the Cooke reads at `IMPORT_COOKE`); `read` and the build here have no edge ceiling (ADR-0041, ADR-0045), so an edge any distance past its declared value reads and is listed in `widened`; each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
   { solids: Vec<SolidSummary { faces, edges, bbox }>, free_curves }` (`src/summary.rs`): the spec's comparison rule, not
   a `Brep` method. `edges` counts distinct edges of non-singular trims; `bbox` (a `Point3` min and max) is `rumi_brep::query::bbox` (knot-grid samples of edges and non-planar faces kept
@@ -97,7 +96,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   through its `pub(crate)` instance map).
 
 ## What plan #1569 learned (NIST corpus, 33 files)
-- Declared uncertainty is a ceiling, not noise: 7 of the 8 `PcurveFit` files measured edge curves 1e-3 to 2e-2 mm off their face's surface, above the import tolerance and inside the `UNCERTAINTY_MEASURE_WITH_UNIT` the file declares. The builder's ceiling is the larger of the import tolerance and the solid's own declared length uncertainty (roadmap Facts, "Row Z's count by case").
+- Declared uncertainty is a ceiling, not noise: 7 of the 8 `PcurveFit` files measured edge curves 1e-3 to 2e-2 mm off their face's surface, above the import tolerance and inside the `UNCERTAINTY_MEASURE_WITH_UNIT` the file declares. `read` no longer refuses on it (ADR-0045): the gap is widened and reported in `StepSolid::widened`, against the file's `declared` value (roadmap Facts, "Row Z's count by case").
 - A cone's apex is a point, not a loop: a radius with `|r| <= COINCIDENT` at the placement is read as 0, the apex. A face bounded by its rim alone has the apex implicit. Samples at the apex take the neighbouring sample's `u`, and the trim there is `Singular`.
 - `ELLIPSE` occurs only as an edge curve between a plane and a cylinder or B-spline face, never free, so it needs no free-curve path.
 - Seamless periodic faces carry no seam edge in the file. A cylinder, cone or torus face bounded by two closed circles gets a synthesised seam, and a rim whose vertex is elsewhere is split there. A sphere cap reaches an implicit pole, and a hemisphere splits at the far pole (see Covered above). The hemisphere's synthesised seam gets a fitted pcurve (#1717).

@@ -436,7 +436,7 @@ fn write_scoreboard(entries: &[Entry]) -> PathBuf {
 }
 
 /// A tier of `bar`, `gap`, `triplet` and `boss` (copied from `fixtures/step`): `bar`, `triplet` and
-/// `boss` are matched and `gap` is refused by `Error::Brep`, as `tests/gap.rs` asserts; its table is
+/// `boss` are matched and so is `gap`, read with its gap reported (ADR-0045, `tests/gap.rs`); its table is
 /// printed, its JSON not written.
 ///
 /// oracle: reference OCCT `step_import` (`bar.*`, `gap.*`, `triplet.*`, `boss.*`: each `.oracle.json`
@@ -463,10 +463,7 @@ fn scores_a_tier_of_fixtures() {
     assert_eq!(outcomes.len(), 4, "{outcomes:?}");
     assert_eq!(outcomes[0], ("bar.step", &Outcome::Matched));
     assert_eq!(outcomes[1], ("boss.step", &Outcome::Matched));
-    assert!(
-        matches!(outcomes[2], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
-        "{outcomes:?}"
-    );
+    assert_eq!(outcomes[2], ("gap.step", &Outcome::Matched));
     assert_eq!(outcomes[3], ("triplet.step", &Outcome::Matched));
 }
 
@@ -881,7 +878,7 @@ fn committed_tier_matches() {
 
 /// O4 (plan 1569): CTC 1 rd's edges lie off their surfaces by up to 5.4e-3 mm, within the 0.0508 mm it declares:
 /// read at `IMPORT_BOOLEAN` it is `Matched` and no edge tolerance passes the declared value. The same file with
-/// the declared uncertainty edited to 1e-3 mm, below the gap, refuses `PcurveFit`.
+/// the declared uncertainty edited to 1e-3 mm, below the gap, still reads (ADR-0045) and reports the edge past 1e-3 mm.
 #[test]
 fn off_surface_edges_widen_within_the_uncertainty() {
     // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_01_asme1_rd.stp`;
@@ -901,13 +898,15 @@ fn off_surface_edges_widen_within_the_uncertainty() {
     let text = String::from_utf8(bytes).unwrap();
     let edited = text.replace("LENGTH_MEASURE(0.0508)", "LENGTH_MEASURE(1.E-03)");
     assert_ne!(edited, text, "the declared uncertainty is not edited");
-    match rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks) {
-        Err(rumi_step::Error::PcurveFit { .. }) => {}
-        other => panic!(
-            "expected PcurveFit, got {:?}",
-            other.map(|m| m.solids.len())
-        ),
-    }
+    let edited = rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("reads past the edited declared value: {e}"));
+    let widest = edited
+        .solids
+        .iter()
+        .flat_map(|s| s.widened.iter())
+        .map(|w| w.to.length().value())
+        .fold(0.0_f64, f64::max);
+    assert!(widest > 1e-3, "no edge reported past 1e-3 mm: {widest}");
 }
 
 /// O5's line names the file's own declared value, even below `IMPORT_BOOLEAN` (the ratio keeps the floor).

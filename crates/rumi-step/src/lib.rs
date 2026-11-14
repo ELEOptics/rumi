@@ -58,7 +58,7 @@ pub enum Error {
         /// What is wrong.
         detail: String,
     },
-    /// A pcurve fit missed the edge tolerance or needed more than 64 spans (spec E3-06, "Pcurves").
+    /// A pcurve fit needed more than 64 spans (spec E3-06, "Pcurves"). An edge off its surface is not this: `read` widens it (ADR-0045).
     #[error("pcurve of edge #{edge} on face #{face}: gap {} mm after {spans} spans", .gap.value())]
     PcurveFit {
         /// The face's instance number.
@@ -105,7 +105,7 @@ pub enum Error {
         /// Inner loops.
         r: usize,
     },
-    /// `build()` refused (including `ToleranceAboveCeiling`: the part needs healing).
+    /// `build()` refused (`read` sets no edge ceiling, so a gap size is never the reason, ADR-0045).
     #[error("brep: {0}")]
     Brep(#[from] rumi_brep::BrepError),
     /// A `rumi-nurbs` constructor refused.
