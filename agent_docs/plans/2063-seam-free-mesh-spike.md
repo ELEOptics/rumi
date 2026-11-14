@@ -141,7 +141,7 @@ patches `<name>.deps` lists in order, and runs `<name>.cmd` with the repo's Gmsh
 one-line `.cmd` and `.deps` files and its row in the folder's README ride with the item that adds it, as in AD's
 plan: an item's two files are its patch and `af_probe.rs`.
 
-### M1: `sphere.step` and `boss.step` seam-free GitHub: `P2063 M1: Sphere and boss`
+### M1: `sphere.step` and `boss.step` seam-free ✅ done 2026-11-14 GitHub: `P2063 M1: Sphere and boss`
 
 Demo: `run.sh q3 sphere boss` prints O1's tables at `BASE`. Proves: O1
 
@@ -215,6 +215,7 @@ Proves: O2, O3, O4
   [#2066] entry above: [#2070] states the counts as measured.
 * 2026-11-14 Review M1 round 2 (code-reviewer): 1 blocking, 0 backlog; CR [#2077] resolved. The finding (one bound printed and documented, two used on the Cooke since [#2078]) filed as CR [#2084], accepted by the orchestrator (keeps every invariant), fixed by the new item [#2085].
 * 2026-11-14 Review M1 round 3 (code-reviewer): 0 blocking, 1 backlog; CRs [#2077] and [#2084] resolved. The backlog finding (the header's `* max(1, |reference|)` reads as the face bound's alone) pulled into M1 as [#2086] by the orchestrator (small, named, in a file M1 changed); M1 is ticked only after a round that says `0 blocking` with nothing pulled in.
+* 2026-11-14 Review M1 round 4 (code-reviewer): 0 blocking, nothing pulled in; CRs [#2077] and [#2084] resolved. M1 ticked; the demo is the user's (O1's acceptance is a manual re-run). Breaker counts: round 1 3 (1 + 2 pulled in), round 2 1 (1 + 0), round 3 1 (0 + 1), round 4 0.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
