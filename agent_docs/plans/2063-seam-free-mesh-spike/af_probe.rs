@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use rumi_brep::{Brep, BrepChecker, NoChecker};
+use rumi_brep::{Brep, BrepChecker};
 use rumi_core::tolerance::{
     DistTol, IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MESH_OCCT_REL, ORACLE_BBOX,
     ORACLE_BBOX_TESS,
@@ -92,7 +92,7 @@ fn fmt_box(b: [[f64; 3]; 2]) -> String {
 
 type Column = (Result<StepModel, String>, Vec<SolidProbe>);
 
-/// One column: its model (or why it failed, with the first failing check of an unchecked read) and the reader's
+/// One column: its model (or why it failed) and the reader's
 /// per-solid data.
 fn column(bytes: &[u8], import: DistTol, seam_free: bool) -> Column {
     let _ = take_probe();
@@ -118,26 +118,7 @@ fn column(bytes: &[u8], import: DistTol, seam_free: bool) -> Column {
         Ok(m) => (Ok(m), take_probe()),
         Err(e) => {
             let _ = take_probe();
-            let unchecked = if seam_free {
-                read_seam_free(bytes, import, NoChecker)
-            } else {
-                read(bytes, import, NoChecker)
-            };
-            let why = match unchecked {
-                Ok(m) => {
-                    let first = m
-                        .solids
-                        .iter()
-                        .find_map(|s| BrepChecks.check(&s.brep).err());
-                    match first {
-                        Some(f) => format!("{e}; unchecked read ok, first failing check: {f}"),
-                        None => format!("{e}; unchecked read ok and every solid passes"),
-                    }
-                }
-                Err(e2) => format!("{e}; unchecked read: {e2}"),
-            };
-            let _ = take_probe();
-            (Err(why), Vec::new())
+            (Err(e.to_string()), Vec::new())
         }
     }
 }
@@ -375,6 +356,8 @@ fn q3_print() {
             MESH_OCCT_REL.ratio().value()
         };
         let bound = |r: f64| rel * r.abs().max(1.0);
+        // Per face the plan fixes `MESH_OCCT_REL`; only the per-solid row widens `rel` for the Cooke.
+        let face_bound = |r: f64| MESH_OCCT_REL.ratio().value() * r.abs().max(1.0);
         let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
         let mass: MassRecord = serde_json::from_str(
             &std::fs::read_to_string(dir.join(format!("{stem}.mass.json"))).unwrap(),
@@ -450,8 +433,10 @@ fn q3_print() {
                         if let Some(r) = closed_form(name, kind, bx) {
                             refs += &format!(
                                 "ref {r:.3} (closed form) diff/bound {:.3}",
-                                (area - r).abs() / bound(r)
+                                (area - r).abs() / face_bound(r)
                             );
+                        } else if name == "boss" && *kind == "torus" {
+                            refs += "no closed form";
                         }
                         if let Some((r, _, _)) = today_of {
                             if !refs.is_empty() {
@@ -459,7 +444,7 @@ fn q3_print() {
                             }
                             refs += &format!(
                                 "ref {r:.3} (today's mesher) diff/bound {:.3}",
-                                (area - r).abs() / bound(r)
+                                (area - r).abs() / face_bound(r)
                             );
                         }
                         println!(
