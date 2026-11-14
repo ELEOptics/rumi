@@ -1,0 +1,81 @@
+# ADR-0045: `read` measures gaps instead of refusing on them
+
+Status: accepted 2026-11-13 (the user, `/roadmap` interactive: part 3 under its own ADR)
+Date: 2026-11-14
+
+Plan: [#2051] (Gaps measured), row AE, milestone M1, issue [#2053]; baseline on [#2052].
+Supersedes ADR-0037 and ADR-0041 in part: their `read` ceiling `max(tolerance, u)`, which refuses an edge or a vertex
+farther from its surface than the file's declared uncertainty. Their report (`StepSolid::widened`), `read_healed` and
+`BrepBuilder`'s ceiling stand. Part 3 of ADR-0042's Verdict; AD's spike tested its premise.
+
+## Context
+
+Six NIST files that OCCT reads are refused by `rumi_step::read` only because an edge or a vertex sits farther from its
+surface than the declared uncertainty, so R5's E3 exit (29 of the 32 files OCCT reads) stood at 26. ADR-0042's Verdict
+(question 1) measured that with the gap refusals turned into report entries 30 of 32 match. The user chose to count
+those files toward R5, on one condition from their pre-mortem, "wrong mesh, no warning": a dirty file with no OCCT record
+must not mesh wrong in silence.
+
+Baseline at the row's base (`1f0fabe`, scratch export, `read` with the ceiling at `f64::MAX`, Gmsh 4.15.2, 2026-11-14,
+issue [#2052]): 32 of 32 files `Matched` by `read` alone, the six healed-column files (`ctc_04_ap242-e1`,
+`ctc_05_ap242-e1`, `ftc_06_ap242-e2`, `ftc_11_ap242-e2`, `stc_07`, `stc_10`) among them. The largest widening is
+0.25 mm (`ftc_06_ap242-e2`, 25 times its declared 1e-2 mm). No committed mesher fixture is over `MESH_CHORD`
+(1e-2 mm): `gap.step` is 9.99999999999979e-3 mm, just under. AD's flipped `ORIENTED_EDGE` copy closes 201.06 mm apart
+(4 pi x 16 mm, two turns of its r 16 mm cylinder) while its 3D points coincide; with the loop limit lifted the debug
+build panics in `build()`'s checker and the release build reads with `widened` empty.
+
+## Decision
+
+1. **`read` refuses on no gap size.** An edge or a vertex keeps the identity the file gave it, whatever its distance from
+   the surface. The tolerance argument is the threshold above which an entity is flagged: every edge or vertex past it
+   is listed in `StepSolid::widened`. `read_with` builds both routes with `with_ceiling(f64::MAX)`, as `read_healed` does.
+2. **A fitted loop's closure widens an edge.** Where a fitted periodic loop fails to close, the reader records the
+   closure distance on the edge where it fails (a new `BrepBuilder::widen_edge`, kept by `build()` and listed by
+   `widened()`) instead of `LoopNotClosed`. That flags AD's flipped `ORIENTED_EDGE`. This lands after the read-path
+   change, in plan [#2051] M2; until then the fitted-loop refusal stands, because a loop that no longer refuses reaches
+   `build()`'s debug checker, which panics.
+3. **The mesher is the gate.** `rumi-mesh-surf` refuses a face whose largest edge or vertex tolerance exceeds
+   `Params.chord`: `Error::Failed { what: "mesh-surf gap", detail }`, the detail naming the face, the entity
+   (`edge <i>` or `vertex <i>`), its tolerance and the chord it would need (that tolerance), or `read_healed`. The gate
+   fires at `mesh`'s entry, before any sample. No new `rumi-core::tolerance` constant: it reads the caller's chord.
+4. **`read_healed` stays for sewing.** It joins edges the file does not share and moves vertices (spec E3-10); `read` and
+   `read_healed` no longer differ by a ceiling.
+5. **`BrepBuilder`'s ceiling stays** for programmatic callers (ADR-0027); only the read route drops it.
+
+What still refuses, because it is not a gap size: `PcurveFit` past 64 spans (a fit that does not converge, spec E3-06
+step 5), the circle-cursor `LoopNotClosed` (a whole turn), `closed_seam_trims`'s `Unsupported`, and every unsupported
+entity.
+
+### Existing tests this ADR changes (ADR-0011)
+
+Found failing at the baseline with the ceiling gone, and changed in the read-path item of [#2051] M1 (the user's one
+`tests-changed-approved` label on the PR covers them):
+
+| Test | File | Change |
+| -- | -- | -- |
+| `an_off_surface_arc_widens_within_the_ceiling_and_refuses_above_it` | `rumi-step` lib (`topology.rs`) | reads past the old ceiling, the edge widened |
+| `bspline_cap_with_a_vertex_moved_is_refused_by_read_and_healed_by_read_healed` | `rumi-step` lib | `read` reads it, the vertex reported |
+| `read_healed_has_no_edge_ceiling` | `rumi-step` lib | `read` has none either; the test keeps what `read_healed` does |
+| `the_solids_context_uncertainty_wins_over_another_contexts` | `rumi-step` lib | asserts the flag threshold, not a refusal |
+| `the_declared_uncertainty_sets_the_import_ceiling` | `rumi-step` lib | asserts the flag threshold, not a ceiling |
+| `scores_a_tier_of_fixtures` | `rumi-step` `tests/corpus.rs` | `gap.step` is `Matched`, not `Refused` |
+| `off_surface_edges_widen_within_the_uncertainty` | `rumi-step` `tests/corpus.rs` | reads the edited file and reports the edge past 1e-3 mm |
+| `gap_fixture_is_refused_and_occt_reads_it` | `rumi-step` `tests/gap.rs` | replaced by `gap_fixture_reads_with_its_gap_reported` |
+| `gap_refusal_needs_the_moved_distance` | `rumi-step` `tests/gap.rs` | replaced by `gap_widening_covers_the_moved_distance` |
+| `read_refuses_an_edge_past_the_declared_value` | `rumi-step` `tests/report.rs` | `read` returns the solid and reports the edge |
+
+Changed later in [#2051] M2, when the fitted-loop refusal becomes a widening: `unclosable_periodic_loop_is_loop_not_closed`
+(`topology.rs`) reads, the edge widened, no panic. The four `rumi-ccx` failures at the baseline came from a missing
+`ccx` in the scratch `PATH`, not from the ceiling.
+
+## Consequences
+
+- R5's E3 exit is met by `read` alone: 32 of 32 at the baseline, 29 needed. The scoreboard's healed column retires.
+- A dirty file reads and is flagged; it does not mesh wrong in silence, because `mesh` refuses it under a chord smaller
+  than its largest gap. At `Params::default()` (chord 1e-2 mm) `gap.step`, at 9.99999999999979e-3 mm, is decided by
+  round-off; no test asserts it.
+- A wrong mapping can now read with a wide edge instead of being refused. The report and the chord gate are the guard,
+  and a matched file whose widening grows is visible in the scoreboard's largest-widening column.
+- Specs E3-06, E4-05, E1-06 and E3-10 are amended (ADR-0012) before the code.
+- Revisit if a corpus file that matches today starts to mismatch after the ceiling lifts (the AE / R5 kill criterion),
+  or if a consumer needs `read` to refuse above a size: the builder's ceiling already allows it.
