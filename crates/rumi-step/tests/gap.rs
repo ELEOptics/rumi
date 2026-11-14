@@ -84,3 +84,42 @@ fn gap_refusal_needs_the_moved_distance() {
         other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
     }
 }
+
+#[test]
+#[ignore = "#2055: read still refuses the gap; the read-path item (#1891 reuse) unskips this"]
+fn gap_fixture_reads_with_its_gap_reported() {
+    let path = fixtures().join("gap.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let model =
+        rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(model.solids.len(), 1);
+    let solid = &model.solids[0];
+    let brep = &solid.brep;
+    assert_eq!(brep.faces().len(), 6);
+    assert_eq!(brep.edges().len(), 12);
+
+    let floor = MOVED_MM - IMPORT_BOOLEAN.length().value();
+    let largest = brep
+        .vertices()
+        .iter()
+        .map(|v| v.tolerance.length().value())
+        .chain(brep.edges().iter().map(|e| e.tolerance.length().value()))
+        .fold(0.0_f64, f64::max);
+    assert!(
+        largest >= floor,
+        "largest tolerance {largest} mm < {floor} mm"
+    );
+    let first = solid.widened.first().expect("a widened entry");
+    assert!(
+        first.to.length().value() >= floor,
+        "widened[0] {first:?} < {floor} mm"
+    );
+
+    let mass = json("gap.mass.json");
+    let want = mass["volumes"][0]["volume"].as_f64().expect("volume");
+    let got = rumi_brep::mass::properties(brep, brep.solid_ids().next().unwrap())
+        .expect("mass properties")
+        .volume
+        .value();
+    assert!((got - want).abs() <= MASS_OCCT_REL.ratio().value() * want.abs());
+}
