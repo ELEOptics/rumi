@@ -177,6 +177,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 headless: #2099's `reject` applied to CR #2088 as a dispute answer: relabelled `cr:rejected`, so review rounds carry it as rejected; #2093 stays in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-14 headless: review M1 round 3 (0 blocking); backlog #2100 (finding 1) into M1 (row: milestone acceptance within the plan).
 - 2026-11-14 headless: review M1 round 4: 0 blocking, nothing pulled in; carried CRs #2087, #2089, #2095 and #2096 resolved, #2088 holds as rejected (#2099). M1 ticked; its demo is escalated, because O5's oracle is `user` (row: milestone acceptance within the plan).
+- 2026-11-15 [#2101] (user): go
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -217,6 +218,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2098]: https://github.com/ELEOptics/rumi/issues/2098
 [#2099]: https://github.com/ELEOptics/rumi/issues/2099
 [#2100]: https://github.com/ELEOptics/rumi/issues/2100
+[#2101]: https://github.com/ELEOptics/rumi/issues/2101
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#955]: https://github.com/ELEOptics/rumi/issues/955
