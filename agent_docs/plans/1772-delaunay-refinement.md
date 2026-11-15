@@ -340,6 +340,7 @@ Proves: O3
 - 2026-11-15 headless: CR [#2102] accepted through [#2103] (option A, the user's): [#1968] re-scoped without the prism criterion (it lands stash@{0}'s `flatten`, the `committed` flatten and the `split_at` scan), unblocked; diagnosis item [#2104] runs after it and [#1878] runs after [#2104]; the fix item is placed after [#1968], not before it, because the answer lands [#1968] first (row: CR triage; changing an acceptance test, the user's, on [#2103]).
 - 2026-11-15 headless: [#2104] done, no code change: 1582 of 1688 boundary Steiner points come from queued subfacet encroachment (`take_facet`); all 1576 recorded encroachers are wall nodes coplanar with the subfacet (relative height <= 3.6e-11) inside its in-plane circle, 990 the opposite vertex of an edge-adjacent wall triangle; plane drift ruled out (1.1e-15 mm); the sin/cos prism now ends `InvalidSurface` (bad interior tet) after 2 boundary splits. CR [#2108] (the encroachment rule flips a coplanar encroacher, not splits) parks [#1878]; escalated (row: CR triage is the orchestrator's, but an approved spec, a Core tolerance and the prisms' place in M2 are the user's).
 - 2026-11-15 headless: CR [#2109] accepted ([#1789]'s worker: `fixture_solids_refine` never finishes on `triplet_barrel`, 28 min CPU-bound in `refine`, no `NodeCap`, no panic); diagnosis item [#2110] added to M2, [#1789] After it and unblocked; the fix item is scoped from its measurement (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-15 [#2112] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -461,3 +462,4 @@ Proves: O3
 [#2108]: https://github.com/ELEOptics/rumi/issues/2108
 [#2109]: https://github.com/ELEOptics/rumi/issues/2109
 [#2110]: https://github.com/ELEOptics/rumi/issues/2110
+[#2112]: https://github.com/ELEOptics/rumi/issues/2112
