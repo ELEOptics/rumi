@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, MASS_OCCT_REL};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, MASS_OCCT_REL, MESH_CHORD};
 use rumi_validate::BrepChecks;
 use serde_json::Value;
 
@@ -73,5 +73,43 @@ fn gap_widening_covers_the_moved_distance() {
     assert!(
         widened.iter().any(|w| w.to.length().value() >= floor),
         "no widening reaches {floor} mm: {widened:?}"
+    );
+}
+
+/// Plan #2051 O3: AD's `seed.py` edit of `nist_ftc_11_asme1_rb`, `#81`'s orientation `.F.` turned `.T.`.
+/// The old text must occur once, so a changed fixture fails here and not as a silent no-op.
+fn flipped_nist_ftc_11() -> Vec<u8> {
+    const OLD: &str = "#81=ORIENTED_EDGE('',*,*,#80,.F.);";
+    let path = fixtures().join("nist/nist_ftc_11_asme1_rb.stp");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert_eq!(text.matches(OLD).count(), 1, "{OLD} must occur once");
+    text.replace(OLD, "#81=ORIENTED_EDGE('',*,*,#80,.T.);")
+        .into_bytes()
+}
+
+#[test]
+#[ignore = "#2059: the reader refuses the flipped loop (LoopNotClosed) instead of widening its edge"]
+fn a_flipped_oriented_edge_is_flagged_by_its_loop_closure() {
+    // oracle: fixture AD's seeded table (plan #1994, #2000): a 201 mm loop-closure distance on the flipped copy.
+    let model = rumi_step::read(&flipped_nist_ftc_11(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let solid = &model.solids[0];
+    let brep = &solid.brep;
+    // Face #95 is the first face of the closed shell (`#188=CLOSED_SHELL('',(#95,...))`).
+    let shell = brep.shell(brep.solid(brep.solid_ids().next().unwrap()).shells[0]);
+    let face = brep.face(shell.faces[0]);
+    let outer = brep.loop_(face.loops[0]);
+    let on_outer = |id: u32| {
+        outer
+            .trims
+            .iter()
+            .any(|&t| brep.trim(t).edge.is_some_and(|e| e.index() as u32 == id))
+    };
+    assert!(
+        solid.widened.iter().any(|w| w.entity == "edge"
+            && w.to.length().value() > MESH_CHORD.length().value()
+            && on_outer(w.id)),
+        "no edge above MESH_CHORD on face #95's outer bound: {:?}",
+        solid.widened
     );
 }

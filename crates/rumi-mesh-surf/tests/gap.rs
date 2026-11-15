@@ -72,3 +72,23 @@ fn meshing_at_the_advised_chord_passes_the_gap_gate() {
         assert_ne!(what, "mesh-surf gap", "{detail}");
     }
 }
+
+#[test]
+#[ignore = "#2059: the reader refuses the flipped loop (LoopNotClosed) instead of widening its edge"]
+fn a_flipped_oriented_edge_is_refused_by_the_gap_gate() {
+    // oracle: fixture AD's seeded table (plan #1994, #2000): `nist_ftc_11_asme1_rb` with `#81` turned `.T.`.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/nist/nist_ftc_11_asme1_rb.stp");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    const OLD: &str = "#81=ORIENTED_EDGE('',*,*,#80,.F.);";
+    assert_eq!(text.matches(OLD).count(), 1, "{OLD} must occur once");
+    let flipped = text.replace(OLD, "#81=ORIENTED_EDGE('',*,*,#80,.T.);");
+    let model = rumi_step::read(flipped.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let brep = &model.solids[0].brep;
+    let solid = brep.solid_ids().next().unwrap();
+    match mesh(brep, solid, &Params::default()) {
+        Err(Error::Failed { what, detail }) => assert_eq!(what, "mesh-surf gap", "{detail}"),
+        other => panic!("wanted mesh-surf gap, got {other:?}"),
+    }
+}
