@@ -179,6 +179,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 headless: review M1 round 4: 0 blocking, nothing pulled in; carried CRs #2087, #2089, #2095 and #2096 resolved, #2088 holds as rejected (#2099). M1 ticked; its demo is escalated, because O5's oracle is `user` (row: milestone acceptance within the plan).
 - 2026-11-15 [#2101] (user): go
 - 2026-11-15 headless: CR [#2105] ([#2057]'s worker) accepted. O3's `mesh-surf gap` assertion moves to `crates/rumi-mesh-surf/tests/gap.rs`, because `rumi-step` has no `rumi-mesh-surf` dependency and adding one would create a dev-dependency cycle against the layering. [#2057] and [#2059] gain that file, and no item is added (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-15 #2107 (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
