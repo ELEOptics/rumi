@@ -187,9 +187,13 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     Ok(m)
 }
 
-/// `tol` rounded up to two significant digits, as text. Falls back to every digit when float error leaves the
-/// rounded text below `tol`.
+/// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
+/// itself; falls back to every digit when float error leaves the rounded text below `tol`.
 fn advised_chord(tol: f64) -> String {
+    let nearest = format!("{tol:.1e}");
+    if nearest.parse::<f64>().is_ok_and(|v| v >= tol) {
+        return nearest;
+    }
     let m = 10f64.powi(tol.log10().floor() as i32 - 1);
     let advised = format!("{:.1e}", (tol / m).ceil() * m);
     if advised.parse::<f64>().is_ok_and(|v| v >= tol) {
@@ -459,6 +463,13 @@ mod tests {
             }
             e => panic!("wanted mesh-surf gap, got {e:?}"),
         }
+    }
+
+    #[test]
+    fn an_exact_two_digit_tolerance_is_advised_as_itself() {
+        assert_eq!(advised_chord(3e-6), "3.0e-6");
+        assert_eq!(advised_chord(1.1e-6), "1.1e-6");
+        assert_eq!(advised_chord(5.7e-7), "5.7e-7");
     }
 
     #[test]
