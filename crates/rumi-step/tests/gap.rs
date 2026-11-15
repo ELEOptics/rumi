@@ -1,4 +1,4 @@
-//! Plan #1208 O3: a gap `rumi-step` refuses, and OCCT reads.
+//! Plan #1208 O3: a gap `rumi-step` reads and reports in `widened` (ADR-0045), as OCCT reads it.
 //!
 //! oracle: fixture `fixtures/step/gap.py` (a 10 mm cube, one vertex moved 10 um); reference OCCT `step_import`
 //! (`gap.oracle.json`, `gap.mass.json`); closed-form the cube volume, 1000 mm^3

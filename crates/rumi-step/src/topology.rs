@@ -281,7 +281,8 @@ fn read_with(
                         }
                     }
                 }
-                // The ceiling is the larger of the caller's and the uncertainty the solid's own context declares
+                // `bounded` (the loop-closure and retry limit of both routes) is the larger of the caller's
+                // tolerance and the uncertainty the solid's own context declares
                 // (the first of the representations listing it that declares one), which `StepSolid::declared` keeps.
                 let declared = listing[&item]
                     .iter()
@@ -797,8 +798,9 @@ struct Solid<'a> {
     ix: Ix<'a>,
     b: BrepBuilder,
     tol: DistTol,
-    /// What `read` uses as its edge ceiling: the larger of `tol` and the declared uncertainty. `read_healed` has
-    /// no ceiling (ADR-0041) but still picks `periodic_trims`' mapping against this.
+    /// The loop-closure and retry limit of both `read` and `read_healed`, not an edge ceiling (an edge past it is
+    /// read and reported in `widened`, ADR-0045): the larger of `tol` and the declared uncertainty. It also picks
+    /// `periodic_trims`' mapping.
     bounded: DistTol,
     vertices: HashMap<u64, (VertexId, Point3)>,
     /// Per `VERTEX_POINT`, the point the pre-pass heals it to (spec E3-10); a `LINE` is built through these.
@@ -2652,8 +2654,8 @@ impl Solid<'_> {
         self.bounded.length().value()
     }
 
-    /// The limit below which the near-end chain of a loop is kept: `read`'s ceiling, which `read_healed` keeps for
-    /// this choice of mapping (ADR-0041 drops only the refusal, not the retry).
+    /// The limit below which the near-end chain of a loop is kept: `bounded`, the retry limit of both `read` and
+    /// `read_healed` for this choice of mapping.
     fn bounded_limit(&self) -> f64 {
         self.bounded.length().value()
     }

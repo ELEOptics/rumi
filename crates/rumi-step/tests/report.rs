@@ -1,4 +1,4 @@
-//! Plan #1752 O4: `read_healed` reports what it widened; `read` refuses an edge past the declared uncertainty.
+//! Plan #1752 O4: `read_healed` reports what it widened; `read` reads an edge past the declared uncertainty and reports it in `widened` (ADR-0045).
 //!
 //! oracle: fixture `fixtures/step/beyond.py` (a 10 mm cube declaring 5e-3 mm, its top edge from (0, 0, 10) to
 //! (10, 0, 10) a cubic B-spline whose inner control points are raised normal to the planar top face, so the curve

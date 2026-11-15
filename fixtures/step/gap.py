@@ -2,8 +2,8 @@
 whose top rim edges are B_SPLINE_CURVE_WITH_KNOTS (the shape of `bspline_cap_step` in
 crates/rumi-step/src/topology.rs), with the point of the VERTEX_POINT at (0, 0, 10) moved 10 um in +z. Edges that
 are B-splines end where their control points do, so the moved vertex leaves a 10 um gap to the two top edges that
-meet there (a LINE edge is built through its vertices by rumi-step and would hide it). rumi-step refuses the file
-at its import ceilings; OCCT reads it. Regenerate: fixtures/README.md.
+meet there (a LINE edge is built through its vertices by rumi-step and would hide it). rumi-step reads the file
+and reports the gap in `widened` (ADR-0045); OCCT reads it too. Regenerate: fixtures/README.md.
 
 The text is written directly, with FILE_NAME pinned, so a regenerated file is identical byte for byte. No Gmsh
 is needed to run this script.
