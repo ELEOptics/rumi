@@ -106,7 +106,7 @@ reads through `read_healed`, which moves the vertex, and stays unchanged and gre
 
 ## Milestones
 
-### M1: `gap.step` reads with its gap reported, and the mesher refuses it under its gap GitHub: `P2051 M1: Gaps reported and gated`
+### M1: `gap.step` reads with its gap reported, and the mesher refuses it under its gap ✅ done 2026-11-14 GitHub: `P2051 M1: Gaps reported and gated`
 
 Demo: `cargo test -p rumi-step --test gap -- --nocapture` and `cargo test -p rumi-mesh-surf --test gap -- --nocapture`:
 `read` returns the cube with `widened[0]` about 1.0e-2 mm; `mesh` at 0.1 mm passes `rumi-validate`, at 0.001 mm prints
@@ -176,6 +176,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 [#2099] (user): reject
 - 2026-11-14 headless: #2099's `reject` applied to CR #2088 as a dispute answer: relabelled `cr:rejected`, so review rounds carry it as rejected; #2093 stays in M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-14 headless: review M1 round 3 (0 blocking); backlog #2100 (finding 1) into M1 (row: milestone acceptance within the plan).
+- 2026-11-14 headless: review M1 round 4: 0 blocking, nothing pulled in; carried CRs #2087, #2089, #2095 and #2096 resolved, #2088 holds as rejected (#2099). M1 ticked; its demo is escalated, because O5's oracle is `user` (row: milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
