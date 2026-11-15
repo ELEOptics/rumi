@@ -18,7 +18,7 @@ use rumi_mesh::VolumeMesh;
 
 use crate::constrained::Walled;
 use crate::recover::{REGION, Steiner, carve};
-use crate::restore::restore;
+use crate::restore::{flatten, restore};
 use crate::subdivide::{Complex, Refused, circumcircle};
 use crate::triangulation::TetId;
 use crate::{Recovered, TetError, within_coincident};
@@ -371,8 +371,21 @@ impl Driver {
     fn committed(&mut self, s: Steiner) {
         self.steiner.push(s);
         self.interior = None;
-        self.refresh_walls();
+        // Spec E4-08 step 1: the split keeps each patch Delaunay in its plane, on the valid store it left.
         let x = (self.c.store.tri.points.len() - 1) as u32;
+        let ring = {
+            let mut ring = HashSet::from([x]);
+            for p in &self.c.patches {
+                for t in &p.triangles {
+                    if t.contains(&(x as usize)) {
+                        ring.extend(t.iter().map(|&v| v as u32));
+                    }
+                }
+            }
+            ring
+        };
+        flatten(&mut self.c.store, &mut self.c.patches, Some(ring));
+        self.refresh_walls();
         self.push_around(x);
     }
 

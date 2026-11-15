@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
+use rumi_predicates::{Orientation, orient3d};
 
 use crate::constrained::{Encroached, Walled};
 use crate::flip::Place;
@@ -448,6 +449,20 @@ impl Complex {
                 .filter(|t| t.contains(&e[0]) && t.contains(&e[1]))
                 .collect()
         } else {
+            // The walk starts at a tet that holds `at`, found by a scan: the store is valid but not Delaunay (walls are never
+            // flipped by a 3D flip), and a walk from the last insertion can cycle on such a store.
+            let tri = &self.store.tri;
+            let holds = |t: &crate::triangulation::Tet| {
+                !t.is_ghost()
+                    && (0..4).all(|i| {
+                        let mut v = t.v.map(|j| tri.points[j as usize]);
+                        v[i] = at;
+                        orient3d(v[0], v[1], v[2], v[3]) != Orientation::Negative
+                    })
+            };
+            if let Some(t) = tri.tets.iter().position(holds) {
+                self.store.tri.last = t as TetId;
+            }
             let (_, place) = self.store.tri.place(at);
             match place {
                 Place::Edge(e) if f.contains(&e[0]) && f.contains(&e[1]) && !subs.contains(&e) => {

@@ -82,7 +82,13 @@ does).
 1. **The restoring step** (item [#1787]). `recover` is conforming, not constrained Delaunay: on the baseline four Cooke
    solids have 1 to 9 interior faces that fail `insphere` (Facts). Before any insertion, every interior face (not a
    wall) shared by two tets that is not locally Delaunay is flipped (2-3 on a convex pair, 3-2 on a degree-3 edge,
-   E4-07 ch. 5), repeatedly, under a cap of `8 * tets + 32` flips in all (E4-07's step 4 constants). A face that
+   E4-07 ch. 5), repeatedly, under a cap of `8 * tets + 32` flips in all (E4-07's step 4 constants). Before them, and
+   after each boundary split (on the ring of the new node), an **in-plane wall-flip step** keeps each patch constrained
+   Delaunay in its plane (CR [#1964] defect 3, [#1968]): a wall triangle with another in-patch node strictly inside its
+   circumdisc has its in-patch diagonal flipped, decided by `insphere` with an off-plane apex, the store kept valid by
+   `flip.rs`; never across a subsegment, never changing a patch's outline, plane or tag. A sliver wall's circumcentre then
+   no longer lands next to a subsegment. After a split, `split_at` starts `place` from a tet found by scan that holds the
+   point (no `orient3d` Negative), so `locate` cannot cycle on a valid store that is not Delaunay (CR [#2030]). A face that
    remains is counted: `NotDelaunay { faces }`. A flip never changes a patch's outline, plane or tag, except that two
    single-triangle patches of one tag on a near-planar quad may swap their diagonal. The exceptions are 3-2 flips on an
    edge of degree 3 whose ring is two interior tets and one exterior tet, the two ring faces on the exterior tet being the
@@ -396,3 +402,6 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#1787]: https://github.com/ELEOptics/rumi/issues/1787
 [#1943]: https://github.com/ELEOptics/rumi/issues/1943
 [#1950]: https://github.com/ELEOptics/rumi/issues/1950
+[#1964]: https://github.com/ELEOptics/rumi/issues/1964
+[#1968]: https://github.com/ELEOptics/rumi/issues/1968
+[#2030]: https://github.com/ELEOptics/rumi/issues/2030

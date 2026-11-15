@@ -1,7 +1,10 @@
 //! The Delaunay-restoring step (spec E4-08 step 1, plan #1772): before refinement, the interior faces of the kept
 //! store that are not locally Delaunay are flipped away (2-3, or 3-2 on a degree-3 edge) under a cap on the flips.
 //!
-//! A flip never removes a wall, with two exceptions that both take a 3-2 flip on an edge whose ring is two interior
+//! Before them, `flatten` keeps each patch constrained Delaunay in its plane (CR #1964 defect 3): an in-plane diagonal
+//! flip of a convex quad of two triangles of one patch, made by 2-3 flips of the ring and a 4-4 flip or an edge removal.
+//!
+//! A flip of the 3D faces never removes a wall, with two exceptions that both take a 3-2 flip on an edge whose ring is two interior
 //! tets and one exterior sliver, so that the two ring faces on the sliver are the two wall triangles of a quad
 //! (CR #1943, CR #1950):
 //!
@@ -12,14 +15,14 @@
 //!   patches swap to the two single-triangle patches of the other diagonal, with the tag and the outward winding kept.
 //!   The surface moves by the quad's sag, as an ADR-0039 pre-flip does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rumi_core::tolerance::MESH_ANGLE;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
 use crate::recover::{RecoveredPatch, Store};
-use crate::triangulation::{TetId, Triangulation};
+use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// What the restoring step did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +64,7 @@ fn interior(tri: &Triangulation, walls: &HashSet<[u32; 3]>) -> Vec<bool> {
 /// The interior faces that are not locally Delaunay: a tet and the slot of the face. A face shared by two interior
 /// tets that is no wall fails when the far tet's apex is strictly inside the near tet's circumsphere
 /// (`rumi_validate::constrained_delaunay`'s test).
-fn violations(store: &Store) -> Vec<(TetId, usize)> {
+pub(crate) fn violations(store: &Store) -> Vec<(TetId, usize)> {
     let tri = &store.tri;
     let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
     let inside = interior(tri, &walls);
@@ -240,11 +243,222 @@ fn flip_face(store: &mut Store, patches: &mut [RecoveredPatch], t: TetId, i: usi
     false
 }
 
-/// Flip the interior faces of `store` that are not locally Delaunay, repeatedly, under a cap of `8 * tets + 32` flips
-/// (E4-07's step 4 constants). The patches and `store.tris` follow a wall swap. Returns the flips made and the faces
-/// that remain.
-pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Restored {
+/// The interior edges of the patches: an edge used by exactly two triangles of the store's walls, both in one patch
+/// (an outline edge has one triangle in its patch, a crease has triangles of two patches). For each, the edge `d`-`e`
+/// and the positions `(patch, triangle)` of its two triangles.
+type Interior = ([u32; 2], [(usize, usize); 2]);
+
+fn interior_edges(patches: &[RecoveredPatch]) -> Vec<Interior> {
+    let mut users: HashMap<[u32; 2], Vec<(usize, usize)>> = HashMap::new();
+    for (i, pa) in patches.iter().enumerate() {
+        for (j, t) in pa.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (t[k] as u32, t[(k + 1) % 3] as u32);
+                users.entry([a.min(b), a.max(b)]).or_default().push((i, j));
+            }
+        }
+    }
+    let mut out: Vec<Interior> = users
+        .into_iter()
+        .filter_map(|(e, u)| match u[..] {
+            [x, y] if x.0 == y.0 => Some((e, [x, y])),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Flip the in-plane diagonal of the quad of two triangles of one patch when the far triangle's apex is strictly inside
+/// the near one's circumcircle (the quad being convex, so the new diagonal is inside it). `true` when it was made and
+/// the store, `tris` and the patch rewritten.
+fn flatten_edge(
+    store: &mut Store,
+    patches: &mut [RecoveredPatch],
+    [d, e]: [u32; 2],
+    at: [(usize, usize); 2],
+) -> bool {
+    let apex = |(i, j): (usize, usize)| {
+        patches[i].triangles[j]
+            .map(|v| v as u32)
+            .into_iter()
+            .find(|&v| v != d && v != e)
+    };
+    let (Some(b), Some(c)) = (apex(at[0]), apex(at[1])) else {
+        return false;
+    };
+    // The test: `b` strictly inside the circle of d, e, c. Any node off the plane gives the sphere through the circle
+    // that `insphere` needs; the plane cuts every such sphere in the same circle.
+    let pts = &store.tri.points;
+    let p = |v: u32| pts[v as usize];
+    let Some(off) =
+        (0..pts.len() as u32).find(|&v| orient3d(p(d), p(e), p(c), p(v)) != Orientation::Zero)
+    else {
+        return false;
+    };
+    let tet = if orient3d(p(d), p(e), p(c), p(off)) == Orientation::Positive {
+        [d, e, c, off]
+    } else {
+        [e, d, c, off]
+    };
+    if insphere(p(tet[0]), p(tet[1]), p(tet[2]), p(tet[3]), p(b)) != Orientation::Positive {
+        return false;
+    }
+    // The flip is kept when the interior faces are as Delaunay after it as before: the 3D flips that its 2-3 flips call for
+    // are made now, and a flip they cannot undo (a locate would cycle on a store that is not Delaunay) is taken back.
+    let faces = violations(store).len();
+    let (tri, tris, saved) = (store.tri.clone(), store.tris.clone(), patches.to_vec());
     let cap = 8 * store.tri.live_count() + 32;
+    if flip_diagonal(store, patches, [d, e], at) && settle(store, patches, cap).faces <= faces {
+        return true;
+    }
+    (store.tri, store.tris) = (tri, tris);
+    patches.clone_from_slice(&saved);
+    false
+}
+
+/// Replace the edge `d`-`e` by `b`-`c` in the tets around it, `b` and `c` being the apexes of the two wall triangles on
+/// `d`-`e`: the 2-3 flips of the ring's faces (never the two wall faces) shorten the ring to 4 tets, then the 4-4 flip
+/// (a planar quad, as on a hull wall) or the edge's removal takes it. `false` when a step is refused; the caller restores
+/// the store, which may be half-flipped.
+fn swap_edge(tri: &mut Triangulation, [d, e]: [u32; 2], [b, c]: [u32; 2]) -> bool {
+    loop {
+        let Some(start) = tri.find_edge(d, e) else {
+            return false;
+        };
+        let Some((ring, verts)) = tri.edge_ring(start, d, e) else {
+            return false;
+        };
+        let n = ring.len();
+        if n == 4 {
+            return tri.flip44(start, d, e, [b, c])
+                || tri.remove_edge(start, d, e, &HashSet::new());
+        }
+        // The face `d`-`e`-`verts[k]` is between `ring[k - 1]` and `ring[k]`: the slot opposite `verts[k + 1]` of `ring[k]`.
+        let shortened = (0..n).any(|k| {
+            let x = verts[k];
+            if [b, c, INFINITE].contains(&x) {
+                return false;
+            }
+            let slot = tri.tets[ring[k] as usize]
+                .v
+                .iter()
+                .position(|&v| v == verts[(k + 1) % n]);
+            slot.is_some_and(|i| tri.flip23(ring[k], i))
+        });
+        if !shortened {
+            return false;
+        }
+    }
+}
+
+/// The in-plane diagonal flip of the two triangles of one patch on the interior edge `d`-`e` (at the positions `at`), made
+/// as a flip of the store that keeps the two new triangles as walls; `false`, the store untouched, when none does.
+fn flip_diagonal(
+    store: &mut Store,
+    patches: &mut [RecoveredPatch],
+    [d, e]: [u32; 2],
+    at: [(usize, usize); 2],
+) -> bool {
+    let apex = |(i, j): (usize, usize)| {
+        patches[i].triangles[j]
+            .map(|v| v as u32)
+            .into_iter()
+            .find(|&v| v != d && v != e)
+    };
+    let (Some(b), Some(c)) = (apex(at[0]), apex(at[1])) else {
+        return false;
+    };
+    // The wall triangles as wound: `tp` runs d to e, `tq` runs e to d.
+    let find = |x: u32| {
+        let k = key([d, e, x]);
+        store.tris.iter().copied().find(|&t| key(t) == k)
+    };
+    let (Some(tb), Some(tc)) = (find(b), find(c)) else {
+        return false;
+    };
+    let ((tp, pb), (tq, qc)) = if let Some(tp) = starting_with(tb, d, e) {
+        match starting_with(tc, e, d) {
+            Some(tq) => ((tp, b), (tq, c)),
+            None => return false,
+        }
+    } else if let (Some(tp), Some(tq)) = (starting_with(tc, d, e), starting_with(tb, e, d)) {
+        ((tp, c), (tq, b))
+    } else {
+        return false;
+    };
+    let (n1, n2) = ([pb, d, qc], [qc, e, pb]);
+    // The flip, kept only when both new walls are faces of the store.
+    let backup = store.tri.clone();
+    let flipped = swap_edge(&mut store.tri, [d, e], [b, c]);
+    let has = |tri: &Triangulation, f: [u32; 3]| {
+        let k = key(f);
+        tri.tets.iter().any(|t| (0..4).any(|i| facet(t.v, i) == k))
+    };
+    if !flipped || !has(&store.tri, n1) || !has(&store.tri, n2) {
+        store.tri = backup;
+        return false;
+    }
+    let (kp, kq) = (key(tp), key(tq));
+    store.tris.retain(|&t| key(t) != kp && key(t) != kq);
+    store.tris.extend([n1, n2]);
+    let to = |t: [u32; 3]| t.map(|v| v as usize);
+    let (first, second) = (at[0], at[1]);
+    patches[first.0].triangles[first.1] = to(n1);
+    patches[second.0].triangles[second.1] = to(n2);
+    true
+}
+
+/// Keep each patch constrained Delaunay in its plane (spec E4-08 step 1, CR #1964 defect 3): while two triangles of one
+/// patch on an interior edge form a convex quad whose far apex is strictly inside the near triangle's circumcircle, flip
+/// the quad's diagonal (a flip of the store that keeps the two new triangles as walls). Never an outline edge or a crease
+/// (those are no interior edge of a patch), so a patch's outline, plane and tag stay. Under the cap `8 * tets + 32` of
+/// [`restore`]. With `dirty` (the nodes a change touched), only an edge with an apex among them is tried, and a flip adds
+/// its quad's four nodes (Lawson's flips: a flip changes only the edges around its quad). Returns the flips made.
+pub(crate) fn flatten(
+    store: &mut Store,
+    patches: &mut [RecoveredPatch],
+    mut dirty: Option<HashSet<u32>>,
+) -> usize {
+    let cap = 8 * store.tri.live_count() + 32;
+    let mut flips = 0;
+    while flips < cap {
+        let apexes = |[d, e]: [u32; 2], at: [(usize, usize); 2], patches: &[RecoveredPatch]| {
+            at.map(|(i, j)| {
+                patches[i].triangles[j]
+                    .map(|v| v as u32)
+                    .into_iter()
+                    .find(|&v| v != d && v != e)
+            })
+        };
+        let mut flipped = None;
+        for (e, at) in interior_edges(patches) {
+            let [b, c] = apexes(e, at, patches);
+            if dirty.as_ref().is_some_and(|s| {
+                !b.is_some_and(|v| s.contains(&v)) && !c.is_some_and(|v| s.contains(&v))
+            }) {
+                continue;
+            }
+            if flatten_edge(store, patches, e, at) {
+                flipped = Some([e[0], e[1], b.unwrap_or(e[0]), c.unwrap_or(e[1])]);
+                break;
+            }
+        }
+        let Some(quad) = flipped else {
+            break;
+        };
+        if let Some(s) = dirty.as_mut() {
+            s.extend(quad);
+        }
+        flips += 1;
+    }
+    flips
+}
+
+/// Flip the interior faces of `store` that are not locally Delaunay, repeatedly, until none is, none can be flipped or
+/// `flips` reaches `cap`. The patches and `store.tris` follow a wall swap. Returns the flips made and the faces that
+/// remain.
+fn settle(store: &mut Store, patches: &mut [RecoveredPatch], cap: usize) -> Restored {
     let mut flips = 0;
     loop {
         let bad = violations(store);
@@ -262,5 +476,136 @@ pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Rest
             };
         }
         flips += 1;
+    }
+}
+
+/// The restoring step (spec E4-08 step 1): the in-plane flips of [`flatten`], then the interior faces that are not locally
+/// Delaunay flipped, repeatedly, under a cap of `8 * tets + 32` flips each (E4-07's step 4 constants). The patches and
+/// `store.tris` follow a wall swap. Returns the flips made and the faces that remain.
+pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Restored {
+    let cap = 8 * store.tri.live_count() + 32;
+    let walls = flatten(store, patches, None);
+    let mut r = settle(store, patches, cap);
+    r.flips += walls;
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashMap};
+
+    use rumi_core::{Length, Point3};
+    use rumi_mesh::SurfaceMesh;
+
+    use super::*;
+    use crate::recover::recover;
+
+    fn pt(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// The edges used once by the triangles of a patch, sorted.
+    fn outline(p: &RecoveredPatch) -> Vec<[usize; 2]> {
+        let mut uses: HashMap<[usize; 2], usize> = HashMap::new();
+        for t in &p.triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *uses.entry([a.min(b), a.max(b)]).or_default() += 1;
+            }
+        }
+        let mut out: Vec<_> = uses
+            .into_iter()
+            .filter_map(|(e, n)| (n == 1).then_some(e))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Whether every interior edge of `p` is locally Delaunay in the plane z = 5: the far apex is not strictly inside
+    /// the near triangle's circumcircle (nodes dyadic, so the `f64` determinant is exact here).
+    fn delaunay_in_plane(nodes: &[Point3], p: &RecoveredPatch) -> bool {
+        // A fixed off-plane node (the fixture's node 0, a bottom corner) is the sphere's fourth point; the plane cuts every
+        // sphere through a circle in that circle. Independent of `flatten_edge`, which scans for its own.
+        let off = nodes[0];
+        for (i, t) in p.triangles.iter().enumerate() {
+            for u in &p.triangles[i + 1..] {
+                let shared: Vec<usize> = t.iter().copied().filter(|v| u.contains(v)).collect();
+                if shared.len() != 2 {
+                    continue;
+                }
+                let far = u.iter().copied().find(|v| !t.contains(v)).expect("an apex");
+                let (a, b, c) = (nodes[t[0]], nodes[t[1]], nodes[t[2]]);
+                let (a, b) = match orient3d(a, b, c, off) {
+                    Orientation::Positive => (a, b),
+                    _ => (b, a),
+                };
+                if insphere(a, b, c, off, nodes[far]) == Orientation::Positive {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// A 10 x 4 x 5 mm box whose top is a fan of four triangles around the interior node 8 at `c` (the nodes 0..4 are
+    /// the bottom corners counter-clockwise, 4..8 the top's), its bottom two triangles. Faces are tagged `top`, `bottom`
+    /// and `side`.
+    fn fan_box(c: (f64, f64)) -> SurfaceMesh {
+        let outline = [(0., 0.), (10., 0.), (10., 4.), (0., 4.)];
+        let n = outline.len();
+        let mut nodes: Vec<Point3> = outline.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(outline.iter().map(|&(x, y)| pt(x, y, 5.)));
+        nodes.push(pt(c.0, c.1, 5.));
+        let ct = 2 * n;
+        let top: Vec<[usize; 3]> = (0..n).map(|i| [i + n, (i + 1) % n + n, ct]).collect();
+        let bottom: Vec<[usize; 3]> = vec![[0, 2, 1], [0, 3, 2]];
+        let mut side = Vec::new();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            side.push([i, j, j + n]);
+            side.push([i, j + n, i + n]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: BTreeMap::from([
+                ("top".to_string(), top),
+                ("bottom".to_string(), bottom),
+                ("side".to_string(), side),
+            ]),
+            shells: vec![vec!["top".into(), "bottom".into(), "side".into()]],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form the top fan around (8, 2) of the 10 x 4 mm rectangle: the circle through (0, 0), (10, 0) and
+    // (8, 2) has centre (5, -3) and radius^2 = 34, and (0, 4) is at distance^2 = 74 from it, so the edge (0, 0)-(8, 2) is
+    // Delaunay; the circle through (0, 0), (10, 0) and (0, 4) has centre (5, 2) and radius^2 = 29 and holds (8, 2) (9), so
+    // its flip, the edge (10, 0)-(0, 4), is not. `recover` leaves the Delaunay fan; the test flips the edge, then the
+    // restoring step must put a Delaunay triangulation back: the top patch is Delaunay in its plane with the same
+    // outline, tag and triangle count
+    #[test]
+    fn a_wall_that_is_not_delaunay_in_its_plane_is_flipped() {
+        let r = recover(&fan_box((8., 2.)), &[]).expect("the box recovers");
+        let top = r.patches.iter().position(|p| p.tag == "top").expect("top");
+        assert!(delaunay_in_plane(&r.mesh.nodes, &r.patches[top]));
+        let mut store = r.store.clone();
+        let mut patches = r.patches.clone();
+        let (edge, at) = interior_edges(&patches)
+            .into_iter()
+            .find(|&(e, at)| e == [4, 8] && at[0].0 == top)
+            .expect("the top has the interior edge 4-8");
+        assert!(flip_diagonal(&mut store, &mut patches, edge, at));
+        assert!(!delaunay_in_plane(&store.tri.points, &patches[top]));
+        let restored = restore(&mut store, &mut patches);
+        assert_eq!(restored.faces, 0);
+        let (old, new) = (&r.patches[top], &patches[top]);
+        assert!(delaunay_in_plane(&store.tri.points, new), "{new:?}");
+        assert_eq!(new.tag, old.tag);
+        assert_eq!(new.triangles.len(), old.triangles.len());
+        assert_eq!(outline(new), outline(old));
     }
 }
