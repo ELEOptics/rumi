@@ -173,3 +173,4 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 headless: CR #2095 (#2093's worker) accepted, option (b): #2093 moves to M2 after #2059, because an unbounded limit with no widening panics the debug checker; #2094 no longer waits on it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-14 headless: review M1 round 2 (2 blocking): CR #2096 accepted, with item #2097 (row: Split, CR triage, commit order, wave dispatch). Carried CR #2088 is marked `open`, because its fix #2093 is in M2 by CR #2095. That is a dispute the user owns, escalated as `CR #2088: still open after its fix`.
 - 2026-11-14 headless: backlog #2098 (round 2, findings 2-5) into M1 (row: milestone acceptance within the plan).
+- 2026-11-14 #2099 (user): reject
