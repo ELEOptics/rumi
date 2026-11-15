@@ -85,6 +85,8 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
             }
         }
     }
+    // The largest tolerance over the chord across all faces, so the advised chord clears every one.
+    let mut worst: Option<(usize, &str, usize, f64)> = None;
     for &f in &faces {
         for &l in &brep.face(f).loops {
             for &t in &brep.loop_(l).trims {
@@ -98,17 +100,26 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
                         brep.vertex(v).tolerance.length().value(),
                     )
                 }));
-                if let Some(&(what, i, tol)) = over.iter().find(|o| o.2 > chord) {
-                    return Err(Error::Failed {
-                        what: "mesh-surf gap",
-                        detail: format!(
-                            "face {}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {tol:.1e} mm, or read with read_healed",
-                            f.index()
-                        ),
-                    });
+                for (what, i, tol) in over {
+                    if tol > chord && worst.is_none_or(|w| tol > w.3) {
+                        worst = Some((f.index(), what, i, tol));
+                    }
                 }
             }
         }
+    }
+    if let Some((face, what, i, tol)) = worst {
+        // Two significant digits, never rounded below the tolerance.
+        let mut advised = format!("{tol:.1e}");
+        if advised.parse::<f64>().is_ok_and(|v| v < tol) {
+            advised = format!("{tol:e}");
+        }
+        return Err(Error::Failed {
+            what: "mesh-surf gap",
+            detail: format!(
+                "face {face}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {advised} mm, or read with read_healed"
+            ),
+        });
     }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
     let tag_of = |f: FaceId| {

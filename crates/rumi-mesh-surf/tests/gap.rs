@@ -44,3 +44,30 @@ fn a_face_over_the_chord_is_refused_and_meshes_under_a_wider_one() {
         other => panic!("wanted mesh-surf gap, got {other:?}"),
     }
 }
+
+#[test]
+fn meshing_at_the_advised_chord_passes_the_gap_gate() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let bytes = std::fs::read(dir.join("beyond.step")).unwrap();
+    let model =
+        rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+    let brep = &model.solids[0].brep;
+    let solid = brep.solid_ids().next().unwrap();
+    let chord = |mm: f64| Params {
+        chord: DistTol::new(Length::new(mm)),
+        ..Params::default()
+    };
+    let Err(Error::Failed { what, detail }) = mesh(brep, solid, &chord(5e-4)) else {
+        panic!("wanted mesh-surf gap");
+    };
+    assert_eq!(what, "mesh-surf gap", "{detail}");
+    let advised: f64 = detail
+        .split("at least ")
+        .nth(1)
+        .and_then(|s| s.split(" mm").next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no advised chord in {detail}"));
+    if let Err(Error::Failed { what, detail }) = mesh(brep, solid, &chord(advised)) {
+        assert_ne!(what, "mesh-surf gap", "{detail}");
+    }
+}
