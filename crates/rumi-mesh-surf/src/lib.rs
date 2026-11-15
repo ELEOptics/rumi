@@ -92,10 +92,12 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
             for &t in &brep.loop_(l).trims {
                 let trim = brep.trim(t);
                 let mut over = Vec::new();
+                let mut vs = trim.vertices.to_vec();
                 if let Some(e) = trim.edge {
                     over.push(("edge", e.index(), brep.edge(e).tolerance.length().value()));
+                    vs.extend(brep.edge(e).vertices);
                 }
-                over.extend(trim.vertices.iter().map(|&v| {
+                over.extend(vs.iter().map(|&v| {
                     (
                         "vertex",
                         v.index(),
@@ -111,11 +113,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
         }
     }
     if let Some((face, what, i, tol)) = worst {
-        // Two significant digits, never rounded below the tolerance.
-        let mut advised = format!("{tol:.1e}");
-        if advised.parse::<f64>().is_ok_and(|v| v < tol) {
-            advised = format!("{tol:e}");
-        }
+        let advised = advised_chord(tol);
         return Err(Error::Failed {
             what: "mesh-surf gap",
             detail: format!(
@@ -189,6 +187,18 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     Ok(m)
 }
 
+/// `tol` rounded up to two significant digits, as text. Falls back to every digit when float error leaves the
+/// rounded text below `tol`.
+fn advised_chord(tol: f64) -> String {
+    let m = 10f64.powi(tol.log10().floor() as i32 - 1);
+    let advised = format!("{:.1e}", (tol / m).ceil() * m);
+    if advised.parse::<f64>().is_ok_and(|v| v >= tol) {
+        advised
+    } else {
+        format!("{tol:e}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,9 +230,19 @@ mod tests {
         trim_kind: Option<TrimKind>,
         tags: &[Option<&str>],
     ) -> (Brep, SolidId) {
-        let mut b = BrepBuilder::new(NoChecker);
+        tolerant_triangles(loop_kind, trim_kind, tags, &[])
+    }
+
+    /// As [`triangles`], with edge 0 of face `i` given tolerance `edge_tols[i]` mm when present.
+    fn tolerant_triangles(
+        loop_kind: LoopKind,
+        trim_kind: Option<TrimKind>,
+        tags: &[Option<&str>],
+        edge_tols: &[f64],
+    ) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
         let mut faces = Vec::new();
-        for tag in tags {
+        for (fi, tag) in tags.iter().enumerate() {
             let net = vec![
                 vec![p3(0., 0.), p3(0., 10.)],
                 vec![p3(10., 0.), p3(10., 10.)],
@@ -243,7 +263,13 @@ mod tests {
                     Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
                 );
                 let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
-                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                let dom = (Param::new(0.0), Param::new(1.0));
+                let e = match edge_tols.get(fi).filter(|_| i == 0) {
+                    Some(&t) => {
+                        b.add_edge_tol(c3, dom, [vs[i], vs[j]], DistTol::new(Length::new(t)))
+                    }
+                    None => b.add_edge(c3, dom, [vs[i], vs[j]]),
+                };
                 trims.push(b.add_trim(TrimInput {
                     edge: Some(e),
                     vertices: [vs[i], vs[j]],
@@ -415,5 +441,29 @@ mod tests {
             }
             e => panic!("wanted mesh-surf gap, got {e:?}"),
         }
+    }
+
+    #[test]
+    fn the_refusal_names_the_largest_tolerance_across_faces() {
+        // Face 0's edge (0.02 mm) is met first; face 1's edge 3 (0.05 mm) is the larger.
+        let (brep, solid) = tolerant_triangles(LoopKind::Outer, None, &[None, None], &[0.02, 0.05]);
+        let params = Params {
+            chord: DistTol::new(Length::new(0.01)),
+            ..Params::default()
+        };
+        match refused(&brep, solid, &params) {
+            Error::Failed { what, detail } => {
+                assert_eq!(what, "mesh-surf gap", "{detail}");
+                assert!(detail.contains("face 1: edge 3"), "{detail}");
+                assert!(detail.contains("at least 5.0e-2 mm"), "{detail}");
+            }
+            e => panic!("wanted mesh-surf gap, got {e:?}"),
+        }
+    }
+
+    #[test]
+    fn the_advised_chord_rounds_up_to_two_digits() {
+        assert_eq!(advised_chord(7.500000000000284e-3), "7.6e-3");
+        assert_eq!(advised_chord(0.05), "5.0e-2");
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! oracle: fixture `fixtures/step/gap.py` (a 10 mm cube, one vertex moved 0.01 mm, the factor of ten from the
 //! roadmap exit); property `rumi-validate` watertightness
+//! oracle: fixture `fixtures/step/beyond.py`; property the advised chord passes the gate
 
 use std::path::PathBuf;
 
