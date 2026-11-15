@@ -6640,9 +6640,9 @@ END-ISO-10303-21;
 
     #[test]
     fn a_closure_gap_within_the_declared_uncertainty_reads() {
-        // oracle: ADR-0037, the builder's ceiling is the declared uncertainty. closure_gap.step declares
-        // 5e-3 mm and its cylinder face (#164) closes with a 3.1e-3 mm gap, above the import tolerance
-        // 1e-3 mm and under the ceiling: it reads.
+        // oracle: ADR-0037, `bounded`, the loop-closure limit, is the declared uncertainty. closure_gap.step
+        // declares 5e-3 mm and its cylinder face (#164) closes with a 3.1e-3 mm gap, above the import
+        // tolerance 1e-3 mm and under that limit: it reads.
         let path = format!(
             "{}/../../fixtures/step/closure_gap.step",
             env!("CARGO_MANIFEST_DIR")
