@@ -174,12 +174,13 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-14 headless: review M1 round 2 (2 blocking): CR [#2096] accepted, with item [#2097] (row: Split, CR triage, commit order, wave dispatch). Carried CR [#2088] is marked `open`, because its fix [#2093] is in M2 by CR [#2095]. That is a dispute the user owns, escalated as `CR #2088: still open after its fix`.
 - 2026-11-14 headless: backlog [#2098] (round 2, findings 2-5) into M1 (row: milestone acceptance within the plan).
 - 2026-11-14 [#2099] (user): reject
-- 2026-11-14 headless: #2099's `reject` applied to CR #2088 as a dispute answer: relabelled `cr:rejected`, so review rounds carry it as rejected; #2093 stays in M2 (row: Split, CR triage, commit order, wave dispatch).
-- 2026-11-14 headless: review M1 round 3 (0 blocking); backlog #2100 (finding 1) into M1 (row: milestone acceptance within the plan).
-- 2026-11-14 headless: review M1 round 4: 0 blocking, nothing pulled in; carried CRs #2087, #2089, #2095 and #2096 resolved, #2088 holds as rejected (#2099). M1 ticked; its demo is escalated, because O5's oracle is `user` (row: milestone acceptance within the plan).
+- 2026-11-14 headless: [#2099]'s `reject` applied to CR [#2088] as a dispute answer: relabelled `cr:rejected`, so review rounds carry it as rejected; [#2093] stays in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-14 headless: review M1 round 3 (0 blocking); backlog [#2100] (finding 1) into M1 (row: milestone acceptance within the plan).
+- 2026-11-14 headless: review M1 round 4: 0 blocking, nothing pulled in; carried CRs [#2087], [#2089], [#2095] and [#2096] resolved, [#2088] holds as rejected ([#2099]). M1 ticked; its demo is escalated, because O5's oracle is `user` (row: milestone acceptance within the plan).
 - 2026-11-15 [#2101] (user): go
 - 2026-11-15 headless: CR [#2105] ([#2057]'s worker) accepted. O3's `mesh-surf gap` assertion moves to `crates/rumi-mesh-surf/tests/gap.rs`, because `rumi-step` has no `rumi-mesh-surf` dependency and adding one would create a dev-dependency cycle against the layering. [#2057] and [#2059] gain that file, and no item is added (row: Split, CR triage, commit order, wave dispatch).
-- 2026-11-15 #2107 (user): accept
+- 2026-11-15 [#2107] (user): accept
+- 2026-11-15 [#2111] (user): reject
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -220,8 +221,10 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2098]: https://github.com/ELEOptics/rumi/issues/2098
 [#2099]: https://github.com/ELEOptics/rumi/issues/2099
 [#2100]: https://github.com/ELEOptics/rumi/issues/2100
-[#2105]: https://github.com/ELEOptics/rumi/issues/2105
 [#2101]: https://github.com/ELEOptics/rumi/issues/2101
+[#2105]: https://github.com/ELEOptics/rumi/issues/2105
+[#2107]: https://github.com/ELEOptics/rumi/issues/2107
+[#2111]: https://github.com/ELEOptics/rumi/issues/2111
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#955]: https://github.com/ELEOptics/rumi/issues/955
