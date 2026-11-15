@@ -31,7 +31,7 @@ build panics in `build()`'s checker and the release build reads with `widened` e
    is listed in `StepSolid::widened`. `read_with` builds both routes with `with_ceiling(f64::MAX)`, as `read_healed` does.
 2. **A fitted loop's closure widens an edge.** Where a fitted periodic loop fails to close, the reader records the
    closure distance on the edge where it fails (a new `BrepBuilder::widen_edge`, kept by `build()` and listed by
-   `widened()`) instead of `LoopNotClosed`. That flags AD's flipped `ORIENTED_EDGE`. This lands after the read-path
+   `widened()`) instead of `LoopNotClosed`. AD's flipped `ORIENTED_EDGE` is refused instead (Amendment 2026-11-15). This lands after the read-path
    change, in plan [#2051] M2; until then the fitted-loop refusal stands, because a loop that no longer refuses reaches
    `build()`'s debug checker, which panics.
 3. **The mesher is the gate.** `rumi-mesh-surf` refuses a face whose largest edge or vertex tolerance exceeds
@@ -68,6 +68,26 @@ Changed later in [#2051] M2, when the fitted-loop refusal becomes a widening: `u
 (`topology.rs`) reads, the edge widened, no panic. The four `rumi-ccx` failures at the baseline came from a missing
 `ccx` in the scratch `PATH`, not from the ceiling.
 
+### Amendment 2026-11-15: a same-sense edge use is refused (CR [#2106], the user on [#2111])
+
+With decision 2 in place, AD's flipped `ORIENTED_EDGE` copy no longer stops at `LoopNotClosed` and reaches `build()`'s
+debug checker, which panics: `edge 3 is used twice with the same sense` (ADR-0026). The flip makes edge `#80` used the same
+way by two loops, which `edge_use_repair` cannot repair (one such edge says nothing about which loop is wrong), and a
+widening cannot cover it, because the trim-sense check reads no tolerance. The user chose option (c) on [#2111]:
+
+- **`read` and `read_healed` refuse an edge use the repair leaves.** Where a shell holds an edge used the same way twice
+  and `edge_use_repair` reverses no loop, the reader returns a typed `Error` naming the edge, before any face is built,
+  as spec E3-06 ("Edge-use repair": "Anything else stays a typed error") already says. No invalid B-rep leaves either
+  route, and the debug and release builds agree.
+- **AD's flipped copy is refused, not flagged.** O3 of plan [#2051] reads: `read` (and `read_healed`) refuse the copy with
+  that error, with no panic in the debug build. Decision 2's widening stands for a fitted loop whose edge uses are
+  consistent (`unclosable_periodic_loop_is_loop_not_closed` below).
+- Changed by the same rule in [#2051] M2: `a_flipped_oriented_edge_is_flagged_by_its_loop_closure`
+  (`rumi-step` `tests/gap.rs`) and `a_flipped_oriented_edge_is_refused_by_the_gap_gate` (`rumi-mesh-surf` `tests/gap.rs`),
+  this plan's own O3 tests, still skipped, now expect the typed refusal.
+
+The AE / R5 kill criterion does not fire: the flipped copy neither reads unflagged nor meshes; it is refused.
+
 ## Consequences
 
 - R5's E3 exit is met by `read` alone: 32 of 32 at the baseline, 29 needed. The scoreboard's healed column retires.
@@ -79,3 +99,9 @@ Changed later in [#2051] M2, when the fitted-loop refusal becomes a widening: `u
 - Specs E3-06, E4-05, E1-06 and E3-10 are amended (ADR-0012) before the code.
 - Revisit if a corpus file that matches today starts to mismatch after the ceiling lifts (the AE / R5 kill criterion),
   or if a consumer needs `read` to refuse above a size: the builder's ceiling already allows it.
+
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2052]: https://github.com/ELEOptics/rumi/issues/2052
+[#2053]: https://github.com/ELEOptics/rumi/issues/2053
+[#2106]: https://github.com/ELEOptics/rumi/issues/2106
+[#2111]: https://github.com/ELEOptics/rumi/issues/2111
