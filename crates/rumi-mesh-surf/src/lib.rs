@@ -90,10 +90,12 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     for &f in &faces {
         for &l in &brep.face(f).loops {
             for &t in &brep.loop_(l).trims {
-                let Some(e) = brep.trim(t).edge else { continue };
-                let edge = brep.edge(e);
-                let mut over = vec![("edge", e.index(), edge.tolerance.length().value())];
-                over.extend(edge.vertices.iter().map(|&v| {
+                let trim = brep.trim(t);
+                let mut over = Vec::new();
+                if let Some(e) = trim.edge {
+                    over.push(("edge", e.index(), brep.edge(e).tolerance.length().value()));
+                }
+                over.extend(trim.vertices.iter().map(|&v| {
                     (
                         "vertex",
                         v.index(),
@@ -349,6 +351,69 @@ mod tests {
                 ),
                 "{lk:?} {tk:?}: {err:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_widened_apex_vertex_is_refused() {
+        // A triangle loop with a fourth, edgeless trim at an apex vertex used by no edge, widened to 0.5 mm.
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
+        let net = vec![
+            vec![p3(0., 0.), p3(0., 10.)],
+            vec![p3(10., 0.), p3(10., 10.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let poly = [[0., 0.], [10., 0.], [0., 10.]];
+        let vs: Vec<_> = poly.iter().map(|p| b.add_vertex(p3(p[0], p[1]))).collect();
+        let apex = b.add_vertex_tol(p3(0., 0.), DistTol::new(Length::new(0.5)));
+        let uv = |q: [f64; 2]| Point2 {
+            x: Length::new(q[0] / 10.0),
+            y: Length::new(q[1] / 10.0),
+        };
+        let mut trims = Vec::new();
+        for i in 0..3 {
+            let (j, a, z) = ((i + 1) % 3, poly[i], poly[(i + 1) % 3]);
+            let c3 = b.add_curve3d(
+                Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
+            );
+            let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+            let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[j]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: (Param::new(0.0), Param::new(1.0)),
+            }));
+        }
+        let c2 = b
+            .add_curve2d(Curve2D::new(1, knots(), vec![uv([0., 0.]), uv([0., 0.])], None).unwrap());
+        trims.push(b.add_trim(TrimInput {
+            edge: None,
+            vertices: [apex, apex],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: (Param::new(0.0), Param::new(1.0)),
+        }));
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        let so = b.add_solid(vec![sh]);
+        let brep = b.build().unwrap();
+        let params = Params {
+            chord: DistTol::new(Length::new(0.01)),
+            ..Params::default()
+        };
+        match refused(&brep, so, &params) {
+            Error::Failed { what, detail } => {
+                assert_eq!(what, "mesh-surf gap", "{detail}");
+                assert!(detail.contains("vertex 3"), "{detail}");
+            }
+            e => panic!("wanted mesh-surf gap, got {e:?}"),
         }
     }
 }
