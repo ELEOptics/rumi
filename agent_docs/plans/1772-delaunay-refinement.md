@@ -345,6 +345,7 @@ Proves: O3
 - 2026-11-15 [#2112] (user): accept
 - 2026-11-15 headless: CR [#2108] accepted through [#2112] (option A, the user's): fix item [#2113] (coplanar encroacher flips over its patch, then a recheck; spec E4-08 step 4) added to M2 before [#1878], [#1878] After it and unblocked (row: CR triage; an approved spec, a Core tolerance and M2 scope, the user's, on [#2112]).
 - 2026-11-15 headless: [#2110] done, no code change: `triplet_barrel` is no livelock but grows without converging (13588 nodes at 900 s against Gmsh's 8672, ~10 nodes/s late) at O(mesh) cost per attempt (`insert_on_walls` ~55%, `Complex::subsegments` rebuilt per split ~20%); Cooke Lens 1 alone ends `NodeCap { nodes: 5329, max_nodes: 5328 }` in 17 s (release) and 312 s (debug), queues still full, no `orient3d` panic. Fix item [#2116] (local per-attempt cost) added to M2; [#1789] After [#2113] and [#2116] (row: Split, CR triage, commit order, wave dispatch). Lens 1 at the cap fires kill row AB / R6 (armed since CR [#1943]; CR [#2108] is a CR on the encroachment rule): escalated, the answer is the user's (row: deviating from this roadmap, the user's).
+- 2026-11-16 [#2117] (user): continue
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -469,3 +470,4 @@ Proves: O3
 [#2112]: https://github.com/ELEOptics/rumi/issues/2112
 [#2113]: https://github.com/ELEOptics/rumi/issues/2113
 [#2116]: https://github.com/ELEOptics/rumi/issues/2116
+[#2117]: https://github.com/ELEOptics/rumi/issues/2117
