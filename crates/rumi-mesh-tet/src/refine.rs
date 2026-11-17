@@ -1430,4 +1430,39 @@ mod tests {
         }
         assert!(d.c.store.tri.points.len() >= 120);
     }
+
+    // oracle: closed-form a patch is a set of distinct triangles, so no two of its triangles share a node triple. On the
+    // exact hex prism the first `flatten` after the Steiner node 63 flipped a patch edge whose quad was reflex at 63 and
+    // wrote a reversed copy of a triangle beside it (#2141); a flip only of a strictly convex quad cannot.
+    #[test]
+    fn a_flatten_flip_never_duplicates_a_patch_triangle_on_the_exact_hex_prism() {
+        let ring = [
+            (10.0, 0.0),
+            (5.0, 8.75),
+            (-5.0, 8.75),
+            (-10.0, 0.0),
+            (-5.0, -8.75),
+            (5.0, -8.75),
+        ];
+        let r = recover(&prism_of(&ring, 10.), &[]).expect("the hex prism recovers");
+        let mut input = r.clone();
+        restore(&mut input.store, &mut input.patches);
+        let mut d = Driver::new(&input, DEFAULT_RADIUS_EDGE.value().value(), Some(5.), 2000);
+        d.seed();
+        while d.c.store.tri.points.len() < 100 && d.step().expect("the prism refines") {
+            for p in &d.c.patches {
+                let keys: HashSet<[u32; 3]> = p
+                    .triangles
+                    .iter()
+                    .map(|t| sorted3(t.map(|v| v as u32)))
+                    .collect();
+                assert_eq!(
+                    keys.len(),
+                    p.triangles.len(),
+                    "patch {} has a duplicate triangle",
+                    p.tag
+                );
+            }
+        }
+    }
 }

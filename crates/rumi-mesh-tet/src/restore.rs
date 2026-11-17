@@ -287,6 +287,12 @@ fn flatten_edge(
     let (Some(b), Some(c)) = (apex(at[0]), apex(at[1])) else {
         return false;
     };
+    // The flip is only of a strictly convex quad (d, b, e, c): a reflex or degenerate one would write a triangle over its
+    // neighbour (#2141). Decided by `orient3d` against the node farthest off the plane of d, b, c (the farthest only so
+    // the choice is well away from the plane; any off-plane node gives the same signs for a planar quad).
+    if !quad_is_strictly_convex(&store.tri.points, [d, e, b, c]) {
+        return false;
+    }
     // The test: `b` strictly inside the circle of d, e, c. Any node off the plane gives the sphere through the circle
     // that `insphere` needs; the plane cuts every such sphere in the same circle.
     let pts = &store.tri.points;
@@ -315,6 +321,47 @@ fn flatten_edge(
     (store.tri, store.tris) = (tri, tris);
     patches.clone_from_slice(&saved);
     false
+}
+
+/// Whether the planar quad (d, b, e, c) is strictly convex: `d` and `e` strictly on opposite sides of line `b`-`c`, and `b`
+/// and `c` strictly on opposite sides of line `d`-`e`, each side read by exact `orient3d` against the node farthest off the
+/// plane of `d`, `b`, `c` (ADR-0007). `false` when `d`, `b`, `c` are collinear or no node is off their plane.
+fn quad_is_strictly_convex(pts: &[rumi_core::Point3], [d, e, b, c]: [u32; 4]) -> bool {
+    let p = |v: u32| pts[v as usize];
+    let xyz = |v: u32| {
+        let q = p(v);
+        [q.x.value(), q.y.value(), q.z.value()]
+    };
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let n = {
+        let (u, w) = (sub(xyz(b), xyz(d)), sub(xyz(c), xyz(d)));
+        [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ]
+    };
+    // Only the choice of node reads floats; every decision below is exact.
+    let off = (0..pts.len() as u32)
+        .filter(|&v| orient3d(p(d), p(b), p(c), p(v)) != Orientation::Zero)
+        .max_by(|&x, &y| {
+            let h = |v: u32| {
+                let r = sub(xyz(v), xyz(d));
+                (n[0] * r[0] + n[1] * r[1] + n[2] * r[2]).abs()
+            };
+            h(x).total_cmp(&h(y))
+        });
+    let Some(off) = off else {
+        return false;
+    };
+    let opposite = |line: [u32; 2], x: u32, y: u32| {
+        let (sx, sy) = (
+            orient3d(p(line[0]), p(line[1]), p(x), p(off)),
+            orient3d(p(line[0]), p(line[1]), p(y), p(off)),
+        );
+        sx != Orientation::Zero && sy != Orientation::Zero && sx != sy
+    };
+    opposite([b, c], d, e) && opposite([d, e], b, c)
 }
 
 /// Replace the edge `d`-`e` by `b`-`c` in the tets around it, `b` and `c` being the apexes of the two wall triangles on
