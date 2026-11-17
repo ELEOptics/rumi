@@ -30,5 +30,6 @@ nav = [
     { "ADR-0040 Coplanar patches as one facet" = "adr/0040-coplanar-patches-as-one-facet.md" },
     { "ADR-0041 Import report and ceiling" = "adr/0041-import-report-and-ceiling.md" },
     { "ADR-0042 Import topology, analytic surfaces, measured gaps" = "adr/0042-import-topology-analytic-surfaces-measured-gaps.md" },
+    { "ADR-0045 Read measures gaps instead of refusing" = "adr/0045-read-measures-gaps.md" },
   ] },
 ]

@@ -124,6 +124,8 @@ pub struct BrepBuilder {
     brep: Brep,
     kinds: Vec<Option<TrimKind>>,
     ceiling: Option<DistTol>,
+    /// Edge widenings recorded by `widen_edge`, in call order.
+    recorded: Vec<(EdgeId, DistTol)>,
 }
 
 fn push<T>(v: &mut Vec<T>, x: T) -> u32 {
@@ -418,6 +420,31 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
     Ok(out)
 }
 
+/// The geometric widenings and the recorded ones, an edge in both at the larger, largest `to` first.
+fn all_widenings(b: &Brep, recorded: &[(EdgeId, DistTol)]) -> Result<Vec<Widened>, BrepError> {
+    let mut out = widenings(b)?;
+    for &(edge, to) in recorded {
+        dangling("edge", edge.0, b.edges.len())?;
+        let from = b.edges[edge.index()].tolerance;
+        match out
+            .iter_mut()
+            .find(|w| w.entity == "edge" && w.id == edge.0)
+        {
+            Some(w) if to > w.to => w.to = to,
+            Some(_) => {}
+            None if to > from => out.push(Widened {
+                entity: "edge",
+                id: edge.0,
+                from,
+                to,
+            }),
+            None => {}
+        }
+    }
+    out.sort_by(|a, b| b.to.partial_cmp(&a.to).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(out)
+}
+
 /// Raises a trim's `ParamTol` to cover its pcurve end's gap to the next trim's start in a loop, where the two
 /// surface points are within the sum of the two edges' tolerances (CR #1684). `ParamTol` is the edge tolerance over
 /// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
@@ -522,6 +549,7 @@ impl BrepBuilder {
             },
             kinds: Vec::new(),
             ceiling: None,
+            recorded: Vec::new(),
         }
     }
 
@@ -548,10 +576,18 @@ impl BrepBuilder {
     pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
         SurfaceId(push(&mut self.brep.surfaces, s))
     }
+    /// Record that edge `edge` is widened to `to`, for a gap the caller measured (a loop that closes only within
+    /// `to`). `build()` keeps it when it lies in `[BREP_FLOOR, ceiling]` (else `ToleranceBelowFloor` or
+    /// `ToleranceAboveCeiling`) and never tightens; `widened()` lists it beside the geometric widenings.
+    pub fn widen_edge(&mut self, edge: EdgeId, to: DistTol) {
+        self.recorded.push((edge, to));
+    }
+
     /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved, and also
     /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
+    /// Largest `to` first.
     pub fn widened(&self) -> Vec<Widened> {
-        widenings(&self.brep).unwrap_or_default()
+        all_widenings(&self.brep, &self.recorded).unwrap_or_default()
     }
 
     /// Move each vertex whose edges' ends lie within `heal` of each other, but not within the vertex's tolerance
@@ -710,7 +746,10 @@ impl BrepBuilder {
     pub fn build(self) -> Result<Brep, BrepError> {
         let ceiling = self.ceiling();
         let Self {
-            mut brep, kinds, ..
+            mut brep,
+            kinds,
+            recorded,
+            ..
         } = self;
         let b = &brep;
         for (i, e) in (0u32..).zip(&b.edges) {
@@ -765,7 +804,11 @@ impl BrepBuilder {
         for (i, e) in (0u32..).zip(&b.edges) {
             in_range("edge", i, e.tolerance, ceiling)?;
         }
-        let widened = widenings(b)?;
+        for &(e, to) in &recorded {
+            dangling("edge", e.0, b.edges.len())?;
+            in_range("edge", e.0, to, ceiling)?;
+        }
+        let widened = all_widenings(b, &recorded)?;
         for w in &widened {
             if w.to > ceiling {
                 return Err(BrepError::ToleranceAboveCeiling {
@@ -1452,6 +1495,15 @@ mod tests {
     }
 
     fn loop_at_the_small_end_with(du: f64, tol: DistTol) -> (f64, f64) {
+        let (b, _, [t_a, t_b]) = small_end_loop(du, tol);
+        let brep = b.build().expect("builds");
+        (
+            brep.trim(t_a).tolerance[0].param().value(),
+            brep.trim(t_b).tolerance[0].param().value(),
+        )
+    }
+
+    fn small_end_loop(du: f64, tol: DistTol) -> (BrepBuilder, [EdgeId; 2], [TrimId; 2]) {
         let mut b = BrepBuilder::new(NoChecker);
         let k = vec![Param::new(0.0); 2]
             .into_iter()
@@ -1490,11 +1542,50 @@ mod tests {
         let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
         let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
         b.add_face(s, false, vec![l], None);
-        let brep = b.build().expect("builds");
-        (
-            brep.trim(t_a).tolerance[0].param().value(),
-            brep.trim(t_b).tolerance[0].param().value(),
-        )
+        (b, [e_a, e_b], [t_a, t_b])
+    }
+
+    #[test]
+    fn a_recorded_widening_is_listed_and_covers_the_loop() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm; the unwidened edges' reach
+        // (2e-3 mm) is far under 0.5 mm, so only a recorded widening lets the loop-closure widening cover the gap.
+        // A 1 mm ceiling, above the 0.6 mm widening.
+        let ceiling = DistTol::new(Length::new(1.0));
+        let tol = DistTol::new(Length::new(1e-3));
+        let (b, _, [t_a, _]) = small_end_loop(0.5, tol);
+        assert!(b.widened().is_empty());
+        let (b, [e_a, e_b], _) = small_end_loop(0.5, tol);
+        let mut b = b.with_ceiling(ceiling);
+        let (small, big) = (
+            DistTol::new(Length::new(0.4)),
+            DistTol::new(Length::new(0.6)),
+        );
+        b.widen_edge(e_a, small);
+        b.widen_edge(e_b, big);
+        let w = b.widened();
+        assert_eq!(
+            w.iter().map(|w| (w.entity, w.id, w.to)).collect::<Vec<_>>(),
+            vec![("edge", e_b.0, big), ("edge", e_a.0, small)],
+            "listed, largest first"
+        );
+        let brep = b.build().expect("builds with the widened edges");
+        assert_eq!(brep.edge(e_a).tolerance, small);
+        assert_eq!(brep.edge(e_b).tolerance, big);
+        assert!(brep.trim(t_a).tolerance[0].param().value() >= 0.999 * 0.5);
+    }
+
+    #[test]
+    fn a_recorded_widening_over_the_ceiling_is_refused() {
+        // oracle: spec E1-06 Tolerances (a tolerance above the ceiling is an error)
+        let (mut b, [e_a, _], _) = small_end_loop(0.5, DistTol::new(Length::new(1e-3)));
+        let to = DistTol::new(Length::new(0.5));
+        b.widen_edge(e_a, to);
+        match b.build().unwrap_err() {
+            BrepError::ToleranceAboveCeiling { entity, needed, .. } => {
+                assert_eq!((entity, needed), ("edge", to));
+            }
+            other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
+        }
     }
 
     #[test]

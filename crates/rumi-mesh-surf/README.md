@@ -19,6 +19,7 @@ A loop across a closed direction's domain end meshes: each trim's uv is shifted 
 - `mesh(brep, solid, &Params) -> Result<SurfaceMesh, Error>`: the surface of one solid, triangles by face tag
   (`rumi_mesh::SurfaceMesh`). A face's tag is `Face::tag`, else `brep:<face index>` (ADR-0032); a given tag equal
   to a generated one is `Error::Failed`. A chord or angle that is not finite and above zero is `Error::Failed`,
+  and a face with an edge or vertex tolerance above the chord is `Error::Failed { what: "mesh-surf gap" }` naming the face, the entity, its tolerance and the chord it needs (mesh wider, or read with `read_healed`),
   and a slit loop or trim is `Error::NotImplemented`. Faces share node ids through one edge cache, with no coordinate merge.
   Debug builds run `Check::SURFACE` on the result and return `Error::Failed` if it fails.
 

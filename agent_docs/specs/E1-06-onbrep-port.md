@@ -1,7 +1,8 @@
 # E1-06 ([#776]): ON_Brep port: the B-rep model, its checks and their tolerances
 
 - Status: approved 2026-10-15 (#787); amended by E3-06 ([#839]): the Surface row, and the TrimSense and Referential rows ([#832]),
-  approved with that spec
+  approved with that spec; amended by plan [#2051] ([#2054]): a caller-recorded edge widening, `BrepBuilder::widen_edge`
+  (ADR-0045), approved by the user on [#2054] (ADR-0012)
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and
@@ -121,6 +122,11 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
   pcurve-to-edge gap at the `PcurveOnEdge` samples (`rumi_brep::pcurve_edge_sample_gap`, the one expression the
   checker uses, so the two round alike); an edge within its tolerance is left as is. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
   healing, E3-10). Widened entities are listed in a `BrepBuilder::widened()` report so import can log them.
+  A caller may also record an edge widening: `BrepBuilder::widen_edge(edge, to)` raises the edge's tolerance (never
+  tightens it). `build()` keeps it, as it keeps a geometric widening: above the floor and under the builder's ceiling,
+  else `ToleranceAboveCeiling`; the edge's trims' `ParamTol` derive from it as from any edge tolerance; and
+  `widened()` lists it beside the geometric ones. The reader uses it for a fitted loop that does not close (E3-06,
+  ADR-0045).
 - Trim `ParamTol` (u, v): `edge.tolerance / g_u` and `/ g_v` where `g_u`, `g_v` are the maximum of `|S_u|`, `|S_v|`
   over a 5 x 5 grid of the surface's domain, not below `KNOT_ROUND_OFF`. The maximum gives the smaller (stricter) value
   and is finite at a pole. A singular trim uses the vertex tolerance. A `ParamTol` is compared only against parameter
@@ -246,3 +252,5 @@ to `rumi-brep`; curve-curve distance minimisation.
 [#779]: https://github.com/ELEOptics/rumi/issues/779
 [#832]: https://github.com/ELEOptics/rumi/issues/832
 [#839]: https://github.com/ELEOptics/rumi/issues/839
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2054]: https://github.com/ELEOptics/rumi/issues/2054

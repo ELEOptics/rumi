@@ -1,6 +1,6 @@
 //! Reads a named STEP fixture and meshes each solid's surface, as `rumi-mesh-surf`'s `tests/fixtures.rs` does.
 //! A helper of this crate's own: it names fixtures rather than globbing `fixtures/step/*.step`, which reaches
-//! `gap.step`, a file `rumi_step::read` refuses.
+//! `gap.step`, a file with a gap that `rumi_step::read` reads and reports in `widened`.
 //!
 //! oracle: fixture fixtures/step/*.step as named by each caller (the bar: `fixtures/step/bar.geo`, a 10 x 10 x 100 mm box)
 

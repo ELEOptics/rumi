@@ -1,4 +1,4 @@
-//! Plan #1752 O4: `read_healed` reports what it widened; `read` refuses an edge past the declared uncertainty.
+//! Plan #1752 O4: `read_healed` reports what it widened; `read` reads an edge past the declared uncertainty and reports it in `widened` (ADR-0045).
 //!
 //! oracle: fixture `fixtures/step/beyond.py` (a 10 mm cube declaring 5e-3 mm, its top edge from (0, 0, 10) to
 //! (10, 0, 10) a cubic B-spline whose inner control points are raised normal to the planar top face, so the curve
@@ -96,13 +96,13 @@ fn the_report_ranks_the_offset_edge_first() {
     }
 }
 
-/// `read` refuses an edge past the declared value; `beyond_far` (3 times) is a second healed read.
+/// `read` returns the solid and reports an edge past the declared value (ADR-0045); `beyond_far` (3 times) is a
+/// second healed read.
 #[test]
-fn read_refuses_an_edge_past_the_declared_value() {
-    match rumi_step::read(&bytes("beyond"), IMPORT_BOOLEAN, BrepChecks) {
-        Err(rumi_step::Error::PcurveFit { .. }) => {}
-        other => panic!("wanted PcurveFit, got {other:?}"),
-    }
+fn read_reports_an_edge_past_the_declared_value() {
+    let model =
+        rumi_step::read(&bytes("beyond"), IMPORT_BOOLEAN, BrepChecks).expect("beyond reads");
+    assert_eq!(model.solids[0].widened[0].entity, "edge");
     let healed = rumi_step::read_healed(
         &bytes("beyond_far"),
         IMPORT_BOOLEAN,
