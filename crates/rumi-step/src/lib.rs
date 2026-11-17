@@ -72,9 +72,9 @@ pub enum Error {
         spans: usize,
     },
     /// A periodic face's loop does not close after unwrapping: `read` returns it when a circle of a
-    /// cylinder or sphere loop does not start at the seam its seams give (a whole turn). A fitted loop
-    /// whose last pcurve does not end where its first starts is no longer this error: it is an edge
-    /// widening (ADR-0045; spec E3-06, "Topology").
+    /// periodic face's loop (cylinder, cone, sphere or torus) does not start at the seam its seams
+    /// give (a whole turn). A fitted loop whose last pcurve does not end where its first starts is no
+    /// longer this error: it is an edge widening (ADR-0045; spec E3-06, "Topology").
     #[error("face #{face}: loop not closed, gap {} mm", .gap.value())]
     LoopNotClosed {
         /// The `ADVANCED_FACE` instance number.
