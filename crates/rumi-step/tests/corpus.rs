@@ -32,7 +32,7 @@ struct Entry {
     /// `FILE_NAME`'s originating system.
     system: String,
     outcome: Outcome,
-    /// What `read` widened on a matched file: edges widened, the largest `to` and the declared value, both in mm.
+    /// What `read` widened on a matched file: edges and vertices widened, the largest `to` and the declared value, both in mm.
     widening: Option<Widening>,
 }
 
@@ -65,9 +65,9 @@ impl Widening {
     }
 }
 
-/// The widened edges of `model`'s solids over the largest declared value (`None` when none declares).
+/// The widened edges and vertices of `model`'s solids over the largest declared value (`None` when none declares).
 fn widening_of(model: &rumi_step::StepModel) -> Widening {
-    let edges = model.solids.iter().flat_map(|s| &s.widened);
+    let widened = model.solids.iter().flat_map(|s| &s.widened);
     let declared = model
         .solids
         .iter()
@@ -75,8 +75,8 @@ fn widening_of(model: &rumi_step::StepModel) -> Widening {
         .map(|d| d.length().value())
         .reduce(f64::max);
     Widening {
-        count: edges.clone().count(),
-        largest: edges.map(|w| w.to.length().value()).fold(0.0, f64::max),
+        count: widened.clone().count(),
+        largest: widened.map(|w| w.to.length().value()).fold(0.0, f64::max),
         declared,
     }
 }
