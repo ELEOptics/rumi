@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, IMPORT_HEAL, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX,
-    ORACLE_BBOX_REL, ORACLE_BBOX_TESS,
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MESH_CHORD, ORACLE_BBOX, ORACLE_BBOX_REL,
+    ORACLE_BBOX_TESS,
 };
 use rumi_validate::{BrepChecks, Validate};
 
@@ -34,11 +34,9 @@ struct Entry {
     outcome: Outcome,
     /// What `read` widened on a matched file: edges widened, the largest `to` and the declared value, both in mm.
     widening: Option<Widening>,
-    /// `read` refused it and `read_healed` reads and matches it (ADR-0041): shown beside R5's rate, not counted in it.
-    healed: bool,
 }
 
-/// A matched file's widened edges over its declared value.
+/// A matched file's widened edges and vertices over its declared value.
 #[derive(Debug, Clone, Copy)]
 struct Widening {
     count: usize,
@@ -77,11 +75,8 @@ fn widening_of(model: &rumi_step::StepModel) -> Widening {
         .map(|d| d.length().value())
         .reduce(f64::max);
     Widening {
-        count: edges.clone().filter(|w| w.entity == "edge").count(),
-        largest: edges
-            .filter(|w| w.entity == "edge")
-            .map(|w| w.to.length().value())
-            .fold(0.0, f64::max),
+        count: edges.clone().count(),
+        largest: edges.map(|w| w.to.length().value()).fold(0.0, f64::max),
         declared,
     }
 }
@@ -220,7 +215,7 @@ fn score_widening(dir: &Path, stem: &str, bytes: &[u8]) -> (Outcome, Option<Wide
     (outcome, widening)
 }
 
-/// Score a model `read` or `read_healed` returned.
+/// Score a model `read` returned.
 fn score_read(dir: &Path, stem: &str, bytes: &[u8], model: &rumi_step::StepModel) -> Outcome {
     let record: Record = read_json(dir, &format!("{stem}.oracle.json"));
     let masses: MassRecord = read_json(dir, &format!("{stem}.mass.json"));
@@ -333,16 +328,11 @@ fn score_tier(dir: &Path) -> Vec<Entry> {
             } else {
                 score_widening(dir, &stem, &bytes)
             };
-            // ADR-0041: a file `read` refuses and `read_healed` reads and matches.
-            let healed = matches!(outcome, Outcome::Refused { .. })
-                && rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
-                    .is_ok_and(|h| score_read(dir, &stem, &bytes, &h.model) == Outcome::Matched);
             Entry {
                 file: path.file_name().unwrap().to_string_lossy().into_owned(),
                 system: originating_system(&String::from_utf8_lossy(&bytes)),
                 outcome,
                 widening,
-                healed,
             }
         })
         .collect()
@@ -353,6 +343,31 @@ fn corpus_dir() -> PathBuf {
     std::env::var_os("RUMI_CORPUS").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist"),
         PathBuf::from,
+    )
+}
+
+/// `read` matched <m> of <d> (OCCT-refused files are outside <d>); `over MESH_CHORD: <k> of <m>` counts the
+/// matched files whose largest edge or vertex widening exceeds `MESH_CHORD`.
+fn rate_line(entries: &[Entry]) -> String {
+    let matched: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| e.outcome == Outcome::Matched)
+        .collect();
+    let scored = entries
+        .iter()
+        .filter(|e| e.outcome != Outcome::OcctRefused)
+        .count();
+    let over = matched
+        .iter()
+        .filter(|e| {
+            e.widening
+                .is_some_and(|w| w.largest > MESH_CHORD.length().value())
+        })
+        .count();
+    format!(
+        "read matched {} of {scored}; over MESH_CHORD: {over} of {}",
+        matched.len(),
+        matched.len()
     )
 }
 
@@ -392,16 +407,7 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
             _ => println!("{:<44} {:?}", e.file, e.outcome),
         }
     }
-    // ADR-0041's healed column, beside R5's rate and not counted in it.
-    let healed: Vec<&str> = entries
-        .iter()
-        .filter(|e| e.healed)
-        .map(|e| e.file.as_str())
-        .collect();
-    println!(
-        "healed (read refuses, read_healed matches): {} {healed:?}",
-        healed.len()
-    );
+    println!("{}", rate_line(entries));
     json!({
         "systems": systems.iter().map(|(s, r)| json!({
             "system": s, "matched": r[0], "mismatched": r[1], "refused": r[2], "occt_refused": r[3],
@@ -412,7 +418,7 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
                 Outcome::Refused { variant, entity } => json!({ "variant": variant, "entity": entity }),
                 _ => json!({}),
             };
-            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "healed": e.healed, "detail": detail })
+            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "largest_widening_mm": e.widening.map(|w| w.largest), "detail": detail })
         }).collect::<Vec<_>>(),
     })
 }
@@ -926,4 +932,35 @@ fn the_print_line_names_the_declared_value_below_the_floor() {
         ..w
     };
     assert!(Widening::line(Some(none)).contains("declared none"));
+}
+
+/// The print line gives the rate and the count of matched files whose largest widening is over `MESH_CHORD`.
+#[test]
+fn the_print_line_names_the_count_over_the_chord() {
+    // oracle: property hand-built entries: 3 matched (largest 2e-2, 1e-3, none widened), 1 refused, 1 OCCT-refused
+    let entry = |outcome, largest: Option<f64>| Entry {
+        file: String::new(),
+        system: String::new(),
+        outcome,
+        widening: largest.map(|largest| Widening {
+            count: 1,
+            largest,
+            declared: None,
+        }),
+    };
+    let refused = Outcome::Refused {
+        variant: String::new(),
+        entity: String::new(),
+    };
+    let entries = [
+        entry(Outcome::Matched, Some(2e-2)),
+        entry(Outcome::Matched, Some(1e-3)),
+        entry(Outcome::Matched, None),
+        entry(refused, None),
+        entry(Outcome::OcctRefused, None),
+    ];
+    assert_eq!(
+        rate_line(&entries),
+        "read matched 3 of 4; over MESH_CHORD: 1 of 3"
+    );
 }
