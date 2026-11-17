@@ -9,6 +9,11 @@
 //! triangles in both columns, per solid `Check::SURFACE` and the mesh area and volume against `.mass.json`. A mesh
 //! refusal is printed whole, with the (u, v) spade refused.
 //!
+//! `mass_print` (item #2069): per solid of each named file, `rumi_brep::mass::properties` on the seam-free B-rep (the
+//! patched `mass.rs`, which gives a face whose loops close by a whole period the cut's term) beside today's and the
+//! OCCT volume's, and the residual as `rumi-step`'s `fixtures.rs` computes it (the largest of area, volume and each
+//! centroid coordinate, each as `|got - want| / max(1, |want|)`) against the bound that file has today.
+//!
 //! Files come from `RUMI_AF_FILES` (space-separated stems of `fixtures/step`, `cooke` for the Cooke triplet).
 
 use std::collections::HashSet;
@@ -16,8 +21,8 @@ use std::path::PathBuf;
 
 use rumi_brep::{Brep, BrepChecker};
 use rumi_core::tolerance::{
-    DistTol, IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MESH_OCCT_REL, ORACLE_BBOX,
-    ORACLE_BBOX_TESS,
+    DistTol, IMPORT_BOOLEAN, IMPORT_COOKE, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MESH_OCCT_REL,
+    ORACLE_BBOX, ORACLE_BBOX_TESS,
 };
 use rumi_core::units::{Param, Point3};
 use rumi_step::topology::{SolidProbe, read_seam_free, take_probe};
@@ -456,6 +461,134 @@ fn q3_print() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MassFull {
+    volumes: Vec<MassVolumeFull>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MassVolumeFull {
+    area: f64,
+    volume: f64,
+    centroid: [f64; 3],
+}
+
+/// Area, volume, centroid of one solid's `rumi_brep::mass::properties`, or why it failed.
+fn mass_of(brep: &Brep) -> Result<[f64; 5], String> {
+    let solid = brep.solid_ids().next().ok_or("solid has no id")?;
+    let m = rumi_brep::mass::properties(brep, solid).map_err(|e| e.to_string())?;
+    Ok([
+        m.area.value(),
+        m.volume.value(),
+        m.centroid.x.value(),
+        m.centroid.y.value(),
+        m.centroid.z.value(),
+    ])
+}
+
+/// `fixtures.rs`'s residual: the largest of `|got - want| / max(1, |want|)` over area, volume and the centroid.
+fn residual(got: &[f64; 5], want: &MassVolumeFull) -> f64 {
+    let w = [
+        want.area,
+        want.volume,
+        want.centroid[0],
+        want.centroid[1],
+        want.centroid[2],
+    ];
+    (0..5)
+        .map(|i| (got[i] - w[i]).abs() / w[i].abs().max(1.0))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn mass_print() {
+    let names = std::env::var("RUMI_AF_FILES").unwrap_or_default();
+    assert!(!names.trim().is_empty(), "RUMI_AF_FILES names no file");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    for name in names.split_whitespace() {
+        let (stem, import) = if name == "cooke" {
+            ("Cooke Triplet Barrel Demo", IMPORT_COOKE)
+        } else {
+            (name, IMPORT_BOOLEAN)
+        };
+        // `has_bspline` of `rumi-step`'s tests/common: the triplet, the boss, the rational file and the Cooke.
+        let bspline = matches!(name, "triplet" | "boss" | "rational" | "cooke");
+        let bound = if bspline {
+            MASS_OCCT_BSPLINE_REL
+        } else {
+            MASS_OCCT_REL
+        }
+        .ratio()
+        .value();
+        let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
+        let record: MassFull = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("{stem}.mass.json"))).unwrap(),
+        )
+        .unwrap();
+        let today = column(&bytes, import, false);
+        let free = column(&bytes, import, true);
+        println!(
+            "{name}: bound {bound:e} (MASS_OCCT{}_REL), residual = max over area, volume, centroid of |got - want| / max(1, |want|)",
+            if bspline { "_BSPLINE" } else { "" }
+        );
+        for (label, (model, _)) in [("today", &today), ("seam-free", &free)] {
+            if let Err(why) = model {
+                println!("{name} / {label}: read FAILED: {why}");
+            }
+        }
+        let (Ok(fm), Ok(tm)) = (&free.0, &today.0) else {
+            continue;
+        };
+        for k in 0..fm.solids.len().min(tm.solids.len()) {
+            let (gf, gt) = (mass_of(&fm.solids[k].brep), mass_of(&tm.solids[k].brep));
+            // The OCCT volume nearest today's result, else the seam-free one's (a mass record is not in solid order).
+            let basis = gt.as_ref().or(gf.as_ref()).ok();
+            let Some(want) = basis.and_then(|g| {
+                record
+                    .volumes
+                    .iter()
+                    .min_by(|a, b| residual(g, a).total_cmp(&residual(g, b)))
+            }) else {
+                println!("{name} / solid {k}: no result to match an OCCT volume against");
+                continue;
+            };
+            let verdict = |g: &Result<[f64; 5], String>| match g {
+                Err(why) => format!("FAILED: {why}"),
+                Ok(g) => {
+                    let r = residual(g, want);
+                    format!(
+                        "residual {r:.3e} (bound {bound:e}), {}",
+                        if r <= bound { "within" } else { "OVER" }
+                    )
+                }
+            };
+            let pick = |g: &Result<[f64; 5], String>, i: usize| {
+                g.as_ref().map_or("failed".to_string(), |g| format!("{:.9}", g[i]))
+            };
+            let w = [
+                want.area,
+                want.volume,
+                want.centroid[0],
+                want.centroid[1],
+                want.centroid[2],
+            ];
+            for (i, what) in ["area", "volume", "centroid x", "centroid y", "centroid z"]
+                .iter()
+                .enumerate()
+            {
+                println!(
+                    "{name} / solid {k}: {what} rumi {} today {} OCCT {:.9}",
+                    pick(&gf, i),
+                    pick(&gt, i),
+                    w[i]
+                );
+            }
+            println!("{name} / solid {k}: seam-free {}", verdict(&gf));
+            println!("{name} / solid {k}: today {}", verdict(&gt));
         }
     }
 }
