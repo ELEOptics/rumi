@@ -1,7 +1,7 @@
 # Plan #2171: Analytic surfaces 1
 
 Status: approved 2026-11-17
-Branch: `plan/2171-analytic-surfaces-1` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AG
+Branch: `plan/2171-analytic-surfaces-1` PR: #2188 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AG
 
 ## Problem
 
