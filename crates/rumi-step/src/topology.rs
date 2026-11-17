@@ -3203,7 +3203,7 @@ fn signed_area(poly: &[[f64; 2]]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
+    use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL};
     use rumi_validate::{BrepChecks, Check, Validate};
 
     #[test]
@@ -4115,14 +4115,11 @@ END-ISO-10303-21;
         passes("periodic seam loop", &m.solids[0].brep);
     }
 
-    #[test]
-    fn a_mid_loop_discontinuity_widens_its_edge() {
-        // oracle: ADR-0045 (plan #2051 O3, CR #2123): a fitted periodic loop that cannot close widens its edge
-        // and never panics the checker, wherever in the loop the discontinuity sits. Fixture: the closed shell of
-        // `periodic_seam_first_loop_closes` whose top rim starts at angle pi (its vertex at (-10, 0, 5)) and whose
-        // seam is the chord from (10, 0, 0) to it, off the cylinder: the break is mid-loop, not last-to-first.
+    /// The closed shell of `periodic_seam_first_loop_closes` whose top rim starts at angle pi and whose seam is a chord off the
+    /// cylinder: a periodic loop that cannot close mid-loop.
+    fn mid_loop_break_step() -> String {
         let base = seamless_cylinder_step();
-        let step = base
+        base
             .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
             .replace("#61 = CIRCLE('',#45,10.);", &exact_rim_from(210, 10.0, 5.0, 1))
             .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
@@ -4136,7 +4133,42 @@ END-ISO-10303-21;
                 "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
                  #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
                  #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
-            );
+            )
+    }
+
+    #[test]
+    fn read_healed_keeps_an_unbounded_loop_closure() {
+        // oracle: spec E3-10:80, ADR-0045 (plan #2051 O3, CR #2114): `read_healed`'s loop-closure limit is unbounded, so a
+        // fitted periodic loop that cannot close widens its edge, never `LoopNotClosed` and never a checker panic. Fixture: the
+        // closed shell of `a_mid_loop_discontinuity_widens_its_edge`.
+        let step = mid_loop_break_step();
+        let h = read_healed(step.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(h.model.solids.len(), 1);
+        assert!(
+            !h.model.solids[0].widened.is_empty(),
+            "the loop widens an edge"
+        );
+        // oracle: CR #2114: AD's flipped copy stops at the edge-use refusal of #2059 before any loop closes.
+        let path = format!(
+            "{}/../../fixtures/step/nist/nist_ftc_11_asme1_rb.stp",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let from = "#81=ORIENTED_EDGE('',*,*,#80,.F.);";
+        assert_eq!(text.matches(from).count(), 1);
+        let text = text.replace(from, "#81=ORIENTED_EDGE('',*,*,#80,.T.);");
+        let e = read_healed(text.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::BadParameter { id: 80, .. }), "{e:?}");
+    }
+
+    #[test]
+    fn a_mid_loop_discontinuity_widens_its_edge() {
+        // oracle: ADR-0045 (plan #2051 O3, CR #2123): a fitted periodic loop that cannot close widens its edge
+        // and never panics the checker, wherever in the loop the discontinuity sits. Fixture: the closed shell of
+        // `periodic_seam_first_loop_closes` whose top rim starts at angle pi (its vertex at (-10, 0, 5)) and whose
+        // seam is the chord from (10, 0, 0) to it, off the cylinder: the break is mid-loop, not last-to-first.
+        let step = mid_loop_break_step();
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(m.solids.len(), 1);
         assert!(!m.solids[0].widened.is_empty(), "the loop widens an edge");
