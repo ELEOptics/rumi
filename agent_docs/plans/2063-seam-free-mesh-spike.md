@@ -155,7 +155,7 @@ Demo: `run.sh q3 sphere boss` prints O1's tables at `BASE`. Proves: O1
 | [#2085] | `run.sh q3`'s header and the README name the per-solid and per-face bounds apart (CR [#2084]), and the README names `no closed form` | the reviewer's own sketch because it is the smallest change that makes the header and README match the two bounds; considered dropping the header line, which leaves a pasted table without its bound. `run.sh q3 sphere boss` prints `sphere: solid bound 5e-3, face bound 5e-3 * max(1, |reference|), Params::default()` | `<folder>/af_probe.rs`, `<folder>/README.md` | O1 re-run; stop: a row other than the headers differs from [#2083]'s | [#2083] |
 | [#2086] | `run.sh q3`'s header says both bounds scale by the reference: `{name}: solid bound {rel:e}, face bound {:e}, each * max(1, \|reference\|)` (Review M1 round 3, backlog) | the reviewer's wording because it is the one-line change that makes a pasted table unambiguous; considered writing the formula out twice, a longer line for the same fact. `run.sh q3 sphere boss` prints `sphere: solid bound 5e-3, face bound 5e-3, each * max(1, \|reference\|), Params::default()` | `<folder>/af_probe.rs` | O1 re-run; stop: a row other than the headers differs from [#2085]'s | [#2085] |
 
-### M2: The Cooke, mass and the Verdict GitHub: `P2063 M2: Cooke, mass and Verdict`
+### M2: The Cooke, mass and the Verdict ✅ done 2026-11-16 GitHub: `P2063 M2: Cooke, mass and Verdict`
 
 Demo: `run.sh q3 cooke` and `run.sh mass` print O2's and O3's tables; ADR-0042's question 3 section and the escalation.
 Proves: O2, O3, O4
@@ -224,6 +224,7 @@ Proves: O2, O3, O4
 * 2026-11-14 Review M1 round 4 (code-reviewer): 0 blocking, nothing pulled in; CRs [#2077] and [#2084] resolved. M1 ticked; the demo is the user's (O1's acceptance is a manual re-run). Breaker counts: round 1 3 (1 + 2 pulled in), round 2 1 (1 + 0), round 3 1 (0 + 1), round 4 0.
 * 2026-11-16 Review M2 round 1 (code-reviewer, claude-opus-5-5): 3 blocking, filed as CRs [#2125], [#2126], [#2127], all accepted by the orchestrator (each keeps every invariant and stays in its item's Files); 4 backlog, all small and named, pulled into M2: [#2128] and [#2129] into [#2133] with the two ADR CRs, [#2131] into [#2132] with CR [#2127], and [#2130] as an item of its own.
 * 2026-11-16 Review M2 round 2 (code-reviewer, claude-opus-5-5): CRs [#2125], [#2126], [#2127] resolved; 1 blocking, filed as CR [#2136] and accepted by the orchestrator; 3 backlog, all small and named, pulled into M2: [#2137] and [#2139] as items, [#2138] into [#2140] with CR [#2136].
+* 2026-11-16 Review M2 round 3 (code-reviewer, claude-opus-5-5): 0 blocking, nothing pulled in; CRs [#2125], [#2126], [#2127] and [#2136] resolved. M2 ticked; the demo and the go or drop for ADR-0042 parts 1 and 2 go to the user.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
