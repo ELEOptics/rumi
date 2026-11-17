@@ -351,6 +351,7 @@ Proves: O3
 - 2026-11-16 headless: [#2113]'s worker returned CR [#2119]: `recover` snaps wall nodes onto their plane, so a coplanar encroacher can only be a rounding-flat sliver, and on a convex hull wall `flatten` cannot flip it (0 flips on a pyramid fixture); proposed: classify [#2104]'s encroachers before the fix. [#2113] parked on it; escalated, because it reorders the user's option A on [#2112] (row: CR triage is the orchestrator's, but plan scope and an approved spec are the user's).
 - 2026-11-16 [#2120] (user): accept
 - 2026-11-16 headless: CR [#2119] accepted through [#2120] (option (c), the user's): diagnosis item [#2122] (classify the hex prism coplanar encroachers, no code change) added to M2; [#2113] After it and unblocked, re-scoped from its count (row: CR triage; plan scope and an approved spec, the user's, on [#2120]).
+- 2026-11-16 headless: [#2122] done, no code change: of 1534 split encroachers on `hex_prism_refines` 0 are exactly coplanar (all rounding-flat, all own-patch nodes); 964 have a hull wall pair, where `flatten_edge` flips 0 (305 misjudged by a rounding-flat `off` node, 562 refused by `swap_edge`'s missing ring-3 branch, 56 skipped by a duplicate patch triangle `flatten` leaves); 570 have no wall pair. CR [#2134] (a duplicate-triangle fix, [#2113] re-scoped to the `off`-node and ring-3 hull flips, a diagnosis of the 570) parks [#2113]; escalated (row: CR triage is the orchestrator's, but plan scope and an approved spec are the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -479,3 +480,4 @@ Proves: O3
 [#2119]: https://github.com/ELEOptics/rumi/issues/2119
 [#2120]: https://github.com/ELEOptics/rumi/issues/2120
 [#2122]: https://github.com/ELEOptics/rumi/issues/2122
+[#2134]: https://github.com/ELEOptics/rumi/issues/2134
