@@ -196,6 +196,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-17 [#2152] (user): accept
 - 2026-11-17 [#2153] (user): accept
 - 2026-11-17 headless: CRs [#2147] and [#2148] accepted through [#2152] and [#2153]: items [#2158] (spec E3-06, the user approves on the issue) and [#2159] (row AE's exit) in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-17 [#2160] (user): approve
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -261,3 +262,4 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2153]: https://github.com/ELEOptics/rumi/issues/2153
 [#2158]: https://github.com/ELEOptics/rumi/issues/2158
 [#2159]: https://github.com/ELEOptics/rumi/issues/2159
+[#2160]: https://github.com/ELEOptics/rumi/issues/2160
