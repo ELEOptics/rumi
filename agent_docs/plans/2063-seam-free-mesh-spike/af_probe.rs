@@ -532,7 +532,7 @@ fn mass_print() {
         let (Ok(fm), Ok(tm)) = (&free.0, &today.0) else {
             continue;
         };
-        let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
+        let mut unmatched: Vec<&MassVolume> = record.volumes.iter().collect();
         for k in 0..fm.solids.len().min(tm.solids.len()) {
             let (gf, gt) = (mass_of(&fm.solids[k].brep), mass_of(&tm.solids[k].brep));
             // The free OCCT volume nearest today's result (a mass record is not in solid order), taken one to one as
@@ -541,13 +541,13 @@ fn mass_print() {
                 println!("{name} / solid {k}: no today result");
                 continue;
             };
-            let Some(at) = (0..free.len())
-                .min_by(|&a, &b| residual(g, free[a]).total_cmp(&residual(g, free[b])))
+            let Some(at) = (0..unmatched.len())
+                .min_by(|&a, &b| residual(g, unmatched[a]).total_cmp(&residual(g, unmatched[b])))
             else {
                 println!("{name} / solid {k}: no OCCT volume left to match");
                 continue;
             };
-            let want = free.remove(at);
+            let want = unmatched.remove(at);
             let verdict = |g: &Result<[f64; 5], String>| match g {
                 Err(why) => format!("FAILED: {why}"),
                 Ok(g) => {
