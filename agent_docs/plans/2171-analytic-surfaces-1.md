@@ -170,3 +170,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-17 headless: plan approved after the critique, with no contested Approach cell left (row: Choose, add or reorder rows).
 - 2026-11-17 #2189 (user): keep
 - 2026-11-17 headless: applied #2189's `keep`: O3 counts sphere faces on their patch; #2173's E3-06 sphere row and #2178's sphere arm and pole snap move to row AH; #2174's census test renamed `plane_and_cylinder_faces_read_to_their_own_surfaces`; `Surface::sphere` (#2175, #2176) unchanged (row: changing an oracle or acceptance test, answered by the user on #2189).
+- 2026-11-17 #2190 (user): approve
