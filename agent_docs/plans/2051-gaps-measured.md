@@ -186,6 +186,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-15 headless: CR [#2106] decided through [#2111], the later of its two escalations ([#2111] was opened after [#2107]'s `accept` was logged and restated (a) as a checker skip): `reject`, its recommended choice, option (c). CR [#2106] labelled `cr:rejected`; ADR-0045 amended (a same-sense edge use the repair leaves is refused with a typed error, the two O3 tests listed); O3, M2's demo, [#2059] and [#2093] re-scoped; no item added; [#2059] unblocked (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-16 [#2115] (user): accept
 - 2026-11-16 headless: CR [#2114] accepted through [#2115]: item [#2118] amends ADR-0045 (the edge-use refusal after the faces, before `build()`; `unclosable_periodic_loop_is_loop_not_closed` expects `Genus`), [#2059] runs after it, and [#2093]'s test takes a closed-shell fixture; the worker's stale-doc note (`crates/rumi-step/README.md:103`) joins [#2059]'s Files, because that item changes what the line describes (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-16 [#2124] (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -234,6 +235,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2114]: https://github.com/ELEOptics/rumi/issues/2114
 [#2115]: https://github.com/ELEOptics/rumi/issues/2115
 [#2118]: https://github.com/ELEOptics/rumi/issues/2118
+[#2124]: https://github.com/ELEOptics/rumi/issues/2124
 [#875]: https://github.com/ELEOptics/rumi/issues/875
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#955]: https://github.com/ELEOptics/rumi/issues/955
