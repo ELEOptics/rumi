@@ -53,6 +53,7 @@
 
 ## Change log
 
+- 2026-11-13 (`/roadmap`, the user, interactive on Isaacs-MacBook-Pro): AE = Gaps measured and AF = Seam-free mesh spike next, "Analytic surfaces" later, from AD's verdict `go3, question3, count-healed` (plan #1994; PR #2003 merged before this edit, at the user's choice, so the roadmap did not conflict). The user's answers: part 3 under its own ADR-0045, not ADR-0042 accepted in part; AF a spike with patches as AD was, not a skeleton; AE first and both `next`, unpinned; the pre-mortem for AE, "wrong mesh, no warning" (the chord gate and the scoreboard's report columns are in AE's exit); kill rows AE / R5 and AF / R5 approved, then reworded by the review below (findings 4 to 6; AF sized at four items, its budget 16); the parts 1 and 2 row written now as `later`; the stale `plan/1359-corpus` branch deleted. Approved as drafted after the review (the user declined finding 1's alternative, AF `later` and no parts 1 and 2 row). R5's outcome now counts every file `read` matches with no ceiling (`count-healed`). Since the last entry (2026-11-12): no commit on `main` but two workflow updates (#1983, #2050); AB (plan #1772, MacMini2) is blocked on #2031 (CR #2030, the user's); no kill criterion fired (AD's strict reading was ruled not a kill by the user, 2026-11-12). Found for the rows: no tool reaches `rumi_step::read` today (`rumi-step` is a dev-dependency only); phos-core at `3c62fc4` names no rumi geometry crate. Old roadmap shape: the archive migration waits for `plan/1772-*` to merge (the history seed landed with #2050). Deferred: 7 issues added (AC's review backlog #1933, #1973, #1974, #1975; AB's #1829, #1830, #1912), 3 moved to AE's Existing issues (#1356, #1804, #1891), 6 conditions refreshed (#875, #884, #955, #988, #1733, #1745).
 - 2026-11-13 (plan [#1994] done, interactive on Isaacs-MacBook-Pro): row AD done on PR [#2003]. O1–O5 met: ADR-0042
   has a Verdict (Question 1 and 2's numbers, the seeded defects, the census beyond NIST), and the user answered its
   escalation `go3, question3, count-healed`. The follow-up rows (part 3; the question 3 prototype) are `/roadmap`'s.
@@ -132,7 +133,6 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#1734] | a seamless torus face past about 1.2π in `v` in a counted file (the corpus faces are concave fillets of at most π/2), or the next CR on spec E3-06:101's circular-mean rule (Core; the fix cuts at the largest gap between the sorted sample angles) | 2026-11-06 |
 | [#1648] | a torus band past 180° of the tube in a counted file (the corpus's two-circle torus faces span 39.9° to 163.5°), or the next item editing `topology.rs`'s torus `seam_curve` with behaviour | 2026-11-06 |
 | [#1658] | nit: the next item editing `EDGE_CURVE`'s ends and geometry in `topology.rs` with behaviour (a refactor alone is not strictly smaller) | 2026-11-06 |
-| [#1619] | nit: the next item editing the all-samples-at-a-pole refusal in `topology.rs` with a new test (no fixture reaches it today) | 2026-11-06 |
 | [#1621] | nit: the next plan editing `topology.rs`'s older tests with the user's `tests-changed-approved` label (guarding an existing `.replace` chain is an ADR-0011 change) | 2026-11-06 |
 | [#1735] | gate time becomes the constraint (`cargo test -p rumi-step --test corpus` 35.3 s at 64 against 28.5 s at 8, within E3-05's budget), or the next item editing `rumi-brep`'s `builder.rs` gap sampling with behaviour; the committed tier passes at 8, so nothing fails by it | 2026-11-06 |
 | [#1749] | nit: the next item editing `crates/rumi-validate/tests/brep.rs` (a second, stricter test is additive; tightening the committed assertion is an ADR-0011 change with the label); the fixture's only violation is the period gap today, so the test still pins [#1737] | 2026-11-06 |
@@ -182,8 +182,6 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#1007] | a fixture with a degenerate curve end (plan [#1208] does not rewrite `edge_tangent`, its Existing issues); exact zero or a constant is a spec E3-05 question | 2026-10-24 |
 | [#988] | the next item editing `FreeCurveSet::curves`, or a fixture with a mixed `GEOMETRIC_CURVE_SET`; count all or `Unsupported` is an E3-06 amendment; or row AE's no-ceiling read of the six healed-column files reaches it (Z's, AA's and AC's counts did not) (a model's first refusal is the scoreboard's; review 2026-10-29 finding 2) | 2026-10-24 |
 | [#987] | a row that needs `bbox` well under a second on the Cooke (the CDT mesher classifies without it, plan [#1077] Non-goals; the volume mesher's sizing or point location, if it reads `bbox` per face) | 2026-10-24 |
-| [#955] | a fixture closed in both directions (Y reads the fillet torus only, closed in `u`, and a torus face never reaches `closed_seam_trims`: review 2026-10-29 finding 6), or the next item editing `closed_seam_trims`; or row AE's no-ceiling read of the six healed-column files reaches it (Z's, AA's and AC's counts did not) | 2026-10-18 |
-| [#954] | nit: the next item editing `synthesise_seam` or `synthesise_closed_seam` | 2026-10-18 |
 | [#933] | nit: the next item editing one of its four sites (`geometry.rs:429`, `topology.rs:720`, `:1131`, `pcurve.rs:39`) | 2026-10-18 |
 | [#886] | the next item editing `pcurve.rs:35` or `topology.rs`'s inversion error mapping | 2026-10-18 |
 | [#885] | the next item editing `topology.rs`'s `face()` (surface sharing) or `pcurve.rs`'s `GUESS_GRID`; the spec deviation is amended or kept with [#910]'s E3-06 amendment (in Q) | 2026-10-18 |
@@ -390,7 +388,6 @@ R6: E4-09–E4-12; after AB, whose refined meshes its sliver pass reads, and X, 
 [#1598]: https://github.com/ELEOptics/rumi/issues/1598
 [#1615]: https://github.com/ELEOptics/rumi/issues/1615
 [#1616]: https://github.com/ELEOptics/rumi/issues/1616
-[#1619]: https://github.com/ELEOptics/rumi/issues/1619
 [#1621]: https://github.com/ELEOptics/rumi/issues/1621
 [#1648]: https://github.com/ELEOptics/rumi/issues/1648
 [#1658]: https://github.com/ELEOptics/rumi/issues/1658
@@ -528,7 +525,6 @@ R6: E4-09–E4-12; after AB, whose refined meshes its sliver pass reads, and X, 
 [#920]: https://github.com/ELEOptics/rumi/issues/920
 [#933]: https://github.com/ELEOptics/rumi/issues/933
 [#94]: https://github.com/ELEOptics/rumi/issues/94
-[#954]: https://github.com/ELEOptics/rumi/issues/954
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#965]: https://github.com/ELEOptics/rumi/issues/965
 [#980]: https://github.com/ELEOptics/rumi/issues/980
