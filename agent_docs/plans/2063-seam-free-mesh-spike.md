@@ -1,6 +1,6 @@
 # Plan [#2063]: Seam-free mesh spike
 
-Status: approved 2026-11-14
+Status: done 2026-11-16
 Branch: `plan/2063-seam-free-mesh-spike` PR: draft, opened at publish (the orchestrator writes its number) Depends on: none Roadmap: `agent_docs/roadmap.md`, row AF
 
 ## Problem
@@ -225,6 +225,8 @@ Proves: O2, O3, O4
 * 2026-11-16 Review M2 round 1 (code-reviewer, claude-opus-5-5): 3 blocking, filed as CRs [#2125], [#2126], [#2127], all accepted by the orchestrator (each keeps every invariant and stays in its item's Files); 4 backlog, all small and named, pulled into M2: [#2128] and [#2129] into [#2133] with the two ADR CRs, [#2131] into [#2132] with CR [#2127], and [#2130] as an item of its own.
 * 2026-11-16 Review M2 round 2 (code-reviewer, claude-opus-5-5): CRs [#2125], [#2126], [#2127] resolved; 1 blocking, filed as CR [#2136] and accepted by the orchestrator; 3 backlog, all small and named, pulled into M2: [#2137] and [#2139] as items, [#2138] into [#2140] with CR [#2136].
 * 2026-11-16 Review M2 round 3 (code-reviewer, claude-opus-5-5): 0 blocking, nothing pulled in; CRs [#2125], [#2126], [#2127] and [#2136] resolved. M2 ticked; the demo and the go or drop for ADR-0042 parts 1 and 2 go to the user.
+* 2026-11-16 (user): `go` for ADR-0042 parts 1 and 2 (the "Analytic surfaces" row), asked at M2's demo with Cooke solid 3's worse mass residual (1.961e-4 to 3.562e-4, under its bound; the rim pcurve, [#2125]) and `triplet` unrun seam-free named. It accepts M2. M1's demo: the user's "Start M2" the same day. ADR-0042 stays `proposed`, as after AD: the answer is recorded here and in its Question 3 section.
+* 2026-11-16 plan end: `CLAUDE.md`'s commands re-verified (every named script and tool path exists; `rumi tools` lists the tools; `rumi-mcp-mesh`, `-thermal`, `-structural` are `rumi-mcp`'s bins; the full gate ran green on each push). Branch caught up with main (`catchup.sh`: clean, `workflow.md` only). Status done; roadmap row AF done.
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178

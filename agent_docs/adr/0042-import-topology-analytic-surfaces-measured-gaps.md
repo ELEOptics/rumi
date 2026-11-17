@@ -482,7 +482,7 @@ owed by parts 1 and 2 if built, and a fixture that meets one before it is built 
 Row AF's kill criteria do not fire: no full-turn face failed watertightness, the cut needed no CR (the two CRs, #2077
 and #2084, were on the probe's reporting), and the one count mismatch is the Cooke's known `healed` +1, present in
 today's column. The ADR's own criterion on mass residual is the open reading above. The user's go or drop for parts 1 and 2 is asked on the escalation of plan [#2063]; this ADR
-stays `proposed` until it is answered. The Cooke faces parts 1 and 2 change are the 9 full-turn faces of AD's Verdict
+stays `proposed` until it is answered. **Answered 2026-11-16 (user): `go`** for parts 1 and 2, asked with Cooke solid 3's mass reading and `triplet`'s unrun seam-free column named; recorded in plan [#2063]'s Change log. The Cooke faces parts 1 and 2 change are the 9 full-turn faces of AD's Verdict
 (8 cylinders and 1 cone, solid 2 face 0, solid 3 face 0, solid 4 faces 0, 2, 4, 6, 8, 10 and 12 here; entity ids #245,
 #248, #251, #253, #255, #257, #259, #261, #263 there) and its 9 planes (#246 and #247, #252 to #264 even), and not its 8
 B-spline faces.
