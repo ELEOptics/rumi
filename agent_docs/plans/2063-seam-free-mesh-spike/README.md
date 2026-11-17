@@ -45,4 +45,4 @@ loop whose two are over half a period apart in a closed direction closes by a wh
 joined by the cut: a straight `(u, v)` segment from the first's end to the second's start (the second moved by whole
 periods to be nearest) and one from the second's end back to the first's start, each integrated as `trim` integrates a
 pcurve (`FaceIntegrator::along`, shared with `trim`; `segment` builds the line). One such loop, or more than two, fails
-the face. `FaceIntegrator::trim` is otherwise unchanged.
+the face; so do two that do not turn opposite ways (`(ea - sa)[k]` and `(eb - sb)[k]` of opposite signs on one closed `k`). `FaceIntegrator::trim` is otherwise unchanged.
