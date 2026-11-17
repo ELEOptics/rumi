@@ -191,6 +191,8 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-16 [#2124] (user): accept
 - 2026-11-16 headless: CR [#2123] accepted through [#2124]: item [#2143] widens a fitted periodic loop's largest gap, mid-loop included; [#2093] runs after it with CR [#2123]'s variant 3 as its closed-shell fixture (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-16 headless: review M2 round 1 (4 blocking): CRs [#2146] and [#2149] accepted, because each keeps every invariant and the plan's scope, with item [#2151]; CRs [#2147] (spec E3-06, Core) and [#2148] (row AE's exit, deviating from the roadmap) escalated to the user; finding 5 stays backlog [#2150], its gain unclear (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-17 [#2152] (user): accept
+- 2026-11-17 [#2153] (user): accept
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -252,3 +254,5 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2149]: https://github.com/ELEOptics/rumi/issues/2149
 [#2150]: https://github.com/ELEOptics/rumi/issues/2150
 [#2151]: https://github.com/ELEOptics/rumi/issues/2151
+[#2152]: https://github.com/ELEOptics/rumi/issues/2152
+[#2153]: https://github.com/ELEOptics/rumi/issues/2153
