@@ -244,7 +244,7 @@ check does not fire under any reading with a round-off floor. Its seven caveats,
    no-bar column removes the clause and the verdicts do not change.
 6. **The seam rules depend on question 3.** The seamless cylinder and torus fall away for closure and area, but whether
    `rumi-brep` and the mesher can do without the seam edge is this ADR's question 3, which row AD leaves out. Until
-   it is run, those two rules fall away in the probe and are still needed in the code.
+   it is run, those two rules fall away in the probe and are still needed in the code. (answered: Question 3 below)
 7. **The probe has case logic of its own:** the tube cut by circular mean, pole inheritance, the pole constants, an
    apex inferred from the net turn, and the hemisphere fix. So the spike shows that closed-form unwrapping reproduces
    the areas, not that it needs no case logic: the cases that remain sit at poles and period cuts.
@@ -314,8 +314,8 @@ fixed in the plan before the run.
   `counts sphere boss` ([counts][af-2066]), `q3 sphere boss` ([q3][af-2067]), `counts cooke` and `q3 cooke`
   ([Cooke][af-2068]), `mass sphere boss cooke` ([mass][af-2069]). Sources: [`seam.patch`][af-seam.patch],
   [`cut.patch`][af-cut.patch], [`mass.patch`][af-mass.patch], [`af_probe.rs`][af-af_probe.rs], [README][af-readme].
-  The links are to plan [#2063]'s head `1ca096a`; the issue links below are the issues, whose comments hold the
-  printed tables (the reader the agents use does not give a comment's own id, so a comment is named by its issue).
+  The links are to plan [#2063]'s head `f090e3e`, which carries the fixes of #2132 and #2130; the `af-20xx` links
+  below are the issue comments that printed each table.
 - **Answer:** yes on the three files. `rumi-mesh-surf` cuts every full-turn face of `sphere.step`, `boss.step` and the
   Cooke on its sampled boundary with no seam edge; every solid passes `Check::SURFACE`; every face and solid area and
   volume is within its bound; `rumi_brep::mass` gives each solid its area, volume and centroid within the bound it
@@ -373,7 +373,8 @@ full-turn faces has diff/bound 0.000 against today's mesher ([#2068][af-2068]; a
 2 face 0 cylinder 11.417, 256 / 256; solid 3 face 0 cylinder 68.939, 128 / 128; solid 4 face 0 97.645, 144 / 144; face
 2 120.403, 128 / 128; face 4 cone 64.205, 1049 / 1970; face 6 95.276, 128 / 128; face 8 177.807, 128 / 128; face 10
 341.635, 240 / 240; face 12 1459.285, 256 / 256). The rims of the Cooke's cylinders and cone are fitted, not circles,
-and the two patches reached them with no change. The cut ran in raw `(u, v)` ([#1178], radians against mm) and no
+and the mesher's patch reached them with no change; `seam.patch` changes one, solid 3 face 0's top rim, in the mass
+column (below). The cut ran in raw `(u, v)` ([#1178], radians against mm) and no
 sliver showed on the 13 faces.
 
 **Mass** ([#2069][af-2069]; residual as `fixtures.rs` computes it, the largest of area, volume and centroid, each
@@ -394,12 +395,20 @@ Cooke solid 3 is the only solid where seam-free and today differ by more than ab
 1.961e-4 to 3.562e-4 and stays 28 times under its bound. It is also the solid whose count rule breaks. No solid is over
 its bound, which is the plan's rule for a finding. It is nonetheless a residual that got worse, and this ADR's kill
 criterion for parts 1 and 2 reads "a mass residual gets worse": by that letter it fires on this solid, by 1.6e-4 and
-under the bound. What was measured is the cut's term on the seam-free B-rep, not exact trims, so the number is not
-the criterion's own measurement; it is the user's to read (the escalation says so).
+under the bound. The rise is the rim's pcurve, not the cut's term. A per-face diagnostic kept in the scratch copy only
+(`run.sh mass cooke`, the scratch's `face_sums` printing each face's area, first moment in y and trim pcurves; nothing
+in the tree) printed: on solids 2 and 4 every face has the same sums in both columns, so the cut term reproduces
+today's seam trims; on solid 3 only face 0 (the cylinder) changes, its area from 68.968181 to 68.971615 and its first
+moment in y from 0.00416 to 0.04436. Today its top rim's pcurve is a degree-3 fit with v between 1.09756 and 1.09812;
+seam-free, `seam.patch` reads that rim as a degree-1 iso-v line at v = 1.09795 (the bottom rim stays degree 3 in both
+columns). The strip between them is about 1.3e-4 mm by 2π·5 mm, about 4e-3 mm², which is the 3.4e-3 area change. So
+the worsening is an exact trim replacing a fit on a healed rim that is not iso-v: part 2's own change, which makes
+this number closer to the criterion's own measurement than "the cut's term" says. It is the user's to read (the
+escalation says so).
 
 **`triplet`'s residual today** ([baseline table][af-2065], `mass_properties_match_the_oracle`, unpatched at `BASE`):
-barrel 3.6e-13, lens1 2.0e-13, lens2 1.8e-13, lens3 1.7e-13, each the centroid's (area and volume agree with OCCT's
-to the nine printed decimals). **`triplet` was not run seam-free**
+barrel 3.6e-13, lens1 2.0e-13, lens2 1.8e-13, lens3 1.7e-13: lens1 to lens3 the centroid's; the barrel's area differs
+in the ninth printed decimal (at most ~4e-13). **`triplet` was not run seam-free**
 (`run.sh mass` takes `sphere`, `boss` and `cooke`), so this ADR's question 2, whether its residual falls once its circle
 trims are no longer cubic fits, is still unmeasured: today's residual is already at round-off, so a fall can show
 only below 1e-13. It is the number a build of parts 1 and 2 would first check.
@@ -437,7 +446,8 @@ two edgeless `Singular` pole trims pass with equal vertices.
    first vertex; loop 0 is the outer. The split assumes a bound starts at a rim's start: a bound that starts mid-rim
    would mix two rims ([#2080]; no boss, sphere or Cooke face has that shape).
 4. **`u0`'s anchor.** With no seam to anchor the cut angle, `periodic_surface` takes the angle of the first rim vertex
-   of the first bound; `periodic_trims` takes each seamless loop's closure gap modulo a period.
+   of the first bound; `periodic_trims` takes each seamless loop's closure gap modulo a period, and reads Cooke solid 3
+   face 0's top rim as a degree-1 iso-v line where today it is a cubic fit (the mass rise above).
 5. **The whole-period test.** `loop_closure` accepts a gap of one period at exactly one junction of a loop whose total
    travel in that direction is one period, within the trims' `ParamTol`; a loop that winds twice or is open still
    fails (that refusal has no run of its own: untested). It is exact where the mesher is not: `cut` holds a loop back
@@ -465,7 +475,7 @@ owed by parts 1 and 2 if built, and a fixture that meets one before it is built 
 | What the numbers support | What they do not |
 | -- | -- |
 | The seam edge is not needed to mesh a full-turn face of the three files: 13 of 13 mesh, watertight under `Check::SURFACE`, within the bounds, equal to today's mesher on the Cooke, and the sphere's area within 0.116 of its bound of 400π; `boss.step`, which today's mesher refuses, meshes | The count rule breaks on Cooke solid 3 in both columns, an existing mismatch the seam does not touch; the rule holds on the other six solids |
-| `rumi_brep::mass` holds each solid within the bound it has today, with a cut term | Cooke solid 3's residual is worse than today's (1.961e-4 to 3.562e-4), under its bound, which the ADR's own mass kill criterion reads as a kill; the term fails a face with one or three turning loops |
+| `rumi_brep::mass` holds each solid within the bound it has today, with a cut term; on solids 2 and 4 the cut reproduces today's seam trims exactly | Cooke solid 3's residual is worse than today's (1.961e-4 to 3.562e-4), under its bound, which the ADR's own mass kill criterion reads as a kill; the rise is `seam.patch` reading face 0's top rim as an iso-v line instead of today's cubic fit, not the cut; the term fails a face with one or three turning loops |
 | Caveat 6 of the Verdict above: the seamless cylinder and torus rules do not need a seam edge in `rumi-brep` or the mesher on these files | Case logic remains at the poles, the cut and `u0`'s anchor, as in AD's caveat 2 and 7; `query.rs`, holes across the cut, `triplet` and the NIST tier are not run; three files, 13 faces |
 
 Row AF's kill criteria do not fire: no full-turn face failed watertightness, the cut needed no CR (the two CRs, #2077
@@ -481,7 +491,7 @@ B-spline faces.
 | Part | What the numbers support | What they do not |
 | -- | -- | -- |
 | 3 | 30 of 32 match with no ceiling (29 with nothing moved), against 24 today; 7 of those 30 carry a widened gap over `MESH_CHORD`; no kill | The widening missed the flipped copy and the loop-closure distance flagged it (201 mm); the surface copy was refused, not measured; `ftc_11_ap242-e2` needs 20 vertices moved by at most 3.75e-3 mm or a loop limit of 5e-3; `tests/gap.rs` and `off_surface_edges_widen_within_the_uncertainty` change (ADR-0011) |
-| 1 and 2 | No kill under the user and no-bar readings; closed-form areas within 4.5e-8 on 21 solids; 99.1% analytic faces beyond NIST | Strict kill (2 of 6); poles keep a row; the seam rules wait on question 3; 56% of firings are on unmeasured solids; the probe carries case logic; the sample beyond NIST has hardly any seams |
+| 1 and 2 | No kill under the user and no-bar readings; closed-form areas within 4.5e-8 on 21 solids; 99.1% analytic faces beyond NIST | Strict kill (2 of 6); poles keep a row; the seam rules wait on question 3 (answered for the three files in the Question 3 section above: the seam is not needed there; Cooke solid 3's mass reading is open); 56% of firings are on unmeasured solids; the probe carries case logic; the sample beyond NIST has hardly any seams |
 
 R5's bar: 24 of 32 (75%) matched today; with part 3 the healed column becomes the read, 30 of 32 (94%), 29 (91%) with
 nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 (81%) under ADR-0041.
@@ -513,14 +523,14 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [#2064]: https://github.com/ELEOptics/rumi/issues/2064
 [#2080]: https://github.com/ELEOptics/rumi/issues/2080
 [#2081]: https://github.com/ELEOptics/rumi/issues/2081
-[af-2065]: https://github.com/ELEOptics/rumi/issues/2065
-[af-2066]: https://github.com/ELEOptics/rumi/issues/2066
-[af-2067]: https://github.com/ELEOptics/rumi/issues/2067
-[af-2068]: https://github.com/ELEOptics/rumi/issues/2068
-[af-2069]: https://github.com/ELEOptics/rumi/issues/2069
-[af-run.sh]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/run.sh
-[af-seam.patch]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/seam.patch
-[af-cut.patch]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/cut.patch
-[af-mass.patch]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/mass.patch
-[af-af_probe.rs]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/af_probe.rs
-[af-readme]: https://github.com/ELEOptics/rumi/blob/1ca096a249f3d7b6f9f91a4f864e8b631c32a141/agent_docs/plans/2063-seam-free-mesh-spike/README.md
+[af-2065]: https://github.com/ELEOptics/rumi/issues/2065#issuecomment-6880804176
+[af-2066]: https://github.com/ELEOptics/rumi/issues/2066#issuecomment-6882352069
+[af-2067]: https://github.com/ELEOptics/rumi/issues/2067#issuecomment-6883133277
+[af-2068]: https://github.com/ELEOptics/rumi/issues/2068#issuecomment-6935010369
+[af-2069]: https://github.com/ELEOptics/rumi/issues/2069#issuecomment-6936027959
+[af-run.sh]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/run.sh
+[af-seam.patch]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/seam.patch
+[af-cut.patch]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/cut.patch
+[af-mass.patch]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/mass.patch
+[af-af_probe.rs]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/af_probe.rs
+[af-readme]: https://github.com/ELEOptics/rumi/blob/f090e3e68420d6b67ca18e6b0cd2dad87cf0d42a/agent_docs/plans/2063-seam-free-mesh-spike/README.md
