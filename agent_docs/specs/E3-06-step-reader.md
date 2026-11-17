@@ -45,7 +45,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
     distance from the surface. `max(tolerance, u)` is the threshold above which an entity is flagged: every edge or
     vertex past it is listed in `StepSolid::widened`, and `mesh` refuses a face whose largest gap exceeds its chord
     (E4-05). What still refuses is not a gap size: `PcurveFit` past 64 spans (step 5), the circle-cursor
-    `LoopNotClosed` (a whole turn), `closed_seam_trims`'s `Unsupported`, and every unsupported entity.
+    `LoopNotClosed` (a whole turn), the same-sense edge use no loop reversal fixes (`BadParameter`, "Edge-use repair"),
+    `closed_seam_trims`'s `Unsupported`, and every unsupported entity (ADR-0045, plan [#2051]).
   - `read_healed` builds with no edge ceiling: a file read past its declared value is a healed read by construction.
     Its `HealReport` keeps every edge `build()` widened (`Widened { entity, id, from, to }`).
   - There is no multiplier and no constant in `rumi-core::tolerance`: the tolerance a file needs is
@@ -488,8 +489,9 @@ which is what the planar fixtures use.
 6. Collect the free-curve sets. Return the model.
 
 Degenerate cases: zero-length edge (a vertex coincident with its edge's other end, not closed): `BadParameter`;
-a circle with start = end vertex is a full circle; two consecutive oriented edges that do not meet at a vertex:
-`LoopNotClosed`; an `ORIENTED_EDGE` whose edge is missing: `Dangling`.
+a circle with start = end vertex is a full circle; a circle-cursor loop a whole turn short: `LoopNotClosed` (the only
+place it is built); a fitted loop's unmet joint widens its edge as step 4 describes, not an error (ADR-0045, plan
+[#2051]); an `ORIENTED_EDGE` whose edge is missing: `Dangling`.
 
 ## Conventions touched
 
