@@ -667,8 +667,15 @@ fn loop_uses(
 /// use's direction is its `ORIENTED_EDGE` flag against its bound's. A loop is reversed only when it holds every edge
 /// used the same way twice, reversing it leaves none of its edges used the same way twice, and no other loop
 /// does the same. Returns the reversed loops' `FACE_BOUND` ids. Anything else
-/// inconsistent is left for the build to refuse.
+/// inconsistent is reported by `edge_use_scan`, and `read` refuses it (spec E3-06).
+#[cfg(test)]
 fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
+    Ok(edge_use_scan(ix, faces)?.0)
+}
+
+/// `edge_use_repair`'s reversed loops, and the lowest `EDGE_CURVE` still used the same way twice when none is
+/// reversed (the shell `build()` would refuse).
+fn edge_use_scan(ix: Ix, faces: &[u64]) -> Result<(Vec<u64>, Option<u64>), Error> {
     let mut loops: Vec<(u64, Vec<(u64, bool)>)> = Vec::new();
     for f in faces {
         for b in references(*f, "ADVANCED_FACE", entity(ix, *f, "ADVANCED_FACE")?, 1)? {
@@ -715,12 +722,10 @@ fn edge_use_repair(ix: Ix, faces: &[u64]) -> Result<Vec<u64>, Error> {
         })
         .map(|(b, _)| *b)
         .collect();
-    let out = if let [only] = candidates.as_slice() {
-        vec![*only]
-    } else {
-        Vec::new()
-    };
-    Ok(out)
+    if let [only] = candidates.as_slice() {
+        return Ok((vec![*only], None));
+    }
+    Ok((Vec::new(), bad.iter().min().copied()))
 }
 
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
@@ -847,7 +852,7 @@ fn solid(
         split_at: HashMap::new(),
         halves: HashMap::new(),
     };
-    let reversed_loops = edge_use_repair(ix, &faces)?;
+    let (reversed_loops, unrepaired) = edge_use_scan(ix, &faces)?;
     s.reversed = reversed_loops.iter().copied().collect();
     if let Some(h) = heal {
         s.healed = healed_points(g, &faces, tol, h)?;
@@ -859,6 +864,15 @@ fn solid(
     let mut ids = Vec::with_capacity(faces.len());
     for f in &faces {
         ids.push(s.face(*f)?);
+    }
+    // After the faces, so a face's own typed error comes first; before `build()`, whose checker would panic.
+    if let Some(edge) = unrepaired {
+        return Err(Error::BadParameter {
+            id: edge,
+            entity: "EDGE_CURVE",
+            detail: "used the same way twice in the shell, and no loop can be reversed to fix it"
+                .into(),
+        });
     }
     let (v, e, f, r) = (
         s.used_vertices.len(),
@@ -2649,7 +2663,7 @@ impl Solid<'_> {
     }
 
     /// The loop-closure limit: `bounded`, the larger of the edge tolerance and the declared uncertainty (ADR-0037).
-    /// A loop past it is `LoopNotClosed` until plan #2051 M2 widens an edge instead.
+    /// A loop past it widens the edge where it fails to close (ADR-0045).
     fn closure_limit(&self) -> f64 {
         self.bounded.length().value()
     }
@@ -2799,10 +2813,10 @@ impl Solid<'_> {
                 }
             }
             if gap > self.closure_limit() {
-                return Err(Error::LoopNotClosed {
-                    face,
-                    gap: Length::new(gap),
-                });
+                // The loop closes only within `gap`: widen the edge where it fails to close, its last trim's.
+                if let Some(&(_, eid, ..)) = trims.last() {
+                    self.b.widen_edge(eid, DistTol::new(Length::new(gap)));
+                }
             }
             let fitted: Vec<Built> = trims
                 .into_iter()
@@ -4073,11 +4087,11 @@ END-ISO-10303-21;
 
     #[test]
     fn unclosable_periodic_loop_is_loop_not_closed() {
-        // oracle: CR #1517: a fitted periodic loop that cannot close is `LoopNotClosed`, never a checker panic.
+        // oracle: CR #1517, ADR-0045: a fitted periodic loop that cannot close widens its edge, never a checker panic.
         // Fixture: the cylinder wall of radius 10 and height 5 with B-spline rims from angle 0, but the one
         // `LINE` seam runs along z at x = -10 (angle pi) between its own vertices. The rims start at angle 0,
         // so the loop rim, seam, rim, seam cannot close at either end of the knot range, and the reader
-        // returns `LoopNotClosed` for face #120.
+        // would return `LoopNotClosed` for face #120 before ADR-0045.
         let base = seamless_cylinder_step();
         let step = base
             .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
@@ -4093,8 +4107,10 @@ END-ISO-10303-21;
                  #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
                  #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
             );
+        // ADR-0045, plan #2051 M2: the loop widens its edge and the face is built, with no panic. The fixture's
+        // three faces and detached seam are not a closed shell, so the read ends at the genus check, past the face.
         let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
-        assert!(matches!(e, Error::LoopNotClosed { face: 120, .. }), "{e:?}");
+        assert!(matches!(e, Error::Genus { .. }), "{e:?}");
     }
 
     #[test]
