@@ -361,6 +361,7 @@ Proves: O3
 - 2026-11-16 headless: CR [#2144] accepted through [#2145] (option A, the user's): [#2141] re-scoped to a diagnosis with no code change (the first step that folds a patch fan before `flatten`) and unblocked; [#2113] stays After it (row: CR triage; plan scope, the user's, on [#2145]).
 - 2026-11-17 headless: [#2141] done, no code change: the first reversed patch triangle on `hex_prism_refines` is written by `flatten` (`flatten_edge`'s `flip_diagonal`), not before it: at Steiner node 63 (degree 3, patch "side", from `split_subfacet`) it flips edge 60-63 to 37-61 across a quad reflex at 63 (63 inside triangle 60, 37, 61; the `off` node and the circle test pass, `swap_edge` accepts), writing `[61,63,37]` beside `[63,37,61]`; later nodes (395, 1034, 1595..1620) show non-positive patch triangles at `committed` entry from `insert` or `split_at`, not diagnosed. Fix item [#2154] (the convex quad guard, CR [#2134] item 1) added to M2 after [#2141] and to [#2113]'s After; its prism rerun measures the pre-`flatten` folds (row: CR triage, commit order; the guard is the fix the user accepted on [#2135], measured first on [#2145]).
 - 2026-11-17 headless: CR [#2155] accepted: [#2154]'s test moves to `refine.rs`'s tests (Files gain `crates/rumi-mesh-tet/src/refine.rs`, tests only), because no inline `restore.rs` fixture goes red (about 40k randomised fans; `recover` splits non-coplanar fans, the 3D flip refuses reflex ones); the worker's test is red without the guard and green with it; [#2154] re-dispatched (row: CR triage; no invariant, ADR or acceptance test touched).
+- 2026-11-17 headless: [#2113]'s worker returned CR [#2156]: the ring-3 hull branch of `swap_edge` (CR [#2134] item 2) always folds the convex hull, so `flip.rs`'s `hull_stays_convex` refuses it (two tests pin that), and with the guard waived the exact hex prism panics in `locate.rs:22`; the largest-\|orient3d\| `off` pick works. Proposed: (a) drop the ring-3 branch and keep the `off` fix and flatten-then-retest. [#2113] parked on it, no change kept; escalated as [#2157], because it narrows the user's acceptance on [#2135] (row: CR triage is the orchestrator's, but plan scope and an approved spec are the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -497,3 +498,5 @@ Proves: O3
 [#2145]: https://github.com/ELEOptics/rumi/issues/2145
 [#2154]: https://github.com/ELEOptics/rumi/issues/2154
 [#2155]: https://github.com/ELEOptics/rumi/issues/2155
+[#2156]: https://github.com/ELEOptics/rumi/issues/2156
+[#2157]: https://github.com/ELEOptics/rumi/issues/2157
