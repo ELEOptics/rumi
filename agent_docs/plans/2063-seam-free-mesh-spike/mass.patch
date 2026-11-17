@@ -68,7 +68,7 @@
          let mut acc = [0.0; COMPONENTS];
          for w in self.cuts(c, a, z, shift)?.windows(2) {
              if w[1] <= w[0] {
-@@ -802,14 +850,73 @@
+@@ -802,14 +850,74 @@
      let sigma = if f.reversed { -1.0 } else { 1.0 };
      let integrator = FaceIntegrator::new(brep, f)?;
      let mut raw = [0.0; COMPONENTS];
@@ -108,9 +108,10 @@
 +    let mut cut = None;
 +    if let [(_, _, ea), (ib, sb, eb)] = turning[..] {
 +        let (ia, sa) = (turning[0].0, turning[0].1);
-+        // The cut closes the contour only if the two loops turn opposite ways in one shared closed direction.
++        // The cut closes the contour only if the two loops turn opposite ways in one shared closed direction that both travel more than half a period in.
 +        let opposite = (0..2).any(|k| {
-+            integrator.period[k].is_some() && (ea[k] - sa[k]) * (eb[k] - sb[k]) < 0.0
++            integrator.period[k].is_some_and(|p| (ea[k] - sa[k]).abs() > p / 2.0 && (eb[k] - sb[k]).abs() > p / 2.0)
++                && (ea[k] - sa[k]) * (eb[k] - sb[k]) < 0.0
 +        });
 +        if !opposite {
 +            return Err(failed(format!(
