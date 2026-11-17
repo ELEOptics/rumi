@@ -1,0 +1,169 @@
+# Plan #2171: Analytic surfaces 1
+
+Status: approved 2026-11-17
+Branch: `plan/2171-analytic-surfaces-1` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AG
+
+## Problem
+
+The STEP reader turns every plane, cylinder, cone, sphere and torus into a rational NURBS patch whose knot parameter
+is not the angle (spec E3-06, "Pcurves"; ADR-0042, Context). Rows Y to AA then recognised seams, poles and period
+wraps case by case, each row about four times its planned items. ADR-0042's part 1, on the user's `go` of 2026-11-16
+(AF's question 3, PR #2071), keeps the five analytic surfaces in their own parameters with closed-form inversion and
+poles as known rows. This row builds part 1 alone, the fitted trims kept, so rows AH (trims with no fitted curve) and
+AI (seam-free faces) build on surfaces whose parameter is the angle. It raises no outcome's rate: R5 stands at 32 of
+32 and must stay there.
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | `rumi-nurbs` evaluates and inverts the plane, cylinder, cone, sphere and torus closed-form, in their own parameters | given each of the five built through its `Surface` constructor on a tilted, offset frame (a 9 x 9 grid over its box, the cone also with its apex row in the box); when the test evaluates every grid point, then inverts each from a guess half a box away; then each point satisfies the surface's implicit equation (plane `(p - o).z = 0`, cylinder lateral distance `r`, cone lateral `r + h tan a`, sphere `\|p - o\| = r`, torus `(rho - R)^2 + z^2 = r^2`) within `NURBS_ORACLE` relative to `max(1, size)`; each inversion lands within `INVERT_POINT` of its point; each grid point lies on today's rational patch over the same box (`cylinder_patch`, `cone_patch`, `apex_cone_patch`, `sphere_patch`, `torus_patch`: its `invert` lands within `INVERT_POINT`), as a point set, not matched by parameter (review 2026-11-17 finding 9); the plane, sphere and torus also equal truck-geometry 0.5's `Plane`, `Sphere` and `Torus` at the same parameters, once their parametrisation is mapped (read from truck's source first) | `closed-form` the implicit equations; `closed-form` Piegl and Tiller A7.1, A8.1 (`analytic.rs`'s patches); `reference` truck-geometry 0.5 `Plane`, `Sphere`, `Torus` (E1-05's dev-dependency; review 2026-11-17 finding 11) | `crates/rumi-nurbs/tests/analytic.rs::plane_cylinder_and_sphere_are_closed_form`, `::cone_and_torus_are_closed_form` |
+| O2 | Poles and the apex are known rows, with no sampled search | given a sphere whose box reaches `v = -pi/2` and `+pi/2`, one cut short of both, a cone whose box reaches its apex row and one that stops short; when the test asks each surface for its poles and inverts each pole point; then the poles are exactly the rows `v = +-pi/2` and `v = -r / tan a` (the apex, in `rumi-nurbs`'s frame; the reader reframes a cone at its apex, so there it is `v = 0`), equal as `f64`, none on the cut-short boxes, and each pole point inverts to its row with the guess's `u`, `Ok`, not `Error::Inversion` | `closed-form` the sphere's and cone's parametrisation (ISO 10303-42 `spherical_surface`, `conical_surface`) | `crates/rumi-nurbs/tests/analytic.rs::sphere_poles_are_known_rows`, `::poles_and_apex_are_known_rows` |
+| O3 | `rumi_step::read` builds every analytic face on its own surface, and every file reads and matches as it did | given every committed fixture (`fixtures/step/*.step`, the Cooke among them) and the committed NIST tier (`fixtures/step/nist/*.stp`); when `read` runs at `IMPORT_BOOLEAN` (the Cooke at its fixture tolerance, as `fixtures.rs` reads it); then per file and per kind the count of faces on each analytic surface equals the count of its `ADVANCED_FACE`s whose `face_geometry` is that entity (the 8 NIST files 1278 faces, 1248 analytic, 30 B-spline; the Cooke 26, 18, 8), no analytic face is on a NURBS patch, `rumi-validate`'s B-rep checks pass on every solid, the faces counted from those reachable from the solids read (the reader makes one face per `ADVANCED_FACE`, `topology.rs:1322`); and the suites that compare with OCCT and Onshape (`crates/rumi-step/tests/fixtures.rs`, `coverage.rs`, `corpus.rs::scores_a_tier_of_fixtures`, `queries.rs`, `crates/rumi-mesh-surf/tests/fixtures.rs`, `periodic.rs`, `crates/rumi-validate/tests/*`) stay green with no existing assertion changed (`scripts/check-immutable.sh`) | `spec` ISO 10303-42 entity names, each face's surface read by reference from the file; `fixture` ADR-0042's census table (entity references at `bfcd262`); `reference` OCCT through the existing suites' records | `crates/rumi-step/tests/analytic.rs::plane_cylinder_and_sphere_faces_read_to_their_own_surfaces`, `::every_analytic_face_reads_to_its_own_surface` |
+| O4 | The corpus still matches 32 of 32 | given the 33 fetched NIST files (`python3 tools/corpus/fetch.py`, OCCT records by `record_oracle`); when Facts' command `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` runs at the plan's last head; then the print reads 32 of 32 `Matched` by `read`, OCCT-refused 1, and the line stands in the roadmap's Facts with the date, machine, head and Gmsh version | `reference` OCCT through Gmsh's `occ` kernel (`rumi_mesh_gmsh::step_import`, ADR-0004), R5's oracle | the scoreboard print (a measurement: the fetched tier is not committed, so the gate cannot run it) |
+| O5 | The specs, the conventions and the ADR say what the code does | given spec E1-06's Surface row, spec E3-06's five surface-entity rows, `CONVENTIONS.md`'s parameter-domain clause and ADR-0042's part 1; when the user reads them; then they describe the analytic kinds as built, the user has approved the spec and convention amendment on its issue (ADR-0012), and ADR-0042 stays `proposed` with part 1 rewritten to what was built | `user` the approval on the spec issue | the spec issue's approval comment |
+
+## Non-goals
+
+- Trims with no fitted curve, the period fixed by continuity, the integer closure test, rows Y to AA's case rules out of `topology.rs`, spec E4-05: row AH.
+- A full-turn face with no seam edge, the mesher's cut, `boss.step` meshing ([#2064]): row AI.
+- Surfaces unbounded in their periodic direction as the stored domain: each analytic surface keeps the box it is built over (the face's range, as today's patch), so no consumer changes; AH and AI widen it when trims leave it.
+- A `kind()` switch in `mass.rs`, `query.rs`, `PcurveOnEdge` or `rumi-mesh-surf`'s `face.rs`: they read the analytic surfaces through `Surface`'s existing methods (Constraints); a consumer that needs one is a CR.
+- Exact segment trims on an analytic surface (an angle-parametrised circle curve): AH's trims carry no curve at all, which makes it moot; AG fits them.
+- `triplet`'s mass residual with exact trims (ADR-0042 question 2): part 2's, row AH.
+- Spec E3-05's and E4-05's "knot range" wording: it reads through the amended `CONVENTIONS.md` clause; E4-05 is AH's amendment.
+- A new `rumi-core::tolerance` constant or `rumi-validate` check: none needed, and both are on plan [#1772]'s Files (the roadmap's Order paragraph).
+- Exposing the in-house import to a tool: the user's, at the next interactive `/roadmap` (roadmap Order, finding 12).
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| [#1790] | related | the containment polygon's samples per pcurve span; this row keeps every pcurve as it is fitted, so the split `rumi-step` makes stays |
+| [#800] | related | the NURBS budget test's net sizes; the analytic kinds add no net, the test is unchanged |
+| [#886] | related | `pcurve.rs`'s error mapping; this row touches only `poles` there |
+| [#1933] | related | pole membership by `COINCIDENT` against edge tolerance; row AH's (its roadmap row) |
+| [#1003], [#1648], [#1733], [#1734], [#1745] | related | seam, tube-cut and apex case rules of rows Y to AA; rows AH and AI remove them |
+| [#2064], [#2080], [#2081] | related | row AI's |
+
+## Constraints and assumptions
+
+- Row base: `main` at `e777285`; R5 at 32 of 32 by `read` (row AE's Facts, head `f523dd6`).
+- `rumi_nurbs::Surface`'s fields are private and its public methods are `new`, `degrees`, `domains`, `spans`,
+  `is_rational`, `evaluate`, `partials` and `invert` (`crates/rumi-nurbs/src/lib.rs:229-430`,
+  `inversion.rs:84`). An analytic kind inside `Surface` keeps every `Surface::new` caller and every existing test
+  compiling; the public change is additive (constructors and an accessor). phos-core names no rumi geometry crate
+  (roadmap Risks, 2026-11-13), so no paired PR.
+- The read path builds non-plane analytic surfaces in one place, `Quadric::patch` and `cone_surface`
+  (`crates/rumi-step/src/geometry.rs:977`, `:1142`), called from `topology.rs:1387` (the whole sphere) and `:2661`
+  (`periodic_surface`); planes in `Geometry::face_plane` (`geometry.rs:369`, from `topology.rs:1203`). Today's
+  patch has the face's range as its domain, angle-exact at its knots.
+- An analytic surface that answers `domains`, `spans`, `degrees` and `is_rational` as the patch it replaces (the
+  same box, the quarter-turn breaks, degree 2 in an angle direction, a plane `(1, 1)` and not rational) leaves
+  `mass.rs:552-566` (Gauss order), `query.rs:712` and `pcurve.rs:690` (plane detection), `face.rs:43`, `refine.rs:61`,
+  `builder.rs:216` and `query.rs:97` (boxes) on their code paths (plan critic, 2026-11-17, read them). It does not leave
+  `periodic_trims` exact: a circle rim is a straight pcurve and a seam a straight `v` segment, exact only because the
+  edge's rational arc shares the patch's knots (`topology.rs:2676-2679`); `PcurveOnEdge` compares at the same fraction
+  of trim and edge (`builder.rs:285-325`, spec E1-06), so on an angle surface a segment drifts off its edge between
+  knots (about 0.016 r mm at a quarter span's quarter, critic's arithmetic), and the sphere octant's one-span meridians
+  would fail `a_sphere_octant_maps_its_pole_as_a_singular_trim`. The plan fits those segments, as `periodic_trims`
+  already fits the torus's and the synthesised sphere seam (`:2909-2911`); the spike measures the cost first.
+- Nothing matches on `Error::Inversion` at a pole (`pcurve.rs`, `topology.rs`, `query.rs`, `rumi-mesh-surf`), so a
+  pole that inverts `Ok` changes no caller.
+- The `geometry.rs` inline tests (`toroidal_surface_reads_as_a_torus_quadric`, `cone_*`, `plane_frame_is_right_handed`)
+  evaluate at the box's ends, at `u = 0` or at a single span's centre, where the patch is angle-exact, so they stay green unchanged; one that does not is a stop (ADR-0011).
+- `pcurve.rs`'s `poles` (`:61`) finds collapsed rows by sampling five points per box end with `COINCIDENT`; for an
+  analytic surface it takes the known rows instead, and keeps sampling for a B-spline's repeated row.
+- truck-geometry 0.5 (`[dev-dependencies]` of `rumi-nurbs`) has `Plane`, `Sphere` and `Torus` in
+  `src/specifieds/`, each with `ParametricSurface` and `SearchParameter`; its sphere and torus are axis-aligned at a
+  centre, so the test maps frames. Verify their parametrisation in the crate source before writing the comparison
+  (`agent_docs/knowledge/05-ai-failure-modes.md` #8). No new dependency.
+- Rows of this shape ran about four times their planned items (roadmap Facts); the kill row AG / R5 fires at four times.
+
+## Decisions
+
+- ADR-0042 (`proposed`): part 1 is this row; the last item rewrites its part 1 to what was built, and it stays
+  `proposed` until row AI accepts it (roadmap). Its supersession in part of ADR-0003 ("every surface kind is a NURBS
+  surface") takes effect at that acceptance; until then spec E1-06's amendment, approved by the user, carries it.
+- ADR-0009: no bare `f64` in a public signature; the constructors take `Frame`, `Length` and `Param`.
+- ADR-0011: no existing assertion, tolerance or expected value changes; the acceptance tests are new files.
+- ADR-0012: the spec amendment is approved by the user on its issue before the code that rests on it (M1, first item).
+- No new ADR: the one choice with an alternative (the analytic kinds inside `Surface`, answering as the patch they
+  replace) is part 1's shape, recorded in ADR-0042's rewrite and the spec.
+
+Core changes, approved with this plan:
+
+- `agent_docs/specs/E1-06-onbrep-port.md`: the Surface row (an analytic kind beside NURBS; what `domains`, `spans`,
+  `degrees`, `is_rational`, `poles` and `invert` answer for it, and whether `evaluate` accepts a parameter outside the box).
+- `agent_docs/specs/E3-06-step-reader.md`: the `PLANE`, `CYLINDRICAL_SURFACE`/`CONICAL_SURFACE`/`SPHERICAL_SURFACE`
+  and `TOROIDAL_SURFACE` rows (the analytic surface, not the patch) and the `Pole` rule's known rows.
+- `CONVENTIONS.md`: the parameter-domain clause gains the analytic case.
+- `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md`: part 1 rewritten, still `proposed`.
+- Spec E3-06's "Poles, seams, the whole sphere" text: segment trims on an analytic surface are fitted (`topology.rs`, not Core, carries it).
+- `rumi_nurbs::Surface`'s public API: additive constructors, `analytic()` and `poles()`.
+
+## Milestones
+
+### M1: plane, cylinder and sphere in their own parameters, read end to end GitHub: `P2171 M1: Plane, cylinder and sphere`
+
+Demo: the spike's table on its issue; `cargo test -p rumi-nurbs --test analytic` and
+`cargo test -p rumi-step --test analytic -- --nocapture`, the second printing per file the plane, cylinder and sphere
+faces counted from the file and from the B-rep; `cargo test -p rumi-step -p rumi-mesh-surf -p rumi-validate` green with
+no test file but the two new ones changed (`fixtures.rs::mass_properties_match_the_oracle` and
+`topology::tests::a_sphere_octant_maps_its_pole_as_a_singular_trim` named in the output); and O4's scoreboard command
+at M1's head, 32 of 32 (the kill row AG / R5 read early: 567 of 758 periodic NIST faces are cylinders). The demo
+comment carries part 1's verdict for the skeleton; ADR-0042 stays `proposed` (roadmap: AI accepts it).
+Proves: O1 (plane, cylinder, sphere), O2 (the sphere), O3 (plane, cylinder, sphere), O5 (the approval).
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2172 | Spike, timeboxed to one session: in a scratch copy outside the tree (as AD's and AF's), the analytic plane, cylinder and sphere behind `Surface`, the segment trims of `periodic_trims` (`Horizontal` circles, `Vertical` seams) fitted with `pcurve::fit_from`; run the `rumi-step`, `rumi-mesh-surf` and `rumi-validate` suites and the fetched scoreboard; report each existing assertion that goes red and each fixture's mass residual before and after, as an issue comment | spike before the spec because a segment pcurve is exact today only since the edge's rational arc shares the patch's knots (`topology.rs:2676-2679`), which an angle surface breaks, and fitting is the one fix inside the row; considered writing the spec first and testing in M1's code, which would approve a contract the code may contradict (plan critic, finding 2) | none in the tree (an issue comment) | the comment's table; a red existing assertion is the kill row AG / R5's signal, asked by the orchestrator |  |
+| #2173 | Amend spec E1-06's Surface row, spec E3-06's surface-entity rows, its "Poles, seams, the whole sphere" text (segment trims on an analytic surface are fitted) and `Pole` rule, and `CONVENTIONS.md`'s parameter-domain clause, from the spike's numbers; the user approves on the issue | forced (ADR-0012: an approved spec is amended and approved before the code that rests on it; `CLAUDE.md` Core) | `agent_docs/specs/E1-06-onbrep-port.md`, `agent_docs/specs/E3-06-step-reader.md`, `CONVENTIONS.md` | the user's approval comment on the issue | #2172 |
+| #2174 | O1, O2 and O3 acceptance tests for the plane, cylinder and sphere, skipped; the census counts only faces reachable from the solids read, its totals confirmed at the plan's base head | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-nurbs/tests/analytic.rs`, `crates/rumi-step/tests/analytic.rs` | `plane_cylinder_and_sphere_are_closed_form`, `sphere_poles_are_known_rows`, `plane_cylinder_and_sphere_faces_read_to_their_own_surfaces` (ignored, citing this item) | #2173 |
+| #2175 | `Surface::plane`, `Surface::cylinder`, `Surface::sphere`: closed-form `evaluate` and `partials`; `domains`, `spans`, `degrees`, `is_rational` as the patch each replaces; `Surface::analytic()` names the kind and frame; `Surface::poles()` returns the known rows in the box; `Surface` keeps `PartialEq` | an internal kind enum in `Surface` because every `Surface::new` caller, every consumer and every existing test then compile and run unchanged; considered a separate analytic type with a `rumi-brep` face-surface enum, which changes `add_surface`'s signature and every consumer's surface read (6 files) for no outcome of this row | `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/src/own.rs` (new), `crates/rumi-nurbs/README.md` | `own::tests::{sphere_partials_match_differences, sphere_poles_are_exact_rows}`, `lib::tests::cylinder_answers_as_its_patch` | #2173 |
+| #2176 | Closed-form `invert` for the plane, cylinder and sphere; a pole inverts to its row with the guess's `u` | closed form (projection, `atan2` about the axis, latitude) because ADR-0042 part 1 asks it and a pole is a known row (O2); considered Newton, which already runs on `partial_rows` but leaves `Error::Inversion` at a pole and the sampled start grid | `crates/rumi-nurbs/src/inversion.rs`, `crates/rumi-nurbs/src/own.rs` | `own::tests::{cylinder_inverts_any_turn_into_its_box, sphere_pole_inverts_to_its_row}` | #2175 |
+| #2177 | `periodic_trims` fits its segment trims (`Horizontal` circles, `Vertical` seams) with `pcurve::fit_from` on an analytic surface, as it already does for the torus and the synthesised sphere seam (`topology.rs:2909-2911`); a patch keeps its segments | at the one place that writes them because the spike measured it; considered an angle-parametrised circle `Curve3D` and `Curve2D` kind, which keeps the segments exact but touches every `spans()` consumer of a curve and is undone by AH's trims with no curve | `crates/rumi-step/src/topology.rs`, `agent_docs/knowledge/11-quirks.md` | `topology::tests::a_cylinder_rim_on_an_angle_surface_lies_on_its_edge` (`PcurveOnEdge` at 64 samples, not 8) | #2175, #2176 |
+| #2178 | `face_plane` and the cylinder and sphere arms of `Quadric::patch` build the analytic surfaces; a sphere box end within `COINCIDENT / r` of `+-pi/2` snaps to it, as `cone_surface` snaps its apex | at the constructors because every face reaches its surface through them (`topology.rs:1203`, `:1387`, `:2661`); considered per-builder changes in `topology.rs`, which are AH's | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | `geometry::tests::{plane_cylinder_and_sphere_read_analytic, a_sphere_box_a_nanometre_short_of_the_pole_reaches_it}` | #2177 |
+| #2179 | Unskip the M1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | the two test files | all green | #2172, #2173, #2174, #2175, #2176, #2177, #2178 |
+
+### M2: cone and torus, the apex as a known row, measured and written down GitHub: `P2171 M2: Cone, torus and corpus`
+
+Demo: the same two commands, now printing all five kinds per file with the 8 NIST files' totals (1278, 1248, 30)
+and the Cooke's (26, 18, 8), `poles_and_apex_are_known_rows`'s rows, the full suites green as in M1, the scoreboard
+print (32 of 32) and its line in the roadmap's Facts, and ADR-0042's part 1 as built.
+Proves: O1, O2, O3, O4, O5.
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2180 | O1, O2 and O3 acceptance tests for the cone and torus, skipped | forced (`workflow.md`, TDD: the first item writes them skipped) | `crates/rumi-nurbs/tests/analytic.rs`, `crates/rumi-step/tests/analytic.rs` | `cone_and_torus_are_closed_form`, `poles_and_apex_are_known_rows`, `every_analytic_face_reads_to_its_own_surface` (ignored) | #2179 |
+| #2181 | `Surface::cone` (apex row allowed) and `Surface::torus`: closed-form `evaluate` and `partials`, answering as their patches; `poles()` returns the apex row | the apex row from the parametrisation because ADR-0042 part 1 and the kill row AG / R5 forbid a sampled search; considered sampling the box ends as `pcurve.rs` does, the rule this row replaces | `crates/rumi-nurbs/src/own.rs`, `crates/rumi-nurbs/src/lib.rs`, `crates/rumi-nurbs/README.md` | `own::tests::{torus_partials_match_differences, apex_is_an_exact_row}` | #2179 |
+| #2182 | Closed-form `invert` for the cone and torus; the apex inverts to its row with the guess's `u` | closed form (`atan2` about the axis, then the height or the tube angle) because the apex is a known row (O2); considered Newton, as M1's item | `crates/rumi-nurbs/src/inversion.rs`, `crates/rumi-nurbs/src/own.rs` | `own::tests::{apex_inverts_to_its_row, torus_inverts_across_its_tube_cut}` | #2181 |
+| #2183 | `pcurve.rs`'s `poles` takes an analytic surface's known rows; a B-spline keeps the sampled test | forced (ADR-0042 part 1: poles are known rows; kill row AG / R5) | `crates/rumi-step/src/pcurve.rs` | `pcurve::tests::analytic_sphere_and_apex_poles_are_known_rows` | #2181 |
+| #2184 | `Quadric::patch`'s cone and torus arms and `cone_surface` (the apex cone, reframed at its apex by `frame_along_axis` as today, so the reader's apex row is `v = 0`) build the analytic surfaces | at the constructors, as M1's item, because `periodic_surface` reaches them there; considered per-builder changes in `topology.rs`, AH's | `crates/rumi-step/src/geometry.rs`, `crates/rumi-step/README.md` | `geometry::tests::cone_and_torus_read_analytic` | #2181, #2182, #2183 |
+| #2185 | Unskip the M2 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | the two test files | all green | #2180, #2181, #2182, #2183, #2184 |
+| #2186 | Re-run the scoreboard on the fetched tier and put its line in the roadmap's Facts | forced (the row's exit: the scoreboard re-run at the row's end stands in Facts); `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints `32 of 32 matched` | `agent_docs/roadmap.md` | the print, on the issue (a measurement) | #2185 |
+| #2187 | Rewrite ADR-0042's part 1 to what was built (the kinds inside `Surface`, the box, the patch's answers, the known rows, the fitted segment trims, the spike's and M1's numbers); the ADR stays `proposed` | forced (the row's exit; `workflow.md`, Plans: the skeleton's ADR is rewritten to what was built) | `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | read by the user with the PR (O5) | #2186 |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| Fitting the segment trims raises a mass residual past an analytic fixture's bound (`MASS_OCCT_REL`, 1e-10) or a fit refuses (`PcurveFit`, a closure gap) | an existing assertion red or a file refused: the kill row AG / R5 | the spike runs the suites and the scoreboard before the spec; today's fitted torus and sphere seams hold the sphere at 4.3e-16 (ADR-0042, AF's mass table), the evidence that fits can pass; a red is the kill row's ask, not a tolerance change |
+| Mass integrated on the analytic surface moves past a bound (the sphere's 1e-10, `MASS_OCCT_REL`) | an existing assertion red, which this row may not change | same spans and Gauss order as the patch (Constraints); a red mass test is a stop and a CR, not a tolerance change |
+| `topology.rs` reads a patch's knot parameter somewhere else than `periodic_trims` (rows Y to AA, 6969 lines) | items grow | the spike runs every suite on the angle surfaces first and names each red; a change past the planned files is a CR; rows of this shape ran four times their items, the kill row's bound |
+| truck's sphere and torus parametrisation differs from ISO 10303-42's | O1's truck comparison maps the wrong parameters | read truck's `specifieds/sphere.rs`, `torus.rs` and `plane.rs` before the test; the point-set and implicit-equation checks do not depend on it |
+| Plan [#1772] (row AB) changes a shared file | a merge conflict | none shared (roadmap Order: AB's Files are `rumi-mesh-tet`, `rumi-validate`'s Delaunay check, spec E4-08, `tolerance.rs`, ADRs 0043 and 0044); this plan adds spec E3-06, which AB does not touch |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-11-17 headless: planned row AG with no interview; outcomes, oracles and Non-goals from the row, its note and the Order paragraph (row: Choose, add or reorder rows).
+- 2026-11-17 headless: spec E3-06's surface-entity rows and `Pole` rule added to the spec item beside E1-06, because the reader stops building the patches E3-06 names; one approval for both (row: Choose, add or reorder rows).
+- 2026-11-17 headless: the analytic kinds live inside `rumi_nurbs::Surface` and answer `domains`, `spans`, `degrees` and `is_rational` as the patch they replace, so no consumer file is on the plan (`mass.rs`, `query.rs`, `PcurveOnEdge`, `face.rs` are reached through the existing suites) (row: Choose, add or reorder rows).
+- 2026-11-17 headless: issue buckets: none absorbed or superseded; [#1790], [#800], [#886], [#1933], [#1003], [#1648], [#1733], [#1734], [#1745], [#2064], [#2080], [#2081] related (row: Choose, add or reorder rows).
+- 2026-11-17 headless: plan critic (fable): finding 1 (segment trims exact only by shared knots, `topology.rs:2676-2679`) accepted: a spike first, the spec after it, a `topology.rs` item fitting the segments, the sphere moved into M1; the angle-parametrised circle curve rejected (undone by AH's curve-free trims), merging AG with AH rejected (a roadmap change; the kill row asks it if the spike goes red) (row: Choose, add or reorder rows).
+- 2026-11-17 headless: critic findings 2 to 9 accepted: spec after the spike; the scoreboard run at M1's demo and M3 folded into M2; the sphere box snapped to its pole within `COINCIDENT / r`; the apex row stated per frame; the census over reachable faces, confirmed at the base; `11-quirks.md` on the `topology.rs` item; `quadric.rs` renamed `own.rs` (`rumi-step` has a `Quadric`); part 1's skeleton verdict in M1's demo comment, ADR still `proposed` per the roadmap (row: Choose, add or reorder rows).
+- 2026-11-17 headless: plan approved after the critique, with no contested Approach cell left (row: Choose, add or reorder rows).
