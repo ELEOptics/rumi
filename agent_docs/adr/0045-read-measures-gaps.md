@@ -65,7 +65,7 @@ Found failing at the baseline with the ceiling gone, and changed in the read-pat
 | `read_refuses_an_edge_past_the_declared_value` | `rumi-step` `tests/report.rs` | `read` returns the solid and reports the edge |
 
 Changed later in [#2051] M2, when the fitted-loop refusal becomes a widening: `unclosable_periodic_loop_is_loop_not_closed`
-(`topology.rs`) reads, the edge widened, no panic. The four `rumi-ccx` failures at the baseline came from a missing
+(`topology.rs`) expects `Error::Genus` (Amendment 2026-11-16 below). The four `rumi-ccx` failures at the baseline came from a missing
 `ccx` in the scratch `PATH`, not from the ceiling.
 
 ### Amendment 2026-11-15: a same-sense edge use is refused (CR [#2106], the user on [#2111])
@@ -76,7 +76,7 @@ way by two loops, which `edge_use_repair` cannot repair (one such edge says noth
 widening cannot cover it, because the trim-sense check reads no tolerance. The user chose option (c) on [#2111]:
 
 - **`read` and `read_healed` refuse an edge use the repair leaves.** Where a shell holds an edge used the same way twice
-  and `edge_use_repair` reverses no loop, the reader returns a typed `Error` naming the edge, before any face is built,
+  and `edge_use_repair` reverses no loop, the reader returns a typed `Error` naming the edge (after the faces, Amendment 2026-11-16),
   as spec E3-06 ("Edge-use repair": "Anything else stays a typed error") already says. No invalid B-rep leaves either
   route, and the debug and release builds agree.
 - **AD's flipped copy is refused, not flagged.** O3 of plan [#2051] reads: `read` (and `read_healed`) refuse the copy with
@@ -87,6 +87,21 @@ widening cannot cover it, because the trim-sense check reads no tolerance. The u
   this plan's own O3 tests, still skipped, now expect the typed refusal.
 
 The AE / R5 kill criterion does not fire: the flipped copy neither reads unflagged nor meshes; it is refused.
+
+### Amendment 2026-11-16: the refusal comes after the faces; the unclosable loop expects `Genus` (CR [#2114], the user on [#2115])
+
+Two changes to the amendment above and to the line on `unclosable_periodic_loop_is_loop_not_closed`:
+
+1. **The edge-use refusal comes after the faces are built and before `add_shell`/`build()`**, not "before any face is
+   built". A face's own typed error (`Unsupported`, `LoopNotClosed`) still comes first, so five existing tests stay
+   unchanged: `a_band_whose_rims_do_not_meet_on_the_seam_is_refused`, `a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused`,
+   `edge_use_repair_leaves_an_ambiguous_shell_refused`, `loop_not_closed_is_reported` and `loop_not_closed_gap_is_the_full_turn`.
+   No invalid B-rep leaves either route, no checker panics, and the debug and release builds agree.
+2. **`unclosable_periodic_loop_is_loop_not_closed` (`topology.rs`) expects `Error::Genus`.** Its fixture is not a closed
+   shell (V=4, E=3, F=3, detached seam), so with the widening the face is built, the edge widened, no panic, and the read
+   stops at `Genus`. This replaces "reads, the edge widened" above and is the one existing test this amendment changes
+   (ADR-0011). A closed-shell fixture with a periodic loop that cannot close is [#2093]'s to supply: the unclosable-loop
+   fixture cannot return a solid.
 
 ## Consequences
 
@@ -105,3 +120,6 @@ The AE / R5 kill criterion does not fire: the flipped copy neither reads unflagg
 [#2053]: https://github.com/ELEOptics/rumi/issues/2053
 [#2106]: https://github.com/ELEOptics/rumi/issues/2106
 [#2111]: https://github.com/ELEOptics/rumi/issues/2111
+[#2114]: https://github.com/ELEOptics/rumi/issues/2114
+[#2115]: https://github.com/ELEOptics/rumi/issues/2115
+[#2093]: https://github.com/ELEOptics/rumi/issues/2093
