@@ -156,6 +156,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 | -- | -- | -- | -- | -- | -- |
 | [#2060] | Scoreboard columns: the healed column and its `read_healed` pass retire (`read` reads those files); the print gives each matched file's largest widening (edge or vertex) and the count over `MESH_CHORD` beside the rate; the JSON gains the largest widening | in `scoreboard()` and `score_tier` because they already print `Widening::line` and score each file once; considered a separate report test, a second pass over the fetched tier | `crates/rumi-step/tests/corpus.rs` | `the_print_line_names_the_count_over_the_chord` (new, on hand-built entries) | [#2059] |
 | [#2061] | End-of-row run: Facts' command at the plan's head on the 33 fetched files; the numbers, the date, machine, head and Gmsh version in the roadmap's Facts; stop: under 29 of 32 → the AE / R5 kill escalation | forced (the roadmap's row AE exit: the scoreboard re-run at the row's end stands in Facts) | `agent_docs/roadmap.md` (Facts) | the scoreboard print on the issue | [#2060] |
+| [#2170] | CR [#2168] (review M3 round 1 finding 1), with backlog [#2169] (finding 2) pulled in: `corpus.rs`'s `Entry.widening` and `widening_of` comments say edges and vertices, and row AE's Facts row says its widened count includes vertices | one item for both because they describe the same count change ([#2060]) in two files; comments and a docs line only, because the count is right and only its description is stale; considered leaving the Facts row as is, which reads FTC 11's 24 to 44 as a growth | `crates/rumi-step/tests/corpus.rs`, `agent_docs/roadmap.md` | none (comments and docs; `corpus` stays green) | |
 
 ## Risks and spikes
 
@@ -204,6 +205,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-17 headless: CR [#2161] accepted through [#2165]: item [#2166] (spec E3-06, the user approves on the issue); backlog [#2163] into M2 with it, because it amends the same spec lines the user approves at once (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-11-17 [#2167] (user): approve
 - 2026-11-17 headless: review M2 round 3: 0 blocking, nothing pulled in; every carried CR resolved, and [#2106] (rejected) holds. M2 accepted: O3's oracles are `fixture` and `property`, both machine, and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-11-17 headless: review M3 round 1 (1 blocking): CR [#2168] accepted, because it keeps every invariant and the plan's scope (test comments, not Core); backlog [#2169] (finding 2, row AE's Facts line, a file M3 already changed) pulled in with it as item [#2170] (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -277,3 +279,6 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#884]: https://github.com/ELEOptics/rumi/issues/884
 [#955]: https://github.com/ELEOptics/rumi/issues/955
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#2168]: https://github.com/ELEOptics/rumi/issues/2168
+[#2169]: https://github.com/ELEOptics/rumi/issues/2169
+[#2170]: https://github.com/ELEOptics/rumi/issues/2170
