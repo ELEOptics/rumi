@@ -49,7 +49,7 @@ fn unit(a: V) -> Result<V, Error> {
 }
 
 /// Origin and the orthonormal axes `x, y, z`.
-fn axes(f: &Frame) -> Result<(V, [V; 3]), Error> {
+pub(crate) fn axes(f: &Frame) -> Result<(V, [V; 3]), Error> {
     let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
     let z = unit([f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()])?;
     let x0 = unit([f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()])?;

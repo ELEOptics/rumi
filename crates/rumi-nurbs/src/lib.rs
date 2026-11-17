@@ -15,12 +15,14 @@ mod analytic;
 mod basis;
 mod curve;
 mod inversion;
+mod own;
 mod surface;
 
 pub use analytic::{
     Frame, apex_cone_patch, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch,
     ellipse_arc_3d, sphere_patch, torus_patch,
 };
+pub use own::{Analytic, Pole};
 
 use rumi_core::Error as CoreError;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector2, Vector3};
@@ -232,6 +234,8 @@ pub struct Surface {
     knots_v: Vec<f64>,
     points: Vec<Vec<[f64; 3]>>,
     weights: Option<Vec<Vec<f64>>>,
+    /// The analytic kind, when the surface is one; the fields above then hold the patch it replaces.
+    analytic: Option<Analytic>,
 }
 
 impl Curve2D {
@@ -379,6 +383,7 @@ impl Surface {
                     .map(|r| r.iter().map(|w| w.value()).collect())
                     .collect()
             }),
+            analytic: None,
         })
     }
     /// The degrees `(u, v)`.
@@ -432,6 +437,9 @@ impl Surface {
     fn partial_rows(&self, u: Param, v: Param, order: usize) -> Result<Vec<[f64; 3]>, CoreError> {
         if order > MAX_DERIVATIVE_ORDER {
             return Err(not_implemented("nurbs surface partials above order 2"));
+        }
+        if let Some(kind) = &self.analytic {
+            return self.analytic_rows(kind, u, v, order);
         }
         Ok(surface::partials(
             self.degrees,
@@ -618,6 +626,47 @@ mod tests {
         let k = [0.0, 0.0, 1.0, 1.0].map(p).to_vec();
         let net = vec![vec![pt(0.0), pt(1.0)], vec![pt(2.0), pt(3.0)]];
         Surface::new(1, 1, k.clone(), k, net, None).unwrap()
+    }
+
+    #[test]
+    fn cylinder_answers_as_its_patch() {
+        let f = Frame {
+            origin: pt(0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let (a, h) = (
+            (p(0.0), p(std::f64::consts::PI)),
+            (Length::new(-1.0), Length::new(2.0)),
+        );
+        let r = Length::new(2.0);
+        let c = Surface::cylinder(&f, r, a, h).unwrap();
+        let patch = cylinder_patch(&f, r, a, h).unwrap();
+        assert_eq!(c.domains(), patch.domains());
+        assert_eq!(c.spans(), patch.spans());
+        assert_eq!(c.degrees(), patch.degrees());
+        assert_eq!(c.is_rational(), patch.is_rational());
+        assert!(matches!(c.analytic(), Some(Analytic::Cylinder { .. })));
+        assert!(patch.analytic().is_none());
+        // At the knots the closed form meets the patch; off them it is exact, the patch is not.
+        let q = c.evaluate(p(std::f64::consts::FRAC_PI_2), p(0.0)).unwrap();
+        let w = patch
+            .evaluate(p(std::f64::consts::FRAC_PI_2), p(0.0))
+            .unwrap();
+        let near = |a: f64, b: f64| {
+            (a - b).abs() <= rumi_core::tolerance::NURBS_ORACLE.ratio().value() * b.abs().max(1.0)
+        };
+        assert!(near(q.y.value(), w.y.value()) && near(q.y.value(), 2.0));
+        let m = c.evaluate(p(0.3), p(0.0)).unwrap();
+        assert!(near(m.x.value(), 2.0 * 0.3_f64.cos()));
     }
 
     #[test]
