@@ -202,6 +202,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-17 headless: review M2 round 2 (1 blocking): CR [#2161] (spec E3-06's Degenerate cases line, an approved spec: Core) is escalated to the user. Finding 3 is backlog [#2164], pulled into M2; findings 2 and 4 stay backlog [#2162] (a roadmap decision condition) and [#2163] (spec E3-06, which can join [#2161]'s amendment) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-11-17 [#2165] (user): accept
 - 2026-11-17 headless: CR [#2161] accepted through [#2165]: item [#2166] (spec E3-06, the user approves on the issue); backlog [#2163] into M2 with it, because it amends the same spec lines the user approves at once (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-11-17 [#2167] (user): approve
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -274,3 +275,4 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2164]: https://github.com/ELEOptics/rumi/issues/2164
 [#2165]: https://github.com/ELEOptics/rumi/issues/2165
 [#2166]: https://github.com/ELEOptics/rumi/issues/2166
+[#2167]: https://github.com/ELEOptics/rumi/issues/2167
