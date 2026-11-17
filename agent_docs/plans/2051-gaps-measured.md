@@ -1,6 +1,6 @@
 # Plan [#2051]: Gaps measured
 
-Status: approved 2026-11-14
+Status: done 2026-11-17
 Branch: `plan/2051-gaps-measured` PR: [#2062] Depends on: none Roadmap: `agent_docs/roadmap.md`, row AE
 
 ## Problem
@@ -207,6 +207,8 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-17 headless: review M2 round 3: 0 blocking, nothing pulled in; every carried CR resolved, and [#2106] (rejected) holds. M2 accepted: O3's oracles are `fixture` and `property`, both machine, and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
 - 2026-11-17 headless: review M3 round 1 (1 blocking): CR [#2168] accepted, because it keeps every invariant and the plan's scope (test comments, not Core); backlog [#2169] (finding 2, row AE's Facts line, a file M3 already changed) pulled in with it as item [#2170] (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-11-17 headless: review M3 round 2: 0 blocking, nothing pulled in; carried CR [#2168] resolved by [#2170]. M3 accepted: O4's oracle is `reference` (OCCT through Gmsh), a machine oracle, and M3 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-11-17 headless: plan end. Caught up with `main` (`catchup.sh`: `roadmap`, resolved by rule). `CLAUDE.md` commands re-verified: every script and path it names exists (`scripts/setup.sh`, `check.sh` with `--fast`/`--full`, `push.sh`, `docs-only.sh`, `workflow.env`'s `DOCS_RE`, `tools/oracle-gmsh/.venv/bin/gmsh`, `tools/oracle-onshape/mass.py`, `docs/agent-guide.md`), `rumi tools` lists the tools, and `rumi-mcp` builds the `rumi-mcp-mesh`, `-thermal` and `-structural` binaries. Status done; roadmap row AE marked `done 2026-11-17`.
+- 2026-11-17 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
