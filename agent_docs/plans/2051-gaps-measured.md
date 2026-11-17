@@ -145,6 +145,7 @@ print `read`'s typed refusal of the flipped copy, naming edge `#80` used twice t
 | [#2158] | CR [#2147] (review M2 round 1 finding 2), [SPEC]: E3-06's fitted-closure paragraph says every joint of a fitted periodic loop is measured and the largest gap's edge widens, its example the mid-loop or unclosable loop, not the flipped copy; "Edge-use repair" and the `BadParameter` row add the same-sense edge-use refusal, after the faces and before `build()`; the user approves on the issue | one item because the four lines state M2's one rule and ADR-0012 asks one approval; considered folding it into [#2159], which mixes an approved spec with the roadmap | `agent_docs/specs/E3-06-step-reader.md` (docs only) | the user's approval on the issue | none |
 | [#2159] | CR [#2148] (review M2 round 1 finding 3): row AE's exit says the flipped `ORIENTED_EDGE` is refused with a typed error naming edge `#80`, no panic in the debug gate, citing [#2111] | its own item because the roadmap and the spec have different approvals; considered leaving it to `/roadmap` at the row's end, which leaves the exit contradicting the tests until then | `agent_docs/roadmap.md` (row AE's exit) | none (docs; the M2 tests assert the refusal) | none |
 | [#2164] | Review M2 round 2 finding 3 (backlog, pulled in): `Error::LoopNotClosed`'s doc names the periodic faces its branch handles (cylinder, cone, sphere or torus), not only cylinders and spheres | pulled in because it is one doc line in a file M2 already changed; considered leaving it backlog, which leaves the doc short of the branch at `topology.rs:2878-2883` | `crates/rumi-step/src/lib.rs` (docs) | none (a doc line; rustdoc `-D warnings` in the gate) | none |
+| [#2166] | CR [#2161] (review M2 round 2 finding 1), [SPEC], with backlog [#2163] (finding 4) pulled in: E3-06's Degenerate cases line names the circle-cursor loop a whole turn short as the `LoopNotClosed` case and says a fitted loop's unmet joint widens as step 4 does; `read`'s list of what still refuses adds the same-sense edge use (`BadParameter`) | one item because both are lines of one approved spec the user approves in one comment; considered a second spec item for [#2163], which asks the user twice for one amendment | `agent_docs/specs/E3-06-step-reader.md` (docs only) | the user's approval comment on [#2166] | none |
 
 ### M3: the corpus rate is `read`'s, with the gap report beside it GitHub: `P2051 M3: Scoreboard`
 
@@ -200,6 +201,7 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 - 2026-11-17 [#2160] (user): approve
 - 2026-11-17 headless: review M2 round 2 (1 blocking): CR [#2161] (spec E3-06's Degenerate cases line, an approved spec: Core) is escalated to the user. Finding 3 is backlog [#2164], pulled into M2; findings 2 and 4 stay backlog [#2162] (a roadmap decision condition) and [#2163] (spec E3-06, which can join [#2161]'s amendment) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-11-17 [#2165] (user): accept
+- 2026-11-17 headless: CR [#2161] accepted through [#2165]: item [#2166] (spec E3-06, the user approves on the issue); backlog [#2163] into M2 with it, because it amends the same spec lines the user approves at once (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 
 [#1353]: https://github.com/ELEOptics/rumi/issues/1353
 [#1354]: https://github.com/ELEOptics/rumi/issues/1354
@@ -271,3 +273,4 @@ matched file's largest widening and `over MESH_CHORD: <k> of 2051` beside it, an
 [#2163]: https://github.com/ELEOptics/rumi/issues/2163
 [#2164]: https://github.com/ELEOptics/rumi/issues/2164
 [#2165]: https://github.com/ELEOptics/rumi/issues/2165
+[#2166]: https://github.com/ELEOptics/rumi/issues/2166
