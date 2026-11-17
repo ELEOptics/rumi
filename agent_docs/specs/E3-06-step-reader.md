@@ -9,6 +9,7 @@
 - Amended: plan [#1752] ([#1850]): the B-spline edge clip to its vertices ([#1839], [#1844]); the user approved it on [#1849] (`accept` of CR [#1842]; ADR-0012)
 - Amended: plan [#1914] ([#1915]): case F (a collapsed row looked for at all four ends of the domain; a `Singular` trim at a B-spline's collapsed row; the `u`-pole sample) and case G (the band rule for a closed B-spline band whose rims' vertices are off the closed direction's end); [#1795]'s sentence; the user approved it on [#1928] (`decision: approve`, 2026-11-10; ADR-0012)
 - Amended: plan [#2051] ([#2054]): the gap rule, from refusal to report: `read` refuses on no gap size, the tolerance is the flag threshold, a fitted loop that does not close widens an edge (ADR-0045); the user approves it on [#2054] (ADR-0012)
+- Amended: plan [#2051] ([#2158]): the fitted-closure paragraph (every joint measured, the largest gap's edge widened; AD's flipped `ORIENTED_EDGE` is refused), "Edge-use repair" and the `BadParameter` row (a same-sense edge use no loop reversal fixes is refused), as M2 built them (CR [#2147]; ADR-0045); the user approves it on [#2158] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -88,7 +89,7 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `UnsupportedSchema { schema }` | header schema outside the two prefixes |
 | `Unsupported { entity: String, id: u64 }` | an entity reached from a solid is not in the coverage table; also a solid no product reaches (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`, `FACETED_BREP`), named by its own entity and instance number, not by the representation listing it ([#902]), an `ADVANCED_BREP_SHAPE_REPRESENTATION` item that is a `MAPPED_ITEM` (entity `MAPPED_ITEM`, its own id, [#902]), and a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE`; `entity` is the file's spelling (a complex instance names its first geometry part); `id` its instance number |
 | `Dangling { id, expected }` | a reference to a missing instance; a reference to an instance of the wrong kind is `Unsupported` (naming that instance), as `topology.rs` does ([#912]) |
-| `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching) |
+| `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching); an edge used the same way twice that no loop reversal fixes, naming its `EDGE_CURVE` ("Edge-use repair"; plan [#2051], ADR-0045) |
 | `Units { id, detail }` | a length or angle unit outside "Units and placements", or solid-holding contexts whose units disagree |
 | `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
 | `LoopNotClosed { face, gap }` | a circle-cursor loop closes a whole turn short; a fitted periodic loop that does not close is an edge widening, not this (ADR-0045) |
@@ -193,7 +194,9 @@ not cover one and the plan item [#848]'s rational test has no fixture to stand o
 Edge-use repair (shell-wide, CR #1389, #1397). ISO 10303-42 has a closed shell use each edge once each way; a use's
 direction is its `ORIENTED_EDGE` flag against its `FACE_BOUND`'s. Before a shell's faces are built, a loop is
 reversed only when the shell has at least two edges used the same way twice, the loop holds all of them, reversing it
-leaves none, and it is the only such loop. Anything else stays a typed error. `StepSolid::reversed_loops` lists the
+leaves none, and it is the only such loop. Anything else stays a typed error: an edge used the same way twice that no loop reversal fixes is refused with
+`BadParameter` naming its `EDGE_CURVE`, after the shell's faces are built and before `build()` (CR [#2114]; ADR-0045,
+plan [#2051]). `StepSolid::reversed_loops` lists the
 reversed `FACE_BOUND`s (empty for a consistent shell).
 
 - Outer loop. No fixture has a `FACE_OUTER_BOUND`, so the outer loop is decided from the loops. One bound: that
@@ -359,10 +362,12 @@ has none. One path serves every file. For each non-singular trim:
    The fitted closure (case C, plan [#1752]). After unwrapping, a loop of fitted pcurves closes when the end of the
    last trim is within the sum of the two edges' tolerances of the start of the first: the gap is a sum of the edges'
    own off-surface distances, which the edge-to-face widening of step 4 has already raised, and `widen_loop_closure`
-   (`rumi-brep`) covers it. Where a fitted periodic loop still does not close (AD's flipped `ORIENTED_EDGE`, two turns
-   apart in the unwrapped parameters while its 3D points coincide), the reader records the closure distance on the
-   edge where the loop fails to close (`BrepBuilder::widen_edge`, E1-06), kept by `build()` and listed in `widened`,
-   instead of `LoopNotClosed` (ADR-0045; plan [#2051] M2). The circle-cursor `LoopNotClosed`, a whole turn, stays.
+   (`rumi-brep`) covers it. Where a fitted periodic loop still does not close, the reader measures every joint (each
+   trim's end to the next trim's start, the last back to the first) and records the largest gap over the closure limit
+   on the edge at that joint (`BrepBuilder::widen_edge`, E1-06), kept by `build()` and listed in `widened`, instead of
+   `LoopNotClosed` (ADR-0045; plan [#2051] M2, [#2143]). Its example is a mid-loop or unclosable loop, not AD's flipped
+   `ORIENTED_EDGE` (two turns apart in the unwrapped parameters while its 3D points coincide), which "Edge-use repair"
+   refuses. The circle-cursor `LoopNotClosed`, a whole turn, stays.
 5. More than 64 knot spans is `PcurveFit` (the fit is not converging; this is a CR, not a loosened tolerance).
 
 Expected, not required: a circle edge built by `circle_arc_3d` on a cylinder patch built from the same frame and start
@@ -576,3 +581,7 @@ Gmsh path to `rumi-step`.
 [#1928]: https://github.com/ELEOptics/rumi/issues/1928
 [#2051]: https://github.com/ELEOptics/rumi/issues/2051
 [#2054]: https://github.com/ELEOptics/rumi/issues/2054
+[#2114]: https://github.com/ELEOptics/rumi/issues/2114
+[#2143]: https://github.com/ELEOptics/rumi/issues/2143
+[#2147]: https://github.com/ELEOptics/rumi/issues/2147
+[#2158]: https://github.com/ELEOptics/rumi/issues/2158
