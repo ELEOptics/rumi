@@ -181,20 +181,30 @@ impl Store {
     /// A refusal changes nothing. The open walls leave `tris` and the fan of `p` over the same plane joins it: each new
     /// triangle `(x, a, b)` whose `a` and `b` are both nodes of one open wall, wound as
     /// that wall.
-    // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
+    // The kept store's tris are the walls; a caller with a kept set uses `insert_on_walls_with`.
+    #[cfg(test)]
     pub(crate) fn insert_on_walls(
         &mut self,
         p: Point3,
         seed: TetId,
         open: &[[u32; 3]],
     ) -> Result<Fan, Walled> {
+        let walls: HashSet<[u32; 3]> = self.tris.iter().map(|&t| sorted(t)).collect();
+        self.insert_on_walls_with(p, seed, open, &walls)
+    }
+
+    /// [`Store::insert_on_walls`] with `walls`, every triangle of `self.tris` (sorted node ids), given instead of rebuilt:
+    /// the caller keeps the set and, when this returns `Ok`, replaces `open` by the sorted keys of the fan.
+    pub(crate) fn insert_on_walls_with(
+        &mut self,
+        p: Point3,
+        seed: TetId,
+        open: &[[u32; 3]],
+        walls: &HashSet<[u32; 3]>,
+    ) -> Result<Fan, Walled> {
         let open: HashSet<[u32; 3]> = open.iter().map(|&t| sorted(t)).collect();
-        let walls: HashSet<[u32; 3]> = self
-            .tris
-            .iter()
-            .map(|&t| sorted(t))
-            .filter(|t| !open.contains(t))
-            .collect();
+        // A wall is a triangle of the kept set that is not open.
+        let is_wall = |f: &[u32; 3]| walls.contains(f) && !open.contains(f);
         let tri = &mut self.tri;
         let x = tri.points.len() as u32;
         // A ghost tet joins when p is strictly outside its facet, or on its plane and the finite tet across conflicts; a
@@ -205,7 +215,7 @@ impl Store {
                 return conflicts(tri, n, p, x);
             }
             let f = [tet.v[0], tet.v[1], tet.v[2]];
-            if walls.contains(&sorted(f)) {
+            if is_wall(&sorted(f)) {
                 return false;
             }
             let [a, b, c] = f.map(|v| tri.points[v as usize]);
@@ -225,13 +235,20 @@ impl Store {
         );
         let edge = (open.len() > 1 && shared.len() == 2).then_some(shared);
         let mut cavity = vec![seed];
-        for (id, t) in tri.tets.iter().enumerate() {
-            let across = (0..4).any(|i| open.contains(&facet(t.v, i)));
-            let around = edge
-                .as_ref()
-                .is_some_and(|e| e.iter().all(|v| t.v.contains(v)));
-            if (across || around) && id as TetId != seed {
-                cavity.push(id as TetId);
+        let found = tets_around(tri, seed, &open, edge.as_deref());
+        match found {
+            Some(ids) => cavity.extend(ids.into_iter().filter(|&id| id != seed)),
+            None => {
+                // An open wall the star of the open nodes does not reach from `seed`: scan every tet.
+                for (id, t) in tri.tets.iter().enumerate() {
+                    let across = (0..4).any(|i| open.contains(&facet(t.v, i)));
+                    let around = edge
+                        .as_ref()
+                        .is_some_and(|e| e.iter().all(|v| t.v.contains(v)));
+                    if (across || around) && id as TetId != seed {
+                        cavity.push(id as TetId);
+                    }
+                }
             }
         }
         let mut in_cavity: HashSet<TetId> = cavity.iter().copied().collect();
@@ -241,7 +258,7 @@ impl Store {
             k += 1;
             for i in 0..4 {
                 let n = t.adj[i];
-                if in_cavity.contains(&n) || walls.contains(&facet(t.v, i)) || !joins(tri, n) {
+                if in_cavity.contains(&n) || is_wall(&facet(t.v, i)) || !joins(tri, n) {
                     continue;
                 }
                 in_cavity.insert(n);
@@ -269,7 +286,7 @@ impl Store {
         for &t in &cavity {
             for i in 0..4 {
                 let key = facet(tri.tets[t as usize].v, i);
-                if walls.contains(&key) && in_cavity.contains(&tri.tets[t as usize].adj[i]) {
+                if is_wall(&key) && in_cavity.contains(&tri.tets[t as usize].adj[i]) {
                     cavity_walls.insert(key);
                     unseen.insert(key);
                 }
@@ -281,7 +298,7 @@ impl Store {
                 // A ghost's finite facet on the boundary is a hull facet `p` is not strictly beyond: flat.
                 if i == 3 {
                     let key = facet(tet.v, 3);
-                    if walls.contains(&key) {
+                    if is_wall(&key) {
                         cavity_walls.insert(key);
                         unseen.insert(key);
                     } else {
@@ -296,7 +313,7 @@ impl Store {
             let mut q = tet.v.map(|j| tri.points[j as usize]);
             q[i] = p;
             let sees = orient3d(q[0], q[1], q[2], q[3]) == Orientation::Positive;
-            if walls.contains(&key) {
+            if is_wall(&key) {
                 cavity_walls.insert(key);
                 if !sees {
                     unseen.insert(key);
@@ -404,6 +421,53 @@ impl Store {
             replaced: fan,
         })
     }
+}
+
+/// The tets, in id order, that have a facet in `open` or hold both ends of `edge`: found in the star of the nodes of `open`,
+/// from `seed`, through adjacency. `None` when some open wall has no tet in that star (the scan of every tet then
+/// decides): the star is connected around each node, so what it holds is every such tet when it holds every open wall.
+fn tets_around(
+    tri: &Triangulation,
+    seed: TetId,
+    open: &HashSet<[u32; 3]>,
+    edge: Option<&[u32]>,
+) -> Option<Vec<TetId>> {
+    let nodes: HashSet<u32> = open.iter().flatten().copied().collect();
+    let touches = |t: TetId| tri.tets[t as usize].v.iter().any(|v| nodes.contains(v));
+    let mut star: HashSet<TetId> = HashSet::new();
+    let mut stack = Vec::new();
+    if touches(seed) {
+        star.insert(seed);
+        stack.push(seed);
+    }
+    while let Some(t) = stack.pop() {
+        for n in tri.tets[t as usize].adj {
+            if touches(n) && star.insert(n) {
+                stack.push(n);
+            }
+        }
+    }
+    let mut reached: HashSet<[u32; 3]> = HashSet::new();
+    let mut out = Vec::new();
+    for &id in &star {
+        let t = &tri.tets[id as usize];
+        let mut across = false;
+        for i in 0..4 {
+            let f = facet(t.v, i);
+            if open.contains(&f) {
+                across = true;
+                reached.insert(f);
+            }
+        }
+        if across || edge.is_some_and(|e| e.iter().all(|v| t.v.contains(v))) {
+            out.push(id);
+        }
+    }
+    if reached.len() != open.len() {
+        return None;
+    }
+    out.sort_unstable();
+    Some(out)
 }
 
 /// Whether the `faces` around the new node `x` make a surface: every node they share with `x` is in exactly two of them.

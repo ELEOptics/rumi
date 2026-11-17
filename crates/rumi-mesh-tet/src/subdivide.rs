@@ -47,6 +47,10 @@ pub(crate) struct Complex {
     /// when the complex is made. A split point is projected onto it, so rounding does not compound from generation to
     /// generation as it does in the plane of the wall's own nodes.
     planes: Vec<Option<(V3, V3)>>,
+    /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, not rebuilt from the patches.
+    pub(crate) segs: HashSet<[u32; 2]>,
+    /// The walls (sorted node ids): `store.tris` as a set, kept across the splits.
+    pub(crate) walls: HashSet<[u32; 3]>,
 }
 
 pub(crate) type V3 = [f64; 3];
@@ -113,7 +117,10 @@ impl Complex {
             patches: r.patches.clone(),
             shells: BTreeMap::new(),
             planes: Vec::new(),
+            segs: HashSet::new(),
+            walls: r.store.tris.iter().map(|&t| key3(t)).collect(),
         };
+        c.segs = c.subsegments();
         c.planes = (0..c.patches.len()).map(|i| c.input_plane(i)).collect();
         c.shells = c.acute_vertices();
         c
@@ -254,7 +261,7 @@ impl Complex {
     /// store cannot take the point; the store is unchanged then.
     pub(crate) fn split_subsegment(&mut self, s: [u32; 2]) -> Result<Steiner, Refused> {
         let inc = self.incident(s);
-        if inc.is_empty() || !self.subsegments().contains(&s) {
+        if inc.is_empty() || !self.segs.contains(&s) {
             return Err(Refused::Failed);
         }
         let at = self.subsegment_point(s);
@@ -277,7 +284,11 @@ impl Complex {
             .filter(|t| t.contains(&s[0]) && t.contains(&s[1]))
             .collect();
         let seed = self.tet_with(|v| v.contains(&s[0]) && v.contains(&s[1]))?;
-        self.insert(at, seed, &open)?;
+        let x = self.insert(at, seed, &open)?;
+        // The two halves of `s` are the subsegments now; no other split moves an outline.
+        self.segs.remove(&s);
+        self.segs.insert(key2(s[0], x));
+        self.segs.insert(key2(s[1], x));
         Ok(Steiner { at, tag })
     }
 
@@ -308,7 +319,10 @@ impl Complex {
                         Some((i, key3(w)))
                     })
                     .collect();
-            match self.store.insert_on_walls(at, seed, &open) {
+            match self
+                .store
+                .insert_on_walls_with(at, seed, &open, &self.walls)
+            {
                 Ok(fan) => break (fan, owner),
                 Err(Walled::Coincident(_)) => return Err(Refused::Coincident),
                 Err(Walled::Refused(e)) => {
@@ -333,6 +347,12 @@ impl Complex {
                 Err(Walled::Inserted(_)) => return Err(Refused::Failed),
             }
         };
+        // The kept wall set follows the store: the open walls leave it, the fan joins.
+        for &w in &open {
+            self.walls.remove(&key3(w));
+        }
+        self.walls
+            .extend(fan.replaced.iter().map(|&(_, t)| key3(t)));
         // Each open wall leaves its patch; each new wall joins the patch of the open wall it replaced.
         for &(i, w) in &owner {
             self.patches[i].triangles.retain(|&t| key3(to_u32(t)) != w);
@@ -375,7 +395,7 @@ impl Complex {
     /// (`Elsewhere`, and the caller splits the subsegment).
     pub(crate) fn split_subfacet(&mut self, f: [u32; 3]) -> Result<Steiner, Refused> {
         match self.hypotenuse(f) {
-            Some(h) if !self.subsegments().contains(&h) => self.split_at(f, Some(h)),
+            Some(h) if !self.segs.contains(&h) => self.split_at(f, Some(h)),
             _ => self.split_at(f, None),
         }
     }
@@ -385,7 +405,7 @@ impl Complex {
     /// every tet around `e`, as the split of a subsegment is (step 4). `e` is no subsegment. The refusals are
     /// [`Complex::split_subfacet`]'s, with the midpoint for the circumcentre.
     pub(crate) fn split_edge(&mut self, f: [u32; 3], e: [u32; 2]) -> Result<Steiner, Refused> {
-        if !(f.contains(&e[0]) && f.contains(&e[1])) || self.subsegments().contains(&e) {
+        if !(f.contains(&e[0]) && f.contains(&e[1])) || self.segs.contains(&e) {
             return Err(Refused::Failed);
         }
         self.split_at(f, Some(e))
@@ -423,8 +443,9 @@ impl Complex {
             return Err(Refused::Coincident);
         }
         let mut hit: Vec<[u32; 2]> = self
-            .subsegments()
-            .into_iter()
+            .segs
+            .iter()
+            .copied()
             .filter(|&s| {
                 let [pa, pb] = s.map(|v| self.pt(v));
                 dot(sub(c, pa), sub(c, pb)) < 0.
@@ -440,7 +461,7 @@ impl Complex {
             .find(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))
             .ok_or(Refused::Failed)?;
         let tag = patch.tag.clone();
-        let subs = self.subsegments();
+        let subs = &self.segs;
         let open: Vec<[u32; 3]> = if let Some(e) = edge {
             self.store
                 .tris

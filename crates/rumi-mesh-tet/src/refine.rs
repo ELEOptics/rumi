@@ -249,9 +249,6 @@ struct Driver {
     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
     exc_nodes: HashSet<u32>,
     exc_segs: HashSet<[u32; 2]>,
-    /// The subsegments and the subfacets (sorted node ids), rebuilt after each boundary split.
-    segs: HashSet<[u32; 2]>,
-    walls: HashSet<[u32; 3]>,
     seg_q: Vec<[u32; 2]>,
     seg_in: HashSet<[u32; 2]>,
     facet_q: Vec<[u32; 3]>,
@@ -266,7 +263,7 @@ impl Driver {
     /// The state before the first item: the walls and subsegments of `recovered`, nothing queued.
     fn new(recovered: &Recovered, bound: f64, max_edge: Option<f64>, max_nodes: usize) -> Self {
         let (exc_nodes, exc_segs) = input_exception(recovered);
-        let mut d = Driver {
+        Driver {
             c: Complex::new(recovered),
             exc_nodes,
             exc_segs,
@@ -274,26 +271,17 @@ impl Driver {
             max_edge,
             max_nodes,
             steiner: Vec::new(),
-            segs: HashSet::new(),
-            walls: HashSet::new(),
             seg_q: Vec::new(),
             seg_in: HashSet::new(),
             facet_q: Vec::new(),
             facet_in: HashSet::new(),
             tet_q: Vec::new(),
             interior: None,
-        };
-        d.refresh_walls();
-        d
+        }
     }
 
     fn pt(&self, v: u32) -> V3 {
         xyz(&self.c.store.tri.points[v as usize])
-    }
-
-    fn refresh_walls(&mut self) {
-        self.segs = self.c.subsegments();
-        self.walls = self.c.store.tris.iter().map(|&t| sorted3(t)).collect();
     }
 
     fn push_seg(&mut self, s: [u32; 2]) {
@@ -340,14 +328,14 @@ impl Driver {
             }
             for i in 0..4 {
                 let f = crate::flip::facet(v, i);
-                if self.walls.contains(&f) {
+                if self.c.walls.contains(&f) {
                     self.push_facet(f);
                 }
             }
             for i in 0..4 {
                 for j in i + 1..4 {
                     let s = [v[i].min(v[j]), v[i].max(v[j])];
-                    if self.segs.contains(&s) {
+                    if self.c.segs.contains(&s) {
                         self.push_seg(s);
                     }
                 }
@@ -384,8 +372,10 @@ impl Driver {
             }
             ring
         };
-        flatten(&mut self.c.store, &mut self.c.patches, Some(ring));
-        self.refresh_walls();
+        // The flips swap walls and keep every outline, so only the wall set is rebuilt, and only when one flipped.
+        if flatten(&mut self.c.store, &mut self.c.patches, Some(ring)) > 0 {
+            self.c.walls = self.c.store.tris.iter().map(|&t| sorted3(t)).collect();
+        }
         self.push_around(x);
     }
 
@@ -443,7 +433,7 @@ impl Driver {
                 let t = &tri.tets[id as usize];
                 for i in 0..4 {
                     let n = t.adj[i];
-                    if !outside[n as usize] && !self.walls.contains(&crate::flip::facet(t.v, i)) {
+                    if !outside[n as usize] && !self.c.walls.contains(&crate::flip::facet(t.v, i)) {
                         outside[n as usize] = true;
                         stack.push(n);
                     }
@@ -456,7 +446,7 @@ impl Driver {
 
     /// Split subsegment `s` when it still is one. Whether a point went in.
     fn split_seg(&mut self, s: [u32; 2]) -> Result<bool, TetError> {
-        if !self.segs.contains(&s) {
+        if !self.c.segs.contains(&s) {
             return Ok(false);
         }
         self.room()?;
@@ -529,7 +519,7 @@ impl Driver {
     /// Split subfacet `f` (spec step 5): at its circumcentre, else the subsegments that are in the way. Whether a
     /// point went in. `depth` bounds the walls a blocked split tries (one level).
     fn split_facet(&mut self, f: [u32; 3], depth: usize) -> Result<bool, TetError> {
-        if !self.walls.contains(&f) {
+        if !self.c.walls.contains(&f) {
             return Ok(false);
         }
         self.room()?;
@@ -585,7 +575,7 @@ impl Driver {
                 len(a).total_cmp(&len(b))
             })
             .expect("three edges");
-        if self.segs.contains(&e) {
+        if self.c.segs.contains(&e) {
             return self.split_seg(e);
         }
         self.room()?;
@@ -611,7 +601,7 @@ impl Driver {
     fn split_walls(&mut self, walls: Vec<[u32; 3]>) -> Result<bool, TetError> {
         let mut any = false;
         for g in walls {
-            if self.walls.contains(&g) && self.facet_encroached(g) {
+            if self.c.walls.contains(&g) && self.facet_encroached(g) {
                 any |= self.split_facet(g, 1)?;
             }
         }
@@ -619,14 +609,14 @@ impl Driver {
     }
 
     fn take_seg(&mut self, s: [u32; 2]) -> Result<(), TetError> {
-        if self.segs.contains(&s) && self.seg_encroached(s) {
+        if self.c.segs.contains(&s) && self.seg_encroached(s) {
             self.split_seg(s)?;
         }
         Ok(())
     }
 
     fn take_facet(&mut self, f: [u32; 3]) -> Result<(), TetError> {
-        if self.walls.contains(&f) && self.facet_encroached(f) {
+        if self.c.walls.contains(&f) && self.facet_encroached(f) {
             self.split_facet(f, 0)?;
         }
         Ok(())
@@ -657,7 +647,7 @@ impl Driver {
             y: Length::new(centre[1]),
             z: Length::new(centre[2]),
         };
-        match self.c.store.insert_walled(at, id as TetId, &self.segs) {
+        match self.c.store.insert_walled(at, id as TetId, &self.c.segs) {
             Walled::Inserted(x) => {
                 self.interior = None;
                 self.push_around(x);
@@ -729,12 +719,12 @@ impl Driver {
 
     /// Queue every subsegment, subfacet and bad tet of the store.
     fn seed(&mut self) {
-        let mut segs: Vec<[u32; 2]> = self.segs.iter().copied().collect();
+        let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
         segs.sort_unstable();
         for s in segs {
             self.push_seg(s);
         }
-        let mut walls: Vec<[u32; 3]> = self.walls.iter().copied().collect();
+        let mut walls: Vec<[u32; 3]> = self.c.walls.iter().copied().collect();
         walls.sort_unstable();
         for f in walls {
             self.push_facet(f);
@@ -1230,16 +1220,45 @@ mod tests {
         let mut d = driver(&r);
         let f = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
         let crossed = [11, 12]; // the outline subsegment (40, 20)-(40, 40) at z = 10
-        let segs = d.segs.clone();
+        let segs = d.c.segs.clone();
         assert!(!f.contains(&crossed[0]) || !f.contains(&crossed[1]));
         assert!(d.split_crossed(f, crossed).expect("it splits"));
         assert_eq!(d.steiner.len(), 1);
         assert_eq!(d.steiner[0].at, pt(22., 10., 10.));
         assert_eq!(d.steiner[0].tag, "top");
         assert!(
-            segs.iter().all(|s| d.segs.contains(s)),
+            segs.iter().all(|s| d.c.segs.contains(s)),
             "a subsegment was split"
         );
+    }
+
+    // oracle: property: the kept sets are what a rebuild from the patches and the walls gives. The slab's outline
+    // subsegments are split, then the subfacets (circumcentre, then edge splits), and after each split the subsegments
+    // `Driver` keeps equal `Complex::subsegments` and its wall set equals every triangle of the store.
+    #[test]
+    fn the_kept_subsegment_and_wall_sets_equal_a_rebuild_after_boundary_splits() {
+        let r = recover(&slab(), &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let rebuilt = |d: &Driver| -> HashSet<[u32; 3]> {
+            d.c.store.tris.iter().map(|&t| sorted3(t)).collect()
+        };
+        let mut segs: Vec<[u32; 2]> = d.c.segs.iter().copied().collect();
+        segs.sort_unstable();
+        let mut splits = 0;
+        for s in segs.into_iter().step_by(3).take(5) {
+            splits += usize::from(d.split_seg(s).expect("it splits"));
+            assert_eq!(d.c.segs, d.c.subsegments());
+            assert_eq!(d.c.walls, rebuilt(&d));
+        }
+        for _ in 0..6 {
+            let mut walls: Vec<[u32; 3]> = d.c.walls.iter().copied().collect();
+            walls.sort_unstable();
+            let f = walls[walls.len() / 2];
+            splits += usize::from(d.split_facet(f, 1).expect("it splits"));
+            assert_eq!(d.c.segs, d.c.subsegments());
+            assert_eq!(d.c.walls, rebuilt(&d));
+        }
+        assert!(splits >= 6, "the fixture splits {splits} times");
     }
 
     fn pinned() -> SurfaceMesh {
@@ -1320,7 +1339,7 @@ mod tests {
         let s = slab();
         let r = recover(&s, &[]).expect("the slab recovers");
         let mut d = driver(&r);
-        let mut walls: Vec<[u32; 3]> = d.walls.iter().copied().collect();
+        let mut walls: Vec<[u32; 3]> = d.c.walls.iter().copied().collect();
         walls.sort_unstable();
         assert!(walls.iter().all(|&f| !d.facet_encroached(f)));
         let before = d.c.store.tri.points.len();
@@ -1339,14 +1358,14 @@ mod tests {
         let mut d = driver(&r);
         let hit = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
         let spared = triangle_at(&r, "top", [(20., 40.), (24., 20.), (19., 20.2)]);
-        assert!(d.walls.contains(&hit) && d.facet_encroached(hit));
-        assert!(d.walls.contains(&spared) && !d.facet_encroached(spared));
+        assert!(d.c.walls.contains(&hit) && d.facet_encroached(hit));
+        assert!(d.c.walls.contains(&spared) && !d.facet_encroached(spared));
         assert!(d.split_walls(vec![hit, spared]).expect("it splits"));
         assert_eq!(d.steiner.len(), 1);
         assert_eq!(d.steiner[0].tag, "top");
         assert_eq!(d.steiner[0].at.z, Length::new(1.));
-        assert!(!d.walls.contains(&hit));
-        assert!(d.walls.contains(&spared));
+        assert!(!d.c.walls.contains(&hit));
+        assert!(d.c.walls.contains(&spared));
     }
 
     // oracle: closed-form: the square (0, 0), (4, 0), (4, 4), (0, 4): the segment from (2, 2) to (6, 6) leaves it exactly at
