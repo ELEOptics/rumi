@@ -2746,35 +2746,54 @@ impl Solid<'_> {
                 }
                 Ok(pcs)
             };
-            // The last end meets the first start, as a gap in mm round the surface.
-            let closure = |pcs: &[Curve2D]| -> Result<(f64, [f64; 2]), Error> {
+            // Each end meets the next start (the last the first), as a gap in mm round the surface: the largest,
+            // and the index of the trim whose end it is.
+            let closure = |pcs: &[Curve2D]| -> Result<(f64, [f64; 2], usize), Error> {
                 let at = |c: &Curve2D, end: bool| {
                     let (a, z) = c.domain();
                     c.evaluate(if end { z } else { a }).map_err(nurbs)
                 };
                 let (s0, e1) = (at(&pcs[0], false)?, at(&pcs[pcs.len() - 1], true)?);
+                let mut gap: f64 = 0.0;
+                let mut worst = pcs.len() - 1;
+                for k in 0..pcs.len() {
+                    let (e, s) = if k + 1 == pcs.len() {
+                        (e1, s0)
+                    } else {
+                        (at(&pcs[k], true)?, at(&pcs[k + 1], false)?)
+                    };
+                    let r = match q.shape {
+                        Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
+                        // A cone's `v` is the height along the axis, so its radius there is `r + v tan(half)`.
+                        Shape::Cone(r, half) => r.value() + s.y.value() * half.value().tan(),
+                        Shape::Torus(major, minor) => {
+                            major.value() + minor.value() * s.y.value().cos()
+                        }
+                        Shape::Plane => unreachable!("periodic_trims runs off a plane"),
+                    };
+                    // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
+                    // A loop that closes at a pole or apex meets there at any `u`: `insert_pole_trims` adds the
+                    // `Singular` trim across the difference (a sphere octant, whose pole is a vertex of the loop).
+                    let at_pole =
+                        has_pole(q) && q.lateral(trims[k].4[1]) <= COINCIDENT.length().value();
+                    let du = if at_pole {
+                        0.0
+                    } else {
+                        e.x.value() - s.x.value()
+                    };
+                    let g = (r * du).hypot(q.v_scale() * (e.y.value() - s.y.value()));
+                    if g > gap {
+                        (gap, worst) = (g, k);
+                    }
+                }
                 let r = match q.shape {
                     Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
-                    // A cone's `v` is the height along the axis, so its radius there is `r + v tan(half)`.
                     Shape::Cone(r, half) => r.value() + s0.y.value() * half.value().tan(),
                     Shape::Torus(major, minor) => {
                         major.value() + minor.value() * s0.y.value().cos()
                     }
                     Shape::Plane => unreachable!("periodic_trims runs off a plane"),
                 };
-                // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
-                // A loop that closes at a pole or apex meets there at any `u`: `insert_pole_trims` adds the
-                // `Singular` trim across the difference (a sphere octant, whose pole is a vertex of the loop).
-                let at_pole = has_pole(q)
-                    && trims
-                        .last()
-                        .is_some_and(|t| q.lateral(t.4[1]) <= COINCIDENT.length().value());
-                let du = if at_pole {
-                    0.0
-                } else {
-                    e1.x.value() - s0.x.value()
-                };
-                let gap = (r * du).hypot(q.v_scale() * (e1.y.value() - s0.y.value()));
                 // A loop with a synthesised seam sits on the knot range's ends, so its pcurves stay in the range: one
                 // that leaves it (a rim that turns the other way from the near end) is a period off the patch
                 // though its end meets its start. Count the excursion as a gap, so the far end is tried. (Any other
@@ -2793,13 +2812,17 @@ impl Solid<'_> {
                         out = out.max(lo - x).max(x - hi);
                     }
                 }
-                Ok((gap.max(r * out), [s0.x.value(), s0.y.value()]))
+                // An excursion past the range is the last trim's, as before.
+                if r * out > gap {
+                    (gap, worst) = (r * out, pcs.len() - 1);
+                }
+                Ok((gap, [s0.x.value(), s0.y.value()], worst))
             };
             // A loop that starts on a seam, or on a reversed rim, has no previous end to start from: the
             // unhinted fit starts at the near end of the knot range, and a pcurve cannot leave the range, so
             // a rim that turns the other way closes only from the far end. Try both.
             let mut pcs = chain(self, None)?;
-            let (mut gap, start) = closure(&pcs)?;
+            let (mut gap, start, mut worst) = closure(&pcs)?;
             if gap > self.bounded_limit() {
                 let far = if start[0] - lo < hi - start[0] {
                     hi
@@ -2807,14 +2830,14 @@ impl Solid<'_> {
                     lo
                 };
                 let again = chain(self, Some([far, start[1]]))?;
-                let (g2, _) = closure(&again)?;
+                let (g2, _, w2) = closure(&again)?;
                 if g2 < gap {
-                    (pcs, gap) = (again, g2);
+                    (pcs, gap, worst) = (again, g2, w2);
                 }
             }
             if gap > self.closure_limit() {
-                // The loop closes only within `gap`: widen the edge where it fails to close, its last trim's.
-                if let Some(&(_, eid, ..)) = trims.last() {
+                // The loop closes only within `gap`: widen the edge of the trim whose end fails to meet the next.
+                if let Some(&(_, eid, ..)) = trims.get(worst) {
                     self.b.widen_edge(eid, DistTol::new(Length::new(gap)));
                 }
             }
@@ -4002,7 +4025,12 @@ END-ISO-10303-21;
     /// `#base+1..#base+9` and the curve `#base`. Its knots (0, .2, .5, .8, 1) are not uniform in angle, so the
     /// reader classifies it as no horizontal run and fits it.
     fn exact_rim(base: u32, r: f64, z: f64) -> String {
-        let pts = [
+        exact_rim_from(base, r, z, 0)
+    }
+
+    /// `exact_rim` starting `half_turns` half turns on: the same circle from angle `pi * half_turns`.
+    fn exact_rim_from(base: u32, r: f64, z: f64, half_turns: usize) -> String {
+        let mut pts = [
             (r, 0.0),
             (r, r),
             (0.0, r),
@@ -4013,6 +4041,8 @@ END-ISO-10303-21;
             (r, -r),
             (r, 0.0),
         ];
+        pts[..8].rotate_left(4 * (half_turns % 2));
+        pts[8] = pts[0];
         let mut s = String::new();
         for (i, (x, y)) in pts.iter().enumerate() {
             s += &format!(
@@ -4083,6 +4113,33 @@ END-ISO-10303-21;
             );
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
         passes("periodic seam loop", &m.solids[0].brep);
+    }
+
+    #[test]
+    fn a_mid_loop_discontinuity_widens_its_edge() {
+        // oracle: ADR-0045 (plan #2051 O3, CR #2123): a fitted periodic loop that cannot close widens its edge
+        // and never panics the checker, wherever in the loop the discontinuity sits. Fixture: the closed shell of
+        // `periodic_seam_first_loop_closes` whose top rim starts at angle pi (its vertex at (-10, 0, 5)) and whose
+        // seam is the chord from (10, 0, 0) to it, off the cylinder: the break is mid-loop, not last-to-first.
+        let base = seamless_cylinder_step();
+        let step = base
+            .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim_from(210, 10.0, 5.0, 1))
+            .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
+            .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
+                #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
+                #66 = VECTOR('',#67,1.);\n#67 = DIRECTION('',(-0.9701425001453319,0.,0.24253562503633297));")
+            .replace("#51 = CARTESIAN_POINT('',(10.,0.,5.));", "#51 = CARTESIAN_POINT('',(-10.,0.,5.));")
+            .replace("(#121,#124),#72", "(#121),#72")
+            .replace(
+                "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                 #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+            );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.solids.len(), 1);
+        assert!(!m.solids[0].widened.is_empty(), "the loop widens an edge");
     }
 
     #[test]
