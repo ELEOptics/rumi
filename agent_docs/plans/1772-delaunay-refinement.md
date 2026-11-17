@@ -346,6 +346,8 @@ Proves: O3
 - 2026-11-15 headless: CR [#2108] accepted through [#2112] (option A, the user's): fix item [#2113] (coplanar encroacher flips over its patch, then a recheck; spec E4-08 step 4) added to M2 before [#1878], [#1878] After it and unblocked (row: CR triage; an approved spec, a Core tolerance and M2 scope, the user's, on [#2112]).
 - 2026-11-15 headless: [#2110] done, no code change: `triplet_barrel` is no livelock but grows without converging (13588 nodes at 900 s against Gmsh's 8672, ~10 nodes/s late) at O(mesh) cost per attempt (`insert_on_walls` ~55%, `Complex::subsegments` rebuilt per split ~20%); Cooke Lens 1 alone ends `NodeCap { nodes: 5329, max_nodes: 5328 }` in 17 s (release) and 312 s (debug), queues still full, no `orient3d` panic. Fix item [#2116] (local per-attempt cost) added to M2; [#1789] After [#2113] and [#2116] (row: Split, CR triage, commit order, wave dispatch). Lens 1 at the cap fires kill row AB / R6 (armed since CR [#1943]; CR [#2108] is a CR on the encroachment rule): escalated, the answer is the user's (row: deviating from this roadmap, the user's).
 - 2026-11-16 [#2117] (user): continue
+- 2026-11-16 headless: [#2116] done: the subsegment and wall sets are kept on `Complex` and `insert_on_walls_with` finds its tets by adjacency; `triplet_barrel` (release) reaches 8402 nodes at 30 s ([#2110]: ~150 s) and 16489 at 900 s ([#2110]: 13588), still growing, so the cascade remains, not the cost; the worker names whole-mesh scans still left (`flatten`'s `interior_edges`, `split_at`'s tet scan, the patch lookups) (row: wave dispatch, commit order).
+- 2026-11-16 headless: [#2113]'s worker returned CR [#2119]: `recover` snaps wall nodes onto their plane, so a coplanar encroacher can only be a rounding-flat sliver, and on a convex hull wall `flatten` cannot flip it (0 flips on a pyramid fixture); proposed: classify [#2104]'s encroachers before the fix. [#2113] parked on it; escalated, because it reorders the user's option A on [#2112] (row: CR triage is the orchestrator's, but plan scope and an approved spec are the user's).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -471,3 +473,4 @@ Proves: O3
 [#2113]: https://github.com/ELEOptics/rumi/issues/2113
 [#2116]: https://github.com/ELEOptics/rumi/issues/2116
 [#2117]: https://github.com/ELEOptics/rumi/issues/2117
+[#2119]: https://github.com/ELEOptics/rumi/issues/2119
