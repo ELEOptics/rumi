@@ -260,6 +260,7 @@ struct MassRecord {
 struct MassVolume {
     area: f64,
     volume: f64,
+    centroid: [f64; 3],
 }
 
 /// What one solid's mesh gave: the whole mesh, and per face (by index) its area, nodes and triangles.
@@ -465,18 +466,6 @@ fn q3_print() {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct MassFull {
-    volumes: Vec<MassVolumeFull>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MassVolumeFull {
-    area: f64,
-    volume: f64,
-    centroid: [f64; 3],
-}
-
 /// Area, volume, centroid of one solid's `rumi_brep::mass::properties`, or why it failed.
 fn mass_of(brep: &Brep) -> Result<[f64; 5], String> {
     let solid = brep.solid_ids().next().ok_or("solid has no id")?;
@@ -491,7 +480,7 @@ fn mass_of(brep: &Brep) -> Result<[f64; 5], String> {
 }
 
 /// `fixtures.rs`'s residual: the largest of `|got - want| / max(1, |want|)` over area, volume and the centroid.
-fn residual(got: &[f64; 5], want: &MassVolumeFull) -> f64 {
+fn residual(got: &[f64; 5], want: &MassVolume) -> f64 {
     let w = [
         want.area,
         want.volume,
@@ -525,7 +514,7 @@ fn mass_print() {
         .ratio()
         .value();
         let bytes = std::fs::read(dir.join(format!("{stem}.step"))).unwrap();
-        let record: MassFull = serde_json::from_str(
+        let record: MassRecord = serde_json::from_str(
             &std::fs::read_to_string(dir.join(format!("{stem}.mass.json"))).unwrap(),
         )
         .unwrap();
@@ -543,19 +532,22 @@ fn mass_print() {
         let (Ok(fm), Ok(tm)) = (&free.0, &today.0) else {
             continue;
         };
+        let mut free: Vec<&MassVolume> = record.volumes.iter().collect();
         for k in 0..fm.solids.len().min(tm.solids.len()) {
             let (gf, gt) = (mass_of(&fm.solids[k].brep), mass_of(&tm.solids[k].brep));
-            // The OCCT volume nearest today's result, else the seam-free one's (a mass record is not in solid order).
-            let basis = gt.as_ref().or(gf.as_ref()).ok();
-            let Some(want) = basis.and_then(|g| {
-                record
-                    .volumes
-                    .iter()
-                    .min_by(|a, b| residual(g, a).total_cmp(&residual(g, b)))
-            }) else {
-                println!("{name} / solid {k}: no result to match an OCCT volume against");
+            // The free OCCT volume nearest today's result (a mass record is not in solid order), taken one to one as
+            // `fixtures.rs` does. Without today's result there is nothing to match against.
+            let Some(g) = gt.as_ref().ok() else {
+                println!("{name} / solid {k}: no today result");
                 continue;
             };
+            let Some(at) = (0..free.len())
+                .min_by(|&a, &b| residual(g, free[a]).total_cmp(&residual(g, free[b])))
+            else {
+                println!("{name} / solid {k}: no OCCT volume left to match");
+                continue;
+            };
+            let want = free.remove(at);
             let verdict = |g: &Result<[f64; 5], String>| match g {
                 Err(why) => format!("FAILED: {why}"),
                 Ok(g) => {
