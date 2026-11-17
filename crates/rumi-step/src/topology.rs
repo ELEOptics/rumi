@@ -892,8 +892,7 @@ fn solid(
         Some(h) => s.b.heal(h)?,
         None => HealReport::default(),
     };
-    let mut widened = s.b.widened();
-    widened.sort_by(|a, b| b.to.partial_cmp(&a.to).unwrap_or(std::cmp::Ordering::Equal));
+    let widened = s.b.widened();
     if heal.is_some() {
         report.widened = widened.clone();
     }
@@ -3803,6 +3802,17 @@ END-ISO-10303-21;
         let none = cap_declaring(MM, None, "10", "");
         let m = read(none.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
         assert_eq!(m.solids[0].declared, None);
+    }
+
+    #[test]
+    fn solid_lists_widenings_largest_first() {
+        // oracle: property. `solid()` takes `BrepBuilder::widened` as it is, so a fixture with several
+        // widened entries lists them in non-increasing `to` order.
+        let f = cap_declaring(INCH, Some("0.002"), "10.0001", "");
+        let m = read(f.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("reads");
+        let w = &m.solids[0].widened;
+        assert!(w.len() >= 2, "needs two entries to order: {w:?}");
+        assert!(w.windows(2).all(|p| p[0].to >= p[1].to), "{w:?}");
     }
 
     #[test]
