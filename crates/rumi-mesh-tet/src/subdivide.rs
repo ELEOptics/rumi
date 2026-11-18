@@ -7,7 +7,7 @@
 //! node Delaunay, in the patch's plane too (the flood makes it the in-plane Delaunay triangulation when nothing
 //! encroaches a subfacet), so no flip follows.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
@@ -46,7 +46,7 @@ pub(crate) struct Complex {
     /// For each patch (same index), the plane of the input wall it came from: a point on it and the unit normal, fixed
     /// when the complex is made. A split point is projected onto it, so rounding does not compound from generation to
     /// generation as it does in the plane of the wall's own nodes.
-    planes: Vec<Option<(V3, V3)>>,
+    pub(crate) planes: Vec<Option<(V3, V3)>>,
     /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, not rebuilt from the patches.
     pub(crate) segs: HashSet<[u32; 2]>,
     /// The walls (sorted node ids): `store.tris` as a set, kept across the splits.
@@ -128,7 +128,7 @@ impl Complex {
 
     /// The plane of patch `i` as it stands: through its triangle of the largest area (the best conditioned), `None` for
     /// a patch with no triangle of area.
-    fn input_plane(&self, i: usize) -> Option<(V3, V3)> {
+    pub(crate) fn input_plane(&self, i: usize) -> Option<(V3, V3)> {
         self.patches[i]
             .triangles
             .iter()
@@ -162,20 +162,45 @@ impl Complex {
         xyz(&self.store.tri.points[v as usize])
     }
 
+    /// The edges used by exactly one triangle of `patch`, sorted node pairs.
+    fn outline(patch: &RecoveredPatch) -> BTreeSet<[u32; 2]> {
+        let mut uses: BTreeMap<[u32; 2], usize> = BTreeMap::new();
+        for t in &patch.triangles {
+            let t = to_u32(*t);
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *uses.entry(key2(a, b)).or_default() += 1;
+            }
+        }
+        uses.into_iter()
+            .filter(|&(_, n)| n == 1)
+            .map(|(e, _)| e)
+            .collect()
+    }
+
     /// The subsegments: edges used by exactly one triangle of their patch, sorted node pairs.
     pub(crate) fn subsegments(&self) -> HashSet<[u32; 2]> {
-        let mut all = HashSet::new();
-        for patch in &self.patches {
-            let mut uses: BTreeMap<[u32; 2], usize> = BTreeMap::new();
-            for t in &patch.triangles {
-                let t = to_u32(*t);
-                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                    *uses.entry(key2(a, b)).or_default() += 1;
-                }
+        self.patches.iter().flat_map(Self::outline).collect()
+    }
+
+    /// Bring the kept sets up to date after in-plane flips and wall swaps changed the patches (`before` being the
+    /// patches as they stood): the walls and subsegments are rebuilt, and the plane of a patch whose outline moved (a
+    /// same-tag diagonal swap puts a new diagonal into two patches) is taken again. Returns the subsegments that went
+    /// and the ones that came, for the caller's own sets over them.
+    pub(crate) fn rebuilt_after_flips(
+        &mut self,
+        before: &[RecoveredPatch],
+    ) -> (Vec<[u32; 2]>, Vec<[u32; 2]>) {
+        self.walls = self.store.tris.iter().map(|&t| key3(t)).collect();
+        let segs = self.subsegments();
+        let gone = self.segs.difference(&segs).copied().collect();
+        let came = segs.difference(&self.segs).copied().collect();
+        self.segs = segs;
+        for (i, old) in before.iter().enumerate() {
+            if Self::outline(old) != Self::outline(&self.patches[i]) {
+                self.planes[i] = self.input_plane(i);
             }
-            all.extend(uses.into_iter().filter(|&(_, n)| n == 1).map(|(e, _)| e));
         }
-        all
+        (gone, came)
     }
 
     /// The patches with a triangle on the edge `s`, with that triangle.

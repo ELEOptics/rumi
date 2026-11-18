@@ -372,9 +372,16 @@ impl Driver {
             }
             ring
         };
-        // The flips swap walls and keep every outline, so only the wall set is rebuilt, and only when one flipped.
+        // The in-plane flips keep every outline, but a same-tag diagonal swap that `settle` makes (CR #1950) puts a new
+        // diagonal into two patches: the kept sets are rebuilt when anything flipped.
+        let before = self.c.patches.clone();
         if flatten(&mut self.c.store, &mut self.c.patches, Some(ring)) > 0 {
-            self.c.walls = self.c.store.tris.iter().map(|&t| sorted3(t)).collect();
+            let (gone, came) = self.c.rebuilt_after_flips(&before);
+            // A subsegment of the exception that a swap removed passes it to the subsegments that replace it.
+            let lost = gone.iter().filter(|e| self.exc_segs.remove(*e)).count();
+            if lost > 0 {
+                self.exc_segs.extend(came);
+            }
         }
         self.push_around(x);
     }
@@ -1463,6 +1470,62 @@ mod tests {
                     p.tag
                 );
             }
+        }
+    }
+
+    /// A prism over the quadrilateral (0, 0), (10, 0), (9, 4), (1, 3) mm, 1 mm high. Its bottom is two single-triangle
+    /// patches of one tag on the diagonal 0-2, with the corner 2 at z = 0.05 so the quad is bent (the bottom hull's
+    /// diagonal is 1-3); its top is two triangles on the diagonal 4-6 and its sides are one patch.
+    fn bent_prism() -> SurfaceMesh {
+        let q = [(0., 0.), (10., 0.), (9., 4.), (1., 3.)];
+        let mut nodes: Vec<Point3> = q
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| pt(x, y, if i == 2 { 0.05 } else { 0. }))
+            .collect();
+        nodes.extend(q.iter().map(|&(x, y)| pt(x, y, 1.)));
+        let mut side = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            side.push([i, j, j + 4]);
+            side.push([i, j + 4, i + 4]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), vec![[4, 5, 6], [4, 6, 7]]),
+                ("bottom".to_string(), vec![[0, 2, 1], [0, 3, 2]]),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec!["top".into(), "bottom".into(), "side".into()]],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: property: CR #1950's same-tag diagonal swap (restore.rs) changes a patch outline, so a `flatten` that
+    // swaps one leaves the kept sets stale unless they are rebuilt. `recover` leaves the bent bottom's two walls on the
+    // diagonal 0-2 with one face that is not locally Delaunay; the split of the side edge 0-4 makes `flatten` flip in
+    // the top, whose `settle` swaps the bottom's diagonal to 1-3. The subsegments equal a rebuild, the exception's
+    // subsegments are among them, and the planes of the two swapped patches are those of their new triangles.
+    #[test]
+    fn the_kept_sets_equal_a_rebuild_after_a_same_tag_diagonal_swap() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        let bottom: Vec<usize> = (0..d.c.patches.len())
+            .filter(|&i| d.c.patches[i].tag == "bottom")
+            .collect();
+        let has = |d: &Driver, e: [u32; 2]| d.c.subsegments().contains(&e);
+        assert!(has(&d, [0, 2]) && !has(&d, [1, 3]), "the diagonal 0-2");
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(
+            has(&d, [1, 3]) && !has(&d, [0, 2]),
+            "the fixture's flatten swaps the bottom's diagonal"
+        );
+        assert_eq!(d.c.segs, d.c.subsegments());
+        assert!(d.exc_segs.is_subset(&d.c.segs));
+        for i in bottom {
+            assert_eq!(d.c.planes[i], d.c.input_plane(i));
         }
     }
 }
