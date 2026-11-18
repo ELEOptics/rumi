@@ -21,7 +21,7 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
   domain is the angle (or height) range given, exact at the knots only. Bad input is `Error::Analytic`.
 - `Surface::{plane, cylinder, sphere}`, `Surface::analytic()` -> `Analytic`, `Surface::poles()` -> `Pole` (`src/own.rs`, spec
   E1-06 Surface row): analytic kinds inside `Surface`, parametrised as ISO 10303-42 does (angle in radians, length or
-  latitude), closed-form `evaluate` and `partials` inside the box only (`OutOfDomain` outside). `domains`, `spans`,
+  latitude), closed-form `evaluate` and `partials` inside the box; a parameter within `KNOT_ROUND_OFF` of an end is taken as that end, as a patch does (`basis.rs`'s `span_index`), and `OutOfDomain` is beyond. `domains`, `spans`,
   `degrees` and `is_rational` answer as the patch each replaces. `poles()` returns the sphere's `v = +-pi/2` rows when
   the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `invert` is closed form on the plane, cylinder and sphere (next bullet).
 - `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point. On the plane, cylinder and sphere it is
