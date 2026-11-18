@@ -196,3 +196,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-17 headless: backlog #2212 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-17 headless: backlog #2213 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 headless: review M1 round 3 (0 blocking, 1 backlog); backlog #2215 into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-18 #2216 (user): continue
