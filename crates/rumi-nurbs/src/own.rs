@@ -1,10 +1,12 @@
-//! Analytic surface kinds inside [`Surface`] (spec E1-06, Surface row): plane, cylinder and
-//! sphere in their own parameters, with closed-form `evaluate` and `partials`.
+//! Analytic surface kinds inside [`Surface`] (spec E1-06, Surface row): plane, cylinder, cone,
+//! sphere and torus in their own parameters, with closed-form `evaluate` and `partials`.
 //!
 //! A kind is stored over a box and keeps the patch it replaces, so `domains`, `spans`, `degrees`
 //! and `is_rational` answer as that patch and every consumer runs unchanged.
 
-use crate::analytic::{Frame, axes, cylinder_patch, sphere_patch};
+use crate::analytic::{
+    Frame, apex_cone_patch, axes, cone_patch, cylinder_patch, sphere_patch, torus_patch,
+};
 use crate::{Error, Surface};
 use rumi_core::Error as CoreError;
 use rumi_core::tolerance::{COINCIDENT, KNOT_ROUND_OFF};
@@ -26,12 +28,32 @@ pub enum Analytic {
         /// The radius.
         radius: Length,
     },
+    /// `o + (r + v tan a)(cos u x + sin u y) + v z`: `u` the angle, `v` the height; `radius` 0 puts
+    /// the apex at the origin (`v = 0`).
+    Cone {
+        /// Origin and axes; the axis is `z_axis`.
+        frame: Frame,
+        /// The radius at height 0; 0 for an apex cone.
+        radius: Length,
+        /// The half angle `a` between the axis and a generator.
+        half_angle: Param,
+    },
     /// `o + r (cos v (cos u x + sin u y) + sin v z)`: `u` the longitude, `v` the latitude.
     Sphere {
         /// Origin and axes; the poles lie on `z_axis`.
         frame: Frame,
         /// The radius.
         radius: Length,
+    },
+    /// `o + (R + r cos v)(cos u x + sin u y) + r sin v z`: `u` the angle about the axis, `v` the
+    /// tube angle.
+    Torus {
+        /// Origin and axes; the axis is `z_axis`.
+        frame: Frame,
+        /// The major radius `R`, axis to tube centre.
+        major: Length,
+        /// The minor radius `r`, the tube's.
+        minor: Length,
     },
 }
 
@@ -120,6 +142,55 @@ impl Surface {
         ))
     }
 
+    /// A cone about the frame's z axis: radius `radius` at height 0, growing by `tan(half_angle)`
+    /// per unit height, `u` the angle over `angle`, `v` the height over `height`. With `radius`
+    /// 0 and a height range that has 0 at an end, the apex is that end's row (`v = 0`).
+    pub fn cone(
+        frame: &Frame,
+        radius: Length,
+        half_angle: Param,
+        angle: (Param, Param),
+        height: (Length, Length),
+    ) -> Result<Self, Error> {
+        let apex = radius.value() == 0.0 && (height.0.value() == 0.0 || height.1.value() == 0.0);
+        let patch = if apex {
+            apex_cone_patch(frame, half_angle, angle, height)?
+        } else {
+            cone_patch(frame, radius, half_angle, angle, height)?
+        };
+        let frame = normalised(frame)?;
+        Ok(Self::analytic_kind(
+            patch,
+            Analytic::Cone {
+                frame,
+                radius,
+                half_angle,
+            },
+        ))
+    }
+
+    /// A torus about the frame's z axis, tube circle of radius `minor` centred `major` from the
+    /// axis (`major > minor`), `u` the angle about the axis over `angle`, `v` the tube angle over
+    /// `tube` (from the xy plane, outward at 0), each sweep in `(0, 2 pi]`.
+    pub fn torus(
+        frame: &Frame,
+        major: Length,
+        minor: Length,
+        angle: (Param, Param),
+        tube: (Param, Param),
+    ) -> Result<Self, Error> {
+        let patch = torus_patch(frame, major, minor, angle, tube)?;
+        let frame = normalised(frame)?;
+        Ok(Self::analytic_kind(
+            patch,
+            Analytic::Torus {
+                frame,
+                major,
+                minor,
+            },
+        ))
+    }
+
     /// A sphere of `radius` about the frame's origin, `u` the longitude over `longitude`, `v`
     /// the latitude over `latitude` (within `[-pi/2, pi/2]`).
     pub fn sphere(
@@ -142,12 +213,25 @@ impl Surface {
     }
 
     /// The known collapsed rows inside the box, exact and unsampled: a sphere's `v = -pi/2` and
-    /// `v = +pi/2` when the box reaches them. A plane and a cylinder have none, a patch reports none.
+    /// `v = +pi/2` when the box reaches them, an apex cone's `v = 0` (the apex, the frame's origin)
+    /// when the box ends there. A plane, cylinder and torus have none, a patch reports none.
     pub fn poles(&self) -> Vec<Pole> {
-        let Some(Analytic::Sphere { frame, radius }) = &self.analytic else {
-            return Vec::new();
-        };
         let (_, (v0, v1)) = self.domains();
+        let (frame, radius) = match &self.analytic {
+            Some(Analytic::Sphere { frame, radius }) => (frame, radius),
+            Some(Analytic::Cone { frame, radius, .. }) if radius.value() == 0.0 => {
+                return [v0, v1]
+                    .into_iter()
+                    .filter(|v| v.value() == 0.0)
+                    .map(|v| Pole {
+                        axis: 1,
+                        value: v,
+                        point: frame.origin,
+                    })
+                    .collect();
+            }
+            _ => return Vec::new(),
+        };
         let (o, z, r) = (frame.origin, frame.z_axis, radius.value());
         [(v0.value(), -FRAC_PI_2, -r), (v1.value(), FRAC_PI_2, r)]
             .into_iter()
@@ -164,7 +248,7 @@ impl Surface {
             .collect()
     }
 
-    /// Closed-form inverse for an analytic kind: projection onto the plane, `atan2` about the
+    /// Closed-form inverse for the plane, cylinder and sphere (`NotImplemented` on the cone and torus until #2182): projection onto the plane, `atan2` about the
     /// axis, latitude on the sphere. Parameters are clamped to the box, an angle wrapped into it
     /// by whole turns (nearest end when the box is partial). On the axis (a pole) the angle is
     /// the guess's `u`, clamped to the box.
@@ -173,12 +257,14 @@ impl Surface {
         kind: &Analytic,
         point: Point3,
         guess: (Param, Param),
-    ) -> (Param, Param) {
+    ) -> Result<(Param, Param), Error> {
         let ((u0, u1), (v0, v1)) = self.domains();
         let frame = match kind {
             Analytic::Plane { frame }
             | Analytic::Cylinder { frame, .. }
-            | Analytic::Sphere { frame, .. } => frame,
+            | Analytic::Cone { frame, .. }
+            | Analytic::Sphere { frame, .. }
+            | Analytic::Torus { frame, .. } => frame,
         };
         let d = [
             point.x.value() - frame.origin.x.value(),
@@ -209,6 +295,11 @@ impl Surface {
             }
         };
         let (u, v) = match kind {
+            Analytic::Cone { .. } | Analytic::Torus { .. } => {
+                return Err(Error::NotImplemented(
+                    "closed-form invert for the cone and torus (#2182)",
+                ));
+            }
             Analytic::Plane { .. } => (lx.clamp(u0, u1), ly.clamp(v0, v1)),
             Analytic::Cylinder { .. } => (angle(guess.0.value()), lz.clamp(v0, v1)),
             Analytic::Sphere { .. } => {
@@ -220,7 +311,7 @@ impl Surface {
                 (angle(guess.0.value()), lat.clamp(v0, v1))
             }
         };
-        (Param::new(u), Param::new(v))
+        Ok((Param::new(u), Param::new(v)))
     }
 
     /// Closed-form `[S, S_u, S_v, S_uu, S_uv, S_vv]` prefix for an analytic kind.
@@ -275,6 +366,43 @@ impl Surface {
                         [-r * cu, -r * su, 0.0],
                         [0.0; 3],
                         [0.0; 3],
+                    ],
+                )
+            }
+            Analytic::Cone {
+                frame,
+                radius,
+                half_angle,
+            } => {
+                let t = half_angle.value().tan();
+                let rr = radius.value() + v * t;
+                (
+                    frame,
+                    vec![
+                        [rr * cu, rr * su, v],
+                        [-rr * su, rr * cu, 0.0],
+                        [t * cu, t * su, 1.0],
+                        [-rr * cu, -rr * su, 0.0],
+                        [-t * su, t * cu, 0.0],
+                        [0.0; 3],
+                    ],
+                )
+            }
+            Analytic::Torus {
+                frame,
+                major,
+                minor,
+            } => {
+                let (r, rho) = (minor.value(), major.value() + minor.value() * cv);
+                (
+                    frame,
+                    vec![
+                        [rho * cu, rho * su, r * sv],
+                        [-rho * su, rho * cu, 0.0],
+                        [-r * sv * cu, -r * sv * su, r * cv],
+                        [-rho * cu, -rho * su, 0.0],
+                        [r * sv * su, -r * sv * cu, 0.0],
+                        [-r * cv * cu, -r * cv * su, -r * sv],
                     ],
                 )
             }
@@ -459,6 +587,146 @@ mod tests {
             }
         }
         assert!(s.partials(Param::new(PI + 0.1), Param::new(v), 0).is_err());
+    }
+
+    #[test]
+    fn torus_partials_match_differences() {
+        let t = Surface::torus(
+            &frame(),
+            Length::new(5.0),
+            Length::new(2.0),
+            (Param::new(0.0), Param::new(PI)),
+            (Param::new(-1.0), Param::new(2.0)),
+        )
+        .unwrap();
+        assert!(matches!(t.analytic(), Some(Analytic::Torus { .. })));
+        let (u, v): (f64, f64) = (0.7, 0.3);
+        let h = NURBS_FD_STEP.param().value();
+        let near =
+            |a: f64, b: f64, tol: RelTol| (a - b).abs() <= tol.ratio().value() * b.abs().max(1.0);
+        let rows = |u: f64, v: f64, o: usize| t.partials(Param::new(u), Param::new(v), o).unwrap();
+        let at = |u: f64, v: f64| arr(&rows(u, v, 0)[0]);
+        let p = rows(u, v, 2);
+        // x = (R + r cos v) cos u about the unit frame axes (x rotated 45 deg), z = r sin v.
+        let rho = 5.0 + 2.0 * v.cos();
+        let (a, b) = (rho * u.cos(), rho * u.sin());
+        let e = std::f64::consts::FRAC_1_SQRT_2;
+        let want = [
+            1.0 + a * e - b * e,
+            -2.0 + a * e + b * e,
+            0.5 + 2.0 * v.sin(),
+        ];
+        let d = at(u, v);
+        for k in 0..3 {
+            assert!(near(d[k], want[k], NURBS_ORACLE), "point {k}");
+        }
+        let first = |u: f64, v: f64| (arr(&rows(u, v, 1)[1]), arr(&rows(u, v, 1)[2]));
+        for k in 0..3 {
+            let su = (at(u + h, v)[k] - at(u - h, v)[k]) / (2.0 * h);
+            let sv = (at(u, v + h)[k] - at(u, v - h)[k]) / (2.0 * h);
+            let suu = (first(u + h, v).0[k] - first(u - h, v).0[k]) / (2.0 * h);
+            let suv = (first(u, v + h).0[k] - first(u, v - h).0[k]) / (2.0 * h);
+            let svv = (first(u, v + h).1[k] - first(u, v - h).1[k]) / (2.0 * h);
+            for (got, want) in [
+                (arr(&p[1])[k], su),
+                (arr(&p[2])[k], sv),
+                (arr(&p[3])[k], suu),
+                (arr(&p[4])[k], suv),
+                (arr(&p[5])[k], svv),
+            ] {
+                assert!(
+                    near(got, want, NURBS_FD_ORACLE),
+                    "component {k}: {got} vs {want}"
+                );
+            }
+        }
+        assert!(t.poles().is_empty());
+        assert!(t.partials(Param::new(PI + 0.1), Param::new(v), 0).is_err());
+    }
+
+    #[test]
+    fn apex_is_an_exact_row() {
+        let ha = Param::new(0.4);
+        let ang = (Param::new(0.0), Param::new(PI));
+        let apex = |h: (f64, f64)| {
+            Surface::cone(
+                &frame(),
+                Length::new(0.0),
+                ha,
+                ang,
+                (Length::new(h.0), Length::new(h.1)),
+            )
+            .unwrap()
+        };
+        let c = apex((0.0, 2.0));
+        assert!(matches!(c.analytic(), Some(Analytic::Cone { .. })));
+        let poles = c.poles();
+        assert_eq!(poles.len(), 1);
+        assert_eq!((poles[0].axis, poles[0].value.value()), (1, 0.0));
+        assert_eq!(
+            arr(&Vector3 {
+                x: poles[0].point.x,
+                y: poles[0].point.y,
+                z: poles[0].point.z
+            }),
+            [1.0, -2.0, 0.5]
+        );
+        // Every point of the row is the apex, and the surface is the cone r = v tan(ha).
+        for u in [0.0, 1.0, PI] {
+            let p = c.evaluate(Param::new(u), Param::new(0.0)).unwrap();
+            assert_eq!(
+                arr(&Vector3 {
+                    x: p.x,
+                    y: p.y,
+                    z: p.z
+                }),
+                [1.0, -2.0, 0.5]
+            );
+        }
+        let q = arr(&rows_point(&c, 0.5, 1.5));
+        let r = 1.5 * 0.4_f64.tan();
+        let e = std::f64::consts::FRAC_1_SQRT_2;
+        let (a, b) = (r * 0.5_f64.cos(), r * 0.5_f64.sin());
+        let want = [1.0 + a * e - b * e, -2.0 + a * e + b * e, 0.5 + 1.5];
+        for k in 0..3 {
+            assert!(
+                (q[k] - want[k]).abs() <= NURBS_ORACLE.ratio().value() * want[k].abs().max(1.0)
+            );
+        }
+        // The apex at the far end, and a cone that stops short of it, or with a radius.
+        let down = Surface::cone(
+            &frame(),
+            Length::new(0.0),
+            Param::new(-0.4),
+            ang,
+            (Length::new(-2.0), Length::new(0.0)),
+        );
+        assert_eq!(down.unwrap().poles()[0].value.value(), 0.0);
+        let short = Surface::cone(
+            &frame(),
+            Length::new(0.0),
+            ha,
+            ang,
+            (Length::new(0.5), Length::new(2.0)),
+        );
+        assert!(short.unwrap().poles().is_empty());
+        let wide = Surface::cone(
+            &frame(),
+            Length::new(1.0),
+            ha,
+            ang,
+            (Length::new(0.0), Length::new(2.0)),
+        );
+        assert!(wide.unwrap().poles().is_empty());
+    }
+
+    fn rows_point(s: &Surface, u: f64, v: f64) -> Vector3 {
+        let p = s.evaluate(Param::new(u), Param::new(v)).unwrap();
+        Vector3 {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        }
     }
 
     #[test]

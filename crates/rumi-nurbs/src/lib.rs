@@ -49,6 +49,9 @@ pub enum Error {
     /// Point inversion did not converge.
     #[error("inversion: {0}")]
     Inversion(String),
+    /// A path not built yet.
+    #[error("not implemented: {0}")]
+    NotImplemented(&'static str),
     /// An evaluation parameter outside the domain.
     #[error("parameter {} outside [{}, {}]", .param.value(), .first.value(), .last.value())]
     OutOfDomain {
