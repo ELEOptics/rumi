@@ -57,9 +57,21 @@ pub(crate) struct Pole {
     pub(crate) point: rumi_core::units::Point3,
 }
 
-/// The collapsed rows at the four ends of `surface`'s domain, `v` ends first (E3-06 "Pole": a row is collapsed
-/// only if all five samples along it meet).
+/// The collapsed rows at the four ends of `surface`'s domain, `v` ends first: an analytic surface's known rows
+/// (`Surface::poles`), else (E3-06 "Pole") a row is collapsed only if all five samples along it meet.
 pub(crate) fn poles(surface: &Surface) -> Result<Vec<Pole>, Error> {
+    // An analytic surface knows its collapsed rows exactly; only a B-spline is sampled.
+    if surface.analytic().is_some() {
+        return Ok(surface
+            .poles()
+            .into_iter()
+            .map(|q| Pole {
+                axis: q.axis,
+                value: q.value.value(),
+                point: q.point,
+            })
+            .collect());
+    }
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
     let coincident = rumi_core::tolerance::COINCIDENT.length().value();
@@ -1063,6 +1075,65 @@ mod tests {
             let (sx, ex) = if reversed { (7.0, 1.0) } else { (1.0, 7.0) };
             assert!((start.x.value() - sx).abs() <= TOL && (end.x.value() - ex).abs() <= TOL);
         }
+    }
+
+    #[test]
+    fn analytic_sphere_and_apex_poles_are_known_rows() {
+        // oracle: closed-form a sphere's v = -pi/2 and v = +pi/2 rows are the points origin -/+ r z; an apex
+        // cone's v = 0 row is the frame's origin; a latitude 1e-9 rad short of the pole is a circle of radius
+        // 1e-8 mm, which the sampled test (COINCIDENT 1e-6 mm) would call a pole and the known rows do not.
+        use std::f64::consts::FRAC_PI_2;
+        let frame = Frame {
+            origin: p3(1.0, 2.0, 3.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let sphere = |lat: (f64, f64)| {
+            Surface::sphere(
+                &frame,
+                Length::new(10.0),
+                (Param::new(0.0), Param::new(tau)),
+                (Param::new(lat.0), Param::new(lat.1)),
+            )
+            .unwrap()
+        };
+        let got: Vec<_> = poles(&sphere((-FRAC_PI_2, FRAC_PI_2)))
+            .unwrap()
+            .iter()
+            .map(|q| (q.axis, q.value, q.point))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, -FRAC_PI_2, p3(1.0, 2.0, -7.0)),
+                (1, FRAC_PI_2, p3(1.0, 2.0, 13.0)),
+            ]
+        );
+        let near = poles(&sphere((-1.0, FRAC_PI_2 - 1e-9))).unwrap();
+        assert!(near.is_empty(), "{near:?}");
+        let apex = Surface::cone(
+            &frame,
+            Length::new(0.0),
+            Param::new(0.5),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(5.0)),
+        )
+        .unwrap();
+        let got: Vec<_> = poles(&apex)
+            .unwrap()
+            .iter()
+            .map(|q| (q.axis, q.value, q.point))
+            .collect();
+        assert_eq!(got, vec![(1, 0.0, p3(1.0, 2.0, 3.0))]);
     }
 
     #[test]
