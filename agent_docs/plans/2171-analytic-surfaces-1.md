@@ -107,7 +107,7 @@ Core changes, approved with this plan:
 
 ## Milestones
 
-### M1: plane, cylinder and sphere in their own parameters, read end to end GitHub: `P2171 M1: Plane, cylinder and sphere`
+### M1: plane, cylinder and sphere in their own parameters, read end to end ✅ done 2026-11-18 GitHub: `P2171 M1: Plane, cylinder and sphere`
 
 Demo: the spike's table on its issue; `cargo test -p rumi-nurbs --test analytic` and
 `cargo test -p rumi-step --test analytic -- --nocapture`, the second printing per file the plane and cylinder faces
@@ -205,3 +205,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-18 headless: applied #2223's `continue`: new item #2224 in M1 (pin the `invert` site that still refuses `nist_ftc_06` and start it off the pole row); M1 ticks only at 32 of 32 on the fetched scoreboard; another refusal escalates again (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 headless: #2224 done at `797ac2e`; fetched scoreboard `read matched 32 of 32` (kill row AG / R5 cleared).
 - 2026-11-18 headless: review M1 round 5 (1 blocking, 2 backlog): CR #2225 (`gap`'s first-sample fallback still plain `grid_guess`) accepted as #2228; #2226 (`invert_point`, `crossing`) stays backlog, reachability unknown; #2227 (#2224's row placeholders) fixed in this commit (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-18 headless: review M1 round 6, 0 blocking, nothing pulled in; M1 ticked. Demo requested (O5 is the user's approval; M1 exercised ADR-0042, `proposed`) (row: milestone acceptance within the plan).
