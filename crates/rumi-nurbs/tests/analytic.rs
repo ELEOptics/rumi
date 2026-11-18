@@ -258,7 +258,6 @@ fn sphere_poles_are_known_rows() {
 /// oracle: closed-form lateral distance `r + h tan a`, `(rho - R)^2 + z^2 = r^2`; closed-form Piegl and Tiller
 /// A7.1, A8.1 (`cone_patch`, `apex_cone_patch`, `torus_patch`); reference truck-geometry 0.5 `Torus`
 #[test]
-#[ignore = "#2185: unskipped there (written by #2180)"]
 fn cone_and_torus_are_closed_form() {
     let a = axes();
     let f = frame(&a);
@@ -369,7 +368,6 @@ fn cone_and_torus_are_closed_form() {
 /// oracle: closed-form ISO 10303-42 `conical_surface`: the radius `r + v tan a` is 0 at `v = -r / tan a`, which
 /// is `v = 0` at radius 0 (the reader reframes a cone at its apex)
 #[test]
-#[ignore = "#2185: unskipped there (written by #2180)"]
 fn poles_and_apex_are_known_rows() {
     let a = axes();
     let f = frame(&a);

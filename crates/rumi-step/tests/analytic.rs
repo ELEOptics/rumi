@@ -195,7 +195,6 @@ fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
 ///
 /// oracle: spec ISO 10303-42 entity names read by reference from each file; fixture ADR-0042's census table
 #[test]
-#[ignore = "#2185: unskipped there (written by #2180)"]
 fn every_analytic_face_reads_to_its_own_surface() {
     let (mut nist, mut cooke) = (Census::new(), Census::new());
     let tiers = [
