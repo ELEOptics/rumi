@@ -383,6 +383,12 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
   4. Bring the study's CR to me together with kill row AB / R6: the terms of #2117 are met (#2116 landed and the barrel still grows; #2113 cannot be built). If no candidate ends all three inputs under their caps in scratch, recommend `keep gmsh`.
 
 - 2026-11-18 headless: [#2157] applied as CR [#2156] rejected (its first word `reject`): [#2156] labelled `cr:rejected`; [#2113] and [#2142] closed as superseded and out of the table and PR body; [#1878] off M2 and its `Closes` line, on the roadmap Backlog as E4-15 (trigger: the study's CR); the study split into [#2217] (ledger), [#2218] (literature), [#2219] (O3's solids), [#2220] (probes, conclusion, the study's CR draft), in that order; [#1789] After [#2220] instead of [#2113], and runs only once the study's CR is decided; [#2220]'s CR goes to the user with kill row AB / R6 ([#2117]'s terms met) (row: CR triage; the split is the user's study, item 3: "split into items as needed").
+- 2026-11-18 [#2230] (user):
+  accept
+
+  1. The kill fires for boundary-splitting refinement ([#1774] split) on rumi-mesh-surf's current surface. It is not ADR-0005's verdict; ADR-0005 stays proposed.
+  2. Plan [#1772] ends: [#1789] records the finding. [#2222] and E4-15 ([#1878]) stay in the Backlog.
+  3. Next, through /roadmap: a scratch spike on a frozen boundary with a quality surface mesh (Gmsh 2D surfaces as input; hex prism, triplet_barrel, Cooke Lens 1, one triplet lens), with its kill criterion and an item cap fixed before the run.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -525,3 +531,6 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2218]: https://github.com/ELEOptics/rumi/issues/2218
 [#2219]: https://github.com/ELEOptics/rumi/issues/2219
 [#2220]: https://github.com/ELEOptics/rumi/issues/2220
+[#2222]: https://github.com/ELEOptics/rumi/issues/2222
+[#2229]: https://github.com/ELEOptics/rumi/issues/2229
+[#2230]: https://github.com/ELEOptics/rumi/issues/2230
