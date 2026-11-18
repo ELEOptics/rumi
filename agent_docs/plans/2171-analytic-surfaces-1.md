@@ -206,3 +206,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-18 headless: #2224 done at `797ac2e`; fetched scoreboard `read matched 32 of 32` (kill row AG / R5 cleared).
 - 2026-11-18 headless: review M1 round 5 (1 blocking, 2 backlog): CR #2225 (`gap`'s first-sample fallback still plain `grid_guess`) accepted as #2228; #2226 (`invert_point`, `crossing`) stays backlog, reachability unknown; #2227 (#2224's row placeholders) fixed in this commit (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 headless: review M1 round 6, 0 blocking, nothing pulled in; M1 ticked. Demo requested (O5 is the user's approval; M1 exercised ADR-0042, `proposed`) (row: milestone acceptance within the plan).
+- 2026-11-18 #2231 (user): go
+- 2026-11-18 headless: applied #2231's `go`: M1 accepted, with ADR-0042 part 1's skeleton verdict (go); the ADR stays `proposed` until row AI, as #2231 states. Next run starts M2 (row: milestone acceptance within the plan).
