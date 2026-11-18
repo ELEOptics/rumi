@@ -586,7 +586,7 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
             if face.pole_at(face.eval(g)?, tol).is_some() {
                 g = face.fit_into(match prev {
                     Some(q) => q,
-                    None => face.grid_guess(p)?,
+                    None => face.grid_guess_off_poles(p, Some(tol))?,
                 });
             }
             let (u, v) = face
@@ -893,6 +893,24 @@ mod tests {
         let c = polyline(&[[0.5, 0.2], [0.5, -0.6], [0.5, 1.0]]).unwrap();
         let (_, off) = gap(&t, &face, &c).unwrap();
         assert!(off <= TOL);
+    }
+
+    #[test]
+    fn gap_first_sample_starts_off_a_pole_row_guess() {
+        // The first sample clamps onto the v = 0 apex row and `prev` is `None`: the fallback must skip the pole row.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.1, 0.1, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let c = polyline(&[[0.5, -0.6], [0.5, 1.0]]).unwrap();
+        let r = gap(&t, &face, &c);
+        assert!(r.is_ok(), "{r:?}");
     }
 
     #[test]
