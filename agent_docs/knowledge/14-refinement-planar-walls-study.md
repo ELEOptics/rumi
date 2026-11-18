@@ -284,3 +284,111 @@ facet encroacher, in both reruns, was a node of a multi-triangle patch.
   here means 1e-9 of the circumradius over the subfacet's own plane).
 
 [#2219]: https://github.com/ELEOptics/rumi/issues/2219
+
+## Probes: the planar-wall candidates in scratch, and the conclusion (#2220)
+
+Last verified: 2026-11-18. Item 4 of the study (the user on #2157, items 3c and 4). Release build of a scratch copy of the
+tree at `3592d1c` (a detached worktree outside the repo; the diff and the test are not committed, the tree's code is
+unchanged). One binary, one candidate per `SCRATCH_CAND` value, each run on one input with a 900 s alarm. Inputs and caps
+as the ledger: the exact hex prism (`refine` at 5 mm, cap 2000), `triplet_barrel` (1 mm, cap 34688) and Cooke Lens 1
+(1 mm, cap 5328), each from `recover` as `refines_at_one_mm` runs it. **The runs shared the machine** (up to 9 processes
+on 12 cores), so the barrel's node counts at 900 s are lower bounds on what an idle machine reaches, and a timeout
+there does not tell a slow run from a stuck one (I sampled one stack, `ii`, and it was in `refine`'s own loops, not
+`locate`). "Ended" means `refine` returned; "last record" is the last `PROGRESS` line (every 500 boundary nodes).
+
+What each probe is:
+
+- **base**: the tree.
+- **(i)**: `facet_encroached` ignores an apex that is a node of the subfacet's own patch (a patch-to-node map, rebuilt
+  after each boundary split).
+- **(ii)**: after each boundary split, a flat tet (`|vol6| < 1e-9 * longest^3`) whose two walls face the outside (a ghost,
+  or an exterior tet) and whose two other faces are interior gets its walls moved onto those two other faces (walls,
+  `store.tris` and the patch triangles rewritten, winding from the old wall's normal), so it is exterior and `interior()`
+  carves it; repeated until none moves. Alone and with (i) it behaved the same on the hex prism (no own-patch encroacher is
+  left to skip), so one row.
+- **(iii)**: eight corner nodes at 100 times the bounding-box diagonal inserted by the plain Bowyer-Watson `insert` after
+  `restore`, so no wall is on the hull. At 10 times the diagonal the corners destroyed 2 walls on Lens 1 (16 at 1x, 4 at
+  3x); at 100x, 1000x and 1e5x none. The 8 corner nodes count against the cap.
+- **v (added)**: a node of a patch that holds the subsegment never encroaches it (the (i) rule for `seg_encroached`).
+  Reason: #2219 found Lens 1's cascade is subsegment-only and its encroachers `adjpatch` (4170 of 4533).
+- **u (added, with (ii))**: when a refused tet's subfacets all fail to split, retry them with the facet-to-subsegment ratio
+  waived. Reason: (ii) on the hex prism ends on that failure (below).
+
+### Probe table
+
+| Candidate | Hex prism (exact, cap 2000) | `triplet_barrel` (cap 34688, 900 s) | Cooke Lens 1 (cap 5328) |
+| -- | -- | -- | -- |
+| base | `NodeCap` 2001. Boundary points: 1913 from facets, 50 from refused tets. `flatten` flips: 25 | killed at 900 s, last record 13000 nodes (787 s). #2219's earlier run hung inside `locate` at about 16000 | `NodeCap` 5329, 4533 subsegment splits, 15 s |
+| (i) | `NodeCap` 2001. Facet-origin points fall from 1913 to 68; refused-tet points rise from 50 to 1106 | killed at 900 s, last record 22000 (774 s) | `NodeCap` 5329, 4533 subsegment splits, same as base |
+| (ii) (and (i)+(ii)) | `InvalidSurface`: "bad interior tet [11, 36, 113, 115] left", at 200 nodes, 0.04 s. 41 slivers moved; 135 boundary points, all from refused tets; 0 from facets | alone: killed at 900 s, last record 28000 (594 s). With (i): killed, last record 28000 (431 s) | `NodeCap` 5329, 4533 subsegment splits, 486 slivers moved, 109 s |
+| (iii) | `NodeCap` 2001, 1921 facet-origin points, 43 refused-tet points, 69 s. `flatten` flips: 2738 (base 25) | killed at 900 s, last record 30000 (733 s) | `NodeCap` 5329, 4525 subsegment splits (the box nodes are 8 of the 5329), 23 s |
+| (i)+(iii) | `NodeCap` 2001, 82 facet-origin, 1250 refused-tet points | killed at 900 s, last record 29500 (655 s) | `NodeCap`, 4525 subsegment splits |
+| v | `NodeCap` 2001, same counts as base | not run alone | `NodeCap` 5329: 2414 subsegment, 316 facet, 215 refused-tet points; 17858 facet splits that made no progress, 92 s |
+| (i)+v | `NodeCap` 2001, facet 68 / tet 1106 as (i) | killed at 900 s, last record 31000 (860 s) | `NodeCap`: 2403 subsegment, 284 facet, 212 tet points, 111 s |
+| (iv) | not prototyped; costed below | not prototyped | not prototyped |
+
+No candidate ends under the cap on any input except (ii) on the hex prism, which ends with an error. None ends on the
+barrel or the lens. On the barrel every candidate got past Gmsh's 8672 nodes by 1.5 to 3.5 times and stopped being
+recorded between 22000 and 31000 nodes, before the 34688 cap.
+
+### (ii): the check it breaks
+
+The first check it breaks is `refine`'s own final one, `Driver::finished`: `InvalidSurface { detail: "refinement ended
+with the bad interior tet [11, 36, 113, 115] left" }`. With that check bypassed (scratch switch), the carved result
+passes `m.validate()` (all of `Check::ALL`), `constrained_delaunay` and `boundary_refines` on the hex prism, with the one
+tet left above the size bound (longest edge 5.14 mm against 5). So the moved walls break none of the output checks; they
+break termination of the tet queue. The left tet is a refused circumcentre (a tet with three nodes on the top face,
+circumcentre beyond the wall): `insert_walled` refuses it with 4 subfacets, `split_facet` returns false for each because
+`Refused::Subsegments` has every subsegment shielded by `FACET_SEGMENT_RATIO` (413 of 425 such refusals), and `take_tet`
+drops the tet without requeueing it. Base has the same drop (32 on the hex prism) but never reaches the queue's end. Waiving
+the ratio for such a tet (u) made 11 of those splits go through and still left a tet (nodes 202, tet [9, 35, 105, 172],
+5.04 mm). The sin/cos prism with (i)+(ii): 14 nodes, the same `InvalidSurface` (a bad tet [13, 8, 2, 9]), as the ledger's
+#2104 row had without them.
+
+### (iii): does the ring-3 case become an ordinary flip?
+
+Yes, and it does not matter. With the box, `flatten` flipped 2738 times on the hex prism against 25 for base, so the hull
+slivers are flipped like any other edge, and the cascade is unchanged: 1921 facet-origin points against 1913. The hull
+guard of #2156 was not the cause of the own-patch encroachment; an in-plane Delaunay patch does not stop it. The box
+makes the store carry exterior tets, and on Lens 1 the walls survive only if the box is 100 times the input's diagonal.
+
+### Why Lens 1 is outside all of them
+
+Input wall angles, from `input.store.tris` after the restoring step:
+
+| Input | Walls | Patches (single-triangle) | Obtuse walls (max angle) | Walls with an angle under 30 / 20 degrees (min) |
+| -- | -- | -- | -- | -- |
+| hex prism | 20 | 8 (0) | 4 (119.7) | 4 / 0 (30.00) |
+| Cooke Lens 1 | 1586 | 1586 (1586) | 569 (163.6) | 595 / 161 (4.89) |
+| `triplet_barrel` | 3008 | 759 (0) | 560 (93.0) | 2904 / 2368 (1.73) |
+
+Lens 1's every wall is its own patch, so every edge of its surface is a subsegment, and the surface has triangles of
+163 degrees and 4.9 degrees. A subsegment is encroached by the apex of an obtuse neighbour; its split makes new
+subsegments with the same kind of neighbour. This is #2219's subsegment cascade (4533 of 4533), and it is a property of the
+input surface, not of the wall representation: (i), (ii), (iii) leave the 4533 untouched. The one candidate aimed at it,
+v, halves the subsegment splits and moves the work to facets that cannot be split (17858 attempts without progress). The
+barrel has a similar spread (1.73 degrees) but multi-triangle patches, which is where (i) helped most (22000 nodes at 774
+s against 13000).
+
+### (iv): Shewchuk 1998's separate facet triangulations, costed, not prototyped
+
+From #2218: a 2D Delaunay triangulation per patch in plane coordinates, kept beside the 3D store, with its own flips, the
+vertex lists, a comparison of each patch triangle against the store's faces, and a repair for cocircular mismatches. The
+termination proof needs the property "each patch is Delaunay in its plane and an own-patch vertex never encroaches", not
+the structure. Both halves are already probed: `flatten` keeps the patches Delaunay (iii: 2738 flips) and (i) is the
+own-patch rule; (i) moved the hex prism's cascade from facets to refused tets (1913 to 68 and 50 to 1106) and did not end
+it, so (iv) would add a second structure to a property that is already enforced, and its measured effect on the three
+inputs is bounded by (i) and (iii). An unmeasured claim: with (iv) the facet circumcentre would be taken in the 2D
+triangulation, which the hex prism's rectangles would make exact; I did not test it.
+
+### Conclusion
+
+**No design was found.** No candidate ends all three inputs under their caps in scratch: (ii) is the only one that ends
+the hex prism, and it ends in `InvalidSurface`; the barrel is not ended by any candidate within 900 s; Lens 1 reaches
+`NodeCap` under every candidate because its cascade is the input surface's angles (4533 subsegment splits independent of
+every wall rule). This is the study's answer for kill row AB / R6: **recommend `keep gmsh`**. What the study leaves
+unmeasured: whether the barrel's timeouts are slow runs or the `locate` hang of #2219 (one sample, `ii`, was in `refine`'s
+own loops); the sin/cos prism beyond (i)+(ii); the other nine O3 solids; and whether a surface remesh upstream with a
+minimum triangle angle would remove Lens 1's cascade (not tried; nothing in this study measures it).
+
+[#2220]: https://github.com/ELEOptics/rumi/issues/2220
