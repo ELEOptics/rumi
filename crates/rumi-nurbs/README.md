@@ -23,11 +23,14 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
   E1-06 Surface row): analytic kinds inside `Surface`, parametrised as ISO 10303-42 does (angle in radians, length or
   latitude), closed-form `evaluate` and `partials` inside the box only (`OutOfDomain` outside). `domains`, `spans`,
   `degrees` and `is_rational` answer as the patch each replaces. `poles()` returns the sphere's `v = +-pi/2` rows when
-  the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `invert` is unchanged (still Newton).
-- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point, Newton with Piegl and Tiller §6.1's
-  two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in `rumi-core::tolerance`), Gauss-Newton where the Hessian is not
-  positive definite, backtracking, clamped to the domain and wrapped across the seam of a closed direction (the end edges
-  coincide). A pole or apex (singular Jacobian) or no convergence is `Error::Inversion`.
+  the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `invert` is closed form on the plane, cylinder and sphere (next bullet).
+- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point. On the plane, cylinder and sphere it is
+  closed form and never fails: projection onto the plane, `atan2` about the axis for the angle, latitude on the sphere. At
+  a pole it is `Ok` with the guess's `u` and the pole row as `v`. An angle is wrapped by whole turns into the box. Only a
+  NURBS patch uses Newton, with Piegl and Tiller §6.1's two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in
+  `rumi-core::tolerance`), Gauss-Newton where the Hessian is not positive definite, backtracking, clamped to the domain
+  and wrapped across the seam of a closed direction (the end edges coincide). On a patch, a pole or apex (singular
+  Jacobian) or no convergence is `Error::Inversion`.
 
 ## Test
 `cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry
