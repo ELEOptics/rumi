@@ -110,11 +110,12 @@ pub enum TetError {
         /// The cap the caller passed.
         max_nodes: usize,
     },
-    /// `refine`'s input has interior faces that are not locally Delaunay (spec E4-08 step 1), so the walled flood
-    /// would run on a cavity that is not Delaunay.
+    /// `refine`'s input has interior faces that are not locally Delaunay and that the restoring step (spec E4-08
+    /// step 1: 2-3 and 3-2 flips, and the in-plane diagonal flips of `flatten`) cannot flip away, so the walled
+    /// flood would run on a cavity that is not Delaunay.
     #[error("{faces} interior faces are not locally Delaunay")]
     NotDelaunay {
-        /// How many interior faces fail the constrained Delaunay check.
+        /// How many interior faces still fail the constrained Delaunay check after the restoring step.
         faces: usize,
     },
     /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent;
