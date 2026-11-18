@@ -109,6 +109,8 @@ fn census_of(path: &Path) -> (Census, Census) {
                         Some(Analytic::Plane { .. }) => "plane",
                         Some(Analytic::Cylinder { .. }) => "cylinder",
                         Some(Analytic::Sphere { .. }) => "sphere",
+                        Some(Analytic::Cone { .. }) => "cone",
+                        Some(Analytic::Torus { .. }) => "torus",
                         None => "patch",
                     };
                     *got.entry(kind.to_string()).or_default() += 1;
