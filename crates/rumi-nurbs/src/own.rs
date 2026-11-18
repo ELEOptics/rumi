@@ -248,8 +248,9 @@ impl Surface {
             .collect()
     }
 
-    /// Closed-form inverse for the plane, cylinder and sphere (`NotImplemented` on the cone and torus until #2182): projection onto the plane, `atan2` about the
-    /// axis, latitude on the sphere. Parameters are clamped to the box, an angle wrapped into it
+    /// Closed-form inverse: projection onto the plane, `atan2` about the
+    /// axis, latitude on the sphere, the foot on the generator line for the cone, the tube angle
+    /// `atan2(height, rho - R)` for the torus. Parameters are clamped to the box, an angle wrapped into it
     /// by whole turns (nearest end when the box is partial). On the axis (a pole) the angle is
     /// the guess's `u`, clamped to the box.
     pub(crate) fn analytic_invert(
@@ -283,23 +284,33 @@ impl Surface {
         let (u0, u1, v0, v1) = (u0.value(), u1.value(), v0.value(), v1.value());
         let rho = lx.hypot(ly);
         let on_axis = rho <= COINCIDENT.length().value();
-        let angle = |g: f64| {
-            let a = if on_axis { g } else { ly.atan2(lx) };
-            let w = u0 + (a - u0).rem_euclid(TAU);
-            if w <= u1 {
+        // `a` wrapped into `[lo, hi]` by whole turns; the nearer end when the box is partial.
+        let wrap = |a: f64, lo: f64, hi: f64| {
+            let w = lo + (a - lo).rem_euclid(TAU);
+            if w <= hi {
                 w
-            } else if w - u1 <= u0 + TAU - w {
-                u1
+            } else if w - hi <= lo + TAU - w {
+                hi
             } else {
-                u0
+                lo
             }
         };
+        let angle = |g: f64| wrap(if on_axis { g } else { ly.atan2(lx) }, u0, u1);
         let (u, v) = match kind {
-            Analytic::Cone { .. } | Analytic::Torus { .. } => {
-                return Err(Error::NotImplemented(
-                    "closed-form invert for the cone and torus (#2182)",
-                ));
+            // The foot on the generator line (rho, height) = (R + v t, v), clamped to the box.
+            Analytic::Cone {
+                radius, half_angle, ..
+            } => {
+                let t = half_angle.value().tan();
+                let h = ((rho - radius.value()) * t + lz) / (1.0 + t * t);
+                (angle(guess.0.value()), h.clamp(v0, v1))
             }
+            // The tube angle is the direction from the tube centre circle; on the circle itself
+            // (distance 0) the foot is not unique and the tube's outward point stands.
+            Analytic::Torus { major, .. } => (
+                angle(guess.0.value()),
+                wrap(lz.atan2(rho - major.value()), v0, v1),
+            ),
             Analytic::Plane { .. } => (lx.clamp(u0, u1), ly.clamp(v0, v1)),
             Analytic::Cylinder { .. } => (angle(guess.0.value()), lz.clamp(v0, v1)),
             Analytic::Sphere { .. } => {
@@ -807,5 +818,58 @@ mod tests {
             .invert(near_top, (Param::new(1.2), Param::new(0.3)))
             .unwrap();
         assert_eq!((u.value(), v.value()), (1.2, FRAC_PI_2));
+    }
+
+    #[test]
+    fn apex_inverts_to_its_row() {
+        let c = Surface::cone(
+            &frame(),
+            Length::new(0.0),
+            Param::new(0.4),
+            (Param::new(0.0), Param::new(PI)),
+            (Length::new(0.0), Length::new(2.0)),
+        )
+        .unwrap();
+        let apex = c.poles()[0].point;
+        let (u, v) = c.invert(apex, (Param::new(1.2), Param::new(1.0))).unwrap();
+        assert_eq!((u.value(), v.value()), (1.2, 0.0));
+        // Off the apex the cone inverts to the angle and height of a surface point.
+        let on = c.evaluate(Param::new(0.5), Param::new(1.5)).unwrap();
+        let (u, v) = c.invert(on, (Param::new(2.9), Param::new(0.1))).unwrap();
+        let tol = NURBS_ORACLE.ratio().value();
+        assert!((u.value() - 0.5).abs() <= tol && (v.value() - 1.5).abs() <= tol);
+    }
+
+    #[test]
+    fn torus_inverts_across_its_tube_cut() {
+        let t = |tube: (f64, f64)| {
+            Surface::torus(
+                &frame(),
+                Length::new(3.0),
+                Length::new(1.0),
+                (Param::new(0.0), Param::new(2.0 * PI)),
+                (Param::new(tube.0), Param::new(tube.1)),
+            )
+            .unwrap()
+        };
+        let tol = NURBS_ORACLE.ratio().value();
+        let g = (Param::new(0.1), Param::new(0.1));
+        // The tube angle -0.4 sits across the cut of a box starting at 0: it inverts to 2 pi - 0.4.
+        let full = t((0.0, 2.0 * PI));
+        let on = full
+            .evaluate(Param::new(1.0), Param::new(2.0 * PI - 0.4))
+            .unwrap();
+        let (u, v) = full.invert(on, g).unwrap();
+        assert!((u.value() - 1.0).abs() <= tol, "u {}", u.value());
+        assert!(
+            (v.value() - (2.0 * PI - 0.4)).abs() <= tol,
+            "v {}",
+            v.value()
+        );
+        // A box that straddles the cut keeps the negative angle.
+        let band = t((-1.0, 1.0));
+        let on = band.evaluate(Param::new(4.0), Param::new(-0.4)).unwrap();
+        let (u, v) = band.invert(on, g).unwrap();
+        assert!((u.value() - 4.0).abs() <= tol && (v.value() + 0.4).abs() <= tol);
     }
 }

@@ -80,8 +80,8 @@ impl Surface {
     /// than `INVERT_POINT`, or a step that leaves the iterate where clamping to the domain put it
     /// (the nearest point is on the edge). A parameter is clamped to the domain, wrapped across the
     /// seam in a closed direction. A singular Jacobian (pole, apex) or no convergence is
-    /// `Error::Inversion`. A plane, cylinder or sphere inverts in closed form (`Surface::analytic`),
-    /// never failing, a pole keeping the guess's `u`.
+    /// `Error::Inversion`. A plane, cylinder, cone, sphere or torus inverts in closed form (`Surface::analytic`),
+    /// never failing, a pole or apex keeping the guess's `u`.
     pub fn invert(&self, point: Point3, guess: (Param, Param)) -> Result<(Param, Param), Error> {
         if let Some(kind) = &self.analytic {
             return self.analytic_invert(kind, point, guess);
