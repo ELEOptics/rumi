@@ -36,3 +36,149 @@ both end `NodeCap { nodes: 2001, max_nodes: 2000 }` unless a row says otherwise.
 [#2141]: https://github.com/ELEOptics/rumi/issues/2141
 [#2154]: https://github.com/ELEOptics/rumi/issues/2154
 [#2156]: https://github.com/ELEOptics/rumi/issues/2156
+
+## Literature: coplanar facet vertices, hull facets, separate facet triangulations (#2218)
+
+Last verified: 2026-11-18. Papers and lecture notes only (ADR-0002); no code was read. Item 2 of the study; it answers
+three questions before the probes (#2219, #2220), so candidate (iv) of #2157 and the own-patch rule are weighed against
+the termination argument that spec E4-08 rests on. Every claim below cites a source. "Not covered" marks what no source
+says. "Inference" marks a step I derived, not one a source states.
+
+### Sources and what was read
+
+- **S98**: Shewchuk (1998), "Tetrahedral Mesh Generation by Delaunay Refinement", read in full from the author's page
+  (`people.eecs.berkeley.edu/~jrs/papers/delref3d.pdf`). Cited by section: 4 PLCs, 5 orthogonal projections, 6 the
+  algorithm, 7 termination and grading, 9 conclusions. The PDF carries no proceedings page numbers.
+- **LN**: Shewchuk, *Lecture Notes on Delaunay Mesh Generation* (5 Feb 2012 edition of his 1997 thesis;
+  `people.eecs.berkeley.edu/~jrs/meshpapers/delnotes.pdf`), ch. 7, the author's longer text of the same algorithm.
+  Cited by section and printed page.
+- **CDS**: Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012). **Chapter 8 was not read**: the author's page serves
+  only chapters 1, 2, 9, 13 and the contents, and the book is not in the repo. The contents give 8.1 "A tetrahedral
+  Delaunay refinement algorithm" (p. 171), 8.2 implementation and running time (p. 175), 8.3 proof of termination and
+  good grading (p. 177), 8.5 constrained Delaunay tetrahedral refinement (p. 184). Ch. 8's content below is LN ch. 7
+  (the same algorithm, called DelTetPLC in the book) plus what ch. 9 says about ch. 8 (Definition 9.3, p. 195, and the
+  intro of ch. 9). Ch. 8 itself is unverified; read it before relying on a detail that only it could carry (its
+  Definition 8.2, its implementation notes in 8.2).
+
+### Q1. Facet vertices coplanar with a subfacet
+
+1. **A coplanar vertex does not encroach a subfacet, by definition.** "A subfacet is encroached if a non-coplanar vertex
+   lies inside or on its equatorial sphere" (S98 section 6, second rule; LN section 7.2.1, p. 106). So a vertex of the
+   subfacet's own facet, lying in its plane, is not an encroacher in the first source. CDS states it differently:
+   Definition 9.3 (p. 195) counts a vertex as an encroacher by power distance "unless v lies on aff h and the power
+   distance is zero", and says the exception is "analogous to the exception for cocircular vertices in Definition 8.2".
+   Here a vertex in the plane can encroach when strictly inside; only the cocircular case is exempt.
+2. **Why the two agree: the facet's own triangulation is Delaunay.** The sphere meets the plane in the circumcircle
+   (inference, plain geometry). A subfacet is a triangle of the facet's 2D Delaunay triangulation, so its circumcircle
+   holds no vertex of the facet: "f is a Delaunay subfacet of F, its circumcircle (in the plane containing F) encloses no
+   vertex of F" (S98 section 6, proof of Lemma 1; LN p. 112, proof of Lemma 46). CDS Definition 9.3 defines subpolygons
+   as the triangles of the 2D Steiner triangulation Del(S ∩ h) "whether they appear in Del S or not" (p. 195). So an
+   own-facet vertex never encroaches provided the facet's triangulation is Delaunay in the facet plane and the vertex is
+   in that plane.
+3. **Vertices coplanar with a facet but outside it are ignored by the facet.** "Each facet triangulation can safely
+   ignore vertices that lie outside the facet (coplanar though they may be)", because facets are segment-bounded and
+   segments are recovered first (S98 section 6; LN p. 109). Such a vertex can still encroach a subsegment of the facet
+   (S98 section 6, Lemma 1 and Figure 8: a vertex whose projection falls outside the facet encroaches a boundary
+   subsegment).
+4. **The triangulation is determined by the in-plane vertices only.** "If a facet appears in a Delaunay
+   tetrahedralization as a union of faces, then the triangulation of the facet is determined solely by the vertices of
+   the tetrahedralization that lie in the plane of the facet. If a vertex lies near a facet, but is not coplanar with
+   the facet, it may cause a subfacet to be missing ... but it cannot otherwise affect the shape of the triangulation"
+   (S98 section 6; LN p. 109). The proof is that a face of a Delaunay tetrahedron has an empty circumcircle, a
+   cross-section of the empty circumsphere (LN p. 109, Figure 7.6).
+5. **The termination proof has no case for an own-facet vertex as the encroacher.** For a subfacet circumcenter v, the
+   cases are: the parent is an input vertex or a nonincident feature point; the parent is a rejected tetrahedron
+   circumcenter; the parent lies on an incident segment (S98 section 7, Lemma 3 and its proof; LN section 7.2.3,
+   Lemma 47, p. 117 to 118). The dataflow graph has arcs from tetrahedron circumcenters to subfacet circumcenters and
+   to subsegment midpoints, and from subfacet circumcenters to subsegment midpoints; none from a facet vertex to a subfacet
+   of its own facet (S98 Figure 12; LN Figure 7.16, p. 119). The projection condition is stated as "no vertex can split
+   a subfacet in a facet region incident to a facet region containing that vertex" (LN p. 116) and as "no vertex in the
+   interior of one segment or facet can cause the splitting of a subsegment or subfacet in an incident segment or facet,
+   except that a vertex in the interior of a facet may encroach upon a subsegment of that facet" (S98 section 7, first
+   paragraph). Inference: a subfacet split caused by a vertex of its own facet is a case the proof excludes by the
+   "non-coplanar" clause, not one it bounds. The own-patch encroachers of #2122 (all 4488) fall in that gap.
+6. **Cocircular vertices are the one in-plane exception the sources name.** When the facet's Delaunay triangulation is
+   not unique, the tetrahedralization may hold faces that differ from the independent facet triangulation; "an
+   implementation must detect these cases and correct the triangulation so that it matches the tetrahedralization"
+   (S98 section 6; LN p. 109 to 110, Figure 7.7). "It is not always possible to force the tetrahedralization to match the
+   triangulation" (LN p. 110). LN adds: "if exact arithmetic is not used, nearly-degenerate cases may team up with
+   floating-point roundoff error to make this circumstance more common" (LN p. 109).
+
+**Not covered.** Neither source nor CDS ch. 9 says how "coplanar" is decided when vertices are coplanar only to rounding:
+no tolerance, no snapping, no rule for a vertex a rounding error off the plane. LN p. 109 is the only remark on roundoff, and
+it concerns cocircularity. Whether a near-coplanar own-facet vertex may encroach is therefore not answered by the
+literature. Both sources assume exact coplanarity of a facet's vertices (S98 section 4 defines a facet as a planar
+surface).
+
+### Q2. Facets on the convex hull of the input
+
+1. **The hull appears only for the exterior tetrahedra.** The first time every segment and facet is represented, "all
+   external tetrahedra (lying in the convex hull of the input vertices, but outside the region enclosed by the
+   facet-bounded PLC) are removed prior to splitting any skinny tetrahedra", to avoid "overrefinement and failure to
+   terminate because of spurious small angles formed between the PLC and its convex hull" (S98 section 6; LN section
+   7.2.1, p. 110 to 111, which adds "exterior small angles").
+2. **No source treats a hull facet differently.** The facet definition requires only that "tetrahedralized and
+   untetrahedralized regions of space must be separated by facets so that ... any triangular face not shared by two
+   tetrahedra is a subfacet" (S98 section 6; LN p. 106). A hull facet, with tetrahedra on one side only, fits that
+   sentence. The encroachment rule, the Projection Lemma and Lemma 47 carry no hull case.
+3. **Not covered.** Whether a hull subfacet missing from the tetrahedralization can be recovered by a flip, how a
+   rounding-flat sliver on the hull is handled, and any hull-fold guard like `hull_stays_convex`. CDS ch. 9 has no
+   mention of the convex hull (searched the chapter text). CDS ch. 8 was not read. Inference: the sources never
+   modify the tetrahedralization of a facet by a flip. They recover it by inserting the circumcenter of the missing
+   subfacet (S98 section 6, Figure 7), or, as an improvement, by a conforming CDT with no added vertex (LN p. 110), so
+   the ring-3 hull flip of #2156 has no counterpart there.
+
+### Q3. Facet triangulations kept as separate 2D Delaunay triangulations (candidate (iv))
+
+**What the sources prescribe.** "For each facet, it is necessary to maintain a two-dimensional Delaunay triangulation of
+its vertices, independently from the tetrahedralization in which we hope its subfacets will eventually appear" (S98
+section 6; LN p. 108). A subfacet whose matching face is missing from the tetrahedralization gets its circumcenter
+inserted "independently ... into both the facet triangulation and the tetrahedralization"; a subsegment midpoint goes
+"into each facet triangulation that contains the subsegment" (S98 section 6, Figure 7; LN p. 109). CDS Definition 9.3
+defines subpolygons the same way (p. 195).
+
+**What it costs, as the sources state it.**
+- Each vertex on a segment or a facet is inserted into the tetrahedralization and into every 2D triangulation that
+  contains it; the algorithm "maintains a list of the vertices on each segment, ready to be called upon when a facet
+  triangulation is initially formed" (S98 section 6; LN p. 109).
+- Facet edges are not permanent and "are subject to flipping (within the facet) according to the Delaunay criterion"
+  (LN p. 106; S98 section 4), so each 2D triangulation needs its own flips.
+- The two structures can disagree on cocircular vertices; an implementation must detect and correct it, and the
+  tetrahedralization cannot always be forced to match (item 6 of Q1).
+- The recovery test is a comparison of each facet triangle against the faces of the tetrahedralization (S98 section 6).
+- Running time: S98 section 7 (end) says the implementation runs in constant time per vertex insertion in practice
+  and gives no figure for the facet triangulations. CDS 8.2 "Implementation and running time" (p. 175) exists but was
+  not read.
+
+**What the termination proof needs from them.** It needs the property, not the data structure:
+- The Projection Lemma needs f to be "a subfacet of the Delaunay triangulated facet F" and uses that "the triangulation
+  of F is Delaunay" (S98 section 6, Lemma 1 and proof; LN Lemma 46, p. 112 to 113). Lemma 47's incident-segment case uses
+  that the shared vertex cannot lie in the equatorial sphere "because the facet F is Delaunay triangulated. (This is true
+  even if f does not appear in the tetrahedralization.)" (LN p. 117).
+- Lemma 36 (cited at LN p. 107; its proof was not read): with no encroached subsegment, every subfacet circumcenter
+  lies in the containing facet. S98 section 6 says the same, "the proof is omitted".
+- The factor 1/√2 for a subfacet circumcenter holds only if the algorithm never splits an encroached subfacet that does not
+  contain the projection of the encroacher (LN p. 116 to 117; S98 section 7, "Lemma 3").
+- The proof is stated for the unconstrained Delaunay variant of the facet recovery: LN p. 110 says a conforming CDT
+  "recovering the facets without inserting additional vertices" is better in practice, but "for the purposes of analysis"
+  the variant with unconstrained triangulations is used.
+
+**Not covered.** No source derives the 2D triangulation from the 3D one, or from the faces of the tetrahedralization;
+the facet triangulation is always its own object. No source discusses keeping it consistent when the vertices of a facet
+are not exactly coplanar (the 2D triangulation would need in-plane coordinates, so projection or a fitted plane is not
+discussed). No source gives a cost in memory or time for the second structure.
+
+### Reading for #2157's candidates (inference, not measurement)
+
+- The literature never has the own-patch rule as a separate rule: it follows from the "non-coplanar" clause plus a
+  Delaunay facet triangulation. A rule "an own-patch vertex never encroaches" is the definition of S98 section 6 and LN
+  p. 106, not an invention. What the literature omits is how the implementation decides own-patch when the nodes are
+  coplanar only to rounding.
+- Candidate (iv) is the structure the termination proof is stated for (the Projection Lemma and Lemma 47 assume a
+  Delaunay-triangulated facet). Its cost is the second triangulation with its flips, the vertex lists and the
+  cocircularity mismatch repair. The proof does not need the second structure itself, only a facet triangulation that
+  is Delaunay in the plane, whether stored or derived.
+- A hull-fold waiver or a hull ring flip has no support in S98, LN or CDS ch. 9; the sources recover facets by insertion
+  or by a CDT.
+
+[#2218]: https://github.com/ELEOptics/rumi/issues/2218
