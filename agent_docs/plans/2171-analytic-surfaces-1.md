@@ -199,3 +199,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-18 headless: review M1 round 3 (0 blocking, 1 backlog); backlog #2215 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 #2216 (user): continue
 - 2026-11-18 headless: applied #2216's `continue`: new item #2221 in M1 (`pcurve::gap` starts off a pole-row guess); M1 ticks only after the fetched scoreboard reads 32 of 32 again (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-18 #2223 (user): continue
