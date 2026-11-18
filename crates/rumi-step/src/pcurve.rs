@@ -552,6 +552,7 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
     let (a, b) = c.domain();
     let tol = trim.tolerance.value();
     let (mut fit, mut off): (f64, f64) = (0.0, 0.0);
+    let mut prev: Option<Uv> = None;
     for k in 0..2 * CHECK_SAMPLES + 1 {
         let s = k as f64 / (2 * CHECK_SAMPLES) as f64;
         let q = c
@@ -563,11 +564,19 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
         let projection = if face.pole_at(p, tol).is_some() {
             p
         } else {
-            let g = face.fit_into([q.x.value(), q.y.value()]);
+            let mut g = face.fit_into([q.x.value(), q.y.value()]);
+            // A guess on a pole row has a singular Jacobian: start from the previous inverse, else a grid guess.
+            if face.pole_at(face.eval(g)?, tol).is_some() {
+                g = face.fit_into(match prev {
+                    Some(q) => q,
+                    None => face.grid_guess(p)?,
+                });
+            }
             let (u, v) = face
                 .surface
                 .invert(p, (Param::new(g[0]), Param::new(g[1])))
                 .map_err(Error::Nurbs)?;
+            prev = Some([u.value(), v.value()]);
             face.eval([u.value(), v.value()])?
         };
         fit = fit.max(dist(on_pcurve, projection));
@@ -848,6 +857,25 @@ mod tests {
         };
         let k = ks(&[0.0, 0.0, 1.0, 1.0]);
         Surface::new(1, 1, k.clone(), k, net, None).unwrap()
+    }
+
+    #[test]
+    fn gap_starts_off_a_pole_row_guess() {
+        // The edge runs along S(1/2, v) = v (5, 5, 0) from v = 1/5 to 1. The pcurve dips below the v = 0 row at its
+        // middle, so that sample's guess is clamped onto the pole row while the edge point (3, 3, 0) is 4 mm off it.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(1.0, 1.0, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let c = polyline(&[[0.5, 0.2], [0.5, -0.6], [0.5, 1.0]]).unwrap();
+        let (_, off) = gap(&t, &face, &c).unwrap();
+        assert!(off <= TOL);
     }
 
     fn trim_of<'a>(surface: &'a Surface, edge: &'a Curve3D) -> Trim<'a> {
