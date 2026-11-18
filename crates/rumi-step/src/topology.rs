@@ -4868,6 +4868,7 @@ END-ISO-10303-21;
                 .unwrap();
             dist(e, on)
         };
+        let mut rims = 0;
         for (b, t) in built.iter().zip(&bounds[0].trims) {
             let (a, z) = b.pc.domain();
             let (mut fitted, mut straight): (f64, f64) = (0.0, 0.0);
@@ -4892,6 +4893,7 @@ END-ISO-10303-21;
             // A rim runs in `u`; a straight segment there leaves its edge, which is why the rim is fitted.
             let (p, q) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
             if (q.x.value() - p.x.value()).abs() > KNOT_ROUND_OFF.param().value() {
+                rims += 1;
                 assert!(
                     straight > tol,
                     "trim {}: a straight segment ({straight} mm) stays within tol",
@@ -4899,6 +4901,8 @@ END-ISO-10303-21;
                 );
             }
         }
+        // boss.step cylinder #423 has two rims (trims 450 and 196); with none counted the check above is idle.
+        assert_eq!(rims, 2, "rims that reach the straight > tol check");
     }
 
     #[test]
