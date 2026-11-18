@@ -2,6 +2,8 @@
 
 Status: draft | approved YYYY-MM-DD | done YYYY-MM-DD
 Branch: `plan/<n>-<slug>` PR: #<pr> Depends on: plan #<m> | none Roadmap: `agent_docs/roadmap.md`, row <k> | none
+Course check: M<k> | none — <why>. Switch signal: <what would show the approach is wrong>
+<!-- e.g. Course check: M2 — M1 proves only the parser. Switch signal: M2's review finds the cache in more than 2 blocking findings -->
 
 ## Problem
 
