@@ -328,6 +328,7 @@ Adjust estimates as we learn.
 | E4-12 | Auto-minimizer: shrink failing point sets / STEP entity sets to smallest repro; store in `fixtures/repro/` |  | E4-06 | 1.5 |
 | E4-13 | `rumi-mesh-axi`: 2D CDT of cross-section + revolve/sweep → Hex8/Wedge6 (deferred until Hex elements exist) | [SPEC] | E5-01 | 2 |
 | E4-14 | Healing before `fragment` on the Gmsh path: interference, gaps and unmeshable rims in real exports (E1-07); spike (row H, done: `12-cad-healing.md`, ADR-0022), then the prototype in `rumi-mesh-gmsh` (row M, "CAD healing", next 2026-10-13: ADR-0022 picked the scripted triplet fixture, row I, for v1). E3-10 is v2's in-house healing | [ADR] | E1-07, E4-04 | 3 |
+| E4-15 | Hex prisms refine: unskip `hex_prism_refines` and `sincos_hex_prism_refines` ([#1878]), off plan [#1772]'s M2 on [#2157] (the user, 2026-11-18). Trigger: the CR of plan [#1772]'s planar-walls study ([#2220], `agent_docs/knowledge/14-refinement-planar-walls-study.md`) |  | E4-08 | 1 |
 
 #### E5 — FEM core and thermal (G5: all analytic thermal benchmarks pass; MMS convergence order verified)
 
@@ -507,6 +508,7 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 One bullet per entry (bare lines render as one paragraph). Newest first.
 
+- 2026-11-18 (plan [#1772], headless on MacMini2): E4-15 added to the Backlog, the user on [#2157]: the hex prisms ([#1878]) leave AB's M2 until the planar-walls study's CR ([#2220]).
 - 2026-11-06 (`/roadmap next`, headless on MacMini2): AB = Delaunay refinement next, split from "Volume mesher" beside AA, which is open on another Mac (plan [#1752] on MacMini1, PR [#1769], blocked on [#1770], the ADR-0041 decision). Since the last pick (2026-11-06, on MacMini1): W done on PR [#1323] (the bullet below); ADR-0038, 0039 and 0040 accepted at W's M2; no paired phos-core PR (OQ-9); no kill criterion fired (W's fired during W and the user chose study [#1598] on [#1566], settled by ADR-0040; AA has no CR yet). From PR [#1323]'s learning: `recover` changes its surface (pre-flips, `PLANAR_SNAP`), so `Recovered.mesh.boundary`, not the input surface, is the boundary AB keeps, a triangle inside a patch not guaranteed (ADR-0040); seven Steiner CRs on the Cooke before its solid 2 converged say its 0.1 mm rim is where AB's cap is tested (its kill row); `opt:` faces can carry Steiner points (ADR-0038), which AB avoids by freezing the boundary (review finding 10). Weighed: "Volume mesher" as written is still several plans (E4-08–E4-12), and E4-11's scoreboard reads the corpus through `rumi-step`, which plan [#1752] rewrites, so its first plan, E4-08 on W's recovered meshes, is its own row: it shares no file with plan [#1752] when its bound lives in the crate (no `rumi-core::tolerance` constant: `tolerance.rs` is on [#1766]) and it adds no ADR (ADR-0041 is [#1754]; W's ADRs collided with X's, CR [#1567]), as V and W were split beside U; the backlog holds no verified bug that fails open (unchanged since the morning pick: every issue opened since is AA's work item or its decision); [#1567], W's accepted CR, is closed as fixed elsewhere (commit 0a340b7 on PR [#1323], item [#1751]). Runner-up: a `rumi-mesh-tet` hardening row of [#1719]–[#1723], [#1340] and [#1341] (no verified bug in it; AB takes [#1722] and leaves the rest to the next item in their files). Deferred: 107 issues (the table; [#1746]'s condition moved to AA's CR; [#1565], [#1699], [#1689], [#1665] and [#1615], rejected CRs of closed plans, added). Trim: W's Scope and Exit cut, its kill criterion deleted; the Change log's oldest bullets deleted to ten.
 - 2026-11-06: review (roadmap-reviewer, claude-opus-5-5)
   - 1: accepted: no graded sizing field; the radius-edge bound and an optional uniform maximum edge length
@@ -811,3 +813,6 @@ One bullet per entry (bare lines render as one paragraph). Newest first.
 [#1770]: https://github.com/ELEOptics/rumi/issues/1770
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
+[#1878]: https://github.com/ELEOptics/rumi/issues/1878
+[#2157]: https://github.com/ELEOptics/rumi/issues/2157
+[#2220]: https://github.com/ELEOptics/rumi/issues/2220
