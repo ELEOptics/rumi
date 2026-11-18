@@ -23,10 +23,12 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
   E1-06 Surface row): analytic kinds inside `Surface`, parametrised as ISO 10303-42 does (angle in radians, length or
   latitude), closed-form `evaluate` and `partials` inside the box; a parameter within `KNOT_ROUND_OFF` of an end is taken as that end, as a patch does (`basis.rs`'s `span_index`), and `OutOfDomain` is beyond. `domains`, `spans`,
   `degrees` and `is_rational` answer as the patch each replaces. `poles()` returns the sphere's `v = +-pi/2` rows and an apex cone's (`radius` 0) `v = 0` row when
-  the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `cone`'s `v` is the height with the radius `radius + v tan(half_angle)`; `torus`'s `v` is the tube angle. `invert` is closed form on the plane, cylinder and sphere (next bullet); on the cone and torus it is `Error::NotImplemented` until #2182.
-- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point. On the plane, cylinder and sphere it is
-  closed form and never fails: projection onto the plane, `atan2` about the axis for the angle, latitude on the sphere. At
-  a pole it is `Ok` with the guess's `u` and the pole row as `v`. An angle is wrapped by whole turns into the box. Only a
+  the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `cone`'s `v` is the height with the radius `radius + v tan(half_angle)`; `torus`'s `v` is the tube angle. `invert` is closed form on all five kinds (next bullet).
+- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point. On the plane, cylinder, cone, sphere and torus
+  it is closed form and never fails (no `Error::NotImplemented`): projection onto the plane, `atan2` about the axis for the angle,
+  latitude on the sphere, the foot on the generator line for the cone's height, `atan2(z, rho - R)` for the torus's tube angle.
+  At a pole or the cone's apex it is `Ok` with the guess's `u` and the pole or apex row as `v`. An angle is wrapped by whole
+  turns into the box (the nearest end when the box is partial); a parameter is clamped to the box. Only a
   NURBS patch uses Newton, with Piegl and Tiller §6.1's two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in
   `rumi-core::tolerance`), Gauss-Newton where the Hessian is not positive definite, backtracking, clamped to the domain
   and wrapped across the seam of a closed direction (the end edges coincide). On a patch, a pole or apex (singular
