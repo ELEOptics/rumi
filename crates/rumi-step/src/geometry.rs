@@ -10,9 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
-use rumi_nurbs::{
-    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, ellipse_arc_3d, sphere_patch, torus_patch,
-};
+use rumi_nurbs::{Curve3D, Frame, Surface, ellipse_arc_3d, sphere_patch};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -943,10 +941,10 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
 }
 
 /// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
-/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// an apex [`Surface::cone`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
 /// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
 /// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
-/// [`cone_patch`].
+/// a plain [`Surface::cone`].
 fn cone_surface(
     frame: &Frame,
     radius: Length,
@@ -961,7 +959,7 @@ fn cone_surface(
     } else if tan.is_finite() && tan != 0.0 {
         -radius.value() / tan
     } else {
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let (lo, hi) = (height.0.value(), height.1.value());
     let snapped = if reaches(lo, apex) {
@@ -970,12 +968,18 @@ fn cone_surface(
         (lo, apex)
     } else {
         // A radius-0 cone short of its apex, or a positive radius that does not reach it.
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let at = frame_along_axis(frame, apex);
-    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    // The apex end is exactly 0, which `Surface::cone` tests for.
     let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
-    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+    Surface::cone(
+        &at,
+        Length::new(0.0),
+        half,
+        angle,
+        (rel(snapped.0), rel(snapped.1)),
+    )
 }
 
 /// `frame` with its origin moved `h` mm along its own Z axis.
@@ -1134,7 +1138,7 @@ impl Quadric {
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
-            Shape::Cone(r, half) => cone_patch(
+            Shape::Cone(r, half) => Surface::cone(
                 &self.frame,
                 r,
                 half,
@@ -1150,7 +1154,7 @@ impl Quadric {
                     Param::new(lo_hi.1.min(FRAC_PI_2)),
                 ),
             )?,
-            Shape::Torus(major, minor) => torus_patch(
+            Shape::Torus(major, minor) => Surface::torus(
                 &self.frame,
                 major,
                 minor,
@@ -1774,6 +1778,37 @@ mod tests {
             .patch(5, (0.0, TAU), (0.0, 1.0))
             .unwrap();
         assert!(matches!(cyl.analytic(), Some(Analytic::Cylinder { .. })));
+    }
+
+    // oracle: closed-form cone and torus patches are `Analytic::Cone` and `Analytic::Torus`; an apex cone is
+    // reframed at its apex, so its apex row is `v = 0` (spec ISO 10303-42 conical_surface, toroidal_surface).
+    #[test]
+    fn cone_and_torus_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,0.5);\n#5=CONICAL_SURFACE('',#3,0.,0.5);\n\
+             #6=TOROIDAL_SURFACE('',#3,5.,1.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let cone = g
+            .quadric(4)
+            .unwrap()
+            .patch(4, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cone.analytic(), Some(Analytic::Cone { .. })));
+        let apex = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(apex.analytic(), Some(Analytic::Cone { .. })));
+        let torus = g
+            .quadric(6)
+            .unwrap()
+            .patch(6, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(torus.analytic(), Some(Analytic::Torus { .. })));
     }
 
     #[test]
