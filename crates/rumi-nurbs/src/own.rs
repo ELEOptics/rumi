@@ -7,8 +7,9 @@
 use crate::analytic::{Frame, axes, cylinder_patch, sphere_patch};
 use crate::{Error, Surface};
 use rumi_core::Error as CoreError;
+use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Vector3};
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// Which analytic kind a [`Surface`] is, with its frame (orthonormal axes) and radius.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,6 +164,65 @@ impl Surface {
             .collect()
     }
 
+    /// Closed-form inverse for an analytic kind: projection onto the plane, `atan2` about the
+    /// axis, latitude on the sphere. Parameters are clamped to the box, an angle wrapped into it
+    /// by whole turns (nearest end when the box is partial). On the axis (a pole) the angle is
+    /// the guess's `u`, clamped to the box.
+    pub(crate) fn analytic_invert(
+        &self,
+        kind: &Analytic,
+        point: Point3,
+        guess: (Param, Param),
+    ) -> (Param, Param) {
+        let ((u0, u1), (v0, v1)) = self.domains();
+        let frame = match kind {
+            Analytic::Plane { frame }
+            | Analytic::Cylinder { frame, .. }
+            | Analytic::Sphere { frame, .. } => frame,
+        };
+        let d = [
+            point.x.value() - frame.origin.x.value(),
+            point.y.value() - frame.origin.y.value(),
+            point.z.value() - frame.origin.z.value(),
+        ];
+        let col = |a: &Vector3| [a.x.value(), a.y.value(), a.z.value()];
+        let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (x, z) = (col(&frame.x_axis), col(&frame.z_axis));
+        let y = [
+            z[1] * x[2] - z[2] * x[1],
+            z[2] * x[0] - z[0] * x[2],
+            z[0] * x[1] - z[1] * x[0],
+        ];
+        let (lx, ly, lz) = (dot(d, x), dot(d, y), dot(d, z));
+        let (u0, u1, v0, v1) = (u0.value(), u1.value(), v0.value(), v1.value());
+        let rho = lx.hypot(ly);
+        let on_axis = rho <= COINCIDENT.length().value();
+        let angle = |g: f64| {
+            let a = if on_axis { g } else { ly.atan2(lx) };
+            let w = u0 + (a - u0).rem_euclid(TAU);
+            if w <= u1 {
+                w
+            } else if w - u1 <= u0 + TAU - w {
+                u1
+            } else {
+                u0
+            }
+        };
+        let (u, v) = match kind {
+            Analytic::Plane { .. } => (lx.clamp(u0, u1), ly.clamp(v0, v1)),
+            Analytic::Cylinder { .. } => (angle(guess.0.value()), lz.clamp(v0, v1)),
+            Analytic::Sphere { .. } => {
+                let lat = if on_axis {
+                    FRAC_PI_2.copysign(lz)
+                } else {
+                    lz.atan2(rho)
+                };
+                (angle(guess.0.value()), lat.clamp(v0, v1))
+            }
+        };
+        (Param::new(u), Param::new(v))
+    }
+
     /// Closed-form `[S, S_u, S_v, S_uu, S_uv, S_vv]` prefix for an analytic kind.
     pub(crate) fn analytic_rows(
         &self,
@@ -266,7 +326,7 @@ fn order_len(order: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::{NURBS_FD_ORACLE, NURBS_FD_STEP, NURBS_ORACLE, RelTol};
+    use rumi_core::tolerance::{COINCIDENT, NURBS_FD_ORACLE, NURBS_FD_STEP, NURBS_ORACLE, RelTol};
     use std::f64::consts::PI;
 
     fn frame() -> Frame {
@@ -373,5 +433,64 @@ mod tests {
         assert_eq!(poles[0].point.z.value(), -2.5);
         assert_eq!(sphere((-1.0, FRAC_PI_2)).poles().len(), 1);
         assert!(sphere((-1.0, 1.0)).poles().is_empty());
+    }
+
+    fn pt(c: [f64; 3]) -> Point3 {
+        Point3 {
+            x: Length::new(c[0]),
+            y: Length::new(c[1]),
+            z: Length::new(c[2]),
+        }
+    }
+
+    #[test]
+    fn cylinder_inverts_any_turn_into_its_box() {
+        let f = Frame {
+            origin: pt([0.0; 3]),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let c = Surface::cylinder(
+            &f,
+            Length::new(2.0),
+            (Param::new(0.0), Param::new(2.0 * PI)),
+            (Length::new(-1.0), Length::new(4.0)),
+        )
+        .unwrap();
+        let g = (Param::new(1.0), Param::new(0.0));
+        for a in [0.7_f64, 0.7 + 2.0 * PI, 0.7 - 2.0 * PI, -0.3] {
+            let p = pt([5.0 * a.cos(), 5.0 * a.sin(), 1.5]);
+            let (u, v) = c.invert(p, g).unwrap();
+            let want = a.rem_euclid(2.0 * PI);
+            assert!(
+                (u.value() - want).abs() <= NURBS_ORACLE.ratio().value() * want.abs().max(1.0),
+                "u {} vs {want}",
+                u.value()
+            );
+            assert_eq!(v.value(), 1.5);
+        }
+    }
+
+    #[test]
+    fn sphere_pole_inverts_to_its_row() {
+        let s = sphere((-FRAC_PI_2, FRAC_PI_2));
+        let top = s.poles()[1].point;
+        let (u, v) = s.invert(top, (Param::new(1.2), Param::new(0.3))).unwrap();
+        assert_eq!((u.value(), v.value()), (1.2, FRAC_PI_2));
+        // Sideways off the pole by half the coincidence distance is still the pole row.
+        let mut near_top = top;
+        near_top.x = Length::new(near_top.x.value() + COINCIDENT.length().value() / 2.0);
+        let (u, v) = s
+            .invert(near_top, (Param::new(1.2), Param::new(0.3)))
+            .unwrap();
+        assert_eq!((u.value(), v.value()), (1.2, FRAC_PI_2));
     }
 }
