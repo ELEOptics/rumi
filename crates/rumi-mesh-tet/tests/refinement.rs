@@ -283,7 +283,7 @@ fn hex_prism() -> SurfaceMesh {
 // oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; closed-form the side faces
 // are rectangles, so each of their triangles is right at a corner and its circumcentre is the midpoint of its diagonal
 #[test]
-#[ignore = "#1878: ends in NodeCap at 2000 (blocked on-wall splits loop); waits for the restoring step and #1851"]
+#[ignore = "#1878: ends in NodeCap 2001 after the restoring step (#1787) and #1851 (study #2220, CR #2229; E4-15)"]
 fn hex_prism_refines() {
     let s = hex_prism();
     let r = recover(&s, &[]).expect("the hex prism recovers");
@@ -304,7 +304,7 @@ fn hex_prism_refines() {
 // (radius 10 mm at multiples of 60 degrees by `cos` and `sin`), so the split points are off their face planes by
 // rounding, as on a lens
 #[test]
-#[ignore = "#1878: off-plane circumcentres wait for the restoring step #1787"]
+#[ignore = "#1878: ends in NodeCap 2001 after the restoring step (#1787) and #1851 (study #2220, CR #2229; E4-15)"]
 fn sincos_hex_prism_refines() {
     let outline: [(f64, f64); 6] = std::array::from_fn(|k| {
         let a = k as f64 * std::f64::consts::FRAC_PI_3;
