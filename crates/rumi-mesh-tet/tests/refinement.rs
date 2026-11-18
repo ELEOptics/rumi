@@ -428,7 +428,7 @@ fn refines_at_one_mm(stem: &str, solids: &Solids) {
 // oracle: property Cheng, Dey and Shewchuk 2012, ch. 8 with `rumi-validate`'s checkers; fixture spec E4-08's Facts
 // (Gmsh 4.15.2 node counts, the cap only)
 #[test]
-#[ignore = "#1786: waits for the restoring step, the sliver on-wall split and the exception (#1787, #1788, #1851); unskipped by #1789"]
+#[ignore = "#2233: kill row AB / R6 fired (CR #2229): Cooke Lens 1 ends in NodeCap and triplet_barrel runs past Gmsh's node count at 900 s"]
 fn fixture_solids_refine() {
     refines_at_one_mm("triplet", TRIPLET);
     refines_at_one_mm("Cooke Triplet Barrel Demo", COOKE);

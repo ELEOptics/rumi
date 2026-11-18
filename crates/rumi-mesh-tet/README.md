@@ -35,6 +35,12 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
 
+Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
+Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).
+`triplet_barrel` (1 mm, cap 34688): did not end; 15940 nodes at the last record against Gmsh's 8672, stuck in `locate` at about 960 s, killed (#2219); a 900 s run in #2220 got to 13000 nodes at 787 s.
+The exact hex prism (5 mm, cap 2000): `NodeCap`, 2001 nodes against 2000; the study does not record its seconds for the base run.
+The kill fired for boundary-splitting refinement on rumi-mesh-surf's current surface (#2230): ADR-0005 stays proposed, and Gmsh stays the mesher for these solids. `fixture_solids_refine` stays ignored for #2233.
+
 ## Throughput and the Gmsh comparison
 
 `cargo run --release -p rumi-mesh-tet --example random_points -- <n> <seed> <out-dir>` meshes `n` uniform random
