@@ -182,3 +182,105 @@ discussed). No source gives a cost in memory or time for the second structure.
   or by a CDT.
 
 [#2218]: https://github.com/ELEOptics/rumi/issues/2218
+
+## Measurement: the boundary Steiner points on `triplet_barrel` and Cooke Lens 1 (#2219)
+
+Last verified: 2026-11-18. Item 3 of the study (the user on #2157, item 3b). Release build at `fc6eb1e`, with scratch
+instrumentation in `refine.rs` and a scratch test, both removed (the tree is unchanged). Each solid as
+`refines_at_one_mm` runs it: `recover` with the `opt:` tags protected, `max_edge` 1 mm, cap 34688 (barrel) and 5328
+(Lens 1), a 900 s bound. Each boundary point that `committed` takes is classed by where it was placed and by the
+encroacher of the item that caused it.
+
+Classes. Origin is the queue item: `facet` (`take_facet`), `seg` (`take_seg`), `tet` (a refused tet circumcentre in
+`take_tet`, the "rejected circumcentre"). Site is the rule that placed the point: `facet` (`split_subfacet` at the
+circumcentre), `crossed` (`split_crossed`), `seg_for_facet` (a subsegment split to let a facet split through), `seg`
+(`take_seg`), `tet_seg` (a subsegment split for a refused tet). The encroacher of a facet is an apex strictly inside its
+equatorial ball: `own` if it is a vertex of the subfacet's own patch, `other` if not; `flat` if its height over the
+subfacet's plane is under 1e-9 of the circumradius, `off` if not. The encroacher of a subsegment is classed by the same
+apex rule against the patches that hold the subsegment (`adjpatch`), other patches (`otherpatch`), and whether the
+node is the input's (`input`) or added by `refine` (`new`) and lies on a subsegment (`segnode`).
+
+### Outcomes
+
+| Solid | Ended | Nodes | Boundary Steiner | Time |
+| -- | -- | -- | -- | -- |
+| Cooke Lens 1 | `NodeCap { nodes: 5329, max_nodes: 5328 }` | 5328 | 4533 (all of the 4533 new nodes) | 13 to 18 s, three runs, identical counts |
+| `triplet_barrel` | did not end: stuck inside `locate`, an endless loop | 15940 at the last record (Gmsh: 8672) | 10700 at the last record, about 890 s | killed at about 960 s |
+
+The barrel's hang: the stack in two runs (one sampled after 33 CPU minutes) is `split_facet` -> `split_walls` ->
+`split_facet` (depth 1) -> `Complex::split_subfacet` -> `split_at` -> `Triangulation::place` -> `locate`, and `locate`
+does not return. It is not the 900 s bound (my deadline is read between queue items and never fired), and it is not
+`NodeCap`. #2110 and #2116 saw no hang on this solid (16489 nodes at 900 s after #2116); `#2154`'s flatten guard is the
+change since. I did not find out why `locate` cycles here. The rest of the run is deterministic: a 240 s rerun with the
+flatness class has the same counts for the classes shared with the 900 s run.
+
+### Lens 1: 4533 boundary points, all `origin=seg`
+
+No facet split and no refused-tet split: 0 of 4533. Every point is a subsegment midpoint placed by `take_seg`, and every
+encroacher is a node on a subsegment (`segnode`), none interior.
+
+| Encroacher of the subsegment | Points |
+| -- | -- |
+| `adjpatch`, added by `refine` | 4170 |
+| `adjpatch`, input node | 79 |
+| `otherpatch`, added by `refine` | 239 |
+| `adjpatch` input and new together | 26 |
+| `adjpatch` new and `otherpatch` new together | 12 |
+| `adjpatch` input with `otherpatch` (input 1, new 3) | 4 |
+| `otherpatch`, input node | 3 |
+
+Tags: `opt:0` 4238, `opt:1` 295. At the cap: 6912 subsegments, shortest 1.03e-6 mm, median 4.3e-2 mm. 1586 patches, 1090
+single-triangle. 31956 patch edges, shortest 1.01e-6 mm. Rule split: it is the subsegment-on-subsegment cascade (a
+subsegment halved because a midpoint of a neighbouring subsegment of the same edge chain lies inside its diametral
+ball), with a facet or a tet in none of it. Why that chain does not stop is not diagnosed (no angle between the edges
+was measured).
+
+### `triplet_barrel`: 10700 boundary points at the last record (about 890 s)
+
+759 patches, 0 single-triangle. Tags: `brep:1` 10113, `brep:10` 236, `brep:2` 310, `brep:6` 41.
+
+| Origin | Site | Encroacher | Points |
+| -- | -- | -- | -- |
+| facet | `facet` | own-patch node | 7591 |
+| facet | `facet` | other-patch node | 4 |
+| facet | `crossed` | own-patch node | 160 |
+| facet | `seg_for_facet` | own-patch node | 14 |
+| seg | `seg` | `adjpatch` new, `segnode` | 1598 |
+| seg | `seg` | `adjpatch` new with `otherpatch` new | 44 |
+| seg | `seg` | `otherpatch` new | 145 |
+| seg | `seg` | `otherpatch` input | 5 |
+| tet (rejected circumcentre) | `facet`, subfacet not encroached | none | 748 |
+| tet | `facet` | own-patch node | 8 |
+| tet | `seg_for_facet` | none | 18 |
+| tet | `tet_seg` | `adjpatch` new, `segnode` | 31 |
+| tet | `tet_seg` | none | 334 |
+
+Own-patch encroachers: 7773 of 10700 (73%): 7591 + 160 + 14 + 8. From the 240 s rerun (10489 nodes, 5249 boundary
+points, same first 5249 points of the run), every own-patch facet encroacher was `flat` but 9 (`crossed`, `own/off`):
+2223 + 72 + 13 + 8 `flat` against 9 `off`. Other-patch encroachers of a facet: 4 (1 in the rerun). Facet splits caused by
+a refused tet circumcentre: 774 (748 + 8 + 18), 7%. Subsegment splits: 1792 from `take_seg`, 365 from tets. Every
+facet encroacher, in both reruns, was a node of a multi-triangle patch.
+
+### Answer: is the hex prism's cascade theirs?
+
+- **`triplet_barrel`: yes.** 73% of its boundary points come from `take_facet` with an own-patch node strictly inside
+  the equatorial ball, and all but 9 of those nodes sit within 1e-9 of the subfacet's plane (rounding-flat), the
+  kind #2104 and #2122 found on the prism (all 4488 own-patch, none exactly coplanar). The patches are multi-triangle
+  (759 of 759). It does not end as the prism does (`NodeCap`): it hangs in `locate` at about 16000 nodes, a separate
+  defect the prism runs never reached.
+- **Cooke Lens 1: no.** It has no facet split at all. Its cascade is subsegments halved by neighbouring subsegment
+  nodes, 4533 of 4533, with 1090 single-triangle patches that no rule touched.
+- So: partly. The own-patch rounding-flat cascade is the barrel's, not the lens's; the lens's is a different one that
+  this item did not diagnose. A fix aimed at the own-patch rule (candidates (iii), (iv)) is scored against the barrel and
+  does nothing for Lens 1 as measured here; the 1 mm cap alone (`NodeCap` 5328) is not what stops the lens.
+
+### Not measured
+
+- Why the barrel's `locate` does not return, and whether it comes from a node of the same cascade.
+- The barrel past the hang (the 34688 cap was not reached) and the other nine solids of O3 (`triplet_lens*`,
+  `cooke_*`).
+- The edge angles of Lens 1's cascading chain.
+- Whether a facet encroacher on the barrel is a node of a patch that is planar, or a flat piece of a curved patch (flat
+  here means 1e-9 of the circumradius over the subfacet's own plane).
+
+[#2219]: https://github.com/ELEOptics/rumi/issues/2219
