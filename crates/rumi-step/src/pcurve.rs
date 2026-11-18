@@ -134,6 +134,15 @@ impl<'a> Face<'a> {
 
     /// The best of a regular grid over the domain to `p`.
     fn grid_guess(&self, p: rumi_core::units::Point3) -> Result<Uv, Error> {
+        self.grid_guess_off_poles(p, None)
+    }
+
+    /// `grid_guess`, skipping the nodes within `tol` of a pole when given (their Jacobian is singular).
+    fn grid_guess_off_poles(
+        &self,
+        p: rumi_core::units::Point3,
+        tol: Option<f64>,
+    ) -> Result<Uv, Error> {
         let mut best = (f64::INFINITY, self.lo);
         for i in 0..=GUESS_GRID {
             for j in 0..=GUESS_GRID {
@@ -141,7 +150,11 @@ impl<'a> Face<'a> {
                     self.lo[k] + (n as f64 / GUESS_GRID as f64) * (self.hi[k] - self.lo[k])
                 };
                 let uv = [f(0, i), f(1, j)];
-                let d = dist(self.eval(uv)?, p);
+                let q = self.eval(uv)?;
+                if tol.is_some_and(|t| self.pole_at(q, t).is_some()) {
+                    continue;
+                }
+                let d = dist(q, p);
                 if d < best.0 {
                     best = (d, uv);
                 }
@@ -196,7 +209,11 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
             Some(prev) => prev,
             None => face.grid_guess(p)?,
         };
-        let g = face.fit_into(guess);
+        let mut g = face.fit_into(guess);
+        // A guess on a pole row has a singular Jacobian: start from the grid's best node off every pole.
+        if face.pole_at(face.eval(g)?, tol).is_some() {
+            g = face.fit_into(face.grid_guess_off_poles(p, Some(tol))?);
+        }
         let (u, v) = face
             .surface
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
@@ -876,6 +893,24 @@ mod tests {
         let c = polyline(&[[0.5, 0.2], [0.5, -0.6], [0.5, 1.0]]).unwrap();
         let (_, off) = gap(&t, &face, &c).unwrap();
         assert!(off <= TOL);
+    }
+
+    #[test]
+    fn invert_samples_starts_off_a_pole_row_guess() {
+        // The edge runs along S(1/2, v) = v (5, 5, 0) from v = 1/50, 0.14 mm from the apex (beyond TOL), so the
+        // grid's nearest node to the first sample is the apex row, whose Jacobian is singular.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.1, 0.1, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let out = invert_samples(&t, &face, 4, None).unwrap();
+        assert!((out[0][1] - 0.1 / 5.0).abs() <= TOL, "{:?}", out[0]);
     }
 
     fn trim_of<'a>(surface: &'a Surface, edge: &'a Curve3D) -> Trim<'a> {
