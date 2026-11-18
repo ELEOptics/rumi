@@ -142,7 +142,6 @@ fn split(c: &Census) -> (usize, usize, usize) {
 ///
 /// oracle: spec ISO 10303-42 entity names read by reference from each file; fixture ADR-0042's census table
 #[test]
-#[ignore = "#2174: skipped acceptance test, unskipped by #2179"]
 fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
     let (mut nist, mut cooke) = (Census::new(), Census::new());
     let tiers = [

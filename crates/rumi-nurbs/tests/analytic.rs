@@ -145,7 +145,6 @@ fn check(
 /// oracle: closed-form `(p - o).z = 0`, lateral distance `r`, `|p - o| = r`; closed-form Piegl and Tiller A7.1,
 /// A8.1 (`cylinder_patch`, `sphere_patch`); reference truck-geometry 0.5 `Plane` and `Sphere`
 #[test]
-#[ignore = "#2174: skipped acceptance test, unskipped by #2179"]
 fn plane_cylinder_and_sphere_are_closed_form() {
     let a = axes();
     let f = frame(&a);
@@ -214,7 +213,6 @@ fn plane_cylinder_and_sphere_are_closed_form() {
 ///
 /// oracle: closed-form ISO 10303-42 `spherical_surface`: the pole is `o -+ r z` at latitude `-+pi/2`
 #[test]
-#[ignore = "#2174: skipped acceptance test, unskipped by #2179"]
 fn sphere_poles_are_known_rows() {
     let a = axes();
     let f = frame(&a);
