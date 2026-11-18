@@ -187,3 +187,67 @@ fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
     assert_eq!(split(&nist), (1277, 1247, 30));
     assert_eq!(split(&cooke), (26, 18, 8));
 }
+
+/// O3 (all five): per file, the faces on `Surface::plane`, `cylinder`, `cone` and `torus` equal the file's
+/// `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` and `TOROIDAL_SURFACE` faces, no sphere face is on
+/// `Surface::sphere`, and every other face (the sphere faces and the B-spline surfaces) is on a patch. Totals as
+/// in the plane and cylinder test. Skipped until #2185 (written by #2180).
+///
+/// oracle: spec ISO 10303-42 entity names read by reference from each file; fixture ADR-0042's census table
+#[test]
+#[ignore = "#2185: unskipped there (written by #2180)"]
+fn every_analytic_face_reads_to_its_own_surface() {
+    let (mut nist, mut cooke) = (Census::new(), Census::new());
+    let tiers = [
+        files(fixtures(), "step"),
+        files(fixtures().join("nist"), "stp"),
+    ];
+    for (k, paths) in tiers.iter().enumerate() {
+        for path in paths {
+            let (want, got) = census_of(path);
+            let n = |c: &Census, k: &str| c.get(k).copied().unwrap_or(0);
+            let stem = path.file_name().unwrap().to_string_lossy();
+            println!(
+                "{stem}: file {want:?}; B-rep plane {} cylinder {} cone {} torus {} sphere {} patch {}",
+                n(&got, "plane"),
+                n(&got, "cylinder"),
+                n(&got, "cone"),
+                n(&got, "torus"),
+                n(&got, "sphere"),
+                n(&got, "patch"),
+            );
+            let kinds = [
+                ("plane", "PLANE"),
+                ("cylinder", "CYLINDRICAL_SURFACE"),
+                ("cone", "CONICAL_SURFACE"),
+                ("torus", "TOROIDAL_SURFACE"),
+            ];
+            for (kind, entity) in kinds {
+                assert_eq!(n(&got, kind), n(&want, entity), "{stem}: {kind} faces");
+            }
+            assert_eq!(
+                n(&got, "sphere"),
+                0,
+                "{stem}: a sphere face stays on its patch until row AH"
+            );
+            let on_own: usize = kinds.iter().map(|(_, e)| n(&want, e)).sum();
+            assert_eq!(
+                n(&got, "patch"),
+                want.values().sum::<usize>() - on_own,
+                "{stem}: every other face is on a patch"
+            );
+            assert_eq!(
+                want.values().sum::<usize>(),
+                got.values().sum::<usize>(),
+                "{stem}: one face per ADVANCED_FACE"
+            );
+            if k == 1 {
+                add(&mut nist, &want);
+            } else if stem.contains("Cooke") {
+                add(&mut cooke, &want);
+            }
+        }
+    }
+    assert_eq!(split(&nist), (1277, 1247, 30));
+    assert_eq!(split(&cooke), (26, 18, 8));
+}

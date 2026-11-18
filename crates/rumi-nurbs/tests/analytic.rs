@@ -9,7 +9,10 @@
 
 use rumi_core::tolerance::{INVERT_POINT, NURBS_ORACLE};
 use rumi_core::units::{Length, Param, Point3 as RPoint3, Vector3 as RVector3};
-use rumi_nurbs::{Analytic, Frame, Surface, cylinder_patch, sphere_patch};
+use rumi_nurbs::{
+    Analytic, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, sphere_patch,
+    torus_patch,
+};
 use std::f64::consts::{FRAC_PI_2, TAU};
 use truck_geometry::prelude::*;
 
@@ -247,4 +250,153 @@ fn sphere_poles_are_known_rows() {
     )
     .unwrap();
     assert!(short.poles().is_empty());
+}
+
+/// O1 (cone, torus): closed-form evaluation and inversion on a tilted, offset frame, the cone also with its
+/// apex row in the box. Skipped until #2185 (written by #2180).
+///
+/// oracle: closed-form lateral distance `r + h tan a`, `(rho - R)^2 + z^2 = r^2`; closed-form Piegl and Tiller
+/// A7.1, A8.1 (`cone_patch`, `apex_cone_patch`, `torus_patch`); reference truck-geometry 0.5 `Torus`
+#[test]
+#[ignore = "#2185: unskipped there (written by #2180)"]
+fn cone_and_torus_are_closed_form() {
+    let a = axes();
+    let f = frame(&a);
+    let local = |p: V| {
+        let d = sub(p, a.o);
+        [dot(d, a.x), dot(d, a.y), dot(d, a.z)]
+    };
+    let world = |l: V| {
+        let mut w = a.o;
+        for (k, c) in w.iter_mut().enumerate() {
+            *c += l[0] * a.x[k] + l[1] * a.y[k] + l[2] * a.z[k];
+        }
+        w
+    };
+
+    // Cone of radius 1.2 at height 0, half angle 0.4, over angles [0.3, 5.3] and heights [-1, 3].
+    let (nu, nv, r, ha) = ((0.3, 5.3), (-1.0, 3.0), 1.2, 0.4_f64);
+    let cone = Surface::cone(
+        &f,
+        len(r),
+        pr(ha),
+        (pr(nu.0), pr(nu.1)),
+        (len(nv.0), len(nv.1)),
+    )
+    .unwrap();
+    assert!(matches!(cone.analytic(), Some(Analytic::Cone { .. })));
+    let npatch = cone_patch(
+        &f,
+        len(r),
+        pr(ha),
+        (pr(nu.0), pr(nu.1)),
+        (len(nv.0), len(nv.1)),
+    )
+    .unwrap();
+    check(&cone, Some(&npatch), nu, nv, 5.0, |q| {
+        let l = local(q);
+        l[0].hypot(l[1]) - (r + l[2] * ha.tan())
+    });
+
+    // The apex cone: radius 0, so the row v = 0 is the apex, at the box's end.
+    let av = (0.0, 3.0);
+    let apex = Surface::cone(
+        &f,
+        len(0.0),
+        pr(ha),
+        (pr(nu.0), pr(nu.1)),
+        (len(av.0), len(av.1)),
+    )
+    .unwrap();
+    assert!(matches!(apex.analytic(), Some(Analytic::Cone { .. })));
+    let apatch = apex_cone_patch(&f, pr(ha), (pr(nu.0), pr(nu.1)), (len(av.0), len(av.1))).unwrap();
+    // The patch is off its own apex row for Newton, so the point set is compared off that row.
+    check(&apex, None, nu, av, 5.0, |q| {
+        let l = local(q);
+        l[0].hypot(l[1]) - l[2] * ha.tan()
+    });
+    for (pu, pv) in grid(nu, av).into_iter().filter(|g| g.1 != 0.0) {
+        let p = apex.evaluate(pr(pu), pr(pv)).unwrap();
+        let (cu, cv) = apatch.invert(p, (pr(pu), pr(pv))).unwrap();
+        let on = arr(apatch.evaluate(cu, cv).unwrap());
+        assert!(
+            dist(on, arr(p)) <= INVERT_POINT.length().value(),
+            "({pu}, {pv}) is off today's apex patch"
+        );
+    }
+
+    // Torus R = 4, r = 1.5 over angles [0.2, 5.0] and tube angles [-1.0, 4.5].
+    let (tu, tv, big, small) = ((0.2, 5.0), (-1.0, 4.5), 4.0, 1.5);
+    let tor = Surface::torus(
+        &f,
+        len(big),
+        len(small),
+        (pr(tu.0), pr(tu.1)),
+        (pr(tv.0), pr(tv.1)),
+    )
+    .unwrap();
+    assert!(matches!(tor.analytic(), Some(Analytic::Torus { .. })));
+    let tpatch = torus_patch(
+        &f,
+        len(big),
+        len(small),
+        (pr(tu.0), pr(tu.1)),
+        (pr(tv.0), pr(tv.1)),
+    )
+    .unwrap();
+    check(&tor, Some(&tpatch), tu, tv, 6.0, |q| {
+        let l = local(q);
+        let rho = l[0].hypot(l[1]);
+        (rho - big).powi(2) + l[2].powi(2) - small * small
+    });
+    let tt = Torus::new(Point3::new(0.0, 0.0, 0.0), big, small);
+    for (u, v) in grid(tu, tv) {
+        let got = arr(tor.evaluate(pr(u), pr(v)).unwrap());
+        let t = tt.subs(u, v);
+        let want = world([t.x, t.y, t.z]);
+        for k in 0..3 {
+            assert!(
+                within(got[k], want[k], want[k].abs()),
+                "torus vs truck at ({u}, {v})"
+            );
+        }
+    }
+}
+
+/// O2 (cone): the apex is the row `v = 0` of a cone of radius 0 whose box ends there, none on a box that stops
+/// short or on a cone with a radius, and the apex point inverts to its row with the guess's `u`.
+///
+/// oracle: closed-form ISO 10303-42 `conical_surface`: the radius `r + v tan a` is 0 at `v = -r / tan a`, which
+/// is `v = 0` at radius 0 (the reader reframes a cone at its apex)
+#[test]
+#[ignore = "#2185: unskipped there (written by #2180)"]
+fn poles_and_apex_are_known_rows() {
+    let a = axes();
+    let f = frame(&a);
+    let (nu, guess_u) = ((pr(0.3), pr(5.3)), 1.0);
+    // Below the apex the radius `v tan a` is positive only for a negative half angle.
+    let cone = |r: f64, h: (f64, f64)| {
+        let ha = pr(if h.1 <= 0.0 { -0.4 } else { 0.4 });
+        Surface::cone(&f, len(r), ha, nu, (len(h.0), len(h.1))).unwrap()
+    };
+
+    // The apex at either end of the box.
+    for h in [(0.0, 3.0), (-3.0, 0.0)] {
+        let s = cone(0.0, h);
+        let poles = s.poles();
+        assert_eq!(poles.len(), 1, "box {h:?}");
+        assert_eq!(poles[0].axis, 1);
+        assert_eq!(poles[0].value.value(), 0.0);
+        assert!(dist(arr(poles[0].point), a.o) <= INVERT_POINT.length().value());
+        let (u, v) = s
+            .invert(poles[0].point, (pr(guess_u), pr(h.0.abs().max(h.1.abs()))))
+            .expect("the apex inverts Ok, not Error::Inversion");
+        assert_eq!(v.value(), 0.0, "box {h:?}");
+        assert_eq!(u.value(), guess_u, "box {h:?}");
+    }
+
+    // Short of the apex, or a cone with a radius at height 0: no row.
+    assert!(cone(0.0, (0.1, 3.0)).poles().is_empty());
+    assert!(cone(0.0, (-3.0, -0.1)).poles().is_empty());
+    assert!(cone(1.2, (-1.0, 3.0)).poles().is_empty());
 }
