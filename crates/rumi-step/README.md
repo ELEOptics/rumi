@@ -30,7 +30,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   this order: a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image (`conic_on_plane`,
   each span split in 4); a straight edge on a plane is one segment; any other trim is inverted by `Surface::invert`
   at 8 samples (doubled to 64) and cubic-fitted. Accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
-  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
+  `S(invert(p))` at 65 evenly spaced fractions `s = k/64` of the trim (`PcurveOnEdge`'s samples and midpoints among them; spec E3-06 step 4), else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).

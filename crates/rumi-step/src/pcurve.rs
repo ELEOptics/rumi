@@ -675,8 +675,8 @@ fn conic_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> {
 }
 
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
-/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
-/// their midpoints, and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
+/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at 65 evenly spaced fractions `s = k/64`
+/// (E1-06's `PcurveOnEdge` samples and midpoints are among them; spec E3-06 step 4), and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
 /// one segment, a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
 /// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
