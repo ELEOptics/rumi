@@ -8,12 +8,24 @@ use rumi_core::Error;
 use rumi_core::units::{Param, Point3};
 use spade::handles::FixedVertexHandle;
 use spade::{
-    ConstrainedDelaunayTriangulation, Point2, PositionInTriangulation, RefinementParameters,
-    Triangulation,
+    ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2,
+    PositionInTriangulation, RefinementParameters, Triangulation,
 };
 use std::collections::HashSet;
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
+
+/// Inserts the uv point `(u, v)` into `cdt`. spade refuses a nonzero coordinate under `MIN_ALLOWED_VALUE`
+/// (about 1.8e-43) as `TooSmall`; a pcurve along a domain edge evaluates to such a residue (1e-58) where the
+/// exact coordinate is 0, so a coordinate that small is the exact 0, far under any tolerance.
+pub(crate) fn insert_uv(
+    cdt: &mut Cdt,
+    u: f64,
+    v: f64,
+) -> Result<FixedVertexHandle, InsertionError> {
+    let snap = |x: f64| if x.abs() < MIN_ALLOWED_VALUE { 0.0 } else { x };
+    cdt.insert(Point2::new(snap(u), snap(v)))
+}
 
 /// The faces of `cdt` inside the constraints (outer faces and holes excluded: spade's odd winding), as the
 /// three vertex indices of each, counter-clockwise in uv (spec E4-05, step 5).
@@ -118,7 +130,7 @@ pub(crate) fn refine(
             let s = surface
                 .evaluate(w[0], w[1])
                 .map_err(|e| fail(format!("surface: {e}")))?;
-            let v = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+            let v = insert_uv(cdt, c[0], c[1]).map_err(|e| fail(format!("insert: {e}")))?;
             if v.index() != node_of.len() {
                 return Err(fail("a new vertex has an unexpected index".to_string()));
             }
@@ -189,6 +201,15 @@ mod tests {
     use rumi_core::tolerance::{DistTol, MESH_ANGLE};
     use rumi_core::units::{Length, Param, Point2 as P2, Point3, Vector3};
     use rumi_nurbs::{Curve2D, Curve3D, Frame, circle_arc_3d, sphere_patch};
+
+    /// oracle: spec spade 2.15.1, `InsertionError::TooSmall`: a nonzero coordinate under `MIN_ALLOWED_VALUE`.
+    /// A refinement point goes in through the same snap as a boundary sample (`face::tests`).
+    #[test]
+    fn a_refinement_point_under_spade_minimum_inserts() {
+        let mut cdt = Cdt::new();
+        let h = insert_uv(&mut cdt, 1.2920420609627106, 1.1916896226341108e-58).unwrap();
+        assert_eq!(cdt.vertex(h).position().y, 0.0);
+    }
 
     const R: f64 = 10.0;
     const LON: (f64, f64) = (0.0, std::f64::consts::FRAC_PI_2);

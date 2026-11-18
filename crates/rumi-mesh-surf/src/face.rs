@@ -2,15 +2,12 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
-use crate::refine::Cdt;
+use crate::refine::insert_uv;
 use rumi_brep::query::{closest_point, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
-use spade::handles::FixedVertexHandle;
-use spade::{
-    ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2, Triangulation,
-};
+use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
 /// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
@@ -231,17 +228,10 @@ pub fn triangulate(
     Ok(tris)
 }
 
-/// Inserts the uv point `(u, v)` into `cdt`. spade refuses a nonzero coordinate under `MIN_ALLOWED_VALUE`
-/// (about 1.8e-43) as `TooSmall`; a pcurve along a domain edge evaluates to such a residue (1e-58) where the
-/// exact coordinate is 0, so a coordinate that small is the exact 0, far under any tolerance.
-fn insert_uv(cdt: &mut Cdt, u: f64, v: f64) -> Result<FixedVertexHandle, InsertionError> {
-    let snap = |x: f64| if x.abs() < MIN_ALLOWED_VALUE { 0.0 } else { x };
-    cdt.insert(Point2::new(snap(u), snap(v)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::refine::Cdt;
     use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
