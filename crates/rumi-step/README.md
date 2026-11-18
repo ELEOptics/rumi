@@ -23,7 +23,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   (no, milli, centi or kilo prefix) or a `CONVERSION_BASED_UNIT` of one (measure value times the SI scale, one level);
   an angle is radians or a `CONVERSION_BASED_UNIT` on radians (degrees); else `Error::Units`. A cone's `semi_angle`
   is converted to radians. `point`, `frame` (right-handed: Z = `axis`, X =
-  `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
+  `ref_direction` made perpendicular, Y = Z x X), `face_plane` (the analytic plane over a uv box in mm; `Quadric::patch` likewise builds the analytic cylinder, the sphere stays a patch until row AH) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
 - `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, tried in

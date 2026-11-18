@@ -11,8 +11,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
 use rumi_nurbs::{
-    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
-    sphere_patch, torus_patch,
+    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, ellipse_arc_3d, sphere_patch, torus_patch,
 };
 
 use crate::Error;
@@ -363,7 +362,7 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The face's surface, as a degree-1 bilinear patch over `u` x `v` (mm along the plane's X and Y axes
+    /// The face's surface, the analytic plane over `u` x `v` (mm along the plane's X and Y axes
     /// from its origin; the knot range is that range). `face` is an `ADVANCED_FACE`; its
     /// `face_geometry` must be a `PLANE`, anything else is [`Error::Unsupported`] naming that surface.
     pub fn face_plane(
@@ -387,33 +386,7 @@ impl<'a> Geometry<'a> {
         }
         let (_, pps) = self.get(sid, "PLANE")?;
         let f = self.frame(Self::reference(sid, "PLANE", pps, 1)?)?;
-        let x = [f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()];
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let y = cross(z, x);
-        let at = |a: Length, b: Length| Point3 {
-            x: Length::new(f.origin.x.value() + a.value() * x[0] + b.value() * y[0]),
-            y: Length::new(f.origin.y.value() + a.value() * x[1] + b.value() * y[1]),
-            z: Length::new(f.origin.z.value() + a.value() * x[2] + b.value() * y[2]),
-        };
-        let knots = |r: (Length, Length)| {
-            vec![
-                Param::new(r.0.value()),
-                Param::new(r.0.value()),
-                Param::new(r.1.value()),
-                Param::new(r.1.value()),
-            ]
-        };
-        Ok(Surface::new(
-            1,
-            1,
-            knots(u),
-            knots(v),
-            vec![
-                vec![at(u.0, v.0), at(u.0, v.1)],
-                vec![at(u.1, v.0), at(u.1, v.1)],
-            ],
-            None,
-        )?)
+        Ok(Surface::plane(&f, u, v)?)
     }
 
     /// The `LINE` `id` bounded by the points `a` and `b` (its edge's vertices): a degree-1 curve over the
@@ -1136,7 +1109,7 @@ impl Quadric {
         }
     }
 
-    /// A cylinder or sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
+    /// An analytic cylinder or a sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
     /// range in radians). A plane is not built here ([`Geometry::face_plane`]); `surface` is the STEP
     /// surface instance, named in the error for a plane.
     pub(crate) fn patch(
@@ -1147,7 +1120,7 @@ impl Quadric {
     ) -> Result<Surface, Error> {
         let (u, lo_hi) = ((Param::new(u.0), Param::new(u.1)), v);
         Ok(match self.shape {
-            Shape::Cylinder(r) => cylinder_patch(
+            Shape::Cylinder(r) => Surface::cylinder(
                 &self.frame,
                 r,
                 u,
@@ -1780,6 +1753,27 @@ mod tests {
             g.quadric(5).err(),
             Some(Error::BadParameter { id: 5, .. })
         ));
+    }
+
+    #[test]
+    fn plane_and_cylinder_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=PLANE('',#3);\n#5=CYLINDRICAL_SURFACE('',#3,2.);\n#6=ADVANCED_FACE('',(),#4,.T.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let one = Length::new(1.0);
+        let plane = g
+            .face_plane(6, (Length::new(-1.0), one), (Length::new(-1.0), one))
+            .unwrap();
+        assert!(matches!(plane.analytic(), Some(Analytic::Plane { .. })));
+        let cyl = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cyl.analytic(), Some(Analytic::Cylinder { .. })));
     }
 
     #[test]
