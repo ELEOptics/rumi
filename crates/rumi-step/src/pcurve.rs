@@ -29,8 +29,9 @@ pub struct Trim<'a> {
 const N0: usize = 8;
 /// Most spans a fit may use before it is `PcurveFit` (spec step 5).
 const MAX_SPANS: usize = 64;
-/// E1-06 `PcurveOnEdge`'s sample count `N`, here also the midpoints' (spec step 4).
-const CHECK_SAMPLES: usize = 8;
+/// Half the samples of the gap check: it runs at `2 * CHECK_SAMPLES + 1` = 65 fractions, 8 times
+/// `PcurveOnEdge`'s `N` (spec step 4, CR #2204).
+const CHECK_SAMPLES: usize = 32;
 /// First-guess grid points per direction over the surface's domain.
 const GUESS_GRID: usize = 16;
 /// Samples along an edge when [`crossing`] looks for where it meets an iso-line.
@@ -544,7 +545,7 @@ pub(crate) fn crossing(
     at(0.5 * (lo + hi)).map(Some)
 }
 
-/// At the `PcurveOnEdge` samples and their midpoints, `(fit, off)`: the largest distance from the pcurve's
+/// At `2 * CHECK_SAMPLES + 1` evenly spaced fractions of the trim, `(fit, off)`: the largest distance from the pcurve's
 /// surface point to the projection `S(invert(p))` of the edge point `p` (how well the pcurve follows the
 /// surface), and the largest distance from `p` to that projection (how far the edge lies off the surface).
 fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
@@ -1032,6 +1033,80 @@ mod tests {
                     worst_gap(&t, &c) <= TOL,
                     "arc {a0}..{a1} reversed {reversed}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn fit_from_checks_its_gap_at_65_samples() {
+        // oracle: spec E3-06 step 4 (CR #2204): a fit's gap to its edge is checked at 65 samples, not only at the
+        // 17 of `PcurveOnEdge`'s points and midpoints. Property: on an analytic cylinder `u` is the angle, so the
+        // rational circle's pcurve leaves its edge between samples; the fit lies within the import tolerance at
+        // 65 fractions of the trim, for arcs inside the angle range and across the seam, either way round.
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = Surface::cylinder(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        for (a0, a1) in [(0.0, tau), (0.5, 3.0), (3.0, 3.0 + 0.75 * tau)] {
+            let edge =
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a0), Param::new(a1)).unwrap();
+            for reversed in [false, true] {
+                let t = Trim {
+                    surface: &surf,
+                    edge: &edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit(&t).unwrap();
+                let (a, b) = c.domain();
+                let (e0, e1) = edge.domain();
+                let ((u0, u1), (v0, v1)) = surf.domains();
+                let wrap = |x: f64, lo: f64, hi: f64| lo + (x - lo).rem_euclid(hi - lo);
+                for k in 0..=64 {
+                    let s = f64::from(k) / 64.0;
+                    let q: Point2 = c
+                        .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
+                        .unwrap();
+                    let es = if reversed { 1.0 - s } else { s };
+                    let on_edge = edge
+                        .evaluate(Param::new(e0.value() + es * (e1.value() - e0.value())))
+                        .unwrap();
+                    let on_surface = surf
+                        .evaluate(
+                            Param::new(wrap(q.x.value(), u0.value(), u1.value())),
+                            Param::new(wrap(q.y.value(), v0.value(), v1.value())),
+                        )
+                        .unwrap();
+                    assert!(
+                        dist(on_surface, on_edge) <= TOL,
+                        "arc {a0}..{a1} reversed {reversed}: sample {k} is {} mm off",
+                        dist(on_surface, on_edge)
+                    );
+                }
             }
         }
     }

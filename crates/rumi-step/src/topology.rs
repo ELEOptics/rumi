@@ -4811,14 +4811,11 @@ END-ISO-10303-21;
 
     #[test]
     fn a_cylinder_rim_on_an_angle_surface_lies_on_its_edge() {
-        // oracle: spec E3-06 (a pcurve lies on its edge within the import tolerance), E1-06 `PcurveOnEdge` at 64
-        // samples; property: on an analytic cylinder `u` is the angle, so a straight `Horizontal` segment is
+        // oracle: spec E3-06 (a pcurve lies on its edge within the import tolerance), E1-06 `PcurveOnEdge`'s gap
+        // at 64 samples; property: on an analytic cylinder `u` is the angle, so a straight `Horizontal` segment is
         // uniform in angle while the rim's rational circle is not uniform in its parameter. boss.step's
-        // cylinder face #423 (R 5): each rim pcurve is fitted, so it meets its edge at 64 samples, not 8.
-        // Measured here (direct gap, pcurve through the surface against the edge at the same fraction): rim fitted
-        // 1.3e-2 mm, rim straight 7.9e-2 mm, against tol 1e-3 mm (`IMPORT_BOOLEAN`). The bound is relative because
-        // `pcurve::fit_from` checks its own gap at 17 samples only, so it cannot reach tol at 64; a tighter fit is
-        // a change to pcurve.rs, outside this item's Files. `build()` widens the rim's edge to the fitted gap.
+        // cylinder face #423 (R 5): each rim pcurve is fitted, and `pcurve::fit_from` checks its gap at 65
+        // samples, so the fit meets its edge within tol (`IMPORT_BOOLEAN`) at all 65, not only at 17.
         let path = format!(
             "{}/../../fixtures/step/boss.step",
             env!("CARGO_MANIFEST_DIR")
@@ -4886,9 +4883,9 @@ END-ISO-10303-21;
                 fitted = fitted.max(gap(t.edge, b.reversed, k, uv.unwrap()));
                 straight = straight.max(gap(t.edge, b.reversed, k, line));
             }
-            // Rim: fitted 1.3e-2 mm, straight 7.9e-2 mm, tol 1e-3 mm; the seam, a line, is exact either way.
+            // The seam, a line, is exact either way; the rim's fit is within tol; the straight line is not.
             assert!(
-                fitted <= straight / 4.0 || fitted <= tol,
+                fitted <= tol,
                 "trim {}: fitted {fitted} mm, straight {straight} mm",
                 t.edge
             );
