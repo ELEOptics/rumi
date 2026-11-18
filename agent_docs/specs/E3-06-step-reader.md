@@ -361,8 +361,8 @@ fixture's mass residual stays below 4e-13 and the fetched tier reads 32 of 32). 
 3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
    a plane is `circle_arc_2d`; a rational quadratic edge on a plane is its exact rational quadratic image; any other
    trim is fitted), else global interpolation (A9.2, degree 3, uniform `s` parameters).
-4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at E1-06's `PcurveOnEdge` samples
-   (`N = 8`, `s = k/8`) and at the eight midpoints `s = (k + 1/2)/8`, where `q(t)` is the projection of the edge's
+4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at 65 samples `s = k/64` (E1-06's
+   `PcurveOnEdge` samples and their midpoints among them), where `q(t)` is the projection of the edge's
    point at `t` onto the surface (the inverted point of step 2, mapped back through the surface: `S(invert(p))`), so
    the fit is measured against points the surface can reach. Otherwise double `N0` (refit, reinvert) until it does.
    The edge's own distance from the surface is a separate quantity, the largest `|p_k - S(invert(p_k))|`: when it
