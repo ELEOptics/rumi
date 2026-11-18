@@ -4889,6 +4889,15 @@ END-ISO-10303-21;
                 "trim {}: fitted {fitted} mm, straight {straight} mm",
                 t.edge
             );
+            // A rim runs in `u`; a straight segment there leaves its edge, which is why the rim is fitted.
+            let (p, q) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
+            if (q.x.value() - p.x.value()).abs() > KNOT_ROUND_OFF.param().value() {
+                assert!(
+                    straight > tol,
+                    "trim {}: a straight segment ({straight} mm) stays within tol",
+                    t.edge
+                );
+            }
         }
     }
 
