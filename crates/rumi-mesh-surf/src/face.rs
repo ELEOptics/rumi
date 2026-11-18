@@ -2,11 +2,15 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
+use crate::refine::Cdt;
 use rumi_brep::query::{closest_point, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
-use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+use spade::handles::FixedVertexHandle;
+use spade::{
+    ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2, Triangulation,
+};
 
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
 /// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
@@ -104,8 +108,7 @@ pub fn triangulate(
                             0.0
                         })
                 }));
-                let at = Point2::new(pu, pv);
-                let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+                let h = insert_uv(&mut cdt, pu, pv).map_err(|e| fail(format!("insert: {e}")))?;
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, node);
                 } else if node_of[h.index()] != node {
@@ -179,9 +182,7 @@ pub fn triangulate(
                         )));
                     }
                 }
-                let h = cdt
-                    .insert(Point2::new(u, v))
-                    .map_err(|e| fail(format!("insert: {e}")))?;
+                let h = insert_uv(&mut cdt, u, v).map_err(|e| fail(format!("insert: {e}")))?;
                 // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, samples.nodes[i]);
@@ -230,6 +231,14 @@ pub fn triangulate(
     Ok(tris)
 }
 
+/// Inserts the uv point `(u, v)` into `cdt`. spade refuses a nonzero coordinate under `MIN_ALLOWED_VALUE`
+/// (about 1.8e-43) as `TooSmall`; a pcurve along a domain edge evaluates to such a residue (1e-58) where the
+/// exact coordinate is 0, so a coordinate that small is the exact 0, far under any tolerance.
+fn insert_uv(cdt: &mut Cdt, u: f64, v: f64) -> Result<FixedVertexHandle, InsertionError> {
+    let snap = |x: f64| if x.abs() < MIN_ALLOWED_VALUE { 0.0 } else { x };
+    cdt.insert(Point2::new(snap(u), snap(v)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +252,17 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    /// oracle: spec spade 2.15.1, `InsertionError::TooSmall`: a nonzero coordinate under `MIN_ALLOWED_VALUE`.
+    /// A fitted pcurve along a domain edge evaluates to 1.19e-58 where the exact value is 0 (triplet face 5).
+    #[test]
+    fn a_sub_minimum_uv_coordinate_inserts() {
+        let mut cdt = Cdt::new();
+        let h = insert_uv(&mut cdt, 1.2920420609627106, 1.1916896226341108e-58).unwrap();
+        assert_eq!(cdt.vertex(h).position().y, 0.0);
+        // The same point again is the same vertex.
+        assert_eq!(insert_uv(&mut cdt, 1.2920420609627106, 0.0).unwrap(), h);
     }
 
     fn knots() -> Vec<Param> {
