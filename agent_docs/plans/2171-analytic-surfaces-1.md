@@ -185,3 +185,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-17 headless: review M1 round 1 (4 blocking, 1 backlog): CRs #2197, #2198, #2199 (fitted cylinder trims up to 91 times past their edge tolerance between `fit_from`'s 17 samples; the rim test's bound copied from the code; a quirk saying `build()` widens the edge) accepted into one item, #2202; CR #2200 (README omits #2196's slack) accepted as #2203; finding 5 (spec E3-06 rows name M2's constructors) and the reviewer's E1-06 wording suggestion filed as backlog #2201, Core spec text (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-17 #2205 (user): accept
 - 2026-11-17 headless: CR #2204 accepted on #2205: new item #2206 in M1 (spec E3-06 step 4 at 65 samples, CR #2204's text, the user's `accept` its approval); #2202 runs After it and is unblocked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-17 #2208 (user): accept
