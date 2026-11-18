@@ -7,7 +7,7 @@
 use crate::analytic::{Frame, axes, cylinder_patch, sphere_patch};
 use crate::{Error, Surface};
 use rumi_core::Error as CoreError;
-use rumi_core::tolerance::COINCIDENT;
+use rumi_core::tolerance::{COINCIDENT, KNOT_ROUND_OFF};
 use rumi_core::units::{Length, Param, Point3, Vector3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -232,8 +232,13 @@ impl Surface {
         order: usize,
     ) -> Result<Vec<V>, CoreError> {
         let ((u0, u1), (v0, v1)) = self.domains();
-        for (p, (a, b)) in [(u, (u0, u1)), (v, (v0, v1))] {
-            if !(a.value() <= p.value() && p.value() <= b.value()) {
+        // The relative slack `basis::span_index` gives a patch: round-off past an end is that end.
+        let slack = KNOT_ROUND_OFF.param().value();
+        let mut ends = [0.0; 2];
+        for (k, (p, (a, b))) in [(u, (u0, u1)), (v, (v0, v1))].into_iter().enumerate() {
+            let (x, a_, b_) = (p.value(), a.value(), b.value());
+            let tolerance = slack * a_.abs().max(b_.abs()).max(b_ - a_);
+            if x.is_nan() || x < a_ - tolerance || x > b_ + tolerance {
                 return Err(Error::OutOfDomain {
                     param: p,
                     first: a,
@@ -241,7 +246,9 @@ impl Surface {
                 }
                 .into());
             }
+            ends[k] = x.clamp(a_, b_);
         }
+        let (u, v) = (Param::new(ends[0]), Param::new(ends[1]));
         let (u, v) = (u.value(), v.value());
         let (su, cu, sv, cv) = (u.sin(), u.cos(), v.sin(), v.cos());
         // Local components (along x, y, z) of S - origin and its partials.
@@ -356,6 +363,46 @@ mod tests {
     }
     fn arr(v: &Vector3) -> [f64; 3] {
         [v.x.value(), v.y.value(), v.z.value()]
+    }
+
+    #[test]
+    fn analytic_box_takes_knot_round_off_as_a_patch_does() {
+        use rumi_core::tolerance::KNOT_ROUND_OFF;
+        let (a, h) = (
+            (Param::new(0.25), Param::new(1.75)),
+            (Length::new(-1.0), Length::new(3.0)),
+        );
+        let cyl = Surface::cylinder(&frame(), Length::new(2.0), a, h).unwrap();
+        let patch = cylinder_patch(&frame(), Length::new(2.0), a, h).unwrap();
+        let slack = 0.5 * KNOT_ROUND_OFF.param().value();
+        let p = Param::new;
+        for (u, v, eu, ev) in [
+            (a.0.value() - slack, 0.0, a.0.value(), 0.0),
+            (a.1.value() + slack, 0.0, a.1.value(), 0.0),
+            (1.0, h.0.value() - slack, 1.0, h.0.value()),
+            (1.0, h.1.value() + slack, 1.0, h.1.value()),
+        ] {
+            let got = cyl.evaluate(p(u), p(v)).unwrap();
+            let want = cyl.evaluate(p(eu), p(ev)).unwrap();
+            assert_eq!(
+                [got.x.value(), got.y.value(), got.z.value()],
+                [want.x.value(), want.y.value(), want.z.value()],
+                "({u}, {v})"
+            );
+            assert!(patch.evaluate(p(u), p(v)).is_ok());
+            assert!(cyl.partials(p(u), p(v), 2).is_ok());
+        }
+        for (u, v) in [
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (1.0, -1.1),
+            (1.0, 3.1),
+            (f64::NAN, 0.0),
+        ] {
+            for s in [&cyl, &patch] {
+                assert!(s.evaluate(p(u), p(v)).is_err(), "({u}, {v})");
+            }
+        }
     }
 
     #[test]
