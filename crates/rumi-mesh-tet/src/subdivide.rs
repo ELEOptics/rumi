@@ -142,14 +142,9 @@ impl Complex {
             .map(|(a, n, len)| (a, n.map(|x| x / len)))
     }
 
-    /// `c` moved along the normal onto the input plane of the patch that holds `f`; `c` itself without one.
-    fn onto_input_plane(&self, f: [u32; 3], c: V3) -> V3 {
-        let plane = self
-            .patches
-            .iter()
-            .position(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))
-            .and_then(|i| self.planes[i]);
-        match plane {
+    /// `c` moved along the normal onto the input plane of patch `patch`; `c` itself without one.
+    fn onto_input_plane(&self, patch: Option<usize>, c: V3) -> V3 {
+        match patch.and_then(|i| self.planes[i]) {
             Some((a, n)) => {
                 let off = dot(sub(c, a), n);
                 [0, 1, 2].map(|d| c[d] - off * n[d])
@@ -452,7 +447,11 @@ impl Complex {
             }
             None => self.circumcentre(f).ok_or(Refused::Failed)?,
         };
-        let c = self.onto_input_plane(f, c);
+        let patch = self
+            .patches
+            .iter()
+            .position(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f));
+        let c = self.onto_input_plane(patch, c);
         let at = Point3 {
             x: Length::new(c[0]),
             y: Length::new(c[1]),
@@ -480,12 +479,7 @@ impl Complex {
         if !hit.is_empty() {
             return Err(Refused::Subsegments(hit));
         }
-        let patch = self
-            .patches
-            .iter()
-            .find(|p| p.triangles.iter().any(|&t| key3(to_u32(t)) == f))
-            .ok_or(Refused::Failed)?;
-        let tag = patch.tag.clone();
+        let tag = self.patches[patch.ok_or(Refused::Failed)?].tag.clone();
         let subs = &self.segs;
         let open: Vec<[u32; 3]> = if let Some(e) = edge {
             self.store
@@ -739,6 +733,32 @@ mod tests {
             // The plane is z = 100 and its normal (0, 0, 1) exactly, so the projection lands on it exactly.
             assert_eq!(at.z.value(), 100., "wall {f:?}");
         }
+    }
+
+    // oracle: property: a split of a subfacet of patch `i` lands on that patch's input plane `planes[i]` (to rounding) and
+    // carries that patch's tag, for every patch of the bar; a refused split (a long side) is skipped
+    #[test]
+    fn a_subfacet_split_lands_on_its_patchs_plane_and_takes_its_tag() {
+        let c = complex(&bar());
+        let mut split = 0;
+        for (i, patch) in c.patches.iter().enumerate() {
+            let (a, n) = c.planes[i].expect("a plane for a flat patch");
+            for &t in &patch.triangles {
+                let Ok(s) = c.clone().split_subfacet(key3(to_u32(t))) else {
+                    continue;
+                };
+                let at = [s.at.x.value(), s.at.y.value(), s.at.z.value()];
+                let off = dot(sub(at, a), n);
+                assert!(
+                    off.abs() <= COINCIDENT.length().value(),
+                    "{} off {off}",
+                    patch.tag
+                );
+                assert_eq!(s.tag, patch.tag);
+                split += 1;
+            }
+        }
+        assert!(split >= 2, "{split} splits");
     }
 
     fn area(c: &Complex, t: [usize; 3]) -> f64 {
