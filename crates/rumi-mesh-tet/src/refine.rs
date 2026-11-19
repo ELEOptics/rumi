@@ -381,7 +381,8 @@ impl Driver {
             self.c.rebuilt_after_flips(&before);
             // No exception subsegment is remapped: a same-tag diagonal swap needs faces within `MESH_ANGLE`, and an
             // exception edge's faces meet below 90 degrees, so the swap never removes one.
-            debug_assert!(
+            #[cfg(debug_assertions)]
+            assert!(
                 kept.difference(&self.c.segs)
                     .all(|e| !self.exc_segs.contains(e))
             );
@@ -1553,5 +1554,21 @@ mod tests {
         for e in segs_before.difference(&d.c.segs).filter(|e| **e != [0, 4]) {
             assert!(!d.exc_segs.contains(e));
         }
+    }
+
+    // oracle: property: every queue step on the bent prism, which includes the same-tag diagonal swap, keeps the kept
+    // subsegments equal to a rebuild and the exception subsegments among them (a swap never removes one).
+    #[test]
+    fn every_step_of_the_bent_prism_keeps_the_exception_inside_the_subsegments() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        d.seed();
+        let mut steps = 0;
+        while d.step().expect("the step succeeds") {
+            steps += 1;
+            assert_eq!(d.c.segs, d.c.subsegments(), "step {steps}");
+            assert!(d.exc_segs.is_subset(&d.c.segs), "step {steps}");
+        }
+        assert!(steps > 0);
     }
 }
