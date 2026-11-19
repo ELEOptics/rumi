@@ -1,6 +1,6 @@
 # Plan [#2171]: Analytic surfaces 1
 
-Status: approved 2026-11-17
+Status: done 2026-11-19
 Branch: `plan/2171-analytic-surfaces-1` PR: [#2188] Depends on: none Roadmap: `agent_docs/roadmap.md`, row AG
 
 ## Problem
@@ -229,6 +229,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-19 headless: review M2 round 3, 0 blocking, nothing pulled in; M2 ticked. Demo requested (O5's oracle is the user's approval) (row: milestone acceptance within the plan).
 - 2026-11-19 [#2262] (user): go
 - 2026-11-19 headless: applied [#2262]'s `go`: M2 accepted. M2 is the plan's last milestone; the next run goes to Plan end (row: milestone acceptance within the plan).
+- 2026-11-19 headless: Plan end: main merged by `catchup.sh` (`clean`), full `scripts/check.sh` green; `CLAUDE.md` commands re-verified (`scripts/setup.sh`, `check.sh`, `push.sh`, `docs-only.sh`, `workflow.env`, the Gmsh venv `PATH`, `tools/oracle-onshape/mass.py`, `docs/agent-guide.md` present; `rumi tools` lists the tools); Status done, roadmap row AG done (row: milestone acceptance within the plan).
+- 2026-11-19 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1648]: https://github.com/ELEOptics/rumi/issues/1648
