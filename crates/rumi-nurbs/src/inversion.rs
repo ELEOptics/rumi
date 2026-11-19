@@ -84,7 +84,7 @@ impl Surface {
     /// never failing, a pole or apex keeping the guess's `u`.
     pub fn invert(&self, point: Point3, guess: (Param, Param)) -> Result<(Param, Param), Error> {
         if let Some(kind) = &self.analytic {
-            return self.analytic_invert(kind, point, guess);
+            return Ok(self.analytic_invert(kind, point, guess));
         }
         let ((u0, u1), (v0, v1)) = self.domains();
         let axis_u = Axis {

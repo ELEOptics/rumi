@@ -258,7 +258,7 @@ impl Surface {
         kind: &Analytic,
         point: Point3,
         guess: (Param, Param),
-    ) -> Result<(Param, Param), Error> {
+    ) -> (Param, Param) {
         let ((u0, u1), (v0, v1)) = self.domains();
         let frame = match kind {
             Analytic::Plane { frame }
@@ -322,7 +322,7 @@ impl Surface {
                 (angle(guess.0.value()), lat.clamp(v0, v1))
             }
         };
-        Ok((Param::new(u), Param::new(v)))
+        (Param::new(u), Param::new(v))
     }
 
     /// Closed-form `[S, S_u, S_v, S_uu, S_uv, S_vv]` prefix for an analytic kind.
@@ -802,6 +802,50 @@ mod tests {
                 u.value()
             );
             assert_eq!(v.value(), 1.5);
+        }
+    }
+
+    #[test]
+    fn analytic_invert_returns_its_pair_on_every_kind() {
+        let f = frame();
+        let pr = |a: f64, b: f64| (Param::new(a), Param::new(b));
+        let l = |a: f64, b: f64| (Length::new(a), Length::new(b));
+        let surfaces = [
+            Surface::plane(&f, l(-2.0, 2.0), l(-3.0, 3.0)).unwrap(),
+            Surface::cylinder(&f, Length::new(2.0), pr(0.0, PI), l(-1.0, 4.0)).unwrap(),
+            Surface::cone(
+                &f,
+                Length::new(1.0),
+                Param::new(0.3),
+                pr(0.0, PI),
+                l(0.5, 3.0),
+            )
+            .unwrap(),
+            sphere((-1.0, 1.0)),
+            Surface::torus(
+                &f,
+                Length::new(5.0),
+                Length::new(1.0),
+                pr(0.0, PI),
+                pr(0.0, 2.0),
+            )
+            .unwrap(),
+        ];
+        for s in &surfaces {
+            let ((u0, u1), (v0, v1)) = s.domains();
+            let at = pr(
+                0.5 * (u0.value() + u1.value()),
+                0.5 * (v0.value() + v1.value()),
+            );
+            let p = s.evaluate(at.0, at.1).unwrap();
+            let kind = s.analytic.as_ref().unwrap();
+            let (u, v): (Param, Param) = s.analytic_invert(kind, p, pr(u0.value(), v0.value()));
+            let q = s.evaluate(u, v).unwrap();
+            let d = ((p.x.value() - q.x.value()).powi(2)
+                + (p.y.value() - q.y.value()).powi(2)
+                + (p.z.value() - q.z.value()).powi(2))
+            .sqrt();
+            assert!(d <= COINCIDENT.length().value(), "distance {d}");
         }
     }
 
