@@ -376,12 +376,15 @@ impl Driver {
         // diagonal into two patches: the kept sets are rebuilt when anything flipped.
         let before = self.c.patches.clone();
         if flatten(&mut self.c.store, &mut self.c.patches, Some(ring)) > 0 {
-            let (gone, came) = self.c.rebuilt_after_flips(&before);
-            // A subsegment of the exception that a swap removed passes it to the subsegments that replace it.
-            let lost = gone.iter().filter(|e| self.exc_segs.remove(*e)).count();
-            if lost > 0 {
-                self.exc_segs.extend(came);
-            }
+            #[cfg(debug_assertions)]
+            let kept = self.c.segs.clone();
+            self.c.rebuilt_after_flips(&before);
+            // No exception subsegment is remapped: a same-tag diagonal swap needs faces within `MESH_ANGLE`, and an
+            // exception edge's faces meet below 90 degrees, so the swap never removes one.
+            debug_assert!(
+                kept.difference(&self.c.segs)
+                    .all(|e| !self.exc_segs.contains(e))
+            );
         }
         self.push_around(x);
     }
@@ -1526,6 +1529,29 @@ mod tests {
         assert!(d.exc_segs.is_subset(&d.c.segs));
         for i in bottom {
             assert_eq!(d.c.planes[i], d.c.input_plane(i));
+        }
+    }
+
+    // oracle: property: a same-tag diagonal swap in `committed` never removes an exception subsegment, so `exc_segs`
+    // changes only by the split edge's own remap (spec E4-08), and every subsegment the split and swap removed other
+    // than the split edge is outside it.
+    #[test]
+    fn a_same_tag_diagonal_swap_leaves_the_exception_subsegments_to_the_split_remap() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        let exc_before = d.exc_segs.clone();
+        let segs_before = d.c.segs.clone();
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(d.c.subsegments().contains(&[1, 3]), "the diagonal swapped");
+        let x = (d.c.store.tri.points.len() - 1) as u32;
+        let halves = [[0, x], [4.min(x), 4.max(x)]];
+        let mut expected = exc_before.clone();
+        if expected.remove(&[0, 4]) {
+            expected.extend(halves.map(|h| [h[0].min(h[1]), h[0].max(h[1])]));
+        }
+        assert_eq!(d.exc_segs, expected);
+        for e in segs_before.difference(&d.c.segs).filter(|e| **e != [0, 4]) {
+            assert!(!d.exc_segs.contains(e));
         }
     }
 }

@@ -179,23 +179,15 @@ impl Complex {
 
     /// Bring the kept sets up to date after in-plane flips and wall swaps changed the patches (`before` being the
     /// patches as they stood): the walls and subsegments are rebuilt, and the plane of a patch whose outline moved (a
-    /// same-tag diagonal swap puts a new diagonal into two patches) is taken again. Returns the subsegments that went
-    /// and the ones that came, for the caller's own sets over them.
-    pub(crate) fn rebuilt_after_flips(
-        &mut self,
-        before: &[RecoveredPatch],
-    ) -> (Vec<[u32; 2]>, Vec<[u32; 2]>) {
+    /// same-tag diagonal swap puts a new diagonal into two patches) is taken again.
+    pub(crate) fn rebuilt_after_flips(&mut self, before: &[RecoveredPatch]) {
         self.walls = self.store.tris.iter().map(|&t| key3(t)).collect();
-        let segs = self.subsegments();
-        let gone = self.segs.difference(&segs).copied().collect();
-        let came = segs.difference(&self.segs).copied().collect();
-        self.segs = segs;
+        self.segs = self.subsegments();
         for (i, old) in before.iter().enumerate() {
             if Self::outline(old) != Self::outline(&self.patches[i]) {
                 self.planes[i] = self.input_plane(i);
             }
         }
-        (gone, came)
     }
 
     /// The patches with a triangle on the edge `s`, with that triangle.
