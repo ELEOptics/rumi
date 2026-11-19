@@ -185,7 +185,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1925] | `split_crossed`'s equivalent mutant on planar patches recorded (CR [#1895], round 3; CR [#1927]) | CR [#1927] option 1, the user on [#1929] (on a planar Delaunay patch the sliver's longest-edge midpoint is always inside the crossed subsegment's diametral ball, so the mutant `split_crossed` → `split_seg` is believed equivalent there): keep `split_crossed` and record the argument and search; considered a curved-patch fixture (option 2, may need a spike) and dropping `split_crossed` (option 3, changes spec E4-08 step 5, Core) | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 | [#1937] | refine.rs and 11-quirks: [#1925]'s equivalence argument states \|Mg\| = h/3 only for an apex above M (review backlog) | forced (review M1 round 4 finding 1: M − g = (M − C)/3, so \|Mg\| = \|MC\|/3, h/3 only when the apex projects onto M); a new quirk entry correcting the 2026-11-10 one because `11-quirks.md` is append-only; considered editing that entry in place, which breaks append-only | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 
-### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
+### M2: The triplet and the Cooke refine ✅ done 2026-11-19 GitHub: `P1772 M2: The triplet and the Cooke refine`
 
 Demo: `cargo test --release -p rumi-mesh-tet --test refinement fixture_solids_refine -- --nocapture` prints, per solid,
 `<solid>: nodes <n> (cap <c>), tets above <b> <before> -> <after>, exception <k> (<p>%), steiner <tag>: <k> ..., min dihedral <d>°, <s> s` and writes `target/refine/<solid>.vtk`; a lens's `opt:` face rendered by `tools/render/render.py`.
@@ -412,6 +412,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: backlog [#2266] into M2 (row: milestone acceptance within the plan): review finding 2, a no-op sort in the test [#2250] added to `refine.rs`.
 - 2026-11-19 headless: [#2266] committed before [#2265] (row: Split, CR triage, commit order, wave dispatch): the pre-commit hook needs a new inline test beside [#2265]'s source fix, and no test can see a release compile error, so [#2265] adds a property test over every queue step on the bent prism.
 - 2026-11-19 headless: review M2 round 4 (code-reviewer, claude-opus-5-5; range 7887f06..9dd69d0): 1 blocking, 0 backlog; carried CRs resolved, [#2156] holds. Finding 1 filed as CR [#2267] ([#2265]'s new test never reaches the swap its oracle line claims), accepted by the orchestrator (row: Split, CR triage, commit order, wave dispatch): it keeps every invariant; fix item [#2268].
+- 2026-11-19 headless: review M2 round 5 (code-reviewer, claude-opus-5-5; range 9dd69d0..ac7a254): 0 blocking, nothing pulled in; M2 ticked.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
