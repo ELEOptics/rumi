@@ -44,10 +44,11 @@ pub(crate) struct Complex {
     /// For each acute vertex of the input, the length of its shortest input subsegment: the unit `u(v)` of its shells.
     pub(crate) shells: BTreeMap<u32, f64>,
     /// For each patch (same index), the plane of the input wall it came from: a point on it and the unit normal, fixed
-    /// when the complex is made. A split point is projected onto it, so rounding does not compound from generation to
-    /// generation as it does in the plane of the wall's own nodes.
+    /// when the complex is made, and taken again for a patch whose outline a same-tag diagonal swap changed. A split
+    /// point is projected onto it, so rounding does not compound from generation to generation as it does in the plane
+    /// of the wall's own nodes.
     pub(crate) planes: Vec<Option<(V3, V3)>>,
-    /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, not rebuilt from the patches.
+    /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, rebuilt after in-plane flips.
     pub(crate) segs: HashSet<[u32; 2]>,
     /// The walls (sorted node ids): `store.tris` as a set, kept across the splits.
     pub(crate) walls: HashSet<[u32; 3]>,
