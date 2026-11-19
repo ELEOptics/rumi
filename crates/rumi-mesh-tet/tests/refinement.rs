@@ -304,7 +304,7 @@ fn hex_prism_refines() {
 // (radius 10 mm at multiples of 60 degrees by `cos` and `sin`), so the split points are off their face planes by
 // rounding, as on a lens
 #[test]
-#[ignore = "#1878: ends in NodeCap 2001 after the restoring step (#1787) and #1851 (study #2220, CR #2229; E4-15)"]
+#[ignore = "#1878: ends in InvalidSurface (bad interior tet [2, 8, 9, 13] left) after the restoring step (#1787) and #1851 (study #2104, #2220; CR #2229; E4-15)"]
 fn sincos_hex_prism_refines() {
     let outline: [(f64, f64); 6] = std::array::from_fn(|k| {
         let a = k as f64 * std::f64::consts::FRAC_PI_3;
