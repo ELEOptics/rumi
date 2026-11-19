@@ -438,7 +438,7 @@ fn fixture_solids_refine() {
 // `constrained_delaunay`; fixture Cooke Lens 1's `recover` leaves 9 interior faces that are not locally Delaunay
 // (plan #1772 CR #1950), each on a near-planar wall quad across two single-triangle patches of one tag. `refine`
 // restores before it splits anything, so a cap at the input's node count stops it at the first split: it ends in
-// `NodeCap` when the restoring step left no face (Cooke Lens 1's refinement itself is #1789's), in `NotDelaunay`
+// `NodeCap` when the restoring step left no face (Cooke Lens 1's refinement itself is #2233's, in `fixture_solids_refine`), in `NotDelaunay`
 // when it left some.
 #[test]
 fn cooke_lens_1_is_restored() {

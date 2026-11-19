@@ -2,7 +2,7 @@
 //! concentric shell about an acute vertex) and a subfacet split (its circumcentre), each on the store `recover` kept.
 //!
 //! The new point lies on the wall it splits, so it goes in by the walled insertion's on-wall mode
-//! (`Store::insert_on_walls`): the split walls pass, the cavity floods across them by `insphere_sos` on both sides (a
+//! (`Store::insert_on_walls_with`): the split walls pass, the cavity floods across them by `insphere_sos` on both sides (a
 //! ghost tet joins it on a hull wall) and no other wall is crossed. The cavity's star makes every face around the new
 //! node Delaunay, in the patch's plane too (the flood makes it the in-plane Delaunay triangulation when nothing
 //! encroaches a subfacet), so no flip follows.
