@@ -810,7 +810,7 @@ impl<'a> Geometry<'a> {
         Ok(out)
     }
 
-    /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
+    /// The `CONICAL_SURFACE` `id` as an analytic cone over `angle` and `height` (axial, mm from the
     /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
     /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
     /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
@@ -940,7 +940,7 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
     }
 }
 
-/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// An analytic cone over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
 /// an apex [`Surface::cone`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
 /// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
 /// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
@@ -1113,9 +1113,9 @@ impl Quadric {
         }
     }
 
-    /// An analytic cylinder or a sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
-    /// range in radians). A plane is not built here ([`Geometry::face_plane`]); `surface` is the STEP
-    /// surface instance, named in the error for a plane.
+    /// An analytic cylinder, cone or torus, or a sphere patch, over the full turn `u.0 ..= u.1` and
+    /// `v` (height range in mm, or latitude range in radians). A plane is not built here
+    /// ([`Geometry::face_plane`]); `surface` is the STEP surface instance, named in the error for a plane.
     pub(crate) fn patch(
         &self,
         surface: u64,
