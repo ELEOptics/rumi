@@ -142,7 +142,7 @@ Proves: O1 (plane, cylinder, sphere), O2 (the sphere), O3 (plane, cylinder; sphe
 | [#2228] | `gap`'s first-sample fallback is `grid_guess_off_poles(p, Some(tol))`, as [#2224]'s `invert_samples` (CR [#2225], review M1 round 5) | the same fallback as [#2224] because plain `grid_guess` can return a pole-row node; considered making `grid_guess` itself skip poles, which changes `invert_point` and `crossing` ([#2226], undecided) | `crates/rumi-step/src/pcurve.rs` | `pcurve::tests::gap_first_sample_starts_off_a_pole_row_guess` |  |
 | [#2203] | `crates/rumi-nurbs/README.md` names analytic `evaluate`'s `KNOT_ROUND_OFF` slack (CR [#2200], review M1 round 1) | in the README because it is the crate's record of its key types; considered leaving it to spec E1-06's "as for a patch", which the README does not cite | `crates/rumi-nurbs/README.md` | none (a doc): `scripts/check.sh --fast` green | [#2196] |
 
-### M2: cone and torus, the apex as a known row, measured and written down GitHub: `P2171 M2: Cone, torus and corpus`
+### M2: cone and torus, the apex as a known row, measured and written down ✅ done 2026-11-19 GitHub: `P2171 M2: Cone, torus and corpus`
 
 Demo: the same two commands, now printing all five kinds per file with the 8 NIST files' totals (1277, 1247, 30)
 and the Cooke's (26, 18, 8), `poles_and_apex_are_known_rows`'s rows, the full suites green as in M1, the scoreboard
@@ -226,6 +226,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-19 headless: CR [#2253] accepted on [#2258]: new item [#2259] in M2 (specs E1-06 and E3-06 as built, the CR's proposed text) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-19 headless: review M2 round 2 (0 blocking, 1 backlog): all four carried CRs resolved; backlog [#2260] (`geometry.rs` rustdoc) small and named, pulled in (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-19 headless: backlog [#2260] into M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-19 headless: review M2 round 3, 0 blocking, nothing pulled in; M2 ticked. Demo requested (O5's oracle is the user's approval) (row: milestone acceptance within the plan).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1648]: https://github.com/ELEOptics/rumi/issues/1648
