@@ -219,5 +219,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-18 headless: review M2 round 1 (2 blocking, 2 backlog): CR #2252 (`rumi_nurbs::Error::NotImplemented` dead after #2182) accepted as #2256; CR #2253 (specs E1-06 and E3-06 describe the apex cone and invert as before M2; Core) is the user's question; backlog #2254 (`geometry.rs` rustdoc) and #2255 (acceptance files' "Skipped until" comments) small and named, pulled in (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 headless: backlog #2254 into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-18 headless: backlog #2255 into M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-19 #2258 (user): accept
 
 [#2252]: https://github.com/ELEOptics/rumi/issues/2252
