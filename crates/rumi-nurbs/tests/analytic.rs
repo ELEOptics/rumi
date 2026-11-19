@@ -1,6 +1,6 @@
 // oracle: closed-form the implicit equations of the plane, cylinder and sphere; reference truck-geometry 0.5 Plane and Sphere
 //! Plan #2171 M1 acceptance tests (O1, O2): the plane, cylinder and sphere in their own parameters
-//! (spec E1-06, Surface row). Skipped until #2179.
+//! (spec E1-06, Surface row).
 //!
 //! truck-geometry 0.5's parametrisation, read from `specifieds/plane.rs` and `sphere.rs`: `Plane::new(o, p, q)`
 //! is `o + u (p - o) + v (q - o)`; `Sphere::new(c, r)` is `c + r (sin u cos v, sin u sin v, cos u)`, so `u` is the
@@ -253,7 +253,7 @@ fn sphere_poles_are_known_rows() {
 }
 
 /// O1 (cone, torus): closed-form evaluation and inversion on a tilted, offset frame, the cone also with its
-/// apex row in the box. Skipped until #2185 (written by #2180).
+/// apex row in the box.
 ///
 /// oracle: closed-form lateral distance `r + h tan a`, `(rho - R)^2 + z^2 = r^2`; closed-form Piegl and Tiller
 /// A7.1, A8.1 (`cone_patch`, `apex_cone_patch`, `torus_patch`); reference truck-geometry 0.5 `Torus`

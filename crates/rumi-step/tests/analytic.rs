@@ -1,6 +1,6 @@
 // oracle: spec ISO 10303-42 entity names (each face's surface read by reference from the file); fixture ADR-0042's census table
 //! Plan #2171 M1 acceptance test (O3): plane and cylinder faces read to their own surfaces; sphere faces
-//! stay on today's patch until row AH (#2189). Skipped until #2179.
+//! stay on today's patch until row AH (#2189).
 //!
 //! The expected counts come from the file, not from the reader: the `ADVANCED_FACE`s reachable from each
 //! `MANIFOLD_SOLID_BREP` the reader returned, each classified by the entity its `face_geometry` references. The
@@ -191,7 +191,7 @@ fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
 /// O3 (all five): per file, the faces on `Surface::plane`, `cylinder`, `cone` and `torus` equal the file's
 /// `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` and `TOROIDAL_SURFACE` faces, no sphere face is on
 /// `Surface::sphere`, and every other face (the sphere faces and the B-spline surfaces) is on a patch. Totals as
-/// in the plane and cylinder test. Skipped until #2185 (written by #2180).
+/// in the plane and cylinder test.
 ///
 /// oracle: spec ISO 10303-42 entity names read by reference from each file; fixture ADR-0042's census table
 #[test]
