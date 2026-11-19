@@ -23,14 +23,14 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   (no, milli, centi or kilo prefix) or a `CONVERSION_BASED_UNIT` of one (measure value times the SI scale, one level);
   an angle is radians or a `CONVERSION_BASED_UNIT` on radians (degrees); else `Error::Units`. A cone's `semi_angle`
   is converted to radians. `point`, `frame` (right-handed: Z = `axis`, X =
-  `ref_direction` made perpendicular, Y = Z x X), `face_plane` (degree-1 `Surface` over a uv box in mm) and `line`
+  `ref_direction` made perpendicular, Y = Z x X), `face_plane` (the analytic plane over a uv box in mm; `Quadric::patch` likewise builds the analytic cylinder, the sphere stays a patch until row AH) and `line`
   (degree-1 `Curve3D` between two vertices) return mm. Any other surface or curve entity is
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
 - `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, tried in
   this order: a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image (`conic_on_plane`,
   each span split in 4); a straight edge on a plane is one segment; any other trim is inverted by `Surface::invert`
   at 8 samples (doubled to 64) and cubic-fitted. Accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
-  `S(invert(p))` at `PcurveOnEdge`'s samples and midpoints, else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
+  `S(invert(p))` at 65 evenly spaced fractions `s = k/64` of the trim (`PcurveOnEdge`'s samples and midpoints among them; spec E3-06 step 4), else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
@@ -57,7 +57,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   holes in the wall and stay inner loops of their own (`split_holes`). A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
   full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
   `synthesise_seam`); a circle at another angle than the first arc's start is split at the seam's end (`plan_split`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
-  A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) reads through `apex_cone_patch`
+  A cone and a torus read as the analytic `Surface::cone` and `Surface::torus`. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`) is reframed at the apex by `frame_along_axis`, so the reader's apex row is `v = 0`,
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back) on the cone's reference direction; a rim whose vertex is elsewhere is split
   there; a cone face bounded by its rim alone (NIST FTC 7 rd's `#6710`) has its apex implicit and reads the same way; a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.

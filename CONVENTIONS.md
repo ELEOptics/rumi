@@ -44,7 +44,11 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 `rumi-core::tolerance` with a justification per constant.
 
 ## NURBS and surfaces
-- Parameter domain is the knot range `[u_min, u_max]`. Do not normalize to [0,1].
+- Parameter domain is the knot range `[u_min, u_max]`. Do not normalize to [0,1]. An analytic surface (`Surface::plane`,
+  `cylinder`, `cone`, `sphere`, `torus`; plan #2171) has no knots: its parameters are its own, as ISO 10303-42 gives them
+  (the periodic one the angle in radians about the axis; the other a length or, for a sphere or a torus's tube, an
+  angle), and its domain is the box it is built over, which `domains()` returns and which is never normalized. It
+  answers `spans`, `degrees` and `is_rational` as the patch it replaces over that box.
 - Degree, not order, in all APIs.
 - Weights positive. Rational flag explicit.
 - Derivative order requested explicitly; functions return `[S, S_u, S_v, S_uu, S_uv, S_vv]` in that order.

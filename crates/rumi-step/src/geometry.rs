@@ -10,10 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
-use rumi_nurbs::{
-    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
-    sphere_patch, torus_patch,
-};
+use rumi_nurbs::{Curve3D, Frame, Surface, ellipse_arc_3d, sphere_patch};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -363,7 +360,7 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The face's surface, as a degree-1 bilinear patch over `u` x `v` (mm along the plane's X and Y axes
+    /// The face's surface, the analytic plane over `u` x `v` (mm along the plane's X and Y axes
     /// from its origin; the knot range is that range). `face` is an `ADVANCED_FACE`; its
     /// `face_geometry` must be a `PLANE`, anything else is [`Error::Unsupported`] naming that surface.
     pub fn face_plane(
@@ -387,33 +384,7 @@ impl<'a> Geometry<'a> {
         }
         let (_, pps) = self.get(sid, "PLANE")?;
         let f = self.frame(Self::reference(sid, "PLANE", pps, 1)?)?;
-        let x = [f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()];
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let y = cross(z, x);
-        let at = |a: Length, b: Length| Point3 {
-            x: Length::new(f.origin.x.value() + a.value() * x[0] + b.value() * y[0]),
-            y: Length::new(f.origin.y.value() + a.value() * x[1] + b.value() * y[1]),
-            z: Length::new(f.origin.z.value() + a.value() * x[2] + b.value() * y[2]),
-        };
-        let knots = |r: (Length, Length)| {
-            vec![
-                Param::new(r.0.value()),
-                Param::new(r.0.value()),
-                Param::new(r.1.value()),
-                Param::new(r.1.value()),
-            ]
-        };
-        Ok(Surface::new(
-            1,
-            1,
-            knots(u),
-            knots(v),
-            vec![
-                vec![at(u.0, v.0), at(u.0, v.1)],
-                vec![at(u.1, v.0), at(u.1, v.1)],
-            ],
-            None,
-        )?)
+        Ok(Surface::plane(&f, u, v)?)
     }
 
     /// The `LINE` `id` bounded by the points `a` and `b` (its edge's vertices): a degree-1 curve over the
@@ -839,10 +810,10 @@ impl<'a> Geometry<'a> {
         Ok(out)
     }
 
-    /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
+    /// The `CONICAL_SURFACE` `id` as an analytic cone over `angle` and `height` (axial, mm from the
     /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
     /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
-    /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    /// above the apex. A negative radius or a `semi_angle` [`Surface::cone`] refuses is [`Error::BadParameter`].
     pub fn cone(
         &self,
         id: u64,
@@ -969,11 +940,11 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
     }
 }
 
-/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
-/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// An analytic cone over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// an apex [`Surface::cone`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
 /// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
-/// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
-/// [`cone_patch`].
+/// the same analytic cone reframed at the apex, so its `v` is the height above the apex; anything else is
+/// a plain [`Surface::cone`].
 fn cone_surface(
     frame: &Frame,
     radius: Length,
@@ -988,7 +959,7 @@ fn cone_surface(
     } else if tan.is_finite() && tan != 0.0 {
         -radius.value() / tan
     } else {
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let (lo, hi) = (height.0.value(), height.1.value());
     let snapped = if reaches(lo, apex) {
@@ -997,12 +968,18 @@ fn cone_surface(
         (lo, apex)
     } else {
         // A radius-0 cone short of its apex, or a positive radius that does not reach it.
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let at = frame_along_axis(frame, apex);
-    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    // The apex end is exactly 0, which `Surface::cone` tests for.
     let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
-    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+    Surface::cone(
+        &at,
+        Length::new(0.0),
+        half,
+        angle,
+        (rel(snapped.0), rel(snapped.1)),
+    )
 }
 
 /// `frame` with its origin moved `h` mm along its own Z axis.
@@ -1136,9 +1113,9 @@ impl Quadric {
         }
     }
 
-    /// A cylinder or sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
-    /// range in radians). A plane is not built here ([`Geometry::face_plane`]); `surface` is the STEP
-    /// surface instance, named in the error for a plane.
+    /// An analytic cylinder, cone or torus, or a sphere patch, over the full turn `u.0 ..= u.1` and
+    /// `v` (height range in mm, or latitude range in radians). A plane is not built here
+    /// ([`Geometry::face_plane`]); `surface` is the STEP surface instance, named in the error for a plane.
     pub(crate) fn patch(
         &self,
         surface: u64,
@@ -1147,7 +1124,7 @@ impl Quadric {
     ) -> Result<Surface, Error> {
         let (u, lo_hi) = ((Param::new(u.0), Param::new(u.1)), v);
         Ok(match self.shape {
-            Shape::Cylinder(r) => cylinder_patch(
+            Shape::Cylinder(r) => Surface::cylinder(
                 &self.frame,
                 r,
                 u,
@@ -1161,7 +1138,7 @@ impl Quadric {
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
-            Shape::Cone(r, half) => cone_patch(
+            Shape::Cone(r, half) => Surface::cone(
                 &self.frame,
                 r,
                 half,
@@ -1177,7 +1154,7 @@ impl Quadric {
                     Param::new(lo_hi.1.min(FRAC_PI_2)),
                 ),
             )?,
-            Shape::Torus(major, minor) => torus_patch(
+            Shape::Torus(major, minor) => Surface::torus(
                 &self.frame,
                 major,
                 minor,
@@ -1780,6 +1757,58 @@ mod tests {
             g.quadric(5).err(),
             Some(Error::BadParameter { id: 5, .. })
         ));
+    }
+
+    #[test]
+    fn plane_and_cylinder_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=PLANE('',#3);\n#5=CYLINDRICAL_SURFACE('',#3,2.);\n#6=ADVANCED_FACE('',(),#4,.T.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let one = Length::new(1.0);
+        let plane = g
+            .face_plane(6, (Length::new(-1.0), one), (Length::new(-1.0), one))
+            .unwrap();
+        assert!(matches!(plane.analytic(), Some(Analytic::Plane { .. })));
+        let cyl = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cyl.analytic(), Some(Analytic::Cylinder { .. })));
+    }
+
+    // oracle: closed-form cone and torus patches are `Analytic::Cone` and `Analytic::Torus`; an apex cone is
+    // reframed at its apex, so its apex row is `v = 0` (spec ISO 10303-42 conical_surface, toroidal_surface).
+    #[test]
+    fn cone_and_torus_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,0.5);\n#5=CONICAL_SURFACE('',#3,0.,0.5);\n\
+             #6=TOROIDAL_SURFACE('',#3,5.,1.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let cone = g
+            .quadric(4)
+            .unwrap()
+            .patch(4, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cone.analytic(), Some(Analytic::Cone { .. })));
+        let apex = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(apex.analytic(), Some(Analytic::Cone { .. })));
+        let torus = g
+            .quadric(6)
+            .unwrap()
+            .patch(6, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(torus.analytic(), Some(Analytic::Torus { .. })));
     }
 
     #[test]

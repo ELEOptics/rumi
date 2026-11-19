@@ -29,8 +29,9 @@ pub struct Trim<'a> {
 const N0: usize = 8;
 /// Most spans a fit may use before it is `PcurveFit` (spec step 5).
 const MAX_SPANS: usize = 64;
-/// E1-06 `PcurveOnEdge`'s sample count `N`, here also the midpoints' (spec step 4).
-const CHECK_SAMPLES: usize = 8;
+/// Half the samples of the gap check: it runs at `2 * CHECK_SAMPLES + 1` = 65 fractions, 8 times
+/// `PcurveOnEdge`'s `N` (spec step 4, CR #2204).
+const CHECK_SAMPLES: usize = 32;
 /// First-guess grid points per direction over the surface's domain.
 const GUESS_GRID: usize = 16;
 /// Samples along an edge when [`crossing`] looks for where it meets an iso-line.
@@ -56,9 +57,21 @@ pub(crate) struct Pole {
     pub(crate) point: rumi_core::units::Point3,
 }
 
-/// The collapsed rows at the four ends of `surface`'s domain, `v` ends first (E3-06 "Pole": a row is collapsed
-/// only if all five samples along it meet).
+/// The collapsed rows at the four ends of `surface`'s domain, `v` ends first: an analytic surface's known rows
+/// (`Surface::poles`), else (E3-06 "Pole") a row is collapsed only if all five samples along it meet.
 pub(crate) fn poles(surface: &Surface) -> Result<Vec<Pole>, Error> {
+    // An analytic surface knows its collapsed rows exactly; only a B-spline is sampled.
+    if surface.analytic().is_some() {
+        return Ok(surface
+            .poles()
+            .into_iter()
+            .map(|q| Pole {
+                axis: q.axis,
+                value: q.value.value(),
+                point: q.point,
+            })
+            .collect());
+    }
     let ((u0, u1), (v0, v1)) = surface.domains();
     let (lo, hi) = ([u0.value(), v0.value()], [u1.value(), v1.value()]);
     let coincident = rumi_core::tolerance::COINCIDENT.length().value();
@@ -133,6 +146,15 @@ impl<'a> Face<'a> {
 
     /// The best of a regular grid over the domain to `p`.
     fn grid_guess(&self, p: rumi_core::units::Point3) -> Result<Uv, Error> {
+        self.grid_guess_off_poles(p, None)
+    }
+
+    /// `grid_guess`, skipping the nodes within `tol` of a pole when given (their Jacobian is singular).
+    fn grid_guess_off_poles(
+        &self,
+        p: rumi_core::units::Point3,
+        tol: Option<f64>,
+    ) -> Result<Uv, Error> {
         let mut best = (f64::INFINITY, self.lo);
         for i in 0..=GUESS_GRID {
             for j in 0..=GUESS_GRID {
@@ -140,7 +162,11 @@ impl<'a> Face<'a> {
                     self.lo[k] + (n as f64 / GUESS_GRID as f64) * (self.hi[k] - self.lo[k])
                 };
                 let uv = [f(0, i), f(1, j)];
-                let d = dist(self.eval(uv)?, p);
+                let q = self.eval(uv)?;
+                if tol.is_some_and(|t| self.pole_at(q, t).is_some()) {
+                    continue;
+                }
+                let d = dist(q, p);
                 if d < best.0 {
                     best = (d, uv);
                 }
@@ -195,7 +221,11 @@ fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Resu
             Some(prev) => prev,
             None => face.grid_guess(p)?,
         };
-        let g = face.fit_into(guess);
+        let mut g = face.fit_into(guess);
+        // A guess on a pole row has a singular Jacobian: start from the grid's best node off every pole.
+        if face.pole_at(face.eval(g)?, tol).is_some() {
+            g = face.fit_into(face.grid_guess_off_poles(p, Some(tol))?);
+        }
         let (u, v) = face
             .surface
             .invert(p, (Param::new(g[0]), Param::new(g[1])))
@@ -544,13 +574,14 @@ pub(crate) fn crossing(
     at(0.5 * (lo + hi)).map(Some)
 }
 
-/// At the `PcurveOnEdge` samples and their midpoints, `(fit, off)`: the largest distance from the pcurve's
+/// At `2 * CHECK_SAMPLES + 1` evenly spaced fractions of the trim, `(fit, off)`: the largest distance from the pcurve's
 /// surface point to the projection `S(invert(p))` of the edge point `p` (how well the pcurve follows the
 /// surface), and the largest distance from `p` to that projection (how far the edge lies off the surface).
 fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
     let (a, b) = c.domain();
     let tol = trim.tolerance.value();
     let (mut fit, mut off): (f64, f64) = (0.0, 0.0);
+    let mut prev: Option<Uv> = None;
     for k in 0..2 * CHECK_SAMPLES + 1 {
         let s = k as f64 / (2 * CHECK_SAMPLES) as f64;
         let q = c
@@ -562,11 +593,19 @@ fn gap(trim: &Trim, face: &Face, c: &Curve2D) -> Result<(f64, f64), Error> {
         let projection = if face.pole_at(p, tol).is_some() {
             p
         } else {
-            let g = face.fit_into([q.x.value(), q.y.value()]);
+            let mut g = face.fit_into([q.x.value(), q.y.value()]);
+            // A guess on a pole row has a singular Jacobian: start from the previous inverse, else a grid guess.
+            if face.pole_at(face.eval(g)?, tol).is_some() {
+                g = face.fit_into(match prev {
+                    Some(q) => q,
+                    None => face.grid_guess_off_poles(p, Some(tol))?,
+                });
+            }
             let (u, v) = face
                 .surface
                 .invert(p, (Param::new(g[0]), Param::new(g[1])))
                 .map_err(Error::Nurbs)?;
+            prev = Some([u.value(), v.value()]);
             face.eval([u.value(), v.value()])?
         };
         fit = fit.max(dist(on_pcurve, projection));
@@ -674,8 +713,8 @@ fn conic_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> {
 }
 
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
-/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at E1-06's `PcurveOnEdge` samples and at
-/// their midpoints, and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
+/// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at 65 evenly spaced fractions `s = k/64`
+/// (E1-06's `PcurveOnEdge` samples and midpoints are among them; spec E3-06 step 4), and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
 /// one segment, a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
 /// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
@@ -849,6 +888,61 @@ mod tests {
         Surface::new(1, 1, k.clone(), k, net, None).unwrap()
     }
 
+    #[test]
+    fn gap_starts_off_a_pole_row_guess() {
+        // The edge runs along S(1/2, v) = v (5, 5, 0) from v = 1/5 to 1. The pcurve dips below the v = 0 row at its
+        // middle, so that sample's guess is clamped onto the pole row while the edge point (3, 3, 0) is 4 mm off it.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(1.0, 1.0, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let c = polyline(&[[0.5, 0.2], [0.5, -0.6], [0.5, 1.0]]).unwrap();
+        let (_, off) = gap(&t, &face, &c).unwrap();
+        assert!(off <= TOL);
+    }
+
+    #[test]
+    fn gap_first_sample_starts_off_a_pole_row_guess() {
+        // The first sample clamps onto the v = 0 apex row and `prev` is `None`: the fallback must skip the pole row.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.1, 0.1, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let c = polyline(&[[0.5, -0.6], [0.5, 1.0]]).unwrap();
+        let r = gap(&t, &face, &c);
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    #[test]
+    fn invert_samples_starts_off_a_pole_row_guess() {
+        // The edge runs along S(1/2, v) = v (5, 5, 0) from v = 1/50, 0.14 mm from the apex (beyond TOL), so the
+        // grid's nearest node to the first sample is the apex row, whose Jacobian is singular.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.1, 0.1, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let t = trim_of(&s, &edge);
+        let face = Face::new(&s).unwrap();
+        let out = invert_samples(&t, &face, 4, None).unwrap();
+        assert!((out[0][1] - 0.1 / 5.0).abs() <= TOL, "{:?}", out[0]);
+    }
+
     fn trim_of<'a>(surface: &'a Surface, edge: &'a Curve3D) -> Trim<'a> {
         Trim {
             surface,
@@ -984,6 +1078,65 @@ mod tests {
     }
 
     #[test]
+    fn analytic_sphere_and_apex_poles_are_known_rows() {
+        // oracle: closed-form a sphere's v = -pi/2 and v = +pi/2 rows are the points origin -/+ r z; an apex
+        // cone's v = 0 row is the frame's origin; a latitude 1e-9 rad short of the pole is a circle of radius
+        // 1e-8 mm, which the sampled test (COINCIDENT 1e-6 mm) would call a pole and the known rows do not.
+        use std::f64::consts::FRAC_PI_2;
+        let frame = Frame {
+            origin: p3(1.0, 2.0, 3.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let sphere = |lat: (f64, f64)| {
+            Surface::sphere(
+                &frame,
+                Length::new(10.0),
+                (Param::new(0.0), Param::new(tau)),
+                (Param::new(lat.0), Param::new(lat.1)),
+            )
+            .unwrap()
+        };
+        let got: Vec<_> = poles(&sphere((-FRAC_PI_2, FRAC_PI_2)))
+            .unwrap()
+            .iter()
+            .map(|q| (q.axis, q.value, q.point))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, -FRAC_PI_2, p3(1.0, 2.0, -7.0)),
+                (1, FRAC_PI_2, p3(1.0, 2.0, 13.0)),
+            ]
+        );
+        let near = poles(&sphere((-1.0, FRAC_PI_2 - 1e-9))).unwrap();
+        assert!(near.is_empty(), "{near:?}");
+        let apex = Surface::cone(
+            &frame,
+            Length::new(0.0),
+            Param::new(0.5),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(5.0)),
+        )
+        .unwrap();
+        let got: Vec<_> = poles(&apex)
+            .unwrap()
+            .iter()
+            .map(|q| (q.axis, q.value, q.point))
+            .collect();
+        assert_eq!(got, vec![(1, 0.0, p3(1.0, 2.0, 3.0))]);
+    }
+
+    #[test]
     fn arc_on_cylinder_meets_pcurve_on_edge() {
         let frame = Frame {
             origin: p3(0.0, 0.0, 0.0),
@@ -1032,6 +1185,80 @@ mod tests {
                     worst_gap(&t, &c) <= TOL,
                     "arc {a0}..{a1} reversed {reversed}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn fit_from_checks_its_gap_at_65_samples() {
+        // oracle: spec E3-06 step 4 (CR #2204): a fit's gap to its edge is checked at 65 samples, not only at the
+        // 17 of `PcurveOnEdge`'s points and midpoints. Property: on an analytic cylinder `u` is the angle, so the
+        // rational circle's pcurve leaves its edge between samples; the fit lies within the import tolerance at
+        // 65 fractions of the trim, for arcs inside the angle range and across the seam, either way round.
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = Surface::cylinder(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        for (a0, a1) in [(0.0, tau), (0.5, 3.0), (3.0, 3.0 + 0.75 * tau)] {
+            let edge =
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a0), Param::new(a1)).unwrap();
+            for reversed in [false, true] {
+                let t = Trim {
+                    surface: &surf,
+                    edge: &edge,
+                    reversed,
+                    tolerance: Length::new(TOL),
+                    ceiling: Length::new(TOL),
+                    face: 1,
+                    edge_id: 2,
+                };
+                let c = fit(&t).unwrap();
+                let (a, b) = c.domain();
+                let (e0, e1) = edge.domain();
+                let ((u0, u1), (v0, v1)) = surf.domains();
+                let wrap = |x: f64, lo: f64, hi: f64| lo + (x - lo).rem_euclid(hi - lo);
+                for k in 0..=64 {
+                    let s = f64::from(k) / 64.0;
+                    let q: Point2 = c
+                        .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
+                        .unwrap();
+                    let es = if reversed { 1.0 - s } else { s };
+                    let on_edge = edge
+                        .evaluate(Param::new(e0.value() + es * (e1.value() - e0.value())))
+                        .unwrap();
+                    let on_surface = surf
+                        .evaluate(
+                            Param::new(wrap(q.x.value(), u0.value(), u1.value())),
+                            Param::new(wrap(q.y.value(), v0.value(), v1.value())),
+                        )
+                        .unwrap();
+                    assert!(
+                        dist(on_surface, on_edge) <= TOL,
+                        "arc {a0}..{a1} reversed {reversed}: sample {k} is {} mm off",
+                        dist(on_surface, on_edge)
+                    );
+                }
             }
         }
     }

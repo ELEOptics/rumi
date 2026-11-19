@@ -48,10 +48,11 @@ Of the 1248 analytic NIST faces, 758 are on a periodic surface (567 cylinder, 78
 
 Three parts. Each can be taken alone (Options).
 
-1. **Analytic surfaces stay analytic.** A surface is a plane, cylinder, cone, sphere or torus in its own parameters
-   (angle in radians, unbounded in a periodic direction; the other parameter a length or an angle), or a NURBS.
-   Inversion on the five is closed-form. Poles are known rows (a sphere's `v = ±π/2`, a cone's apex), not found by
-   sampling.
+1. **Analytic surfaces stay analytic.** Built (plan [#2171], row AG; "Part 1 as built" below): a plane, cylinder,
+   cone, sphere or torus is a kind inside `rumi_nurbs::Surface`, evaluated, differentiated and inverted in closed
+   form in its own parameters (angle in radians, the other parameter a length or an angle), over a box. Poles and
+   the cone's apex are known rows, not found by sampling. A NURBS is the other kind. The sphere is a kind, but
+   `read` gives it its patch until row AH.
 2. **A trim on an analytic surface carries no fitted curve.** Its `(u, v)` at an edge parameter is the closed-form
    inversion of the edge's point, plus a whole number of periods fixed once per trim by continuity around its loop.
    A loop on a periodic surface closes when its periods sum to zero or to one turn: an integer test, not a distance.
@@ -76,6 +77,54 @@ the import constants fitted to fixtures.
 Which case rules it reaches: the analytic ones (torus fillet, apex cone, seamless cylinder and torus, cases A and
 B) through parts 1 and 2, and cases C and E through part 3. Cases D, F and G are B-spline faces, which this ADR
 does not change, so row AC's work stands either way.
+
+## Part 1 as built
+
+Plan [#2171] (row AG), milestones M1 and M2. This ADR stays `proposed` (row AI accepts it). Plan #2171 builds neither
+part 2 nor part 3.
+
+- **The kinds.** `Surface` holds an optional `Analytic` (`crates/rumi-nurbs/src/own.rs`): `Plane`, `Cylinder`,
+  `Cone`, `Sphere`, `Torus`, each with an orthonormal `Frame` and its radii (a cone also its half angle; radius 0
+  puts the apex at the frame's origin, `v = 0`). The constructors are `Surface::{plane, cylinder, cone, sphere,
+  torus}`; `Surface::analytic()` names the kind. Every `Surface::new` caller and every existing test compiles
+  unchanged, because the kind sits inside `Surface` and `Surface` keeps `PartialEq`. The public change is additive,
+  and phos-core names no rumi geometry crate, so there is no paired PR.
+- **The box.** A kind is stored over a box, the face's parameter range. A parameter within `KNOT_ROUND_OFF` of a box
+  end evaluates as that end, as `span_index` does for a patch (CR [#2195]); farther outside, `evaluate` refuses as a
+  patch does.
+- **The patch's answers.** A kind keeps the patch it replaces, so `domains`, `spans`, `degrees` and `is_rational`
+  answer as that patch: the same box, the quarter-turn breaks, degree 2 in an angle direction, a plane `(1, 1)` and
+  not rational. Gauss order in `mass.rs`, plane detection in `pcurve.rs`, and the boxes read by `face.rs`,
+  `refine.rs`, `builder.rs` and `query.rs` therefore run on their code paths unchanged.
+- **Closed form.** `invert` is closed form on all five: projection for the plane; `atan2` about the axis and the
+  height for the cylinder; the foot on the generator line for the cone; the latitude for the sphere;
+  `atan2(height, rho - R)` for the torus. An angle is wrapped into the box by whole turns (the nearest end when the
+  box is partial). A B-spline keeps Newton and its sampled start grid.
+- **The known rows.** `Surface::poles()` returns the rows inside the box that collapse to a point, exact: a sphere's
+  `v = -pi/2` and `v = +pi/2`, an apex cone's `v = 0`. A plane, cylinder, torus and a patch report none. On the axis
+  `invert` returns the pole's row with the guess's `u`, clamped to the box, and is `Ok`; Newton was singular there.
+  `pcurve.rs`'s `poles` takes an analytic surface's rows and keeps the sampled test for a B-spline.
+- **What `read` builds.** `Geometry::face_plane`, the cylinder arm of `Quadric::patch`, and its cone and torus arms
+  with `cone_surface` (the apex cone reframed at its apex by `frame_along_axis`) build the kinds. The sphere arm keeps
+  its patch until row AH ([#2189]): `whole_sphere`'s seam is a second place that relies on the patch's shared knots.
+- **The fitted segment trims.** A patch's circle rims and seams were exact straight pcurves only because the edge's
+  rational arc shares the patch's knots, which an angle surface breaks. `periodic_trims` therefore fits every
+  `Horizontal` and `Vertical` segment on an analytic surface with `pcurve::fit_from`, as it already did for the torus
+  and the synthesised sphere seam. `fit_from` accepts a fit at 65 samples `s = k/64` (spec E3-06, CR [#2204]), and
+  `gap` and `invert_samples` start off a pole-row guess (kill-row escalations [#2216], [#2223]). Part 2 removes
+  these fits; part 1 keeps them.
+- **The spike (#2172).** On a scratch copy the scoreboard held at 32 of 32 and no mass bound moved (sphere 4.30e-16
+  before and 6.15e-16 after, triplet barrel 3.63e-13 and 3.65e-13). Fitting the segments turned one existing assertion
+  red on `sphere.step` under both variants tried (`analytic_fixtures_match_the_oracle`, then
+  `bspline_class_follows_each_solid`), the kill row AG / R5's signal; the user answered `keep` on [#2189], so the sphere stays on its patch until row AH. Over `MESH_CHORD`: 8 of
+  32 before, 7 after (`ftc_06_asme1_ap242-e2`'s widening 0.2546 mm to 0.0034 mm).
+- **Read, at M2's head.** The 8 committed NIST files hold 1277 faces reachable from their solids, 1247 of them
+  analytic and 30 B-spline (`every_analytic_face_reads_to_its_own_surface` counts them from the file and from the
+  B-rep): 489 planes, 567 cylinders, 76 cones and 78 tori read as kinds, 37 spheres on their patches. The Cooke's 26
+  faces are 9 planes, 8 cylinders, 1 cone and 8 patches. Row AG's end-of-row scoreboard on the 33 fetched NIST files,
+  head `c67d5cd` after #2185: OCCT refused 1 (outside the denominator); of the 32 it reads, 32 matched, 0 mismatched,
+  0 refused; over `MESH_CHORD` 8 of 32, as at AE. The kill check did not fire.
+- **Not built.** The sphere as a kind in `read`; a trim with no fitted curve (part 2); the seam-free face (question 3).
 
 ## The spike
 
@@ -501,6 +550,12 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [#1947]: https://github.com/ELEOptics/rumi/issues/1947
 [#1949]: https://github.com/ELEOptics/rumi/issues/1949
 [#1994]: https://github.com/ELEOptics/rumi/issues/1994
+[#2171]: https://github.com/ELEOptics/rumi/issues/2171
+[#2189]: https://github.com/ELEOptics/rumi/issues/2189
+[#2195]: https://github.com/ELEOptics/rumi/issues/2195
+[#2204]: https://github.com/ELEOptics/rumi/issues/2204
+[#2216]: https://github.com/ELEOptics/rumi/issues/2216
+[#2223]: https://github.com/ELEOptics/rumi/issues/2223
 [baseline]: https://github.com/ELEOptics/rumi/issues/1995#issuecomment-6831455913
 [q1 table]: https://github.com/ELEOptics/rumi/issues/2019#issuecomment-6836849555
 [q1 re-run]: https://github.com/ELEOptics/rumi/issues/2023#issuecomment-6837936220
