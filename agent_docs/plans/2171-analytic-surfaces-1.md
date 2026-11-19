@@ -164,6 +164,7 @@ Proves: O1, O2, O3, O4, O5.
 | [#2254] | `Quadric::patch`, `Geometry::cone` and `cone_surface` rustdoc name the analytic cone and torus (backlog, review M2 round 1) | in the rustdoc because [#2184] changed what the arms build; considered folding it into [#2256], a different crate | `crates/rumi-step/src/geometry.rs` | none (rustdoc): `scripts/check.sh --fast` green |  |
 | [#2255] | The two acceptance test files drop their "Skipped until [#2179]" and "[#2185]" comments (backlog, review M2 round 1) | comments only, no assertion changes, so no ADR; considered leaving them, which misdescribes running tests | `crates/rumi-nurbs/tests/analytic.rs`, `crates/rumi-step/tests/analytic.rs` | none (comments): `scripts/check.sh --fast` and `check-immutable.sh` green |  |
 | [#2259] | Specs E1-06 (Surface row: the apex cone's `v = 0`, a radius cone reaching its apex refused; the cone's and torus's invert) and E3-06 (the apex cone an analytic `Surface::cone` reframed at its apex) say what M2 built (CR [#2253], review M2 round 1, the user's `accept` on [#2258]) | CR [#2253]'s proposed text because the user approved it as written; considered folding in backlog [#2201] (E3-06:125,128), outside the CR | `agent_docs/specs/E1-06-onbrep-port.md`, `agent_docs/specs/E3-06-step-reader.md` | none (a spec): `scripts/check.sh --fast` green |  |
+| [#2260] | `cone_surface` and `Geometry::cone` rustdoc drop their last "patch" phrases (backlog, review M2 round 2) | in the rustdoc because [#2184] changed what the arms build and [#2254] missed two phrases; considered leaving them, which misnames what refuses the half angle | `crates/rumi-step/src/geometry.rs` | none (rustdoc): `scripts/check.sh --fast` green |  |
 
 ## Risks and spikes
 
@@ -223,6 +224,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-19 [#2258] (user): accept
 - 2026-11-19 CR [#2253] (user, [#2258]): accept
 - 2026-11-19 headless: CR [#2253] accepted on [#2258]: new item [#2259] in M2 (specs E1-06 and E3-06 as built, the CR's proposed text) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-19 headless: review M2 round 2 (0 blocking, 1 backlog): all four carried CRs resolved; backlog [#2260] (`geometry.rs` rustdoc) small and named, pulled in (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-19 headless: backlog [#2260] into M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1648]: https://github.com/ELEOptics/rumi/issues/1648
@@ -300,6 +303,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#2256]: https://github.com/ELEOptics/rumi/issues/2256
 [#2258]: https://github.com/ELEOptics/rumi/issues/2258
 [#2259]: https://github.com/ELEOptics/rumi/issues/2259
+[#2260]: https://github.com/ELEOptics/rumi/issues/2260
 [#8]: https://github.com/ELEOptics/rumi/issues/8
 [#800]: https://github.com/ELEOptics/rumi/issues/800
 [#886]: https://github.com/ELEOptics/rumi/issues/886
