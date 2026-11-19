@@ -52,6 +52,26 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    goes to you as `CR #<c>: accept / reject <reason>`. A review whose count (blocking plus items pulled in that
    round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
    `Review M<k> stuck: <table>`. Then you demo and say go.
+   When the plan's `Course check:` line names this milestone (a planned check), the orchestrator pauses once, at the
+   demo stop, with the check: two `course-reviewer` passes (the first sees only counts and
+   states from `director/course.sh evidence`, the second also sees that opinion and the plan file), then, headless,
+   one `Course check M<k>: <recommendation>` escalation with the report and the demo request; interactively, one
+   ask with the demo steps, then the report. You answer
+   `continue <note>`, `amend <direction>` or `stop <reason>` (and `no-go <feedback>` at a demo); `continue` and
+   `amend` accept the milestone as built. A `none` line means no planned check.
+   A check can also be triggered: after each wave's green push the orchestrator runs `director/course.sh due`, and on
+   `triggered` it runs the same two passes and report at once, logged `course check M<k> triggered`; no new wave starts
+   until it is answered (headless: one `Course check M<k> triggered: <recommendation>` escalation, then exit). It has
+   no demo, and at a milestone's last wave it is left to the milestone end, where it carries the demo and `continue` and
+   `amend` accept the milestone. Mid-milestone, `continue` and `amend` go on with the next
+   wave, and a triggered `amend` accepts nothing: the milestone stays open.
+   `amend <direction>` is the user's decision, so there is no critic round and no second go: the orchestrator rewrites
+   only unstarted milestones (none with an item `done`), retitles the GitHub milestones, closes each dropped item as
+   **Dropped** (Closing issues), creates the new items' issues, commits `Plan #<n>: course check M<k> amend`, and posts
+   the plan file's diff on the PR. `stop <reason>` ends the run and sends the plan back to `/plan`: the orchestrator
+   logs it, sets the plan file's Status to `draft` and commits, then puts `Status: draft` on the plan issue body, leaves
+   the PR a draft and exits; `/plan #<n>` (headless, `plan #<n>`) resumes that plan on the same branch and PR, keeping
+   the done milestones, re-plans the rest from the reason, and drops the draft line last.
 4. End of plan: when every work item is done and the full `check.sh` is green on the pushed head, the orchestrator first
    catches up when the base has moved (`director/catchup.sh` in `itrumper/cure`, before the `Plan #<n>: done` commit: a clean merge needs nothing, and
    the roadmap's conflicts, and a purely additive conflict in a top-level `tests/` file, are resolved by rule, beside any other conflict (`check` exempts such a file only when HEAD's copy equals the union of both sides' additions recomputed from the parents); a code conflict gets one review round; a Core path or a resolution outside
@@ -149,7 +169,12 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   `` `drop` (recommended) ``. Where the question or its options can be seen (geometry, meshes, rays,
   fields, plots, a before and after), Context leads with an image or graphic of it, one per option where they
   differ, captioned and hosted as in Writing for review; a demo request leads with the go/no-go image.
-  Text-only only when nothing can be drawn, and Context says so. The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
+  Text-only only when nothing can be drawn, and Context says so.
+  A planned course check (Flow, step 3) is one escalation titled `Course check M<k>: <recommendation>`, with the
+  demo request's Context first when the milestone has a demo; its answer is applied once and logged in the
+  plan's Change log as `course check M<k> planned (user, #<e>)`. The decision-rights row is "Change a plan's
+  course at its course check".
+  The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
   plan is approved, `/plan` publishes a draft plan issue (body starts `Status: draft`) to hang it on. The line stays until the plan branch is pushed and its draft PR open, so a publish stopped by a red gate resumes in /plan.
   Between plans (a row drop is yours) the escalation has no plan issue: `/roadmap` writes `Waiting on: #<e>`
   in `roadmap.md`, the director skips the repo until #<e> has an answer, and the run that applies it clears
@@ -300,6 +325,7 @@ An agent closes an issue only in one of these cases, with a comment giving the e
 - **Impossible**: shown impossible, with the reason.
 - **Fixed elsewhere** by another closed issue or merged PR, linked. A split or a migrated issue cites the issues that now carry its scope.
 - **Moot**: a merged feature removed or changed the behaviour, so the issue can no longer happen. Link the PR and name the code that no longer does it.
+- **Dropped**: by the user's course-check `amend` (closed when the answer is applied) or by the re-plan after a course-check `stop`. The comment cites the answer (`Dropped by the course check M<k> amend (<date>): <answer>`, or `Dropped: course check M<k> stop, re-planned in plan #<n>`).
 
 Agents never apply `wontfix`: only the user does, and closes that issue at the same time. Deferring is always allowed. A deferral is recorded only in the roadmap's history file, `## Deferred` (`roadmap-history.md`), never as an issue comment; its reason names a condition it waits for, or "outranked by <row or issue>".
 
