@@ -223,6 +223,8 @@ Proves: O3
 | [#2250] | Drop the unreachable `exc_segs` remap in `committed` (CR [#2248], review M2 round 2 finding 2): `rebuilt_after_flips` returns `()`, a one-line comment and a `debug_assert!` state that a same-tag swap never removes an exception subsegment; output unchanged | CR [#2248], the orchestrator's: drop it because the swap needs faces within `MESH_ANGLE` and an exception edge's faces meet below 90° (an assertion never fired); considered keeping it as a guard, unreachable and untestable | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/subdivide.rs` | none new: `the_kept_sets_equal_a_rebuild_after_a_same_tag_diagonal_swap` and the crate's tests stay green | [#2243] |
 | [#2251] | `subdivide.rs` field docs for `planes` and `segs` after [#2243] (review M2 round 2 finding 4, backlog pulled in) | forced (stale after [#2243]); after [#2250] because both edit `subdivide.rs` | `crates/rumi-mesh-tet/src/subdivide.rs` (field docs) | none (comments): rustdoc `-D warnings` | [#2250] |
 | [#2261] | Sin/cos hex prism's ignore reason: it ends in `InvalidSurface` (bad interior tet [2, 8, 9, 13] left), not `NodeCap` 2001 (CR [#2240] still open after [#2245], review M2 round 2 finding 1) | forced (CR [#2240], the user on [#2257]): the reason names the failure the test ends in; only the reason string, so no ADR-0011 approval; considered one shared reason for both prisms, false for this one | `crates/rumi-mesh-tet/tests/refinement.rs` (one `#[ignore]` string) | none: the bare-`#[ignore]` check | [#2245] |
+| [#2265] | Release builds compile: `committed`'s swap snapshot and its assertion carry one `#[cfg(debug_assertions)]` (CR [#2263], review M2 round 3 finding 1) | CR [#2263], the orchestrator's: one cfg on both because `debug_assert!` type-checks its body in release; considered dropping the cfg on the snapshot, a clone per flipping commit in release | `crates/rumi-mesh-tet/src/refine.rs` | `cargo check --release -p rumi-mesh-tet --all-targets` compiles (red today: E0425 on `kept`) | [#2261] |
+| [#2266] | The new swap test's halves written `[[0, x], [4, x]]`, no second sort (review M2 round 3 finding 2, backlog pulled in) | forced (review finding 2: the sort does nothing, `x` > 4); after [#2265] because both edit `refine.rs` | `crates/rumi-mesh-tet/src/refine.rs` (test module) | none (test simplification): the test stays green | [#2265] |
 
 Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the study [#2217]–[#2220]; [#1878] (both prism tests, still ignored for it) on the roadmap Backlog as E4-15, trigger: the study's CR. No fix item on the encroachment rule, the in-plane flips or the restoring step until that CR is decided. That CR, [#2229], was accepted on [#2230]: kill row AB / R6 fired, and the plan ends with [#1789] recording the finding.
 
@@ -405,6 +407,8 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-18 headless: backlog [#2251] into M2 (row: milestone acceptance within the plan): review finding 4, two stale field docs in `subdivide.rs`, a file M2 changed.
 - 2026-11-19 [#2257] (user): accept
 - 2026-11-19 CR [#2240] (user, [#2257]): accept. Fix item [#2261] in M2 (the sin/cos prism's ignore reason); plan row [#2245] corrected.
+- 2026-11-19 headless: review M2 round 3 (code-reviewer, claude-opus-5-5; range 704abc7..7887f06): 1 blocking, 1 backlog; carried CRs resolved, [#2156] holds. Finding 1 filed as CR [#2263] (`debug_assert!` on a cfg'd snapshot breaks release builds), accepted by the orchestrator (row: Split, CR triage, commit order, wave dispatch): it keeps every invariant; fix item [#2265]. Its gate follow-up, a release build in `scripts/check.sh` (Core), is backlog [#2264].
+- 2026-11-19 headless: backlog [#2266] into M2 (row: milestone acceptance within the plan): review finding 2, a no-op sort in the test [#2250] added to `refine.rs`.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -568,3 +572,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2251]: https://github.com/ELEOptics/rumi/issues/2251
 [#2257]: https://github.com/ELEOptics/rumi/issues/2257
 [#2261]: https://github.com/ELEOptics/rumi/issues/2261
+[#2263]: https://github.com/ELEOptics/rumi/issues/2263
+[#2264]: https://github.com/ELEOptics/rumi/issues/2264
+[#2265]: https://github.com/ELEOptics/rumi/issues/2265
+[#2266]: https://github.com/ELEOptics/rumi/issues/2266
