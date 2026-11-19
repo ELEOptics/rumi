@@ -1556,12 +1556,14 @@ mod tests {
         }
     }
 
-    // oracle: property: every queue step on the bent prism, which includes the same-tag diagonal swap, keeps the kept
-    // subsegments equal to a rebuild and the exception subsegments among them (a swap never removes one).
+    // oracle: property: after a split that makes the same-tag diagonal swap, every queue step on the bent prism keeps
+    // the kept subsegments equal to a rebuild and the exception subsegments among them (a swap never removes one).
     #[test]
     fn every_step_of_the_bent_prism_keeps_the_exception_inside_the_subsegments() {
         let r = recover(&bent_prism(), &[]).expect("the prism recovers");
         let mut d = driver(&r);
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(d.c.subsegments().contains(&[1, 3]), "the diagonal swapped");
         d.seed();
         let mut steps = 0;
         while d.step().expect("the step succeeds") {
