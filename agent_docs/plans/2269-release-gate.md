@@ -1,7 +1,7 @@
 # Plan #2269: Release gate
 
 Status: approved 2026-11-19
-Branch: `plan/2269-release-gate` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AJ
+Branch: `plan/2269-release-gate` PR: #2273 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AJ
 Course check: none — one milestone. Switch signal: the kill row AJ (the full gate's wall time rises by more than 5 minutes, or a crate compiles in release only with a change outside `scripts/`)
 
 ## Problem
