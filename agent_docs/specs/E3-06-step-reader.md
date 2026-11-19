@@ -254,8 +254,9 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   height above the placement, `r` its radius there) in two forms, both read as a cone whose apex is a pole: radius 0
   at the placement (Gmsh's `addCone(0,0,0, 0,0,10, 0, 5)`: one seam generator edge used twice, `fixtures/step/apex.step` #58), or a
   positive radius whose bounds are the rim and a `VERTEX_LOOP` at the apex. A radius with `|r| <= COINCIDENT` (STC 7's
-  -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The patch is the exact NURBS
-  cone `rumi_nurbs` builds from the ruled patch with radius 0 on exactly one row; the apex row collapses, so the pole
+  -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The surface is an analytic
+  `Surface::cone` reframed at its apex by `frame_along_axis`, its apex row `v = 0` from `Surface::poles`, not the NURBS
+  cone from the ruled patch; the apex row collapses, so the pole
   rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
   vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
   rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
