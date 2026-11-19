@@ -1544,10 +1544,10 @@ mod tests {
         assert!(d.split_seg([0, 4]).expect("it splits"));
         assert!(d.c.subsegments().contains(&[1, 3]), "the diagonal swapped");
         let x = (d.c.store.tri.points.len() - 1) as u32;
-        let halves = [[0, x], [4.min(x), 4.max(x)]];
+        let halves = [[0, x], [4, x]];
         let mut expected = exc_before.clone();
         if expected.remove(&[0, 4]) {
-            expected.extend(halves.map(|h| [h[0].min(h[1]), h[0].max(h[1])]));
+            expected.extend(halves);
         }
         assert_eq!(d.exc_segs, expected);
         for e in segs_before.difference(&d.c.segs).filter(|e| **e != [0, 4]) {
