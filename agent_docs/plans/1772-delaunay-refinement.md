@@ -402,6 +402,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-18 headless: backlog [#2247] into M2 (row: milestone acceptance within the plan): review finding 7, two stale comments in files M2 changed.
 - 2026-11-18 headless: review M2 round 2 (code-reviewer, claude-opus-5-5; range 826b339..704abc7): 3 blocking, 2 backlog. Finding 1: the sin/cos prism's new ignore reason says `NodeCap 2001` but it ends in `InvalidSurface`; CR [#2240] is still open after its fix, a dispute escalated to the user. Finding 2 filed as CR [#2248] (the `exc_segs` remap in `committed` is unreachable), accepted by the orchestrator (row: Split, CR triage, commit order, wave dispatch): it keeps every invariant; fix item [#2250]. Finding 3 is backlog [#2249] (the per-split patch clone, beside [#2242]).
 - 2026-11-18 headless: backlog [#2251] into M2 (row: milestone acceptance within the plan): review finding 4, two stale field docs in `subdivide.rs`, a file M2 changed.
+- 2026-11-19 [#2257] (user): accept
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -563,3 +564,4 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2249]: https://github.com/ELEOptics/rumi/issues/2249
 [#2250]: https://github.com/ELEOptics/rumi/issues/2250
 [#2251]: https://github.com/ELEOptics/rumi/issues/2251
+[#2257]: https://github.com/ELEOptics/rumi/issues/2257
