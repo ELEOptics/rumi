@@ -409,6 +409,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 CR [#2240] (user, [#2257]): accept. Fix item [#2261] in M2 (the sin/cos prism's ignore reason); plan row [#2245] corrected.
 - 2026-11-19 headless: review M2 round 3 (code-reviewer, claude-opus-5-5; range 704abc7..7887f06): 1 blocking, 1 backlog; carried CRs resolved, [#2156] holds. Finding 1 filed as CR [#2263] (`debug_assert!` on a cfg'd snapshot breaks release builds), accepted by the orchestrator (row: Split, CR triage, commit order, wave dispatch): it keeps every invariant; fix item [#2265]. Its gate follow-up, a release build in `scripts/check.sh` (Core), is backlog [#2264].
 - 2026-11-19 headless: backlog [#2266] into M2 (row: milestone acceptance within the plan): review finding 2, a no-op sort in the test [#2250] added to `refine.rs`.
+- 2026-11-19 headless: [#2266] committed before [#2265] (row: Split, CR triage, commit order, wave dispatch): the pre-commit hook needs a new inline test beside [#2265]'s source fix, and no test can see a release compile error, so [#2265] adds a property test over every queue step on the bent prism.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
