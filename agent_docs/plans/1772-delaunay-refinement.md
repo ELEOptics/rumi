@@ -435,6 +435,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: backlog [#2307] into M2 (row: milestone acceptance within the plan): review finding 1, the post-merge notes cite ffb14ed instead of the merge 6d41af0, in files M2 changed.
 - 2026-11-19 headless: review M2 round 8 (code-reviewer, claude-opus-5-5; range 1d69860..b899af9): 0 blocking, nothing pulled in; M2 ticked again.
 - 2026-11-19 headless: M2 accepted (row: milestone acceptance within the plan): O3's oracles are machine; [#2305] and [#2306] changed only the Cooke pins and dated notes after main's AG merge. ADR-0046 is `proposed`; the PR needs `tests-changed-approved` for it (ADR-0011).
+- 2026-11-20 [#2308] (user): retry
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -613,3 +614,4 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2305]: https://github.com/ELEOptics/rumi/issues/2305
 [#2306]: https://github.com/ELEOptics/rumi/issues/2306
 [#2307]: https://github.com/ELEOptics/rumi/issues/2307
+[#2308]: https://github.com/ELEOptics/rumi/issues/2308
