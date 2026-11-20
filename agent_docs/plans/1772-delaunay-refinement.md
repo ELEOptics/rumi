@@ -414,6 +414,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: review M2 round 4 (code-reviewer, claude-opus-5-5; range 7887f06..9dd69d0): 1 blocking, 0 backlog; carried CRs resolved, [#2156] holds. Finding 1 filed as CR [#2267] ([#2265]'s new test never reaches the swap its oracle line claims), accepted by the orchestrator (row: Split, CR triage, commit order, wave dispatch): it keeps every invariant; fix item [#2268].
 - 2026-11-19 headless: review M2 round 5 (code-reviewer, claude-opus-5-5; range 9dd69d0..ac7a254): 0 blocking, nothing pulled in; M2 ticked.
 - 2026-11-19 headless: M2 accepted (row: milestone acceptance within the plan): O3's oracles are machine (`property`, `fixture`); its test stays ignored for [#2233] by the user's kill decision on [#2230], and M2 records that finding.
+- 2026-11-19 [#2274] (user): main
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -583,3 +584,4 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2266]: https://github.com/ELEOptics/rumi/issues/2266
 [#2267]: https://github.com/ELEOptics/rumi/issues/2267
 [#2268]: https://github.com/ELEOptics/rumi/issues/2268
+[#2274]: https://github.com/ELEOptics/rumi/issues/2274
