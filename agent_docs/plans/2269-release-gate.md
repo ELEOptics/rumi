@@ -1,6 +1,6 @@
 # Plan #2269: Release gate
 
-Status: approved 2026-11-19
+Status: done 2026-11-19
 Branch: `plan/2269-release-gate` PR: #2273 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AJ
 Course check: none — one milestone. Switch signal: the kill row AJ (the full gate's wall time rises by more than 5 minutes, or a crate compiles in release only with a change outside `scripts/`)
 
@@ -83,3 +83,6 @@ Demo: `sh scripts/test-scripts.sh` prints `release-check: pass`; the unskip item
 - 2026-11-19 headless: backlog #2276 into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-11-19 headless: review M1 round 2, 0 blocking, nothing pulled in (backlog #2277 left out: Core, outside the approved Core changes); M1 ticked (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-11-19 headless: M1 accepted: both oracles are machine (fixture CR #2263, measurement on #2272) and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-11-19 headless: CLAUDE.md commands re-verified on MacMini1 at the M1 head: `scripts/check.sh` green (full and `--fast`), its step list matches the script in run order, `rumi tools` lists the tools, the `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` binaries exist, and `setup.sh`, `push.sh`, `docs-only.sh`, the Gmsh venv, `mass.py` and `docs/agent-guide.md` are where the section says.
+- 2026-11-19 headless: plan done; roadmap row AJ marked done.
+- 2026-11-19 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
