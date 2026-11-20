@@ -1,7 +1,7 @@
 # Plan #2278: Analytic surfaces 2
 
 Status: approved 2026-11-19
-Branch: `plan/2278-analytic-surfaces-2` PR: #<pr> Depends on: plan #2171 (done) Roadmap: `agent_docs/roadmap.md`, row AH
+Branch: `plan/2278-analytic-surfaces-2` PR: #2298 Depends on: plan #2171 (done) Roadmap: `agent_docs/roadmap.md`, row AH
 Course check: M1 — the spike runs all five kinds and M1 builds the curve-free trim on the cylinder (567 of the committed tier's 1247 analytic faces) through every consumer of `Curve2D`; M2 and M3 reuse it at the poles and delete code. Switch signal: the spike finds no `degree()` and `spans()` answer for the lifted kind that keeps both `bspline_class_follows_each_solid` and `sphere.step`'s `MASS_OCCT_REL` green; or, after one CR on the lifted kind, M1's suites or `no_mass_residual_rises` are still red; or the lifted kind needs code changes in more than two of the `Curve2D` consumers (`mass.rs`, `query.rs`, `rumi-validate`'s `brep/tolerance.rs` and `brep/trims.rs`, `rumi-mesh-surf`'s `face.rs`, `edges.rs` and `refine.rs`)
 
 ## Problem
