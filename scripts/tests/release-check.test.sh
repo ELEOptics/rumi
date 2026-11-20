@@ -26,7 +26,6 @@ trap 'rm -rf "$pkg"' EXIT
 mkdir "$pkg/src"
 # Empty [workspace]: cargo does not attach the scratch package to the rumi workspace; no dependencies (no network).
 printf '[package]\nname = "scratch"\nversion = "0.0.0"\nedition = "2024"\n\n[workspace]\n' > "$pkg/Cargo.toml"
-cp "$here/rust-toolchain.toml" "$pkg/" 2>/dev/null || true
 
 # CR #2263's defect: a debug-only binding read by an assertion that release still type-checks.
 cat > "$pkg/src/lib.rs" <<'RS'
