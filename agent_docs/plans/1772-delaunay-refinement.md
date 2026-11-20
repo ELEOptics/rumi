@@ -234,6 +234,7 @@ Proves: O3
 | [#2268] | The bent prism queue test (`every_step_of_the_bent_prism_keeps_the_exception_inside_the_subsegments`) splits edge 0-4 first, so the run goes through the same-tag swap its oracle line names (CR [#2267], review M2 round 4 finding 1) | CR [#2267] option (b), the orchestrator's: cover the swap because it is the path [#2265] changed; considered rewording the oracle line (a), which leaves the swap covered by one split only | `crates/rumi-mesh-tet/src/refine.rs` (test module) | the changed test, the swap asserted before the queue run | [#2265] |
 | [#2305] | Re-pin the Cooke `recover` counts after main's AG merge (CR [#2300], review M2 round 6 finding 1): on the catch-up merge, `cooke_lens_1_is_restored`'s node and face assertions, the `COOKE` table's node column and the oracle comment take the re-measured values; ADR-0046 records the changed assertions; the PR needs `tests-changed-approved` | CR [#2300], the user on [#2303]: re-pin because only the fixture mesh changed (plan [#2171]) and the behaviour CR [#1950] asked for holds; considered deriving the counts from `recover` at run time, which drops the check that the fixture is the one the test was written against | `crates/rumi-mesh-tet/tests/refinement.rs`, `agent_docs/adr/0046-cooke-counts-after-main-ag.md` | `cooke_lens_1_is_restored` (red on the merge: `solid order; left: 804, right: 795`) |  |
 | [#2306] | Plan Baseline and spec E4-08 Facts note the post-merge Cooke counts (CR [#2301], review M2 round 6 finding 2): the measuring head, that main's AG moved the Cooke rows, and the re-measured values beside the 2026-11-06 ones | CR [#2301], the user on [#2304]: add beside, because the Baseline is a dated measurement; considered overwriting, which loses what the plan was scoped on | `agent_docs/plans/1772-delaunay-refinement.md` (Ground truth, Baseline), `agent_docs/specs/E4-08-delaunay-refinement.md` (Facts) | none (docs): rustdoc `-D warnings`, docs site build |  |
+| [#2307] | Post-merge notes cite the merge 6d41af0, not ffb14ed (review M2 round 7 finding 1, backlog pulled in) | forced (the notes must cite the commit ADR-0046 names); considered citing both commits, which adds nothing since `recover` is the same at both | `agent_docs/plans/1772-delaunay-refinement.md` (Ground truth, Baseline note), `agent_docs/specs/E4-08-delaunay-refinement.md` (Facts note) | none (docs): rustdoc `-D warnings`, docs site build | [#2306] |
 
 Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the study [#2217]–[#2220]; [#1878] (both prism tests, still ignored for it) on the roadmap Backlog as E4-15, trigger: the study's CR. No fix item on the encroachment rule, the in-plane flips or the restoring step until that CR is decided. That CR, [#2229], was accepted on [#2230]: kill row AB / R6 fired, and the plan ends with [#1789] recording the finding.
 
@@ -430,6 +431,8 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 CR [#2300] (user, [#2303]): accept. Fix item [#2305] in M2.
 - 2026-11-19 CR [#2301] (user, [#2304]): accept. Fix item [#2306] in M2.
 - 2026-11-19 headless: M2 unticked for [#2305] and [#2306], and both run on the catch-up merge of `origin/main` (the [#2274] resolution, redone on the plan head), pushed with them as one gate, since the merge alone is red (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-19 headless: review M2 round 7 (code-reviewer, claude-opus-5-5; range 124a19c..1d69860): 0 blocking, 1 backlog; carried CRs resolved, [#2156] holds.
+- 2026-11-19 headless: backlog [#2307] into M2 (row: milestone acceptance within the plan): review finding 1, the post-merge notes cite ffb14ed instead of the merge 6d41af0, in files M2 changed.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -607,3 +610,4 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2304]: https://github.com/ELEOptics/rumi/issues/2304
 [#2305]: https://github.com/ELEOptics/rumi/issues/2305
 [#2306]: https://github.com/ELEOptics/rumi/issues/2306
+[#2307]: https://github.com/ELEOptics/rumi/issues/2307
