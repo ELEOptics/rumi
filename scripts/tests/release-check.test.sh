@@ -23,6 +23,9 @@ fi
 mkdir -p "$here/target" || exit 2
 pkg=$(mktemp -d "$here/target/release-check.XXXXXX") || { echo "FAIL cannot make scratch dir"; exit 2; }
 trap 'rm -rf "$pkg"' EXIT
+# dash runs the EXIT trap only on a normal exit: INT and TERM exit, which then runs it once.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$pkg/src"
 # Empty [workspace]: cargo does not attach the scratch package to the rumi workspace; no dependencies (no network).
 printf '[package]\nname = "scratch"\nversion = "0.0.0"\nedition = "2024"\n\n[workspace]\n' > "$pkg/Cargo.toml"
