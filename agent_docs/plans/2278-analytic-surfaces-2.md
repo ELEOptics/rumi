@@ -197,3 +197,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-19 headless: kept as one plan of 21 items over the 15-item guideline, because the row's exit is one set of outcomes and splitting the row is a roadmap change (row: Choose, add or reorder rows).
 - 2026-11-19 headless: plan approved after the critique (row: Choose, add or reorder rows).
 - 2026-11-20 #2299 (user): retry
+- 2026-11-20 #2309 (user): retry, and also remove the 30 min timeout limit. Instead, use a 1 hr timer that just notifies me instead of canceling the run
