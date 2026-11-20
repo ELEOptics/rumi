@@ -185,7 +185,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1925] | `split_crossed`'s equivalent mutant on planar patches recorded (CR [#1895], round 3; CR [#1927]) | CR [#1927] option 1, the user on [#1929] (on a planar Delaunay patch the sliver's longest-edge midpoint is always inside the crossed subsegment's diametral ball, so the mutant `split_crossed` → `split_seg` is believed equivalent there): keep `split_crossed` and record the argument and search; considered a curved-patch fixture (option 2, may need a spike) and dropping `split_crossed` (option 3, changes spec E4-08 step 5, Core) | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 | [#1937] | refine.rs and 11-quirks: [#1925]'s equivalence argument states \|Mg\| = h/3 only for an apex above M (review backlog) | forced (review M1 round 4 finding 1: M − g = (M − C)/3, so \|Mg\| = \|MC\|/3, h/3 only when the apex projects onto M); a new quirk entry correcting the 2026-11-10 one because `11-quirks.md` is append-only; considered editing that entry in place, which breaks append-only | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 
-### M2: The triplet and the Cooke refine ✅ done 2026-11-19 GitHub: `P1772 M2: The triplet and the Cooke refine`
+### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
 
 Demo: `cargo test --release -p rumi-mesh-tet --test refinement fixture_solids_refine -- --nocapture` prints, per solid,
 `<solid>: nodes <n> (cap <c>), tets above <b> <before> -> <after>, exception <k> (<p>%), steiner <tag>: <k> ..., min dihedral <d>°, <s> s` and writes `target/refine/<solid>.vtk`; a lens's `opt:` face rendered by `tools/render/render.py`.
@@ -226,6 +226,8 @@ Proves: O3
 | [#2265] | Release builds compile: `committed`'s swap snapshot and its assertion carry one `#[cfg(debug_assertions)]` (CR [#2263], review M2 round 3 finding 1) | CR [#2263], the orchestrator's: one cfg on both because `debug_assert!` type-checks its body in release; considered dropping the cfg on the snapshot, a clone per flipping commit in release | `crates/rumi-mesh-tet/src/refine.rs` | `cargo check --release -p rumi-mesh-tet --all-targets` compiles (red today: E0425 on `kept`) | [#2261] |
 | [#2266] | The new swap test's halves written `[[0, x], [4, x]]`, no second sort (review M2 round 3 finding 2, backlog pulled in) | forced (review finding 2: the sort does nothing, `x` > 4); after [#2265] because both edit `refine.rs` | `crates/rumi-mesh-tet/src/refine.rs` (test module) | none (test simplification): the test stays green | [#2265] |
 | [#2268] | The bent prism queue test (`every_step_of_the_bent_prism_keeps_the_exception_inside_the_subsegments`) splits edge 0-4 first, so the run goes through the same-tag swap its oracle line names (CR [#2267], review M2 round 4 finding 1) | CR [#2267] option (b), the orchestrator's: cover the swap because it is the path [#2265] changed; considered rewording the oracle line (a), which leaves the swap covered by one split only | `crates/rumi-mesh-tet/src/refine.rs` (test module) | the changed test, the swap asserted before the queue run | [#2265] |
+| [#2305] | Re-pin the Cooke `recover` counts after main's AG merge (CR [#2300], review M2 round 6 finding 1): on the catch-up merge, `cooke_lens_1_is_restored`'s node and face assertions, the `COOKE` table's node column and the oracle comment take the re-measured values; ADR-0046 records the changed assertions; the PR needs `tests-changed-approved` | CR [#2300], the user on [#2303]: re-pin because only the fixture mesh changed (plan [#2171]) and the behaviour CR [#1950] asked for holds; considered deriving the counts from `recover` at run time, which drops the check that the fixture is the one the test was written against | `crates/rumi-mesh-tet/tests/refinement.rs`, `agent_docs/adr/0046-cooke-counts-after-main-ag.md` | `cooke_lens_1_is_restored` (red on the merge: `solid order; left: 804, right: 795`) |  |
+| [#2306] | Plan Baseline and spec E4-08 Facts note the post-merge Cooke counts (CR [#2301], review M2 round 6 finding 2): the measuring head, that main's AG moved the Cooke rows, and the re-measured values beside the 2026-11-06 ones | CR [#2301], the user on [#2304]: add beside, because the Baseline is a dated measurement; considered overwriting, which loses what the plan was scoped on | `agent_docs/plans/1772-delaunay-refinement.md` (Ground truth, Baseline), `agent_docs/specs/E4-08-delaunay-refinement.md` (Facts) | none (docs): rustdoc `-D warnings`, docs site build |  |
 
 Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the study [#2217]–[#2220]; [#1878] (both prism tests, still ignored for it) on the roadmap Backlog as E4-15, trigger: the study's CR. No fix item on the encroachment rule, the in-plane flips or the restoring step until that CR is decided. That CR, [#2229], was accepted on [#2230]: kill row AB / R6 fired, and the plan ends with [#1789] recording the finding.
 
@@ -419,6 +421,9 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: backlog #2302 left out of M2 (row: milestone acceptance within the plan): its quirks line records a count that exists only after the merge CR #2300 waits on.
 - 2026-11-19 [#2303] (user): accept
 - 2026-11-19 [#2304] (user): accept
+- 2026-11-19 CR [#2300] (user, [#2303]): accept. Fix item [#2305] in M2.
+- 2026-11-19 CR [#2301] (user, [#2304]): accept. Fix item [#2306] in M2.
+- 2026-11-19 headless: M2 unticked for [#2305] and [#2306], and both run on the catch-up merge of `origin/main` (the [#2274] resolution, redone on the plan head), pushed with them as one gate, since the merge alone is red (row: Split, CR triage, commit order, wave dispatch).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -557,6 +562,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2155]: https://github.com/ELEOptics/rumi/issues/2155
 [#2156]: https://github.com/ELEOptics/rumi/issues/2156
 [#2157]: https://github.com/ELEOptics/rumi/issues/2157
+[#2171]: https://github.com/ELEOptics/rumi/issues/2171
 [#2217]: https://github.com/ELEOptics/rumi/issues/2217
 [#2218]: https://github.com/ELEOptics/rumi/issues/2218
 [#2219]: https://github.com/ELEOptics/rumi/issues/2219
@@ -589,5 +595,9 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2267]: https://github.com/ELEOptics/rumi/issues/2267
 [#2268]: https://github.com/ELEOptics/rumi/issues/2268
 [#2274]: https://github.com/ELEOptics/rumi/issues/2274
+[#2300]: https://github.com/ELEOptics/rumi/issues/2300
+[#2301]: https://github.com/ELEOptics/rumi/issues/2301
 [#2303]: https://github.com/ELEOptics/rumi/issues/2303
 [#2304]: https://github.com/ELEOptics/rumi/issues/2304
+[#2305]: https://github.com/ELEOptics/rumi/issues/2305
+[#2306]: https://github.com/ELEOptics/rumi/issues/2306
