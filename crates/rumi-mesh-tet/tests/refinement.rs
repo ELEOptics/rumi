@@ -337,11 +337,11 @@ const TRIPLET: &Solids = &[
 ];
 
 const COOKE: &Solids = &[
-    ("cooke_lens1", 1332, 795),
-    ("cooke_lens3", 968, 582),
+    ("cooke_lens1", 1332, 804),
+    ("cooke_lens3", 968, 598),
     ("cooke_image_plane", 2948, 256),
-    ("cooke_lens2", 4990, 372),
-    ("cooke_barrel", 6623, 2073),
+    ("cooke_lens2", 4990, 385),
+    ("cooke_barrel", 6623, 2030),
 ];
 
 /// Refines each solid of `stem` at 1 mm and checks it as `bar_refines` does, with the exception left out of the
@@ -435,8 +435,11 @@ fn fixture_solids_refine() {
 }
 
 // oracle: property Cheng, Dey and Shewchuk 2012, ch. 4 (the Delaunay lemma) with `rumi-validate`'s
-// `constrained_delaunay`; fixture Cooke Lens 1's `recover` leaves 9 interior faces that are not locally Delaunay
-// (plan #1772 CR #1950), each on a near-planar wall quad across two single-triangle patches of one tag. `refine`
+// `constrained_delaunay`; fixture Cooke Lens 1's `recover` leaves 12 interior faces that are not locally Delaunay
+// (plan #1772 CR #1950; 9 before main's plan #2171 changed the fixture mesh, ADR-0046). Measured on each: all three
+// corners are boundary nodes; one edge is a `brep:0` surface edge (two `brep:0` triangles), one an `opt:0` surface
+// edge (two `opt:0` triangles), the third is interior. Each is a chord across the rim where the `brep:0` and `opt:0`
+// patches meet, not a near-planar wall quad (their normals sit 10 to 80 degrees from the neighbours'). `refine`
 // restores before it splits anything, so a cap at the input's node count stops it at the first split: it ends in
 // `NodeCap` when the restoring step left no face (Cooke Lens 1's refinement itself is #2233's, in `fixture_solids_refine`), in `NotDelaunay`
 // when it left some.
@@ -453,9 +456,9 @@ fn cooke_lens_1_is_restored() {
         .filter(|t| t.starts_with("opt:"))
         .collect();
     let r = recover(s, &protected).expect("Cooke Lens 1 recovers");
-    assert_eq!(r.mesh.nodes.len(), 795, "solid order");
+    assert_eq!(r.mesh.nodes.len(), 804, "solid order");
     let faces = constrained_delaunay(&r.mesh).violations().len();
-    assert_eq!(faces, 9, "the faces recover leaves");
+    assert_eq!(faces, 12, "the faces recover leaves");
     let result = refine(
         &r,
         DEFAULT_RADIUS_EDGE,
