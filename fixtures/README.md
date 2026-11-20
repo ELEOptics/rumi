@@ -190,6 +190,19 @@ A square pyramid (base 10 x 10 mm at z = 0, apex (0, 0, 10) mm, 333.3 mm³) mode
 Committed `pole_row.step`: SHA-256 `9b259130a045115d475bf93d8f77f66ebf865b166bf3a72b8618c5d48d530fab`.
 `pole_row.oracle.json` and `pole_row.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
+### `step/defects/`
+
+Files with one seeded defect, in a subdirectory so that the globs over `fixtures/step/*.step` do not read them.
+
+`surface_swap.step`, from `fixtures/step/defects/`:
+
+```sh
+python3 surface_swap.py
+```
+
+`nist/nist_ftc_11_asme1_rb.stp` with the plane face #115's surface reference set to the cylinder #72, its neighbour across edge #80 (plan #2278, O4; the first defect of plan #1994's `seed.py`). The face keeps its loops and every edge keeps its curve and vertices, so the 3D gap is zero. The script reads the NIST file and replaces one line, so a regenerated file is identical byte for byte. No Gmsh needed.
+Committed `surface_swap.step`: SHA-256 `7051e4d712874b9b2e9e38a581fee91b784e9b924feec7a17ce7c2081037c915`.
+
 ### `step/nist/`
 
 Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each with `<stem>.oracle.json` and
