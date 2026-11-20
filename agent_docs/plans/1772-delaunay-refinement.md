@@ -1,6 +1,6 @@
 # Plan [#1772]: Delaunay refinement
 
-Status: approved 2026-11-06
+Status: done 2026-11-20
 Branch: `plan/1772-delaunay-refinement` PR: pending Depends on: plan [#1310] (done) Roadmap: `agent_docs/roadmap.md`, row AB
 
 ## Problem
@@ -438,6 +438,10 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-20 [#2308] (user): retry
 - 2026-11-20 course check M2 triggered (user, [#2310]): continue
 - 2026-11-20 [#2311] (user): retry
+- 2026-11-20 headless: CLAUDE.md commands re-verified on MacMini2 at 02405e9: full `scripts/check.sh` green on the clean tree; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uv` 0.13.4, the Gmsh venv (gmsh 4.15.2) and `tools/oracle-calculix/.conda/bin/ccx` present; `rumi tools` lists the tools with their schemas; the `rumi-mcp-mesh`, `rumi-mcp-thermal` and `rumi-mcp-structural` binaries exist; `setup.sh`, `push.sh`, `docs-only.sh`, `mass.py` and `docs/agent-guide.md` are where `CLAUDE.md` says; `.env` is gitignored.
+- 2026-11-20 headless: course check M2 already ran (the `triggered` line above, logged after the tick); `course.sh due` prints nothing.
+- 2026-11-20 headless: plan done; roadmap row AB marked done.
+- 2026-11-20 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
