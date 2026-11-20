@@ -437,6 +437,7 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: M2 accepted (row: milestone acceptance within the plan): O3's oracles are machine; [#2305] and [#2306] changed only the Cooke pins and dated notes after main's AG merge. ADR-0046 is `proposed`; the PR needs `tests-changed-approved` for it (ADR-0011).
 - 2026-11-20 [#2308] (user): retry
 - 2026-11-20 course check M2 triggered (user, [#2310]): continue
+- 2026-11-20 [#2311] (user): retry
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -617,3 +618,4 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 [#2307]: https://github.com/ELEOptics/rumi/issues/2307
 [#2308]: https://github.com/ELEOptics/rumi/issues/2308
 [#2310]: https://github.com/ELEOptics/rumi/issues/2310
+[#2311]: https://github.com/ELEOptics/rumi/issues/2311
