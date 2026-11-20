@@ -376,9 +376,9 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
    off its surface or at an unclosed joint (ADR-0045), at `build()`, which is a report, never an error. The integer test
    precedes the edge-use test because the loop is the narrower fact. Spike [#2279] found two existing tests that
    expect (b) where (a) fires first, `rumi-mesh-surf`'s `gap.rs::a_flipped_oriented_edge_is_refused_by_the_gap_gate` and
-   `::a_flipped_oriented_edge_is_flagged_by_its_loop_closure`, on a flipped `ORIENTED_EDGE` whose loop sums to two
-   turns: they are among the test changes the ADR of plan [#2278] M1 decides (ADR-0011), or the order of (a) and (b) is
-   swapped for a loop whose edge use is also refused, which the user chooses on [#2280].
+   `rumi-step`'s `gap.rs::a_flipped_oriented_edge_is_flagged_by_its_loop_closure`, on a flipped `ORIENTED_EDGE`
+   whose loop sums to two turns: they are among the test changes the ADR of plan [#2278] M1 decides (ADR-0011), or the
+   order of (a) and (b) is swapped for a loop whose edge use is also refused, which the user chooses on [#2280].
 
 **A plane: the edge's exact image.** A trim is a NURBS of the edge's own degree, knots and weights: a line is a
 degree-1 segment, a circle on a plane `circle_arc_2d`, a rational quadratic edge its exact rational quadratic image,
