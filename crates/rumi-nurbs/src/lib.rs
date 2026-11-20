@@ -325,6 +325,29 @@ impl Curve3D {
     pub fn domain(&self) -> (Param, Param) {
         self.0.domain()
     }
+    /// The full knot vector, as `new` took it.
+    pub fn knots(&self) -> Vec<Param> {
+        self.0.knots.iter().map(|&k| Param::new(k)).collect()
+    }
+    /// The control points, as `new` took them.
+    pub fn control_points(&self) -> Vec<Point3> {
+        self.0
+            .points
+            .iter()
+            .map(|q| Point3 {
+                x: Length::new(q[0]),
+                y: Length::new(q[1]),
+                z: Length::new(q[2]),
+            })
+            .collect()
+    }
+    /// The weights, as `new` took them; `None` for a non-rational curve.
+    pub fn weights(&self) -> Option<Vec<Ratio>> {
+        self.0
+            .weights
+            .as_ref()
+            .map(|ws| ws.iter().map(|&w| Ratio::new(w)).collect())
+    }
     /// True when weights were given.
     pub fn is_rational(&self) -> bool {
         self.0.weights.is_some()
@@ -488,6 +511,20 @@ mod tests {
     }
     fn clamped() -> Vec<Param> {
         [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].map(p).to_vec()
+    }
+
+    #[test]
+    fn curve3d_accessors_round_trip_through_new() {
+        // closed-form: rebuilding from the accessors gives back the same value, rational or not.
+        let pts = vec![pt(0.0), pt(1.0), pt(3.0)];
+        let plain = Curve3D::new(2, clamped(), pts.clone(), None).unwrap();
+        let rational = Curve3D::new(2, clamped(), pts, Some(vec![w(1.0), w(0.5), w(2.0)])).unwrap();
+        assert_eq!(plain.weights(), None);
+        for c in [plain, rational] {
+            let back =
+                Curve3D::new(c.degree(), c.knots(), c.control_points(), c.weights()).unwrap();
+            assert_eq!(back, c);
+        }
     }
 
     #[test]

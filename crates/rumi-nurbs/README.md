@@ -9,6 +9,7 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 ## Key types
 - `Curve2D`, `Curve3D`, `Surface`: built only through `new`, which checks degree, knots, control points and
   weights (`CONVENTIONS.md`, NURBS and surfaces). A value that exists passes every check.
+- `Curve3D::{knots, control_points, weights}`: read-only, as `Curve3D::new` takes them, so `new` rebuilds an equal curve.
 - `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
 - `Curve2D::{evaluate, derivatives}`, same for `Curve3D`: point and derivatives `0..=order`, order at most 2, above that
   `NotImplemented` (A3.2, A4.2), one routine in `src/curve.rs` for 2D, 3D, rational or not. A parameter outside the domain is an error.
