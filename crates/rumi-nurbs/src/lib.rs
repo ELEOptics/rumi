@@ -15,6 +15,7 @@ mod analytic;
 mod basis;
 mod curve;
 mod inversion;
+mod lifted;
 mod own;
 mod surface;
 
@@ -22,6 +23,7 @@ pub use analytic::{
     Frame, apex_cone_patch, circle_arc_2d, circle_arc_3d, cone_patch, cylinder_patch,
     ellipse_arc_3d, sphere_patch, torus_patch,
 };
+pub use lifted::Lifted;
 pub use own::{Analytic, Pole};
 
 use rumi_core::Error as CoreError;
@@ -220,7 +222,7 @@ impl<const D: usize> Raw<D> {
 
 /// A NURBS curve in the plane (a pcurve).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Curve2D(Raw<2>);
+pub struct Curve2D(Raw<2>, Option<Box<Lifted>>);
 
 /// A NURBS curve in space.
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +256,7 @@ impl Curve2D {
             .iter()
             .map(|q| [q.x.value(), q.y.value()])
             .collect();
-        Raw::new(degree, &knots, points, weights.as_deref()).map(Self)
+        Raw::new(degree, &knots, points, weights.as_deref()).map(|r| Self(r, None))
     }
     /// The degree.
     pub fn degree(&self) -> usize {
@@ -270,6 +272,9 @@ impl Curve2D {
     }
     /// The point at `u`.
     pub fn evaluate(&self, u: Param) -> Result<Point2, CoreError> {
+        if let Some(l) = &self.1 {
+            return l.evaluate(u);
+        }
         let c = self.0.derivative_rows(u, 0)?[0];
         Ok(Point2 {
             x: Length::new(c[0]),
@@ -279,6 +284,9 @@ impl Curve2D {
     /// Derivatives `0..=order` at `u` (`order` at most 2, else `NotImplemented`), `out[0]` the
     /// position as a vector; components are mm per `Param^k` for the `k`th (A3.2, A4.2).
     pub fn derivatives(&self, u: Param, order: usize) -> Result<Vec<Vector2>, CoreError> {
+        if let Some(l) = &self.1 {
+            return l.derivatives(u, order);
+        }
         Ok(self
             .0
             .derivative_rows(u, order)?
