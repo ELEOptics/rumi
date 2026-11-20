@@ -1,0 +1,102 @@
+# ADR-0047: The existing tests row AH removes or changes
+
+Status: proposed
+Date: 2026-11-20
+
+Plan: [#2278] (Analytic surfaces 2), row AH, milestone M1, issue [#2281]; spike [#2279]; spec E3-06 as amended ([#2280]).
+
+## Context
+
+Row AH deletes the case rules of `topology.rs` that no read reaches once every trim on an analytic face is a lifted
+`Curve2D` (spec E3-06, "The rules kept and the rules gone"). `scripts/check-immutable.sh` fails on any removed
+`#[test]` or assertion line without an ADR and the `tests-changed-approved` label (ADR-0011), so the tests are named
+here, from the spike's call counts and its list, before the milestone that removes them. The spike also tried every
+`degree()` and `spans()` answer for the lifted kind: `degree()` 1 with the edge's spans keeps
+`bspline_class_follows_each_solid` (the sphere is not B-spline class) and `sphere.step`'s residual, so [#2189]'s `test`
+option (changing that test's sphere row) is not needed and this ADR does not change it.
+
+## Decision
+
+The user approves, with the `tests-changed-approved` label on the PR, the following removals and changes. No other
+existing test, assertion, tolerance or expected value changes under this ADR; any other existing test that goes red is
+a stop and a CR.
+
+### Removed (M3, work item [#2295]): inline tests of functions and branches AH deletes
+
+All in `crates/rumi-step/src/topology.rs`, module `tests`:
+
+| Test | Why it goes |
+| -- | -- |
+| `circle_rim_classifies_horizontal` | asserts `classify`'s `Run::Horizontal` on a cylinder rim; `classify`'s call from `periodic_trims` is gone, and the pcurve it pins is now a lifted kind |
+| `concave_fillet_face_reads_across_the_tube_cut` | asserts the torus fillet's tube-cut rule as exact `Horizontal` and `Vertical` runs; the lift's continuity replaces the rule |
+| `torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap` | asserts the fitted seam pcurve's start `u`; the seam trim is lifted |
+| `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge` | asserts `pcurve::fit_from`'s 65-sample gap on a cylinder rim; no fit runs on an analytic face |
+
+The lifted kind's own tests replace them: the plan's `curve_free.rs` acceptance tests assert, over the same fixtures,
+that every analytic trim equals the closed-form inversion of its edge at 65 fractions, and the new unit tests
+`an_apex_cone_rim_is_lifted` and `a_torus_fillet_lifts_across_its_tube_cut` ([#2293]) cover the cases the removed ones
+named. The `pcurve.rs` tests call code that stays (`fit_from`, `invert_samples`, `snap_into` and the rest serve
+B-spline faces, seams and plane trims), so none of them changes.
+
+### Changed (M2, work item [#2292]): the sphere stops being a patch
+
+Two assertions in `crates/rumi-step/tests/analytic.rs` expect no `Surface::sphere` face, `sphere` count 0, "a sphere
+face stays on its patch until row AH":
+
+| Test | Line | Now | Becomes |
+| -- | -- | -- | -- |
+| `plane_and_cylinder_faces_read_to_their_own_surfaces` | 170 | `n(&got, "sphere") == 0` | `n(&got, "sphere") == n(&want, "SPHERICAL_SURFACE")`; the message drops "until row AH" |
+| `every_analytic_face_reads_to_its_own_surface` | 227 | `n(&got, "sphere") == 0` | the same |
+
+The `patch` counts in the same two tests are unchanged except where a sphere face moves out of them; the census prints
+stay. This is an expected-value change: the sphere is a kind from M2 on, which is what AG's `keep` deferred to this
+row.
+
+### Changed if the spec's order stands (the user's choice on [#2280])
+
+Spec E3-06 as amended ("Error order", item 3) puts (a) the integer test before (b) the edge-use `BadParameter`. On
+AD's flipped `ORIENTED_EDGE` copy (`nist_ftc_11_asme1_rb` with `#81` turned `.T.`) the loop sums to two turns, so (a)
+fires first (spike [#2279]) and two existing tests, which expect (b), go red. If the user keeps that order, this ADR
+changes them, in M1's integer-test item, and only in the expected error:
+
+| Test | File:line | Now | Becomes |
+| -- | -- | -- | -- |
+| `a_flipped_oriented_edge_is_refused_by_the_gap_gate` | `crates/rumi-mesh-surf/tests/gap.rs:77` | `matches!(&e, rumi_step::Error::BadParameter { id: 80, entity: "EDGE_CURVE", .. })` | `matches!(&e, rumi_step::Error::LoopNotClosed { .. })` |
+| `a_flipped_oriented_edge_is_flagged_by_its_loop_closure` | `crates/rumi-step/tests/gap.rs:91` | the same `BadParameter { id: 80, .. }` match | the same `LoopNotClosed { .. }` match |
+
+Nothing else in either test changes: the fixture, the `OLD` text count check, `IMPORT_BOOLEAN`, `BrepChecks`, the
+"must be refused" `unwrap_or_else` and the `{e:?}` message stay. The test names stay too, though the second now says
+"loop closure" truthfully. (`LoopNotClosed` carries `{ face, gap }`; the match leaves both open, as the spec fixes
+`gap`'s value in its own tests.) The refusal is still a typed error before any mesh and before `build()`, so ADR-0045's
+Amendment 2026-11-15 stands in effect; only which of two typed errors names it changes.
+
+**If the user swaps (a) and (b) on [#2280]** (the edge-use test first, for a loop whose edge use is also refused),
+neither test changes and this section is void.
+
+### Not changed
+
+- `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
+  the edge's spans keeps both green).
+- The other error-order tests: `loop_not_closed_is_reported`, `loop_not_closed_gap_is_the_full_turn` (the spec's
+  `r * tau * ceil(|turns| / 2)` keeps its one full turn) and `edge_use_repair_leaves_an_ambiguous_shell_refused`. The
+  spike found them green once the integer test refuses `LoopNotClosed`. If the built order breaks one, the item stops
+  with a CR that amends this ADR; it does not edit the test.
+- `half_turn_cone_placed_off_its_apex_reads`: red in both of the spike's configurations, cause not found. It is not
+  named here: if the cone's lift (M2) cannot keep it green it is a CR, not an edit.
+
+## Consequences
+
+- `check-immutable.sh` passes on M1's (if the spec's order stands), M2's and M3's diffs under the label, and fails on anything this ADR does not name.
+- Four tests of the old fit's behaviour leave the suite; the behaviour they pinned (a pcurve lies on its edge within
+  the import tolerance, a torus loop closes with no jump of a period) stays pinned by `curve_free.rs` and the
+  `rumi-validate` checkers every debug build runs.
+- Revisit if the cone or sphere lift needs a test not named here: amend this ADR by CR before the edit.
+
+[#2189]: https://github.com/ELEOptics/rumi/issues/2189
+[#2278]: https://github.com/ELEOptics/rumi/issues/2278
+[#2279]: https://github.com/ELEOptics/rumi/issues/2279
+[#2280]: https://github.com/ELEOptics/rumi/issues/2280
+[#2281]: https://github.com/ELEOptics/rumi/issues/2281
+[#2292]: https://github.com/ELEOptics/rumi/issues/2292
+[#2293]: https://github.com/ELEOptics/rumi/issues/2293
+[#2295]: https://github.com/ELEOptics/rumi/issues/2295
