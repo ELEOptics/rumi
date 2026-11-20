@@ -191,7 +191,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --
 | [#1925] | `split_crossed`'s equivalent mutant on planar patches recorded (CR [#1895], round 3; CR [#1927]) | CR [#1927] option 1, the user on [#1929] (on a planar Delaunay patch the sliver's longest-edge midpoint is always inside the crossed subsegment's diametral ball, so the mutant `split_crossed` → `split_seg` is believed equivalent there): keep `split_crossed` and record the argument and search; considered a curved-patch fixture (option 2, may need a spike) and dropping `split_crossed` (option 3, changes spec E4-08 step 5, Core) | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 | [#1937] | refine.rs and 11-quirks: [#1925]'s equivalence argument states \|Mg\| = h/3 only for an apex above M (review backlog) | forced (review M1 round 4 finding 1: M − g = (M − C)/3, so \|Mg\| = \|MC\|/3, h/3 only when the apex projects onto M); a new quirk entry correcting the 2026-11-10 one because `11-quirks.md` is append-only; considered editing that entry in place, which breaks append-only | `crates/rumi-mesh-tet/src/refine.rs` (comment), `agent_docs/knowledge/11-quirks.md` | none (a comment and a quirk): the existing tests pass unchanged |  |
 
-### M2: The triplet and the Cooke refine GitHub: `P1772 M2: The triplet and the Cooke refine`
+### M2: The triplet and the Cooke refine ✅ done 2026-11-19 GitHub: `P1772 M2: The triplet and the Cooke refine`
 
 Demo: `cargo test --release -p rumi-mesh-tet --test refinement fixture_solids_refine -- --nocapture` prints, per solid,
 `<solid>: nodes <n> (cap <c>), tets above <b> <before> -> <after>, exception <k> (<p>%), steiner <tag>: <k> ..., min dihedral <d>°, <s> s` and writes `target/refine/<solid>.vtk`; a lens's `opt:` face rendered by `tools/render/render.py`.
@@ -433,6 +433,8 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: M2 unticked for [#2305] and [#2306], and both run on the catch-up merge of `origin/main` (the [#2274] resolution, redone on the plan head), pushed with them as one gate, since the merge alone is red (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-19 headless: review M2 round 7 (code-reviewer, claude-opus-5-5; range 124a19c..1d69860): 0 blocking, 1 backlog; carried CRs resolved, [#2156] holds.
 - 2026-11-19 headless: backlog [#2307] into M2 (row: milestone acceptance within the plan): review finding 1, the post-merge notes cite ffb14ed instead of the merge 6d41af0, in files M2 changed.
+- 2026-11-19 headless: review M2 round 8 (code-reviewer, claude-opus-5-5; range 1d69860..b899af9): 0 blocking, nothing pulled in; M2 ticked again.
+- 2026-11-19 headless: M2 accepted (row: milestone acceptance within the plan): O3's oracles are machine; [#2305] and [#2306] changed only the Cooke pins and dated notes after main's AG merge. ADR-0046 is `proposed`; the PR needs `tests-changed-approved` for it (ADR-0011).
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
