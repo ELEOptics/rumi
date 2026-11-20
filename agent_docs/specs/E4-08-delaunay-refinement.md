@@ -363,7 +363,7 @@ for tag, name in vols:
 | Cooke Barrel (uncut) | 1 | 6623 | 26492 | 2073 | 24419 |
 
 Post-merge note (2026-11-19): the Cooke Lens 1 row above (and the Tets column of the exception table) was measured at head
-cce8835. Main's plan #2171 (AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (head ffb14ed),
+cce8835. Main's plan #2171 (AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (merge 6d41af0),
 Cooke Lens 1's `recover` has 804 nodes (was 795) and 12 non-locally-Delaunay faces (was 9); headroom to its cap of 5328 is
 4524. Values from #2305's measurement (ADR-0046). The 2026-11-06 values stay as the record.
 

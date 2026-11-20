@@ -37,7 +37,7 @@ facet is locally Delaunay. "Sharp": boundary edges whose two triangles meet insi
 | Cooke Barrel | 2073 | 7144 | 4146 | 2322 (56%) | 6456 | 4 of 12215 | 64 (52.2°) | 0.025 / 19.3 | 7.8 |
 
 Post-merge note (2026-11-19, MacMini2, release build): the table above was measured at head 3a13486. Main's plan #2171
-(AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (head ffb14ed), `recover` gives nodes 804
+(AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (merge 6d41af0), `recover` gives nodes 804
 (Lens 1), 598 (Lens 3), 256 (Image Plane), 385 (Lens 2), 2030 (Barrel), and Cooke Lens 1 has 12 non-LD faces (was 9).
 Values from #2305's measurement (ADR-0046). The 2026-11-06 rows stay as the record of what the plan was scoped on;
 the other columns of the Cooke rows were not re-measured.
