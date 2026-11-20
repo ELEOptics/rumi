@@ -1,6 +1,6 @@
 # ADR-0047: The existing tests row AH removes or changes
 
-Status: proposed
+Status: accepted 2026-11-20 (decided by the user on #2314)
 Date: 2026-11-20
 
 Plan: [#2278] (Analytic surfaces 2), row AH, milestone M1, issue [#2281]; spike [#2279]; spec E3-06 as amended ([#2280]).
