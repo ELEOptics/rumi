@@ -5,9 +5,20 @@
 #         The orchestrator runs the full gate after each wave (agent_docs/agents/workflow.md).
 # The full gate also runs the release-only brep_hook test (release_build_skips_the_checker),
 #         which a debug `cargo test --workspace` compiles out.
+# The full gate also type-checks the whole workspace in release (cargo check --release), which catches
+#         release-only compile errors outside rumi-validate's dependency tree (#2264).
 # The full gate builds the docs site (zensical.toml): needs network on a cold uvx cache.
+# Docs-only: with no argument, when scripts/docs-only.sh says the commits not yet on the upstream change only
+#         docs (a clean tree, every differing file matching DOCS_RE in scripts/workflow.env), the gate stops after
+#         the checks above the cargo steps and the site build. A pushed head has nothing outgoing and runs in full.
+# --full: everything, whatever the diff.
 set -eu
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+  '' | --fast | --full) ;;
+  *) echo "usage: scripts/check.sh [--fast | --full]" >&2; exit 2 ;;
+esac
+site() { [ ! -f zensical.toml ] || uvx zensical@0.0.67 build --strict; }
 
 # Every #[ignore] states why and names its issue: #[ignore = "#<issue>: why"] (ADR-0011).
 bare=$(grep -rn --include='*.rs' '#\[ignore' crates | grep -vE '#\[ignore = "#[0-9]+: [^"]+"\]' || true)
@@ -39,10 +50,17 @@ if [ "${1:-}" = --fast ]; then
   fi
 fi
 
+if [ -z "${1:-}" ] && why=$(sh scripts/docs-only.sh); then
+  echo "check.sh: $why: the site build only (--full runs everything)"
+  site
+  exit 0
+fi
+
 sh scripts/test-scripts.sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo check --release --workspace --all-targets
 cargo test --workspace
 cargo test --release -p rumi-validate --test brep_hook
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-[ ! -f zensical.toml ] || uvx zensical@0.0.67 build --strict
+site

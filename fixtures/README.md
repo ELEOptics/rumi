@@ -15,15 +15,15 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `triplet.faces.json` | face map for `triplet.step`: `opt:0` ... `opt:5`, phos-core's interface indices (ADR-0023), the optical faces in order along +Z, each at (0, a/2, z) mm, computed by `triplet.py` (off the OCC seam) | `triplet.py` | `python3 triplet.py`, 2026-10-12 |
 | `overlap3.step` | solids `a` and `b`, 10 mm cubes overlapping 5 mm in x and uncut, and `c`, a 10 mm cube apart with the highest tag, mm units, named by their `PRODUCT` lines; shows a dropped solid's name must not return on a fragment piece (CR #672, plan #659) | `overlap3.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
 | `cutters.step` | solids `bar` (30 × 10 × 10 mm), `knife` (10 mm slab across `bar`'s section at x = 10 to 20) and `core`, a 2 mm cube inside `knife`, mm units, named by their `PRODUCT` lines; cutting `core` by `knife` consumes it and `bar` by `knife` splits it in two (#676, plan #659) | `cutters.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-14 |
-| `gap.step` | 10 mm cube, mm units, 6 faces, 12 edges: the top face a bicubic `B_SPLINE_SURFACE_WITH_KNOTS`, its four rim edges `B_SPLINE_CURVE_WITH_KNOTS`, the rest planes and lines (the shape of `bspline_cap_step` in `crates/rumi-step/src/topology.rs`); the `VERTEX_POINT` at (0, 0, 10) moved 10 µm to z = 10.01, a 10 µm gap to the two B-spline edges that meet there. `rumi-step` refuses it at `IMPORT_BOOLEAN` and `IMPORT_COOKE`; OCCT reads one closed cube of volume 1000 mm³ (O3, plan #1208) | `gap.py` | `python3 gap.py`, 2026-10-29 |
+| `gap.step` | 10 mm cube, mm units, 6 faces, 12 edges: the top face a bicubic `B_SPLINE_SURFACE_WITH_KNOTS`, its four rim edges `B_SPLINE_CURVE_WITH_KNOTS`, the rest planes and lines (the shape of `bspline_cap_step` in `crates/rumi-step/src/topology.rs`); the `VERTEX_POINT` at (0, 0, 10) moved 10 µm to z = 10.01, a 10 µm gap to the two B-spline edges that meet there. `rumi-step` `read` reads it and lists the moved corner in `widened` (ADR-0045); OCCT reads one closed cube of volume 1000 mm³ (O3, plan #1208) | `gap.py` | `python3 gap.py`, 2026-10-29 |
 | `boss.step` | 20 x 20 x 5 mm plate with a cylindrical boss (R = 5 mm, 10 mm tall) on its top face, mm units, one `PRODUCT` named `boss`; the boss's top rim filleted at 1 mm (convex, a `TOROIDAL_SURFACE` of major 4, minor 1) and its foot filleted at 1 mm (concave, major 6, minor 1). OCCT reads 10 faces, 19 edges, volume 2786.0005 mm³ (O1, plan #1366) | `boss.py` | `python3 boss.py`, Gmsh 4.15.2 Python API, 2026-10-29 |
 | `rational.step` | 10 x 10 x 10 mm box (z = 0 to 10) topped by a rational biquadratic patch over the 10 mm square, mm units, one `PRODUCT` named `rational`; the 3 x 3 net has the points at (5, 0) and (5, 5) lifted to z = 13, weights `[1,2,1, 1,2,1, 1,1,1]` (rows in y). The top face is a `RATIONAL_B_SPLINE_SURFACE`, its rim edges include a `RATIONAL_B_SPLINE_CURVE`. OCCT reads 6 faces, 12 edges, volume 1086.4861 mm³ (O3, plan #1366) | `rational.py` | `python3 rational.py`, Gmsh 4.15.2 Python API, 2026-10-30 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
-| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
+| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
-| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational` and `apex`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
+| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far` and `pole_row`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -119,6 +119,76 @@ python3 apex.py
 A solid cone with radius 0 at its placement (the apex at the origin) growing to 5 mm at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 5)`); Gmsh writes a `CONICAL_SURFACE` of radius 0 (plan #1569, O2). As `boss.py`: the script renames the lone `PRODUCT` to `apex` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `apex.step`: SHA-256 `4e63191892a1e4a3e82514d98169fbdaef8646f9b4e6da8abdec20d55572cdb4`.
 `apex.oracle.json` and `apex.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 octant.py
+```
+
+The sphere octant x, y, z >= 0 of radius 5 mm at the origin (`addSphere(0, 0, 0, 5, 1, 0, pi/2, pi/2)`): a spherical patch with a vertex at its pole (0, 0, 5) and three planar quarter-discs (plan #1752, O2, case A). As `apex.py`: the script renames the lone `PRODUCT` to `octant` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `octant.step`: SHA-256 `8e036ab2350c624496fa6c206fddc2056e6344b7aa6d51fba783f98d711e5027`.
+`octant.oracle.json` and `octant.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`seam_fillet.step`, from `fixtures/step/`:
+
+```sh
+python3 seam_fillet.py
+```
+
+A solid of four faces (the circular segment under a cylinder fillet) whose cylinder face is the fillet face #2953 of NIST FTC 7 ap242-e2, with that file's numbers: radius 0.06 mm, 4.5 mm long, 6 edges (two lines, two circles, two degree 5 `B_SPLINE_CURVE_WITH_KNOTS` longer than their vertices), vertices at `u = 0` mid-loop, running from -22.5 to +22.5 degrees. Its two flat caps and the plane of the chord are our own, and the declared uncertainty is the file's 0.127 mm (plan #1752, O3, case B, CR #1803). `rumi_step::read` refuses it `LoopNotClosed` (face #173, gap 0.0395 mm) until case B reads; OCCT reads one volume of 6.4e-4 mm³. The script writes the Part 21 text itself (no Gmsh needed) with `FILE_NAME` pinned: a regenerated file is identical byte for byte.
+Committed `seam_fillet.step`: SHA-256 `9d91a4448ef9eb497b65bb35689578314ad039af88505af7b9ff10b4688997a8`.
+`seam_fillet.oracle.json` and `seam_fillet.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`closure_gap.step`, from `fixtures/step/`:
+
+```sh
+python3 closure_gap.py
+```
+
+A quarter cylinder (x, y >= 0, radius 5 mm, 10 mm tall) of five faces whose cylinder face has the 4-edge loop of NIST FTC 11 ap242-e2's refused face: two cubic `B_SPLINE_CURVE_WITH_KNOTS` arcs (the fitted path) lying up to 2.5e-3 mm outside the cylinder, above the 1e-3 mm edge tolerance and within the declared 5e-3 mm, the bottom arc starting 2.79e-3 mm along the arc from the vertex the vertical line ends at, so the fitted loop misses closing by 3.1e-3 mm (plan #1752, O3, case C). `rumi_step::read` refuses it `LoopNotClosed` (gap 3.1e-3 mm) until case C reads; OCCT reads one volume of 196.399 mm³. The script writes the Part 21 text itself (no Gmsh needed) with `FILE_NAME` pinned: a regenerated file is identical byte for byte.
+Committed `closure_gap.step`: SHA-256 `54a5334d9a9719d4fe90d6c9e46e90e543749d9e87293e47a3aa5e52f7afeea5`.
+`closure_gap.oracle.json` and `closure_gap.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`beyond.step` and `beyond_far.step`, from `fixtures/step/`:
+
+```sh
+python3 beyond.py
+```
+
+A 10 mm cube declaring a distance accuracy of 5e-3 mm, its top face a plane and its top edge from (0, 0, 10) to (10, 0, 10) a cubic `B_SPLINE_CURVE_WITH_KNOTS` whose two inner control points are raised normal to the face, so the curve peaks at 0.75 of the raise above it: 7.5e-3 mm (1.5 times the declared value) in `beyond.step`, 1.5e-2 mm (3 times) in `beyond_far.step`. The other eleven edges are `LINE`s ending on their vertices. `read` and `read_healed` read both and report the edge (O4, ADR-0041, ADR-0045). OCCT reads one volume of 1000.083 mm³ and 1000.167 mm³. The script writes the Part 21 text itself (no Gmsh needed) with `FILE_NAME` pinned: a regenerated file is identical byte for byte.
+Committed: `beyond.step` SHA-256 `1e828d54e5b694186bd776ed201c2d12d700c3698912b1b5092d5b9d74cf3e80`, `beyond_far.step` SHA-256 `48a84bbbdaba62fca80475894439905241b4e7430c114b668a2d01316309bef0`.
+`beyond.oracle.json`, `beyond.mass.json` and the `beyond_far` pair are `summary.json` and `mass.json` of `step_import` run on them (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`band.step`, from `fixtures/step/`:
+
+```sh
+python3 band.py
+```
+
+A cylinder (radius 5 mm, about 10 mm tall) of three faces: a rational `B_SPLINE_SURFACE_WITH_KNOTS` band (degree 1 x 2, closed in `v`, eight arcs) bounded by two `FACE_BOUND`s of one closed edge each (ellipses, since both caps tilt by atan(0.05 / 5)), no `FACE_OUTER_BOUND`, no seam edge, as the bands of NIST CTC 2 ap203 (plan #1752, O3, case D, CR #1803). `rumi_step::read` refuses it `OuterBound` (face #163), CTC 2 ap203's refusal, until case D reads; OCCT reads one volume of 777.27 mm³. The script writes the Part 21 text itself (no Gmsh needed) with `FILE_NAME` pinned: a regenerated file is identical byte for byte. Eight arcs, not the minimum four: with four, OCCT's mass of the band is off by 0.069 mm in the centroid x; with eight, 0.0054 mm (for the untilted form).
+Committed `band.step`: SHA-256 `819a4f72819f4248038c3e36e7440e43d0f4e0976621bb3aed64c6d7a9aa9381`.
+`band.oracle.json` and `band.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`band_skew.step`, from `fixtures/step/`:
+
+```sh
+python3 band_skew.py
+```
+
+`band.py` with the skew lines, a copy so that `band.py` stays untouched (plan #1914, O3, case G, CR #1941): the same cylinder of three faces, but the band is 14 mm tall (rows at `z` = -2 and 12, so both rims lie inside the surface in the ruled direction) and the rims' vertices sit at 0.6 and 1.2 rad round the closed direction, neither at its end, as NIST CTC 2 ap203's bands do. OCCT reads 3 faces and 4 edges (the seam, and a split of the second rim) and one volume of 777.48 mm³. `rumi_step::read` reads it since #1843 (`band_skew_matches_the_oracle`). No Gmsh needed; `FILE_NAME` is pinned.
+Committed `band_skew.step`: SHA-256 `8ecdd031e00d2c547bc5a037b6ebfa6603415a52982c3182d517889ebdbfa27f`.
+`band_skew.oracle.json` and `band_skew.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`pole_row.step`, from `fixtures/step/`:
+
+```sh
+python3 pole_row.py
+```
+
+A square pyramid (base 10 x 10 mm at z = 0, apex (0, 0, 10) mm, 333.3 mm³) modelled on NIST CTC 2 ap242-e2 face #2891: its four sides are degree 1 x 2 `B_SPLINE_SURFACE_WITH_KNOTS` (unit weights; OCCT 7.8 drops the form without the rational part) with a collinear middle control column, so they are flat but not classed as planes by `fit_from`, and their `u = 0` row is collapsed onto the apex. One apex edge is a cubic `B_SPLINE_CURVE_WITH_KNOTS`; the base is a plane (plan #1914, O2, case F). `rumi_step::read` refuses it with `Nurbs` ("singular Jacobian at (0, 0), a pole or an apex") from the 8-sample `interpolate` loop, as it does CTC 2 ap242-e2, until case F is mapped; OCCT reads one volume of 333.33 mm³. The script writes the Part 21 text itself (no Gmsh needed) with `FILE_NAME` pinned: a regenerated file is identical byte for byte.
+Committed `pole_row.step`: SHA-256 `9b259130a045115d475bf93d8f77f66ebf865b166bf3a72b8618c5d48d530fab`.
+`pole_row.oracle.json` and `pole_row.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
 ### `step/nist/`
 

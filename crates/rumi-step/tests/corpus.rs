@@ -5,15 +5,13 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::tolerance::{
-    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, ORACLE_BBOX, ORACLE_BBOX_REL,
+    IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL, MASS_OCCT_REL, MESH_CHORD, ORACLE_BBOX, ORACLE_BBOX_REL,
     ORACLE_BBOX_TESS,
 };
 use rumi_validate::{BrepChecks, Validate};
 
 mod common;
-use common::{
-    Mass, MassRecord, Record, Volume, bspline_class, mass_of, mass_within, read_json, xyz,
-};
+use common::{Mass, MassRecord, Record, Volume, bspline_class, mass_within, read_json, xyz};
 
 /// How one STEP file scored against its record.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +32,53 @@ struct Entry {
     /// `FILE_NAME`'s originating system.
     system: String,
     outcome: Outcome,
+    /// What `read` widened on a matched file: edges and vertices widened, the largest `to` and the declared value, both in mm.
+    widening: Option<Widening>,
+}
+
+/// A matched file's widened edges and vertices over its declared value.
+#[derive(Debug, Clone, Copy)]
+struct Widening {
+    count: usize,
+    largest: f64,
+    /// The largest value a solid declares, as declared; `None` when no solid declares one.
+    declared: Option<f64>,
+}
+
+impl Widening {
+    /// `none widened`, or `widened <n>, largest <to> mm, declared <u> mm | none (<to/max(u, IMPORT_BOOLEAN)>x)`.
+    fn line(widening: Option<Self>) -> String {
+        match widening {
+            Some(w) if w.count > 0 => format!(
+                "widened {}, largest {:e} mm, declared {} ({:.2}×)",
+                w.count,
+                w.largest,
+                w.declared
+                    .map_or("none".to_string(), |d| format!("{d:e} mm")),
+                w.largest
+                    / w.declared
+                        .unwrap_or(0.0)
+                        .max(IMPORT_BOOLEAN.length().value())
+            ),
+            _ => "none widened".to_string(),
+        }
+    }
+}
+
+/// The widened edges and vertices of `model`'s solids over the largest declared value (`None` when none declares).
+fn widening_of(model: &rumi_step::StepModel) -> Widening {
+    let widened = model.solids.iter().flat_map(|s| &s.widened);
+    let declared = model
+        .solids
+        .iter()
+        .filter_map(|s| s.declared)
+        .map(|d| d.length().value())
+        .reduce(f64::max);
+    Widening {
+        count: widened.clone().count(),
+        largest: widened.map(|w| w.to.length().value()).fold(0.0, f64::max),
+        declared,
+    }
 }
 
 /// The originating system of a Part 21 header: `FILE_NAME`'s 6th parameter (Part 21 fixes the order:
@@ -153,13 +198,25 @@ fn analytic_axis_agrees(lo: f64, hi: f64, rec_lo: f64, rec_hi: f64, extent: f64)
 
 /// Score one readable model against `<stem>.oracle.json` and `<stem>.mass.json` in `dir`.
 fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
+    score_widening(dir, stem, bytes).0
+}
+
+/// [`score_model`] and, for a matched file, what `read` widened.
+fn score_widening(dir: &Path, stem: &str, bytes: &[u8]) -> (Outcome, Option<Widening>) {
     let model = match rumi_step::read(bytes, IMPORT_BOOLEAN, BrepChecks) {
         Ok(m) => m,
         Err(e) => {
             let (variant, entity) = describe(&e);
-            return Outcome::Refused { variant, entity };
+            return (Outcome::Refused { variant, entity }, None);
         }
     };
+    let outcome = score_read(dir, stem, bytes, &model);
+    let widening = (outcome == Outcome::Matched).then(|| widening_of(&model));
+    (outcome, widening)
+}
+
+/// Score a model `read` returned.
+fn score_read(dir: &Path, stem: &str, bytes: &[u8], model: &rumi_step::StepModel) -> Outcome {
     let record: Record = read_json(dir, &format!("{stem}.oracle.json"));
     let masses: MassRecord = read_json(dir, &format!("{stem}.mass.json"));
     let Ok(summary) = model.summary() else {
@@ -222,7 +279,17 @@ fn score_model(dir: &Path, stem: &str, bytes: &[u8]) -> Outcome {
         }
         .ratio()
         .value();
-        let got = mass_of(&solid.brep, solid.brep.solid_ids().next().unwrap());
+        // The scoreboard scores every file: a solid whose mass refuses (#1874) is a mismatch, not a panic.
+        let Ok(got) =
+            rumi_brep::mass::properties(&solid.brep, solid.brep.solid_ids().next().unwrap())
+        else {
+            return Outcome::Mismatched("mass");
+        };
+        let got = Mass {
+            area: got.area.value(),
+            volume: got.volume.value(),
+            centroid: xyz(got.centroid),
+        };
         let m = &masses.volumes[index];
         let want = Mass {
             area: m.area,
@@ -256,15 +323,16 @@ fn score_tier(dir: &Path) -> Vec<Entry> {
         .map(|path| {
             let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let outcome = if dir.join(format!("{stem}.occt-refused.json")).exists() {
-                Outcome::OcctRefused
+            let (outcome, widening) = if dir.join(format!("{stem}.occt-refused.json")).exists() {
+                (Outcome::OcctRefused, None)
             } else {
-                score_model(dir, &stem, &bytes)
+                score_widening(dir, &stem, &bytes)
             };
             Entry {
                 file: path.file_name().unwrap().to_string_lossy().into_owned(),
                 system: originating_system(&String::from_utf8_lossy(&bytes)),
                 outcome,
+                widening,
             }
         })
         .collect()
@@ -275,6 +343,31 @@ fn corpus_dir() -> PathBuf {
     std::env::var_os("RUMI_CORPUS").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/nist"),
         PathBuf::from,
+    )
+}
+
+/// `read` matched <m> of <d> (OCCT-refused files are outside <d>); `over MESH_CHORD: <k> of <m>` counts the
+/// matched files whose largest edge or vertex widening exceeds `MESH_CHORD`.
+fn rate_line(entries: &[Entry]) -> String {
+    let matched: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| e.outcome == Outcome::Matched)
+        .collect();
+    let scored = entries
+        .iter()
+        .filter(|e| e.outcome != Outcome::OcctRefused)
+        .count();
+    let over = matched
+        .iter()
+        .filter(|e| {
+            e.widening
+                .is_some_and(|w| w.largest > MESH_CHORD.length().value())
+        })
+        .count();
+    format!(
+        "read matched {} of {scored}; over MESH_CHORD: {over} of {}",
+        matched.len(),
+        matched.len()
     )
 }
 
@@ -303,8 +396,18 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
         println!("{s:<28} {:>7} {:>10} {:>8} {:>12}", r[0], r[1], r[2], r[3]);
     }
     for e in entries {
-        println!("{:<44} {:?}", e.file, e.outcome);
+        match e.outcome {
+            Outcome::Matched => println!(
+                "{}: {}",
+                e.file
+                    .rsplit_once('.')
+                    .map_or(e.file.as_str(), |(stem, _)| stem),
+                Widening::line(e.widening)
+            ),
+            _ => println!("{:<44} {:?}", e.file, e.outcome),
+        }
     }
+    println!("{}", rate_line(entries));
     json!({
         "systems": systems.iter().map(|(s, r)| json!({
             "system": s, "matched": r[0], "mismatched": r[1], "refused": r[2], "occt_refused": r[3],
@@ -315,7 +418,7 @@ fn scoreboard(entries: &[Entry]) -> serde_json::Value {
                 Outcome::Refused { variant, entity } => json!({ "variant": variant, "entity": entity }),
                 _ => json!({}),
             };
-            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "detail": detail })
+            json!({ "file": e.file, "system": e.system, "outcome": kind(&e.outcome), "largest_widening_mm": e.widening.map(|w| w.largest), "detail": detail })
         }).collect::<Vec<_>>(),
     })
 }
@@ -339,7 +442,7 @@ fn write_scoreboard(entries: &[Entry]) -> PathBuf {
 }
 
 /// A tier of `bar`, `gap`, `triplet` and `boss` (copied from `fixtures/step`): `bar`, `triplet` and
-/// `boss` are matched and `gap` is refused by `Error::Brep`, as `tests/gap.rs` asserts; its table is
+/// `boss` are matched and so is `gap`, read with its gap reported (ADR-0045, `tests/gap.rs`); its table is
 /// printed, its JSON not written.
 ///
 /// oracle: reference OCCT `step_import` (`bar.*`, `gap.*`, `triplet.*`, `boss.*`: each `.oracle.json`
@@ -366,10 +469,7 @@ fn scores_a_tier_of_fixtures() {
     assert_eq!(outcomes.len(), 4, "{outcomes:?}");
     assert_eq!(outcomes[0], ("bar.step", &Outcome::Matched));
     assert_eq!(outcomes[1], ("boss.step", &Outcome::Matched));
-    assert!(
-        matches!(outcomes[2], ("gap.step", Outcome::Refused { variant, .. }) if variant == "Brep"),
-        "{outcomes:?}"
-    );
+    assert_eq!(outcomes[2], ("gap.step", &Outcome::Matched));
     assert_eq!(outcomes[3], ("triplet.step", &Outcome::Matched));
 }
 
@@ -394,6 +494,42 @@ fn mismatch_names_the_centroid() {
     let entries = score_tier(&tier);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].outcome, Outcome::Mismatched("centroid"));
+}
+
+/// A solid whose mass properties refuse scores `Mismatched("mass")` and does not panic: `bar` with every
+/// `ADVANCED_FACE` orientation flag flipped is inside out, so its volume is not positive (#1874, #1876).
+///
+/// oracle: property `rumi_brep::mass::properties` refuses an inside-out solid (`not both positive`)
+#[test]
+fn a_solid_whose_mass_fails_scores_mismatched() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let tier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-mass-fails");
+    let _ = std::fs::remove_dir_all(&tier);
+    std::fs::create_dir_all(&tier).unwrap();
+    for ext in ["oracle.json", "mass.json"] {
+        let name = format!("bar.{ext}");
+        std::fs::copy(src.join(&name), tier.join(&name)).unwrap();
+    }
+    let flipped: String = std::fs::read_to_string(src.join("bar.step"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            if l.contains("ADVANCED_FACE") {
+                if l.ends_with(".T.);") {
+                    l.replace(".T.);", ".F.);")
+                } else {
+                    l.replace(".F.);", ".T.);")
+                }
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(tier.join("bar.step"), flipped).unwrap();
+    let entries = score_tier(&tier);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Mismatched("mass"));
 }
 
 /// The analytic box check scales with the box (CR #1636): CTC 3 rc's 485 mm box against a record padded by
@@ -748,7 +884,7 @@ fn committed_tier_matches() {
 
 /// O4 (plan 1569): CTC 1 rd's edges lie off their surfaces by up to 5.4e-3 mm, within the 0.0508 mm it declares:
 /// read at `IMPORT_BOOLEAN` it is `Matched` and no edge tolerance passes the declared value. The same file with
-/// the declared uncertainty edited to 1e-3 mm, below the gap, refuses `PcurveFit`.
+/// the declared uncertainty edited to 1e-3 mm, below the gap, still reads (ADR-0045) and reports the edge past 1e-3 mm.
 #[test]
 fn off_surface_edges_widen_within_the_uncertainty() {
     // oracle: reference OCCT through `step_import`, the records beside `nist_ctc_01_asme1_rd.stp`;
@@ -768,11 +904,63 @@ fn off_surface_edges_widen_within_the_uncertainty() {
     let text = String::from_utf8(bytes).unwrap();
     let edited = text.replace("LENGTH_MEASURE(0.0508)", "LENGTH_MEASURE(1.E-03)");
     assert_ne!(edited, text, "the declared uncertainty is not edited");
-    match rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks) {
-        Err(rumi_step::Error::PcurveFit { .. }) => {}
-        other => panic!(
-            "expected PcurveFit, got {:?}",
-            other.map(|m| m.solids.len())
-        ),
-    }
+    let edited = rumi_step::read(edited.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("reads past the edited declared value: {e}"));
+    let widest = edited
+        .solids
+        .iter()
+        .flat_map(|s| s.widened.iter())
+        .map(|w| w.to.length().value())
+        .fold(0.0_f64, f64::max);
+    assert!(widest > 1e-3, "no edge reported past 1e-3 mm: {widest}");
+}
+
+/// O5's line names the file's own declared value, even below `IMPORT_BOOLEAN` (the ratio keeps the floor).
+#[test]
+fn the_print_line_names_the_declared_value_below_the_floor() {
+    // oracle: spec plan 1752 O5 line format `declared <u>`; 1e-6 mm is NIST's declared uncertainty
+    let w = Widening {
+        count: 1,
+        largest: 2e-3,
+        declared: Some(1e-6),
+    };
+    let line = Widening::line(Some(w));
+    assert!(line.contains("declared 1e-6 mm"), "{line}");
+    assert!(line.contains("(2.00×)"), "{line}");
+    let none = Widening {
+        declared: None,
+        ..w
+    };
+    assert!(Widening::line(Some(none)).contains("declared none"));
+}
+
+/// The print line gives the rate and the count of matched files whose largest widening is over `MESH_CHORD`.
+#[test]
+fn the_print_line_names_the_count_over_the_chord() {
+    // oracle: property hand-built entries: 3 matched (largest 2e-2, 1e-3, none widened), 1 refused, 1 OCCT-refused
+    let entry = |outcome, largest: Option<f64>| Entry {
+        file: String::new(),
+        system: String::new(),
+        outcome,
+        widening: largest.map(|largest| Widening {
+            count: 1,
+            largest,
+            declared: None,
+        }),
+    };
+    let refused = Outcome::Refused {
+        variant: String::new(),
+        entity: String::new(),
+    };
+    let entries = [
+        entry(Outcome::Matched, Some(2e-2)),
+        entry(Outcome::Matched, Some(1e-3)),
+        entry(Outcome::Matched, None),
+        entry(refused, None),
+        entry(Outcome::OcctRefused, None),
+    ];
+    assert_eq!(
+        rate_line(&entries),
+        "read matched 3 of 4; over MESH_CHORD: 1 of 3"
+    );
 }

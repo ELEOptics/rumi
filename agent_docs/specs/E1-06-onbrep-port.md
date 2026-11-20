@@ -1,7 +1,9 @@
 # E1-06 ([#776]): ON_Brep port: the B-rep model, its checks and their tolerances
 
 - Status: approved 2026-10-15 (#787); amended by E3-06 ([#839]): the Surface row, and the TrimSense and Referential rows ([#832]),
-  approved with that spec
+  approved with that spec; amended by plan [#2051] ([#2054]): a caller-recorded edge widening, `BrepBuilder::widen_edge`
+  (ADR-0045), approved by the user on [#2054] (ADR-0012)
+- Amended: plan [#2171] ([#2173]): the Surface row, the analytic kinds inside `Surface` in their own parameters (spike [#2172], [#2189]); the user approves it on [#2173] (ADR-0012)
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and
@@ -40,7 +42,7 @@ ON_Brep's `m_c3i`, `m_c2i`, `m_si`, so a surface shared by two faces is stored o
 | Trim | `edge: Option<EdgeId>` (`None` only for `Singular`), `vertices: [VertexId; 2]` (in loop travel direction), `reversed: bool` (the 3D edge runs opposite to the trim; `m_bRev3d`), `kind: TrimKind`, `loop_: LoopId`, `curve: Curve2DId`, `domain: (Param, Param)` (sub-interval of the pcurve's domain), `tolerance: [ParamTol; 2]` (u, v) | `ON_BrepTrim` (`m_ei`, `m_vi`, `m_bRev3d`, `m_type`, `m_li`, `m_c2i`, `m_tolerance[2]`) |
 | Loop | `trims: Vec<TrimId>` (in travel order, cyclic), `kind: LoopKind`, `face: FaceId` | `ON_BrepLoop` (`m_ti`, `m_type`, `m_fi`) |
 | Face | `surface: SurfaceId`, `reversed: bool` (`m_bRev`: the face normal is the surface normal negated), `loops: Vec<LoopId>` (outer first), `tag: Option<String>` (opaque, `CONVENTIONS.md` Meshes) | `ON_BrepFace` (`m_si`, `m_bRev`, `m_li`) |
-| Surface | `rumi_nurbs::Surface` in the `surfaces` arena; every surface kind is a NURBS surface, rational where it must be (plane: degree 1; cylinder, cone, sphere: rational quadratic in the revolved direction, `rumi_nurbs::{cylinder_patch, cone_patch, sphere_patch}`), so the B-rep stores no analytic-surface type and a pcurve is always a `Curve2D` over the surface's knot range. A STEP `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `SPHERICAL_SURFACE` becomes one patch covering the face's parameter range (E3-06). | none: ON_Brep's `ON_Surface` is virtual, with `ON_NurbsSurface`, `ON_PlaneSurface`, `ON_RevSurface`; this port keeps only the NURBS one |
+| Surface | `rumi_nurbs::Surface` in the `surfaces` arena. A surface is a NURBS patch (plane: degree 1; cylinder, cone, sphere, torus: rational quadratic in the revolved direction, `rumi_nurbs::{cylinder_patch, cone_patch, sphere_patch, torus_patch}`) or, amended by plan [#2171] ([#2173]), an analytic kind inside the same `Surface` type: plane, cylinder, cone, sphere or torus, built by `Surface::{plane, cylinder, cone, sphere, torus}` from a `Frame` and its radii, so the B-rep gains no surface type and `add_surface` keeps its signature. An analytic kind is parametrised as ISO 10303-42 does, in its own parameters: the periodic parameter is the angle in radians about the axis (the torus's tube angle too), the other a length (plane, cylinder, cone) or the latitude (sphere). It is stored over a box, the face's parameter range as today's patch, and is not extended past it. `domains()` returns the box; `spans()`, `degrees()` and `is_rational()` answer as the patch it replaces over that box (plane `(1, 1)`, not rational; the others degree 2 in each revolved direction, rational, with the quarter-turn breaks), so every consumer that reads a surface through them runs unchanged. `evaluate` and `partials` are closed form and accept a parameter inside the box only; one outside is `OutOfDomain`, as for a patch. `poles()` returns the known rows inside the box, with no sampling: the sphere's `v = -pi/2` and `v = +pi/2`, an apex cone's (radius 0) row `v = 0`, the frame's origin (a cone with a radius whose box reaches its apex is `Error::Analytic`: the reader reframes it at its apex first); a plane, cylinder and torus have none. `invert` is closed form (projection, `atan2` about the axis, latitude or height, the foot on the generator line for a cone, `atan2(z, rho - R)` for the torus's tube angle); it returns the periodic parameter in the box whatever turn the guess is on, and a point at a pole inverts to the pole's row with the guess's `u`, `Ok`, never `Error::Inversion`. `Surface::analytic()` names the kind and its frame, `None` for a patch. A pcurve is a `Curve2D` over the surface's box. A segment pcurve that is exact on a patch only because the edge's rational arc shares the patch's knots (a circle rim, a seam) is a straight line in the angle parameter and drifts off its edge between knots on an analytic kind; the reader fits it as a B-spline pcurve (E3-06, "Poles, seams, the whole sphere"), and `PcurveOnEdge` keeps comparing at the same fraction of trim and edge. In M1 of plan [#2171] the plane, cylinder and sphere are built and the reader builds the plane and cylinder; the cone and torus follow in M2, and a STEP sphere face stays on `sphere_patch` until row AH ([#2189]). A STEP `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` or `TOROIDAL_SURFACE` face is one analytic surface over the face's parameter range (E3-06). | none: ON_Brep's `ON_Surface` is virtual, with `ON_NurbsSurface`, `ON_PlaneSurface`, `ON_RevSurface`; this port keeps one `Surface` type holding the NURBS patch and these five kinds |
 | Shell | `faces: Vec<FaceId>`, `genus: u32` (declared, default 0; checked by Euler–Poincaré) | none: ON_Brep has regions with face sides |
 | Solid | `shells: Vec<ShellId>` (first is outer, the rest voids) | none (`03-kernel-strategy.md` scopes solids) |
 
@@ -121,6 +123,11 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
   pcurve-to-edge gap at the `PcurveOnEdge` samples (`rumi_brep::pcurve_edge_sample_gap`, the one expression the
   checker uses, so the two round alike); an edge within its tolerance is left as is. A needed value above the ceiling is `ToleranceAboveCeiling` (the model needs
   healing, E3-10). Widened entities are listed in a `BrepBuilder::widened()` report so import can log them.
+  A caller may also record an edge widening: `BrepBuilder::widen_edge(edge, to)` raises the edge's tolerance (never
+  tightens it). `build()` keeps it, as it keeps a geometric widening: above the floor and under the builder's ceiling,
+  else `ToleranceAboveCeiling`; the edge's trims' `ParamTol` derive from it as from any edge tolerance; and
+  `widened()` lists it beside the geometric ones. The reader uses it for a fitted loop that does not close (E3-06,
+  ADR-0045).
 - Trim `ParamTol` (u, v): `edge.tolerance / g_u` and `/ g_v` where `g_u`, `g_v` are the maximum of `|S_u|`, `|S_v|`
   over a 5 x 5 grid of the surface's domain, not below `KNOT_ROUND_OFF`. The maximum gives the smaller (stricter) value
   and is finite at a pole. A singular trim uses the vertex tolerance. A `ParamTol` is compared only against parameter
@@ -227,7 +234,7 @@ demo with the code.
 
 ## Out of scope
 
-Analytic surface types as B-rep entities (surfaces are NURBS, "Entity set and fields", Surface); a loop-orientation (winding) checker; queries (bbox, closest point, normals, mass
+A separate analytic surface type in `rumi-brep` (the analytic kinds live inside `rumi_nurbs::Surface`, "Entity set and fields", Surface); a surface unbounded in its periodic direction as the stored domain (rows AH and AI); a loop-orientation (winding) checker; queries (bbox, closest point, normals, mass
 properties; E3-05); STEP import and the OCCT oracle; healing (E3-10); booleans, fillets, offsets, surface-surface
 intersection; `ON_Brep` caches, user data, `crvonsrf`/`ptonsrf` trims, regions and face sides; any consumer switching
 to `rumi-brep`; curve-curve distance minimisation.
@@ -246,3 +253,9 @@ to `rumi-brep`; curve-curve distance minimisation.
 [#779]: https://github.com/ELEOptics/rumi/issues/779
 [#832]: https://github.com/ELEOptics/rumi/issues/832
 [#839]: https://github.com/ELEOptics/rumi/issues/839
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2054]: https://github.com/ELEOptics/rumi/issues/2054
+[#2171]: https://github.com/ELEOptics/rumi/issues/2171
+[#2172]: https://github.com/ELEOptics/rumi/issues/2172
+[#2173]: https://github.com/ELEOptics/rumi/issues/2173
+[#2189]: https://github.com/ELEOptics/rumi/issues/2189

@@ -1,6 +1,8 @@
 # E3-10 ([#1209]): B-rep healing
 
 - Status: approved 2026-10-28 ([#1218]): `vertices`
+- Amended: plan [#2051] ([#2054]): `read` and `read_healed` differ by sewing and vertex moves only, not by a ceiling (ADR-0045); the user approves it on [#2054] (ADR-0012)
+- Amended: plan [#1752] ([#1871]): `read_healed` builds with no edge ceiling (ADR-0041); the user approved it on [#1868] (`accept` of CR [#1867]; ADR-0012)
 - Source: ADR-0027 (widen, never tighten; the ceiling is a builder setting); spec E3-06 (the STEP reader and its
   `BrepBuilder`); `agent_docs/knowledge/12-cad-healing.md` (measured gaps of the exported Cooke); plan [#1208]. The
   rule is rumi's own: a vertex goes to where its edges end. No OCCT `ShapeFix`, Gmsh or CalculiX source is read
@@ -17,7 +19,7 @@
 ## Purpose
 
 `build()` widens a vertex or edge to the gap it finds, up to the builder's ceiling, and refuses past it
-(`ToleranceAboveCeiling`, ADR-0027). A real export whose gap is past the ceiling stops at the reader. Healing is
+(`ToleranceAboveCeiling`, ADR-0027). A programmatic caller's ceiling still stops a gap past it; `read` has none (ADR-0045). Healing is
 the step before `build()` that closes a gap within a larger heal tolerance by moving the least geometry that
 closes it, and reports every change, so a gapped export reaches `rumi-mesh-surf` without silently moving an
 optical face. Free-edge sewing (two edges where one belongs) is out of scope.
@@ -73,11 +75,13 @@ is not moved (`build()` covers it by widening). The test pins the ordering `IMPO
 
 ### `read_healed` against `read`
 
-`read_healed(bytes, import, heal, checker)` builds each solid with ceiling `import` (as `read(bytes, import, ..)`),
-then calls `heal(heal)` and `build()`. It differs from `read(bytes, heal, ..)` (a ceiling of `heal`) in three
-ways: a vertex gap is closed by a move, so the vertex keeps `import` where `read` widens it to the gap; the report
-lists what moved; and a widening past `import` is still refused, so only a gap a vertex move closes is healed.
-`read` is unchanged.
+`read_healed(bytes, import, heal, checker)` builds each solid with no edge ceiling (spec E3-06's Inputs), not ceiling
+`import` (ADR-0041), then calls `heal(heal)` and `build()`. A widening any distance past the declared value reads and
+is listed in `widened`; its loop-closure limit is unbounded too (ADR-0037 defines that limit as the ceiling). It
+differs from `read(bytes, heal, ..)` in these ways only (ADR-0045: `read` has no ceiling either): a vertex gap is
+closed by a move, so the vertex keeps `import` where `read` widens it to the gap; and the report lists what moved.
+Neither refuses a widening, and neither joins edges the file does not share; sewing and vertex moves are what healing
+adds.
 
 **Pre-pass (CR #1328).** A `LINE` edge is built through its vertices' points (`rumi-step` `geometry.rs`, `line`), so
 `heal`, which never moves a 3D curve, cannot close a gap at a line's end. Before it builds the `LINE` edges,
@@ -137,3 +141,9 @@ O(vertices + edges): one curve evaluation per edge end. Negligible next to `buil
 [#1213]: https://github.com/ELEOptics/rumi/issues/1213
 [#1214]: https://github.com/ELEOptics/rumi/issues/1214
 [#1218]: https://github.com/ELEOptics/rumi/issues/1218
+[#1752]: https://github.com/ELEOptics/rumi/issues/1752
+[#1867]: https://github.com/ELEOptics/rumi/issues/1867
+[#1868]: https://github.com/ELEOptics/rumi/issues/1868
+[#1871]: https://github.com/ELEOptics/rumi/issues/1871
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2054]: https://github.com/ELEOptics/rumi/issues/2054

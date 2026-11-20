@@ -10,6 +10,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 `agent_docs/knowledge/` (index in its README) and read the docs your work item links.
 
 ## Commands
+
 - Setup: stable Rust, edition 2024. Each plan adds the crates it creates to
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Bootstrap a clone: `scripts/setup.sh` once per clone, and again whenever the gate's tools are missing. Idempotent:
@@ -20,20 +21,26 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Onshape (`tools/oracle-onshape/mass.py`): `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY` in the environment or the
   repo-root `.env` (gitignored, mode 600, one per clone; the script refuses if git does not ignore it).
 - Tests: `cargo test --workspace`
-- Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, test, rustdoc `-D warnings`, docs site build).
+- Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, `cargo check --release --workspace --all-targets`, test, rustdoc `-D warnings`, docs site build).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
   servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
 - Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches, and the
   script tests when `scripts/` changed; the full gate when `Cargo.toml` or `Cargo.lock` changed)
+- Docs-only gate: with a clean tree, when the commits not yet on the upstream change only `DOCS_RE` paths
+  (`scripts/workflow.env`: Markdown under `agent_docs/` and `dev_docs/`), `scripts/check.sh`, and so `scripts/push.sh`,
+  runs the checks before `cargo fmt` and the docs site build, then stops (`scripts/docs-only.sh` decides). A pushed
+  head runs in full; `scripts/check.sh --full` runs everything whatever the diff.
 
 Keep this section to commands. No counts or dated measurements: they rot.
 
 ## Workflow
+
 Parallel waves: off
 
 Director: on MacMini2 MacMini1
 
 On top of `agent_docs/agents/workflow.md`:
+
 - CI does not gate: `ci.yml` is `workflow_dispatch` only (flaky; human, 2026-10-05). Wherever
   `workflow.md` says "CI green", read: full `scripts/check.sh` green locally, run by the orchestrator
   before each push.
@@ -48,6 +55,7 @@ On top of `agent_docs/agents/workflow.md`:
   update it in the item that changes them.
 
 ## Invariants
+
 - **Clean room.** Never read, fetch, vendor or paraphrase GPL, AGPL or LGPL source (Gmsh, TetGen,
   CalculiX, Code_Aster, OpenCASCADE source, Netgen, deal.II, FEniCS). Permissive sources are allowed:
   openNURBS (MIT), truck (Apache-2.0), foxtrot (MIT OR Apache-2.0), ruststep (Apache-2.0), MFEM (BSD-3), papers,
@@ -76,11 +84,13 @@ On top of `agent_docs/agents/workflow.md`:
   mesh face tags are `rumi-brep` face tags, never renumbered.
 
 ## Core (change request required, see agent_docs/agents/workflow.md)
+
 `agent_docs/adr/`, this file, `CONVENTIONS.md`, `Cargo.toml` (`[workspace.dependencies]`), approved specs
 in `agent_docs/specs/`, `rumi-core` units, tolerance and error types, `rumi-predicates`' public API, the
 oracle protocols (`agent_docs/oracles/`, `tools/oracle-*/`), `.github/workflows/`, `scripts/`,
 `.githooks/`, and every public API phos-core or phos consumes (a breaking change needs a follow-up in that repo).
 
 ## Gotchas
+
 - Verify every crate version and API before use; do not guess (`agent_docs/knowledge/05-ai-failure-modes.md` #8).
 - Tooling slowed you down? Append to `~/code/papercuts.md` (date · symptom · fix · rumi).

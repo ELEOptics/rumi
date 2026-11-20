@@ -1,0 +1,12 @@
+diff --git a/crates/rumi-step/src/lib.rs b/crates/rumi-step/src/lib.rs
+index 7f0ebdd..96a2963 100644
+--- a/crates/rumi-step/src/lib.rs
++++ b/crates/rumi-step/src/lib.rs
+@@ -3,6 +3,7 @@
+ //! [`part21`] is the one module that knows the file syntax (ADR-0028); everything above it sees
+ //! instances and parameters only.
+ 
++pub mod ad_probe;
+ pub mod geometry;
+ pub mod part21;
+ pub mod pcurve;

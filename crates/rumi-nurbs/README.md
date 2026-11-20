@@ -19,10 +19,20 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 - `Frame`, `circle_arc_3d`, `ellipse_arc_3d` (eccentric angle, two radii), `circle_arc_2d`, `cylinder_patch`, `cone_patch` (radius 0 allowed while the range stays short of the apex), `apex_cone_patch` (apex on one row), `sphere_patch`, `torus_patch` (`src/analytic.rs`): exact rational
   arcs (A7.1) and revolved or ruled patches (A8.1) as `Curve3D`, `Curve2D` and `Surface`. Angles are radians as `Param`; the
   domain is the angle (or height) range given, exact at the knots only. Bad input is `Error::Analytic`.
-- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point, Newton with Piegl and Tiller §6.1's
-  two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in `rumi-core::tolerance`), Gauss-Newton where the Hessian is not
-  positive definite, backtracking, clamped to the domain and wrapped across the seam of a closed direction (the end edges
-  coincide). A pole or apex (singular Jacobian) or no convergence is `Error::Inversion`.
+- `Surface::{plane, cylinder, cone, sphere, torus}`, `Surface::analytic()` -> `Analytic`, `Surface::poles()` -> `Pole` (`src/own.rs`, spec
+  E1-06 Surface row): analytic kinds inside `Surface`, parametrised as ISO 10303-42 does (angle in radians, length or
+  latitude), closed-form `evaluate` and `partials` inside the box; a parameter within `KNOT_ROUND_OFF` of an end is taken as that end, as a patch does (`basis.rs`'s `span_index`), and `OutOfDomain` is beyond. `domains`, `spans`,
+  `degrees` and `is_rational` answer as the patch each replaces. `poles()` returns the sphere's `v = +-pi/2` rows and an apex cone's (`radius` 0) `v = 0` row when
+  the box ends exactly there, no sampling; `analytic()` is `None` for a patch. `cone`'s `v` is the height with the radius `radius + v tan(half_angle)`; `torus`'s `v` is the tube angle. `invert` is closed form on all five kinds (next bullet).
+- `Surface::invert(point, guess)` (`src/inversion.rs`): the `(u, v)` nearest a point. On the plane, cylinder, cone, sphere and torus
+  it is closed form and never fails: projection onto the plane, `atan2` about the axis for the angle,
+  latitude on the sphere, the foot on the generator line for the cone's height, `atan2(z, rho - R)` for the torus's tube angle.
+  At a pole or the cone's apex it is `Ok` with the guess's `u` and the pole or apex row as `v`. An angle is wrapped by whole
+  turns into the box (the nearest end when the box is partial); a parameter is clamped to the box. Only a
+  NURBS patch uses Newton, with Piegl and Tiller §6.1's two stopping tests (`INVERT_POINT`, `INVERT_COSINE` in
+  `rumi-core::tolerance`), Gauss-Newton where the Hessian is not positive definite, backtracking, clamped to the domain
+  and wrapped across the seam of a closed direction (the end edges coincide). On a patch, a pole or apex (singular
+  Jacobian) or no convergence is `Error::Inversion`.
 
 ## Test
 `cargo test -p rumi-nurbs`. `tests/oracle.rs` holds the O3 and O4 acceptance tests against truck-geometry

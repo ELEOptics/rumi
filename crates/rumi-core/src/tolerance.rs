@@ -123,6 +123,13 @@ pub const IMPORT_COOKE: DistTol = DistTol(Length::new(2e-3));
 /// edges is not moved.
 pub const IMPORT_HEAL: DistTol = DistTol(Length::new(2e-2));
 
+/// The STEP reader's band rim-split tolerance (spec E3-06): rim b of a closed band needs a split at the seam
+/// iso-line only when its vertex lies farther than this from rim a's iso-line. 1e-5 mm (distance). On NIST CTC 2
+/// ap203, rim b's vertex lies 3.3e-6 mm off the iso-line on band #1475, where OCCT does not split rim b, and
+/// 8.6e-5 mm off on band #1474, where OCCT splits it (CR #1947); 1e-5 mm lies between them. It is above
+/// `COINCIDENT` and below `IMPORT_BOOLEAN`.
+pub const BAND_SPLIT: DistTol = DistTol(Length::new(1e-5));
+
 /// The oracle comparison for a solid's bounding box from `step_import`: two boxes agree when every
 /// coordinate is within this distance. 1e-6 mm. Gmsh pads each box by 1e-7 mm per side (probe, Gmsh 4.15.2:
 /// the unit box reads -1e-7 to 1 + 1e-7), and writes 16 significant digits; 1e-6 mm is ten times the
@@ -315,6 +322,14 @@ pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn band_split_lies_between_the_measured_rim_offsets() {
+        let split = BAND_SPLIT.length().value();
+        assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
+        assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
+        assert!(split < IMPORT_BOOLEAN.length().value());
+    }
 
     #[test]
     fn dist_and_param_tol_round_trip() {

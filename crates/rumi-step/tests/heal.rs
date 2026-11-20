@@ -169,7 +169,7 @@ fn gap_fixture_heals_and_reports() {
 #[test]
 fn cooke_heals_without_moving_a_surface() {
     let bytes = fixture("Cooke Triplet Barrel Demo.step");
-    // Plan O4 (CR #1343): the Cooke is healed at `IMPORT_COOKE`, the ceiling `read` uses for it (#1155).
+    // Plan O4 (CR #1343): the Cooke is healed at `IMPORT_COOKE`, the tolerance `read` uses for it (#1155).
     let healed = rumi_step::read_healed(&bytes, IMPORT_COOKE, IMPORT_HEAL, BrepChecks)
         .unwrap_or_else(|e| panic!("{e}"));
     let unhealed =

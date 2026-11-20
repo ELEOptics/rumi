@@ -1,6 +1,7 @@
 # E4-05 ([#1081]): Surface mesher
 
 - Status: approved 2026-10-24 ([#1106])
+- Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -57,7 +58,11 @@ merge by coordinate.
   face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`.
 - Errors: `Failed` for a numerical failure (an inversion that does not converge, a loop that crosses itself in `(u, v)`,
   a face that is over its insertion budget, a generated tag that collides with a given one, a non-finite value);
-  the detail names the face index. `NotImplemented` for the unsupported forms listed under "Out of scope".
+  the detail names the face index. `Failed { what: "mesh-surf gap", detail }` for a face whose largest edge or vertex
+  tolerance exceeds `params.chord` (ADR-0045): the detail names the face, the entity (`edge <i>` or `vertex <i>`), its
+  tolerance, the chord it would need (that tolerance) and `read_healed`. The gate fires at `mesh`'s entry, before any
+  sample, so no partial mesh exists; it adds no `rumi-core::tolerance` constant, reading the caller's chord.
+  `NotImplemented` for the unsupported forms listed under "Out of scope".
   A partial mesh is never returned.
 
 ### Tag rule (ADR-0032)
@@ -231,3 +236,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#1081]: https://github.com/ELEOptics/rumi/issues/1081
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#1106]: https://github.com/ELEOptics/rumi/issues/1106
+[#2051]: https://github.com/ELEOptics/rumi/issues/2051
+[#2054]: https://github.com/ELEOptics/rumi/issues/2054

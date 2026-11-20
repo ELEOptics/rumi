@@ -49,7 +49,8 @@ const SLIT: Error = Error::NotImplemented {
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face or edge cannot be
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face has an edge or
+/// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
@@ -83,6 +84,42 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
                 }
             }
         }
+    }
+    // The largest tolerance over the chord across all faces, so the advised chord clears every one.
+    let mut worst: Option<(usize, &str, usize, f64)> = None;
+    for &f in &faces {
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                let trim = brep.trim(t);
+                let mut over = Vec::new();
+                let mut vs = trim.vertices.to_vec();
+                if let Some(e) = trim.edge {
+                    over.push(("edge", e.index(), brep.edge(e).tolerance.length().value()));
+                    vs.extend(brep.edge(e).vertices);
+                }
+                over.extend(vs.iter().map(|&v| {
+                    (
+                        "vertex",
+                        v.index(),
+                        brep.vertex(v).tolerance.length().value(),
+                    )
+                }));
+                for (what, i, tol) in over {
+                    if tol > chord && worst.is_none_or(|w| tol > w.3) {
+                        worst = Some((f.index(), what, i, tol));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((face, what, i, tol)) = worst {
+        let advised = advised_chord(tol);
+        return Err(Error::Failed {
+            what: "mesh-surf gap",
+            detail: format!(
+                "face {face}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {advised} mm, or read with read_healed"
+            ),
+        });
     }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
     let tag_of = |f: FaceId| {
@@ -150,6 +187,22 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
     Ok(m)
 }
 
+/// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
+/// itself; falls back to every digit when float error leaves the rounded text below `tol`.
+fn advised_chord(tol: f64) -> String {
+    let nearest = format!("{tol:.1e}");
+    if nearest.parse::<f64>().is_ok_and(|v| v >= tol) {
+        return nearest;
+    }
+    let m = 10f64.powi(tol.log10().floor() as i32 - 1);
+    let advised = format!("{:.1e}", (tol / m).ceil() * m);
+    if advised.parse::<f64>().is_ok_and(|v| v >= tol) {
+        advised
+    } else {
+        format!("{tol:e}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,9 +234,19 @@ mod tests {
         trim_kind: Option<TrimKind>,
         tags: &[Option<&str>],
     ) -> (Brep, SolidId) {
-        let mut b = BrepBuilder::new(NoChecker);
+        tolerant_triangles(loop_kind, trim_kind, tags, &[])
+    }
+
+    /// As [`triangles`], with edge 0 of face `i` given tolerance `edge_tols[i]` mm when present.
+    fn tolerant_triangles(
+        loop_kind: LoopKind,
+        trim_kind: Option<TrimKind>,
+        tags: &[Option<&str>],
+        edge_tols: &[f64],
+    ) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
         let mut faces = Vec::new();
-        for tag in tags {
+        for (fi, tag) in tags.iter().enumerate() {
             let net = vec![
                 vec![p3(0., 0.), p3(0., 10.)],
                 vec![p3(10., 0.), p3(10., 10.)],
@@ -204,7 +267,13 @@ mod tests {
                     Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
                 );
                 let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
-                let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+                let dom = (Param::new(0.0), Param::new(1.0));
+                let e = match edge_tols.get(fi).filter(|_| i == 0) {
+                    Some(&t) => {
+                        b.add_edge_tol(c3, dom, [vs[i], vs[j]], DistTol::new(Length::new(t)))
+                    }
+                    None => b.add_edge(c3, dom, [vs[i], vs[j]]),
+                };
                 trims.push(b.add_trim(TrimInput {
                     edge: Some(e),
                     vertices: [vs[i], vs[j]],
@@ -313,5 +382,99 @@ mod tests {
                 "{lk:?} {tk:?}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_widened_apex_vertex_is_refused() {
+        // A triangle loop with a fourth, edgeless trim at an apex vertex used by no edge, widened to 0.5 mm.
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
+        let net = vec![
+            vec![p3(0., 0.), p3(0., 10.)],
+            vec![p3(10., 0.), p3(10., 10.)],
+        ];
+        let s = b.add_surface(
+            Surface::new(1, 1, knots(), knots(), net, None::<Vec<Vec<Ratio>>>).unwrap(),
+        );
+        let poly = [[0., 0.], [10., 0.], [0., 10.]];
+        let vs: Vec<_> = poly.iter().map(|p| b.add_vertex(p3(p[0], p[1]))).collect();
+        let apex = b.add_vertex_tol(p3(0., 0.), DistTol::new(Length::new(0.5)));
+        let uv = |q: [f64; 2]| Point2 {
+            x: Length::new(q[0] / 10.0),
+            y: Length::new(q[1] / 10.0),
+        };
+        let mut trims = Vec::new();
+        for i in 0..3 {
+            let (j, a, z) = ((i + 1) % 3, poly[i], poly[(i + 1) % 3]);
+            let c3 = b.add_curve3d(
+                Curve3D::new(1, knots(), vec![p3(a[0], a[1]), p3(z[0], z[1])], None).unwrap(),
+            );
+            let c2 = b.add_curve2d(Curve2D::new(1, knots(), vec![uv(a), uv(z)], None).unwrap());
+            let e = b.add_edge(c3, (Param::new(0.0), Param::new(1.0)), [vs[i], vs[j]]);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[j]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: (Param::new(0.0), Param::new(1.0)),
+            }));
+        }
+        let c2 = b
+            .add_curve2d(Curve2D::new(1, knots(), vec![uv([0., 0.]), uv([0., 0.])], None).unwrap());
+        trims.push(b.add_trim(TrimInput {
+            edge: None,
+            vertices: [apex, apex],
+            reversed: false,
+            kind: None,
+            curve: c2,
+            domain: (Param::new(0.0), Param::new(1.0)),
+        }));
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        let so = b.add_solid(vec![sh]);
+        let brep = b.build().unwrap();
+        let params = Params {
+            chord: DistTol::new(Length::new(0.01)),
+            ..Params::default()
+        };
+        match refused(&brep, so, &params) {
+            Error::Failed { what, detail } => {
+                assert_eq!(what, "mesh-surf gap", "{detail}");
+                assert!(detail.contains("vertex 3"), "{detail}");
+            }
+            e => panic!("wanted mesh-surf gap, got {e:?}"),
+        }
+    }
+
+    #[test]
+    fn the_refusal_names_the_largest_tolerance_across_faces() {
+        // Face 0's edge (0.02 mm) is met first; face 1's edge 3 (0.05 mm) is the larger.
+        let (brep, solid) = tolerant_triangles(LoopKind::Outer, None, &[None, None], &[0.02, 0.05]);
+        let params = Params {
+            chord: DistTol::new(Length::new(0.01)),
+            ..Params::default()
+        };
+        match refused(&brep, solid, &params) {
+            Error::Failed { what, detail } => {
+                assert_eq!(what, "mesh-surf gap", "{detail}");
+                assert!(detail.contains("face 1: edge 3"), "{detail}");
+                assert!(detail.contains("at least 5.0e-2 mm"), "{detail}");
+            }
+            e => panic!("wanted mesh-surf gap, got {e:?}"),
+        }
+    }
+
+    #[test]
+    fn an_exact_two_digit_tolerance_is_advised_as_itself() {
+        assert_eq!(advised_chord(3e-6), "3.0e-6");
+        assert_eq!(advised_chord(1.1e-6), "1.1e-6");
+        assert_eq!(advised_chord(5.7e-7), "5.7e-7");
+    }
+
+    #[test]
+    fn the_advised_chord_rounds_up_to_two_digits() {
+        assert_eq!(advised_chord(7.500000000000284e-3), "7.6e-3");
+        assert_eq!(advised_chord(0.05), "5.0e-2");
     }
 }

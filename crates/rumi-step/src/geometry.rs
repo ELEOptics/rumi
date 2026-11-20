@@ -10,10 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
-use rumi_nurbs::{
-    Curve3D, Frame, Surface, apex_cone_patch, cone_patch, cylinder_patch, ellipse_arc_3d,
-    sphere_patch, torus_patch,
-};
+use rumi_nurbs::{Curve3D, Frame, Surface, ellipse_arc_3d, sphere_patch};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -363,7 +360,7 @@ impl<'a> Geometry<'a> {
         })
     }
 
-    /// The face's surface, as a degree-1 bilinear patch over `u` x `v` (mm along the plane's X and Y axes
+    /// The face's surface, the analytic plane over `u` x `v` (mm along the plane's X and Y axes
     /// from its origin; the knot range is that range). `face` is an `ADVANCED_FACE`; its
     /// `face_geometry` must be a `PLANE`, anything else is [`Error::Unsupported`] naming that surface.
     pub fn face_plane(
@@ -387,33 +384,7 @@ impl<'a> Geometry<'a> {
         }
         let (_, pps) = self.get(sid, "PLANE")?;
         let f = self.frame(Self::reference(sid, "PLANE", pps, 1)?)?;
-        let x = [f.x_axis.x.value(), f.x_axis.y.value(), f.x_axis.z.value()];
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let y = cross(z, x);
-        let at = |a: Length, b: Length| Point3 {
-            x: Length::new(f.origin.x.value() + a.value() * x[0] + b.value() * y[0]),
-            y: Length::new(f.origin.y.value() + a.value() * x[1] + b.value() * y[1]),
-            z: Length::new(f.origin.z.value() + a.value() * x[2] + b.value() * y[2]),
-        };
-        let knots = |r: (Length, Length)| {
-            vec![
-                Param::new(r.0.value()),
-                Param::new(r.0.value()),
-                Param::new(r.1.value()),
-                Param::new(r.1.value()),
-            ]
-        };
-        Ok(Surface::new(
-            1,
-            1,
-            knots(u),
-            knots(v),
-            vec![
-                vec![at(u.0, v.0), at(u.0, v.1)],
-                vec![at(u.1, v.0), at(u.1, v.1)],
-            ],
-            None,
-        )?)
+        Ok(Surface::plane(&f, u, v)?)
     }
 
     /// The `LINE` `id` bounded by the points `a` and `b` (its edge's vertices): a degree-1 curve over the
@@ -453,7 +424,7 @@ impl<'a> Geometry<'a> {
             .iter()
             .any(|p| p.name == "B_SPLINE_CURVE_WITH_KNOTS")
         {
-            return self.bspline_curve(id);
+            return self.clipped_bspline_curve(id, a, b);
         }
         let entity = match name {
             "CIRCLE" => "CIRCLE",
@@ -498,14 +469,23 @@ impl<'a> Geometry<'a> {
     /// a `RATIONAL_B_SPLINE_CURVE` part supplies the weights. A malformed list or weight is
     /// [`Error::BadParameter`].
     pub fn bspline_curve(&self, id: u64) -> Result<Curve3D, Error> {
+        let (degree, knots, points, weights) = self.bspline_curve_parts(id)?;
+        Curve3D::new(degree, knots, points, weights).map_err(|e| Error::BadParameter {
+            id,
+            entity: "B_SPLINE_CURVE_WITH_KNOTS",
+            detail: e.to_string(),
+        })
+    }
+
+    /// The parts of [`Geometry::bspline_curve`]: degree, expanded knots, control points, weights.
+    #[allow(clippy::type_complexity)]
+    fn bspline_curve_parts(
+        &self,
+        id: u64,
+    ) -> Result<(usize, Vec<Param>, Vec<Point3>, Option<Vec<Ratio>>), Error> {
         const E: &str = "B_SPLINE_CURVE_WITH_KNOTS";
         let base = self.part(id, E, "B_SPLINE_CURVE", 0)?;
         let knotted = self.part(id, E, E, 5)?;
-        let bad = |detail: String| Error::BadParameter {
-            id,
-            entity: E,
-            detail,
-        };
         let degree = Self::degree(id, E, base.get(1))?;
         let points = self.point_list(id, E, base.get(2))?;
         let knots = Self::knots(id, E, knotted.get(6), knotted.get(7))?;
@@ -513,7 +493,109 @@ impl<'a> Geometry<'a> {
             Some(r) => Some(Self::weight_list(id, E, r.first(), points.len())?),
             None => None,
         };
-        Curve3D::new(degree, knots, points, weights).map_err(|e| bad(e.to_string()))
+        Ok((degree, knots, points, weights))
+    }
+
+    /// The `B_SPLINE_CURVE_WITH_KNOTS` `id` between the points of its edge's vertices `a` and `b`, in the
+    /// curve's own sense (CR #1840): each vertex is projected onto the curve and the curve is cut there by
+    /// knot insertion, keeping its degree, so the edge, its pcurves and the mass agree. A vertex within
+    /// `COINCIDENT` of an end of the curve is that end, and `a` and `b` coincident (a closed edge) leave the whole
+    /// curve. On a closed curve, `b` not after `a` is the edge across the closing point (the piece from `a` to
+    /// the end joined to the piece from the start to `b`); on an open curve it is [`Error::Unsupported`].
+    fn clipped_bspline_curve(&self, id: u64, a: Point3, b: Point3) -> Result<Curve3D, Error> {
+        let whole = self.bspline_curve(id)?;
+        let (d0, d1) = whole.domain();
+        let tol = COINCIDENT.length().value();
+        if dist(a, b) <= tol {
+            return Ok(whole);
+        }
+        let ends = (whole.evaluate(d0), whole.evaluate(d1));
+        let (Ok(e0), Ok(e1)) = ends else {
+            return Ok(whole);
+        };
+        let closed = dist(e0, e1) <= tol;
+        // On a closed curve both ends are one point: the edge starts at the first end and finishes at the last.
+        let locate = |p: Point3, first: bool| -> f64 {
+            let (at0, at1) = (dist(p, e0) <= tol, dist(p, e1) <= tol);
+            if at0 && (first || !at1) {
+                d0.value()
+            } else if at1 {
+                d1.value()
+            } else {
+                let t = project_onto(&whole, p);
+                if closed && (t == d0.value() || t == d1.value()) {
+                    off_closing_point(&whole, p).unwrap_or(t)
+                } else {
+                    t
+                }
+            }
+        };
+        let (mut ta, mut tb) = (locate(a, true), locate(b, false));
+        // A projection onto the closing point of a closed curve is the end for an end vertex and the start for a
+        // start vertex: only the vertex's role says which, and the tie of `project_onto` picks one.
+        if dist(e0, e1) <= tol {
+            if tb <= d0.value() {
+                tb = d1.value();
+            }
+            if ta >= d1.value() {
+                ta = d0.value();
+            }
+        }
+        let (degree, knots, points, weights) = self.bspline_curve_parts(id)?;
+        let hom: Vec<[f64; 4]> = points
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let w = weights.as_ref().map_or(1.0, |w| w[i].value());
+                [q.x.value() * w, q.y.value() * w, q.z.value() * w, w]
+            })
+            .collect();
+        let ks: Vec<f64> = knots.iter().map(|k| k.value()).collect();
+        let (lo, hi) = (d0.value(), d1.value());
+        let (ks, hom) = if tb > ta {
+            if ta <= lo && tb >= hi {
+                return Ok(whole);
+            }
+            cut(ks, hom, degree, ta, tb, (lo, hi))
+        } else if dist(e0, e1) <= tol {
+            // Across the closing point of a closed curve: the piece from `a` to the end, then the start to `b`.
+            let (ka, ha) = cut(ks.clone(), hom.clone(), degree, ta, hi, (lo, hi));
+            let (kb, hb) = cut(ks, hom, degree, lo, tb, (lo, hi));
+            // The ends are one point (the closed-curve test above); scaling homogeneous points uniformly leaves a
+            // NURBS unchanged, so `b`'s piece is scaled to the weight `a`'s piece ends with.
+            let f = ha[ha.len() - 1][3] / hb[0][3];
+            let hb: Vec<[f64; 4]> = hb.into_iter().map(|h| h.map(|c| c * f)).collect();
+            let shift = hi - lo;
+            // Joined with the end knot of `a`'s piece of multiplicity `degree` (a C0 join at the closing point).
+            let mut k = ka;
+            k.pop();
+            k.extend(kb.iter().skip(degree + 1).map(|x| x + shift));
+            let mut h = ha;
+            h.extend(hb.into_iter().skip(1));
+            (k, h)
+        } else {
+            return Err(Error::Unsupported {
+                entity: "B_SPLINE_CURVE_WITH_KNOTS edge running backwards along an open curve"
+                    .into(),
+                id,
+            });
+        };
+        let pts: Vec<Point3> = hom
+            .iter()
+            .map(|h| Point3 {
+                x: Length::new(h[0] / h[3]),
+                y: Length::new(h[1] / h[3]),
+                z: Length::new(h[2] / h[3]),
+            })
+            .collect();
+        let ws = weights.map(|_| hom.iter().map(|h| Ratio::new(h[3])).collect());
+        Curve3D::new(degree, ks.into_iter().map(Param::new).collect(), pts, ws).map_err(|e| {
+            Error::BadParameter {
+                id,
+                entity: "B_SPLINE_CURVE_WITH_KNOTS",
+                detail: e.to_string(),
+            }
+        })
     }
 
     /// Whether `id` is a `B_SPLINE_SURFACE_WITH_KNOTS` (simple or complex), read by [`Geometry::bspline_surface`].
@@ -728,10 +810,10 @@ impl<'a> Geometry<'a> {
         Ok(out)
     }
 
-    /// The `CONICAL_SURFACE` `id` as a cone patch over `angle` and `height` (axial, mm from the
+    /// The `CONICAL_SURFACE` `id` as an analytic cone over `angle` and `height` (axial, mm from the
     /// placement): radius at the placement and `semi_angle` (radians) from the instance. A radius of 0
     /// (or within `COINCIDENT`), or a `height` reaching the apex row, gives the apex cone, whose `v` is the height
-    /// above the apex. A negative radius or a `semi_angle` the patch refuses is [`Error::BadParameter`].
+    /// above the apex. A negative radius or a `semi_angle` [`Surface::cone`] refuses is [`Error::BadParameter`].
     pub fn cone(
         &self,
         id: u64,
@@ -858,11 +940,11 @@ pub(crate) fn full_turn_floor(start: f64, sweep: f64) -> f64 {
     }
 }
 
-/// A cone patch over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
-/// [`apex_cone_patch`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
+/// An analytic cone over `angle` and `height` (mm above the placement). A cone placed at its apex (radius 0) is
+/// an apex [`Surface::cone`], the end of `height` within `COINCIDENT` of the apex (radius there at most `COINCIDENT`)
 /// taken as the apex row exactly; a positive radius whose `height` reaches the apex row `h = -r / tan(half)` is
-/// the same patch reframed at the apex, so its `v` is the height above the apex; anything else is
-/// [`cone_patch`].
+/// the same analytic cone reframed at the apex, so its `v` is the height above the apex; anything else is
+/// a plain [`Surface::cone`].
 fn cone_surface(
     frame: &Frame,
     radius: Length,
@@ -877,7 +959,7 @@ fn cone_surface(
     } else if tan.is_finite() && tan != 0.0 {
         -radius.value() / tan
     } else {
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let (lo, hi) = (height.0.value(), height.1.value());
     let snapped = if reaches(lo, apex) {
@@ -886,12 +968,18 @@ fn cone_surface(
         (lo, apex)
     } else {
         // A radius-0 cone short of its apex, or a positive radius that does not reach it.
-        return cone_patch(frame, radius, half, angle, height);
+        return Surface::cone(frame, radius, half, angle, height);
     };
     let at = frame_along_axis(frame, apex);
-    // The apex end is exactly 0, which `apex_cone_patch` tests for.
+    // The apex end is exactly 0, which `Surface::cone` tests for.
     let rel = |h: f64| Length::new(if h == apex { 0.0 } else { h - apex });
-    apex_cone_patch(&at, half, angle, (rel(snapped.0), rel(snapped.1)))
+    Surface::cone(
+        &at,
+        Length::new(0.0),
+        half,
+        angle,
+        (rel(snapped.0), rel(snapped.1)),
+    )
 }
 
 /// `frame` with its origin moved `h` mm along its own Z axis.
@@ -1025,9 +1113,9 @@ impl Quadric {
         }
     }
 
-    /// A cylinder or sphere patch over the full turn `u.0 ..= u.1` and `v` (height range in mm, or latitude
-    /// range in radians). A plane is not built here ([`Geometry::face_plane`]); `surface` is the STEP
-    /// surface instance, named in the error for a plane.
+    /// An analytic cylinder, cone or torus, or a sphere patch, over the full turn `u.0 ..= u.1` and
+    /// `v` (height range in mm, or latitude range in radians). A plane is not built here
+    /// ([`Geometry::face_plane`]); `surface` is the STEP surface instance, named in the error for a plane.
     pub(crate) fn patch(
         &self,
         surface: u64,
@@ -1036,7 +1124,7 @@ impl Quadric {
     ) -> Result<Surface, Error> {
         let (u, lo_hi) = ((Param::new(u.0), Param::new(u.1)), v);
         Ok(match self.shape {
-            Shape::Cylinder(r) => cylinder_patch(
+            Shape::Cylinder(r) => Surface::cylinder(
                 &self.frame,
                 r,
                 u,
@@ -1050,7 +1138,7 @@ impl Quadric {
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
-            Shape::Cone(r, half) => cone_patch(
+            Shape::Cone(r, half) => Surface::cone(
                 &self.frame,
                 r,
                 half,
@@ -1066,7 +1154,7 @@ impl Quadric {
                     Param::new(lo_hi.1.min(FRAC_PI_2)),
                 ),
             )?,
-            Shape::Torus(major, minor) => torus_patch(
+            Shape::Torus(major, minor) => Surface::torus(
                 &self.frame,
                 major,
                 minor,
@@ -1080,6 +1168,136 @@ impl Quadric {
                 });
             }
         })
+    }
+}
+
+/// The parameter of a point `p` a little off the closing point of the closed curve `c`, when `project_onto` has
+/// clamped it to an end of the domain (a tie between the two ends): the first-order parameter on the side of the
+/// closing point `p` lies on, read from the tangent at the start (a point after it) or at the end (a point before
+/// it). `None` when the tangents disagree on the side (a corner), leaving the projection as it is.
+fn off_closing_point(c: &Curve3D, p: Point3) -> Option<f64> {
+    let (d0, d1) = c.domain();
+    let offset = |t: Param| -> Option<f64> {
+        let d = c.derivatives(t, 1).ok()?;
+        let r = [
+            p.x.value() - d[0].x.value(),
+            p.y.value() - d[0].y.value(),
+            p.z.value() - d[0].z.value(),
+        ];
+        let v = [d[1].x.value(), d[1].y.value(), d[1].z.value()];
+        let vv = dot(v, v);
+        (vv > 0.0).then(|| dot(r, v) / vv)
+    };
+    let (s0, s1) = (offset(d0)?, offset(d1)?);
+    if s0 > 0.0 && s1 >= 0.0 {
+        Some(d0.value() + s0)
+    } else if s1 < 0.0 && s0 <= 0.0 {
+        Some(d1.value() + s1)
+    } else {
+        None
+    }
+}
+
+/// The parameter of the point of `c` nearest `p`: the best of a dense sample on every span, polished by
+/// Newton steps on `(C(t) - p) . C'(t) = 0` within the span.
+fn project_onto(c: &Curve3D, p: Point3) -> f64 {
+    const SAMPLES: usize = 64;
+    const STEPS: usize = 30;
+    let spans = c.spans();
+    let mut best = (f64::INFINITY, spans[0].value());
+    for w in spans.windows(2) {
+        let (lo, hi) = (w[0].value(), w[1].value());
+        for i in 0..=SAMPLES {
+            let t = lo + (hi - lo) * i as f64 / SAMPLES as f64;
+            if let Ok(q) = c.evaluate(Param::new(t)) {
+                let d = dist(q, p);
+                if d < best.0 {
+                    best = (d, t);
+                }
+            }
+        }
+    }
+    let (lo, hi) = (spans[0].value(), spans[spans.len() - 1].value());
+    let mut t = best.1;
+    for _ in 0..STEPS {
+        let Ok(d) = c.derivatives(Param::new(t), 2) else {
+            break;
+        };
+        let r = [
+            d[0].x.value() - p.x.value(),
+            d[0].y.value() - p.y.value(),
+            d[0].z.value() - p.z.value(),
+        ];
+        let v = [d[1].x.value(), d[1].y.value(), d[1].z.value()];
+        let acc = [d[2].x.value(), d[2].y.value(), d[2].z.value()];
+        let (f, df) = (dot(r, v), dot(v, v) + dot(r, acc));
+        if df.abs() < rumi_core::tolerance::BASIS_ZERO.param().value() {
+            break;
+        }
+        let next = (t - f / df).clamp(lo, hi);
+        if (next - t).abs()
+            < rumi_core::tolerance::KNOT_ROUND_OFF.param().value() * hi.abs().max(1.0)
+        {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    // A Newton step that left the sampled basin is no better than the sample.
+    match c.evaluate(Param::new(t)) {
+        Ok(q) if dist(q, p) <= best.0 => t,
+        _ => best.1,
+    }
+}
+
+/// The part of the clamped curve `(ks, hom)` between parameters `ta < tb` of its domain `(lo, hi)`, by knot
+/// insertion, keeping its degree; an end at the domain's end is left as it is.
+fn cut(
+    mut ks: Vec<f64>,
+    mut hom: Vec<[f64; 4]>,
+    degree: usize,
+    ta: f64,
+    tb: f64,
+    (lo, hi): (f64, f64),
+) -> (Vec<f64>, Vec<[f64; 4]>) {
+    if ta > lo {
+        insert_to(&mut ks, &mut hom, degree, ta);
+        let m = ks.iter().position(|k| *k == ta).unwrap_or(0);
+        ks.drain(..m);
+        hom.drain(..m);
+    }
+    if tb < hi {
+        insert_to(&mut ks, &mut hom, degree, tb);
+        let m = ks.iter().position(|k| *k == tb).unwrap_or(0);
+        ks.truncate(m + degree + 1);
+        hom.truncate(m);
+    }
+    (ks, hom)
+}
+
+/// Insert the knot `u` into the homogeneous curve (`ks`, `hom`) of `degree` until its multiplicity is
+/// `degree + 1` (Piegl and Tiller, A5.1, repeated), so the curve splits there.
+fn insert_to(ks: &mut Vec<f64>, hom: &mut Vec<[f64; 4]>, degree: usize, u: f64) {
+    let have = ks.iter().filter(|k| **k == u).count();
+    for _ in have..=degree {
+        let n = hom.len() - 1;
+        let s = ks.iter().filter(|k| **k == u).count();
+        // The span k with ks[k] <= u < ks[k + 1], p <= k <= n.
+        let k = (degree..=n).rev().find(|&k| ks[k] <= u).unwrap_or(degree);
+        let mut q = Vec::with_capacity(hom.len() + 1);
+        for i in 0..=hom.len() {
+            if i + degree <= k {
+                q.push(hom[i]);
+            } else if i > k - s {
+                q.push(hom[i - 1]);
+            } else {
+                let al = (u - ks[i]) / (ks[i + degree] - ks[i]);
+                let (x, y) = (hom[i], hom[i - 1]);
+                q.push([0, 1, 2, 3].map(|c| al * x[c] + (1.0 - al) * y[c]));
+            }
+        }
+        *hom = q;
+        ks.insert(k + 1, u);
     }
 }
 
@@ -1542,6 +1760,58 @@ mod tests {
     }
 
     #[test]
+    fn plane_and_cylinder_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=PLANE('',#3);\n#5=CYLINDRICAL_SURFACE('',#3,2.);\n#6=ADVANCED_FACE('',(),#4,.T.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let one = Length::new(1.0);
+        let plane = g
+            .face_plane(6, (Length::new(-1.0), one), (Length::new(-1.0), one))
+            .unwrap();
+        assert!(matches!(plane.analytic(), Some(Analytic::Plane { .. })));
+        let cyl = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cyl.analytic(), Some(Analytic::Cylinder { .. })));
+    }
+
+    // oracle: closed-form cone and torus patches are `Analytic::Cone` and `Analytic::Torus`; an apex cone is
+    // reframed at its apex, so its apex row is `v = 0` (spec ISO 10303-42 conical_surface, toroidal_surface).
+    #[test]
+    fn cone_and_torus_read_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=CONICAL_SURFACE('',#3,2.,0.5);\n#5=CONICAL_SURFACE('',#3,0.,0.5);\n\
+             #6=TOROIDAL_SURFACE('',#3,5.,1.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let cone = g
+            .quadric(4)
+            .unwrap()
+            .patch(4, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(cone.analytic(), Some(Analytic::Cone { .. })));
+        let apex = g
+            .quadric(5)
+            .unwrap()
+            .patch(5, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(apex.analytic(), Some(Analytic::Cone { .. })));
+        let torus = g
+            .quadric(6)
+            .unwrap()
+            .patch(6, (0.0, TAU), (0.0, 1.0))
+            .unwrap();
+        assert!(matches!(torus.analytic(), Some(Analytic::Torus { .. })));
+    }
+
+    #[test]
     fn plane_patch_names_its_surface_instance() {
         let f = file(
             "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
@@ -1784,6 +2054,247 @@ mod tests {
                 && (p.z.value() - 0.5).abs() < tol,
             "{p:?}"
         );
+    }
+
+    // oracle: closed-form the quadratic Bezier (0,0), (1,2), (2,0) is the parabola y = x (2 - x) at
+    // (x, y) = (2 t, 4 t (1 - t)); an edge between the vertices at t = 1/4 and t = 3/4, (0.5, 0.75) and
+    // (1.5, 0.75), is the part of it between them: its ends are the vertices, its mid-point the apex (1, 1),
+    // every point of it on the parabola, and its degree is kept (CR #1840).
+    #[test]
+    fn a_bspline_edge_between_interior_vertices_is_the_sub_curve() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,2.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #6=B_SPLINE_CURVE_WITH_KNOTS('',2,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let c = g.curve(6, pt(0.5, 0.75), pt(1.5, 0.75)).unwrap();
+        assert_eq!(c.degree(), 2);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        let (p0, p1) = (at(d0.value()), at(d1.value()));
+        assert!(dist(p0, pt(0.5, 0.75)) < tol, "{p0:?}");
+        assert!(dist(p1, pt(1.5, 0.75)) < tol, "{p1:?}");
+        for k in 0..=10 {
+            let q = at(d0.value() + (d1.value() - d0.value()) * f64::from(k) / 10.0);
+            let (x, y) = (q.x.value(), q.y.value());
+            assert!((y - x * (2.0 - x)).abs() < tol, "{q:?}");
+            assert!((0.5 - tol..=1.5 + tol).contains(&x), "{q:?}");
+        }
+        let m = at(0.5 * (d0.value() + d1.value()));
+        assert!(dist(m, pt(1.0, 1.0)) < tol, "{m:?}");
+    }
+
+    // oracle: closed-form the closed unit-step square polyline (0,0), (2,0), (2,2), (0,2), (0,0) at knots 0..4
+    // (degree 1) has corners at t = 1, 2, 3. An edge from the interior (2,1) (t = 3/2) to the closing point (0,0)
+    // is the part from t = 3/2 to 4, not the whole curve: it starts at (2,1), passes the corners (2,2) and (0,2)
+    // and ends at (0,0).
+    #[test]
+    fn a_bspline_edge_ending_at_the_closing_point_of_a_closed_curve_is_clipped() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let c = g.curve(7, pt(2.0, 1.0), pt(0.0, 0.0)).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(2.0, 1.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(2.0), pt(2.0, 2.0)) < tol);
+        assert!(dist(at(3.0), pt(0.0, 2.0)) < tol);
+    }
+
+    // oracle: closed-form the closed square polyline of the test above: an edge from (0,1) (t = 7/2) across the
+    // closing point (0,0) to (2,1) (t = 3/2) is the piece (0,1) -> (0,0) -> (2,0) -> (2,1): it starts and ends
+    // at the vertices, passes the corners (0,0) and (2,0), and every point of it is on the square's boundary
+    // below y = 1 on x = 2 or x = 0, or on y = 0.
+    #[test]
+    fn a_bspline_edge_across_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let c = g.curve(7, pt(0.0, 1.0), pt(2.0, 1.0)).unwrap();
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(d1.value()), pt(2.0, 1.0)) < tol);
+        // The piece (0,1) -> (0,0) -> (2,0) -> (2,1) is 1 + 2 + 1 = 4 long. Its parameter runs from 7/2 to 11/2:
+        // 1/2 for the first leg, so (0,0) is at 4, and 1 more for the second, so (2,0) is at 5.
+        assert!(dist(at(4.0), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(5.0), pt(2.0, 0.0)) < tol);
+        let n = 400;
+        let mut len = 0.0;
+        let mut prev = at(d0.value());
+        for k in 1..=n {
+            let q = at(d0.value() + (d1.value() - d0.value()) * f64::from(k) / f64::from(n));
+            len += dist(prev, q);
+            assert!(q.y.value() <= 1.0 + tol, "{q:?}");
+            prev = q;
+        }
+        assert!((len - 4.0).abs() < tol, "{len}");
+    }
+
+    // oracle: closed-form the square polyline above: an edge from (0,1) to a vertex 1e-4 mm off the closing point
+    // (0,0) ends where the curve is (0,0) (the domain's end, the piece from t = 3.5 to 4), and starts at (0,1).
+    #[test]
+    fn a_bspline_edge_ending_just_off_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let c = g.curve(7, pt(0.0, 1.0), pt(-1e-4, 0.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 0.0)) < tol);
+        // The mirror of the end vertex, not of the start role: a start vertex 1e-4 mm off the closing point projects
+        // to `lo` (`project_onto` keeps the first of two equal samples), so it never reaches the start-vertex guard.
+        // The test below does.
+        let c = g.curve(7, pt(-1e-4, 0.0), pt(0.0, 1.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
+    }
+
+    // oracle: closed-form the square polyline above with its last point (0,-5e-7), inside COINCIDENT of the first
+    // (0,0), so the curve is closed and the end is the strictly nearer to a start vertex (0,-1e-4) below it: the
+    // vertex projects to the domain's end (4), which reads as the curve's start. The edge from it to (0,1) (t = 3.5)
+    // is the piece from the start: domain 0 to about 3.5, from (0,0) round (2,0), (2,2), (0,2) to (0,1).
+    #[test]
+    fn a_bspline_edge_starting_just_off_the_closing_point_of_a_closed_curve_is_its_piece() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,2.,0.));\n#5=CARTESIAN_POINT('',(0.,2.,0.));\n\
+             #6=CARTESIAN_POINT('',(0.,-5.E-07,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4,#5,#6),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let c = g.curve(7, pt(0.0, -1e-4), pt(0.0, 1.0)).unwrap();
+        let (d0, d1) = c.domain();
+        let at = |t: f64| c.evaluate(Param::new(t)).unwrap();
+        // The last leg is 2 + 5e-7 long, so (0,1) is a hair before 3.5; the unguarded piece starts at 4 instead.
+        assert_eq!(d0.value(), 0.0);
+        assert!((d1.value() - 3.5).abs() < tol, "{d1:?}");
+        assert!(dist(at(d0.value()), pt(0.0, 0.0)) < tol);
+        assert!(dist(at(d1.value()), pt(0.0, 1.0)) < tol);
+        assert!(dist(at(2.0), pt(2.0, 2.0)) < tol);
+    }
+
+    // oracle: closed-form the unit circle as a closed rational quadratic B-spline (nine control points, weights 1 and
+    // sqrt(2)/2, closing point (1,0)): an edge between the closing point and a point 8.65e-5 mm along the circle
+    // (CTC 2 ap203's rim b, #1963) is a sliver of that length, and the edge from there round to the closing point
+    // is the rest, 2 pi - 8.65e-5 long; each side of the closing point, in both vertex orders.
+    #[test]
+    fn a_closed_bspline_split_near_its_closing_point_keeps_the_sliver() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(1.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4=CARTESIAN_POINT('',(0.,1.,0.));\n#5=CARTESIAN_POINT('',(-1.,1.,0.));\n\
+             #6=CARTESIAN_POINT('',(-1.,0.,0.));\n#7=CARTESIAN_POINT('',(-1.,-1.,0.));\n\
+             #8=CARTESIAN_POINT('',(0.,-1.,0.));\n#9=CARTESIAN_POINT('',(1.,-1.,0.));\n\
+             #10=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #11=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#2,#3,#4,#5,#6,#7,#8,#9,#10),.UNSPECIFIED.,.T.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,0.25,0.5,0.75,1.),.UNSPECIFIED.) CURVE() \
+             RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.,0.7071067811865476,1.,0.7071067811865476,1.,\
+             0.7071067811865476,1.)) REPRESENTATION_ITEM(''));",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64, y: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let len = |c: &Curve3D| {
+            let (d0, d1) = c.domain();
+            let n = 20000;
+            let mut prev = c.evaluate(d0).unwrap();
+            let mut sum = 0.0;
+            for i in 1..=n {
+                let t = d0.value() + (d1.value() - d0.value()) * i as f64 / n as f64;
+                let q = c.evaluate(Param::new(t)).unwrap();
+                sum += dist(prev, q);
+                prev = q;
+            }
+            sum
+        };
+        let sliver = 8.65e-5_f64;
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        let full = 2.0 * std::f64::consts::PI;
+        let p = pt(1.0, 0.0);
+        for sign in [1.0, -1.0] {
+            let th = sign * sliver;
+            let w = pt(th.cos(), th.sin());
+            let short = len(&g.curve(11, p, w).unwrap());
+            let long = len(&g.curve(11, w, p).unwrap());
+            let (s, l) = if sign > 0.0 {
+                (short, long)
+            } else {
+                (long, short)
+            };
+            assert!((s - sliver).abs() < tol, "sign {sign}: sliver {s}");
+            assert!((l - (full - sliver)).abs() < tol, "sign {sign}: rest {l}");
+        }
+    }
+
+    // oracle: closed-form an open polyline (0,0), (1,0), (2,0) at knots 0..2 (degree 1) has no closing point, so an
+    // edge from (1.5,0) back to (0.5,0) (b before a) has no piece of it: Unsupported, naming the curve.
+    #[test]
+    fn a_bspline_edge_running_backwards_along_an_open_curve_is_unsupported() {
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #4=CARTESIAN_POINT('',(2.,0.,0.));\n\
+             #7=B_SPLINE_CURVE_WITH_KNOTS('',1,(#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,2),(0.,1.,2.),.UNSPECIFIED.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let pt = |x: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        match g.curve(7, pt(1.5), pt(0.5)) {
+            Err(Error::Unsupported { id, .. }) => assert_eq!(id, 7),
+            other => panic!("{other:?}"),
+        }
     }
 
     // oracle: spec ISO 10303-42 `b_spline_curve_with_knots`: multiplicities (4, 4) over (0, 1) is a Bezier.

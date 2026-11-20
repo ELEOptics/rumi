@@ -2,6 +2,7 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
+use crate::refine::insert_uv;
 use rumi_brep::query::{closest_point, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
 use rumi_core::Error;
@@ -104,8 +105,7 @@ pub fn triangulate(
                             0.0
                         })
                 }));
-                let at = Point2::new(pu, pv);
-                let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+                let h = insert_uv(&mut cdt, pu, pv).map_err(|e| fail(format!("insert: {e}")))?;
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, node);
                 } else if node_of[h.index()] != node {
@@ -179,9 +179,7 @@ pub fn triangulate(
                         )));
                     }
                 }
-                let h = cdt
-                    .insert(Point2::new(u, v))
-                    .map_err(|e| fail(format!("insert: {e}")))?;
+                let h = insert_uv(&mut cdt, u, v).map_err(|e| fail(format!("insert: {e}")))?;
                 // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
                 if h.index() >= node_of.len() {
                     node_of.resize(h.index() + 1, samples.nodes[i]);
@@ -233,6 +231,7 @@ pub fn triangulate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::refine::Cdt;
     use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -243,6 +242,17 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    /// oracle: spec spade 2.15.1, `InsertionError::TooSmall`: a nonzero coordinate under `MIN_ALLOWED_VALUE`.
+    /// A fitted pcurve along a domain edge evaluates to 1.19e-58 where the exact value is 0 (triplet face 5).
+    #[test]
+    fn a_sub_minimum_uv_coordinate_inserts() {
+        let mut cdt = Cdt::new();
+        let h = insert_uv(&mut cdt, 1.2920420609627106, 1.1916896226341108e-58).unwrap();
+        assert_eq!(cdt.vertex(h).position().y, 0.0);
+        // The same point again is the same vertex.
+        assert_eq!(insert_uv(&mut cdt, 1.2920420609627106, 0.0).unwrap(), h);
     }
 
     fn knots() -> Vec<Param> {

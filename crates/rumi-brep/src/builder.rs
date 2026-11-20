@@ -124,6 +124,8 @@ pub struct BrepBuilder {
     brep: Brep,
     kinds: Vec<Option<TrimKind>>,
     ceiling: Option<DistTol>,
+    /// Edge widenings recorded by `widen_edge`, in call order.
+    recorded: Vec<(EdgeId, DistTol)>,
 }
 
 fn push<T>(v: &mut Vec<T>, x: T) -> u32 {
@@ -418,6 +420,31 @@ fn widenings(b: &Brep) -> Result<Vec<Widened>, BrepError> {
     Ok(out)
 }
 
+/// The geometric widenings and the recorded ones, an edge in both at the larger, largest `to` first.
+fn all_widenings(b: &Brep, recorded: &[(EdgeId, DistTol)]) -> Result<Vec<Widened>, BrepError> {
+    let mut out = widenings(b)?;
+    for &(edge, to) in recorded {
+        dangling("edge", edge.0, b.edges.len())?;
+        let from = b.edges[edge.index()].tolerance;
+        match out
+            .iter_mut()
+            .find(|w| w.entity == "edge" && w.id == edge.0)
+        {
+            Some(w) if to > w.to => w.to = to,
+            Some(_) => {}
+            None if to > from => out.push(Widened {
+                entity: "edge",
+                id: edge.0,
+                from,
+                to,
+            }),
+            None => {}
+        }
+    }
+    out.sort_by(|a, b| b.to.partial_cmp(&a.to).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(out)
+}
+
 /// Raises a trim's `ParamTol` to cover its pcurve end's gap to the next trim's start in a loop, where the two
 /// surface points are within the sum of the two edges' tolerances (CR #1684). `ParamTol` is the edge tolerance over
 /// the surface's largest scale (or the knot round-off floor), so on a surface whose scale is smaller where the
@@ -445,9 +472,21 @@ fn widen_loop_closure(brep: &mut Brep) {
             ) else {
                 continue;
             };
+            // A pcurve end a hair past the seam of a closed direction is off the knot range, though its 3D point is
+            // on the surface: wrap it into the range to evaluate. An open direction is not clamped (an end outside
+            // it stays an error, so an open loop is left to the checker).
+            let ((u0, _), (v0, _)) = surface.domains();
+            let lo = [u0.value(), v0.value()];
+            let at = |c: [f64; 2]| {
+                let w = |d: usize| match period[d] {
+                    Some(p) if p > 0.0 => lo[d] + (c[d] - lo[d]).rem_euclid(p),
+                    _ => c[d],
+                };
+                surface.evaluate(Param::new(w(0)), Param::new(w(1)))
+            };
             let (Ok(pa), Ok(pz)) = (
-                surface.evaluate(Param::new(a.x.value()), Param::new(a.y.value())),
-                surface.evaluate(Param::new(z.x.value()), Param::new(z.y.value())),
+                at([a.x.value(), a.y.value()]),
+                at([z.x.value(), z.y.value()]),
             ) else {
                 continue;
             };
@@ -510,6 +549,7 @@ impl BrepBuilder {
             },
             kinds: Vec::new(),
             ceiling: None,
+            recorded: Vec::new(),
         }
     }
 
@@ -536,10 +576,18 @@ impl BrepBuilder {
     pub fn add_surface(&mut self, s: Surface) -> SurfaceId {
         SurfaceId(push(&mut self.brep.surfaces, s))
     }
+    /// Record that edge `edge` is widened to `to`, for a gap the caller measured (a loop that closes only within
+    /// `to`). `build()` keeps it when it lies in `[BREP_FLOOR, ceiling]` (else `ToleranceBelowFloor` or
+    /// `ToleranceAboveCeiling`) and never tightens; `widened()` lists it beside the geometric widenings.
+    pub fn widen_edge(&mut self, edge: EdgeId, to: DistTol) {
+        self.recorded.push((edge, to));
+    }
+
     /// The tolerances `build()` would widen, from the entities added so far; empty while an id is unresolved, and also
     /// when an edge's gap to a face cannot be measured (no sample evaluates), which `build()` reports as `Mismatch`.
+    /// Largest `to` first.
     pub fn widened(&self) -> Vec<Widened> {
-        widenings(&self.brep).unwrap_or_default()
+        all_widenings(&self.brep, &self.recorded).unwrap_or_default()
     }
 
     /// Move each vertex whose edges' ends lie within `heal` of each other, but not within the vertex's tolerance
@@ -698,7 +746,10 @@ impl BrepBuilder {
     pub fn build(self) -> Result<Brep, BrepError> {
         let ceiling = self.ceiling();
         let Self {
-            mut brep, kinds, ..
+            mut brep,
+            kinds,
+            recorded,
+            ..
         } = self;
         let b = &brep;
         for (i, e) in (0u32..).zip(&b.edges) {
@@ -753,7 +804,11 @@ impl BrepBuilder {
         for (i, e) in (0u32..).zip(&b.edges) {
             in_range("edge", i, e.tolerance, ceiling)?;
         }
-        let widened = widenings(b)?;
+        for &(e, to) in &recorded {
+            dangling("edge", e.0, b.edges.len())?;
+            in_range("edge", e.0, to, ceiling)?;
+        }
+        let widened = all_widenings(b, &recorded)?;
         for w in &widened {
             if w.to > ceiling {
                 return Err(BrepError::ToleranceAboveCeiling {
@@ -1436,7 +1491,19 @@ mod tests {
     /// A two-trim loop at the small end of a patch whose `|S_u|` is 1000 at `v = 0` and 1 at `v = 1`: the first
     /// trim's pcurve ends at `u = 0.5`, the second's starts `du` past it. Returns the first trim's `ParamTol` in u.
     fn loop_at_the_small_end(du: f64) -> (f64, f64) {
-        let tol = DistTol::new(Length::new(1e-3));
+        loop_at_the_small_end_with(du, DistTol::new(Length::new(1e-3)))
+    }
+
+    fn loop_at_the_small_end_with(du: f64, tol: DistTol) -> (f64, f64) {
+        let (b, _, [t_a, t_b]) = small_end_loop(du, tol);
+        let brep = b.build().expect("builds");
+        (
+            brep.trim(t_a).tolerance[0].param().value(),
+            brep.trim(t_b).tolerance[0].param().value(),
+        )
+    }
+
+    fn small_end_loop(du: f64, tol: DistTol) -> (BrepBuilder, [EdgeId; 2], [TrimId; 2]) {
         let mut b = BrepBuilder::new(NoChecker);
         let k = vec![Param::new(0.0); 2]
             .into_iter()
@@ -1475,11 +1542,50 @@ mod tests {
         let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
         let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
         b.add_face(s, false, vec![l], None);
-        let brep = b.build().expect("builds");
-        (
-            brep.trim(t_a).tolerance[0].param().value(),
-            brep.trim(t_b).tolerance[0].param().value(),
-        )
+        (b, [e_a, e_b], [t_a, t_b])
+    }
+
+    #[test]
+    fn a_recorded_widening_is_listed_and_covers_the_loop() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm; the unwidened edges' reach
+        // (2e-3 mm) is far under 0.5 mm, so only a recorded widening lets the loop-closure widening cover the gap.
+        // A 1 mm ceiling, above the 0.6 mm widening.
+        let ceiling = DistTol::new(Length::new(1.0));
+        let tol = DistTol::new(Length::new(1e-3));
+        let (b, _, [t_a, _]) = small_end_loop(0.5, tol);
+        assert!(b.widened().is_empty());
+        let (b, [e_a, e_b], _) = small_end_loop(0.5, tol);
+        let mut b = b.with_ceiling(ceiling);
+        let (small, big) = (
+            DistTol::new(Length::new(0.4)),
+            DistTol::new(Length::new(0.6)),
+        );
+        b.widen_edge(e_a, small);
+        b.widen_edge(e_b, big);
+        let w = b.widened();
+        assert_eq!(
+            w.iter().map(|w| (w.entity, w.id, w.to)).collect::<Vec<_>>(),
+            vec![("edge", e_b.0, big), ("edge", e_a.0, small)],
+            "listed, largest first"
+        );
+        let brep = b.build().expect("builds with the widened edges");
+        assert_eq!(brep.edge(e_a).tolerance, small);
+        assert_eq!(brep.edge(e_b).tolerance, big);
+        assert!(brep.trim(t_a).tolerance[0].param().value() >= 0.999 * 0.5);
+    }
+
+    #[test]
+    fn a_recorded_widening_over_the_ceiling_is_refused() {
+        // oracle: spec E1-06 Tolerances (a tolerance above the ceiling is an error)
+        let (mut b, [e_a, _], _) = small_end_loop(0.5, DistTol::new(Length::new(1e-3)));
+        let to = DistTol::new(Length::new(0.5));
+        b.widen_edge(e_a, to);
+        match b.build().unwrap_err() {
+            BrepError::ToleranceAboveCeiling { entity, needed, .. } => {
+                assert_eq!((entity, needed), ("edge", to));
+            }
+            other => panic!("wanted ToleranceAboveCeiling, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1550,6 +1656,177 @@ mod tests {
         // Unwidened, `rumi-validate`'s LoopClosure (gap 4 > ParamTol) reports it.
         let have = brep.trim(t_a).tolerance[0].param().value();
         assert!(have < 1.0, "u ParamTol stays unwidened: {have}");
+    }
+
+    #[test]
+    fn a_loop_gap_beyond_the_edges_tolerances_is_left_for_the_checker() {
+        // oracle: closed form, S(u, 1) = (u, 1, 0), so a pcurve gap du at v = 1 is du mm. Specs E1-06, E3-06: the
+        // reach is the sum of the two edges' tolerances (2e-6 mm), not the ceiling; a 5e-4 mm gap is left.
+        let (a, b) = loop_at_the_small_end_with(5e-4, DistTol::new(Length::new(1e-6)));
+        assert!(
+            a < 5e-4 && b < 5e-4,
+            "a gap past the tolerances is left: {a} {b}"
+        );
+    }
+
+    #[test]
+    fn a_loop_gap_over_the_seam_of_a_closed_direction_widens_the_trims() {
+        // oracle: closed form, a square prism closed in u (period 4), S(u, v) = (u, 0, v) along its first side, so a
+        // pcurve end 4e-3 past the seam (u = 4.004, off the knot range) is the point at u = 0.004: 4e-3 mm from
+        // the next trim's start at u = 4 (the point at u = 0). Within the edges' summed tolerances (2 x 3e-3 mm,
+        // the ceiling only admitting them), it widens; evaluating the end must wrap it into the range instead
+        // of failing and skipping the gap.
+        let ku = vec![0., 0., 1., 2., 3., 4., 4.]
+            .into_iter()
+            .map(Param::new)
+            .collect();
+        let kv = vec![0., 0., 1., 1.].into_iter().map(Param::new).collect();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        let tol = DistTol::new(Length::new(3e-3));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || {
+            vec![0., 0., 1., 2., 2.]
+                .into_iter()
+                .map(Param::new)
+                .collect::<Vec<_>>()
+        };
+        let dom = (Param::new(0.0), Param::new(2.0));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |u0: f64, du: f64| {
+            let pts = (0..3).map(|i| p2(u0 + du * i as f64, 0.)).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let c_b = b.add_curve3d(line3([c[4], c[3], c[2]]));
+        let (p_a, p_b) = (
+            b.add_curve2d(line2(2.004, 1.)),
+            b.add_curve2d(line2(4., -1.)),
+        );
+        let (v0, v1) = (
+            b.add_vertex_tol(p3(1., 1., 0.), tol),
+            b.add_vertex_tol(p3(0., 0., 0.), tol),
+        );
+        let e_a = b.add_edge_tol(c_a, dom, [v0, v1], tol);
+        let e_b = b.add_edge_tol(c_b, dom, [v1, v0], tol);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(
+            have >= 0.999 * 4e-3,
+            "u ParamTol widened to the gap: {have}"
+        );
+    }
+
+    /// A two-trim loop across the seam of a cylinder of radius `R` (angle `u` over TAU, height `v` over 0..1),
+    /// with its vertices on the seam: the first trim's pcurve runs at `u = TAU + gap / 2`, the second's at
+    /// `u = TAU - gap / 2`. Returns the build result and the first trim's id.
+    fn seam_loop_on_a_small_cylinder(
+        gap: f64,
+        ceiling: DistTol,
+    ) -> (Result<Brep, BrepError>, TrimId) {
+        const R: f64 = 0.06;
+        let tau = std::f64::consts::TAU;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut ring = Vec::new();
+        for k in 0..4 {
+            let a = k as f64 * tau / 4.0;
+            ring.push((a.cos(), a.sin(), 1.0));
+            let m = a + tau / 8.0;
+            ring.push((m.cos() / w, m.sin() / w, w));
+        }
+        ring.push((1.0, 0.0, 1.0));
+        let mut ku = vec![0.0; 3];
+        for k in 1..4 {
+            ku.extend([k as f64 * tau / 4.0; 2]);
+        }
+        ku.extend([tau; 3]);
+        let net = ring
+            .iter()
+            .map(|&(x, y, _)| vec![p3(R * x, R * y, 0.), p3(R * x, R * y, 1.)])
+            .collect();
+        let weights = ring
+            .iter()
+            .map(|&(_, _, w)| vec![Ratio::new(w); 2])
+            .collect();
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(ceiling);
+        let s = b.add_surface(
+            Surface::new(
+                2,
+                1,
+                ku.into_iter().map(Param::new).collect(),
+                [0., 0., 1., 1.].map(Param::new).to_vec(),
+                net,
+                Some(weights),
+            )
+            .unwrap(),
+        );
+        let g2 = gap / 2.0;
+        let k = || [0., 0., 1., 1.].map(Param::new).to_vec();
+        let dom = (Param::new(0.0), Param::new(1.0));
+        let line3 = |a: Point3, z: Point3| Curve3D::new(1, k(), vec![a, z], None).unwrap();
+        let line2 = |u: f64, v0: f64, v1: f64| {
+            Curve2D::new(1, k(), vec![p2(u, v0), p2(u, v1)], None).unwrap()
+        };
+        let (x, y) = (R * g2.cos(), R * g2.sin());
+        let c_a = b.add_curve3d(line3(p3(x, y, 0.), p3(x, y, 1.)));
+        let c_b = b.add_curve3d(line3(p3(x, -y, 1.), p3(x, -y, 0.)));
+        let p_a = b.add_curve2d(line2(tau + g2, 0., 1.));
+        let p_b = b.add_curve2d(line2(tau - g2, 1., 0.));
+        let (v0, v1) = (b.add_vertex(p3(R, 0., 0.)), b.add_vertex(p3(R, 0., 1.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        (b.build(), t_a)
+    }
+
+    #[test]
+    fn a_small_radius_loop_gap_within_the_ceiling_widens_the_trims() {
+        // oracle: closed form, S(u, v) = (R cos u, R sin u, v) with R = 0.06 mm. Two pcurves at u = TAU -+ gap / 2
+        // across the seam are 2 R sin(gap / 2) ~ 0.0395 mm apart for gap = 0.6588 rad, and each edge is
+        // R sin(gap / 2) ~ 0.0198 mm off its vertex: within a 0.127 mm ceiling, past a 0.01 mm one. The end at
+        // TAU + gap / 2 is off the knot range and must be wrapped to evaluate; the trims' u ParamTol widens to
+        // the gap.
+        let gap = 0.6588;
+        let (brep, t_a) = seam_loop_on_a_small_cylinder(gap, DistTol::new(Length::new(0.127)));
+        let brep = brep.expect("builds under the 0.127 mm ceiling");
+        let have = brep.trim(t_a).tolerance[0].param().value();
+        assert!(have >= 0.999 * gap, "u ParamTol widened to the gap: {have}");
+        match seam_loop_on_a_small_cylinder(gap, DistTol::new(Length::new(0.01))).0 {
+            Err(BrepError::ToleranceAboveCeiling { ceiling, .. }) => {
+                assert_eq!(ceiling, DistTol::new(Length::new(0.01)));
+            }
+            other => panic!("a gap above the ceiling is refused: {other:?}"),
+        }
     }
 
     #[test]
