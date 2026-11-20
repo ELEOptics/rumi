@@ -36,6 +36,12 @@ facet is locally Delaunay. "Sharp": boundary edges whose two triangles meet insi
 | Cooke Lens 2 | 372 | 995 | 740 | 133 (18%) | 277 | 1 of 1620 | 128 (75.7°) | 0.116 / 2.25 | 0.4 |
 | Cooke Barrel | 2073 | 7144 | 4146 | 2322 (56%) | 6456 | 4 of 12215 | 64 (52.2°) | 0.025 / 19.3 | 7.8 |
 
+Post-merge note (2026-11-19, MacMini2, release build): the table above was measured at head 3a13486. Main's plan #2171
+(AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (head ffb14ed), `recover` gives nodes 804
+(Lens 1), 598 (Lens 3), 256 (Image Plane), 385 (Lens 2), 2030 (Barrel), and Cooke Lens 1 has 12 non-LD faces (was 9).
+Values from #2305's measurement (ADR-0046). The 2026-11-06 rows stay as the record of what the plan was scoped on;
+the other columns of the Cooke rows were not re-measured.
+
 No solid needed a Steiner point. Not yet measured: Gmsh's node count per solid at the row's maximum edge length (the
 cap); it stays the first item's.
 
