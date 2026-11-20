@@ -53,7 +53,7 @@ reading a `#[cfg(debug_assertions)]` binding, CR #2263, fixed by #2265 in 0dac0b
 
 ## Milestones
 
-### M1: The full gate refuses a release-only compile error GitHub: `P2269 M1: The full gate refuses a release-only compile error`
+### M1: The full gate refuses a release-only compile error ✅ done 2026-11-19 GitHub: `P2269 M1: The full gate refuses a release-only compile error`
 
 Demo: `sh scripts/test-scripts.sh` prints `release-check: pass`; the unskip item's issue shows 7887f06 failing the release line with E0425 at `refine.rs:385`, 0dac0b6 passing it, the line's cold and warm time, and the full gate's wall time before and after. Proves: O1, O2
 
@@ -81,3 +81,5 @@ Demo: `sh scripts/test-scripts.sh` prints `release-check: pass`; the unskip item
 - 2026-11-19 published: milestone P2269 M1, items #2271, #2264 (reuse), #2272.
 - 2026-11-19 headless: backlog #2275 into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan).
 - 2026-11-19 headless: backlog #2276 into M1 (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-11-19 headless: review M1 round 2, 0 blocking, nothing pulled in (backlog #2277 left out: Core, outside the approved Core changes); M1 ticked (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-11-19 headless: M1 accepted: both oracles are machine (fixture CR #2263, measurement on #2272) and M1 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
