@@ -415,6 +415,8 @@ Left M2 on [#2157] (the user): [#2113] and [#2142] closed, superseded by the stu
 - 2026-11-19 headless: review M2 round 5 (code-reviewer, claude-opus-5-5; range 9dd69d0..ac7a254): 0 blocking, nothing pulled in; M2 ticked.
 - 2026-11-19 headless: M2 accepted (row: milestone acceptance within the plan): O3's oracles are machine (`property`, `fixture`); its test stays ignored for [#2233] by the user's kill decision on [#2230], and M2 records that finding.
 - 2026-11-19 [#2274] (user): main
+- 2026-11-19 headless: Plan end catch-up redone with the #2274 resolution (main's roadmap whole, quirks from both sides); `catchup.sh check` flagged the roadmap again and was overridden by that answer. Review M2 round 6 (code-reviewer, claude-opus-5-5; range ac7a254..124a19c, the local merge): 2 blocking, 1 backlog. The merge is red: main's AG (plan #2171) moved the Cooke `recover` counts (Lens 1 795 -> 804), so `cooke_lens_1_is_restored` fails. Finding 1 filed as CR #2300 (pinned counts, a test change) and finding 2 as CR #2301 (plan Baseline and spec E4-08 Facts), both escalated to the user (#2303, #2304). The merge was not pushed; it is held on MacMini2's local ref `catchup/1772-124a19c`.
+- 2026-11-19 headless: backlog #2302 left out of M2 (row: milestone acceptance within the plan): its quirks line records a count that exists only after the merge CR #2300 waits on.
 
 [#1280]: https://github.com/ELEOptics/rumi/issues/1280
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
