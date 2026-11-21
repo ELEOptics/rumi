@@ -311,11 +311,30 @@ impl Face<'_> {
 /// Anchor intervals of a lifted trim: `Curve2D::new_lifted` takes at least 32.
 const LIFT_INTERVALS: usize = 32;
 
+/// The lifted curves of one file loop (they deref as a slice) and its closing joint.
+#[derive(Debug)]
+pub struct LiftedLoop {
+    /// The lifted curves, in loop order.
+    pub curves: Vec<Curve2D>,
+    /// The fractional remainder of the turn sum as a signed arc length at the cylinder's radius
+    /// (`r * tau * (turns - round(turns))`).
+    pub remainder: Length,
+}
+
+impl std::ops::Deref for LiftedLoop {
+    type Target = [Curve2D];
+    fn deref(&self) -> &[Curve2D] {
+        &self.curves
+    }
+}
+
 /// The lifted curves of one file loop on a cylinder, in loop order (spec E3-06, "Pcurves": the period by
 /// continuity and the integer test). The first trim starts at the whole period of `u` nearest `u0`, each
 /// later one where the previous ended. The loop's turns, the sum of its trims' changes in `u` in periods,
-/// are -1, 0 or +1, else [`Error::LoopNotClosed`] with the gap of the arc of the missing turns.
-pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<Vec<Curve2D>, Error> {
+/// are rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is [`Error::LoopNotClosed`] with
+/// the gap of the arc of the missing turns. The fractional remainder is no error: it comes back as
+/// [`LiftedLoop::remainder`], the closing joint, for the widening of ADR-0045.
+pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
     let mut at = u0.value();
@@ -375,15 +394,17 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<Vec<Curve2D>, Error> {
         curves.push(curve);
     }
     let whole = turned.round();
-    let off = (turned - whole).abs();
-    if whole.abs() > 1.0 || off > rumi_core::tolerance::KNOT_ROUND_OFF.param().value() {
+    if whole.abs() > 1.0 {
         let missing = (turned.abs().ceil() / 2.0).ceil().max(1.0);
         return Err(Error::LoopNotClosed {
             face: trims[0].face,
             gap: Length::new(radius * tau * missing),
         });
     }
-    Ok(curves)
+    Ok(LiftedLoop {
+        curves,
+        remainder: Length::new(radius * tau * (turned - whole)),
+    })
 }
 
 fn point2(p: Uv) -> rumi_core::units::Point2 {
@@ -1862,6 +1883,23 @@ mod tests {
             (e - s + tau).abs() < ROUND_OFF,
             "reversed turns {}",
             (e - s) / tau
+        );
+    }
+
+    /// Spec E3-06 "Pcurves" 2: the turn sum is rounded; a loop short of closing by 3.1e-3 mm lifts, and the
+    /// remainder (the closing joint, a signed arc length at the radius) is returned.
+    #[test]
+    fn a_loop_closing_within_its_tolerance_lifts() {
+        let tau = std::f64::consts::TAU;
+        let gap = 3.1e-3;
+        let (surf, edges) = cylinder_loop(&[(4.0, 5.5), (5.5, 4.0 + tau - gap / 5.0)]);
+        let trims = loop_trims(&surf, &edges, false);
+        let lifted = lift_loop(&trims, Param::new(0.0)).unwrap();
+        assert_eq!(lifted.len(), 2);
+        assert!(
+            (lifted.remainder.value() + gap).abs() < ROUND_OFF,
+            "remainder {}",
+            lifted.remainder.value()
         );
     }
 
