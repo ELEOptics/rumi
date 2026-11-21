@@ -10,20 +10,33 @@
 //! `input_exception`, which is private); Gmsh's row also Gmsh's node count on the solid, the cap (4 times it) and the
 //! minimum dihedral of Gmsh's own volume mesh.
 //!
+//! `frozen` (item #2322): one input (`$FB_INPUT`) from Gmsh's surface through `recover` and `refine_frozen` (the patched
+//! copy's second entry), under a watcher thread that records the node count at 450 s and at 900 s of the call and then
+//! prints the record so far and exits the process. The record (one line, also written to
+//! `$T/rumi-fb-out/<input>-frozen.txt`) follows the plan file's O2: end state, nodes beside Gmsh's and the cap,
+//! `restore`'s flips, the triangles of the driver's boundary that differ from Gmsh's, the exception by cause and place,
+//! the worst radius-edge ratio inside it (Crelle's formula), `rumi-validate`'s verdict, the minimum dihedral beside
+//! Gmsh's, the longest boundary edge, the boundary check and `meets go`. A failed boundary check fails the test (a
+//! defect of the patch, never a result).
+//!
 //! oracle: reference Gmsh 4.15.2 via the subprocess (surface, node counts, volume mesh); property `rumi-validate`
-//! `Check::SURFACE`; fixture spec E4-08 Facts (8672, 1963, 1332 nodes)
+//! `Check::SURFACE`, `Check::ALL`, `constrained_delaunay`; closed-form Crelle's formula (radius-edge); property the
+//! boundary equals the one the driver received; fixture spec E4-08 Facts (8672, 1963, 1332 nodes)
 
 mod surface;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rumi_core::Length;
 use rumi_core::Point3;
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_mesh::{SurfaceMesh, VolumeMesh, read_msh};
-use rumi_mesh_tet::{Recovered, recover};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, Recovered, recover, refine_frozen};
 use rumi_predicates::{Orientation, orient3d};
-use rumi_validate::{Check, Validate};
+use rumi_validate::{Check, Validate, constrained_delaunay};
 
 use surface::rename_opt;
 
@@ -379,4 +392,218 @@ fn surfaces_print() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Gmsh's `Mesh.MeshSizeMax` per input, which is also `refine`'s `max_edge` (the plan's Inputs table).
+const SIZES: [(&str, f64); 4] = [("hex", 5.0), ("barrel", 1.0), ("lens1", 1.0), ("cooke1", 1.0)];
+
+fn out_dir() -> String {
+    let t = std::env::var("T")
+        .or_else(|_| std::env::var("TMPDIR"))
+        .unwrap_or_else(|_| "/tmp".into());
+    format!("{}/rumi-fb-out", t.trim_end_matches('/'))
+}
+
+fn machine() -> String {
+    std::process::Command::new("uname")
+        .arg("-n")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|_| "unknown".into())
+}
+
+/// Print `line` and write it to `$T/rumi-fb-out/<input>-frozen.txt`.
+fn emit(input: &str, line: &str) {
+    println!("{line}");
+    let dir = out_dir();
+    std::fs::create_dir_all(&dir).expect("out dir");
+    std::fs::write(format!("{dir}/{input}-frozen.txt"), format!("{line}\n")).expect("record file");
+}
+
+/// The circumradius over the shortest edge of the tet `q`, by Crelle's formula (as `refinement.rs` has it): it shares
+/// no code with `refine`.
+fn radius_edge(q: [V3; 4]) -> f64 {
+    let d = |i: usize, j: usize| norm(sub(q[i], q[j]));
+    let (a, b, c) = (d(0, 1) * d(2, 3), d(0, 2) * d(1, 3), d(0, 3) * d(1, 2));
+    let det = dot(sub(q[1], q[0]), cross(sub(q[2], q[0]), sub(q[3], q[0])));
+    let volume = det.abs() / 6.0;
+    let radius = ((a + b + c) * (a + b - c) * (a - b + c) * (-a + b + c)).sqrt() / (24.0 * volume);
+    let shortest = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+        .iter()
+        .map(|&(i, j)| d(i, j))
+        .fold(f64::INFINITY, f64::min);
+    radius / shortest
+}
+
+fn sorted_tris(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
+    ts.iter()
+        .map(|t| {
+            let mut k = *t;
+            k.sort_unstable();
+            k
+        })
+        .collect()
+}
+
+fn gmsh_dihedral(vm: &VolumeMesh) -> String {
+    vm.validate()
+        .min_dihedral()
+        .map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()))
+}
+
+// oracle: reference Gmsh 4.15.2 via the subprocess; property `rumi-validate` `Check::ALL`, `constrained_delaunay`;
+// closed-form Crelle's formula; property the boundary equals the one the driver received
+#[test]
+fn frozen() {
+    let input = std::env::var("FB_INPUT").expect("FB_INPUT: hex, barrel, lens1 or cooke1");
+    let size = SIZES.iter().find(|(n, _)| *n == input).expect("a known input").1;
+    let (gs, vm) = gmsh_surface(&input);
+    let gmsh_nodes = vm.nodes.len();
+    let cap = 4 * gmsh_nodes;
+    let host = machine();
+    let gmsh_part = |n: usize| format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", n as f64 / gmsh_nodes as f64);
+    let recovered = match recover(&gs, &[]) {
+        Ok(r) => r,
+        Err(e) => {
+            emit(&input, &format!("{input} / frozen: {host}, recover refuses: {e}; does not meet go"));
+            return;
+        }
+    };
+
+    let t0 = Instant::now();
+    let seen: Arc<Mutex<[Option<usize>; 2]>> = Arc::new(Mutex::new([None, None]));
+    let done = Arc::new(AtomicBool::new(false));
+    {
+        let (seen, done, input, host) = (seen.clone(), done.clone(), input.clone(), host.clone());
+        std::thread::spawn(move || {
+            for (k, at) in [450_u64, 900].into_iter().enumerate() {
+                if let Some(rest) = Duration::from_secs(at).checked_sub(t0.elapsed()) {
+                    std::thread::sleep(rest);
+                }
+                if done.load(Ordering::SeqCst) {
+                    return;
+                }
+                seen.lock().expect("seen")[k] = Some(NODES.load(Ordering::Relaxed));
+            }
+            let [a, b] = *seen.lock().expect("seen");
+            let (a, b) = (a.unwrap_or(0), b.unwrap_or(0));
+            let kind = if b > a { "slow" } else { "hung" };
+            let gp = format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", b as f64 / gmsh_nodes as f64);
+            emit(
+                &input,
+                &format!("{input} / frozen: {host}, killed at 900 s ({kind}), nodes {b} (450 s {a}, 900 s {b}; {gp}); does not meet go"),
+            );
+            std::process::exit(0);
+        });
+    }
+    let result = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap);
+    let secs = t0.elapsed().as_secs_f64();
+    done.store(true, Ordering::SeqCst);
+    let [n450, n900] = *seen.lock().expect("seen");
+    let at = |n: Option<usize>| n.map_or("-".to_string(), |n| n.to_string());
+
+    let fz = match result {
+        Ok(fz) => fz,
+        Err(e) => {
+            let dbg = format!("{e:?}");
+            let name = dbg.split([' ', '{', '(']).next().unwrap_or("error");
+            let n = NODES.load(Ordering::Relaxed);
+            emit(
+                &input,
+                &format!(
+                    "{input} / frozen: {host}, {secs:.1} s, {name} ({e}), nodes {n} last published (450 s {}, 900 s {}; {}); does not meet go",
+                    at(n450),
+                    at(n900),
+                    gmsh_part(n)
+                ),
+            );
+            return;
+        }
+    };
+    let mesh = &fz.refined.mesh;
+    let nodes = mesh.nodes.len();
+    // Boundary check: the result's triangles equal the driver's, tag by tag, and no Steiner point.
+    let same_boundary = fz.refined.steiner.is_empty()
+        && fz.received.keys().eq(mesh.boundary.keys())
+        && fz
+            .received
+            .iter()
+            .all(|(tag, ts)| sorted_tris(ts) == sorted_tris(&mesh.boundary[tag]) && ts.len() == mesh.boundary[tag].len());
+    // Gmsh's triangles that the driver's boundary lacks, tag by tag.
+    let differs: usize = gs
+        .boundary
+        .iter()
+        .map(|(tag, ts)| {
+            let have = fz.received.get(tag).map(|r| sorted_tris(r)).unwrap_or_default();
+            sorted_tris(ts).difference(&have).count()
+        })
+        .sum();
+    let (angle, _, _) = shape(&mesh.nodes, &fz.received);
+    let (_, _, longest) = shape(&mesh.nodes, &mesh.boundary);
+
+    // The exception by cause and by place.
+    let bound = DEFAULT_RADIUS_EDGE.value().value();
+    let bfaces = sorted_tris(&mesh.boundary.values().flatten().copied().collect::<Vec<_>>());
+    let bnodes: HashSet<usize> = bfaces.iter().flatten().copied().collect();
+    let bedges: HashSet<[usize; 2]> = bfaces
+        .iter()
+        .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[0], t[2]]])
+        .collect();
+    let (mut rad, mut size_only, mut fine) = (0, 0, 0);
+    let (mut face, mut node, mut neither) = (0, 0, 0);
+    let mut worst = 0.0_f64;
+    for &i in &fz.refined.exception {
+        let t = mesh.tets[i];
+        let rho = radius_edge(t.map(|v| xyz(&mesh.nodes[v])));
+        worst = worst.max(rho);
+        let interior_long = (0..4)
+            .flat_map(|a| (a + 1..4).map(move |b| (a, b)))
+            .filter(|&(a, b)| !bedges.contains(&[t[a].min(t[b]), t[a].max(t[b])]))
+            .any(|(a, b)| norm(sub(xyz(&mesh.nodes[t[a]]), xyz(&mesh.nodes[t[b]]))) > size);
+        if rho > bound {
+            rad += 1;
+        } else if interior_long {
+            size_only += 1;
+        } else {
+            fine += 1;
+        }
+        let has_face = (0..4).any(|k| {
+            let mut f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+            f.sort_unstable();
+            bfaces.contains(&[f[0], f[1], f[2]])
+        });
+        if has_face {
+            face += 1;
+        } else if t.iter().any(|v| bnodes.contains(v)) {
+            node += 1;
+        } else {
+            neither += 1;
+        }
+    }
+    let tets = mesh.tets.len();
+    let exc = fz.refined.exception.len();
+    let share = 100.0 * exc as f64 / tets as f64;
+    let fine_part = if fine > 0 { format!(", {fine} not bad") } else { String::new() };
+
+    let report = mesh.validate();
+    let validate = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
+    let cd = constrained_delaunay(mesh).is_pass();
+    let dihedral = gmsh_dihedral(&vm);
+    let own = report
+        .min_dihedral()
+        .map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()));
+    let meets = same_boundary && share <= 5.0 && validate && cd;
+    let line = format!(
+        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, validate {}, CD {}, min dihedral {own} (Gmsh {dihedral}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
+        at(n450),
+        at(n900),
+        gmsh_part(nodes),
+        fz.restore_flips,
+        if validate { "pass" } else { "FAIL" },
+        if cd { "pass" } else { "FAIL" },
+        if same_boundary { "yes" } else { "NO" },
+        if meets { "meets go" } else { "does not meet go" },
+    );
+    emit(&input, &line);
+    assert!(same_boundary, "{input}: the boundary is not the driver's (a defect of the patch)");
 }

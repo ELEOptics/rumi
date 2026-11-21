@@ -1,0 +1,318 @@
+diff --git a/crates/rumi-mesh-tet/src/lib.rs b/crates/rumi-mesh-tet/src/lib.rs
+index d83d771..caccf40 100644
+--- a/crates/rumi-mesh-tet/src/lib.rs
++++ b/crates/rumi-mesh-tet/src/lib.rs
+@@ -18,6 +18,7 @@ mod subdivide;
+ 
+ pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
+ pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
++pub use refine::{Frozen, NODES, PATCH_AREAS, refine_frozen};
+ 
+ use std::collections::HashMap;
+ 
+diff --git a/crates/rumi-mesh-tet/src/refine.rs b/crates/rumi-mesh-tet/src/refine.rs
+index fe9c0fd..1219b6e 100644
+--- a/crates/rumi-mesh-tet/src/refine.rs
++++ b/crates/rumi-mesh-tet/src/refine.rs
+@@ -11,6 +11,10 @@
+ //! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
+ 
+ use std::collections::{BTreeMap, HashSet};
++// Plan #2319 scratch: the frozen driver.
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::{Duration, Instant};
+ 
+ use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
+ use rumi_core::{Length, Point3, Ratio};
+@@ -257,6 +261,12 @@ struct Driver {
+     tet_q: Vec<[u32; 4]>,
+     /// Which tets are inside the solid, until the next insertion.
+     interior: Option<Vec<bool>>,
++    /// Plan #2319: the frozen driver (no boundary split; a refused tet is the exception's).
++    frozen: bool,
++    /// Frozen: the tets whose circumcentre did not go in, by sorted vertices.
++    refused: HashSet<[u32; 4]>,
++    /// Frozen: the edges of boundary triangles (sorted node pairs), which the size bound does not test.
++    bedges: HashSet<[u32; 2]>,
+ }
+ 
+ impl Driver {
+@@ -277,6 +287,9 @@ impl Driver {
+             facet_in: HashSet::new(),
+             tet_q: Vec::new(),
+             interior: None,
++            frozen: false,
++            refused: HashSet::new(),
++            bedges: HashSet::new(),
+         }
+     }
+ 
+@@ -299,6 +312,9 @@ impl Driver {
+     /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound. A tet of
+     /// the exception is never bad.
+     fn bad(&self, v: [u32; 4]) -> bool {
++        if self.frozen {
++            return self.bad_frozen(v);
++        }
+         if v.iter().any(|x| self.exc_nodes.contains(x)) {
+             return false;
+         }
+@@ -313,6 +329,23 @@ impl Driver {
+     /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
+     /// encroachment their new neighbours may have made.
+     fn push_around(&mut self, x: u32) {
++        if self.frozen {
++            let around: Vec<[u32; 4]> = self
++                .c
++                .store
++                .tri
++                .tets
++                .iter()
++                .filter(|t| !t.is_ghost() && t.v.contains(&x))
++                .map(|t| t.v)
++                .collect();
++            for v in around {
++                if self.bad(v) {
++                    self.tet_q.push(sorted4(v));
++                }
++            }
++            return;
++        }
+         let around: Vec<[u32; 4]> = self
+             .c
+             .store
+@@ -636,6 +669,9 @@ impl Driver {
+     /// A bad tet (spec step 3): its circumcentre by the walled insertion; a refused one splits what it encroaches,
+     /// subsegments first, and the tet goes back on the queue.
+     fn take_tet(&mut self, key: [u32; 4]) -> Result<(), TetError> {
++        if self.frozen {
++            return self.take_tet_frozen(key);
++        }
+         let Some(id) = self
+             .c
+             .store
+@@ -708,6 +744,7 @@ impl Driver {
+ 
+     /// One item of the queue of spec step 2: `false` when the queue is empty.
+     fn step(&mut self) -> Result<bool, TetError> {
++        self.publish();
+         if let Some(s) = self.seg_q.pop() {
+             self.seg_in.remove(&s);
+             self.take_seg(s)?;
+@@ -730,6 +767,19 @@ impl Driver {
+ 
+     /// Queue every subsegment, subfacet and bad tet of the store.
+     fn seed(&mut self) {
++        if self.frozen {
++            let bad: Vec<[u32; 4]> = self
++                .c
++                .store
++                .tri
++                .tets
++                .iter()
++                .filter(|t| !t.is_ghost() && self.bad(t.v))
++                .map(|t| sorted4(t.v))
++                .collect();
++            self.tet_q.extend(bad);
++            return;
++        }
+         let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
+         segs.sort_unstable();
+         for s in segs {
+@@ -753,6 +803,195 @@ impl Driver {
+     }
+ }
+ 
++/// Plan #2319 scratch: the node count and each tag's patch area, published by the driver at most once a second for a
++/// watcher thread. They change no decision.
++pub static NODES: AtomicUsize = AtomicUsize::new(0);
++/// Each tag's patch area (mm^2) as last published.
++pub static PATCH_AREAS: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
++static LAST_PUBLISH: Mutex<Option<Instant>> = Mutex::new(None);
++
++impl Driver {
++    /// Publish the counters when a second has passed since the last time.
++    fn publish(&self) {
++        let mut last = LAST_PUBLISH.lock().expect("publish lock");
++        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
++            return;
++        }
++        *last = Some(Instant::now());
++        NODES.store(self.c.store.tri.points.len(), Ordering::Relaxed);
++        let mut areas: BTreeMap<String, f64> = BTreeMap::new();
++        for p in &self.c.patches {
++            let a = areas.entry(p.tag.clone()).or_default();
++            for t in &p.triangles {
++                let [x, y, z] = t.map(|v| self.pt(v as u32));
++                let n = cross(sub(y, x), sub(z, x));
++                *a += 0.5 * norm(n);
++            }
++        }
++        *PATCH_AREAS.lock().expect("areas lock") = areas.into_iter().collect();
++    }
++
++    /// The frozen driver's `bad`: an exception tet or a refused tet is never bad; the size bound tests the tet's edges
++    /// that are no edge of a boundary triangle; the radius-edge ratio is over all of its edges.
++    fn bad_frozen(&self, v: [u32; 4]) -> bool {
++        if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
++            return false;
++        }
++        let p = v.map(|i| self.pt(i));
++        let (mut shortest, mut longest) = (f64::INFINITY, 0.0_f64);
++        for i in 0..4 {
++            for j in i + 1..4 {
++                let l = dist(p[i], p[j]);
++                shortest = shortest.min(l);
++                if !self.bedges.contains(&[v[i].min(v[j]), v[i].max(v[j])]) {
++                    longest = longest.max(l);
++                }
++            }
++        }
++        if self.max_edge.is_some_and(|l| longest > l) {
++            return true;
++        }
++        circumsphere(p).is_some_and(|(_, r)| r > self.bound * shortest)
++    }
++
++    /// The frozen driver's `take_tet`: a circumcentre that does not go in joins the exception by its vertices.
++    fn take_tet_frozen(&mut self, key: [u32; 4]) -> Result<(), TetError> {
++        let Some(id) = self
++            .c
++            .store
++            .tri
++            .tets
++            .iter()
++            .position(|t| !t.is_ghost() && sorted4(t.v) == key)
++        else {
++            return Ok(());
++        };
++        if !self.interior()[id] || !self.bad(key) {
++            return Ok(());
++        }
++        let Some((centre, _)) = circumsphere(key.map(|v| self.pt(v))) else {
++            return Ok(());
++        };
++        self.room()?;
++        match self.c.store.insert_walled(point(centre), id as TetId, &self.c.segs) {
++            Walled::Inserted(x) => {
++                self.interior = None;
++                self.push_around(x);
++                if self.c.store.tri.tets.iter().any(|t| sorted4(t.v) == key) {
++                    self.tet_q.push(key);
++                }
++            }
++            Walled::Coincident(_) | Walled::Refused(_) => {
++                self.refused.insert(key);
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Plan #2319: what `refine_frozen` returns: the refined mesh, the boundary the driver received (the patches after the
++/// restoring step, per tag) and the restoring step's flip count.
++#[derive(Debug, Clone)]
++pub struct Frozen {
++    /// The result; its `steiner` is empty and its boundary is `received`'s.
++    pub refined: Refined,
++    /// Per tag, the triangles of the patches the driver started from.
++    pub received: BTreeMap<String, Vec<[usize; 3]>>,
++    /// `restore`'s flips.
++    pub restore_flips: usize,
++}
++
++/// Plan #2319: `refine` with the boundary frozen (the plan's seven rules): no subsegment or subfacet is queued or
++/// split, a bad tet's circumcentre goes in as `refine` does it, a tet whose circumcentre does not go in joins the
++/// exception, and the size bound is tested on interior edges only.
++pub fn refine_frozen(
++    recovered: &Recovered,
++    bound: RadiusEdge,
++    max_edge: Option<Length>,
++    max_nodes: usize,
++) -> Result<Frozen, TetError> {
++    if let Some(l) = max_edge.map(Length::value)
++        && !(l.is_finite() && l > 0.0)
++    {
++        return Err(TetError::InvalidBound {
++            detail: format!("size bound {l} mm is not finite and positive"),
++        });
++    }
++    let nodes = recovered.mesh.nodes.len();
++    if nodes > max_nodes {
++        return Err(TetError::NodeCap { nodes, max_nodes });
++    }
++    let mut input = recovered.clone();
++    let restored = restore(&mut input.store, &mut input.patches);
++    let faces = if restored.flips == 0 {
++        rumi_validate::constrained_delaunay(&recovered.mesh)
++            .violations()
++            .len()
++    } else {
++        restored.faces
++    };
++    if faces > 0 {
++        return Err(TetError::NotDelaunay { faces });
++    }
++    let mut received: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
++    for p in &input.patches {
++        received
++            .entry(p.tag.clone())
++            .or_default()
++            .extend(p.triangles.iter().copied());
++    }
++    let mut d = Driver::new(
++        &input,
++        bound.value().value(),
++        max_edge.map(Length::value),
++        max_nodes,
++    );
++    d.frozen = true;
++    for p in &d.c.patches {
++        for t in &p.triangles {
++            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
++                d.bedges.insert([a.min(b) as u32, a.max(b) as u32]);
++            }
++        }
++    }
++    d.seed();
++    d.run()?;
++    d.finished()?;
++    let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
++    let exception: Vec<usize> = tets
++        .iter()
++        .enumerate()
++        .filter(|(_, t)| {
++            t.iter().any(|&v| d.exc_nodes.contains(&(v as u32)))
++                || d.refused.contains(&sorted4(t.map(|v| v as u32)))
++        })
++        .map(|(i, _)| i)
++        .collect();
++    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
++    for p in &d.c.patches {
++        boundary
++            .entry(p.tag.clone())
++            .or_default()
++            .extend(p.triangles.iter().copied());
++    }
++    let mesh = VolumeMesh {
++        nodes: d.c.store.tri.points.clone(),
++        regions: vec![REGION.to_string(); tets.len()],
++        tets,
++        boundary,
++        ..Default::default()
++    };
++    Ok(Frozen {
++        refined: Refined {
++            mesh,
++            steiner: d.steiner,
++            exception,
++        },
++        received,
++        restore_flips: restored.flips,
++    })
++}
++
+ /// Refine `recovered` (spec E4-08): no tet outside the exception has a radius-edge ratio above `bound`, nor, with
+ /// `max_edge`, an edge longer than it; each encroached subsegment and subfacet is split, each boundary point
+ /// reported with its tag in `Refined::steiner`.
