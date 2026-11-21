@@ -36,6 +36,12 @@ unprotected edge split its longest edge. Each point is reported with its tag, as
   Shewchuk's concentric shell for an edge between a surface node and a Steiner point, the chord midpoint otherwise;
   the last-resort protected splits (6a', 6b') and the unprotected ones follow the same rule. O3's replay oracle
   checks the shell position (an acceptance-helper change: `tests-changed-approved` on #1323).
+- Amended 2026-11-06 (the user's `split` on #1774, plan #1772, spec E4-08): `refine` (Delaunay refinement) does not freeze
+  the boundary. It splits an encroached subsegment and an encroached subfacet of a protected tag by Shewchuk's rule
+  (midpoint, concentric shell about an acute vertex; the subfacet at its circumcentre), each point reported with its
+  tag as `recover`'s are, on the input triangle and not projected onto the B-rep. A point on a subsegment between two
+  tags is reported once, under the smallest tag. The #1774 Options row that named this ADR's last-resort rule is the
+  origin: `refine` has no unprotected-first order, since it takes no `protected` list.
 - Cross-solid conformity at interfaces is still not provided: a Steiner point on a shared `opt:` face is not mirrored.
 - Revisit if a consumer needs `opt:` faces unsplit, or if E4-10 projects Steiner points onto the B-rep.
 

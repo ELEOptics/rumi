@@ -1,0 +1,1576 @@
+//! Delaunay refinement with boundary splits (spec E4-08, plan #1772): `recover`'s conforming mesh of one solid is
+//! refined until no tet has a radius-edge ratio above the bound (nor an edge over the size bound), by Shewchuk's
+//! algorithm on the store `recover` kept.
+//!
+//! The queue is the spec's step 2: encroached subsegments, then encroached subfacets, then bad tets. An item is
+//! checked when it is taken, so a stale one (a wall already split, a tet already gone, an item no longer
+//! encroached or bad) is dropped. A bad tet's circumcentre goes in by the walled insertion; a refused one splits
+//! what it encroaches (`subdivide.rs` splits the walls). Encroachment is decided in `f64` (the spec's recorded
+//! decision: it only chooses which point goes in); every topological decision is in the insertion and the flood.
+//! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
+//! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
+
+use std::collections::{BTreeMap, HashSet};
+
+use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::{Length, Point3, Ratio};
+use rumi_mesh::VolumeMesh;
+
+use crate::constrained::Walled;
+use crate::recover::{REGION, Steiner, carve};
+use crate::restore::{flatten, restore};
+use crate::subdivide::{Complex, Refused, circumcircle};
+use crate::triangulation::TetId;
+use crate::{Recovered, TetError, within_coincident};
+
+/// The radius-edge bound: a tet whose circumradius over its shortest edge is above it is bad. Above 2, the spec's
+/// termination argument (Shewchuk 1998; Cheng, Dey and Shewchuk 2012, ch. 8).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadiusEdge(Ratio);
+
+/// The spec's default bound, 2.5: strictly above 2 with a margin for the `f64` circumcentre (spec E4-08, Inputs).
+pub const DEFAULT_RADIUS_EDGE: RadiusEdge = RadiusEdge(Ratio::new(2.5));
+
+impl RadiusEdge {
+    /// The bound `bound`, or `InvalidBound` when it is not finite or not above 2: the termination argument needs a
+    /// bound above 2.
+    pub fn new(bound: Ratio) -> Result<Self, TetError> {
+        let v = bound.value();
+        if v.is_finite() && v > 2.0 {
+            Ok(RadiusEdge(bound))
+        } else {
+            Err(TetError::InvalidBound {
+                detail: format!("radius-edge bound {v} is not finite and above 2"),
+            })
+        }
+    }
+
+    /// The bound as a ratio.
+    pub fn value(self) -> Ratio {
+        self.0
+    }
+}
+
+/// A refined mesh of one solid (spec E4-08, Outputs).
+#[derive(Debug, Clone)]
+pub struct Refined {
+    /// Tet4 in region `"solid"`: the input's nodes at their indices, then every inserted point in insertion order.
+    /// Its boundary refines the input's, each triangle under the tag of the patch it refines.
+    pub mesh: VolumeMesh,
+    /// Every inserted point on the boundary, in insertion order, with its tag (spec E4-08, the Steiner tag rule).
+    pub steiner: Vec<Steiner>,
+    /// The tets the input-derived exception covers, ascending: those with a vertex at an endpoint of an acute dihedral
+    /// segment, at an acute vertex or at a point that split a subsegment of an acute dihedral segment (spec E4-08).
+    pub exception: Vec<usize>,
+}
+
+type V3 = [f64; 3];
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn xyz(p: &Point3) -> V3 {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+fn dist(a: V3, b: V3) -> f64 {
+    let d = sub(a, b);
+    dot(d, d).sqrt()
+}
+
+fn norm(a: V3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// Whether the vectors `u` and `w` form an angle below 90 degrees (spec E4-08, the exception).
+fn acute(u: V3, w: V3) -> bool {
+    dot(u, w) > PLANAR_SNAP.length().value() * norm(u).max(norm(w))
+}
+
+/// The input-derived exception's seeds (spec E4-08), from `r` alone: the nodes at an endpoint of an acute dihedral
+/// segment or at an acute vertex, and the acute dihedral segments (sorted node pairs). A segment is an outline edge of a
+/// patch; it is a feature when its faces have different tags or normals more than `MESH_ANGLE` apart (or are not two);
+/// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees; a node
+/// where two feature segments leave at an angle below 90 degrees is an acute vertex.
+fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
+    let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
+    let mut at_edge: BTreeMap<[u32; 2], Vec<(usize, [usize; 3])>> = BTreeMap::new();
+    for (i, patch) in r.patches.iter().enumerate() {
+        for &t in &patch.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let e = [a.min(b) as u32, a.max(b) as u32];
+                at_edge.entry(e).or_default().push((i, t));
+            }
+        }
+    }
+    let mut nodes = HashSet::new();
+    let mut segs = HashSet::new();
+    let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
+    for (e, inc) in &at_edge {
+        let outline = inc
+            .iter()
+            .any(|&(i, _)| inc.iter().filter(|&&(j, _)| j == i).count() == 1);
+        if !outline {
+            continue;
+        }
+        let [pa, pb] = e.map(|v| p[v as usize]);
+        let normal = |t: [usize; 3]| cross(sub(p[t[1]], p[t[0]]), sub(p[t[2]], p[t[0]]));
+        let feature = inc.len() != 2 || r.patches[inc[0].0].tag != r.patches[inc[1].0].tag || {
+            let (n1, n2) = (normal(inc[0].1), normal(inc[1].1));
+            (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1., 1.).acos() > MESH_ANGLE.radians()
+        };
+        if !feature {
+            continue;
+        }
+        leaving.entry(e[0]).or_default().push(sub(pb, pa));
+        leaving.entry(e[1]).or_default().push(sub(pa, pb));
+        if inc.len() == 2 {
+            let ax = sub(pb, pa);
+            let inward = |t: [usize; 3]| {
+                let c = t
+                    .iter()
+                    .map(|&v| v as u32)
+                    .find(|v| !e.contains(v))
+                    .expect("a third vertex");
+                let d = sub(p[c as usize], pa);
+                let k = dot(d, ax) / dot(ax, ax);
+                [0, 1, 2].map(|i| d[i] - ax[i] * k)
+            };
+            if acute(inward(inc[0].1), inward(inc[1].1)) {
+                segs.insert(*e);
+                nodes.extend(*e);
+            }
+        }
+    }
+    for (v, vs) in leaving {
+        if vs
+            .iter()
+            .enumerate()
+            .any(|(i, &u)| vs[i + 1..].iter().any(|&w| acute(u, w)))
+        {
+            nodes.insert(v);
+        }
+    }
+    (nodes, segs)
+}
+
+fn sorted3(mut t: [u32; 3]) -> [u32; 3] {
+    t.sort_unstable();
+    t
+}
+
+fn sorted4(mut t: [u32; 4]) -> [u32; 4] {
+    t.sort_unstable();
+    t
+}
+
+/// The circumcentre of tet `p` and its radius; `None` when it is flat.
+fn circumsphere([p0, p1, p2, p3]: [V3; 4]) -> Option<(V3, f64)> {
+    let (a, b, c) = (sub(p1, p0), sub(p2, p0), sub(p3, p0));
+    let det = dot(a, cross(b, c));
+    if det == 0. || !det.is_finite() {
+        return None;
+    }
+    let (bc, ca, ab) = (cross(b, c), cross(c, a), cross(a, b));
+    let (la, lb, lc) = (dot(a, a), dot(b, b), dot(c, c));
+    let to = [0, 1, 2].map(|d| (la * bc[d] + lb * ca[d] + lc * ab[d]) / (2. * det));
+    Some(([0, 1, 2].map(|d| p0[d] + to[d]), dot(to, to).sqrt()))
+}
+
+/// The tet `p`'s shortest and longest edge.
+fn edge_range(p: [V3; 4]) -> (f64, f64) {
+    let mut range = (f64::INFINITY, 0.0_f64);
+    for i in 0..4 {
+        for j in i + 1..4 {
+            let l = dist(p[i], p[j]);
+            range = (range.0.min(l), range.1.max(l));
+        }
+    }
+    range
+}
+
+/// The first of the `edges` (node pair and ends) that the segment from `g` to `c` crosses, `None` when it crosses
+/// none or meets the first at one of its ends (a node: it is shared with another subsegment, which the segment
+/// meets too, and halving either never moves the crossing).
+fn first_crossing(g: V3, c: V3, edges: &[([u32; 2], V3, V3)]) -> Option<[u32; 2]> {
+    let d = sub(c, g);
+    let mut best: Option<(f64, [u32; 2])> = None;
+    for &(s, a, b) in edges {
+        let e = sub(b, a);
+        let de = cross(d, e);
+        let n2 = dot(de, de);
+        if n2 == 0. {
+            continue;
+        }
+        let w = sub(a, g);
+        let t = dot(cross(w, e), de) / n2;
+        let u = dot(cross(w, d), de) / n2;
+        if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&u) && best.is_none_or(|(bt, _)| t < bt) {
+            best = Some((t, s));
+        }
+    }
+    let (t, s) = best?;
+    let at = point([0, 1, 2].map(|k| g[k] + t * d[k]));
+    let ends = edges.iter().find(|e| e.0 == s).map(|e| [e.1, e.2])?;
+    if ends.iter().any(|&q| within_coincident(&at, &point(q))) {
+        return None;
+    }
+    Some(s)
+}
+
+fn point(q: V3) -> Point3 {
+    Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(q[2]),
+    }
+}
+
+/// The refinement's state: the store and patches, the queues of spec step 2 and the points reported so far.
+struct Driver {
+    c: Complex,
+    bound: f64,
+    max_edge: Option<f64>,
+    max_nodes: usize,
+    steiner: Vec<Steiner>,
+    /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
+    exc_nodes: HashSet<u32>,
+    exc_segs: HashSet<[u32; 2]>,
+    seg_q: Vec<[u32; 2]>,
+    seg_in: HashSet<[u32; 2]>,
+    facet_q: Vec<[u32; 3]>,
+    facet_in: HashSet<[u32; 3]>,
+    /// Bad tets by their sorted vertices: an id changes when a cavity is refilled, the vertices never.
+    tet_q: Vec<[u32; 4]>,
+    /// Which tets are inside the solid, until the next insertion.
+    interior: Option<Vec<bool>>,
+}
+
+impl Driver {
+    /// The state before the first item: the walls and subsegments of `recovered`, nothing queued.
+    fn new(recovered: &Recovered, bound: f64, max_edge: Option<f64>, max_nodes: usize) -> Self {
+        let (exc_nodes, exc_segs) = input_exception(recovered);
+        Driver {
+            c: Complex::new(recovered),
+            exc_nodes,
+            exc_segs,
+            bound,
+            max_edge,
+            max_nodes,
+            steiner: Vec::new(),
+            seg_q: Vec::new(),
+            seg_in: HashSet::new(),
+            facet_q: Vec::new(),
+            facet_in: HashSet::new(),
+            tet_q: Vec::new(),
+            interior: None,
+        }
+    }
+
+    fn pt(&self, v: u32) -> V3 {
+        xyz(&self.c.store.tri.points[v as usize])
+    }
+
+    fn push_seg(&mut self, s: [u32; 2]) {
+        if self.seg_in.insert(s) {
+            self.seg_q.push(s);
+        }
+    }
+
+    fn push_facet(&mut self, f: [u32; 3]) {
+        if self.facet_in.insert(f) {
+            self.facet_q.push(f);
+        }
+    }
+
+    /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound. A tet of
+    /// the exception is never bad.
+    fn bad(&self, v: [u32; 4]) -> bool {
+        if v.iter().any(|x| self.exc_nodes.contains(x)) {
+            return false;
+        }
+        let p = v.map(|i| self.pt(i));
+        let (shortest, longest) = edge_range(p);
+        if self.max_edge.is_some_and(|l| longest > l) {
+            return true;
+        }
+        circumsphere(p).is_some_and(|(_, r)| r > self.bound * shortest)
+    }
+
+    /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
+    /// encroachment their new neighbours may have made.
+    fn push_around(&mut self, x: u32) {
+        let around: Vec<[u32; 4]> = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .filter(|t| !t.is_ghost() && t.v.contains(&x))
+            .map(|t| t.v)
+            .collect();
+        for v in around {
+            if self.bad(v) {
+                self.tet_q.push(sorted4(v));
+            }
+            for i in 0..4 {
+                let f = crate::flip::facet(v, i);
+                if self.c.walls.contains(&f) {
+                    self.push_facet(f);
+                }
+            }
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    let s = [v[i].min(v[j]), v[i].max(v[j])];
+                    if self.c.segs.contains(&s) {
+                        self.push_seg(s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `NodeCap` when one more point would exceed the cap.
+    fn room(&self) -> Result<(), TetError> {
+        let nodes = self.c.store.tri.points.len();
+        if nodes >= self.max_nodes {
+            return Err(TetError::NodeCap {
+                nodes: nodes + 1,
+                max_nodes: self.max_nodes,
+            });
+        }
+        Ok(())
+    }
+
+    /// A boundary point went in: report it and queue its neighbourhood.
+    fn committed(&mut self, s: Steiner) {
+        self.steiner.push(s);
+        self.interior = None;
+        // Spec E4-08 step 1: the split keeps each patch Delaunay in its plane, on the valid store it left.
+        let x = (self.c.store.tri.points.len() - 1) as u32;
+        let ring = {
+            let mut ring = HashSet::from([x]);
+            for p in &self.c.patches {
+                for t in &p.triangles {
+                    if t.contains(&(x as usize)) {
+                        ring.extend(t.iter().map(|&v| v as u32));
+                    }
+                }
+            }
+            ring
+        };
+        // The in-plane flips keep every outline, but a same-tag diagonal swap that `settle` makes (CR #1950) puts a new
+        // diagonal into two patches: the kept sets are rebuilt when anything flipped.
+        let before = self.c.patches.clone();
+        if flatten(&mut self.c.store, &mut self.c.patches, Some(ring)) > 0 {
+            #[cfg(debug_assertions)]
+            let kept = self.c.segs.clone();
+            self.c.rebuilt_after_flips(&before);
+            // No exception subsegment is remapped: a same-tag diagonal swap needs faces within `MESH_ANGLE`, and an
+            // exception edge's faces meet below 90 degrees, so the swap never removes one.
+            #[cfg(debug_assertions)]
+            assert!(
+                kept.difference(&self.c.segs)
+                    .all(|e| !self.exc_segs.contains(e))
+            );
+        }
+        self.push_around(x);
+    }
+
+    /// The finite tets that hold all of `vs`.
+    fn tets_with<'a>(&'a self, vs: &'a [u32]) -> impl Iterator<Item = [u32; 4]> + 'a {
+        self.c
+            .store
+            .tri
+            .tets
+            .iter()
+            .filter(move |t| !t.is_ghost() && vs.iter().all(|v| t.v.contains(v)))
+            .map(|t| t.v)
+    }
+
+    /// Whether a vertex of a tet on subsegment `s` lies strictly inside its diametral ball.
+    fn seg_encroached(&self, s: [u32; 2]) -> bool {
+        let [a, b] = s.map(|v| self.pt(v));
+        self.tets_with(&s)
+            .flatten()
+            .filter(|v| !s.contains(v))
+            .any(|v| {
+                let p = self.pt(v);
+                dot(sub(p, a), sub(p, b)) < 0.
+            })
+    }
+
+    /// Whether the apex of a tet on subfacet `f` lies strictly inside its equatorial ball. The ghost across a hull
+    /// subfacet has no apex.
+    fn facet_encroached(&self, f: [u32; 3]) -> bool {
+        let Some((centre, r2)) = circumcircle(f.map(|v| self.pt(v))) else {
+            return false;
+        };
+        self.tets_with(&f)
+            .flatten()
+            .filter(|v| !f.contains(v))
+            .any(|v| {
+                let d = sub(self.pt(v), centre);
+                dot(d, d) < r2
+            })
+    }
+
+    /// Which finite tets are inside the solid: not reached from a ghost across a facet that is no wall.
+    fn interior(&mut self) -> &[bool] {
+        if self.interior.is_none() {
+            let tri = &self.c.store.tri;
+            let mut outside = vec![false; tri.tets.len()];
+            let mut stack: Vec<TetId> = Vec::new();
+            for (id, t) in tri.tets.iter().enumerate() {
+                if t.is_ghost() {
+                    outside[id] = true;
+                    stack.push(id as TetId);
+                }
+            }
+            while let Some(id) = stack.pop() {
+                let t = &tri.tets[id as usize];
+                for i in 0..4 {
+                    let n = t.adj[i];
+                    if !outside[n as usize] && !self.c.walls.contains(&crate::flip::facet(t.v, i)) {
+                        outside[n as usize] = true;
+                        stack.push(n);
+                    }
+                }
+            }
+            self.interior = Some(outside.into_iter().map(|o| !o).collect());
+        }
+        self.interior.as_deref().expect("just computed")
+    }
+
+    /// Split subsegment `s` when it still is one. Whether a point went in.
+    fn split_seg(&mut self, s: [u32; 2]) -> Result<bool, TetError> {
+        if !self.c.segs.contains(&s) {
+            return Ok(false);
+        }
+        self.room()?;
+        match self.c.split_subsegment(s) {
+            Ok(st) => {
+                self.committed(st);
+                if self.exc_segs.remove(&s) {
+                    // A split of an acute dihedral segment keeps its ancestry (spec E4-08).
+                    let x = (self.c.store.tri.points.len() - 1) as u32;
+                    self.exc_nodes.insert(x);
+                    self.exc_segs.insert([s[0].min(x), s[0].max(x)]);
+                    self.exc_segs.insert([s[1].min(x), s[1].max(x)]);
+                }
+                Ok(true)
+            }
+            // The point would be on a node or no wall takes it: nothing more can be done for `s`.
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// The outline subsegment of `f`'s patch that the ray from the centroid of `f` toward its circumcentre crosses
+    /// first (spec step 5), `None` when it crosses none.
+    fn outline_crossing(&self, f: [u32; 3]) -> Option<[u32; 2]> {
+        let patch = self.c.patches.iter().find(|p| {
+            p.triangles
+                .iter()
+                .any(|&t| sorted3(t.map(|i| i as u32)) == f)
+        })?;
+        let mut uses: BTreeMap<[u32; 2], usize> = BTreeMap::new();
+        for t in &patch.triangles {
+            let t = t.map(|i| i as u32);
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *uses.entry([a.min(b), a.max(b)]).or_default() += 1;
+            }
+        }
+        let [pa, pb, pc] = f.map(|v| self.pt(v));
+        let (centre, _) = circumcircle([pa, pb, pc])?;
+        let g = [0, 1, 2].map(|d| (pa[d] + pb[d] + pc[d]) / 3.);
+        let edges: Vec<([u32; 2], V3, V3)> = uses
+            .into_iter()
+            .filter(|&(_, n)| n == 1)
+            .map(|(s, _)| (s, self.pt(s[0]), self.pt(s[1])))
+            .collect();
+        first_crossing(g, centre, &edges)
+    }
+
+    /// Whether subsegment `s` is too close to `f`'s circumcentre to be split for `f` (spec step 5, the facet-to-subsegment
+    /// ratio): the circumcentre is within `FACET_SEGMENT_RATIO` x `f`'s circumradius of `s`.
+    fn shielded(&self, f: [u32; 3], s: [u32; 2]) -> bool {
+        let Some((c, r2)) = circumcircle(f.map(|v| self.pt(v))) else {
+            return false;
+        };
+        let (a, b) = (self.pt(s[0]), self.pt(s[1]));
+        let ab = sub(b, a);
+        let len2 = dot(ab, ab);
+        let t = if len2 == 0. {
+            0.
+        } else {
+            (dot(sub(c, a), ab) / len2).clamp(0., 1.)
+        };
+        let near = [0, 1, 2].map(|d| a[d] + t * ab[d]);
+        dist(c, near) <= FACET_SEGMENT_RATIO.ratio().value() * r2.sqrt()
+    }
+
+    /// The subsegments of `hit` that `f` may split (not `shielded`).
+    fn unshielded(&self, f: [u32; 3], hit: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
+        hit.into_iter().filter(|&s| !self.shielded(f, s)).collect()
+    }
+
+    /// Split subfacet `f` (spec step 5): at its circumcentre, else the subsegments that are in the way. Whether a
+    /// point went in. `depth` bounds the walls a blocked split tries (one level).
+    fn split_facet(&mut self, f: [u32; 3], depth: usize) -> Result<bool, TetError> {
+        if !self.c.walls.contains(&f) {
+            return Ok(false);
+        }
+        self.room()?;
+        let mut any = false;
+        match self.c.split_subfacet(f) {
+            Ok(st) => {
+                self.committed(st);
+                return Ok(true);
+            }
+            Err(Refused::Subsegments(hit)) => {
+                for s in self.unshielded(f, hit) {
+                    any |= self.split_seg(s)?;
+                }
+            }
+            Err(Refused::Elsewhere) => {
+                if let Some(s) = self.outline_crossing(f) {
+                    // On a planar Delaunay patch the sliver's longest-edge midpoint is believed to lie
+                    // inside s's diametral ball, so `split_edge` is refused into s and `split_seg(s)` would do
+                    // the same: that mutant is believed equivalent here (CR #1927, quirks 2026-11-10). It
+                    // differs only where f's circumcircle is no in-plane emptiness condition (a curved patch).
+                    any = self.split_crossed(f, s)?;
+                }
+            }
+            Err(Refused::Blocked(e)) => {
+                for s in self.unshielded(f, e.subsegments) {
+                    any |= self.split_seg(s)?;
+                }
+                if !any && depth == 0 {
+                    let others = e.subfacets.into_iter().filter(|&g| g != f).collect();
+                    any |= self.split_walls(others)?;
+                }
+            }
+            Err(Refused::Coincident | Refused::Failed) => {}
+        }
+        if any {
+            self.push_facet(f);
+        }
+        Ok(any)
+    }
+
+    /// `f`'s circumcentre is beyond the outline subsegment `s`, the first its centroid's ray crosses (spec step 5).
+    /// When `s` is an edge of `f`, split it. Else `f` is a sliver whose circumcentre is far outside its patch, and halving
+    /// a subsegment it does not touch never changes it: split `f`'s longest edge instead, as an edge split (a subsegment
+    /// is split as step 4 says, an interior edge at its midpoint with both walls on it). Whether a point went in.
+    fn split_crossed(&mut self, f: [u32; 3], s: [u32; 2]) -> Result<bool, TetError> {
+        if s.iter().all(|v| f.contains(v)) {
+            return self.split_seg(s);
+        }
+        let e = [[f[0], f[1]], [f[0], f[2]], [f[1], f[2]]]
+            .into_iter()
+            .max_by(|&a, &b| {
+                let len = |[u, v]: [u32; 2]| dist(self.pt(u), self.pt(v));
+                len(a).total_cmp(&len(b))
+            })
+            .expect("three edges");
+        if self.c.segs.contains(&e) {
+            return self.split_seg(e);
+        }
+        self.room()?;
+        match self.c.split_edge(f, e) {
+            Ok(st) => {
+                self.committed(st);
+                Ok(true)
+            }
+            Err(Refused::Subsegments(hit)) => {
+                let mut any = false;
+                for h in self.unshielded(f, hit) {
+                    any |= self.split_seg(h)?;
+                }
+                Ok(any)
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Split each of the blocked set `walls` that is still a wall and that a vertex encroaches (one level deeper than the
+    /// split that was blocked): a wall that nothing encroaches is no reason to split.
+    /// Whether a point went in.
+    fn split_walls(&mut self, walls: Vec<[u32; 3]>) -> Result<bool, TetError> {
+        let mut any = false;
+        for g in walls {
+            if self.c.walls.contains(&g) && self.facet_encroached(g) {
+                any |= self.split_facet(g, 1)?;
+            }
+        }
+        Ok(any)
+    }
+
+    fn take_seg(&mut self, s: [u32; 2]) -> Result<(), TetError> {
+        if self.c.segs.contains(&s) && self.seg_encroached(s) {
+            self.split_seg(s)?;
+        }
+        Ok(())
+    }
+
+    fn take_facet(&mut self, f: [u32; 3]) -> Result<(), TetError> {
+        if self.c.walls.contains(&f) && self.facet_encroached(f) {
+            self.split_facet(f, 0)?;
+        }
+        Ok(())
+    }
+
+    /// A bad tet (spec step 3): its circumcentre by the walled insertion; a refused one splits what it encroaches,
+    /// subsegments first, and the tet goes back on the queue.
+    fn take_tet(&mut self, key: [u32; 4]) -> Result<(), TetError> {
+        let Some(id) = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .position(|t| !t.is_ghost() && sorted4(t.v) == key)
+        else {
+            return Ok(());
+        };
+        if !self.interior()[id] || !self.bad(key) {
+            return Ok(());
+        }
+        let Some((centre, _)) = circumsphere(key.map(|v| self.pt(v))) else {
+            return Ok(());
+        };
+        self.room()?;
+        let at = Point3 {
+            x: Length::new(centre[0]),
+            y: Length::new(centre[1]),
+            z: Length::new(centre[2]),
+        };
+        match self.c.store.insert_walled(at, id as TetId, &self.c.segs) {
+            Walled::Inserted(x) => {
+                self.interior = None;
+                self.push_around(x);
+                if self.c.store.tri.tets.iter().any(|t| sorted4(t.v) == key) {
+                    self.tet_q.push(key);
+                }
+            }
+            Walled::Coincident(_) => {}
+            Walled::Refused(e) => {
+                let mut any = false;
+                for s in e.subsegments {
+                    any |= self.split_seg(s)?;
+                }
+                if !any {
+                    for f in e.subfacets {
+                        any |= self.split_facet(f, 0)?;
+                    }
+                }
+                if any {
+                    self.tet_q.push(key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The queue's own correctness is the termination argument, so it must not fail silently: `InvalidSurface` when an
+    /// interior tet is still bad (above the radius-edge or the size bound) after the queue is empty.
+    fn finished(&mut self) -> Result<(), TetError> {
+        let inside = self.interior().to_vec();
+        let left = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .enumerate()
+            .find(|&(id, t)| !t.is_ghost() && inside[id] && self.bad(t.v))
+            .map(|(_, t)| sorted4(t.v));
+        match left {
+            Some(v) => Err(TetError::InvalidSurface {
+                detail: format!("refinement ended with the bad interior tet {v:?} left"),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// One item of the queue of spec step 2: `false` when the queue is empty.
+    fn step(&mut self) -> Result<bool, TetError> {
+        if let Some(s) = self.seg_q.pop() {
+            self.seg_in.remove(&s);
+            self.take_seg(s)?;
+        } else if let Some(f) = self.facet_q.pop() {
+            self.facet_in.remove(&f);
+            self.take_facet(f)?;
+        } else if let Some(t) = self.tet_q.pop() {
+            self.take_tet(t)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// The queue of spec step 2 until it is empty.
+    fn run(&mut self) -> Result<(), TetError> {
+        while self.step()? {}
+        Ok(())
+    }
+
+    /// Queue every subsegment, subfacet and bad tet of the store.
+    fn seed(&mut self) {
+        let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
+        segs.sort_unstable();
+        for s in segs {
+            self.push_seg(s);
+        }
+        let mut walls: Vec<[u32; 3]> = self.c.walls.iter().copied().collect();
+        walls.sort_unstable();
+        for f in walls {
+            self.push_facet(f);
+        }
+        let bad: Vec<[u32; 4]> = self
+            .c
+            .store
+            .tri
+            .tets
+            .iter()
+            .filter(|t| !t.is_ghost() && self.bad(t.v))
+            .map(|t| sorted4(t.v))
+            .collect();
+        self.tet_q.extend(bad);
+    }
+}
+
+/// Refine `recovered` (spec E4-08): no tet outside the exception has a radius-edge ratio above `bound`, nor, with
+/// `max_edge`, an edge longer than it; each encroached subsegment and subfacet is split, each boundary point
+/// reported with its tag in `Refined::steiner`.
+///
+/// `max_nodes` caps the result's node count, the input's included: `NodeCap` when the input is over it or the next
+/// point would exceed it, with no partial mesh. `NotDelaunay` when the input has interior faces that are not
+/// locally Delaunay and the restoring step cannot flip away. `InvalidBound` when `max_edge` is not finite and
+/// positive. `InvalidSurface` when an interior tet is still bad once the queue is empty.
+pub fn refine(
+    recovered: &Recovered,
+    bound: RadiusEdge,
+    max_edge: Option<Length>,
+    max_nodes: usize,
+) -> Result<Refined, TetError> {
+    if let Some(l) = max_edge.map(Length::value)
+        && !(l.is_finite() && l > 0.0)
+    {
+        return Err(TetError::InvalidBound {
+            detail: format!("size bound {l} mm is not finite and positive"),
+        });
+    }
+    let nodes = recovered.mesh.nodes.len();
+    if nodes > max_nodes {
+        return Err(TetError::NodeCap { nodes, max_nodes });
+    }
+    let mut input = recovered.clone();
+    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches. When it flipped nothing the
+    // input mesh's own count stands: the store has nothing to say about a mesh that disagrees with it.
+    let restored = restore(&mut input.store, &mut input.patches);
+    let faces = if restored.flips == 0 {
+        rumi_validate::constrained_delaunay(&recovered.mesh)
+            .violations()
+            .len()
+    } else {
+        restored.faces
+    };
+    if faces > 0 {
+        return Err(TetError::NotDelaunay { faces });
+    }
+    // The driver starts from the restored store: its subsegments and shells follow a wall swap.
+    let mut d = Driver::new(
+        &input,
+        bound.value().value(),
+        max_edge.map(Length::value),
+        max_nodes,
+    );
+    d.seed();
+    d.run()?;
+    d.finished()?;
+    let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
+    let exception: Vec<usize> = tets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.iter().any(|&v| d.exc_nodes.contains(&(v as u32))))
+        .map(|(i, _)| i)
+        .collect();
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for p in &d.c.patches {
+        boundary
+            .entry(p.tag.clone())
+            .or_default()
+            .extend(p.triangles.iter().copied());
+    }
+    let mesh = VolumeMesh {
+        nodes: d.c.store.tri.points.clone(),
+        regions: vec![REGION.to_string(); tets.len()],
+        tets,
+        boundary,
+        ..Default::default()
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = mesh.validate();
+        assert!(report.is_pass(), "refined mesh check: {report}");
+        let delaunay = rumi_validate::constrained_delaunay(&mesh);
+        assert!(delaunay.is_pass(), "refined mesh not Delaunay: {delaunay}");
+    }
+    Ok(Refined {
+        mesh,
+        steiner: d.steiner,
+        exception,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recover::recover;
+    use rumi_mesh::SurfaceMesh;
+    use rumi_predicates::{Orientation, orient3d};
+
+    fn pt(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// The regular tetrahedron on four corners of a cube, edge 2 sqrt(2), each face a tag of its own, wound outward.
+    fn regular_tet() -> SurfaceMesh {
+        let nodes = [(1., 1., 1.), (1., -1., -1.), (-1., 1., -1.), (-1., -1., 1.)];
+        let faces = [(0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 3, 1), (1, 2, 3, 0)];
+        let boundary = faces
+            .iter()
+            .map(|&(a, b, c, apex)| {
+                let [pa, pb, pc, pd] = [a, b, c, apex].map(|i| nodes[i]);
+                let (pa, pb, pc, pd) = (
+                    pt(pa.0, pa.1, pa.2),
+                    pt(pb.0, pb.1, pb.2),
+                    pt(pc.0, pc.1, pc.2),
+                    pt(pd.0, pd.1, pd.2),
+                );
+                // The apex is on the inner side: `Negative` against the outward winding (as `carve` reads it).
+                let t = if orient3d(pa, pb, pc, pd) == Orientation::Negative {
+                    [a, b, c]
+                } else {
+                    [a, c, b]
+                };
+                (format!("f{apex}"), vec![t])
+            })
+            .collect();
+        SurfaceMesh {
+            nodes: nodes.iter().map(|&(x, y, z)| pt(x, y, z)).collect(),
+            boundary,
+            shells: vec![(0..4).map(|i| format!("f{i}")).collect()],
+            genus: vec![0],
+        }
+    }
+
+    /// The prism over the counter-clockwise `ring` (z from 0 to `height`): nodes 0..n the bottom ring, n..2n the top, a face
+    /// tag each for the bottom, the top and every side, wound outward. The ring must be convex.
+    fn prism_of(ring: &[(f64, f64)], height: f64) -> SurfaceMesh {
+        let n = ring.len();
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, height)));
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        boundary.insert(
+            "bottom".to_string(),
+            (1..n - 1).map(|i| [0, i + 1, i]).collect(),
+        );
+        boundary.insert(
+            "top".to_string(),
+            (1..n - 1).map(|i| [n, n + i, n + i + 1]).collect(),
+        );
+        for i in 0..n {
+            let j = (i + 1) % n;
+            boundary.insert(format!("side{i}"), vec![[i, j, j + n], [i, j + n, i + n]]);
+        }
+        let shells = vec![boundary.keys().cloned().collect()];
+        SurfaceMesh {
+            nodes,
+            boundary,
+            shells,
+            genus: vec![0],
+        }
+    }
+
+    /// The box `x` by `y` by `z` mm at the origin, a tag to each face: every dihedral is 90 degrees.
+    fn box_of(x: f64, y: f64, z: f64) -> SurfaceMesh {
+        prism_of(&[(0., 0.), (x, 0.), (x, y), (0., y)], z)
+    }
+
+    // oracle: closed-form every dihedral of a box is 90 degrees, which is not below the spec's 90 degrees, so no segment
+    // is acute and the exception is empty (as on the bar)
+    #[test]
+    fn the_exception_is_empty_on_a_box() {
+        let r = recover(&box_of(10., 10., 100.), &[]).expect("the box recovers");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 10_000).expect("it refines");
+        assert!(refined.exception.is_empty());
+    }
+
+    // oracle: closed-form the right trapezoid (0, 0), (4, 0), (4, 3), (sqrt(3), 3) has 60 degrees at (0, 0) and 120, 90, 90
+    // at the others, so the only acute dihedral segment is the prism edge on (0, 0): nodes 0 and 4. The exception is the
+    // tets with a vertex there.
+    #[test]
+    fn the_exception_holds_the_tets_on_a_sixty_degree_edge() {
+        let ring = [(0., 0.), (4., 0.), (4., 3.), (3f64.sqrt(), 3.)];
+        let r = recover(&prism_of(&ring, 5.), &[]).expect("the prism recovers");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 10_000).expect("it refines");
+        let on_edge: Vec<usize> = refined
+            .mesh
+            .tets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.contains(&0) || t.contains(&4))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!on_edge.is_empty());
+        assert_eq!(refined.exception, on_edge);
+    }
+
+    // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound of 1.5 mm under the box's
+    // 2 mm edges forces points, and the refined mesh must still pass both (a debug build panics otherwise)
+    #[test]
+    fn a_refined_box_passes_the_debug_hook() {
+        let r = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let refined =
+            refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.5)), 10_000).expect("it refines");
+        assert!(!refined.steiner.is_empty());
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
+    }
+
+    // oracle: closed-form the cap is checked before a point goes in; the box's 8 nodes at a cap of 8 admit none, and its
+    // edges (2 mm and the face diagonals) are over 1 mm
+    #[test]
+    fn a_box_point_over_the_cap_is_node_cap() {
+        let r = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), 8).unwrap_err();
+        assert_eq!(
+            e,
+            TetError::NodeCap {
+                nodes: 9,
+                max_nodes: 8
+            }
+        );
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 7).unwrap_err();
+        assert_eq!(
+            e,
+            TetError::NodeCap {
+                nodes: 8,
+                max_nodes: 7
+            }
+        );
+    }
+
+    // oracle: closed-form the regular tetrahedron's circumradius over its edge is sqrt(6)/4 = 0.61, under any bound
+    // above 2; no face's equatorial ball and no edge's diametral ball holds the opposite vertices
+    #[test]
+    fn a_regular_tet_needs_no_point() {
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 4).expect("it refines");
+        assert_eq!(refined.mesh.nodes, r.mesh.nodes);
+        assert_eq!(refined.mesh.tets.len(), 1);
+        assert!(refined.steiner.is_empty());
+        assert_eq!(refined.exception, [0]);
+    }
+
+    // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound under the edge
+    // 2 sqrt(2) forces points, and the refined mesh must still pass both (a debug build panics otherwise)
+    #[test]
+    fn a_refined_tet_passes_the_debug_hook() {
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        let refined =
+            refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.5)), 10_000).expect("it refines");
+        assert!(refined.steiner.is_empty());
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
+    }
+
+    // oracle: closed-form the cap is checked before a point goes in; 4 nodes at a cap of 4 admit none, and the
+    // edge 2 sqrt(2) is over 1 mm
+    #[test]
+    fn a_point_over_the_cap_is_node_cap() {
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        assert!(refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), 4).is_ok());
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 3).unwrap_err();
+        assert_eq!(
+            e,
+            TetError::NodeCap {
+                nodes: 4,
+                max_nodes: 3
+            }
+        );
+    }
+
+    // oracle: closed-form V's bipyramid (rumi-validate/tests/delaunay.rs): the circumsphere of the upper tet
+    // contains the lower apex, so the pair's shared face is not locally Delaunay and no wall protects it
+    #[test]
+    fn a_non_delaunay_pair_is_not_delaunay() {
+        let nodes = vec![
+            pt(2., 0., 0.),
+            pt(-1., 2., 0.),
+            pt(-1., -2., 0.),
+            pt(0., 0., 1.),
+            pt(0., 0., -1.),
+        ];
+        let tets = vec![[0, 1, 2, 3], [0, 2, 1, 4]];
+        for t in &tets {
+            let [a, b, c, d] = t.map(|i| nodes[i]);
+            assert_eq!(orient3d(a, b, c, d), Orientation::Positive);
+        }
+        let mut r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        r.mesh = VolumeMesh {
+            regions: vec![REGION.to_string(); tets.len()],
+            nodes,
+            tets,
+            ..Default::default()
+        };
+        let e = refine(&r, DEFAULT_RADIUS_EDGE, None, 100).unwrap_err();
+        assert_eq!(e, TetError::NotDelaunay { faces: 1 });
+    }
+
+    /// V's bipyramid as a closed surface, one tag per face, wound outward: nodes 0..3 the equator, 3 the top apex, 4 the
+    /// bottom apex.
+    fn bipyramid() -> SurfaceMesh {
+        let nodes = vec![
+            pt(2., 0., 0.),
+            pt(-1., 2., 0.),
+            pt(-1., -2., 0.),
+            pt(0., 0., 1.),
+            pt(0., 0., -1.),
+        ];
+        let faces = [
+            [0, 1, 3],
+            [1, 2, 3],
+            [2, 0, 3],
+            [1, 0, 4],
+            [2, 1, 4],
+            [0, 2, 4],
+        ];
+        SurfaceMesh {
+            nodes,
+            boundary: faces
+                .iter()
+                .enumerate()
+                .map(|(i, &f)| (format!("f{i}"), vec![f]))
+                .collect(),
+            shells: vec![(0..6).map(|i| format!("f{i}")).collect()],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form V's bipyramid (rumi-validate/tests/delaunay.rs): the pair of tets on the equator is not
+    // Delaunay (the upper circumsphere holds the lower apex) and the triple around the axis 3-4 is; the 6 faces are
+    // walls, so the one flip that restores it is the 2-3 on the equator's face, and the triple refines
+    #[test]
+    fn a_non_delaunay_pair_is_restored_and_refines() {
+        let mut r = recover(&bipyramid(), &[]).expect("the bipyramid recovers");
+        assert_eq!(r.mesh.tets.len(), 3, "the Delaunay triple");
+        // The pair: the 3-2 flip on the axis.
+        let start = r.store.tri.find_edge(3, 4).expect("the axis is an edge");
+        assert!(r.store.tri.flip32(start, 3, 4));
+        r.mesh.tets = crate::recover::carve(&r.store.tri, &r.store.tris).expect("it carves");
+        r.mesh.regions = vec![REGION.to_string(); r.mesh.tets.len()];
+        assert_eq!(r.mesh.tets.len(), 2);
+        assert_eq!(
+            rumi_validate::constrained_delaunay(&r.mesh)
+                .violations()
+                .len(),
+            1
+        );
+        let mut store = r.store.clone();
+        let mut patches = r.patches.clone();
+        assert_eq!(
+            crate::restore::restore(&mut store, &mut patches),
+            crate::restore::Restored { flips: 1, faces: 0 }
+        );
+        assert_eq!(store.tri.live_count(), 3);
+        assert_eq!(patches, r.patches, "no wall changed");
+        let refined = refine(&r, DEFAULT_RADIUS_EDGE, None, 100).expect("the triple refines");
+        assert!(rumi_validate::constrained_delaunay(&refined.mesh).is_pass());
+    }
+
+    // oracle: spec E4-08 Errors: a bound at most 2 or not finite, a non-positive or non-finite size bound
+    #[test]
+    fn invalid_bounds_are_refused() {
+        for v in [2.0, 1.0, f64::NAN, f64::INFINITY] {
+            let e = RadiusEdge::new(Ratio::new(v)).unwrap_err();
+            assert!(matches!(e, TetError::InvalidBound { .. }), "{v}: {e:?}");
+        }
+        assert_eq!(
+            RadiusEdge::new(Ratio::new(3.0)).map(|b| b.value().value()),
+            Ok(3.0)
+        );
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        for l in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let e = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(l)), 100).unwrap_err();
+            assert!(matches!(e, TetError::InvalidBound { .. }), "{l}: {e:?}");
+        }
+    }
+
+    fn driver(r: &crate::Recovered) -> Driver {
+        Driver::new(r, DEFAULT_RADIUS_EDGE.value().value(), None, 1000)
+    }
+
+    /// A 40 x 40 x 10 mm slab on an octagonal outline (a node every 20 mm). Its top face is given a sliver (14, 20),
+    /// (24, 20), (19, 20.2), but `recover` flips it away: the recovered top is Delaunay, with no sliver and no ray that
+    /// leaves its patch; the bottom is a fan from its centre. A sliver that survives recovery is `pinned()`.
+    fn slab() -> SurfaceMesh {
+        slab_of(10.)
+    }
+
+    /// `slab`, `height` mm thick.
+    fn slab_of(height: f64) -> SurfaceMesh {
+        let ring = [
+            (0., 0.),
+            (20., 0.),
+            (40., 0.),
+            (40., 20.),
+            (40., 40.),
+            (20., 40.),
+            (0., 40.),
+            (0., 20.),
+        ];
+        // Nodes: the ring at z = 0 (0..8), the ring at z = 10 (8..16), the bottom centre (16), the sliver's corners (17..20).
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, height)));
+        nodes.push(pt(20., 20., 0.));
+        nodes.extend([(14., 20.), (24., 20.), (19., 20.2)].map(|(x, y)| pt(x, y, height)));
+        let b = |i: usize| i + 8;
+        let (q1, q2, q3) = (17, 18, 19);
+        let top = [
+            [b(0), b(1), q1],
+            [b(1), q2, q1],
+            [b(1), b(2), q2],
+            [b(2), b(3), q2],
+            [b(3), q3, q2],
+            [b(3), b(4), q3],
+            [b(4), b(5), q3],
+            [b(5), q1, q3],
+            [b(5), b(6), q1],
+            [b(6), b(7), q1],
+            [b(7), b(0), q1],
+            [q1, q2, q3],
+        ]
+        .map(|t| {
+            let [a, bb, c] = t.map(|i| xy(&nodes[i]));
+            if (bb.0 - a.0) * (c.1 - a.1) - (bb.1 - a.1) * (c.0 - a.0) > 0. {
+                t
+            } else {
+                [t[0], t[2], t[1]]
+            }
+        });
+        let bottom: Vec<[usize; 3]> = (0..8).map(|i| [16, (i + 1) % 8, i]).collect();
+        let mut side = Vec::new();
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            side.push([i, j, j + 8]);
+            side.push([i, j + 8, i + 8]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), top.to_vec()),
+                ("bottom".to_string(), bottom),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec![
+                "top".to_string(),
+                "bottom".to_string(),
+                "side".to_string(),
+            ]],
+            genus: vec![0],
+        }
+    }
+
+    fn xy(q: &Point3) -> (f64, f64) {
+        (q.x.value(), q.y.value())
+    }
+
+    /// The patch triangle of `tag` whose nodes are at these (x, y).
+    fn triangle_at(r: &crate::Recovered, tag: &str, at: [(f64, f64); 3]) -> [u32; 3] {
+        let patch = r.patches.iter().find(|p| p.tag == tag).expect("a patch");
+        patch
+            .triangles
+            .iter()
+            .map(|t| sorted3(t.map(|i| i as u32)))
+            .find(|t| {
+                at.iter()
+                    .all(|&a| t.iter().any(|&v| xy(&r.mesh.nodes[v as usize]) == a))
+            })
+            .expect("the triangle")
+    }
+
+    // oracle: closed-form: the sliver (20, 0), (24, 20), (19, 20.2) has its longest edge (20, 0)-(24, 20), an interior edge
+    // of the top face, with midpoint (22, 10, 10). When the ray from its centroid crosses the outline subsegment
+    // (40, 20)-(40, 40), which is not an edge of the sliver, the sliver's longest edge is split there (an edge split, in
+    // the sliver and its neighbour), not the subsegment it does not touch.
+    #[test]
+    fn a_sliver_whose_ray_crosses_a_subsegment_that_is_not_its_edge_splits_its_longest_edge() {
+        let s = slab();
+        let r = recover(&s, &[]).expect("the slab recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
+        let crossed = [11, 12]; // the outline subsegment (40, 20)-(40, 40) at z = 10
+        let segs = d.c.segs.clone();
+        assert!(!f.contains(&crossed[0]) || !f.contains(&crossed[1]));
+        assert!(d.split_crossed(f, crossed).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].at, pt(22., 10., 10.));
+        assert_eq!(d.steiner[0].tag, "top");
+        assert!(
+            segs.iter().all(|s| d.c.segs.contains(s)),
+            "a subsegment was split"
+        );
+    }
+
+    // oracle: property: the kept sets are what a rebuild from the patches and the walls gives. The slab's outline
+    // subsegments are split, then the subfacets (circumcentre, then edge splits), and after each split the subsegments
+    // `Driver` keeps equal `Complex::subsegments` and its wall set equals every triangle of the store.
+    #[test]
+    fn the_kept_subsegment_and_wall_sets_equal_a_rebuild_after_boundary_splits() {
+        let r = recover(&slab(), &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let rebuilt = |d: &Driver| -> HashSet<[u32; 3]> {
+            d.c.store.tris.iter().map(|&t| sorted3(t)).collect()
+        };
+        let mut segs: Vec<[u32; 2]> = d.c.segs.iter().copied().collect();
+        segs.sort_unstable();
+        let mut splits = 0;
+        for s in segs.into_iter().step_by(3).take(5) {
+            splits += usize::from(d.split_seg(s).expect("it splits"));
+            assert_eq!(d.c.segs, d.c.subsegments());
+            assert_eq!(d.c.walls, rebuilt(&d));
+        }
+        for _ in 0..6 {
+            let mut walls: Vec<[u32; 3]> = d.c.walls.iter().copied().collect();
+            walls.sort_unstable();
+            let f = walls[walls.len() / 2];
+            splits += usize::from(d.split_facet(f, 1).expect("it splits"));
+            assert_eq!(d.c.segs, d.c.subsegments());
+            assert_eq!(d.c.walls, rebuilt(&d));
+        }
+        assert!(splits >= 6, "the fixture splits {splits} times");
+    }
+
+    fn pinned() -> SurfaceMesh {
+        pinned_at(0.3)
+    }
+
+    /// `pinned`, with the apex of the sliver at height `h`.
+    fn pinned_at(h: f64) -> SurfaceMesh {
+        let ring = [(-8., -0.1), (10., 0.), (5., h), (0., 0.)];
+        let mut nodes: Vec<Point3> = ring.iter().map(|&(x, y)| pt(x, y, 0.)).collect();
+        nodes.extend(ring.iter().map(|&(x, y)| pt(x, y, 10.)));
+        let mut side = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            side.push([i, j, j + 4]);
+            side.push([i, j + 4, i + 4]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), vec![[7, 5, 6], [7, 4, 5]]),
+                ("bottom".to_string(), vec![[0, 3, 1], [1, 3, 2]]),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec![
+                "top".to_string(),
+                "bottom".to_string(),
+                "side".to_string(),
+            ]],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: closed-form: ABC = (0, 0), (10, 0), (5, 0.3) has its longest edge AB, an interior edge of the top face with
+    // midpoint M = (5, 0, 10). Its circumcentre (5, -41.5) lies beyond BD = (10, 0)-(-8, -0.1), an outline subsegment
+    // that is not an edge of ABC and that the ray from its centroid crosses first. M is inside the diametral ball of BD
+    // (centre (1, -0.05), radius 9.0, distance 4.0), so the edge split is refused for that subsegment, which is split at
+    // (1, -0.05, 10) instead.
+    #[test]
+    fn a_recovered_sliver_reaches_the_non_edge_split_through_outline_crossing() {
+        let r = recover(&pinned(), &[]).expect("the prism recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(0., 0.), (10., 0.), (5., 0.3)]);
+        let s = d.outline_crossing(f).expect("the ray leaves the patch");
+        assert!(
+            !s.iter().all(|v| f.contains(v)),
+            "{s:?} is an edge of {f:?}"
+        );
+        assert!(d.split_facet(f, 0).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].at, pt(1., -0.05, 10.));
+        assert_eq!(d.steiner[0].tag, "side");
+    }
+
+    // oracle: closed-form: ABC = (0, 0), (10, 0), (5, 3) has its circumcentre (5, -8/3) and circumradius 17/3, so the
+    // circumcentre is 2.65 mm from the subsegment BD = (10, 0)-(-8, -0.1), under FACET_SEGMENT_RATIO x 17/3 = 4.0:
+    // the edge split's refusal into BD does not split BD. With the apex at 0.3 the circumcentre is 41.4 from BD,
+    // over the bound (41.5 x ratio = 29.3), and BD splits (the test above).
+    #[test]
+    fn a_circumcentre_within_the_ratio_of_a_subsegment_does_not_split_it() {
+        let r = recover(&pinned_at(3.), &[]).expect("the prism recovers");
+        assert!(r.steiner.is_empty(), "the fixture needs no Steiner point");
+        let mut d = driver(&r);
+        let f = triangle_at(&r, "top", [(0., 0.), (10., 0.), (5., 3.)]);
+        let before = d.c.store.tri.points.len();
+        assert!(!d.split_facet(f, 0).expect("it is refused"));
+        assert_eq!(d.c.store.tri.points.len(), before);
+        assert!(d.steiner.is_empty());
+    }
+
+    // oracle: closed-form: the slab's recovered faces are Delaunay in the plane, so no vertex is in the equatorial ball of
+    // any wall (no tet has an apex inside one); a blocked set of such walls (what the unseen fallback of the on-wall
+    // insertion makes of every wall in a cavity) splits none of them.
+    #[test]
+    fn a_blocked_split_splits_only_the_walls_the_point_encroaches() {
+        let s = slab();
+        let r = recover(&s, &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let mut walls: Vec<[u32; 3]> = d.c.walls.iter().copied().collect();
+        walls.sort_unstable();
+        assert!(walls.iter().all(|&f| !d.facet_encroached(f)));
+        let before = d.c.store.tri.points.len();
+        assert!(!d.split_walls(walls).expect("it splits none"));
+        assert_eq!(d.c.store.tri.points.len(), before);
+        assert!(d.steiner.is_empty());
+    }
+
+    // oracle: closed-form: in a 1 mm slab, the top triangle (20, 0), (24, 20), (19, 20.2) spans about 20 mm, so the bottom
+    // vertices lie inside its equatorial ball (radius over 10 mm, 1 mm off its plane); the top triangle (20, 40),
+    // (24, 20), (19, 20.2) beside it has none. A blocked set of both splits the first only: one Steiner point, on the
+    // top face at z = 1.
+    #[test]
+    fn a_blocked_split_encroaching_one_of_two_walls_splits_that_one() {
+        let r = recover(&slab_of(1.), &[]).expect("the slab recovers");
+        let mut d = driver(&r);
+        let hit = triangle_at(&r, "top", [(20., 0.), (24., 20.), (19., 20.2)]);
+        let spared = triangle_at(&r, "top", [(20., 40.), (24., 20.), (19., 20.2)]);
+        assert!(d.c.walls.contains(&hit) && d.facet_encroached(hit));
+        assert!(d.c.walls.contains(&spared) && !d.facet_encroached(spared));
+        assert!(d.split_walls(vec![hit, spared]).expect("it splits"));
+        assert_eq!(d.steiner.len(), 1);
+        assert_eq!(d.steiner[0].tag, "top");
+        assert_eq!(d.steiner[0].at.z, Length::new(1.));
+        assert!(!d.c.walls.contains(&hit));
+        assert!(d.c.walls.contains(&spared));
+    }
+
+    // oracle: closed-form: the square (0, 0), (4, 0), (4, 4), (0, 4): the segment from (2, 2) to (6, 6) leaves it exactly at
+    // the corner (4, 4), where it meets both subsegments that end there (no first crossing, so none); the segment from
+    // (2, 1) to (6, 1) crosses the edge x = 4 at (4, 1).
+    #[test]
+    fn a_ray_through_an_outline_node_crosses_no_subsegment() {
+        let corners = [[0., 0., 0.], [4., 0., 0.], [4., 4., 0.], [0., 4., 0.]];
+        let edges: Vec<([u32; 2], V3, V3)> = (0..4)
+            .map(|i| {
+                let j = (i + 1) % 4;
+                ([i as u32, j as u32], corners[i], corners[j])
+            })
+            .collect();
+        assert_eq!(first_crossing([2., 2., 0.], [6., 6., 0.], &edges), None);
+        assert_eq!(
+            first_crossing([2., 1., 0.], [6., 1., 0.], &edges),
+            Some([1, 2])
+        );
+    }
+
+    // oracle: closed-form: the 2 mm box's edges are 2 mm and its faces' diagonals 2 sqrt(2): over a 1 mm size bound its
+    // tets are bad (its dihedrals are 90 degrees, so its exception is empty), so a driver that has run nothing is not
+    // finished; the regular tetrahedron (all-exception under the spec's rule) is, with a 1 mm bound too; with no size
+    // bound (ratio 0.61 under the bound) it is
+    #[test]
+    fn the_final_check_refuses_a_result_with_a_bad_interior_tet() {
+        let b = recover(&box_of(2., 2., 2.), &[]).expect("the box recovers");
+        let mut d = Driver::new(&b, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
+        assert!(matches!(d.finished(), Err(TetError::InvalidSurface { .. })));
+        let r = recover(&regular_tet(), &[]).expect("the tetrahedron recovers");
+        let mut d = Driver::new(&r, DEFAULT_RADIUS_EDGE.value().value(), Some(1.0), 1000);
+        assert_eq!(d.finished(), Ok(()));
+        assert_eq!(driver(&r).finished(), Ok(()));
+    }
+
+    // oracle: closed-form: the hex prism's ring (+-10, 0), (+-5, +-8.75) is dyadic, so every midpoint is exact; a debug run
+    // of the queue used to panic on `orient3d`'s precondition at 89 nodes (an on-wall split of a rounding-flat sliver
+    // built an inverted tet, CR #2009). Now that split is refused and diverted, so it refines to 120 nodes and every
+    // finite tet of the store stays positive after each split.
+    #[test]
+    fn the_exact_hex_prism_refines_past_89_nodes_with_every_tet_positive() {
+        let ring = [
+            (10.0, 0.0),
+            (5.0, 8.75),
+            (-5.0, 8.75),
+            (-10.0, 0.0),
+            (-5.0, -8.75),
+            (5.0, -8.75),
+        ];
+        let r = recover(&prism_of(&ring, 10.), &[]).expect("the hex prism recovers");
+        let mut input = r.clone();
+        restore(&mut input.store, &mut input.patches);
+        let mut d = Driver::new(&input, DEFAULT_RADIUS_EDGE.value().value(), Some(5.), 2000);
+        d.seed();
+        while d.c.store.tri.points.len() < 120 && d.step().expect("the prism refines") {
+            let tri = &d.c.store.tri;
+            for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
+                let [a, b, c, e] = t.v.map(|i| tri.points[i as usize]);
+                assert_eq!(orient3d(a, b, c, e), Orientation::Positive, "{:?}", t.v);
+            }
+        }
+        assert!(d.c.store.tri.points.len() >= 120);
+    }
+
+    // oracle: closed-form a patch is a set of distinct triangles, so no two of its triangles share a node triple. On the
+    // exact hex prism the first `flatten` after the Steiner node 63 flipped a patch edge whose quad was reflex at 63 and
+    // wrote a reversed copy of a triangle beside it (#2141); a flip only of a strictly convex quad cannot.
+    #[test]
+    fn a_flatten_flip_never_duplicates_a_patch_triangle_on_the_exact_hex_prism() {
+        let ring = [
+            (10.0, 0.0),
+            (5.0, 8.75),
+            (-5.0, 8.75),
+            (-10.0, 0.0),
+            (-5.0, -8.75),
+            (5.0, -8.75),
+        ];
+        let r = recover(&prism_of(&ring, 10.), &[]).expect("the hex prism recovers");
+        let mut input = r.clone();
+        restore(&mut input.store, &mut input.patches);
+        let mut d = Driver::new(&input, DEFAULT_RADIUS_EDGE.value().value(), Some(5.), 2000);
+        d.seed();
+        while d.c.store.tri.points.len() < 100 && d.step().expect("the prism refines") {
+            for p in &d.c.patches {
+                let keys: HashSet<[u32; 3]> = p
+                    .triangles
+                    .iter()
+                    .map(|t| sorted3(t.map(|v| v as u32)))
+                    .collect();
+                assert_eq!(
+                    keys.len(),
+                    p.triangles.len(),
+                    "patch {} has a duplicate triangle",
+                    p.tag
+                );
+            }
+        }
+    }
+
+    /// A prism over the quadrilateral (0, 0), (10, 0), (9, 4), (1, 3) mm, 1 mm high. Its bottom is two single-triangle
+    /// patches of one tag on the diagonal 0-2, with the corner 2 at z = 0.05 so the quad is bent (the bottom hull's
+    /// diagonal is 1-3); its top is two triangles on the diagonal 4-6 and its sides are one patch.
+    fn bent_prism() -> SurfaceMesh {
+        let q = [(0., 0.), (10., 0.), (9., 4.), (1., 3.)];
+        let mut nodes: Vec<Point3> = q
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| pt(x, y, if i == 2 { 0.05 } else { 0. }))
+            .collect();
+        nodes.extend(q.iter().map(|&(x, y)| pt(x, y, 1.)));
+        let mut side = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            side.push([i, j, j + 4]);
+            side.push([i, j + 4, i + 4]);
+        }
+        SurfaceMesh {
+            nodes,
+            boundary: [
+                ("top".to_string(), vec![[4, 5, 6], [4, 6, 7]]),
+                ("bottom".to_string(), vec![[0, 2, 1], [0, 3, 2]]),
+                ("side".to_string(), side),
+            ]
+            .into(),
+            shells: vec![vec!["top".into(), "bottom".into(), "side".into()]],
+            genus: vec![0],
+        }
+    }
+
+    // oracle: property: CR #1950's same-tag diagonal swap (restore.rs) changes a patch outline, so a `flatten` that
+    // swaps one leaves the kept sets stale unless they are rebuilt. `recover` leaves the bent bottom's two walls on the
+    // diagonal 0-2 with one face that is not locally Delaunay; the split of the side edge 0-4 makes `flatten` flip in
+    // the top, whose `settle` swaps the bottom's diagonal to 1-3. The subsegments equal a rebuild, the exception's
+    // subsegments are among them, and the planes of the two swapped patches are those of their new triangles.
+    #[test]
+    fn the_kept_sets_equal_a_rebuild_after_a_same_tag_diagonal_swap() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        let bottom: Vec<usize> = (0..d.c.patches.len())
+            .filter(|&i| d.c.patches[i].tag == "bottom")
+            .collect();
+        let has = |d: &Driver, e: [u32; 2]| d.c.subsegments().contains(&e);
+        assert!(has(&d, [0, 2]) && !has(&d, [1, 3]), "the diagonal 0-2");
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(
+            has(&d, [1, 3]) && !has(&d, [0, 2]),
+            "the fixture's flatten swaps the bottom's diagonal"
+        );
+        assert_eq!(d.c.segs, d.c.subsegments());
+        assert!(d.exc_segs.is_subset(&d.c.segs));
+        for i in bottom {
+            assert_eq!(d.c.planes[i], d.c.input_plane(i));
+        }
+    }
+
+    // oracle: property: a same-tag diagonal swap in `committed` never removes an exception subsegment, so `exc_segs`
+    // changes only by the split edge's own remap (spec E4-08), and every subsegment the split and swap removed other
+    // than the split edge is outside it.
+    #[test]
+    fn a_same_tag_diagonal_swap_leaves_the_exception_subsegments_to_the_split_remap() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        let exc_before = d.exc_segs.clone();
+        let segs_before = d.c.segs.clone();
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(d.c.subsegments().contains(&[1, 3]), "the diagonal swapped");
+        let x = (d.c.store.tri.points.len() - 1) as u32;
+        let halves = [[0, x], [4, x]];
+        let mut expected = exc_before.clone();
+        if expected.remove(&[0, 4]) {
+            expected.extend(halves);
+        }
+        assert_eq!(d.exc_segs, expected);
+        for e in segs_before.difference(&d.c.segs).filter(|e| **e != [0, 4]) {
+            assert!(!d.exc_segs.contains(e));
+        }
+    }
+
+    // oracle: property: after a split that makes the same-tag diagonal swap, every queue step on the bent prism keeps
+    // the kept subsegments equal to a rebuild and the exception subsegments among them (a swap never removes one).
+    #[test]
+    fn every_step_of_the_bent_prism_keeps_the_exception_inside_the_subsegments() {
+        let r = recover(&bent_prism(), &[]).expect("the prism recovers");
+        let mut d = driver(&r);
+        assert!(d.split_seg([0, 4]).expect("it splits"));
+        assert!(d.c.subsegments().contains(&[1, 3]), "the diagonal swapped");
+        d.seed();
+        let mut steps = 0;
+        while d.step().expect("the step succeeds") {
+            steps += 1;
+            assert_eq!(d.c.segs, d.c.subsegments(), "step {steps}");
+            assert!(d.exc_segs.is_subset(&d.c.segs), "step {steps}");
+        }
+        assert!(steps > 0);
+    }
+}

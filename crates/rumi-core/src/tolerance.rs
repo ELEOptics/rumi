@@ -271,6 +271,15 @@ pub const ROUNDED_3DP: RelTol = RelTol(Ratio::new(1e-3));
 /// 5e-5 per component; this is twice that. Same scaling as `NURBS_ORACLE`.
 pub const ROUNDED_4DP: RelTol = RelTol(Ratio::new(1e-4));
 
+/// The facet-to-subsegment ratio of Delaunay refinement (spec E4-08 step 5; Shewchuk 1998): a subfacet whose
+/// circumcentre is refused into a subsegment, and lies within this times the subfacet's circumradius of it, does not
+/// split that subsegment. 1/sqrt(2) (dimensionless, a length ratio). Splitting a subsegment for a circumcentre that
+/// close gives a point whose insertion radius is under 1/sqrt(2) of the subfacet's size, the factor per step the
+/// spec's termination argument (step 6) allows, so a larger ratio would shield subsegments the proof needs split
+/// and a smaller one lets the facet-circumcentre cascade along an edge run (#2072: 224 of 251 splits within
+/// 1e-4 mm of one edge).
+pub const FACET_SEGMENT_RATIO: RelTol = RelTol(Ratio::new(std::f64::consts::FRAC_1_SQRT_2));
+
 /// The tolerance of a B-rep entity (vertex, edge) built from programmatic geometry with none given
 /// (ADR-0027). 1e-6 mm, the decade of `COINCIDENT`. A NURBS evaluation carries about 1e-12 mm of float
 /// noise, so this sits six decades above it, and it is three decades below `IMPORT_BOOLEAN`, which

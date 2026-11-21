@@ -19,5 +19,6 @@ six months about companies, licenses, or crate versions must be re-verified befo
 | 11-quirks.md | Crate quirks, degenerate cases, and gotchas discovered during work (append-only) |
 | 12-cad-healing.md | Gmsh/OCCT methods (import and boolean options, interference cuts, defeature, glue solids) probed on the Onshape lens assembly's three defects, with probe scripts and pass or fail per lens; also a paper-only, unprobed section on tied contact across non-matching faces and one on the other dirty-CAD classes (taxonomy), both from #386 (plan #381) |
 | 13-boundary-recovery-study.md | Black-box Gmsh probes on generated and Cooke surfaces, the boundary-recovery literature (Si, Shewchuk, George, Diazzi), and a candidate step 6 for spec E4-07 with its termination argument; from #1598 (plan #1310) |
+| 14-refinement-planar-walls-study.md | Study of how `refine` treats walls coplanar only to rounding: the ledger of M2's measurements and refuted fixes (#2072 to #2156); later sections append the literature, the O3 solids and the probes; from #2157 (plan #1772) |
 
 Open questions live in the roadmap (`agent_docs/roadmap.md`). `10-solver-options.md` was written by roadmap items E1-01 and E1-04 (plan #25 M1).

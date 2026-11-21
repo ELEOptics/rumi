@@ -4,6 +4,8 @@
 //!
 //! oracle: fixture fixtures/step/*.step as named by each caller (the bar: `fixtures/step/bar.geo`, a 10 x 10 x 100 mm box)
 
+#![allow(dead_code)] // each test binary that includes this module uses part of it
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -518,5 +520,126 @@ pub fn replay_patches(
                 key.1
             );
         }
+    }
+}
+
+/// The closest point to `p` on triangle `abc` (Ericson, Real-Time Collision Detection, 5.1.5), as a distance.
+fn distance_to_triangle(p: Point3, a: Point3, b: Point3, c: Point3) -> f64 {
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    let at = |t: [f64; 3]| {
+        let q = sub(p, a);
+        let r = [q[0] - t[0], q[1] - t[1], q[2] - t[2]];
+        dot(r, r).sqrt()
+    };
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return at([0.0; 3]);
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return at(ab);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return at([ab[0] * v, ab[1] * v, ab[2] * v]);
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return at(ac);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return at([ac[0] * w, ac[1] * w, ac[2] * w]);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let bc = sub(c, b);
+        return at([ab[0] + bc[0] * w, ab[1] + bc[1] * w, ab[2] + bc[2] * w]);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let (v, w) = (vb * denom, vc * denom);
+    at([
+        ab[0] * v + ac[0] * w,
+        ab[1] * v + ac[1] * w,
+        ab[2] * v + ac[2] * w,
+    ])
+}
+
+/// The area of `tris` per `nodes`.
+fn area(nodes: &[Point3], tris: &[[usize; 3]]) -> f64 {
+    tris.iter()
+        .map(|t| {
+            let c = cross(sub(nodes[t[1]], nodes[t[0]]), sub(nodes[t[2]], nodes[t[0]]));
+            0.5 * dot(c, c).sqrt()
+        })
+        .sum()
+}
+
+/// Checks a refined boundary against its input (spec E4-08, Outputs): `nodes` and `boundary` are the refined
+/// mesh's, `steiner` its reported boundary points. Per tag the area equals the input's (within `COINCIDENT`
+/// times the tag's length scale, the sqrt of its area); every boundary node is an input node at its own index or
+/// within `COINCIDENT` of a reported Steiner point; each Steiner point is a node of a boundary triangle of its
+/// tag and lies on an input triangle of that tag (within `COINCIDENT`). A boundary node inside the input's own
+/// triangles but not a Steiner point, a tag the input lacks, or an area that moved, panics with the culprit.
+///
+/// oracle: closed-form (areas, distances from the nodes) and the spec's refines clause; it reads no
+/// refinement code
+pub fn boundary_refines(
+    input: &SurfaceMesh,
+    nodes: &[Point3],
+    boundary: &Boundary,
+    steiner: &[Steiner],
+) {
+    let tol = COINCIDENT.length().value();
+    let near = |p: Point3, q: Point3| {
+        let d = sub(p, q);
+        dot(d, d).sqrt() <= tol
+    };
+    assert_eq!(
+        boundary.keys().collect::<Vec<_>>(),
+        input.boundary.keys().collect::<Vec<_>>(),
+        "the refined boundary has other tags than the input"
+    );
+    for (i, s) in steiner.iter().enumerate() {
+        let tris = &boundary[&s.tag];
+        let is_node = tris.iter().flatten().any(|&v| near(nodes[v], s.at));
+        assert!(
+            is_node,
+            "Steiner point {i} {:?} is no node of a boundary triangle of {}",
+            s.at, s.tag
+        );
+        let on_input = input.boundary[&s.tag].iter().any(|t| {
+            distance_to_triangle(
+                s.at,
+                input.nodes[t[0]],
+                input.nodes[t[1]],
+                input.nodes[t[2]],
+            ) <= tol
+        });
+        assert!(
+            on_input,
+            "Steiner point {i} {:?} is not on an input triangle of {}",
+            s.at, s.tag
+        );
+    }
+    for (tag, tris) in boundary {
+        for &v in tris.iter().flatten() {
+            let input_node = v < input.nodes.len() && nodes[v] == input.nodes[v];
+            assert!(
+                input_node || steiner.iter().any(|s| near(nodes[v], s.at)),
+                "{tag}: boundary node {v} {:?} is neither an input node nor a Steiner point",
+                nodes[v]
+            );
+        }
+        let (got, want) = (area(nodes, tris), area(&input.nodes, &input.boundary[tag]));
+        assert!(
+            (got - want).abs() <= tol * want.sqrt(),
+            "{tag}: area {got} refined, {want} in the input"
+        );
     }
 }

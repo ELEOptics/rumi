@@ -68,10 +68,20 @@ pub struct Recovered {
     /// Per patch of spec E4-07 step 6.0, in its order and after the splits, the tag and the triangles that now
     /// represent it (step 6.3). Their union is `mesh.boundary`.
     pub patches: Vec<RecoveredPatch>,
+    /// The store before the carve (ghost shell and exterior tets) and the working surface's triangles; `carve`
+    /// of it gives `mesh.tets`.
+    pub(crate) store: Store,
+}
+
+/// The pre-carve triangulation and the working surface's triangles of a [`Recovered`].
+#[derive(Debug, Clone)]
+pub(crate) struct Store {
+    pub(crate) tri: Triangulation,
+    pub(crate) tris: Vec<[u32; 3]>,
 }
 
 /// The region of every tet (spec E4-07).
-const REGION: &str = "solid";
+pub(crate) const REGION: &str = "solid";
 
 /// The conforming tetrahedral mesh of the solid bounded by `surface`, with a Steiner point on a face
 /// whose tag is in `protected` only as the last resort. Tags are opaque strings.
@@ -147,7 +157,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         .collect();
     let tets = carve(&tri, &tris)?;
     let mesh = VolumeMesh {
-        nodes: tri.points,
+        nodes: tri.points.clone(),
         regions: vec![REGION.to_string(); tets.len()],
         tets,
         boundary: work.boundary,
@@ -173,6 +183,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         flips,
         steiner,
         patches,
+        store: Store { tri, tris },
     })
 }
 
@@ -508,7 +519,7 @@ fn missing_facet(surface: &SurfaceMesh, protected: &[&str], t: [u32; 3]) -> TetE
 /// The finite tets not reached by a flood from the ghost tets across every facet that is not one of
 /// `tris`, as node-index quadruples. Each surface triangle must separate one kept tet from one dropped
 /// tet, the kept one on its inner side (`Negative` against the outward winding); else `InvalidSurface`.
-fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetError> {
+pub(crate) fn carve(tri: &Triangulation, tris: &[[u32; 3]]) -> Result<Vec<[usize; 4]>, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     let surface: HashSet<[u32; 3]> = tris
         .iter()
@@ -1078,6 +1089,15 @@ mod tests {
             shells: vec![faces.iter().map(|(t, _)| t.to_string()).collect()],
             genus: vec![0],
         }
+    }
+
+    // oracle: #1782: the kept pre-carve store carved again is the mesh's tets.
+    #[test]
+    fn the_kept_store_carved_again_equals_the_meshs_tets() {
+        let r = recover(&box_surface(), &[]).expect("the box recovers");
+        let again = carve(&r.store.tri, &r.store.tris).expect("the kept store carves");
+        assert!(!again.is_empty());
+        assert_eq!(again, r.mesh.tets);
     }
 
     // oracle: spec E4-07 Errors, "not one closed shell". Two disjoint boxes are two shells; the carve would mesh them.
