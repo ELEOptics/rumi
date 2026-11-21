@@ -98,6 +98,8 @@ const BOX_MARGIN: f64 = 1.0;
 const EDGE_SAMPLES: usize = 16;
 /// Spans of a fitted pcurve checked against the surface's `u` range (a half turn of a rim leaves it at a sample).
 const PCURVE_RANGE_SAMPLES: usize = 8;
+/// Samples along a lifted pcurve when the face's box is set to cover it (E1-06's 64 steps of `PcurveOnEdge`).
+const LIFT_BOX_SAMPLES: usize = 64;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the threshold above which an edge or vertex is listed in `StepSolid::widened`; `read`
 /// refuses on no gap size (no builder ceiling, ADR-0045). `StepSolid::declared` keeps the length uncertainty
@@ -779,6 +781,33 @@ struct EdgeInfo {
     points: [Point3; 2],
 }
 
+/// An interval `(lo, hi)` of a surface parameter, in radians or mm.
+type Range = (f64, f64);
+
+/// The `(u, v)` box of a face on a cylinder: the full turn from `u0` in `u` (a surface takes one revolution at
+/// most), and in `v` the height range of its edges' samples (`vrange`) grown to cover every lifted pcurve at 65
+/// samples (spec E3-06, "Surface extent").
+fn lifted_box(
+    urange: (f64, f64),
+    vrange: (f64, f64),
+    curves: &[Curve2D],
+) -> Result<(Range, Range), Error> {
+    let mut v = vrange;
+    for c in curves {
+        let (a, z) = c.domain();
+        for k in 0..=LIFT_BOX_SAMPLES {
+            let f = k as f64 / LIFT_BOX_SAMPLES as f64;
+            let y = c
+                .evaluate(Param::new(a.value() + f * (z.value() - a.value())))
+                .map_err(nurbs)?
+                .y
+                .value();
+            (v.0, v.1) = (v.0.min(y), v.1.max(y));
+        }
+    }
+    Ok((urange, v))
+}
+
 /// A trim ready for the builder: its pcurve and the points it runs between, in travel order.
 struct Built {
     edge: Option<EdgeId>,
@@ -1204,9 +1233,11 @@ impl Solid<'_> {
             }
             _ => self.periodic_surface(id, sid, &quadric, &bounds, &samples)?,
         };
-        let sface = self.b.add_surface(surface.clone());
+        let lifted = matches!(quadric.shape, Shape::Cylinder(_));
+        let sface = (!lifted).then(|| self.b.add_surface(surface.clone()));
 
         let mut loops = Vec::new();
+        let mut all: Vec<Curve2D> = Vec::new();
         for bound in &bounds {
             let built = if quadric.shape == Shape::Plane {
                 self.plane_trims(id, &surface, bound)?
@@ -1217,9 +1248,29 @@ impl Solid<'_> {
             } else {
                 self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
             };
+            if lifted {
+                // `commit` takes the trims; the box is read from their pcurves first.
+                all.extend(built.iter().map(|b| b.pc.clone()));
+            }
             let (ids, polygon) = self.commit(built)?;
             loops.push((bound.declared_outer, signed_area(&polygon), ids));
         }
+        let sface = match sface {
+            Some(s) => s,
+            None => {
+                let (u, v) = lifted_box(urange, vrange, &all)?;
+                let Shape::Cylinder(r) = quadric.shape else {
+                    unreachable!("only a cylinder is lifted")
+                };
+                let boxed = Surface::cylinder(
+                    &quadric.frame,
+                    r,
+                    (Param::new(u.0), Param::new(u.1)),
+                    (Length::new(v.0), Length::new(v.1)),
+                )?;
+                self.b.add_surface(boxed)
+            }
+        };
         self.finish_face(id, sface, same_sense, loops)
     }
 
@@ -2673,6 +2724,54 @@ impl Solid<'_> {
         self.bounded.length().value()
     }
 
+    /// Trims of a loop on a cylinder: the lifted kind over each edge, the first at the period nearest `u0`
+    /// (spec E3-06, "Pcurves"). A loop that closes only within the remainder `pcurve::lift_loop` returns widens
+    /// the edge of its last trim, as the fitted closure does (ADR-0045).
+    fn lifted_trims(
+        &mut self,
+        face: u64,
+        surface: &Surface,
+        u0: f64,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let mut travelled = Vec::new();
+        for t in &bound.trims {
+            travelled.push((t.edge, self.travel(t)?));
+        }
+        let lifted = {
+            let trims: Vec<Trim> = travelled
+                .iter()
+                .map(|(edge_id, (_, _, reversed, _))| Trim {
+                    surface,
+                    edge: &self.edges[edge_id].curve,
+                    reversed: *reversed,
+                    tolerance: self.tol.length(),
+                    ceiling: self.b.ceiling().length(),
+                    face,
+                    edge_id: *edge_id,
+                })
+                .collect();
+            pcurve::lift_loop(&trims, Param::new(u0))?
+        };
+        let gap = lifted.remainder.value().abs();
+        if gap > self.closure_limit()
+            && let Some((_, (eid, ..))) = travelled.last()
+        {
+            self.b.widen_edge(*eid, DistTol::new(Length::new(gap)));
+        }
+        Ok(travelled
+            .into_iter()
+            .zip(lifted.curves)
+            .map(|((_, (eid, vertices, reversed, points)), pc)| Built {
+                edge: Some(eid),
+                vertices,
+                points,
+                reversed,
+                pc,
+            })
+            .collect())
+    }
+
     /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
     /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
     /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
@@ -2687,6 +2786,9 @@ impl Solid<'_> {
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
+        if matches!(q.shape, Shape::Cylinder(_)) {
+            return self.lifted_trims(face, surface, lo, bound);
+        }
         let mut trims = Vec::new();
         for t in &bound.trims {
             let (eid, vertices, reversed, points) = self.travel(t)?;
@@ -4171,7 +4273,7 @@ END-ISO-10303-21;
         assert_eq!(text.matches(from).count(), 1);
         let text = text.replace(from, "#81=ORIENTED_EDGE('',*,*,#80,.T.);");
         let e = read_healed(text.as_bytes(), IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks).unwrap_err();
-        assert!(matches!(e, Error::BadParameter { id: 80, .. }), "{e:?}");
+        assert!(matches!(e, Error::LoopNotClosed { .. }), "{e:?}");
     }
 
     #[test]
@@ -4810,99 +4912,46 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn a_cylinder_rim_on_an_angle_surface_lies_on_its_edge() {
-        // oracle: spec E3-06 (a pcurve lies on its edge within the import tolerance), E1-06 `PcurveOnEdge`'s gap
-        // at 64 samples; property: on an analytic cylinder `u` is the angle, so a straight `Horizontal` segment is
-        // uniform in angle while the rim's rational circle is not uniform in its parameter. boss.step's
-        // cylinder face #423 (R 5): each rim pcurve is fitted, and `pcurve::fit_from` checks its gap at 65
-        // samples, so the fit meets its edge within tol (`IMPORT_BOOLEAN`) at all 65, not only at 17.
+    fn a_cylinder_rim_is_lifted_not_fitted() {
+        // oracle: spec E3-06 ("Pcurves": a cylinder's trim is the lifted kind, never fitted); fixture boss.step's
+        // cylinder face #423 (R 5, two rims and two seams): every trim `periodic_trims` writes is a lifted
+        // `Curve2D` over its own edge, and the box set from them is the full turn from `u0` and covers each lifted pcurve's `v` at 65 samples.
         let path = format!(
             "{}/../../fixtures/step/boss.step",
             env!("CARGO_MANIFEST_DIR")
         );
         let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
         let g = Geometry::new(&file).unwrap();
-        let tol = IMPORT_BOOLEAN.length().value();
         let (face, surf, bound) = (423, 211, 424);
         solid_over(&g).face(face).unwrap();
         let mut s = solid_over(&g);
         let q = g.quadric(surf).unwrap();
-        let Shape::Cylinder(r) = q.shape else {
-            panic!("face {face} is not a cylinder")
-        };
         let bounds = vec![s.bound(bound).unwrap()];
         let mut samples = Vec::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
             samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
         }
-        let (_, urange, vrange) = s
+        let (surface, urange, vrange) = s
             .periodic_surface(face, surf, &q, &bounds, &samples)
             .unwrap();
-        let surface = Surface::cylinder(
-            &q.frame,
-            r,
-            (Param::new(urange.0), Param::new(urange.1)),
-            (Length::new(vrange.0), Length::new(vrange.1)),
-        )
-        .unwrap();
         let built = s
             .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], false)
             .unwrap();
         assert_eq!(built.len(), 4);
-        // E1-06 `PcurveOnEdge`'s gap at sample `k` of 64: the pcurve through `uv`, mapped through the surface,
-        // against the edge at the same fraction of the trim.
-        let mut gap = |edge_id: u64, reversed: bool, k: usize, uv: Point2| {
-            let edge = &s.edge(edge_id).unwrap().curve;
-            let (c, d) = edge.domain();
-            let f = k as f64 / 64.0;
-            let es = if reversed { 1.0 - f } else { f };
-            let e = edge
-                .evaluate(Param::new(c.value() + es * (d.value() - c.value())))
-                .unwrap();
-            // The fit may end an ulp past the knot range; the reader wraps it (`Face::fit_into`).
-            let on = surface
-                .evaluate(
-                    Param::new(uv.x.value().clamp(urange.0, urange.1)),
-                    Param::new(uv.y.value().clamp(vrange.0, vrange.1)),
-                )
-                .unwrap();
-            dist(e, on)
-        };
-        let mut rims = 0;
-        for (b, t) in built.iter().zip(&bounds[0].trims) {
-            let (a, z) = b.pc.domain();
-            let (mut fitted, mut straight): (f64, f64) = (0.0, 0.0);
+        for b in &built {
+            assert!(b.pc.lifted().is_some(), "a cylinder trim is not lifted");
+        }
+        let curves: Vec<Curve2D> = built.iter().map(|b| b.pc.clone()).collect();
+        let (u, v) = lifted_box(urange, vrange, &curves).unwrap();
+        assert_eq!(u, urange, "the box is the full turn from u0");
+        for c in &curves {
+            let (a, z) = c.domain();
             for k in 0..=64 {
-                let f = k as f64 / 64.0;
-                let uv =
-                    b.pc.evaluate(Param::new(a.value() + (z.value() - a.value()) * f));
-                let (p, q) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
-                let line = Point2 {
-                    x: Length::new(p.x.value() + (q.x.value() - p.x.value()) * f),
-                    y: Length::new(p.y.value() + (q.y.value() - p.y.value()) * f),
-                };
-                fitted = fitted.max(gap(t.edge, b.reversed, k, uv.unwrap()));
-                straight = straight.max(gap(t.edge, b.reversed, k, line));
-            }
-            // The seam, a line, is exact either way; the rim's fit is within tol; the straight line is not.
-            assert!(
-                fitted <= tol,
-                "trim {}: fitted {fitted} mm, straight {straight} mm",
-                t.edge
-            );
-            // A rim runs in `u`; a straight segment there leaves its edge, which is why the rim is fitted.
-            let (p, q) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
-            if (q.x.value() - p.x.value()).abs() > KNOT_ROUND_OFF.param().value() {
-                rims += 1;
-                assert!(
-                    straight > tol,
-                    "trim {}: a straight segment ({straight} mm) stays within tol",
-                    t.edge
-                );
+                let t = a.value() + (z.value() - a.value()) * k as f64 / 64.0;
+                let y = c.evaluate(Param::new(t)).unwrap().y.value();
+                assert!(v.0 <= y && y <= v.1, "v {y} outside the box {v:?}");
             }
         }
-        // boss.step cylinder #423 has two rims (trims 450 and 196); with none counted the check above is idle.
-        assert_eq!(rims, 2, "rims that reach the straight > tol check");
     }
 
     #[test]

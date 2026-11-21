@@ -34,6 +34,9 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
+  A cylinder face's trims are not fitted: `topology::periodic_trims` lifts each loop through `pcurve::lift_loop` (the lifted
+  `Curve2D` kind, the first trim at the period nearest `u0`), and the face's box is the fixed turn `(u0, u0 + tau)` in `u`, grown in
+  `v` to cover every lifted trim at 65 samples (`lifted_box`). A loop that closes only within `lift_loop`'s remainder widens its last edge.
 - `topology::StepModel { solids, free_curves }`, `FreeCurveSet { id, curves }` (one per `GEOMETRIC_CURVE_SET`: the Cooke's 40 sets of 279 `TRIMMED_CURVE`s, in no solid), `StepSolid { brep, product, instance, occurrence, reversed_loops, declared, widened }` (`declared`: the uncertainty the solid's own context declares, `Option<DistTol>`; `widened`: what `BrepBuilder::widened()` reports for the solid, largest `to` first; `reversed_loops`: the ids of the `FACE_BOUND`s the shell-wide edge-use repair reversed, as OCCT writes a concave fillet's loop running the same way as its neighbours over two edges), and
   `rumi_step::read(bytes, tolerance: DistTol, checker) -> Result<StepModel, Error>` (`src/topology.rs`): one `Brep` per
   `MANIFOLD_SOLID_BREP` per placement, in the file's `SHAPE_DEFINITION_REPRESENTATION` order. `tolerance` is every
