@@ -433,7 +433,7 @@ nothing sets failing inputs apart. What sets the *earlier* failures apart is bel
 - **Interior edge length is unbounded above.** Interior edges over the longest boundary edge (max, median, p95): hex
   3.59x, 0.87x, 1.71x; lens1 3.20x, 0.78x, 1.55x; barrel 3.96x, 0.97x, 2.06x; cooke1 2.53x, 0.84x, 1.43x. Over
   `max_edge`: lens1 4.20x, 1.02x, 2.03x; barrel 5.51x, 1.34x, 2.87x. Size is a recorded number, never a test.
-- **Wall times** (the table's Wall column, and the pass's seconds) cover the refinement, the before-measurement (which
+- **Wall times** (the table's Wall column) cover the refinement, the before-measurement (which
   includes a full `constrained_delaunay`) and the pass, not the refinement alone: a stricter guard than the plan's.
   The records' "after improvement" seconds, which time the before-measurement and the pass together: hex 5.1, lens1 39.1,
   barrel 53.4, cooke1 10.2.
