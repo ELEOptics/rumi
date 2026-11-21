@@ -18,6 +18,7 @@ no built-in `baseline`.
 | Name | Prints | Item |
 | -- | -- | -- |
 | `gmsh` (`gmsh.cmd`) | per input (`hex`, `barrel`, `lens1`, `cooke1`), meshed alone by `surf.py`: `<input>: size S, nodes N, tets T, surface triangles F (generate(2): same)`; writes `$TMPDIR/rumi-fb-gmsh/<input>.msh` (MSH 4.1 ASCII). Counts at `BASE`, Gmsh 4.15.2: 280, 8672, 1963, 1332 nodes (the last three are spec E4-08's Facts) | #2320 |
+| `surfaces` (`surfaces.cmd`) | per input, `<input> / gmsh:` (Gmsh's surface from `$TMPDIR/rumi-fb-gmsh/<input>.msh` through `read_msh`, triangles oriented outward by `orient3d` against their one tet, nodes compacted) and `<input> / rumi-mesh-surf:` (the hex prism: `refinement.rs`'s 20 triangles): nodes, triangles, smallest angle, edge range, `recover` flips and Steiner points, differing triangles, moved nodes, smallest angle after, input-derived exception nodes; Gmsh's row also solid nodes, cap, minimum dihedral. Needs `run.sh gmsh` first. About 105 s in release | #2321 |
 
 `surf.py <input> <out.msh>` (run from the repo root with the Gmsh venv on `PATH`; `run.sh` does both). The saved mesh
 comes from a model that runs `generate(3)` only, as spec E4-08's `count.py` did: running `generate(2)` first on the same
