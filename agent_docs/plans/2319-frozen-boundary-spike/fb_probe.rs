@@ -35,7 +35,7 @@ use rumi_core::Point3;
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_mesh::vtk::write_vtk_cells;
 use rumi_mesh::{SurfaceMesh, VolumeMesh, read_msh};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, Recovered, recover, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, PATCH_AREAS, Recovered, recover, refine, refine_frozen};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_validate::{Check, Dihedral, Validate, constrained_delaunay};
 
@@ -412,12 +412,16 @@ fn machine() -> String {
         .unwrap_or_else(|_| "unknown".into())
 }
 
-/// Print `line` and write it to `$T/rumi-fb-out/<input>-frozen.txt`.
-fn emit(input: &str, line: &str) {
+/// Print `line` and write it to `$T/rumi-fb-out/<input>-<driver>.txt` (`frozen` or `split`).
+fn emit_as(input: &str, driver: &str, line: &str) {
     println!("{line}");
     let dir = out_dir();
     std::fs::create_dir_all(&dir).expect("out dir");
-    std::fs::write(format!("{dir}/{input}-frozen.txt"), format!("{line}\n")).expect("record file");
+    std::fs::write(format!("{dir}/{input}-{driver}.txt"), format!("{line}\n")).expect("record file");
+}
+
+fn emit(input: &str, line: &str) {
+    emit_as(input, "frozen", line);
 }
 
 /// The circumradius over the shortest edge of the tet `q`, by Crelle's formula (as `refinement.rs` has it): it shares
@@ -450,6 +454,52 @@ fn dihedral(d: Option<Dihedral>) -> String {
     d.map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()))
 }
 
+/// The watcher thread of one run: records the node count at 450 s and at 900 s of the call (`t0`) and at 900 s prints
+/// the record so far (`killed ... (slow|hung)`, then `extra()`, then `does not meet go`) and exits the process. Returns
+/// the counts and the flag the caller sets to `true` once the driver has returned. The watcher holds the flag's lock from
+/// its check of it to its exit, so a run that returns at 900 s cannot be written up as killed.
+#[allow(clippy::type_complexity)]
+fn watch(
+    input: &str,
+    driver: &'static str,
+    host: &str,
+    gmsh_nodes: usize,
+    cap: usize,
+    t0: Instant,
+    extra: fn() -> String,
+) -> (Arc<Mutex<[Option<usize>; 2]>>, Arc<Mutex<bool>>) {
+    let seen: Arc<Mutex<[Option<usize>; 2]>> = Arc::new(Mutex::new([None, None]));
+    let done = Arc::new(Mutex::new(false));
+    let (seen2, done2, input, host) = (seen.clone(), done.clone(), input.to_string(), host.to_string());
+    std::thread::spawn(move || {
+        for (k, at) in [450_u64, 900].into_iter().enumerate() {
+            if let Some(rest) = Duration::from_secs(at).checked_sub(t0.elapsed()) {
+                std::thread::sleep(rest);
+            }
+            let finished = done2.lock().expect("done");
+            if *finished {
+                return;
+            }
+            seen2.lock().expect("seen")[k] = Some(NODES.load(Ordering::Relaxed));
+            if k == 0 {
+                continue;
+            }
+            let [a, b] = *seen2.lock().expect("seen");
+            let (a, b) = (a.unwrap_or(0), b.unwrap_or(0));
+            let kind = if b > a { "slow" } else { "hung" };
+            let gp = format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", b as f64 / gmsh_nodes as f64);
+            let extra = extra();
+            emit_as(
+                &input,
+                driver,
+                &format!("{input} / {driver}: {host}, killed at 900 s ({kind}), nodes {b} (450 s {a}, 900 s {b}; {gp}){extra}; does not meet go"),
+            );
+            std::process::exit(0); // still holding `finished`
+        }
+    });
+    (seen, done)
+}
+
 // oracle: reference Gmsh 4.15.2 via the subprocess; property `rumi-validate` `Check::ALL`, `constrained_delaunay`;
 // closed-form Crelle's formula; property the boundary equals the one the driver received
 #[test]
@@ -470,37 +520,7 @@ fn frozen() {
     };
 
     let t0 = Instant::now();
-    let seen: Arc<Mutex<[Option<usize>; 2]>> = Arc::new(Mutex::new([None, None]));
-    // `true` once `refine_frozen` has returned. The watcher holds the lock from its check of it to its exit, so a run
-    // that returns at 900 s cannot be written up as killed.
-    let done = Arc::new(Mutex::new(false));
-    {
-        let (seen, done, input, host) = (seen.clone(), done.clone(), input.clone(), host.clone());
-        std::thread::spawn(move || {
-            for (k, at) in [450_u64, 900].into_iter().enumerate() {
-                if let Some(rest) = Duration::from_secs(at).checked_sub(t0.elapsed()) {
-                    std::thread::sleep(rest);
-                }
-                let finished = done.lock().expect("done");
-                if *finished {
-                    return;
-                }
-                seen.lock().expect("seen")[k] = Some(NODES.load(Ordering::Relaxed));
-                if k == 0 {
-                    continue;
-                }
-                let [a, b] = *seen.lock().expect("seen");
-                let (a, b) = (a.unwrap_or(0), b.unwrap_or(0));
-                let kind = if b > a { "slow" } else { "hung" };
-                let gp = format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", b as f64 / gmsh_nodes as f64);
-                emit(
-                    &input,
-                    &format!("{input} / frozen: {host}, killed at 900 s ({kind}), nodes {b} (450 s {a}, 900 s {b}; {gp}); does not meet go"),
-                );
-                std::process::exit(0); // still holding `finished`
-            }
-        });
-    }
+    let (seen, done) = watch(&input, "frozen", &host, gmsh_nodes, cap, t0, String::new);
     let result = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap);
     let secs = t0.elapsed().as_secs_f64();
     *done.lock().expect("done") = true;
@@ -675,4 +695,165 @@ fn frozen() {
         .collect();
     std::fs::write(format!("{}/{input}-frozen.vtk", out_dir()), write_vtk_cells(mesh, &[("exception", &flags)])).expect("vtk");
     assert!(same_boundary, "{input}: the boundary is not the driver's (a defect of the patch)");
+}
+
+/// The smallest dihedral (degrees) over the tets of `mesh` that are not in `skip`, from the face normals; `None` when
+/// there are none.
+fn min_dihedral_outside(mesh: &VolumeMesh, skip: &HashSet<usize>) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for (i, t) in mesh.tets.iter().enumerate() {
+        if skip.contains(&i) {
+            continue;
+        }
+        let p = t.map(|v| xyz(&mesh.nodes[v]));
+        // Outward normal of the face opposite corner k.
+        let n: Vec<V3> = (0..4)
+            .map(|k| {
+                let f: Vec<V3> = (0..4).filter(|&j| j != k).map(|j| p[j]).collect();
+                let mut v = cross(sub(f[1], f[0]), sub(f[2], f[0]));
+                if dot(v, sub(p[k], f[0])) > 0.0 {
+                    v = [-v[0], -v[1], -v[2]];
+                }
+                let l = norm(v);
+                [v[0] / l, v[1] / l, v[2] / l]
+            })
+            .collect();
+        for a in 0..4 {
+            for b in a + 1..4 {
+                let d = (std::f64::consts::PI - dot(n[a], n[b]).clamp(-1.0, 1.0).acos()).to_degrees();
+                best = Some(best.map_or(d, |m: f64| m.min(d)));
+            }
+        }
+    }
+    best
+}
+
+/// Per tag, the patch area (mm^2) of `boundary` over `nodes`.
+fn areas(nodes: &[Point3], boundary: &BTreeMap<String, Vec<[usize; 3]>>) -> BTreeMap<String, f64> {
+    boundary
+        .iter()
+        .map(|(tag, ts)| {
+            let a = ts
+                .iter()
+                .map(|t| {
+                    let p = t.map(|v| xyz(&nodes[v]));
+                    0.5 * norm(cross(sub(p[1], p[0]), sub(p[2], p[0])))
+                })
+                .sum();
+            (tag.clone(), a)
+        })
+        .collect()
+}
+
+/// The input's areas, set by `split` before the call, for the watcher's kill record.
+static INPUT_AREAS: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
+
+/// `, patch area gmsh:3 1.043x, others 1.000x` from `now` (tag, area) against the input's: tags off by more than 1e-6
+/// by name, the rest by their range.
+fn area_part(now: &[(String, f64)]) -> String {
+    if now.is_empty() {
+        return ", patch area -".to_string();
+    }
+    let input = INPUT_AREAS.lock().expect("input areas");
+    let (mut off, mut lo, mut hi) = (Vec::new(), f64::INFINITY, f64::NEG_INFINITY);
+    for (tag, a) in now {
+        let r = a / input.iter().find(|(t, _)| t == tag).map_or(f64::NAN, |(_, a0)| *a0);
+        if (r - 1.0).abs() > 1e-6 || r.is_nan() {
+            off.push(format!("{tag} {r:.3}x"));
+        } else {
+            lo = lo.min(r);
+            hi = hi.max(r);
+        }
+    }
+    let others = if lo > hi { String::new() } else if hi - lo < 5e-4 { format!("others {lo:.3}x") } else { format!("others {lo:.3}x to {hi:.3}x") };
+    let mut parts = off;
+    if !others.is_empty() {
+        parts.push(others);
+    }
+    format!(", patch area {}", parts.join(", "))
+}
+
+fn published_areas() -> String {
+    area_part(&PATCH_AREAS.lock().expect("areas").clone())
+}
+
+// oracle: reference Gmsh 4.15.2 via the subprocess; property `rumi-validate` `Check::ALL`, `constrained_delaunay`;
+// property each tag's patch area equals its input's (`boundary_refines`' rule). Records only: never asserts an outcome.
+#[test]
+fn split() {
+    let input = std::env::var("FB_INPUT").expect("FB_INPUT: hex, barrel, lens1 or cooke1");
+    let size = SIZES.iter().find(|(n, _)| *n == input).expect("a known input").1;
+    let (gs, vm) = gmsh_surface(&input);
+    let gmsh_nodes = vm.nodes.len();
+    let cap = 4 * gmsh_nodes;
+    let host = machine();
+    let emit = |line: &str| emit_as(&input, "split", line);
+    let recovered = match recover(&gs, &[]) {
+        Ok(r) => r,
+        Err(e) => {
+            emit(&format!("{input} / split: {host}, recover refuses: {e}; does not meet go"));
+            return;
+        }
+    };
+    *INPUT_AREAS.lock().expect("input areas") = areas(&gs.nodes, &gs.boundary).into_iter().collect();
+
+    let t0 = Instant::now();
+    let (seen, done) = watch(&input, "split", &host, gmsh_nodes, cap, t0, published_areas);
+    let result = refine(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap);
+    let secs = t0.elapsed().as_secs_f64();
+    *done.lock().expect("done") = true;
+    let [n450, n900] = *seen.lock().expect("seen");
+    let at = |n: Option<usize>| n.map_or("-".to_string(), |n| n.to_string());
+    let (a450, a900) = (at(n450), at(n900));
+
+    let r = match result {
+        Ok(r) => r,
+        Err(e) => {
+            let dbg = format!("{e:?}");
+            let name = dbg.split([' ', '{', '(']).next().unwrap_or("error");
+            let n = NODES.load(Ordering::Relaxed);
+            emit(&format!(
+                "{input} / split: {host}, {secs:.1} s, {name} ({e}), nodes {n} last published (nodes at 450 s {a450}, at 900 s {a900}; Gmsh {gmsh_nodes}, cap {cap}){} last published; does not meet go",
+                published_areas()
+            ));
+            return;
+        }
+    };
+    let mesh = &r.mesh;
+    let end_areas: Vec<(String, f64)> = areas(&mesh.nodes, &mesh.boundary).into_iter().collect();
+    let tets = mesh.tets.len();
+    let exc = r.exception.len();
+    let share = 100.0 * exc as f64 / tets as f64;
+    let report = mesh.validate();
+    let validate = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
+    let cd = constrained_delaunay(mesh).is_pass();
+    let skip: HashSet<usize> = r.exception.iter().copied().collect();
+    let outside = min_dihedral_outside(mesh, &skip);
+    let dihedral_ok = outside.is_some_and(|d| d >= 15.0);
+    let outside_text = outside.map_or("n/a".to_string(), |d| format!("{d:.1}\u{b0}"));
+    // Go (the user, 2026-11-21): Ok under the cap, exception at most 5%, `validate` with every `Check::ALL`, and every tet
+    // outside the exception with all dihedrals at least 15 degrees. `constrained_delaunay` is recorded, not required.
+    let meets = share <= 5.0 && validate && dihedral_ok;
+    let mut why = Vec::new();
+    if !(share <= 5.0) {
+        why.push(format!("exception {share:.2}% > 5%"));
+    }
+    if !validate {
+        why.push("validate FAIL".to_string());
+    }
+    if !dihedral_ok {
+        why.push(format!("min dihedral outside the exception {outside_text} < 15\u{b0}"));
+    }
+    let verdict = if meets { "meets go".to_string() } else { format!("does not meet go: {}", why.join(", ")) };
+    emit(&format!(
+        "{input} / split: {host}, {secs:.1} s, Ok, nodes {} (nodes at 450 s {a450}, at 900 s {a900}; Gmsh {gmsh_nodes}, {:.2}x, cap {cap}), steiner {}, exception {exc} of {tets} tets ({share:.1}%){}, validate {}, CD {}, min dihedral {} (Gmsh {}), min dihedral outside the exception {outside_text}; {verdict}",
+        mesh.nodes.len(),
+        mesh.nodes.len() as f64 / gmsh_nodes as f64,
+        r.steiner.len(),
+        area_part(&end_areas),
+        if validate { "pass" } else { "FAIL" },
+        if cd { "pass" } else { "FAIL" },
+        dihedral(report.min_dihedral()),
+        dihedral(vm.validate().min_dihedral()),
+    ));
 }
