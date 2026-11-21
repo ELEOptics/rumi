@@ -206,3 +206,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-20 CR #2312 (user, #2315): accept; its fix is #2316 in M1, After none, and #2289 runs After it. #2280 done (spec approved on #2313) and #2281 done (ADR-0047 accepted on #2314, its Status set accepted).
 - 2026-11-20 headless: #2282's constructor is `Curve2D::new_lifted` so the accessor keeps spec E1-06's name `lifted()` (Rust allows one inherent item per name); the plan row renamed (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-20 headless: CR #2317 accepted (additive read-only `Curve3D` accessors; phos-core does not use `rumi_nurbs`); its item #2318 in M1, #2285 and #2289 run After it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-21 #2328 (user): accept
