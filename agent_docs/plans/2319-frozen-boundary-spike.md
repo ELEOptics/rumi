@@ -80,7 +80,10 @@ copy, which sets a `frozen` field on the one `Driver`):
 6. The node cap is `max_nodes`, as today: 4 times Gmsh's node count on that solid alone, measured by `surf.py`.
 7. After refinement, an interior-only improvement pass raises the worst dihedral: vertex smoothing, topological
    transformations (edge removal, multi-face removal, 2-3 and 3-2 flips) and interior vertex insertion, after
-   Klingner and Shewchuk (IMR 2007) and Marot, Pellerin and Remacle (arXiv 1805.08831), papers only. Boundary vertices
+   Geuzaine and Remacle (IJNME 2009, §4.4.2), Ollivier-Gooch (AIAA 98-0218, 1998: max-min sine swaps, edge removal
+   N to 2N-4 for N up to 7, bad-tet removal, optimisation-based smoothing), the GRUMMP user guide's algorithm chapters
+   (documentation only: GRUMMP's code is licensed non-commercial and is never read) and Klingner and Shewchuk
+   (IMR 2007); papers only. Boundary vertices
    and triangles never change; every orientation decision goes through `rumi-predicates`. (The user, 2026-11-21:
    "Isn't the whole point of refinement to produce well behaved and regularized meshes, including the volume?")
 
@@ -287,6 +290,11 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
   added as [#2336] (rule 7). `constrained_delaunay`: "Record it, don't require". The 15° scope: "Outside the
   exception". Reading Gmsh's papers is allowed (the user; ADR-0002 bars source, not papers). The Non-goal that left
   R6's 15° to `Volume-mesher` is struck. Items: 9 of the cap of 12.
+- 2026-11-21 the user supplied Geuzaine and Remacle (2009), Ollivier-Gooch (AIAA 98-0218) and the GRUMMP user guide's
+  algorithm chapters, to read and cite (papers and documentation; ADR-0002 bars source, and GRUMMP's licence bars its
+  code). Ollivier-Gooch's 3D results with the boundary fixed keep the overall minimum dihedral at 3.8° to 10° (tets
+  with all four vertices on the boundary are immune to smoothing), against 18.4° inside. Asked whether the 15° bar
+  covers those tets: "Keep it on all". [#2336]'s record splits both; the bar covers every tet outside the exception.
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
