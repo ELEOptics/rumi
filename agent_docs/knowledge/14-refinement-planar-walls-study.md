@@ -410,15 +410,15 @@ recorded, not required. "Well shaped" holds of the volume too: every tet outside
 least 15° (the user, 2026-11-21).
 
 **Verdict: go.** On rule v2 with the improvement pass (#2336), all four inputs meet go: the run ends `Ok` under the cap,
-the exception holds at most 5% of the tets, `validate()` passes with every `Check::ALL` run, no tet outside the exception
+the exception holds at most 5% of the tets (the barrel's does only after the pass adds interior tets; below), `validate()` passes with every `Check::ALL` run, no tet outside the exception
 is under 15°, and the boundary triangles equal the ones the driver received with no Steiner point. No input fails, so
 nothing sets failing inputs apart. What sets the *earlier* failures apart is below (v1 and v2 without the pass).
 
-| Input | Gmsh nodes | Frozen v2+improve nodes (x Gmsh, cap 4x) | Exception | Min dihedral outside the exception (before, after the pass) | Gmsh's own volume min | Wall |
+| Input | Gmsh nodes | Frozen v2+improve nodes (x Gmsh, cap 4x) | Exception | Min dihedral outside the exception (before, after the pass) | Gmsh's own volume min | Wall (refinement, before-measurement and pass) |
 | -- | -- | -- | -- | -- | -- | -- |
 | hex | 280 | 477 (1.70x) | 0.0% | 0.8° to 24.5° | 15.0° | 5.1 s |
 | lens1 | 1963 | 3134 (1.60x) | 0.0% | 0.3° to 25.0° | 13.5° | 39.1 s |
-| barrel | 8672 | 8613 (0.99x) | 3.9% (1237 of 31724) | 0.1° to 21.5° | 11.1° | 60.8 s |
+| barrel | 8672 | 8613 (0.99x) | 3.9% (1237 of 31724; before the pass 1237 of 17642, 7.0%) | 0.1° to 21.5° | 11.1° | 60.8 s |
 | cooke1 | 1332 | 1431 (1.07x) | 0.0% | 0.3° to 24.9° | 12.8° | 10.2 s |
 
 ### What a go means here, and what it does not
@@ -433,36 +433,41 @@ nothing sets failing inputs apart. What sets the *earlier* failures apart is bel
 - **Interior edge length is unbounded above.** Interior edges over the longest boundary edge (max, median, p95): hex
   3.59x, 0.87x, 1.71x; lens1 3.20x, 0.78x, 1.55x; barrel 3.96x, 0.97x, 2.06x; cooke1 2.53x, 0.84x, 1.43x. Over
   `max_edge`: lens1 4.20x, 1.02x, 2.03x; barrel 5.51x, 1.34x, 2.87x. Size is a recorded number, never a test.
+- **Wall times** (the table's Wall column, and the pass's seconds) cover the refinement, the before-measurement (which
+  includes a full `constrained_delaunay`) and the pass, not the refinement alone: a stricter guard than the plan's.
 - **It does not mean the interior is well regularised.** Radius ratio gamma_K (min, mean) after the pass: 0.142 and 0.516
   (hex), 0.113 and 0.518, 0.015 and 0.521 (barrel: the minimum is inside the exception, whose own min dihedral is 1.0°),
-  0.130 and 0.549. The share of edges within 1/sqrt2 to sqrt2 of the size field is 13.0%, 70.3%, 65.5% and 72.4%.
+  0.130 and 0.549. The share of edges within 1/sqrt2 to sqrt2 of the size field is 13.0%, 70.3%, 65.5% and 72.4%. The hex's tau 0.612 and its 13.0% are against the 5 mm `max_edge` (the size field),
+  at which Gmsh's own surface sits at 0.35x to 0.56x; they are not evidence that the hex is badly regularised.
 - **`constrained_delaunay` passes before the pass and fails after it, on all four** (recorded, not required: improving
   dihedrals leaves a mesh non-Delaunay).
 - **The barrel's exception** is 1236 input-derived tets (Gmsh's barrel surface has 392 exception nodes: acute dihedral
   segments, which `rumi-mesh-surf`'s surface did not) plus one refused tet, all with a boundary face; its needles reach
-  1.0°. Under 5%, but it is where this input is not well shaped.
+  1.0°. It is 1237 tets before and after the pass: 7.0% of the refinement's 17642 tets, 3.9% of the 31724 after. It is
+  under 5% only because the pass adds interior tets; the 5% bar was set before rule 7. Where this input is not well
+  shaped, it is here.
 - **A go does not clear #1878** (the split path's overlap on the exact hex prism's own 20-triangle surface), **#2222** (the
   `locate` hang) or **#2234** (the dropped refused tet): the frozen driver runs none of that code, and the hex prism
   here is Gmsh's 456-triangle surface of it.
 
 ### Surface table (O1, #2321)
 
-| Input / surface | Nodes | Tris | Min angle | Edges (mm) | recover flips / Steiner | Differs | Moved | Exception nodes | Gmsh solid nodes / cap | Gmsh min dihedral |
-| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| hex / gmsh | 230 | 456 | 44.9° | 1.76 to 2.78 | 0 / 0 | 0 | 0 | 0 | 280 / 1120 | 15.0° |
-| hex / rumi-mesh-surf | 12 | 20 | 30.0° | 10.00 to 20.00 | 0 / 0 | 2 | 0 | 0 | | |
-| barrel / gmsh | 5688 | 11376 | 33.6° | 0.58 to 1.39 | 0 / 0 | 0 | 0 | 392 | 8672 / 34688 | 11.1° |
-| barrel / rumi-mesh-surf | 1504 | 3008 | 1.7° | 0.44 to 21.43 | 0 / 0 | 1292 | 679 | 0 | | |
-| lens1 / gmsh | 1443 | 2882 | 34.8° | 0.59 to 1.51 | 0 / 0 | 0 | 0 | 0 | 1963 / 7852 | 13.5° |
-| lens1 / rumi-mesh-surf | 4241 | 8478 | 0.0° | 0.01 to 2.59 | 9464 / 0 | 7617 | 158 | 0 | | |
-| cooke1 / gmsh | 836 | 1668 | 38.7° | 0.50 to 1.30 | 0 / 0 | 0 | 0 | 0 | 1332 / 5328 | 12.8° |
-| cooke1 / rumi-mesh-surf | 804 | 1604 | 4.2° | 0.12 to 5.84 | 5 / 0 | 10 | 0 | 0 | | |
+| Input / surface | Nodes | Tris | Min angle | Edges (mm) | recover flips / Steiner | Min angle after `recover` | Differs | Moved | Exception nodes | Gmsh solid nodes / cap | Gmsh min dihedral |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| hex / gmsh | 230 | 456 | 44.9° | 1.76 to 2.78 | 0 / 0 | 44.9° | 0 | 0 | 0 | 280 / 1120 | 15.0° |
+| hex / rumi-mesh-surf | 12 | 20 | 30.0° | 10.00 to 20.00 | 0 / 0 | 30.0° | 2 | 0 | 0 | | |
+| barrel / gmsh | 5688 | 11376 | 33.6° | 0.58 to 1.39 | 0 / 0 | 33.6° | 0 | 0 | 392 | 8672 / 34688 | 11.1° |
+| barrel / rumi-mesh-surf | 1504 | 3008 | 1.7° | 0.44 to 21.43 | 0 / 0 | 1.7° | 1292 | 679 | 0 | | |
+| lens1 / gmsh | 1443 | 2882 | 34.8° | 0.59 to 1.51 | 0 / 0 | 34.8° | 0 | 0 | 0 | 1963 / 7852 | 13.5° |
+| lens1 / rumi-mesh-surf | 4241 | 8478 | 0.0° | 0.01 to 2.59 | 9464 / 0 | 1.5° | 7617 | 158 | 0 | | |
+| cooke1 / gmsh | 836 | 1668 | 38.7° | 0.50 to 1.30 | 0 / 0 | 38.7° | 0 | 0 | 0 | 1332 / 5328 | 12.8° |
+| cooke1 / rumi-mesh-surf | 804 | 1604 | 4.2° | 0.12 to 5.84 | 5 / 0 | 4.2° | 10 | 0 | 0 | | |
 
 `recover` leaves every Gmsh surface as it is (0 flips, 0 Steiner points, 0 changed triangles; smallest angle 33.6° or
 more), and every Gmsh surface passes `Check::SURFACE`. `restore` flipped once on lens1 (two triangles differ from Gmsh's);
 the boundary check (triangles equal the driver's, tag by tag, no Steiner point) holds on all four runs. The
 `rumi-mesh-surf` rows are the comparison: smallest angles of 0.0° to 4.2° and edges from 0.01 to 21.43 mm against Gmsh's
-33.6° and a 0.5 to 2.8 mm band. Lens1's 9464 flips on 8478 triangles is `recover`'s count as reported, not investigated.
+33.6° and a 0.5 to 2.8 mm band. Lens1's 9464 flips on 8478 triangles is `recover`'s count as reported, not investigated; `recover` lifts its smallest angle from 0.0° to 1.5° (rumi-mesh-surf), still far under Gmsh's 34.8°.
 
 ### Frozen runs (O2, #2323, #2336), v1, v2 and v2 with the improvement pass
 
@@ -521,6 +526,8 @@ lens1, cooke1 and the barrel either, where the input surface has no small angle 
   arbitrary size multiple (v1's cap made lens 1's exception, and a slack factor would be a constant fitted to one input):
   a continuous penalty on departure from the size field, as in the GRUMMP user guide's treatment (documentation only).
   This spike measured no penalty function: it records size and thresholds none.
+- Rule 7's multi-face removal beyond the 2-3 flip was not built: the pass has 2-3 flips and edge removal for rings of 3
+  to 7, and the numbers here are those of that narrower pass.
 - The improvement pass (smoothing, edge removal N to 2N-4 for N up to 7, 2-3 and 3-2 flips, interior insertion) is what
   cleared 15°. Ollivier-Gooch's 3D results with the boundary fixed put the overall minimum dihedral at 3.8° to 10°
   because tets with four boundary vertices are immune to smoothing; here those tets clear 21.5° to 25.1° because edge
