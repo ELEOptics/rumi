@@ -36,7 +36,7 @@ use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_mesh::{SurfaceMesh, VolumeMesh, read_msh};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, Recovered, recover, refine_frozen};
 use rumi_predicates::{Orientation, orient3d};
-use rumi_validate::{Check, Validate, constrained_delaunay};
+use rumi_validate::{Check, Dihedral, Validate, constrained_delaunay};
 
 use surface::rename_opt;
 
@@ -373,10 +373,10 @@ fn surfaces_print() {
         if let Some(&(_, want)) = FACTS.iter().find(|(n, _)| *n == input) {
             assert_eq!(solid_nodes, want, "{input}: Gmsh's node count (spec E4-08 Facts)");
         }
-        let dihedral = gmsh_dihedral(&vm);
+        let gmsh_min = dihedral(vm.validate().min_dihedral());
         match row(&format!("{input} / gmsh"), &gs, &[]) {
             Ok(line) => println!(
-                "{line}; Gmsh solid nodes {solid_nodes}, cap {}, min dihedral {dihedral}",
+                "{line}; Gmsh solid nodes {solid_nodes}, cap {}, min dihedral {gmsh_min}",
                 4 * solid_nodes
             ),
             Err(e) => {
@@ -444,11 +444,9 @@ fn sorted_tris(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
         .collect()
 }
 
-/// The minimum dihedral of any volume mesh, validated, as `12.3°` (or `n/a`).
-fn gmsh_dihedral(vm: &VolumeMesh) -> String {
-    vm.validate()
-        .min_dihedral()
-        .map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()))
+/// A report's minimum dihedral as `12.3°` (or `n/a`).
+fn dihedral(d: Option<Dihedral>) -> String {
+    d.map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()))
 }
 
 // oracle: reference Gmsh 4.15.2 via the subprocess; property `rumi-validate` `Check::ALL`, `constrained_delaunay`;
@@ -594,15 +592,15 @@ fn frozen() {
     let report = mesh.validate();
     let validate = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
     let cd = constrained_delaunay(mesh).is_pass();
-    let dihedral = gmsh_dihedral(&vm);
-    let own = gmsh_dihedral(mesh);
+    let gmsh_min = dihedral(vm.validate().min_dihedral());
+    let own = dihedral(report.min_dihedral());
     let meets = same_boundary && share <= 5.0 && validate && cd;
     let verdict = if meets {
         "meets go".to_string()
     } else {
         let mut why = Vec::new();
-        if share > 5.0 {
-            why.push(format!("exception {share:.1}% > 5%"));
+        if !(share <= 5.0) {
+            why.push(format!("exception {share:.2}% > 5%"));
         }
         if !validate {
             why.push("validate FAIL".to_string());
@@ -616,7 +614,7 @@ fn frozen() {
         format!("does not meet go: {}", why.join(", "))
     };
     let line = format!(
-        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, validate {}, CD {}, min dihedral {own} (Gmsh {dihedral}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
+        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, validate {}, CD {}, min dihedral {own} (Gmsh {gmsh_min}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
         at(n450),
         at(n900),
         gmsh_part(nodes),
