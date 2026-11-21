@@ -46,7 +46,8 @@ compares the printed tables at the recorded head.
 
 **Hypothesis, fixed before the run ([#2233]):** with edges and surfaces already at size and well shaped, a volume step
 that never changes the boundary ends under the cap. "At size" is the premise on the input's edges and surfaces; the
-interior's size is recorded, not required (the user, course check M1, 2026-11-21).
+interior's size is recorded, not required (the user, course check M1, 2026-11-21). "Well shaped" holds of the volume
+too: every tet outside the exception has all dihedrals ≥ 15° (the user, 2026-11-21, after [#2323]'s v2 records).
 
 **Inputs and sizes, fixed before the run:**
 
@@ -77,6 +78,11 @@ copy, which sets a `frozen` field on the one `Driver`):
 5. `Refined.exception` is the input-derived exception plus every refused tet still in the mesh at the end, and
    `finished` accepts those.
 6. The node cap is `max_nodes`, as today: 4 times Gmsh's node count on that solid alone, measured by `surf.py`.
+7. After refinement, an interior-only improvement pass raises the worst dihedral: vertex smoothing, topological
+   transformations (edge removal, multi-face removal, 2-3 and 3-2 flips) and interior vertex insertion, after
+   Klingner and Shewchuk (IMR 2007) and Marot, Pellerin and Remacle (arXiv 1805.08831), papers only. Boundary vertices
+   and triangles never change; every orientation decision goes through `rumi-predicates`. (The user, 2026-11-21:
+   "Isn't the whole point of refinement to produce well behaved and regularized meshes, including the volume?")
 
 **Ended, go, no-go and mixed, fixed before the run:**
 
@@ -86,8 +92,10 @@ copy, which sets a `frozen` field on the one `Driver`):
   read or `recover`. A killed run whose node count rose between 450 s and 900 s is recorded as slow, one whose count
   stood still as hung; neither meets go.
 - An input *meets go* when its frozen run ends `Ok` under the cap, the exception holds at most 5% of the result's
-  tets, and `rumi-validate` passes: `validate()` passes with every `Check::ALL` run, and `constrained_delaunay` passes
-  (AB's O3 checks, so the result compares with AB's).
+  tets, `validate()` passes with every `Check::ALL` run, and every tet outside the exception has all dihedrals ≥ 15°
+  (R6's bar). `constrained_delaunay` is recorded before and after the improvement pass, not required: improving
+  dihedrals generally leaves a mesh non-Delaunay (the user, 2026-11-21). M1's v1 and [#2323]'s v2 records were judged
+  on the earlier go (constrained_delaunay required, no dihedral bar) and stand as built.
 - A frozen run is a frozen run only if the result's boundary triangles equal the ones the driver received, tag by
   tag, and `Refined.steiner` is empty. A run that fails this is a defect of the patch (a CR on the driver), never a
   result.
@@ -126,7 +134,6 @@ Oracle: Gmsh 4.15.2 through the subprocess boundary (node counts, the surface, i
   in the Verdict's escalation.
 - The sin/cos prism and the other nine O3 solids: four inputs, the user's list.
 - The surface-source row itself: `/roadmap` writes it after the user's answer (no placeholder row before the Verdict).
-- R6's 15° minimum dihedral as a threshold: it is `Volume-mesher`'s; the spike records the dihedral with no threshold.
 - Accepting or changing ADR-0005, unignoring `fixture_solids_refine` or the prism tests.
 
 ## Existing issues
@@ -209,8 +216,9 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
 | [#2323] | Rule v2 and the frozen runs on all four inputs: `frozen.patch` changes the frozen `bad` to the radius-edge bound alone (rule 4, v2; added branches only, the merged `Driver::bad` untouched); each record adds interior edge length over `max_edge` and over the longest boundary edge (max, median, p95), the interior points inserted, and the exception split refused against coincident; `run.sh frozen hex lens1 barrel cooke1` runs one process each, to an end or the 900 s kill; the probe writes each `Ok` result as `$TMPDIR/rumi-fb-out/<input>-frozen.vtk` with cell data `exception`; `run.sh summary` reads the four v2 record files and prints them, M1's v1 records for the hex prism and lens 1 beside them, then `go`, `no-go` or `mixed` by the rule above on v2 | the course check M1 amend (the user, 2026-11-21): size recorded, not thresholded, because all 6662 of lens 1's v1 exception tets were size only and 97.6% touched a frozen boundary whose own edges reach 1.51 mm at a 1 mm target; considered a slack factor and a weighted penalty, constants fitted to one input (the user). One process per input and a summary read from the record files because the watcher ends its process at 900 s; considered one process for all inputs, which a kill cuts short. `run.sh summary` prints four v2 records in M1's format plus the new fields, the two v1 records marked `v1 (size on)`, then `frozen v2: 4 of 4 meet go: go` | `<folder>/frozen.patch`, `<folder>/fb_probe.rs` (the fields, the VTK; + `summary.cmd`, the README's rows) | O2 re-run; stop: two of the four inputs, on v2, are killed at 900 s or end with the exception above 5% (kill row) | [#2322] |
+| [#2336] | The improvement pass and the 15° bar: rule 7 in `frozen.patch` (added lines only); each record adds the min dihedral before and after improvement outside the exception and the exception's own, the tets under 15° outside the exception, the operations by kind, and `constrained_delaunay` before and after (recorded); go as above; `run.sh frozen hex lens1 barrel cooke1` and `run.sh summary` print v1, v2 and v2 with improvement, then `go`, `no-go` or `mixed` on the last | Klingner and Shewchuk's schedule (smoothing, topological passes, then insertion) because it is published with dihedral results on this quality measure; considered smoothing alone, which cannot remove a sliver whose four vertices are boundary vertices. Papers only (ADR-0002). `run.sh summary` ends `frozen v2+improve: 4 of 4 meet go: go` | `<folder>/frozen.patch`, `<folder>/fb_probe.rs` (+ `summary.cmd`, the README's rows) | O2 re-run; an input under 15° is a result, not a stop; stop: the boundary check fails, or two of the four inputs are killed at 900 s or end with the exception above 5% (kill row) | [#2323] |
 | [#2324] | The split-on runs: the merged `refine` (the patched copy's unchanged entry) on the four Gmsh surfaces, one process each under the same watcher; `run.sh split hex barrel lens1 cooke1` prints per run the end state, the node count at 450 s and 900 s, each tag's patch area over its input's at the end or at the kill (the last published), and whether the run meets go's thresholds | the merged `refine` keeps its size rule (rule v2 patches the frozen branch only), because the split-on record answers whether `split` is sound on a good surface; the same build as the frozen runs because the two drivers are compared on one base and one surface; considered the unpatched `BASE` with an outside timer, which gives neither the patch areas at a kill nor the 450 s count. `run.sh split hex barrel lens1 cooke1` prints `hex / split: 5.6 s, NodeCap 601, nodes at 450 s -, at 900 s -, patch area gmsh:3 1.043x, others 1.000x; does not meet go` | `<folder>/fb_probe.rs` (+ `split.cmd`, `split.deps`, the README's row) | O3 re-run; stop: none of the runs' outcomes (records, never signals); a probe failure to print a kill's record is fixed in the item | [#2322] |
-| [#2325] | The Verdict and the escalation: a "Frozen boundary" section appended to doc 14 (O4's fields; the hypothesis; the three tables; go, no-go or mixed on rule v2, with what sets the failing inputs apart; lens 1 and the hex prism under v1 beside v2, and the size cause of lens 1's v1 exception; that a v2 go means the run ends valid with the boundary unchanged, not that the interior is at size or well regularised (the min dihedral beside Gmsh's, the node ratio and the size distribution stand beside go); a slow kill named apart from a hung one; that a go does not clear [#1878]; what stays unrun); per input one image of the frozen result coloured by `exception`, drawn with `tools/render/render.py <input>-frozen.vtk <folder>/<input>-frozen.png --cell exception` and committed in `<folder>` (a killed run has no mesh: its kill record stands in); a dated line in `11-quirks.md` ([#2302]); the Verdict comment on [#2233] and a link to the split-on table on [#1878] and [#2222]; one escalation as O4 says, which carries the user's direction for `Volume-mesher`'s scoping: shape and fit first, size a soft target (a continuous penalty) | forced (the row's exit: the Verdict comment on [#2233], the section appended to doc 14 and its escalation; `workflow.md`, Escalations: Context leads with an image drawn from the real artifact, and `tools/render/render.py` is the repo's renderer) | `agent_docs/knowledge/14-refinement-planar-walls-study.md`, `agent_docs/knowledge/11-quirks.md` (+ the images in `<folder>`) | full `scripts/check.sh` green (the site build); stop: the user's answer | [#2323], [#2324] |
+| [#2325] | The Verdict and the escalation: a "Frozen boundary" section appended to doc 14 (O4's fields; the hypothesis; the three tables; go, no-go or mixed on rule v2 with the improvement pass ([#2336]), with what sets the failing inputs apart; lens 1 and the hex prism under v1 beside v2, and the size cause of lens 1's v1 exception; that a v2 go means the run ends valid with the boundary unchanged, not that the interior is at size or well regularised (the min dihedral beside Gmsh's, the node ratio and the size distribution stand beside go); a slow kill named apart from a hung one; that a go does not clear [#1878]; what stays unrun); per input one image of the frozen result coloured by `exception`, drawn with `tools/render/render.py <input>-frozen.vtk <folder>/<input>-frozen.png --cell exception` and committed in `<folder>` (a killed run has no mesh: its kill record stands in); a dated line in `11-quirks.md` ([#2302]); the Verdict comment on [#2233] and a link to the split-on table on [#1878] and [#2222]; one escalation as O4 says, which carries the user's direction for `Volume-mesher`'s scoping: shape and fit first, size a soft target (a continuous penalty) | forced (the row's exit: the Verdict comment on [#2233], the section appended to doc 14 and its escalation; `workflow.md`, Escalations: Context leads with an image drawn from the real artifact, and `tools/render/render.py` is the repo's renderer) | `agent_docs/knowledge/14-refinement-planar-walls-study.md`, `agent_docs/knowledge/11-quirks.md` (+ the images in `<folder>`) | full `scripts/check.sh` green (the site build); stop: the user's answer | [#2336], [#2324] |
 
 ## Risks and spikes
 
@@ -218,7 +226,8 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
 | -- | -- | -- |
 | `recover` or `restore` changes a Gmsh surface (Steiner points, flips, a flat face re-triangulated) | that input's boundary is no longer Gmsh's, and the run tests another surface | the surface table and each frozen record print the differing triangles and the smallest angle after; a Steiner point or an angle under 11.5° is the course check's switch signal |
 | `refine`'s `max_edge` is a strict maximum on tets while Gmsh's size is a target, so the interior is denser than Gmsh's and tets on boundary edges near the size fail the bound on their interior edges | a run ends near the cap, or the exception fills, for a reason that is the size rule's, not the boundary's | the node ratio to Gmsh's and the exception's split by cause (radius-edge, size only) are in every record; the Verdict names the cause; fired on lens 1 in M1 (18.3%, all size only) and answered by rule v2 |
-| Rule v2 has no size bound, and radius-edge does not see slivers | a go says nothing about a coarse interior or slivers (lens 1 v1: min dihedral 0.1°, Gmsh's 13.5°); nodes may fall below Gmsh's | every v2 record prints the min dihedral beside Gmsh's, the node ratio, the size distribution and the interior points inserted beside go, and the Verdict says what a go does not mean |
+| Rule v2 has no size bound, and radius-edge does not see slivers | a go says nothing about a coarse interior or slivers (lens 1 v1: min dihedral 0.1°, Gmsh's 13.5°); nodes may fall below Gmsh's | every v2 record prints the min dihedral beside Gmsh's, the node ratio, the size distribution and the interior points inserted beside go, and the Verdict says what a go does not mean; answered by rule 7 and the 15° bar ([#2336]) |
+| The improvement pass cannot reach 15° next to a frozen boundary | an input fails go on shape, for a reason that is the frozen surface's | the record splits tets under 15° by place (boundary face, boundary node, neither) and the Verdict names it; that is a finding for `Volume-mesher`, not a stop |
 | A converging run is slow (whole-mesh scans per point) and is killed at 900 s | a kill reads as a hang | the node count at 450 s and 900 s is in every record; a kill still growing is named slow in the Verdict |
 | The watcher cannot read a kill's patch areas while the driver is inside a hang | a split-on kill has no area record | the patch publishes the areas at most once a second, so the watcher prints the last published ones and the publishing does not move the timings |
 | The patch changes the split path by accident | the split-on record is not the merged `refine`'s | the patch deletes no line of `refine.rs` (`git apply --numstat`), and the crate's named targets pass on the patched copy (O3) |
@@ -271,6 +280,13 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
   criterion. Apply as written." M1 accepted as built. Applied: rule 4 v2, the hypothesis's gloss, [#2323] rewritten
   (all four inputs on v2), [#2324] unchanged (merged `refine`), [#2325] reports v1 beside v2, the Non-goals, the
   kill row (driver changes not counted; the roadmap row likewise), Risks. Items: 8 of the cap of 12.
+- 2026-11-21 [#2323]'s v2 records: 3 of 4 meet go (barrel 7.01%, 1236 of 1237 input-derived), min dihedral 0.1° to
+  0.8° against Gmsh's 11° to 15°. The user: "If the plan doesn't define a well-shaped volume mesh, what is its point?
+  Isn't the whole point of refinement to produce well behaved and regularized meshes, including the volume?" Asked,
+  "Yes, add both": go gains the 15° bar (R6's) on every tet outside the exception, and the improvement pass is
+  added as [#2336] (rule 7). `constrained_delaunay`: "Record it, don't require". The 15° scope: "Outside the
+  exception". Reading Gmsh's papers is allowed (the user; ADR-0002 bars source, not papers). The Non-goal that left
+  R6's 15° to `Volume-mesher` is struck. Items: 9 of the cap of 12.
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
@@ -302,3 +318,4 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
 [#2330]: https://github.com/ELEOptics/rumi/issues/2330
 [#2334]: https://github.com/ELEOptics/rumi/issues/2334
 [#2335]: https://github.com/ELEOptics/rumi/issues/2335
+[#2336]: https://github.com/ELEOptics/rumi/issues/2336
