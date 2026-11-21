@@ -365,10 +365,12 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
 2. **The integer test.** The loop of a file (the bounds as the file gives them, before any seam is synthesised) is
    summed per closed direction: the sum of its trims' lifted shifts, in whole periods. A closed loop sums to an
    integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is the one a seam rule cuts, row AI's; the spike measured
-   0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). Any other sum, or a sum that is not
-   within `KNOT_ROUND_OFF` of an integer in a direction with no pole, is `LoopNotClosed { face, gap }` with `gap` the
-   length of the arc of the missing turns (`r * tau * ceil(|turns| / 2)`, so that a loop two turns round still reports one
-   full turn as the circle-cursor test does). **At a pole** the sum is fractional: the whole turns are taken at the
+   0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). In a direction with no pole the sum is
+   rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is `LoopNotClosed { face, gap }`, with `gap`
+   the length of the arc of the missing turns (`r * tau * ceil(|turns| / 2)`, so that a loop two turns round still reports
+   one full turn as the circle-cursor test does). The fractional remainder is the loop's closing joint: step 1's
+   `ParamTol` continuity holds it, and it is widened as the fitted closure is (Error order (c), ADR-0045), so
+   `read_healed` never raises `LoopNotClosed` for it. **At a pole** the sum is fractional: the whole turns are taken at the
    first pole, from the `Singular` trim's change in `u`, and the remainder is the pole's own. The built loop (after seam
    synthesis) closes at 0 turns under `rumi-validate`'s `LoopClosure`, which wraps no period.
 3. **Error order.** One read has one first error, in this order: (a) the integer test, as each face's loops are built;
