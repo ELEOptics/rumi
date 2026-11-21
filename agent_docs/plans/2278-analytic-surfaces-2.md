@@ -211,3 +211,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-21 #2328 (user): accept
 - 2026-11-21 CR #2327 (user, #2328): accept; its fix is #2331 (spec E3-06's integer test, the user approving on the issue) and #2332 (`lift_loop` rounds and returns the remainder, After #2331) in M1; #2287 and #2289 run After both, #2287 unblocked.
 - 2026-11-21 #2333 (user): approve
+- 2026-11-21 #2338 (user): accept
