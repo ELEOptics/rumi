@@ -11,7 +11,7 @@ index d83d771..caccf40 100644
  use std::collections::HashMap;
  
 diff --git a/crates/rumi-mesh-tet/src/refine.rs b/crates/rumi-mesh-tet/src/refine.rs
-index fe9c0fd..1219b6e 100644
+index fe9c0fd..d3c9746 100644
 --- a/crates/rumi-mesh-tet/src/refine.rs
 +++ b/crates/rumi-mesh-tet/src/refine.rs
 @@ -11,6 +11,10 @@
@@ -25,7 +25,7 @@ index fe9c0fd..1219b6e 100644
  
  use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
  use rumi_core::{Length, Point3, Ratio};
-@@ -257,6 +261,12 @@ struct Driver {
+@@ -257,6 +261,14 @@ struct Driver {
      tet_q: Vec<[u32; 4]>,
      /// Which tets are inside the solid, until the next insertion.
      interior: Option<Vec<bool>>,
@@ -33,22 +33,25 @@ index fe9c0fd..1219b6e 100644
 +    frozen: bool,
 +    /// Frozen: the tets whose circumcentre did not go in, by sorted vertices.
 +    refused: HashSet<[u32; 4]>,
-+    /// Frozen: the edges of boundary triangles (sorted node pairs), which the size bound does not test.
-+    bedges: HashSet<[u32; 2]>,
++    /// Frozen: the refused tets whose circumcentre was coincident with a point (a subset of `refused`).
++    coincident: HashSet<[u32; 4]>,
++    /// Frozen: the interior points inserted.
++    inserted: usize,
  }
  
  impl Driver {
-@@ -277,6 +287,9 @@ impl Driver {
+@@ -277,6 +289,10 @@ impl Driver {
              facet_in: HashSet::new(),
              tet_q: Vec::new(),
              interior: None,
 +            frozen: false,
 +            refused: HashSet::new(),
-+            bedges: HashSet::new(),
++            coincident: HashSet::new(),
++            inserted: 0,
          }
      }
  
-@@ -299,6 +312,9 @@ impl Driver {
+@@ -299,6 +315,9 @@ impl Driver {
      /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound. A tet of
      /// the exception is never bad.
      fn bad(&self, v: [u32; 4]) -> bool {
@@ -58,7 +61,7 @@ index fe9c0fd..1219b6e 100644
          if v.iter().any(|x| self.exc_nodes.contains(x)) {
              return false;
          }
-@@ -313,6 +329,23 @@ impl Driver {
+@@ -313,6 +332,23 @@ impl Driver {
      /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
      /// encroachment their new neighbours may have made.
      fn push_around(&mut self, x: u32) {
@@ -82,7 +85,7 @@ index fe9c0fd..1219b6e 100644
          let around: Vec<[u32; 4]> = self
              .c
              .store
-@@ -636,6 +669,9 @@ impl Driver {
+@@ -636,6 +672,9 @@ impl Driver {
      /// A bad tet (spec step 3): its circumcentre by the walled insertion; a refused one splits what it encroaches,
      /// subsegments first, and the tet goes back on the queue.
      fn take_tet(&mut self, key: [u32; 4]) -> Result<(), TetError> {
@@ -92,7 +95,7 @@ index fe9c0fd..1219b6e 100644
          let Some(id) = self
              .c
              .store
-@@ -708,6 +744,7 @@ impl Driver {
+@@ -708,6 +747,7 @@ impl Driver {
  
      /// One item of the queue of spec step 2: `false` when the queue is empty.
      fn step(&mut self) -> Result<bool, TetError> {
@@ -100,7 +103,7 @@ index fe9c0fd..1219b6e 100644
          if let Some(s) = self.seg_q.pop() {
              self.seg_in.remove(&s);
              self.take_seg(s)?;
-@@ -730,6 +767,19 @@ impl Driver {
+@@ -730,6 +770,19 @@ impl Driver {
  
      /// Queue every subsegment, subfacet and bad tet of the store.
      fn seed(&mut self) {
@@ -120,7 +123,7 @@ index fe9c0fd..1219b6e 100644
          let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
          segs.sort_unstable();
          for s in segs {
-@@ -753,6 +803,195 @@ impl Driver {
+@@ -753,6 +806,207 @@ impl Driver {
      }
  }
  
@@ -152,25 +155,18 @@ index fe9c0fd..1219b6e 100644
 +        *PATCH_AREAS.lock().expect("areas lock") = areas.into_iter().collect();
 +    }
 +
-+    /// The frozen driver's `bad`: an exception tet or a refused tet is never bad; the size bound tests the tet's edges
-+    /// that are no edge of a boundary triangle; the radius-edge ratio is over all of its edges.
++    /// The frozen driver's `bad` (rule 4, v2): an exception tet or a refused tet is never bad; a tet is bad only above
++    /// the radius-edge bound. No edge is tested against `max_edge`.
 +    fn bad_frozen(&self, v: [u32; 4]) -> bool {
 +        if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
 +            return false;
 +        }
 +        let p = v.map(|i| self.pt(i));
-+        let (mut shortest, mut longest) = (f64::INFINITY, 0.0_f64);
++        let mut shortest = f64::INFINITY;
 +        for i in 0..4 {
 +            for j in i + 1..4 {
-+                let l = dist(p[i], p[j]);
-+                shortest = shortest.min(l);
-+                if !self.bedges.contains(&[v[i].min(v[j]), v[i].max(v[j])]) {
-+                    longest = longest.max(l);
-+                }
++                shortest = shortest.min(dist(p[i], p[j]));
 +            }
-+        }
-+        if self.max_edge.is_some_and(|l| longest > l) {
-+            return true;
 +        }
 +        circumsphere(p).is_some_and(|(_, r)| r > self.bound * shortest)
 +    }
@@ -196,13 +192,18 @@ index fe9c0fd..1219b6e 100644
 +        self.room()?;
 +        match self.c.store.insert_walled(point(centre), id as TetId, &self.c.segs) {
 +            Walled::Inserted(x) => {
++                self.inserted += 1;
 +                self.interior = None;
 +                self.push_around(x);
 +                if self.c.store.tri.tets.iter().any(|t| sorted4(t.v) == key) {
 +                    self.tet_q.push(key);
 +                }
 +            }
-+            Walled::Coincident(_) | Walled::Refused(_) => {
++            Walled::Coincident(_) => {
++                self.coincident.insert(key);
++                self.refused.insert(key);
++            }
++            Walled::Refused(_) => {
 +                self.refused.insert(key);
 +            }
 +        }
@@ -220,11 +221,17 @@ index fe9c0fd..1219b6e 100644
 +    pub received: BTreeMap<String, Vec<[usize; 3]>>,
 +    /// `restore`'s flips.
 +    pub restore_flips: usize,
++    /// The interior points inserted.
++    pub inserted: usize,
++    /// The refused tets still in the mesh at the end, by sorted vertices.
++    pub refused: Vec<[usize; 4]>,
++    /// The refused tets whose circumcentre was coincident with a point (a subset of `refused`).
++    pub coincident: Vec<[usize; 4]>,
 +}
 +
 +/// Plan #2319: `refine` with the boundary frozen (the plan's seven rules): no subsegment or subfacet is queued or
 +/// split, a bad tet's circumcentre goes in as `refine` does it, a tet whose circumcentre does not go in joins the
-+/// exception, and the size bound is tested on interior edges only.
++/// exception, and no size bound is applied (rule v2): a tet is bad above the radius-edge bound only.
 +pub fn refine_frozen(
 +    recovered: &Recovered,
 +    bound: RadiusEdge,
@@ -268,17 +275,22 @@ index fe9c0fd..1219b6e 100644
 +        max_nodes,
 +    );
 +    d.frozen = true;
-+    for p in &d.c.patches {
-+        for t in &p.triangles {
-+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-+                d.bedges.insert([a.min(b) as u32, a.max(b) as u32]);
-+            }
-+        }
-+    }
 +    d.seed();
 +    d.run()?;
 +    d.finished()?;
 +    let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
++    let coincident_alive: Vec<[usize; 4]> = tets
++        .iter()
++        .map(|t| sorted4(t.map(|v| v as u32)))
++        .filter(|k| d.coincident.contains(k))
++        .map(|k| k.map(|v| v as usize))
++        .collect();
++    let refused_alive: Vec<[usize; 4]> = tets
++        .iter()
++        .map(|t| sorted4(t.map(|v| v as u32)))
++        .filter(|k| d.refused.contains(k))
++        .map(|k| k.map(|v| v as usize))
++        .collect();
 +    let exception: Vec<usize> = tets
 +        .iter()
 +        .enumerate()
@@ -310,6 +322,9 @@ index fe9c0fd..1219b6e 100644
 +        },
 +        received,
 +        restore_flips: restored.flips,
++        inserted: d.inserted,
++        refused: refused_alive,
++        coincident: coincident_alive,
 +    })
 +}
 +

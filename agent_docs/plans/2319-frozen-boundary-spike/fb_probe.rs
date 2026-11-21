@@ -30,9 +30,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rumi_core::Length;
+use rumi_core::{Length, Ratio};
 use rumi_core::Point3;
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
+use rumi_mesh::vtk::write_vtk_cells;
 use rumi_mesh::{SurfaceMesh, VolumeMesh, read_msh};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, Recovered, recover, refine_frozen};
 use rumi_predicates::{Orientation, orient3d};
@@ -584,6 +585,48 @@ fn frozen() {
             neither += 1;
         }
     }
+    // Rule v2 records size, it does not threshold it: interior edges (no edge of a boundary triangle) over `max_edge` and
+    // over the longest boundary edge.
+    let mut interior: BTreeSet<[usize; 2]> = BTreeSet::new();
+    for t in &mesh.tets {
+        for a in 0..4 {
+            for b in a + 1..4 {
+                let e = [t[a].min(t[b]), t[a].max(t[b])];
+                if !bedges.contains(&e) {
+                    interior.insert(e);
+                }
+            }
+        }
+    }
+    let mut lens: Vec<f64> = interior
+        .iter()
+        .map(|&[a, b]| norm(sub(xyz(&mesh.nodes[a]), xyz(&mesh.nodes[b]))))
+        .collect();
+    lens.sort_by(f64::total_cmp);
+    let stats = |over: f64| match lens.len() {
+        0 => "n/a".to_string(),
+        n => format!(
+            "max {:.2}x, median {:.2}x, p95 {:.2}x",
+            lens[n - 1] / over,
+            lens[n / 2] / over,
+            lens[((n - 1) as f64 * 0.95).ceil() as usize] / over
+        ),
+    };
+    let size_part = format!(
+        "interior edges over max_edge {size} mm: {}; over longest boundary edge {longest:.2} mm: {}",
+        stats(size),
+        stats(longest)
+    );
+    let refused: HashSet<[usize; 4]> = fz.refused.iter().copied().collect();
+    let coincident: HashSet<[usize; 4]> = fz.coincident.iter().copied().collect();
+    let key = |t: [usize; 4]| {
+        let mut k = t;
+        k.sort_unstable();
+        k
+    };
+    let n_coincident = fz.refined.exception.iter().filter(|&&i| coincident.contains(&key(mesh.tets[i]))).count();
+    let n_refused = fz.refined.exception.iter().filter(|&&i| refused.contains(&key(mesh.tets[i]))).count() - n_coincident;
+    let n_input = fz.refined.exception.len() - n_refused - n_coincident;
     let tets = mesh.tets.len();
     let exc = fz.refined.exception.len();
     let share = 100.0 * exc as f64 / tets as f64;
@@ -614,16 +657,22 @@ fn frozen() {
         format!("does not meet go: {}", why.join(", "))
     };
     let line = format!(
-        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, validate {}, CD {}, min dihedral {own} (Gmsh {gmsh_min}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
+        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, exception by driver ({n_input} input-derived, {n_refused} refused, {n_coincident} coincident), interior points inserted {}, {size_part}, validate {}, CD {}, min dihedral {own} (Gmsh {gmsh_min}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
         at(n450),
         at(n900),
         gmsh_part(nodes),
         fz.restore_flips,
+        fz.inserted,
         if validate { "pass" } else { "FAIL" },
         if cd { "pass" } else { "FAIL" },
         if same_boundary { "yes" } else { "NO" },
         verdict,
     );
     emit(&input, &line);
+    let in_exception: HashSet<usize> = fz.refined.exception.iter().copied().collect();
+    let flags: Vec<Ratio> = (0..tets)
+        .map(|i| Ratio::new(if in_exception.contains(&i) { 1.0 } else { 0.0 }))
+        .collect();
+    std::fs::write(format!("{}/{input}-frozen.vtk", out_dir()), write_vtk_cells(mesh, &[("exception", &flags)])).expect("vtk");
     assert!(same_boundary, "{input}: the boundary is not the driver's (a defect of the patch)");
 }
