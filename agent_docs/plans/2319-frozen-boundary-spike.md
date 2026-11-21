@@ -1,6 +1,6 @@
 # Plan #2319: Frozen-boundary spike
 
-Status: approved 2026-11-20
+Status: done 2026-11-21
 Branch: `plan/2319-frozen-boundary-spike` PR: draft, opened at publish Depends on: plan [#1772] (merged, PR [#1791]) Roadmap: `agent_docs/roadmap.md`, row Frozen-boundary-spike
 Course check: M1 — M1 is the first time `recover` and the frozen driver meet a Gmsh surface, flat (the hex prism) and curved (triplet lens 1). Switch signal: M1's surface table shows a `recover` Steiner point on any Gmsh surface or a boundary triangle under 11.5° after `recover` (below it the exception has a floor), or the frozen run on the hex prism or on lens 1 is killed or ends with the exception above 5%
 
@@ -303,6 +303,13 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
   cap of 12.
 - 2026-11-21 review M2 round 3: 1 blocking (doc 14's Wall times parenthetical), CR [#2346] accepted, fixed with plan row
   [#2345]'s wording. Breaker (counts 1, 1, 1) asked: "continue" (the user). Items: 11 of the cap of 12.
+- 2026-11-21 review M2 round 4: 0 blocking, CR [#2346] resolved; M2 ticked. M2 demo (PR comment): "go" (the user).
+- 2026-11-21 O4's escalation, the surface source ahead of `Volume-mesher` on the go: "inhouse" (the user): a new row
+  ahead of `Volume-mesher` for an in-house surface source, its first item the cut angle-limit run on `rumi-mesh-surf`
+  (roadmap review 2026-11-20 finding 1), carrying the user's direction (shape and fit first, size a soft target, a
+  continuous penalty); `/roadmap` writes the row. Offered `gmsh` (recommended, the measured path) and `stop`.
+- 2026-11-21 plan end: `CLAUDE.md`'s commands re-verified (`scripts/check.sh` through `scripts/push.sh`, green on every
+  push; `cargo test --workspace` inside it; `rumi tools` lists the tools); none changed in this plan. Status done.
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
