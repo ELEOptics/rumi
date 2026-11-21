@@ -214,3 +214,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-21 #2333 (user): approve
 - 2026-11-21 #2338 (user): accept
 - 2026-11-21 CR #2337 (user, #2338): accept; its fix is #2339 (ADR-0047 names the inline `read_healed_keeps_an_unbounded_loop_closure` change and places the order-(a) changes and the `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge` removal in #2287; spec E3-06's box keeps `u` the fixed turn) in M1, #2287 and #2289 After it; the test edits themselves go in #2287, not a separate item before it, because they hold only once the lift lands (a separate item would leave them red), under the `tests-changed-approved` label on PR #2298.
+- 2026-11-21 #2340 (user): labeled
