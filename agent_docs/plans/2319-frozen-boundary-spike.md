@@ -180,7 +180,7 @@ probe's one-line `.cmd` and `.deps` files and its row in the folder's README rid
 `frozen.cmd` and `split.cmd` start one process per input, in the order given, and each run's record is also written
 to `$TMPDIR/rumi-fb-out/<input>-<driver>.txt`, so a 900 s kill of one run loses no other.
 
-### M1: Surfaces and the frozen driver on the hex prism and lens 1 GitHub: `P2319 M1: Surfaces and the frozen driver`
+### M1: Surfaces and the frozen driver on the hex prism and lens 1 ✅ done 2026-11-21 GitHub: `P2319 M1: Surfaces and the frozen driver`
 
 Demo: `run.sh gmsh`, `run.sh surfaces` and `run.sh frozen hex lens1` print O1's table and the frozen records of the
 hex prism and triplet lens 1 at `BASE`. Proves: O1, O2 (hex prism, lens 1)
@@ -250,6 +250,8 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
   changes no decision of `recover`, so the surface table is unchanged.
 - 2026-11-21 review M1 round 2 (code-reviewer): 0 blocking, 3 backlog, all small and named in `fb_probe.rs` and the
   README, pulled into M1 as one item, [#2334]. Items: 8 of the cap of 12.
+- 2026-11-21 review M1 round 3 (code-reviewer): 0 blocking, nothing pulled in (backlog [#2335]: a clippy lint that
+  matters only if the probe moves into a crate); M1 ticked.
 
 [#1178]: https://github.com/ELEOptics/rumi/issues/1178
 [#1565]: https://github.com/ELEOptics/rumi/issues/1565
@@ -280,3 +282,4 @@ records; the "Frozen boundary" section, the Verdict comment and the escalation. 
 [#2329]: https://github.com/ELEOptics/rumi/issues/2329
 [#2330]: https://github.com/ELEOptics/rumi/issues/2330
 [#2334]: https://github.com/ELEOptics/rumi/issues/2334
+[#2335]: https://github.com/ELEOptics/rumi/issues/2335
