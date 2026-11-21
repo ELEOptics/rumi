@@ -1189,7 +1189,7 @@ impl Solid<'_> {
         (bounds, holes) = self.split_holes(&quadric, bounds)?;
         if let Some(apex) = apex {
             bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
-        } else if let Some(bound) = self.synthesise_seam(sid, &quadric, &bounds)? {
+        } else if let Some(bound) = self.synthesise_seam(id, sid, &quadric, &bounds)? {
             bounds = vec![bound];
         }
         bounds.extend(holes);
@@ -1862,10 +1862,10 @@ impl Solid<'_> {
     /// The seam of a seamless periodic face and where it splits the second circle: the second circle's point
     /// at the first circle's angle (the second vertex's point turned about the axis), `None` when the two
     /// vertices already share an angle. Circles at one height (or tube angle) are [`Error::Unsupported`]
-    /// naming the surface.
+    /// naming the face: its bounds fit no seam (spec E3-06, "The surface swap").
     fn seam_point(
         &self,
-        sid: u64,
+        face: u64,
         q: &Quadric,
         pa: Point3,
         pb: Point3,
@@ -1881,8 +1881,8 @@ impl Solid<'_> {
         };
         if apart <= COINCIDENT.length().value() {
             return Err(Error::Unsupported {
-                entity: name_of(self.ix, sid)?.to_string(),
-                id: sid,
+                entity: name_of(self.ix, face)?.to_string(),
+                id: face,
             });
         }
         if q.lateral(pb) * turn.abs() <= tol {
@@ -1998,12 +1998,12 @@ impl Solid<'_> {
             return Ok(());
         }
         if let Some([(_, _, pa), (tb, _, pb)]) = self.two_circles(&q, &bounds)?
-            && let Some(w) = self.seam_point(sid, &q, pa, pb)?
+            && let Some(w) = self.seam_point(id, &q, pa, pb)?
         {
             self.split_at.entry(tb.edge).or_insert(w);
         } else if let Some(((tc, _, pc), (_, _, pf), _)) =
             self.band_beside_circle(sid, &q, &bounds)?
-            && let Some(w) = self.seam_point(sid, &q, pf, pc)?
+            && let Some(w) = self.seam_point(id, &q, pf, pc)?
         {
             self.split_at.entry(tc.edge).or_insert(w);
         }
@@ -2138,9 +2138,10 @@ impl Solid<'_> {
     /// angle and splits it there ([`Self::plan_split`]); the loop runs the second circle's two parts from
     /// that point. Beside a seamless band the seam runs at the first arc's start angle instead, and it is the
     /// closed circle (the loop's first part) that is split there. `None` when the face is not that form; circles at one height are [`Error::Unsupported`]
-    /// naming the surface.
+    /// naming the face.
     fn synthesise_seam(
         &mut self,
+        face: u64,
         sid: u64,
         q: &Quadric,
         bounds: &[Bound],
@@ -2156,9 +2157,9 @@ impl Solid<'_> {
         // it is the closed circle that is split, at the point of it on that angle.
         let band = arcs.is_some();
         let split = if band {
-            self.seam_point(sid, q, pb, pa)?
+            self.seam_point(face, q, pb, pa)?
         } else {
-            self.seam_point(sid, q, pa, pb)?
+            self.seam_point(face, q, pa, pb)?
         };
         let (cut, cv, cp) = if band { (ta, va, pa) } else { (tb, vb, pb) };
         let mut parts = vec![cut];
@@ -5520,6 +5521,22 @@ END-ISO-10303-21;
         let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(
             matches!(&e, Error::Unsupported { entity, id: 72 } if entity == "CYLINDRICAL_SURFACE"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn the_swapped_plane_face_is_caught() {
+        // oracle: fixture plan #1994's `seed.py` (NIST FTC 11's plane face #115 given cylinder #72); spec E3-06,
+        // "The surface swap": refused, naming the `ADVANCED_FACE`, not the surface.
+        let bytes = std::fs::read(format!(
+            "{}/../../fixtures/step/defects/surface_swap.step",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let e = read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 115 } if entity == "ADVANCED_FACE"),
             "{e:?}"
         );
     }
