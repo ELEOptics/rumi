@@ -1,0 +1,24 @@
+# Plan #2319: frozen-boundary spike, scratch sources
+
+Scratch sources for the spike of plan `agent_docs/plans/2319-frozen-boundary-spike.md` (roadmap row Frozen-boundary-spike).
+No production code lives here and nothing here is built by the workspace: the `.rs`, `.patch`, `.cmd` and `.py` files
+are outside `SRC_RE` (`scripts/workflow.env`) and run only in a scratch copy.
+
+## Run
+
+    agent_docs/plans/2319-frozen-boundary-spike/run.sh <name> [args...]
+
+`run.sh` is plan #2063's (`agent_docs/plans/2063-seam-free-mesh-spike/run.sh`) re-pinned: it exports the pinned `BASE`
+sha (written in `run.sh`, not `HEAD`) with `git archive` into `$TMPDIR/rumi-fb-scratch`, copies this folder's `*.rs` into
+the scratch `crates/rumi-mesh-tet/tests/`, applies the patches `<name>.deps` lists in order (else `<name>.patch`), and
+runs `<name>.cmd` in the scratch root with this repo's Gmsh venv on `PATH` and a persistent
+`CARGO_TARGET_DIR=$TMPDIR/rumi-fb-target`. It prints the date, machine, `BASE`, Gmsh version and the command first. It has
+no built-in `baseline`.
+
+| Name | Prints | Item |
+| -- | -- | -- |
+| `gmsh` (`gmsh.cmd`) | per input (`hex`, `barrel`, `lens1`, `cooke1`), meshed alone by `surf.py`: `<input>: size S, nodes N, tets T, surface triangles F (generate(2): same)`; writes `$TMPDIR/rumi-fb-gmsh/<input>.msh` (MSH 4.1 ASCII). Counts at `BASE`, Gmsh 4.15.2: 280, 8672, 1963, 1332 nodes (the last three are spec E4-08's Facts) | #2320 |
+
+`surf.py <input> <out.msh>` (run from the repo root with the Gmsh venv on `PATH`; `run.sh` does both). The saved mesh
+comes from a model that runs `generate(3)` only, as spec E4-08's `count.py` did: running `generate(2)` first on the same
+model changes the volume mesh (lens 1: 1959 nodes, not 1963). The `generate(2)` triangle count comes from a separate model.
