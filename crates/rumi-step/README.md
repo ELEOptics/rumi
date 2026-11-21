@@ -69,7 +69,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   same edge (`pcurve::invert_samples`), and a `Singular` trim joins two trims that meet there with different `u`.
   The same face placed off its apex (radius above `COINCIDENT`, NIST CTC 5 rd's `#4932`) has its generators at their own
   angles inside the `u` range: the pcurve after a generator that ends at the apex leaves from that next generator's angle.
-  A whole torus (a face closed in `u` and `v`) and any seamless periodic face not read above (circles at one height, a `VERTEX_LOOP` bound) is `Error::Unsupported` with the surface's own id.
+  A whole torus (a face closed in `u` and `v`) and a seamless periodic face bounded by a `VERTEX_LOOP` is `Error::Unsupported` with the surface's own id; a seamless periodic face whose circles are all at one height is `Error::Unsupported` naming the `ADVANCED_FACE` (spec E3-06, "The surface swap").
   A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself, cut to its vertices (each projected onto the curve, the curve split there by knot insertion, degree kept) when they lie inside it. An edge across a closed curve's closing point reads as its piece, the two pieces joined at a C0 knot; an open curve with the end vertex not after the start is `Error::Unsupported`. A B-spline face closed in u or v (first and last ends coincide; u is checked first)
   bounded by two closed edges and no seam edge gets a synthesised seam on the closed direction's iso-line through the first rim's
