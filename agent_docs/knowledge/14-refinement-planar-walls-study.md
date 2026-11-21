@@ -435,6 +435,8 @@ nothing sets failing inputs apart. What sets the *earlier* failures apart is bel
   `max_edge`: lens1 4.20x, 1.02x, 2.03x; barrel 5.51x, 1.34x, 2.87x. Size is a recorded number, never a test.
 - **Wall times** (the table's Wall column, and the pass's seconds) cover the refinement, the before-measurement (which
   includes a full `constrained_delaunay`) and the pass, not the refinement alone: a stricter guard than the plan's.
+  The records' "after improvement" seconds, which time the before-measurement and the pass together: hex 5.1, lens1 39.1,
+  barrel 53.4, cooke1 10.2.
 - **It does not mean the interior is well regularised.** Radius ratio gamma_K (min, mean) after the pass: 0.142 and 0.516
   (hex), 0.113 and 0.518, 0.015 and 0.521 (barrel: the minimum is inside the exception, whose own min dihedral is 1.0°),
   0.130 and 0.549. The share of edges within 1/sqrt2 to sqrt2 of the size field is 13.0%, 70.3%, 65.5% and 72.4%. The hex's tau 0.612 and its 13.0% are against the 5 mm `max_edge` (the size field),
