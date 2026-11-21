@@ -1,7 +1,7 @@
 //! Pcurves computed by inversion and fit (spec E3-06, "Pcurves").
 
 use rumi_core::units::{Length, Param, Point3, Ratio};
-use rumi_nurbs::{Curve2D, Curve3D, Surface};
+use rumi_nurbs::{Analytic, Curve2D, Curve3D, Surface};
 
 use crate::Error;
 use crate::geometry::dist;
@@ -306,6 +306,84 @@ impl Face<'_> {
         }
         q
     }
+}
+
+/// Anchor intervals of a lifted trim: `Curve2D::new_lifted` takes at least 32.
+const LIFT_INTERVALS: usize = 32;
+
+/// The lifted curves of one file loop on a cylinder, in loop order (spec E3-06, "Pcurves": the period by
+/// continuity and the integer test). The first trim starts at the whole period of `u` nearest `u0`, each
+/// later one where the previous ended. The loop's turns, the sum of its trims' changes in `u` in periods,
+/// are -1, 0 or +1, else [`Error::LoopNotClosed`] with the gap of the arc of the missing turns.
+pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<Vec<Curve2D>, Error> {
+    let tau = std::f64::consts::TAU;
+    let mut curves = Vec::with_capacity(trims.len());
+    let mut at = u0.value();
+    let mut turned = 0.0;
+    let mut radius = 0.0;
+    for trim in trims {
+        let Some(Analytic::Cylinder { frame, radius: r }) = trim.surface.analytic() else {
+            return Err(Error::Unsupported {
+                entity: "lifted pcurve on a surface that is not a cylinder (not implemented)"
+                    .into(),
+                id: trim.face,
+            });
+        };
+        radius = r.value();
+        let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
+        let (x, z) = (c(frame.x_axis), c(frame.z_axis));
+        let y = [
+            z[1] * x[2] - z[2] * x[1],
+            z[2] * x[0] - z[0] * x[2],
+            z[0] * x[1] - z[1] * x[0],
+        ];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let o = frame.origin;
+        let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(LIFT_INTERVALS + 1);
+        for k in 0..=LIFT_INTERVALS {
+            let p = edge_at(trim, k as f64 / LIFT_INTERVALS as f64)?;
+            let d = [
+                p.x.value() - o.x.value(),
+                p.y.value() - o.y.value(),
+                p.z.value() - o.z.value(),
+            ];
+            let mut u = dot(d, y).atan2(dot(d, x));
+            if let Some(prev) = anchors.last() {
+                u += tau * ((prev[0] - u) / tau).round();
+            }
+            anchors.push([u, dot(d, z)]);
+        }
+        let period = (at - anchors[0][0]) / tau;
+        let period = period.round();
+        let (first, last) = (anchors[0][0], anchors[LIFT_INTERVALS][0]);
+        let curve = Curve2D::new_lifted(
+            trim.edge.clone(),
+            trim.edge.domain(),
+            trim.reversed,
+            Analytic::Cylinder {
+                frame: *frame,
+                radius: *r,
+            },
+            (period as i32, 0),
+            anchors
+                .iter()
+                .map(|q| (Param::new(q[0]), Param::new(q[1])))
+                .collect(),
+        )?;
+        turned += (last - first) / tau;
+        at = last + tau * period;
+        curves.push(curve);
+    }
+    let whole = turned.round();
+    let off = (turned - whole).abs();
+    if whole.abs() > 1.0 || off > rumi_core::tolerance::KNOT_ROUND_OFF.param().value() {
+        let missing = (turned.abs().ceil() / 2.0).ceil().max(1.0);
+        return Err(Error::LoopNotClosed {
+            face: trims[0].face,
+            gap: Length::new(radius * tau * missing),
+        });
+    }
+    Ok(curves)
 }
 
 fn point2(p: Uv) -> rumi_core::units::Point2 {
@@ -835,6 +913,8 @@ mod tests {
 
     /// The edge tolerance of a fresh edge.
     const TOL: f64 = rumi_core::tolerance::BREP_DEFAULT.length().value();
+    /// Angles of a lifted loop agree to round-off.
+    const ROUND_OFF: f64 = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
 
     fn p3(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -1691,6 +1771,116 @@ mod tests {
                 assert_eq!(spans, 64);
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// A cylinder of radius 5 about +Z, with `n` full circles at height 3 as one file loop.
+    fn cylinder_loop(arcs: &[(f64, f64)]) -> (Surface, Vec<Curve3D>) {
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let tau = std::f64::consts::TAU;
+        let surf = Surface::cylinder(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at3 = Frame {
+            origin: p3(0.0, 0.0, 3.0),
+            ..frame
+        };
+        let edges = arcs
+            .iter()
+            .map(|&(a, b)| {
+                circle_arc_3d(&at3, Length::new(5.0), Param::new(a), Param::new(b)).unwrap()
+            })
+            .collect();
+        (surf, edges)
+    }
+
+    fn loop_trims<'a>(surf: &'a Surface, edges: &'a [Curve3D], reversed: bool) -> Vec<Trim<'a>> {
+        edges
+            .iter()
+            .map(|edge| Trim {
+                surface: surf,
+                edge,
+                reversed,
+                tolerance: Length::new(TOL),
+                ceiling: Length::new(TOL),
+                face: 7,
+                edge_id: 9,
+            })
+            .collect()
+    }
+
+    /// Spec E3-06 "Pcurves" 1 and 2: a rim round a cylinder in two arcs starts at the anchor, each arc
+    /// starts where the last ended, and the loop turns once; reversed it turns the other way.
+    #[test]
+    fn a_loop_round_a_cylinder_turns_once() {
+        let tau = std::f64::consts::TAU;
+        let (surf, edges) = cylinder_loop(&[(4.0, 5.5), (5.5, 4.0 + tau)]);
+        let trims = loop_trims(&surf, &edges, false);
+        let curves = lift_loop(&trims, Param::new(0.0)).unwrap();
+        let ends = |c: &Curve2D| {
+            let (a, b) = c.domain();
+            (
+                c.evaluate(a).unwrap().x.value(),
+                c.evaluate(b).unwrap().x.value(),
+            )
+        };
+        let (s0, e0) = ends(&curves[0]);
+        let (s1, e1) = ends(&curves[1]);
+        // The anchor 0 puts the first start at 4.0 - tau (nearest 0), not 4.0.
+        assert!((s0 - (4.0 - tau)).abs() < ROUND_OFF, "start {s0}");
+        assert!(
+            (s1 - e0).abs() < ROUND_OFF,
+            "second starts at {s1}, first ended {e0}"
+        );
+        assert!(
+            (e1 - s0 - tau).abs() < ROUND_OFF,
+            "turns {}",
+            (e1 - s0) / tau
+        );
+        let back = loop_trims(&surf, &edges, true);
+        let back: Vec<Trim> = back.into_iter().rev().collect();
+        let curves = lift_loop(&back, Param::new(0.0)).unwrap();
+        let (s, _) = ends(&curves[0]);
+        let (_, e) = ends(curves.last().unwrap());
+        assert!(
+            (e - s + tau).abs() < ROUND_OFF,
+            "reversed turns {}",
+            (e - s) / tau
+        );
+    }
+
+    /// Spec E3-06 "Pcurves" 2: two turns is no loop of a face; the gap is one full turn at the radius.
+    #[test]
+    fn a_loop_that_winds_twice_is_refused() {
+        let tau = std::f64::consts::TAU;
+        let (surf, edges) = cylinder_loop(&[(0.0, tau), (0.0, tau)]);
+        let trims = loop_trims(&surf, &edges, false);
+        match lift_loop(&trims, Param::new(0.0)) {
+            Err(Error::LoopNotClosed { face, gap }) => {
+                assert_eq!(face, 7);
+                assert!(
+                    (gap.value() - 5.0 * tau).abs() < ROUND_OFF,
+                    "gap {}",
+                    gap.value()
+                );
+            }
+            other => panic!("expected LoopNotClosed, got {other:?}"),
         }
     }
 }
