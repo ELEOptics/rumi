@@ -712,10 +712,68 @@ fn conic_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> {
     )?))
 }
 
+/// The exact pcurve of a B-spline edge on a plane: the plane is an affine map of `(u, v)`, so the edge's control
+/// points map to the plane's `(u, v)` with the same degree, weights and knots (scaled onto `[0, 1]`). `None` when
+/// the surface's `(u, v)` map is not invertible.
+fn bspline_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> {
+    let edge = trim.edge;
+    let at = |u: f64, v: f64| {
+        let p = face
+            .surface
+            .evaluate(Param::new(u), Param::new(v))
+            .map_err(nurbs)?;
+        Ok::<_, Error>([p.x.value(), p.y.value(), p.z.value()])
+    };
+    let o = at(face.lo[0], face.lo[1])?;
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let x = sub(at(face.hi[0], face.lo[1])?, o).map(|c| c / (face.hi[0] - face.lo[0]));
+    let y = sub(at(face.lo[0], face.hi[1])?, o).map(|c| c / (face.hi[1] - face.lo[1]));
+    let (xx, xy, yy) = (dot(x, x), dot(x, y), dot(y, y));
+    let det = xx * yy - xy * xy;
+    // A bilinear patch with a collapsed side is no plane parametrisation: the caller fits.
+    if det.is_nan() || det <= 0.0 {
+        return Ok(None);
+    }
+    let mut points: Vec<Uv> = edge
+        .control_points()
+        .into_iter()
+        .map(|p| {
+            let d = sub([p.x.value(), p.y.value(), p.z.value()], o);
+            let (a, b) = (dot(d, x), dot(d, y));
+            [
+                face.lo[0] + (yy * a - xy * b) / det,
+                face.lo[1] + (xx * b - xy * a) / det,
+            ]
+        })
+        .collect();
+    let (d0, d1) = edge.domain();
+    let (d0, d1) = (d0.value(), d1.value());
+    let mut knots: Vec<f64> = edge
+        .knots()
+        .iter()
+        .map(|k| (k.value() - d0) / (d1 - d0))
+        .collect();
+    let mut weights = edge.weights();
+    if trim.reversed {
+        points.reverse();
+        knots = knots.iter().rev().map(|k| 1.0 - k).collect();
+        if let Some(w) = weights.as_mut() {
+            w.reverse();
+        }
+    }
+    Ok(Some(Curve2D::new(
+        edge.degree(),
+        knots.into_iter().map(Param::new).collect(),
+        points.into_iter().map(point2).collect(),
+        weights,
+    )?))
+}
+
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
 /// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at 65 evenly spaced fractions `s = k/64`
 /// (E1-06's `PcurveOnEdge` samples and midpoints are among them; spec E3-06 step 4), and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
-/// one segment, a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
+/// one segment, a rational quadratic edge (a circle or ellipse arc) or any other B-spline edge of degree 2 or more on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
 /// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
     fit_from(trim, None)
@@ -738,6 +796,13 @@ pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> 
     };
     if plane
         && let Some(c) = conic_on_plane(trim, &face)?
+        && let Some(c) = check(c)?
+    {
+        return Ok(c);
+    }
+    if plane
+        && trim.edge.degree() > 1
+        && let Some(c) = bspline_on_plane(trim, &face)?
         && let Some(c) = check(c)?
     {
         return Ok(c);
@@ -1527,6 +1592,63 @@ mod tests {
                         f.abs() / g
                     );
                 }
+            }
+        }
+    }
+
+    /// A rational cubic B-spline edge (three spans, domain `[0, 6]`) on the plane z = 2 (uv = xy), forward and
+    /// reversed: the pcurve keeps the edge's degree and spans, and every point is the edge's point.
+    #[test]
+    fn a_bspline_edge_on_a_plane_is_its_exact_image() {
+        let net = vec![
+            vec![p3(0.0, 0.0, 2.0), p3(0.0, 10.0, 2.0)],
+            vec![p3(10.0, 0.0, 2.0), p3(10.0, 10.0, 2.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 10.0, 10.0]);
+        let plane = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let edge = Curve3D::new(
+            3,
+            ks(&[0.0, 0.0, 0.0, 0.0, 1.0, 4.0, 6.0, 6.0, 6.0, 6.0]),
+            [
+                (1.0, 1.0),
+                (2.0, 7.0),
+                (4.0, 2.0),
+                (6.0, 8.0),
+                (8.0, 3.0),
+                (9.0, 9.0),
+            ]
+            .map(|(x, y)| p3(x, y, 2.0))
+            .to_vec(),
+            Some([1.0, 2.0, 1.0, 0.5, 1.0, 1.5].map(Ratio::new).to_vec()),
+        )
+        .unwrap();
+        for reversed in [false, true] {
+            let t = Trim {
+                surface: &plane,
+                edge: &edge,
+                reversed,
+                tolerance: Length::new(TOL),
+                ceiling: Length::new(TOL),
+                face: 1,
+                edge_id: 2,
+            };
+            let c = fit(&t).unwrap();
+            assert_eq!(c.degree(), 3, "reversed {reversed}");
+            assert_eq!(c.spans().len(), edge.spans().len(), "reversed {reversed}");
+            assert!(c.is_rational(), "reversed {reversed}");
+            let (d0, d1) = c.domain();
+            let (e0, e1) = edge.domain();
+            for i in 0..=64 {
+                let s = f64::from(i) / 64.0;
+                let q: Point2 = c
+                    .evaluate(Param::new(d0.value() + s * (d1.value() - d0.value())))
+                    .unwrap();
+                let es = if reversed { 1.0 - s } else { s };
+                let p = edge
+                    .evaluate(Param::new(e0.value() + es * (e1.value() - e0.value())))
+                    .unwrap();
+                let gap = (q.x.value() - p.x.value()).hypot(q.y.value() - p.y.value());
+                assert!(gap <= TOL, "reversed {reversed} s {s}: {gap}");
             }
         }
     }
