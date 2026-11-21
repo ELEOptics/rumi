@@ -431,7 +431,7 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
   refusals and 5 rises, direct sphere 1 refusal on `ftc_06_rd` face #89, not yet resolved).
 
 Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
-loops, "Surface extent"); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
+loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
 carries a round-off floor and names the solids whose residual rises under its bound by the plane image or the
 lifted trim (`stc_07` +6%, `ftc_07_ap242-e2` +2%, `ctc_05_ap203` +2%, `ftc_10_ap242-e2` +0.2%, Cooke 3 +3%, spike
 [#2279]), never a general allowance.
@@ -443,6 +443,10 @@ take the full revolution for the periodic direction; the other range is the smal
 every pcurve on it (a lifted trim's anchors and its 65 samples, set once the face's loops are built) (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
 length so a pcurve never sits on the patch edge by accident; cylinder and cone: the height range of the samples;
 sphere: `[-pi/2, pi/2]`). The extent is a modelling choice with no effect on the model's geometry: trims bound the face.
+
+On a cylinder (and every periodic kind) the box in the periodic direction stays the fixed turn `(u0, u0 + tau)`; only
+the other direction grows to cover the lifted loops. A lifted pcurve may lie outside `[u0, u0 + tau]` (boss.step face
+#423 runs from `u0` down to `-2 pi`); evaluation wraps it, and `Surface::cylinder` refuses a sweep over `2 pi`.
 
 ## Genus
 

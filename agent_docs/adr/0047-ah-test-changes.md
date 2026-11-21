@@ -32,6 +32,9 @@ All in `crates/rumi-step/src/topology.rs`, module `tests`:
 | `torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap` | asserts the fitted seam pcurve's start `u`; the seam trim is lifted |
 | `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge` | asserts `pcurve::fit_from`'s 65-sample gap on a cylinder rim; no fit runs on an analytic face |
 
+`a_cylinder_rim_on_an_angle_surface_lies_on_its_edge` goes in #2287 (M1), not #2295 (M3), because #2287 deletes the fit
+it asserts.
+
 The lifted kind's own tests replace them: the plan's `curve_free.rs` acceptance tests assert, over the same fixtures,
 that every analytic trim equals the closed-form inversion of its edge at 65 fractions, and the new unit tests
 `an_apex_cone_rim_is_lifted` and `a_torus_fillet_lifts_across_its_tube_cut` ([#2293]) cover the cases the removed ones
@@ -57,7 +60,8 @@ row.
 Spec E3-06 as amended ("Error order", item 3) puts (a) the integer test before (b) the edge-use `BadParameter`. On
 AD's flipped `ORIENTED_EDGE` copy (`nist_ftc_11_asme1_rb` with `#81` turned `.T.`) the loop sums to two turns, so (a)
 fires first (spike [#2279]) and two existing tests, which expect (b), go red. If the user keeps that order, this ADR
-changes them, in M1's integer-test item, and only in the expected error:
+changes them, in #2287 (the cylinder lift, which first makes the integer test fire on that copy), and only in the
+expected error:
 
 | Test | File:line | Now | Becomes |
 | -- | -- | -- | -- |
@@ -69,6 +73,10 @@ Nothing else in either test changes: the fixture, the `OLD` text count check, `I
 "loop closure" truthfully. (`LoopNotClosed` carries `{ face, gap }`; the match leaves both open, as the spec fixes
 `gap`'s value in its own tests.) The refusal is still a typed error before any mesh and before `build()`, so ADR-0045's
 Amendment 2026-11-15 stands in effect; only which of two typed errors names it changes.
+
+The inline test `crates/rumi-step/src/topology.rs` `tests::read_healed_keeps_an_unbounded_loop_closure` (the flipped
+`nist_ftc_11_asme1_rb` copy) has a second half that changes the same way, in #2287: `BadParameter { id: 80, .. }`
+becomes `LoopNotClosed { .. }`, nothing else in it changing.
 
 **If the user swaps (a) and (b) on [#2280]** (the edge-use test first, for a loop whose edge use is also refused),
 neither test changes and this section is void.
