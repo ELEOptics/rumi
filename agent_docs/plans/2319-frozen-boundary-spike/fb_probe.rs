@@ -19,6 +19,15 @@
 //! Gmsh's, the longest boundary edge, the boundary check and `meets go`. A failed boundary check fails the test (a
 //! defect of the patch, never a result).
 //!
+//! Item #2336 (rule 7): after `refine_frozen`, `improve_frozen` (the patch's interior-only pass) runs under the same
+//! watcher, and the record describes the improved mesh. It adds, before and after improvement: the minimum dihedral
+//! outside the exception and the exception's own, the tets under 15 degrees outside it, both split into tets with all
+//! four vertices on the boundary and tets with an interior vertex (the Gmsh paper's split), Gmsh's radius-ratio quality
+//! gamma (min and mean, Geuzaine and Remacle 2009 section 4.1), the size conformance against the constant size field
+//! (the efficiency index tau and the share of edges within 1/sqrt 2 < l < sqrt 2), and `constrained_delaunay`; and the
+//! operations by kind. Go (the user, 2026-11-21): ended `Ok` under the cap, exception at most 5%, `validate` with every
+//! `Check::ALL`, the boundary unchanged, and every tet outside the exception with all dihedrals at least 15 degrees.
+//!
 //! oracle: reference Gmsh 4.15.2 via the subprocess (surface, node counts, volume mesh); property `rumi-validate`
 //! `Check::SURFACE`, `Check::ALL`, `constrained_delaunay`; closed-form Crelle's formula (radius-edge); property the
 //! boundary equals the one the driver received; fixture spec E4-08 Facts (8672, 1963, 1332 nodes)
@@ -35,7 +44,7 @@ use rumi_core::Point3;
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_mesh::vtk::write_vtk_cells;
 use rumi_mesh::{SurfaceMesh, VolumeMesh, read_msh};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, PATCH_AREAS, Recovered, recover, refine, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, NODES, PATCH_AREAS, Recovered, improve_frozen, recover, refine, refine_frozen};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_validate::{Check, Dihedral, Validate, constrained_delaunay};
 
@@ -439,6 +448,158 @@ fn radius_edge(q: [V3; 4]) -> f64 {
     radius / shortest
 }
 
+/// The smallest dihedral (degrees) of the tet `i` of `mesh`, from its face normals.
+fn tet_dihedral(mesh: &VolumeMesh, i: usize) -> f64 {
+    let p = mesh.tets[i].map(|v| xyz(&mesh.nodes[v]));
+    // Outward normal of the face opposite corner k.
+    let n: Vec<V3> = (0..4)
+        .map(|k| {
+            let f: Vec<V3> = (0..4).filter(|&j| j != k).map(|j| p[j]).collect();
+            let mut v = cross(sub(f[1], f[0]), sub(f[2], f[0]));
+            if dot(v, sub(p[k], f[0])) > 0.0 {
+                v = [-v[0], -v[1], -v[2]];
+            }
+            let l = norm(v);
+            [v[0] / l, v[1] / l, v[2] / l]
+        })
+        .collect();
+    let mut best = f64::INFINITY;
+    for a in 0..4 {
+        for b in a + 1..4 {
+            let d = (std::f64::consts::PI - dot(n[a], n[b]).clamp(-1.0, 1.0).acos()).to_degrees();
+            best = best.min(d);
+        }
+    }
+    best
+}
+
+/// Gmsh's radius-ratio quality of a tet (Geuzaine and Remacle 2009, section 4.1): 6 sqrt 6 V over the sum of the face
+/// areas times the longest edge; 1 for the regular tet, 0 for a sliver.
+fn gamma(q: [V3; 4]) -> f64 {
+    let volume = dot(sub(q[1], q[0]), cross(sub(q[2], q[0]), sub(q[3], q[0]))).abs() / 6.0;
+    let area = |a: usize, b: usize, c: usize| 0.5 * norm(cross(sub(q[b], q[a]), sub(q[c], q[a])));
+    let faces = area(1, 2, 3) + area(0, 2, 3) + area(0, 1, 3) + area(0, 1, 2);
+    let longest = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+        .iter()
+        .map(|&(i, j)| norm(sub(q[i], q[j])))
+        .fold(0.0, f64::max);
+    6.0 * 6.0_f64.sqrt() * volume / (faces * longest)
+}
+
+/// The minimum dihedral and the count under 15 degrees of one class of tets.
+#[derive(Default)]
+struct Part {
+    n: usize,
+    min: Option<f64>,
+    under: usize,
+}
+
+impl Part {
+    fn add(&mut self, d: f64) {
+        self.n += 1;
+        self.min = Some(self.min.map_or(d, |m| m.min(d)));
+        if d < 15.0 {
+            self.under += 1;
+        }
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{} tets: min {}, {} under 15\u{b0}",
+            self.n,
+            dihedral_text(self.min),
+            self.under
+        )
+    }
+}
+
+/// The quality of one mesh, outside and inside the exception, by the measures of the issue.
+struct Quality {
+    all_boundary: Part,
+    interior: Part,
+    exception_min: Option<f64>,
+    gamma_min: f64,
+    gamma_mean: f64,
+    tau: f64,
+    near: f64,
+    cd: bool,
+}
+
+impl Quality {
+    fn outside_min(&self) -> Option<f64> {
+        match (self.all_boundary.min, self.interior.min) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn outside_under(&self) -> usize {
+        self.all_boundary.under + self.interior.under
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "min dihedral outside the exception {} (exception's own {}), {} tets under 15\u{b0} outside it (all four vertices on the boundary: {}; with an interior vertex: {}), gamma min {:.3} mean {:.3}, tau {:.3}, edges with 1/sqrt2 < l < sqrt2 {:.1}%, CD {}",
+            dihedral_text(self.outside_min()),
+            dihedral_text(self.exception_min),
+            self.outside_under(),
+            self.all_boundary.text(),
+            self.interior.text(),
+            self.gamma_min,
+            self.gamma_mean,
+            self.tau,
+            100.0 * self.near,
+            if self.cd { "pass" } else { "FAIL" },
+        )
+    }
+}
+
+/// `mesh`'s quality, the tets of `exception` apart; `size` is the constant size field (`max_edge`).
+fn quality(mesh: &VolumeMesh, exception: &HashSet<usize>, size: f64) -> Quality {
+    let bnodes: HashSet<usize> = mesh.boundary.values().flatten().flatten().copied().collect();
+    let mut q = Quality {
+        all_boundary: Part::default(),
+        interior: Part::default(),
+        exception_min: None,
+        gamma_min: f64::INFINITY,
+        gamma_mean: 0.0,
+        tau: 0.0,
+        near: 0.0,
+        cd: constrained_delaunay(mesh).is_pass(),
+    };
+    let mut edges: BTreeSet<[usize; 2]> = BTreeSet::new();
+    for (i, t) in mesh.tets.iter().enumerate() {
+        let d = tet_dihedral(mesh, i);
+        if exception.contains(&i) {
+            q.exception_min = Some(q.exception_min.map_or(d, |m| m.min(d)));
+        } else if t.iter().all(|v| bnodes.contains(v)) {
+            q.all_boundary.add(d);
+        } else {
+            q.interior.add(d);
+        }
+        let g = gamma(t.map(|v| xyz(&mesh.nodes[v])));
+        q.gamma_min = q.gamma_min.min(g);
+        q.gamma_mean += g / mesh.tets.len() as f64;
+        for a in 0..4 {
+            for b in a + 1..4 {
+                edges.insert([t[a].min(t[b]), t[a].max(t[b])]);
+            }
+        }
+    }
+    // Size conformance (section 4.1, eq. 2): l_e is the edge over the size field; delta = l - 1 below 1, 1/l - 1 above.
+    let (mut sum, mut near) = (0.0, 0_usize);
+    for &[a, b] in &edges {
+        let l = norm(sub(xyz(&mesh.nodes[a]), xyz(&mesh.nodes[b]))) / size;
+        sum += if l < 1.0 { l - 1.0 } else { 1.0 / l - 1.0 };
+        if l > 1.0 / 2.0_f64.sqrt() && l < 2.0_f64.sqrt() {
+            near += 1;
+        }
+    }
+    q.tau = (sum / edges.len() as f64).exp();
+    q.near = near as f64 / edges.len() as f64;
+    q
+}
+
 fn sorted_tris(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
     ts.iter()
         .map(|t| {
@@ -447,6 +608,11 @@ fn sorted_tris(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
             k
         })
         .collect()
+}
+
+/// A minimum dihedral in degrees as `12.3°` (or `n/a`).
+fn dihedral_text(d: Option<f64>) -> String {
+    d.map_or("n/a".to_string(), |d| format!("{d:.1}\u{b0}"))
 }
 
 /// A report's minimum dihedral as `12.3°` (or `n/a`).
@@ -521,14 +687,20 @@ fn frozen() {
 
     let t0 = Instant::now();
     let (seen, done) = watch(&input, "frozen", &host, gmsh_nodes, cap, t0, String::new);
-    let result = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap);
+    // Rule 7 (item #2336) runs inside the same 900 s: the watcher covers the refinement and the improvement.
+    let result = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap).map(|fz| {
+        let t1 = Instant::now();
+        let before = quality(&fz.refined.mesh, &fz.refined.exception.iter().copied().collect(), size);
+        let imp = improve_frozen(&fz, cap);
+        (fz, before, imp, t1.elapsed().as_secs_f64())
+    });
     let secs = t0.elapsed().as_secs_f64();
     *done.lock().expect("done") = true;
     let [n450, n900] = *seen.lock().expect("seen");
     let at = |n: Option<usize>| n.map_or("-".to_string(), |n| n.to_string());
 
-    let fz = match result {
-        Ok(fz) => fz,
+    let (fz, before, imp, improve_secs) = match result {
+        Ok(r) => r,
         Err(e) => {
             let dbg = format!("{e:?}");
             let name = dbg.split([' ', '{', '(']).next().unwrap_or("error");
@@ -545,10 +717,28 @@ fn frozen() {
             return;
         }
     };
-    let mesh = &fz.refined.mesh;
+    let mesh = &imp.refined.mesh;
+    let exception = &imp.refined.exception;
     let nodes = mesh.nodes.len();
-    // Boundary check: the result's triangles equal the driver's, tag by tag, and no Steiner point.
-    let same_boundary = fz.refined.steiner.is_empty()
+    // Boundary check: the result's triangles equal the driver's, tag by tag, and no Steiner point; the boundary nodes
+    // are where the driver left them, and the faces that have one tet are the boundary's triangles, no other.
+    let mut tet_faces: HashMap<[usize; 3], usize> = HashMap::new();
+    for t in &mesh.tets {
+        for k in 0..4 {
+            let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+            let mut f = [f[0], f[1], f[2]];
+            f.sort_unstable();
+            *tet_faces.entry(f).or_default() += 1;
+        }
+    }
+    let one_tet: BTreeSet<[usize; 3]> = tet_faces.iter().filter(|&(_, &n)| n == 1).map(|(f, _)| *f).collect();
+    let driver_nodes = &fz.refined.mesh.nodes;
+    let boundary_kept = fz.refined.steiner.is_empty()
+        && imp.refined.steiner.is_empty()
+        && mesh.boundary == fz.refined.mesh.boundary
+        && one_tet == sorted_tris(&mesh.boundary.values().flatten().copied().collect::<Vec<_>>())
+        && mesh.boundary.values().flatten().flatten().all(|&v| xyz(&mesh.nodes[v]) == xyz(&driver_nodes[v]));
+    let same_boundary = boundary_kept
         && fz.received.keys().eq(mesh.boundary.keys())
         && fz
             .received
@@ -577,7 +767,7 @@ fn frozen() {
     let (mut rad, mut size_only, mut fine) = (0, 0, 0);
     let (mut face, mut node, mut neither) = (0, 0, 0);
     let mut worst = 0.0_f64;
-    for &i in &fz.refined.exception {
+    for &i in exception {
         let t = mesh.tets[i];
         let rho = radius_edge(t.map(|v| xyz(&mesh.nodes[v])));
         worst = worst.max(rho);
@@ -644,20 +834,26 @@ fn frozen() {
         k.sort_unstable();
         k
     };
-    let n_coincident = fz.refined.exception.iter().filter(|&&i| coincident.contains(&key(mesh.tets[i]))).count();
-    let n_refused = fz.refined.exception.iter().filter(|&&i| refused.contains(&key(mesh.tets[i]))).count() - n_coincident;
-    let n_input = fz.refined.exception.len() - n_refused - n_coincident;
+    let n_coincident = exception.iter().filter(|&&i| coincident.contains(&key(mesh.tets[i]))).count();
+    let n_refused = exception.iter().filter(|&&i| refused.contains(&key(mesh.tets[i]))).count() - n_coincident;
+    let n_input = exception.len() - n_refused - n_coincident;
     let tets = mesh.tets.len();
-    let exc = fz.refined.exception.len();
+    let exc = exception.len();
     let share = 100.0 * exc as f64 / tets as f64;
+    let rounds = imp.ops.rounds;
+    let capped = if imp.ops.capped { ", node cap reached" } else { "" };
     let fine_part = if fine > 0 { format!(", {fine} not bad") } else { String::new() };
 
     let report = mesh.validate();
     let validate = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
-    let cd = constrained_delaunay(mesh).is_pass();
+    let after = quality(mesh, &exception.iter().copied().collect(), size);
     let gmsh_min = dihedral(vm.validate().min_dihedral());
     let own = dihedral(report.min_dihedral());
-    let meets = same_boundary && share <= 5.0 && validate && cd;
+    // Go (the user, 2026-11-21): the end state is `Ok` (here), the exception at most 5%, `validate` with every
+    // `Check::ALL`, the boundary unchanged, and every tet outside the exception with all dihedrals at least 15 degrees.
+    // `constrained_delaunay` is recorded (before and after improvement), not required.
+    let dihedral_ok = after.outside_min().is_some_and(|d| d >= 15.0);
+    let meets = same_boundary && share <= 5.0 && validate && dihedral_ok;
     let verdict = if meets {
         "meets go".to_string()
     } else {
@@ -668,8 +864,11 @@ fn frozen() {
         if !validate {
             why.push("validate FAIL".to_string());
         }
-        if !cd {
-            why.push("CD FAIL".to_string());
+        if !dihedral_ok {
+            why.push(format!(
+                "min dihedral outside the exception {} < 15\u{b0}",
+                dihedral_text(after.outside_min())
+            ));
         }
         if !same_boundary {
             why.push("boundary differs".to_string());
@@ -677,19 +876,30 @@ fn frozen() {
         format!("does not meet go: {}", why.join(", "))
     };
     let line = format!(
-        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, exception by driver ({n_input} input-derived, {n_refused} refused, {n_coincident} coincident), interior points inserted {}, {size_part}, validate {}, CD {}, min dihedral {own} (Gmsh {gmsh_min}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
+        "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, exception by driver ({n_input} input-derived, {n_refused} refused, {n_coincident} coincident), interior points inserted {} (refinement) + {} (improvement), {size_part}, validate {}, min dihedral {own} (Gmsh {gmsh_min}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; before improvement: {}; after improvement ({improve_secs:.1} s, {rounds} rounds{capped}): {}; operations: smoothed {} vertices, {} 2-3 flips, {} edge removals (3 tets {}, 4 {}, 5 {}, 6 {}, 7 {}), {} points inserted; {}",
         at(n450),
         at(n900),
         gmsh_part(nodes),
         fz.restore_flips,
         fz.inserted,
+        imp.ops.inserted,
         if validate { "pass" } else { "FAIL" },
-        if cd { "pass" } else { "FAIL" },
         if same_boundary { "yes" } else { "NO" },
+        before.text(),
+        after.text(),
+        imp.ops.smooth,
+        imp.ops.flip23,
+        imp.ops.removal.iter().sum::<usize>(),
+        imp.ops.removal[0],
+        imp.ops.removal[1],
+        imp.ops.removal[2],
+        imp.ops.removal[3],
+        imp.ops.removal[4],
+        imp.ops.inserted,
         verdict,
     );
     emit(&input, &line);
-    let in_exception: HashSet<usize> = fz.refined.exception.iter().copied().collect();
+    let in_exception: HashSet<usize> = exception.iter().copied().collect();
     let flags: Vec<Ratio> = (0..tets)
         .map(|i| Ratio::new(if in_exception.contains(&i) { 1.0 } else { 0.0 }))
         .collect();
@@ -697,35 +907,12 @@ fn frozen() {
     assert!(same_boundary, "{input}: the boundary is not the driver's (a defect of the patch)");
 }
 
-/// The smallest dihedral (degrees) over the tets of `mesh` that are not in `skip`, from the face normals; `None` when
-/// there are none.
+/// The smallest dihedral (degrees) over the tets of `mesh` that are not in `skip`; `None` when there are none.
 fn min_dihedral_outside(mesh: &VolumeMesh, skip: &HashSet<usize>) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    for (i, t) in mesh.tets.iter().enumerate() {
-        if skip.contains(&i) {
-            continue;
-        }
-        let p = t.map(|v| xyz(&mesh.nodes[v]));
-        // Outward normal of the face opposite corner k.
-        let n: Vec<V3> = (0..4)
-            .map(|k| {
-                let f: Vec<V3> = (0..4).filter(|&j| j != k).map(|j| p[j]).collect();
-                let mut v = cross(sub(f[1], f[0]), sub(f[2], f[0]));
-                if dot(v, sub(p[k], f[0])) > 0.0 {
-                    v = [-v[0], -v[1], -v[2]];
-                }
-                let l = norm(v);
-                [v[0] / l, v[1] / l, v[2] / l]
-            })
-            .collect();
-        for a in 0..4 {
-            for b in a + 1..4 {
-                let d = (std::f64::consts::PI - dot(n[a], n[b]).clamp(-1.0, 1.0).acos()).to_degrees();
-                best = Some(best.map_or(d, |m: f64| m.min(d)));
-            }
-        }
-    }
-    best
+    (0..mesh.tets.len())
+        .filter(|i| !skip.contains(i))
+        .map(|i| tet_dihedral(mesh, i))
+        .reduce(f64::min)
 }
 
 /// Per tag, the patch area (mm^2) of `boundary` over `nodes`.
