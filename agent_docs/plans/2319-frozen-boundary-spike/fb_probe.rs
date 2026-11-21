@@ -26,7 +26,7 @@
 mod surface;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -117,11 +117,16 @@ fn hex_prism() -> SurfaceMesh {
     ])
 }
 
-fn gmsh_dir() -> String {
+/// `$T/<sub>` (`run.sh` exports `T`), else `$TMPDIR/<sub>`, else `/tmp/<sub>`.
+fn scratch_dir(sub: &str) -> String {
     let t = std::env::var("T")
         .or_else(|_| std::env::var("TMPDIR"))
         .unwrap_or_else(|_| "/tmp".into());
-    format!("{}/rumi-fb-gmsh", t.trim_end_matches('/'))
+    format!("{}/{sub}", t.trim_end_matches('/'))
+}
+
+fn gmsh_dir() -> String {
+    scratch_dir("rumi-fb-gmsh")
 }
 
 /// Gmsh's boundary as a `SurfaceMesh` (one shell, genus by Euler's formula), the nodes compacted to the surface's in
@@ -368,10 +373,7 @@ fn surfaces_print() {
         if let Some(&(_, want)) = FACTS.iter().find(|(n, _)| *n == input) {
             assert_eq!(solid_nodes, want, "{input}: Gmsh's node count (spec E4-08 Facts)");
         }
-        let dihedral = vm
-            .validate()
-            .min_dihedral()
-            .map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()));
+        let dihedral = gmsh_dihedral(&vm);
         match row(&format!("{input} / gmsh"), &gs, &[]) {
             Ok(line) => println!(
                 "{line}; Gmsh solid nodes {solid_nodes}, cap {}, min dihedral {dihedral}",
@@ -398,10 +400,7 @@ fn surfaces_print() {
 const SIZES: [(&str, f64); 4] = [("hex", 5.0), ("barrel", 1.0), ("lens1", 1.0), ("cooke1", 1.0)];
 
 fn out_dir() -> String {
-    let t = std::env::var("T")
-        .or_else(|_| std::env::var("TMPDIR"))
-        .unwrap_or_else(|_| "/tmp".into());
-    format!("{}/rumi-fb-out", t.trim_end_matches('/'))
+    scratch_dir("rumi-fb-out")
 }
 
 fn machine() -> String {
@@ -445,6 +444,7 @@ fn sorted_tris(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
         .collect()
 }
 
+/// The minimum dihedral of any volume mesh, validated, as `12.3°` (or `n/a`).
 fn gmsh_dihedral(vm: &VolumeMesh) -> String {
     vm.validate()
         .min_dihedral()
@@ -472,7 +472,9 @@ fn frozen() {
 
     let t0 = Instant::now();
     let seen: Arc<Mutex<[Option<usize>; 2]>> = Arc::new(Mutex::new([None, None]));
-    let done = Arc::new(AtomicBool::new(false));
+    // `true` once `refine_frozen` has returned. The watcher holds the lock from its check of it to its exit, so a run
+    // that returns at 900 s cannot be written up as killed.
+    let done = Arc::new(Mutex::new(false));
     {
         let (seen, done, input, host) = (seen.clone(), done.clone(), input.clone(), host.clone());
         std::thread::spawn(move || {
@@ -480,25 +482,29 @@ fn frozen() {
                 if let Some(rest) = Duration::from_secs(at).checked_sub(t0.elapsed()) {
                     std::thread::sleep(rest);
                 }
-                if done.load(Ordering::SeqCst) {
+                let finished = done.lock().expect("done");
+                if *finished {
                     return;
                 }
                 seen.lock().expect("seen")[k] = Some(NODES.load(Ordering::Relaxed));
+                if k == 0 {
+                    continue;
+                }
+                let [a, b] = *seen.lock().expect("seen");
+                let (a, b) = (a.unwrap_or(0), b.unwrap_or(0));
+                let kind = if b > a { "slow" } else { "hung" };
+                let gp = format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", b as f64 / gmsh_nodes as f64);
+                emit(
+                    &input,
+                    &format!("{input} / frozen: {host}, killed at 900 s ({kind}), nodes {b} (450 s {a}, 900 s {b}; {gp}); does not meet go"),
+                );
+                std::process::exit(0); // still holding `finished`
             }
-            let [a, b] = *seen.lock().expect("seen");
-            let (a, b) = (a.unwrap_or(0), b.unwrap_or(0));
-            let kind = if b > a { "slow" } else { "hung" };
-            let gp = format!("Gmsh {gmsh_nodes}, {:.2}x, cap {cap}", b as f64 / gmsh_nodes as f64);
-            emit(
-                &input,
-                &format!("{input} / frozen: {host}, killed at 900 s ({kind}), nodes {b} (450 s {a}, 900 s {b}; {gp}); does not meet go"),
-            );
-            std::process::exit(0);
         });
     }
     let result = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap);
     let secs = t0.elapsed().as_secs_f64();
-    done.store(true, Ordering::SeqCst);
+    *done.lock().expect("done") = true;
     let [n450, n900] = *seen.lock().expect("seen");
     let at = |n: Option<usize>| n.map_or("-".to_string(), |n| n.to_string());
 
@@ -589,10 +595,26 @@ fn frozen() {
     let validate = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
     let cd = constrained_delaunay(mesh).is_pass();
     let dihedral = gmsh_dihedral(&vm);
-    let own = report
-        .min_dihedral()
-        .map_or("n/a".to_string(), |d| format!("{:.1}\u{b0}", d.radians().to_degrees()));
+    let own = gmsh_dihedral(mesh);
     let meets = same_boundary && share <= 5.0 && validate && cd;
+    let verdict = if meets {
+        "meets go".to_string()
+    } else {
+        let mut why = Vec::new();
+        if share > 5.0 {
+            why.push(format!("exception {share:.1}% > 5%"));
+        }
+        if !validate {
+            why.push("validate FAIL".to_string());
+        }
+        if !cd {
+            why.push("CD FAIL".to_string());
+        }
+        if !same_boundary {
+            why.push("boundary differs".to_string());
+        }
+        format!("does not meet go: {}", why.join(", "))
+    };
     let line = format!(
         "{input} / frozen: {host}, {secs:.1} s, Ok, nodes {nodes} (450 s {}, 900 s {}; {}), restore flips {}, boundary differs {differs} triangles, min angle {angle:.1}\u{b0}, exception {exc} of {tets} tets ({share:.1}%: {rad} radius-edge, {size_only} size only{fine_part}; {face} boundary face, {node} boundary node, {neither} neither), worst rho {worst:.1}, validate {}, CD {}, min dihedral {own} (Gmsh {dihedral}), longest boundary edge {longest:.1} mm, boundary = driver's: {}; {}",
         at(n450),
@@ -602,7 +624,7 @@ fn frozen() {
         if validate { "pass" } else { "FAIL" },
         if cd { "pass" } else { "FAIL" },
         if same_boundary { "yes" } else { "NO" },
-        if meets { "meets go" } else { "does not meet go" },
+        verdict,
     );
     emit(&input, &line);
     assert!(same_boundary, "{input}: the boundary is not the driver's (a defect of the patch)");
