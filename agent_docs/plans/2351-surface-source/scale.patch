@@ -1,0 +1,169 @@
+diff --git a/crates/rumi-mesh-surf/src/face.rs b/crates/rumi-mesh-surf/src/face.rs
+index 511b215..5eb10af 100644
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -57,6 +57,7 @@ pub fn triangulate(
+     };
+     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
+         ConstrainedDelaunayTriangulation::new();
++    let mut rings: Vec<Vec<spade::handles::FixedVertexHandle>> = Vec::new();
+     // The mesh node of each CDT vertex, by vertex index.
+     let mut node_of: Vec<usize> = Vec::new();
+     // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
+@@ -202,6 +203,50 @@ pub fn triangulate(
+         if outer && outer_box.is_none() && !ring.is_empty() {
+             outer_box = Some(seen);
+         }
++        rings.push(ring);
++    }
++    // Step 4: the CDT in scaled uv, rebuilt from the unscaled one (same vertex order, so the indices hold).
++    let sc = match outer_box {
++        _ if std::env::var("SZ_UNSCALED").is_ok() => [1.0, 1.0],
++        Some((a, b)) => {
++            let mut s = [0.0f64; 2];
++            for i in 0..3 {
++                for j in 0..3 {
++                    let u = a[0] + (b[0] - a[0]) * f64::from(i) / 2.0;
++                    let v = a[1] + (b[1] - a[1]) * f64::from(j) / 2.0;
++                    let w = wrap_period(periods, [Param::new(u), Param::new(v)], [u0, v0]);
++                    let w = [
++                        Param::new(w[0].value().clamp(lo[0], hi[0])),
++                        Param::new(w[1].value().clamp(lo[1], hi[1])),
++                    ];
++                    let d = surface
++                        .partials(w[0], w[1], 1)
++                        .map_err(|e| fail(format!("surface: {e}")))?;
++                    for k in 0..2 {
++                        let g = &d[1 + k];
++                        s[k] += (g.x.value().powi(2) + g.y.value().powi(2) + g.z.value().powi(2))
++                            .sqrt()
++                            / 9.0;
++                    }
++                }
++            }
++            if s[0] > 0.0 && s[1] > 0.0 && s[0].is_finite() && s[1].is_finite() {
++                s
++            } else {
++                [1.0, 1.0]
++            }
++        }
++        None => [1.0, 1.0],
++    };
++    {
++        let old = std::mem::take(&mut cdt);
++        for v in old.vertices() {
++            let p = v.position();
++            cdt.insert(Point2::new(p.x * sc[0], p.y * sc[1]))
++                .map_err(|e| fail(format!("insert: {e}")))?;
++        }
++    }
++    for ring in &rings {
+         for (k, &h) in ring.iter().enumerate() {
+             let next = ring[(k + 1) % ring.len()];
+             if h == next {
+@@ -213,7 +258,7 @@ pub fn triangulate(
+             cdt.add_constraint(h, next);
+         }
+     }
+-    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params)?;
++    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
+     let mut tris = Vec::new();
+     for [a, b, c] in crate::refine::kept(&mut cdt)
+         .into_iter()
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index 24fddb7..db50b61 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -63,6 +63,7 @@ pub(crate) fn refine(
+     node_of: &mut Vec<usize>,
+     cache: &mut EdgeCache<'_>,
+     params: &Params,
++    sc: [f64; 2],
+ ) -> Result<(), Error> {
+     let fail = |detail: String| Error::Failed {
+         what: "mesh-surf face",
+@@ -86,7 +87,7 @@ pub(crate) fn refine(
+         for t in &tris {
+             let uv = t.map(|i| {
+                 let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+-                [p.x, p.y]
++                [p.x / sc[0], p.y / sc[1]]
+             });
+             let c = [
+                 (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
+@@ -122,7 +123,7 @@ pub(crate) fn refine(
+         }
+         let before = inserted;
+         for c in bad {
+-            let at = Point2::new(c[0], c[1]);
++            let at = Point2::new(c[0] * sc[0], c[1] * sc[1]);
+             if !in_live_face(cdt, at, &live) {
+                 continue;
+             }
+@@ -130,7 +131,7 @@ pub(crate) fn refine(
+             let s = surface
+                 .evaluate(w[0], w[1])
+                 .map_err(|e| fail(format!("surface: {e}")))?;
+-            let v = insert_uv(cdt, c[0], c[1]).map_err(|e| fail(format!("insert: {e}")))?;
++            let v = insert_uv(cdt, c[0] * sc[0], c[1] * sc[1]).map_err(|e| fail(format!("insert: {e}")))?;
+             if v.index() != node_of.len() {
+                 return Err(fail("a new vertex has an unexpected index".to_string()));
+             }
+diff --git a/crates/rumi-mesh-tet/tests/scale_probe.rs b/crates/rumi-mesh-tet/tests/scale_probe.rs
+new file mode 100644
+index 0000000..a105ed9
+--- /dev/null
++++ b/crates/rumi-mesh-tet/tests/scale_probe.rs
+@@ -0,0 +1,52 @@
++//! Plan #2351 item 1 (b), scratch: the values `refinement.rs` asserts or tables that step 4's scaling moves, read with
++//! the scaling (default) and without it (`$SZ_UNSCALED` set, which makes `face.rs` keep one scale of 1). Per solid of
++//! `triplet` and `Cooke Triplet Barrel Demo`: the surface's nodes and `recover`'s node count; for Cooke Lens 1 also
++//! the faces `recover` leaves that are not constrained Delaunay and `refine`'s end state at a cap of the node count.
++//!
++//! oracle: fixture `refinement.rs`'s own constants (TRIPLET, COOKE, 804, 12, `NodeCap`) as the unscaled column
++
++mod surface;
++
++use rumi_core::units::Length;
++use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, recover, refine};
++use rumi_validate::constrained_delaunay;
++
++use surface::{read, rename_opt};
++
++#[test]
++fn moved_values() {
++    let mode = if std::env::var("SZ_UNSCALED").is_ok() { "unscaled" } else { "scaled" };
++    for (stem, names) in [
++        ("triplet", ["triplet_barrel", "triplet_lens1", "triplet_lens2", "triplet_lens3"].as_slice()),
++        (
++            "Cooke Triplet Barrel Demo",
++            ["cooke_lens1", "cooke_lens3", "cooke_image_plane", "cooke_lens2", "cooke_barrel"].as_slice(),
++        ),
++    ] {
++        let (model, mut surfaces) = read(stem);
++        rename_opt(stem, &model, &mut surfaces);
++        for (k, (name, s)) in names.iter().zip(&surfaces).enumerate() {
++            let triangles: usize = s.boundary.values().map(Vec::len).sum();
++            let protected: Vec<&str> =
++                s.boundary.keys().map(String::as_str).filter(|t| t.starts_with("opt:")).collect();
++            let r = recover(s, &protected).unwrap_or_else(|e| panic!("{name}: {e}"));
++            let mut line = format!(
++                "{mode} {name}: surface nodes {} triangles {triangles}, recover nodes {}",
++                s.nodes.len(),
++                r.mesh.nodes.len()
++            );
++            if *name == "cooke_lens1" {
++                let faces = constrained_delaunay(&r.mesh).violations().len();
++                let result = refine(&r, DEFAULT_RADIUS_EDGE, Some(Length::new(1.0)), r.mesh.nodes.len());
++                let end = match result {
++                    Err(TetError::NodeCap { .. }) => "NodeCap".to_string(),
++                    Err(e) => format!("{e}"),
++                    Ok(x) => format!("Ok with {} nodes", x.mesh.nodes.len()),
++                };
++                line += &format!(", not-Delaunay faces {faces}, refine at the cap: {end}");
++            }
++            let _ = k;
++            println!("{line}");
++        }
++    }
++}
