@@ -171,7 +171,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   differ, captioned and hosted as in Writing for review; a demo request leads with the go/no-go image.
   Text-only only when nothing can be drawn, and Context says so.
   A planned course check (Flow, step 3) is one escalation titled `Course check M<k>: <recommendation>`, with the
-  demo request's Context first when the milestone has a demo; its answer is applied once and logged in the
+  demo request's Context first when the milestone has a demo, then the course reviewer's report as a blockquote
+  (every line `> `), never a fenced code block: GitHub doesn't wrap a fence's lines; its answer is applied once and logged in the
   plan's Change log as `course check M<k> planned (user, #<e>)`. The decision-rights row is "Change a plan's
   course at its course check".
   The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
