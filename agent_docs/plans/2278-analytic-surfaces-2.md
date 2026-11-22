@@ -223,3 +223,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-22 #2350 (user): accept
 - 2026-11-22 CR #2349 (user, #2350): accept; its fix is #2365 (the Cooke Triplet Barrel Demo's last cylinder trims lifted) and #2366 (`nist_ftc_07_asme1_rd#0`'s residual fixed at the source, After #2365 since both edit `topology.rs` and `pcurve.rs`) in M1; #2289 runs After both, unblocked. This is the Course check's one CR on the lifted kind.
 - 2026-11-22 headless: CR #2367 accepted (Cooke Triplet Barrel Demo#3's residual rose to 1.2760e-4 against 1.234e-4 with #2365's lift; no test changed); its item #2368 in M1, After #2366, and #2289 runs After it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-22 #2370 (user): accept
