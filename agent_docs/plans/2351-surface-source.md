@@ -1,0 +1,117 @@
+# Plan #2351: In-house surface source
+
+Status: approved 2026-11-22
+Branch: `plan/2351-surface-source` PR: #<pr> Depends on: none (shares spec E4-05 with plan #2278, AH; rebase if AH merges first) Roadmap: `agent_docs/roadmap.md`, row Surface-source
+Course check: M1 — item 1 runs lens1 and cooke1 in M1, so M1 is the earliest test of the riskiest assumption (spade's limit in scaled uv, or one step-6 rule, holds a 3D floor on polar spheres and B-splines). Switch signal: at M1's end, any input has a triangle under the floor that touches a constraint edge after bisection to `h` (neither spade under `keep_constraint_edges` nor step 6 splits a boundary, so only edge grading, which no item builds, could fix it), or `recover` adds a Steiner point on any input.
+
+## Problem
+
+The frozen-boundary spike (plan #2319) answered go: a volume step that never touches the boundary ends valid on all four inputs, but only on Gmsh's surfaces (smallest angle 33.6° and up). `rumi-mesh-surf`'s surfaces (0.0° to 4.2°) defeat it. The user chose the in-house source (`inhouse`, 2026-11-21): `rumi-mesh-surf` must mesh bottom-up, with edges cut to a caller's maximum length and faces held to a 3D angle floor, so `Volume-mesher` can read the surface with the boundary frozen.
+
+## Outcomes
+
+Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | The hex prism meshes bottom-up at 5 mm with no skinny triangle, and `recover` keeps its surface | given `hex_prism.step`, when `rumi_mesh_surf::mesh` runs with `sizing: Some(Sizing { max_edge: 5 mm, min_angle: 30° })`, then every triangle's 3D radius-edge ratio is at most 2.5, every boundary edge piece is at most `h`, the mesh is watertight, its node count is at most 1.5 × 230 (Gmsh's surface nodes; it cannot bind at 5 mm, recorded anyway), and `recover` returns no Steiner point | `property` spec E4-05 as amended (radius-edge = 1/(2 sin θmin); 2.5 is the frozen exception's floor, doc 14); `user` the 1.5× bar on `fixture` doc 14's Gmsh 4.15.2 counts | `crates/rumi-mesh-tet/tests/surface_source.rs::hex_prism_surface_is_sized_and_recovers` |
+| O2 | The three curved inputs meet the same bar at 1 mm | as O1 for `triplet_barrel`, triplet lens 1 and Cooke Lens 1 at 1 mm (node bars 1.5 × 5688, 1443 and 836) | as O1 | `surface_source.rs::curved_inputs_are_sized_and_recover` |
+| O3 | The spike's frozen driver ends on rumi's surface as it did on Gmsh's | given a `git archive` copy of M2's head with plan #2319's `frozen.patch`, when the frozen driver runs on the four sized surfaces, then each ends under 4 × Gmsh's solid nodes, with no refused tet, `rumi-validate` green and every tet outside the exception at 15° or more; the exception is recorded by count, and the surface table is appended to doc 14 | `fixture` doc 14's Gmsh 4.15.2 solid counts; `measurement` this run | record: the plan folder's `frozen.cmd` output, doc 14 |
+
+## Non-goals
+
+- Sizing on the default path. `sizing: None` keeps today's edges and spade's zero-vertex classification; only step 4's scaling reaches the default path (user, round 1).
+- A wall-time bar. Wall time is recorded in the frozen run, not gated (user, round 1).
+- Edge grading (an edge cut shorter than `h` near a small feature). If M1's course check needs it, it is a CR.
+- The production frozen volume step, the improvement pass, the sliver pass and the size penalty: `Volume-mesher`.
+- `size_mm` wiring through `MeshRequest`: `Volume-mesher`'s `mesher` field.
+- Interface conformity across solids: `Volume-mesher`'s first check.
+- A size field or grading. There is one `h` per call.
+- Gmsh's 2D mesher as the source: the kill row's option.
+- #1878's split overlap and #2222's hang: the frozen design runs no split code.
+- AI's seam-free cut in `face.rs`: AI's, one row at a time.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #1178 | absorb (reuse) | step 4 uv scaling on every path (M1, user) |
+| #1127, #1187 | absorb | folded into #1178's item: the scaling reads the outer ring's uv box (#1187) beside the borrowed samples (#1127) (user) |
+| #1177 | absorb | folded into the edge-bisection item (`edges.rs`) (user) |
+| #1133 | related | stays deferred under its condition (roadmap review finding 4) |
+| #2233 | related | its O3 is `Volume-mesher`'s |
+| #2064 | related | AI's (`boss.step`) |
+| #2278 | related | AH; shares spec E4-05 |
+
+## Constraints and assumptions
+
+- Sizing sits behind `Params.sizing: Option<Sizing>`, where `Sizing { max_edge: Length, min_angle: Angle }`. Both fields are required, with no default and no `rumi-core::tolerance` constant (AB's `RadiusEdge` precedent; roadmap row; user, round 1).
+- Step 4's scaling applies on every path, as approved spec E4-05 already says (user, round 1):
+  - Item 1 (b) lists each expected value it moves, by crate.
+  - A moved value under `crates/rumi-mesh-tet` is recorded old and new in ADR-0048. The user accepts that ADR and applies `tests-changed-approved` to the draft PR before the scaling item runs (ADR-0011, `scripts/check-immutable.sh`).
+  - A moved value under `crates/rumi-mesh-surf` is the kill row's clause ("a committed `rumi-mesh-surf` assertion needs a change"). It is escalated, never entered in the ADR.
+  - A test that fails beyond a moved count stops the item and escalates (user, round 2).
+- Node bar: the sized surface has at most 1.5 × Gmsh's surface nodes per input (user, round 2).
+- The spec amendment stays in its own sections (the `Params` header, steps 2, 4, 5 and 6, Out of scope, Test plan), so AH's step-3 bullets rebase cleanly.
+- No item changes `rumi-mesh-tet/src`, so plan #2319's `frozen.patch` applies at M2's head (checked at 4381cba).
+- The Exit's "this row's base" for the frozen run means M2's head. The plan folder's `run.sh` takes `BASE` as an argument.
+- Assumption (item 1 tests it): spade's limit in scaled uv meets the 3D floor on planes and cylinders. It may miss at a sphere pole or on a B-spline.
+
+## Decisions
+
+- Relies on ADR-0005 (`proposed`; this plan does not give its verdict), ADR-0011, ADR-0012 and ADR-0031 (spade owns the CDT's predicates).
+- Writes ADR-0048, accepted before the scaling item: step 4's scaling on every path and the rumi-mesh-tet values it moves. It takes the number after AH's ADR-0047 and is renumbered if another ADR lands first. If item 1 (b) finds no moved value, it is dropped by CR.
+- Core changes: spec E4-05 amended (item 2, approved by the user on its issue, ADR-0012) and ADR-0048. No `rumi-core` change.
+
+## Milestones
+
+### M1: Sized surface, hex prism; the curved inputs measured GitHub: `P2351 M1: Sized surface`
+
+Demo: `cargo test -p rumi-mesh-tet --test surface_source hex_prism` is green, item 1's tables are on the plan issue, and ADR-0048 is accepted. Proves: O1
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2352 | Spike, in two parts, both read on the plan issue. (a) On all four inputs, with edges bisected to `h`, step 4's scaling and spade's limit (vertices lifted, budget from `max_points_per_face`), and where spade misses, the step-6 circumcentre candidate: per input, the smallest 3D angle and worst radius-edge, the number of under-floor triangles touching a constraint edge, and nodes against 1.5 × Gmsh's surface nodes. These numbers are also the surface table's spade-only column. (b) The default path with step 4's scaling only: `cargo test -p rumi-mesh-surf -p rumi-mesh-tet` on the scratch copy, listing each moved assertion (crate, old, new) and each one that fails beyond a count | scratch patches run by a copy of plan #2319's `run.sh` with `BASE` as an argument, because the Exit orders the run before the spec and production code would encode a guess; considered editing #2319's `run.sh` in place (rejected: a done plan's folder is its record) | `agent_docs/plans/2351-surface-source/` (`run.sh`, `angle.patch`, `angle.cmd`, `scale.patch`, `scale.cmd`) | none (spike: issue comment) | |
+| #2353 | [SPEC] Amend E4-05: `Params.sizing` (`max_edge`, `min_angle`, the `Length`/`Angle` checks); step 2 bisects to `h`; step 4 on every path, held beside the CDT; step 5 spade's limit, `max_allowed_area` and a vertex budget from `max_points_per_face`, run before and after step 6 when sized, with added vertices lifted and an incomplete refinement `Failed`; a step-6 3D-angle rule if item 1 needs it; what `chord` and `angle` still bound; Out of scope and Test plan updated | forced (ADR-0012; roadmap row: spec before code) | `agent_docs/specs/E4-05-surface-mesher.md` | none (spec) | #2352 |
+| #2354 | ADR-0048: step 4's scaling on every path and the rumi-mesh-tet values it moves (item 1 (b)'s list, old and new). Stop: the user accepts it and applies `tests-changed-approved` to the draft PR | forced (ADR-0011; `check-immutable.sh` fails a removed assertion until the label is on; ADR-0046 is the shape) | `agent_docs/adr/0048-step-4-scaling-test-changes.md`, `dev_docs/adr/` symlink, `zensical.toml` nav | none (ADR) | #2352 |
+| #2355 | `hex_prism.step` fixture from `surf.py`'s `build_hex` | a Gmsh `occ` script like `boss.py`, because the prism has no STEP and fixtures are scripted that way; considered a code-built `Brep` (rejected: `refinement.rs:271` is a `SurfaceMesh` and the tests read STEP). Runs `rumi-step/tests/analytic.rs`, which globs it | `fixtures/step/hex_prism.py`, `.step`, `.oracle.json`, `.mass.json`, `fixtures/README.md` (the `pole_row` precedent, f372e02: five files) | `rumi-step --test analytic` green with it | |
+| #1178 reuse | Step 4 uv scaling on every path, with #1127 and #1187, and the values ADR-0048 lists re-stated | one `to_cdt`/`to_uv` scale beside `Cdt` (`refine.rs:16`), per face from a 3×3 grid of `\|S_u\|` and `\|S_v\|` over the outer ring's box (#1187 folds that box over the ring), because `refine.rs` reads CDT positions as uv in four places; considered converting at each call site (rejected: four places to keep in step). Over two files: the re-stated values. Stop: a test fails beyond a moved count (user) | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/src/refine.rs`, the test files ADR-0048 lists (`crates/rumi-mesh-tet/tests/refinement.rs` at least) | `refine.rs::scaled_cdt_on_a_stretched_cylinder` | #2353, #2354 |
+| #2356 | `Params.sizing` and edge bisection to `h`, with #1177 | one more rejection in `accepts`, with `h` held by `EdgeCache`, because edges are already bisected there and shared per edge; considered a post-split of the samples (rejected: two passes over the same params) | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/src/edges.rs` (+ README) | `edges.rs::every_piece_is_at_most_h` | #2353 |
+| #2357 | O1, O2 acceptance tests, skipped (O2's debug time recorded on the issue) | forced (`workflow.md`, TDD); after the sizing item because an ignored test still compiles. Meshes inline with a sized `Params`, leaving `surface::read` alone | `crates/rumi-mesh-tet/tests/surface_source.rs` | both, `#[ignore = "#<i>: ..."]` | #2355, #2356 |
+| #2358 | spade's angle limit and maximum area when sized, added vertices lifted to nodes | a separate `size` fn called before and after the step-6 loop when `sizing` is `Some`, lifting indices from `node_of.len()` through `EdgeCache::add_node`, with `kept` unchanged, because the default path then stays identical by construction and spade implements Ruppert's refinement (ADR-0031); considered extending `kept` (rejected: it runs every step-6 iteration and step 6 checks `v.index() == node_of.len()`). The test measures 3D angles, since spade drops an encroaching triangle silently | `crates/rumi-mesh-surf/src/refine.rs`, `crates/rumi-mesh-surf/src/face.rs` (+ README) | `refine.rs::spade_vertices_lie_on_the_face` | #1178, #2356 |
+| #2359 | Unskip O1 (also O2 if item 1 needs no step-6 rule: M2 then folds into M1) | forced (`workflow.md`, TDD) | `surface_source.rs` | O1 | #2352 to #2358 |
+
+### M2: Curved inputs GitHub: `P2351 M2: Curved inputs`
+
+Demo: `cargo test --release -p rumi-mesh-tet --test surface_source` is green on all four inputs. Proves: O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2360 | Step-6 3D-angle rule, as the spec states it from item 1's reading (dropped by CR if the spec has none) | a triangle under the 3D floor is bad in the existing loop, and its 3D circumcentre is inverted to uv by `query::closest_point`, because the circumcentre is what removes a small angle (Ruppert) and one uv scale per face means nothing at a pole or on a B-spline; considered the critic's 3D test in `bad` with centroid insertion kept (rejected: the centroid of a skinny triangle leaves skinny children) | `crates/rumi-mesh-surf/src/refine.rs` | `refine.rs::polar_sphere_holds_the_floor` | #2359 |
+| #2361 | Unskip O2 | forced (`workflow.md`, TDD) | `surface_source.rs` | O2 | #2360 |
+
+### M3: Frozen record GitHub: `P2351 M3: Frozen record`
+
+Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel lens1 cooke1` prints four `meets go` lines, and doc 14 gains the surface table. Proves: O3
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2362 | Frozen run on rumi's sized surfaces, with the table appended to doc 14 | `frozen.deps` naming `../2319-frozen-boundary-spike/frozen.patch`, plus `ss_probe.rs`, a copy of `fb_probe.rs` with only the surface source replaced (`rumi_mesh_surf::mesh` sized) and Gmsh's solid counts (280, 8672, 1963, 1332) hard-coded from doc 14, because the archive carries this plan's code; considered dumping rumi's surface to MSH for `fb_probe.rs` (rejected: no MSH writer exists, and `read_msh` returns a volume mesh). `frozen.cmd` drops #2319's `--test refinement` pre-run, whose counts move | `agent_docs/plans/2351-surface-source/` (`frozen.cmd`, `frozen.deps`, `ss_probe.rs`), `agent_docs/knowledge/14-refinement-planar-walls-study.md` | O3 (record) | #2361 |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| spade's limit misses the floor at sphere poles or on B-splines | a step-6 rule is needed | item 1 (a) reads it before the spec |
+| `keep_constraint_edges` leaves skinny triangles next to boundary segments, and spade reports complete | O1 or O2 fails | edges bisected to `h`; item 1 counts these triangles; the course check's switch signal |
+| spade panics on a failed circumcentre insert, or does not terminate above 30° | crash or hang | floor at or under 30°; vertex budget from `max_points_per_face`; item 1 exercises all four inputs |
+| scaling moves a rumi-mesh-surf assertion | kill row fires | item 1 (b) reports by crate before any code |
+| AH amends E4-05 meanwhile | rebase conflict | own sections only |
+
+## Change log
+
+- 2026-11-22 draft (interactive on Isaacs-MacBook-Pro; the row is already pinned here, so no pin commit).
+- 2026-11-22 round 1 (user): absorb #1127, #1187 and #1177 too; step 4 scaling on every path (ADR and label); the angle floor a caller argument; a node-count bar.
+- 2026-11-22 round 2 (user): node bar 1.5 × Gmsh's surface nodes; scaling in M1 with ADR-0048; a test broken beyond a count stops and asks.
+- 2026-11-22 critique (Fable): applied the scale beside `Cdt` in `refine.rs`; ADR-0048 accepted and labelled before the scaling item; acceptance tests after the sizing item; a separate `size` fn; moved rumi-mesh-surf values escalated as the kill clause; `BASE` as an argument; Gmsh's solid counts hard-coded in the probe; the spec covers `chord`/`angle`, the vertex budget and the interleave; course check moved to M1 with a count signal, and item 1 tries the step-6 candidate; the fixture's five files from `build_hex`; oracle kinds `user` + `fixture`. Rejected: centroid insertion for the step-6 rule (it leaves skinny children).
+- 2026-11-22 approved (user); published: plan issue #2351, items #2352 to #2362, #1178 reused.
