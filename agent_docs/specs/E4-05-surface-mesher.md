@@ -2,6 +2,7 @@
 
 - Status: approved 2026-10-24 ([#1106])
 - Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
+- Amended: plan [#2351] ([#2353]): `Params.sizing` (bisection of every edge to a maximum length, spade's angle limit and maximum area, a step-6 3D-angle rule), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -11,8 +12,12 @@
   read as a design reference.
 - Crate: `rumi-mesh-surf`; public entry points (ADR-0009, no bare `f64`):
   - `mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error>`
-  - `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize }` with `Params::default()` from
-    `rumi_core::tolerance::{MESH_CHORD, MESH_ANGLE}` and `DEFAULT_FACE_BUDGET`
+  - `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize, sizing: Option<Sizing> }` with
+    `Params::default()` from `rumi_core::tolerance::{MESH_CHORD, MESH_ANGLE}`, `DEFAULT_FACE_BUDGET` and
+    `sizing: None`
+  - `Sizing { max_edge: Length, min_angle: Angle }` (`rumi_core` newtypes, ADR-0009): both fields are required, with no
+    default and no `rumi_core::tolerance` constant (the caller's size and floor, as `RadiusEdge` is for the volume
+    mesher)
   - `rumi_mesh::SurfaceMesh { nodes: Vec<Point3>, boundary: BTreeMap<String, Vec<[usize; 3]>>, shells: Vec<Vec<String>> }`:
     the same shape as `VolumeMesh::boundary` (triangles by face tag, outward), and the face tags of each shell, outer
     shell first, so a checker can take one shell's volume.
@@ -34,6 +39,12 @@ merge by coordinate.
 - `Params`: `chord` is the largest distance from the true surface to a triangle at its centroid and the largest sag of
   an edge's chord; `angle` is the largest angle between the face normals at two corners of one triangle, and between
   tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below).
+  `sizing`, when `Some`: `max_edge` (`h`) must be finite and above zero, and `min_angle` finite, above zero and at most
+  30 degrees (spade guarantees termination of its angle refinement only up to 30 degrees), else
+  `Failed { what: "mesh-surf params" }` with the same detail style. `None` is the default path: nothing below marked
+  *sized* runs, and the mesh is the one the unamended spec produced, apart from step 4's scaling. `chord` and `angle`
+  keep their meaning when sized: they bound the sag and the normal turn on top of `sizing`, so a sized mesh meets all
+  four, and the finer of the sag rule and `h` sets an edge's piece length (step 2).
 - Tolerances by name, all from `rumi_core::tolerance`:
   - `MESH_CHORD` (`DistTol`, 0.01 mm) and `MESH_ANGLE` (`AngTol`, 0.3 rad), the defaults;
   - `MESH_OCCT_REL` (`RelTol`, 5e-3), the bound on O3's area and volume match, used by tests only;
@@ -85,7 +96,12 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      segment is undefined).
      Otherwise bisect at the midpoint and test both halves; the depth is limited to 24, past it `Failed`. A straight edge
      is therefore two nodes, a circle of radius R is the fewest equal arcs with `R (1 - cos(theta/2)) <= chord` (and
-     `theta <= angle`). Interior sample points get one node each; the end samples are the vertex nodes (step 1). The
+     `theta <= angle`). *Sized:* a fourth acceptance, the chord `|C(a)C(b)|` is at most `h`, so every piece of every edge
+     is at most `h` long (the chord is within the arc length, so the arc may exceed `h` only by the sag, at most
+     `chord`; the acceptance tests measure the chord). It is the same bisection, with the same depth limit of 24 and
+     the same closed-piece rule, run once per edge and cached by `EdgeId`, so both faces of an edge still share its
+     nodes. A cut is uniform in the edge's parameter, so the pieces are not graded: an edge next to a feature much
+     smaller than `h` keeps `h`-sized pieces there (edge grading is out of scope). Interior sample points get one node each; the end samples are the vertex nodes (step 1). The
      sample list is cached by `EdgeId`: its parameters, 3D points and node ids, in the edge's own direction.
 3. **Pull each loop into `(u, v)`.** For trim `T` over edge `E`, the parameters of edge sample `t` on the pcurve are the
    linear map the checker `PcurveOnEdge` validates: `s = T.domain.0 + (t - E.domain.0) / (E.domain.1 - E.domain.0) * (T.domain.1 - T.domain.0)`, flipped end for end when `T.reversed`. Evaluate the pcurve at `s` for `uv`. Check
@@ -104,9 +120,13 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's
      vertex node. A triangle that then has two equal node ids is dropped (see step 6).
      Every CDT point carries `(u, v)` and the mesh node id it stands for.
-4. **Constrained triangulation.** Scale `u` and `v` by the mean `|S_u|` and `|S_v|` on a 3 x 3 grid over the loops'
-   bounding box, for the CDT only (the stored `uv` is unscaled), so the Delaunay property is near the 3D one on a
-   stretched patch. Insert the loops' points into a `spade::ConstrainedDelaunayTriangulation<Point2<f64>>`; two points
+4. **Constrained triangulation.** On every path, sized or not: scale `u` and `v` by the mean `|S_u|` and `|S_v|` on a
+   3 x 3 grid over the bounding box of the outer loop's `(u, v)` points (the loop after step 3's period shifts, not
+   every loop's box), for the CDT only (the stored `uv` is unscaled), so the Delaunay property is near the 3D one on a
+   stretched patch. The scale is held beside the CDT as one pair `(k_u, k_v)` per face with `to_cdt` and `to_uv`
+   conversions, and every read of a CDT position as a `(u, v)` (the locate and insert of step 6, the lift of added
+   vertices, the classification's bad-triangle test) goes through `to_uv`, so no site converts on its own. A scale
+   that is not finite and above zero is `Failed`. Insert the loops' points into a `spade::ConstrainedDelaunayTriangulation<Point2<f64>>`; two points
    at the same `uv` are one vertex (spade merges them, keep both node ids when they agree and `Failed` when they do
    not). Add each loop segment with `can_add_constraint` first; a refusal means the loop crosses itself or another loop
    in `(u, v)` and is `Failed`.
@@ -114,6 +134,18 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    `RefinementResult::excluded_faces`, holes included, and with zero additional vertices adds none and splits no
    constraint (spade's `refine`, `cdt.rs`). Keep the others. This is the only classification: no ray cast, no
    `bbox` winding.
+   *Sized:* the same call, before step 6 and again after it, with `with_angle_limit(AngleLimit::from_rad(min_angle))`,
+   `with_max_allowed_area(3 * (sqrt(3) / 4) * h^2)` and `with_max_additional_vertices(max_points_per_face - n)`, `n`
+   the points the face has added so far (step 6's and an earlier call's). The area is in the scaled plane, where a unit
+   is about 1 mm, so it is a 3D area; three times an equilateral triangle's, because the edges at `h` already set the
+   count and the equilateral area alone puts the curved inputs over the node bar (#2352). Constraint edges are still
+   kept, so a segment is never split and an under-floor triangle that touches a constraint edge can remain (grading the boundary
+   to the interior is the edge grading that is out of scope). Each vertex
+   spade adds is lifted: a new node id from `node_of.len()` on, at `S(wrap(to_uv(p)))`, with `uv` the stored unscaled
+   point. A call that returns `refinement_complete == false` is `Failed { what: "mesh-surf face", detail: "face <i>
+   over its insertion budget of <n>" }`, the budget error of step 6e: spade ran out of vertices before the limit held.
+   The classification's `excluded_faces` is read from the final call. With `sizing: None` the call is the one above
+   (zero additional vertices); nothing else changes.
 6. **Insertion loop** (Chew 1989, Ruppert 1995's insertion of a triangle's centre, driven by 3D sag instead of
    circumradius ratio; spade refines by `uv` area and angle only and is blind to sag). Repeat:
    a. classify (step 5);
@@ -129,6 +161,20 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    Termination: each insertion halves a triangle's `uv` area at least, so on a surface of bounded curvature the sag
    falls as the square of the size and the loop ends; the budget stops the rest. A triangle whose `uv` edge is below
    `KNOT_ROUND_OFF` times the domain size is not split (counted as bad and left, then reported as the budget error).
+   *Sized:* the loop runs between the two step-5 calls, with a second bad test in (b) beside the sag and normal ones. A
+   kept triangle is bad when its smallest angle, in 3D from its three lifted corners, is under `min_angle`. For such a
+   triangle that has no corner at a pole node, the point to insert is its 3D circumcentre, inverted to `uv` by
+   `Surface::invert` seeded from the triangle's `uv` centroid (`query::closest_point` costs about 1 ms a call and a lens run
+   did not finish with it, #2352); the circumcentre removes a small angle where the centroid of a skinny triangle leaves skinny children
+   (Ruppert 1995). It is inserted under (d)'s rules (`OnFace` only, never on a constraint edge, never on a vertex); it
+   is skipped when `invert` does not converge, when the inverted point is not within `COINCIDENT` of the circumcentre,
+   or when it lands outside the triangle's face. A triangle at a pole is not given a circumcentre: one scale per face
+   means nothing where `|S_u|` goes to zero, so such a triangle is left to spade's call. The loop ends when no triangle
+   is bad, when every bad one was skipped, or when a round leaves the count of bad triangles no lower; the budget (e)
+   counts these points too. Reading of #2352: spade's limit in scaled `(u, v)` clears a radius-edge ratio of 2.5 on a
+   plane, a cylinder and a B-spline face, and fails on the two polar faces of a sphere lens, where this circumcentre
+   rule, tried without the pole exemption, did not terminate; whether the pole exemption holds the floor there is
+   what plan [#2351] M2 tests, and a rule that does not is a change request, not a silent widening.
    Then drop each kept triangle with two equal node ids (a pole sliver: its two other edges coincide in 3D, so its
    neighbours become mates), and with area zero in `uv` (cannot occur after step 5; `Failed` if it does).
 7. **Lift and orient.** A triangle is `[a, b, c]` of its three vertices' node ids in the CDT's counter-clockwise order,
@@ -215,6 +261,14 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   and names it.
 - Property: none new; the surface checks are the properties.
 - Metamorphic: meshing `bar.step` with a coarser chord leaves the same 8 nodes (every face is planar).
+- Sized: every edge piece is at most `h` (a straight edge of length `L` bisects into the fewest equal pieces, a power of two, with `L / pieces <= h`); step 4's scale on a stretched cylinder gives a CDT whose
+  triangles are near-equilateral in 3D, and the default path is identical with and without `sizing: None`; the vertices
+  spade adds lie on the face (`S(uv)` exactly) and are numbered after the existing nodes; a face whose `max_points_per_face`
+  is too small for the limit is `Failed` and names it; on a sphere's polar face the floor test of step 6 inserts no point
+  at a pole node. The acceptance tests are plan [#2351]'s O1 and O2 (`rumi-mesh-tet/tests/surface_source.rs`): the
+  sized hex prism, `triplet_barrel`, triplet lens 1 and Cooke Lens 1 have every triangle's 3D radius-edge ratio at most
+  2.5, every boundary edge piece at most `h`, a watertight surface, nodes at most 1.5 times Gmsh's, and `recover` adds
+  no Steiner point.
 - Oracle: O2 (`closed-form` `bar`: 10000 mm^3, 4200 mm^2 within `MASS_OCCT_REL`, 6 face tags, 8 nodes, 12 triangles);
   O3 (`reference` OCCT `<stem>.mass.json`, `property` the surface checks, node-on-face and centroid-sag by
   `query::closest_point`); O4 (`fixture` Onshape `<stem>.tess.json`).
@@ -227,12 +281,17 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   once), but a gap beyond it is E3-10's. A `Brep` that fails `Check::BREP` is refused by the checker, not repaired here.
 - `NotImplemented { what: "rumi_mesh_surf::mesh: slit loop or trim" }`; a trim that has no edge and is not `Singular`;
   a face with no loop (a whole closed surface with no trim, which `rumi-step` always trims).
-- Quality targets (minimum angle): the tet mesher's thresholds are R6's; spade's own angle limit is not used.
+- Quality targets when `sizing` is `None`: the tet mesher's thresholds are R6's; spade's own angle limit is not used.
+  When `sizing` is `Some`, `min_angle` is the target of steps 5 and 6, not a guarantee: a triangle that touches a
+  constraint edge, or sits at a pole, can stay under it.
+- Edge grading and a size that varies over the solid (one `h` per call); a triangle count or wall-time bar.
 - Curved-edge midpoints, higher-order elements, anisotropic sizing and a size field.
 - A `rumi` CLI or MCP tool and its `rumi-jobs` run (the volume mesher adds them, ADR-0010).
 - Tags from STEP names (E3-09 v2).
 
 [#1077]: https://github.com/ELEOptics/rumi/issues/1077
+[#2351]: https://github.com/ELEOptics/rumi/issues/2351
+[#2353]: https://github.com/ELEOptics/rumi/issues/2353
 [#1081]: https://github.com/ELEOptics/rumi/issues/1081
 [#711]: https://github.com/ELEOptics/rumi/issues/711
 [#1106]: https://github.com/ELEOptics/rumi/issues/1106
