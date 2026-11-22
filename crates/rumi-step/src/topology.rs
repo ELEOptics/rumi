@@ -1243,8 +1243,23 @@ impl Solid<'_> {
                 self.plane_trims(id, &surface, bound)?
             } else if self.synthesised_off_analytic(&quadric, bound)? {
                 // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle, so the analytic
-                // segments would miss them: fit them as the closed B-spline annulus's are.
-                self.closed_seam_trims(id, sid, &surface, bound, false)?
+                // segments would miss them: fit them as the closed B-spline annulus's are. A cylinder's are
+                // lifted instead, whatever their curve; rims that do not meet on the seam are refused naming
+                // the surface, as the fitted path refuses them.
+                if lifted {
+                    self.lifted_trims(id, &surface, urange.0, bound)
+                        .map_err(|e| match e {
+                            Error::LoopNotClosed { .. } => Error::Unsupported {
+                                entity: name_of(self.ix, sid)
+                                    .unwrap_or("CYLINDRICAL_SURFACE")
+                                    .to_string(),
+                                id: sid,
+                            },
+                            e => e,
+                        })?
+                } else {
+                    self.closed_seam_trims(id, sid, &surface, bound, false)?
+                }
             } else {
                 self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
             };
@@ -3510,6 +3525,50 @@ mod tests {
         assert_eq!(m.solids.len(), 5);
         assert!(m.solids.iter().any(|s| s.product == "Lens 1"));
         assert!(m.solids.iter().all(|s| s.occurrence.is_none()));
+    }
+
+    #[test]
+    fn a_cooke_barrel_cylinder_face_is_lifted() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step: a cylinder face of two whole rims that are fitted
+        // B-splines (not circles) and a synthesised seam each end; its trims are the lifted kind like any
+        // cylinder's (spec E3-06, "Pcurves"; CR #2349).
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let m = read(&bytes, IMPORT_COOKE, BrepChecks).unwrap();
+        let mut seen = 0;
+        for s in &m.solids {
+            let b = &s.brep;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !matches!(
+                    b.surface(face.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Cylinder { .. })
+                ) {
+                    continue;
+                }
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind != rumi_brep::TrimKind::Singular {
+                            seen += 1;
+                            assert!(
+                                b.curve2d(trim.curve).lifted().is_some(),
+                                "{}: a cylinder trim is a fitted curve, not the lifted kind",
+                                s.product
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]
