@@ -1,7 +1,7 @@
 # Plan #2351: In-house surface source
 
 Status: approved 2026-11-22
-Branch: `plan/2351-surface-source` PR: #<pr> Depends on: none (shares spec E4-05 with plan #2278, AH; rebase if AH merges first) Roadmap: `agent_docs/roadmap.md`, row Surface-source
+Branch: `plan/2351-surface-source` PR: #2363 Depends on: none (shares spec E4-05 with plan #2278, AH; rebase if AH merges first) Roadmap: `agent_docs/roadmap.md`, row Surface-source
 Course check: M1 — item 1 runs lens1 and cooke1 in M1, so M1 is the earliest test of the riskiest assumption (spade's limit in scaled uv, or one step-6 rule, holds a 3D floor on polar spheres and B-splines). Switch signal: at M1's end, any input has a triangle under the floor that touches a constraint edge after bisection to `h` (neither spade under `keep_constraint_edges` nor step 6 splits a boundary, so only edge grading, which no item builds, could fix it), or `recover` adds a Steiner point on any input.
 
 ## Problem
