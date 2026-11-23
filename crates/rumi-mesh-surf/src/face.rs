@@ -527,6 +527,7 @@ mod tests {
             chord: rumi_core::tolerance::DistTol::new(Length::new(0.5)),
             angle: rumi_core::tolerance::AngTol::new(0.5).unwrap(),
             max_points_per_face: 10_000,
+            sizing: None,
         };
         let coincident = rumi_core::tolerance::COINCIDENT.length().value();
         let m = crate::mesh(brep, solid, &params).unwrap();

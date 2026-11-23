@@ -21,6 +21,12 @@ pub struct EdgeSamples {
 /// The deepest bisection of one piece of an edge; past it the edge is `Failed` (spec E4-05, step 2).
 const MAX_DEPTH: u32 = 24;
 
+/// The chords of the fixed polyline a sized edge's arc length and cut points are read off (spec E4-05, step 2).
+const POLYLINE_CHORDS: usize = 4000;
+
+/// A sized edge's search for the piece count stops at this many times `ceil(L / h)` (spec E4-05, step 2).
+const SEARCH_FACTOR: usize = 64;
+
 /// The sample lists of a B-rep's edges and the nodes they stand for. Node ids are allocated here: one per
 /// vertex (in vertex-index order, shared by every edge that ends there), then a fresh one per interior
 /// sample in the order the edges are first sampled, then one per point a face inserts ([`Self::add_node`]).
@@ -29,6 +35,8 @@ pub struct EdgeCache<'a> {
     brep: &'a Brep,
     chord: f64,
     angle: f64,
+    /// `h` of `Params::sizing`: no piece's chord is longer, and every edge is cut into equal pieces.
+    max_edge: Option<f64>,
     vertex_nodes: BTreeMap<VertexId, usize>,
     positions: Vec<Point3>,
     samples: BTreeMap<EdgeId, EdgeSamples>,
@@ -53,6 +61,7 @@ impl<'a> EdgeCache<'a> {
             brep,
             chord: params.chord.length().value(),
             angle: params.angle.radians(),
+            max_edge: params.sizing.map(|s| s.max_edge.value()),
             vertex_nodes,
             positions,
             samples: BTreeMap::new(),
@@ -81,7 +90,7 @@ impl<'a> EdgeCache<'a> {
     ///
     /// # Errors
     /// `Error::Failed` when the edge's vertex has no node, the curve cannot be evaluated, or a piece needs
-    /// more than 24 bisections.
+    /// more than 24 bisections (the bisection of a piece a sized edge's equal cut still refuses included).
     pub fn samples(&mut self, edge: EdgeId) -> Result<&EdgeSamples, Error> {
         if !self.samples.contains_key(&edge) {
             let made = self.sample(edge)?;
@@ -108,18 +117,22 @@ impl<'a> EdgeCache<'a> {
                 .map(|p| [p.x.value(), p.y.value(), p.z.value()])
                 .map_err(|err| fail(format!("curve: {err}")))
         };
-        // Cut the domain at the curve's knots inside it.
-        let mut cuts = vec![e.domain.0];
-        cuts.extend(
-            curve
-                .spans()
-                .into_iter()
-                .filter(|k| *k > e.domain.0 && *k < e.domain.1),
-        );
-        cuts.push(e.domain.1);
         let mut params = vec![e.domain.0];
-        for w in cuts.windows(2) {
-            self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
+        if let Some(h) = self.max_edge {
+            params = self.equal_pieces(edge, h, &eval)?;
+        } else {
+            // Cut the domain at the curve's knots inside it.
+            let mut cuts = vec![e.domain.0];
+            cuts.extend(
+                curve
+                    .spans()
+                    .into_iter()
+                    .filter(|k| *k > e.domain.0 && *k < e.domain.1),
+            );
+            cuts.push(e.domain.1);
+            for w in cuts.windows(2) {
+                self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
+            }
         }
         let mut points = Vec::with_capacity(params.len());
         for &t in &params {
@@ -147,6 +160,81 @@ impl<'a> EdgeCache<'a> {
             points,
             nodes,
         })
+    }
+
+    /// The parameters of a sized edge's pieces (spec E4-05, step 2, sized): the least `n >= ceil(L / h)` for
+    /// which `n` pieces of equal arc length are all accepted (chord, angle, `h`), `L` read off a fixed polyline.
+    /// The search stops at `64 ceil(L / h)`; a piece still refused there (a tangent break inside it) is bisected.
+    fn equal_pieces(
+        &self,
+        edge: EdgeId,
+        h: f64,
+        eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
+    ) -> Result<Vec<Param>, Error> {
+        let (t0, t1) = {
+            let d = self.brep.edge(edge).domain;
+            (d.0.value(), d.1.value())
+        };
+        let at = |i: usize| Param::new(t0 + (t1 - t0) * i as f64 / POLYLINE_CHORDS as f64);
+        let mut cum = Vec::with_capacity(POLYLINE_CHORDS + 1);
+        cum.push(0.0_f64);
+        let mut prev = eval(at(0))?;
+        for i in 1..=POLYLINE_CHORDS {
+            let p = eval(at(i))?;
+            let d: f64 = (0..3).map(|k| (p[k] - prev[k]).powi(2)).sum::<f64>().sqrt();
+            cum.push(cum[i - 1] + d);
+            prev = p;
+        }
+        let len = cum[POLYLINE_CHORDS];
+        if !(len.is_finite() && len > 0.0) {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!("edge {}: arc length {len} mm", edge.index()),
+            });
+        }
+        // The `n + 1` cut parameters: the arc length `k L / n` located on the polyline.
+        let cut = |n: usize| -> Vec<Param> {
+            let mut out = vec![Param::new(t0)];
+            for k in 1..n {
+                let target = len * k as f64 / n as f64;
+                let i = cum
+                    .partition_point(|&c| c < target)
+                    .clamp(1, POLYLINE_CHORDS);
+                let span = cum[i] - cum[i - 1];
+                let f = if span > 0.0 {
+                    (target - cum[i - 1]) / span
+                } else {
+                    0.0
+                };
+                out.push(Param::new(
+                    t0 + (t1 - t0) * ((i - 1) as f64 + f) / POLYLINE_CHORDS as f64,
+                ));
+            }
+            out.push(Param::new(t1));
+            out
+        };
+        let least = ((len / h).ceil() as usize).max(1);
+        let cap = least.saturating_mul(SEARCH_FACTOR);
+        for n in least..=cap {
+            let ps = cut(n);
+            let mut all = true;
+            for w in ps.windows(2) {
+                if !self.accepts(edge, w[0], w[1], eval)? {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                return Ok(ps);
+            }
+        }
+        // A piece is refused at every count: bisect the refused pieces of the last cut.
+        let ps = cut(cap);
+        let mut out = vec![Param::new(t0)];
+        for w in ps.windows(2) {
+            self.bisect(edge, w[0], w[1], 0, &mut out, eval)?;
+        }
+        Ok(out)
     }
 
     /// Appends the end parameter of each accepted piece of `[a, b]`, bisecting until the piece meets the
@@ -188,7 +276,7 @@ impl<'a> EdgeCache<'a> {
         let (pa, pb) = (eval(a)?, eval(b)?);
         let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
         let len2 = d.iter().map(|x| x * x).sum::<f64>();
-        if len2 == 0.0 {
+        if len2 == 0.0 || self.max_edge.is_some_and(|h| len2 > h * h) {
             return Ok(false);
         }
         let ts: Vec<Param> = (0..=4)
@@ -299,6 +387,124 @@ mod tests {
         let l = bld.add_loop(LoopKind::Outer, vec![t]);
         bld.add_face(s, false, vec![l], None);
         (bld.build().unwrap(), e, [v0, v1])
+    }
+
+    fn sized(h: f64) -> Params {
+        Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        }
+    }
+
+    fn dist(a: &Point3, b: &Point3) -> f64 {
+        ((a.x.value() - b.x.value()).powi(2)
+            + (a.y.value() - b.y.value()).powi(2)
+            + (a.z.value() - b.z.value()).powi(2))
+        .sqrt()
+    }
+
+    fn circle(r: f64) -> (Brep, EdgeId, [VertexId; 2]) {
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: rumi_core::units::Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: rumi_core::units::Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let arc = circle_arc_3d(
+            &frame,
+            Length::new(r),
+            Param::new(0.0),
+            Param::new(std::f64::consts::TAU),
+        )
+        .unwrap();
+        one_edge(arc, p3(r, 0., 0.), p3(r, 0., 0.))
+    }
+
+    #[test]
+    fn every_piece_is_at_most_h() {
+        // oracle: closed form. A straight edge of length L has ceil(L / h) equal pieces.
+        for (h, pieces) in [(2.0, 3), (1.7, 3), (1.0, 5), (7.0, 1)] {
+            let line =
+                Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+            let (brep, e, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+            let mut cache = EdgeCache::new(&brep, vs, &sized(h));
+            let s = cache.samples(e).unwrap().clone();
+            assert_eq!(s.points.len(), pieces + 1, "h {h}");
+            for w in s.points.windows(2) {
+                let d = dist(&w[0], &w[1]);
+                assert!(d <= h, "h {h}: piece {d}");
+                assert!((d - 5.0 / pieces as f64).abs() < 1e-6, "h {h}: piece {d}");
+            }
+        }
+        // oracle: closed form. A circle of r 10 at the default chord (0.01 mm) and angle (0.3 rad): the least
+        // equal-arc count with r (1 - cos(pi / n)) <= chord is 71 (2 pi / 0.0894), above the 21 the angle
+        // needs and the 7 that h = 10 needs (ceil(62.83 / 10) = 7, so the cap 64 * 7 clears it); at h = 0.5 the length needs ceil(62.83 / 0.5) = 126.
+        for (h, pieces) in [(10.0, 71), (0.5, 126)] {
+            let (brep, e, vs) = circle(10.0);
+            let mut cache = EdgeCache::new(&brep, vs, &sized(h));
+            let s = cache.samples(e).unwrap().clone();
+            assert_eq!(s.points.len(), pieces + 1, "h {h}");
+            let arc = std::f64::consts::TAU * 10.0 / pieces as f64;
+            for w in s.points.windows(2) {
+                let d = dist(&w[0], &w[1]);
+                assert!(d <= h, "h {h}: piece {d}");
+                // Equal arcs: each chord is 2 r sin(pi / n), to the polyline's accuracy.
+                let chord = 20.0 * (std::f64::consts::PI / pieces as f64).sin();
+                assert!(
+                    (d - chord).abs() < 1e-3 * arc,
+                    "h {h}: piece {d} vs {chord}"
+                );
+            }
+            assert_eq!(s.nodes.first(), s.nodes.last());
+        }
+    }
+
+    #[test]
+    fn a_count_past_the_search_cap_is_bisected() {
+        // oracle: closed form. A circle of r 10 at h = 100 has ceil(L / h) = 1, so the search stops at 64
+        // pieces, under the 71 the chord needs; the cap's pieces are then bisected once each: 128.
+        let (brep, e, vs) = circle(10.0);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(100.0));
+        let s = cache.samples(e).unwrap().clone();
+        assert_eq!(s.points.len(), 129);
+        assert!(s.points.windows(2).all(|w| dist(&w[0], &w[1]) <= 100.0));
+    }
+
+    #[test]
+    fn a_sized_edge_with_a_tangent_break_is_failed_naming_the_edge() {
+        // A polyline with a 90 degree corner at a knot: no equal-piece count meets the angle (the piece with
+        // the corner always holds two tangents 90 degrees apart), so the cut falls back to bisection, which
+        // reaches its depth limit.
+        let knots = [0.0, 0.0, 0.3, 1.0, 1.0].map(Param::new).to_vec();
+        let corner = Curve3D::new(
+            1,
+            knots,
+            vec![p3(0., 0., 0.), p3(3., 0., 0.), p3(3., 7., 0.)],
+            None,
+        )
+        .unwrap();
+        let (brep, e, vs) = one_edge(corner, p3(0., 0., 0.), p3(3., 7., 0.));
+        let mut cache = EdgeCache::new(&brep, vs, &sized(5.0));
+        match cache.samples(e) {
+            Err(Error::Failed { what, detail }) => {
+                assert_eq!(what, "mesh-surf edge");
+                assert!(
+                    detail.starts_with(&format!("edge {}:", e.index())),
+                    "{detail}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod refine;
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
 use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
+use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
 /// above, so a face over it is mis-sampled or degenerate, not large.
 pub const DEFAULT_FACE_BUDGET: usize = 100_000;
+
+/// The size the caller wants on top of `chord` and `angle` (spec E4-05, `Params::sizing`). Both fields are
+/// required and have no default: they are the caller's size and floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sizing {
+    /// `h`: no edge piece is longer than this, as a chord.
+    pub max_edge: Length,
+    /// The smallest triangle angle step 6 aims for. At most 30 degrees.
+    pub min_angle: Angle,
+}
+
+/// The largest `Sizing::min_angle`, 30 degrees, in rad (spec E4-05, Inputs).
+const MAX_MIN_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
 
 /// What the mesh must meet, and the insertion budget of one face.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,15 +39,18 @@ pub struct Params {
     pub angle: AngTol,
     /// The most points inserted into one face before it is reported as over budget.
     pub max_points_per_face: usize,
+    /// When `Some`, every edge is cut into equal pieces of at most `max_edge`; `None` bisects (spec E4-05, step 2).
+    pub sizing: Option<Sizing>,
 }
 
 impl Default for Params {
-    /// `MESH_CHORD`, `MESH_ANGLE` and `DEFAULT_FACE_BUDGET`.
+    /// `MESH_CHORD`, `MESH_ANGLE`, `DEFAULT_FACE_BUDGET` and no sizing.
     fn default() -> Self {
         Self {
             chord: MESH_CHORD,
             angle: MESH_ANGLE,
             max_points_per_face: DEFAULT_FACE_BUDGET,
+            sizing: None,
         }
     }
 }
@@ -49,7 +66,7 @@ const SLIT: Error = Error::NotImplemented {
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face has an edge or
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face has an edge or
 /// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
@@ -63,6 +80,17 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
                 "chord {chord} mm and angle {angle} rad must both be finite and above zero"
             ),
         });
+    }
+    if let Some(sz) = params.sizing {
+        let (h, a) = (sz.max_edge.value(), sz.min_angle.value());
+        if !(h.is_finite() && h > 0.0 && a.is_finite() && a > 0.0 && a <= MAX_MIN_ANGLE) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "sizing: max_edge {h} mm must be finite and above zero, and min_angle {a} rad finite, above zero and at most {MAX_MIN_ANGLE} rad (30 degrees)"
+                ),
+            });
+        }
     }
     let solid_shells = &brep.solid(solid).shells;
     let faces: Vec<FaceId> = solid_shells
@@ -340,6 +368,41 @@ mod tests {
             ),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn a_sizing_out_of_range_is_failed() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        let ok = Angle::new(20f64.to_radians());
+        let h = Length::new(1.0);
+        let bad = [
+            (Length::new(0.0), ok),
+            (Length::new(f64::NAN), ok),
+            (Length::new(f64::INFINITY), ok),
+            (h, Angle::new(0.0)),
+            (h, Angle::new(f64::NAN)),
+            (h, Angle::new(31f64.to_radians())),
+        ];
+        for (max_edge, min_angle) in bad {
+            let params = Params {
+                sizing: Some(Sizing {
+                    max_edge,
+                    min_angle,
+                }),
+                ..Params::default()
+            };
+            let err = refused(&brep, solid, &params);
+            assert!(
+                matches!(
+                    err,
+                    Error::Failed {
+                        what: "mesh-surf params",
+                        ..
+                    }
+                ),
+                "{max_edge:?} {min_angle:?}: {err:?}"
+            );
+        }
     }
 
     #[test]

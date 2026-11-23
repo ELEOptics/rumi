@@ -8,14 +8,20 @@ Status: `mesh` meshes a solid whose faces `face::triangulate` handles: trims ove
 points inserted until each triangle meets the chord and angle (`refine`, spec E4-05 step 6), within
 `max_points_per_face` per face, else `Error::Failed` naming the face. Seams mesh as one edge: a seam's two trims share its nodes.
 Singular trims (poles) get one node per pole, and the pole slivers (two corners at that node) are dropped.
-A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`). A hole loop is shifted by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre, so a hole across a closed direction's end is cut out.
+A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`). A hole loop is shifted by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre, so a hole across a closed direction's end is cut out. The CDT runs in uv scaled by the face's mean `|S_u|` and `|S_v|` (`refine::UvScale`, spec step 4), held beside the CDT on every path, sized or not, while the stored uv stays unscaled.
 
 ## Key types
 
-- `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize }`: the largest distance from the true
-  surface to a triangle, the largest angle between normals at two corners of one triangle, and the insertion
-  budget of one face. `Params::default()` is `MESH_CHORD` (0.01 mm) and `MESH_ANGLE` (0.3 rad), both in
-  `rumi_core::tolerance`, and `DEFAULT_FACE_BUDGET` (100 000 points, in this crate).
+- `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize, sizing: Option<Sizing> }`: the largest distance from the true
+  surface to a triangle, the largest angle between normals at two corners of one triangle, the insertion
+  budget of one face, and an optional size. `Params::default()` is `MESH_CHORD` (0.01 mm) and `MESH_ANGLE` (0.3 rad), both in
+  `rumi_core::tolerance`, `DEFAULT_FACE_BUDGET` (100 000 points, in this crate) and `sizing: None`.
+- `Sizing { max_edge: Length, min_angle: Angle }`: when `Some`, step 2 cuts each edge into the least number of equal
+  arc-length pieces (at least `ceil(L / max_edge)`) that also meet the chord and angle, each with a chord of at most
+  `max_edge`, instead of bisecting; the count is searched up to 64 times `ceil(L / max_edge)`, and a piece still refused there
+  is bisected (so a count that needs more, e.g. a circle at a very large `max_edge`, is a power of two). `EdgeCache` holds
+  `max_edge`, so both faces of an edge share the pieces. `max_edge` must be finite and above zero, `min_angle` finite, above
+  zero and at most 30 degrees (else `Error::Failed { what: "mesh-surf params" }`). `sizing: None` is the unsized path.
 - `mesh(brep, solid, &Params) -> Result<SurfaceMesh, Error>`: the surface of one solid, triangles by face tag
   (`rumi_mesh::SurfaceMesh`). A face's tag is `Face::tag`, else `brep:<face index>` (ADR-0032); a given tag equal
   to a generated one is `Error::Failed`. A chord or angle that is not finite and above zero is `Error::Failed`,

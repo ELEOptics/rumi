@@ -535,6 +535,7 @@ mod tests {
             chord: DistTol::new(Length::new(chord)),
             angle: MESH_ANGLE,
             max_points_per_face: budget,
+            sizing: None,
         }
     }
 
