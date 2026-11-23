@@ -1,0 +1,1000 @@
+diff --git a/crates/rumi-mesh-surf/src/edges.rs b/crates/rumi-mesh-surf/src/edges.rs
+index aaa3301..6e61da8 100644
+--- a/crates/rumi-mesh-surf/src/edges.rs
++++ b/crates/rumi-mesh-surf/src/edges.rs
+@@ -120,8 +120,66 @@ fn sample(&mut self, edge: EdgeId) -> Result<EdgeSamples, Error> {
+         );
+         cuts.push(e.domain.1);
+         let mut params = vec![e.domain.0];
+-        for w in cuts.windows(2) {
+-            self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
++        if let (true, Some(h)) = (std::env::var("SZ_EQUAL").is_ok(), self.max_edge) {
++            // Scratch (plan #2351 item 3): ceil(L/h) pieces of equal arc length over the whole edge; a piece that
++            // misses the chord or the angle is bisected as before.
++            let (d0, d1) = (e.domain.0.value(), e.domain.1.value());
++            let m = 4000usize;
++            let mut cum = vec![0.0f64];
++            let mut prev = eval(e.domain.0)?;
++            for i in 1..=m {
++                let q = eval(Param::new(d0 + (d1 - d0) * i as f64 / m as f64))?;
++                let l = (0..3).map(|k| (q[k] - prev[k]).powi(2)).sum::<f64>().sqrt();
++                cum.push(cum[i - 1] + l);
++                prev = q;
++            }
++            let total = cum[m];
++            let n = ((total / h) - 1e-9).ceil().max(1.0) as usize;
++            let at = |n: usize| -> Vec<Param> {
++                let mut ends = vec![e.domain.0];
++                let mut j = 0;
++                for i in 1..n {
++                    let want = total * i as f64 / n as f64;
++                    while cum[j + 1] < want {
++                        j += 1;
++                    }
++                    let f = (want - cum[j]) / (cum[j + 1] - cum[j]);
++                    ends.push(Param::new(d0 + (d1 - d0) * (j as f64 + f) / m as f64));
++                }
++                ends.push(e.domain.1);
++                ends
++            };
++            let n0 = n;
++            let ends = if std::env::var("SZ_HPIECES").is_ok() {
++                // Diagnostic: exactly ceil(L/h) pieces, the chord and the angle not tested.
++                let ends = at(n);
++                params.extend(ends[1..].iter().copied());
++                Vec::new()
++            } else {
++                // The least n >= ceil(L/h) whose equal pieces all meet the chord and the angle.
++                let mut n = n0;
++                loop {
++                    let ends = at(n);
++                    let mut ok = true;
++                    for w in ends.windows(2) {
++                        if !self.accepts(edge, w[0], w[1], &eval)? {
++                            ok = false;
++                            break;
++                        }
++                    }
++                    if ok || n > 64 * n0 {
++                        break ends;
++                    }
++                    n += 1;
++                }
++            };
++            for w in ends.windows(2) {
++                self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
++            }
++        } else {
++            for w in cuts.windows(2) {
++                self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
++            }
+         }
+         let mut points = Vec::with_capacity(params.len());
+         for &t in &params {
+@@ -144,6 +202,12 @@ fn sample(&mut self, edge: EdgeId) -> Result<EdgeSamples, Error> {
+                 self.positions.len() - 1
+             });
+         }
++        {
++            let mut p = crate::EDGE_PIECES.lock().unwrap();
++            for w in nodes.windows(2) {
++                p.push((edge.index(), [w[0], w[1]]));
++            }
++        }
+         Ok(EdgeSamples {
+             params,
+             points,
+diff --git a/crates/rumi-mesh-surf/src/face.rs b/crates/rumi-mesh-surf/src/face.rs
+index b8ab8a3..1f8cd7e 100644
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -320,10 +320,23 @@ pub fn triangulate(
+     }
+     let circ = std::env::var("SZ_CIRC").is_ok();
+     crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, false)?;
+-    if std::env::var("SZ_NOSTEP6").is_err() {
+-    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
++    if std::env::var("SZ_LOOP").is_ok() {
++        // Scratch (plan #2351 item 3): step 6 and spade's pass repeated until spade adds nothing, so the final mesh
++        // is the one step 6 last accepted.
++        for _ in 0..20 {
++            crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
++            let n0 = node_of.len();
++            crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, circ)?;
++            if node_of.len() == n0 {
++                break;
++            }
++        }
++    } else {
++        if std::env::var("SZ_NOSTEP6").is_err() {
++            crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
++        }
++        crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, circ)?;
+     }
+-    crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, circ)?;
+     let mut tris = Vec::new();
+     for [a, b, c] in crate::refine::kept(&mut cdt)
+         .into_iter()
+@@ -335,9 +348,91 @@ pub fn triangulate(
+         }
+         tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
+     }
++    if std::env::var("SZ_FLIP").is_ok() {
++        let mut fixed: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
++        for ring in &rings {
++            for (k, &h) in ring.iter().enumerate() {
++                let (x, y) = (node_of[h.index()], node_of[ring[(k + 1) % ring.len()].index()]);
++                fixed.insert((x.min(y), x.max(y)));
++            }
++        }
++        let n = flip_delaunay(&mut tris, cache.positions(), &fixed);
++        crate::FLIPS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
++    }
+     Ok(tris)
+ }
+ 
++/// Scratch (plan #2351 item 3): intrinsic Delaunay flips on the surface of one face. An edge (not in `fixed`)
++/// whose two opposite angles, measured in 3D, sum to more than 180 degrees is flipped when the quad is convex
++/// (both new triangles keep the old normal's side). Returns the flips made.
++fn flip_delaunay(
++    tris: &mut [[usize; 3]],
++    pos: &[rumi_core::units::Point3],
++    fixed: &std::collections::BTreeSet<(usize, usize)>,
++) -> usize {
++    let p = |i: usize| [pos[i].x.value(), pos[i].y.value(), pos[i].z.value()];
++    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++    let mut at: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
++    for (i, t) in tris.iter().enumerate() {
++        for j in 0..3 {
++            at.insert((t[j], t[(j + 1) % 3]), (i, j));
++        }
++    }
++    let cot = |apex: usize, a: usize, b: usize| {
++        let (u, v) = (sub(p(a), p(apex)), sub(p(b), p(apex)));
++        dot(u, v) / (dot(cross(u, v), cross(u, v)).sqrt()).max(1e-300)
++    };
++    let mut flips = 0;
++    for _ in 0..200 {
++        let mut any = false;
++        let keys: Vec<(usize, usize)> = at.keys().copied().collect();
++        for (a, b) in keys {
++            if a > b || fixed.contains(&(a, b)) {
++                continue;
++            }
++            let (Some(&(t1, j1)), Some(&(t2, j2))) = (at.get(&(a, b)), at.get(&(b, a))) else {
++                continue;
++            };
++            let c = tris[t1][(j1 + 2) % 3];
++            let d = tris[t2][(j2 + 2) % 3];
++            if c == d || at.contains_key(&(c, d)) || at.contains_key(&(d, c)) {
++                continue;
++            }
++            if cot(c, a, b) + cot(d, b, a) >= -1e-12 {
++                continue;
++            }
++            let nrm = |x: usize, y: usize, z: usize| cross(sub(p(y), p(x)), sub(p(z), p(x)));
++            let (o1, o2) = (nrm(a, b, c), nrm(b, a, d));
++            let (n1, n2) = ([a, d, c], [d, b, c]);
++            let (m1, m2) = (nrm(n1[0], n1[1], n1[2]), nrm(n2[0], n2[1], n2[2]));
++            let old = [o1[0] + o2[0], o1[1] + o2[1], o1[2] + o2[2]];
++            if dot(m1, old) <= 0.0 || dot(m2, old) <= 0.0 {
++                continue;
++            }
++            for &t in &[t1, t2] {
++                let q = tris[t];
++                for j in 0..3 {
++                    at.remove(&(q[j], q[(j + 1) % 3]));
++                }
++            }
++            tris[t1] = n1;
++            tris[t2] = n2;
++            for &t in &[t1, t2] {
++                let q = tris[t];
++                for j in 0..3 {
++                    at.insert((q[j], q[(j + 1) % 3]), (t, j));
++                }
++            }
++            flips += 1;
++            any = true;
++        }
++        if !any {
++            break;
++        }
++    }
++    flips
++}
++
+ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+ }
+@@ -453,89 +548,124 @@ fn chart(
+     let (h, floor) = params.sizing.ok_or_else(|| fail("chart needs sizing".to_string()))?;
+     let factor: f64 = std::env::var("SZ_AREA").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+     let floor = if std::env::var("SZ_NOANG").is_ok() { 0.0 } else { floor };
+-    let res = pc.refine(
+-        spade::RefinementParameters::new()
+-            .exclude_outer_faces(true)
+-            .keep_constraint_edges()
+-            .with_angle_limit(spade::AngleLimit::from_rad(floor))
+-            .with_max_allowed_area(factor * 3f64.sqrt() / 4.0 * h * h)
+-            .with_max_additional_vertices(params.max_points_per_face),
+-    );
+-    if !res.refinement_complete {
+-        crate::SPADE_INCOMPLETE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+-    }
+-    let (first, total) = (pnode.len(), pc.num_vertices());
+-    if total - first > params.max_points_per_face {
+-        return Err(fail(format!("over its insertion budget of {}", params.max_points_per_face)));
+-    }
+-    // Seed heights above the tangent plane for the added vertices, from their lifted neighbours.
+-    let mut ht: Vec<Option<f64>> = (0..total)
+-        .map(|i| (i < first).then(|| height(xyz(cache.positions()[pnode[i]]))))
+-        .collect();
+-    let mut pending: Vec<usize> = (first..total).collect();
+-    while !pending.is_empty() {
+-        let mut next = Vec::new();
+-        for &i in &pending {
+-            let vh = pc.vertex(FixedVertexHandle::from_index(i));
+-            let hs: Vec<f64> = vh.out_edges().filter_map(|e| ht[e.to().fix().index()]).collect();
+-            if hs.is_empty() {
+-                next.push(i);
+-            } else {
+-                ht[i] = Some(hs.iter().sum::<f64>() / hs.len() as f64);
+-            }
++    let mut round = 0;
++    loop {
++        let res = pc.refine(
++            spade::RefinementParameters::new()
++                .exclude_outer_faces(true)
++                .keep_constraint_edges()
++                .with_angle_limit(spade::AngleLimit::from_rad(floor))
++                .with_max_allowed_area(factor * 3f64.sqrt() / 4.0 * h * h)
++                .with_max_additional_vertices(params.max_points_per_face),
++        );
++        if !res.refinement_complete {
++            crate::SPADE_INCOMPLETE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         }
+-        if next.len() == pending.len() {
+-            return Err(fail("an added vertex has no neighbour with a height".to_string()));
++        let (first, total) = (pnode.len(), pc.num_vertices());
++        if total - first > params.max_points_per_face {
++            return Err(fail(format!("over its insertion budget of {}", params.max_points_per_face)));
+         }
+-        pending = next;
+-    }
+-    for i in first..total {
+-        let p = pc.vertex(FixedVertexHandle::from_index(i)).position();
+-        let z = ht[i].unwrap();
+-        let target = [
+-            o[0] + p.x * e1[0] + p.y * e2[0] + z * n[0],
+-            o[1] + p.x * e1[1] + p.y * e2[1] + z * n[1],
+-            o[2] + p.x * e1[2] + p.y * e2[2] + z * n[2],
+-        ];
+-        let t3 = rumi_core::units::Point3 {
+-            x: rumi_core::units::Length::new(target[0]),
+-            y: rumi_core::units::Length::new(target[1]),
+-            z: rumi_core::units::Length::new(target[2]),
+-        };
+-        let c = closest_point(brep, face, t3)?;
+-        let mut w = [c.uv.0.value(), c.uv.1.value()];
+-        let mut miss = f64::INFINITY;
+-        for _ in 0..30 {
+-            let q = wrap(w);
+-            let d = surface
+-                .partials(q[0], q[1], 1)
+-                .map_err(|e| fail(format!("surface: {e}")))?;
+-            let (s, su, sv) = (xyz3(&d[0]), xyz3(&d[1]), xyz3(&d[2]));
+-            let pr = proj(s);
+-            let r = [pr[0] - p.x, pr[1] - p.y];
+-            miss = r[0].hypot(r[1]);
+-            if miss < 1e-11 {
+-                break;
++        // Seed heights above the tangent plane for the added vertices, from their lifted neighbours.
++        let mut ht: Vec<Option<f64>> = (0..total)
++            .map(|i| (i < first).then(|| height(xyz(cache.positions()[pnode[i]]))))
++            .collect();
++        let mut pending: Vec<usize> = (first..total).collect();
++        while !pending.is_empty() {
++            let mut next = Vec::new();
++            for &i in &pending {
++                let vh = pc.vertex(FixedVertexHandle::from_index(i));
++                let hs: Vec<f64> = vh.out_edges().filter_map(|e| ht[e.to().fix().index()]).collect();
++                if hs.is_empty() {
++                    next.push(i);
++                } else {
++                    ht[i] = Some(hs.iter().sum::<f64>() / hs.len() as f64);
++                }
+             }
+-            let j = [[dot(e1, su), dot(e1, sv)], [dot(e2, su), dot(e2, sv)]];
+-            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+-            if det.abs() < 1e-14 {
+-                break;
++            if next.len() == pending.len() {
++                return Err(fail("an added vertex has no neighbour with a height".to_string()));
+             }
+-            let dw = [
+-                (j[1][1] * r[0] - j[0][1] * r[1]) / det,
+-                (-j[1][0] * r[0] + j[0][0] * r[1]) / det,
++            pending = next;
++        }
++        for i in first..total {
++            let p = pc.vertex(FixedVertexHandle::from_index(i)).position();
++            let z = ht[i].unwrap();
++            let target = [
++                o[0] + p.x * e1[0] + p.y * e2[0] + z * n[0],
++                o[1] + p.x * e1[1] + p.y * e2[1] + z * n[1],
++                o[2] + p.x * e1[2] + p.y * e2[2] + z * n[2],
+             ];
+-            let cap = [0, 1].map(|k| 0.25 * (hi[k] - lo[k]));
+-            w = [0, 1].map(|k| w[k] - dw[k].clamp(-cap[k], cap[k]));
++            let t3 = rumi_core::units::Point3 {
++                x: rumi_core::units::Length::new(target[0]),
++                y: rumi_core::units::Length::new(target[1]),
++                z: rumi_core::units::Length::new(target[2]),
++            };
++            let c = closest_point(brep, face, t3)?;
++            let mut w = [c.uv.0.value(), c.uv.1.value()];
++            let mut miss = f64::INFINITY;
++            for _ in 0..30 {
++                let q = wrap(w);
++                let d = surface
++                    .partials(q[0], q[1], 1)
++                    .map_err(|e| fail(format!("surface: {e}")))?;
++                let (s, su, sv) = (xyz3(&d[0]), xyz3(&d[1]), xyz3(&d[2]));
++                let pr = proj(s);
++                let r = [pr[0] - p.x, pr[1] - p.y];
++                miss = r[0].hypot(r[1]);
++                if miss < 1e-11 {
++                    break;
++                }
++                let j = [[dot(e1, su), dot(e1, sv)], [dot(e2, su), dot(e2, sv)]];
++                let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
++                if det.abs() < 1e-14 {
++                    break;
++                }
++                let dw = [
++                    (j[1][1] * r[0] - j[0][1] * r[1]) / det,
++                    (-j[1][0] * r[0] + j[0][0] * r[1]) / det,
++                ];
++                let cap = [0, 1].map(|k| 0.25 * (hi[k] - lo[k]));
++                w = [0, 1].map(|k| w[k] - dw[k].clamp(-cap[k], cap[k]));
++            }
++            if miss > 1e-6 {
++                crate::POLE_LIFT_BAD.fetch_add(1, Relaxed);
++            }
++            let q = wrap(w);
++            let s = surface.evaluate(q[0], q[1]).map_err(|e| fail(format!("surface: {e}")))?;
++            pnode.push(cache.add_node(s));
++            crate::SPADE_ADDED.fetch_add(1, Relaxed);
+         }
+-        if miss > 1e-6 {
+-            crate::POLE_LIFT_BAD.fetch_add(1, Relaxed);
++        if std::env::var("SZ_LOOP").is_err() || round >= 20 {
++            break;
++        }
++        round += 1;
++        // Step 6's chord test on the chart's mesh: a triangle whose centroid is over the chord from the surface gets
++        // its centroid's projection inserted.
++        let chord = params.chord.length().value();
++        let live: std::collections::HashSet<[usize; 3]> =
++            kept(&mut pc).iter().map(|t| crate::refine::sorted(*t)).collect();
++        let mut at: Vec<spade::Point2<f64>> = Vec::new();
++        for t in kept(&mut pc) {
++            let g3 = [0, 1, 2].map(|k| t.iter().map(|&i| xyz(cache.positions()[pnode[i]])[k]).sum::<f64>() / 3.0);
++            let gp = rumi_core::units::Point3 {
++                x: rumi_core::units::Length::new(g3[0]),
++                y: rumi_core::units::Length::new(g3[1]),
++                z: rumi_core::units::Length::new(g3[2]),
++            };
++            if closest_point(brep, face, gp)?.distance.value() > chord {
++                let q = proj(g3);
++                at.push(spade::Point2::new(q[0], q[1]));
++            }
++        }
++        let mut done = 0;
++        for p in at {
++            if crate::refine::in_live_face(&pc, p, &live) {
++                insert_uv(&mut pc, p.x, p.y).map_err(|e| fail(format!("insert: {e}")))?;
++                done += 1;
++            }
++        }
++        if done == 0 {
++            break;
+         }
+-        let q = wrap(w);
+-        let s = surface.evaluate(q[0], q[1]).map_err(|e| fail(format!("surface: {e}")))?;
+-        pnode.push(cache.add_node(s));
+-        crate::SPADE_ADDED.fetch_add(1, Relaxed);
+     }
+     let mut tris = Vec::new();
+     for [a, b, c] in kept(&mut pc).into_iter().map(|t| t.map(|v| pnode[v])) {
+@@ -545,6 +675,14 @@ fn chart(
+         // Counter-clockwise in the plane is counter-clockwise seen from the outward normal.
+         tris.push([a, b, c]);
+     }
++    if std::env::var("SZ_FLIP").is_ok() {
++        let fixed: std::collections::BTreeSet<(usize, usize)> = count
++            .keys()
++            .map(|&(a, b)| (pnode[a].min(pnode[b]), pnode[a].max(pnode[b])))
++            .collect();
++        let n = flip_delaunay(&mut tris, cache.positions(), &fixed);
++        crate::FLIPS.fetch_add(n, Relaxed);
++    }
+     // Scratch: the chord and angle step 6 would test, read on the chart's mesh (the pole's normal is skipped).
+     let chord = params.chord.length().value();
+     let mut normals: BTreeMap<usize, Option<[f64; 3]>> = BTreeMap::new();
+diff --git a/crates/rumi-mesh-surf/src/lib.rs b/crates/rumi-mesh-surf/src/lib.rs
+index c25f653..44fd1ce 100644
+--- a/crates/rumi-mesh-surf/src/lib.rs
++++ b/crates/rumi-mesh-surf/src/lib.rs
+@@ -35,6 +35,8 @@ pub struct Params {
+ pub static CIRC_ADDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static CIRC_SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static POLE_LIFT_BAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static EDGE_PIECES: std::sync::Mutex<Vec<(usize, [usize; 2])>> = std::sync::Mutex::new(Vec::new());
++pub static FLIPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static CONSTRAINTS: std::sync::Mutex<Vec<[usize; 2]>> = std::sync::Mutex::new(Vec::new());
+ 
+ impl Default for Params {
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index d764911..d6f95ba 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -333,14 +333,14 @@ pub(crate) fn size(
+ /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
+ /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
+ /// the point may fall into an excluded face; either way it is not inserted.
+-fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
++pub(crate) fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
+     let PositionInTriangulation::OnFace(h) = cdt.locate(at) else {
+         return false;
+     };
+     live.contains(&sorted(cdt.face(h).vertices().map(|v| v.fix().index())))
+ }
+ 
+-fn sorted(mut t: [usize; 3]) -> [usize; 3] {
++pub(crate) fn sorted(mut t: [usize; 3]) -> [usize; 3] {
+     t.sort_unstable();
+     t
+ }
+diff --git a/crates/rumi-mesh-tet/tests/nodes_probe.rs b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+new file mode 100644
+index 0000000..cdd541b
+--- /dev/null
++++ b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+@@ -0,0 +1,535 @@
++//! Plan #2351 item 3 (#2373), scratch: the sized surface of the patched `rumi-mesh-surf` on `hex`, `barrel`, `lens1`
++//! and `cooke1` (`$SZ_INPUT`, variant label `$SZ_LABEL`): a dump of the surface for `nodes.cmd`'s statistics, the
++//! chord and angle reads step 6 would take, one summary line, `recover`, and the trace of each Steiner point.
++//!
++//! oracle: closed-form radius-edge = 1/(2 sin(theta_min)) (spec E4-05 as amended); fixture doc 14's Gmsh 4.15.2
++//! surface node counts (230, 5688, 1443, 836); property `rumi-validate` `Check::SURFACE`
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::io::Write;
++use std::path::PathBuf;
++use std::sync::atomic::Ordering::Relaxed;
++use std::time::Instant;
++
++use rumi_brep::query::{closest_point, face_normal};
++use rumi_brep::{Brep, FaceId};
++use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
++use rumi_core::units::{Length, Point3};
++use rumi_mesh::SurfaceMesh;
++use rumi_mesh_surf::{Params, mesh};
++use rumi_mesh_tet::recover;
++use rumi_validate::{BrepChecks, Validate};
++
++type V = [f64; 3];
++
++fn xyz(p: &Point3) -> V {
++    [p.x.value(), p.y.value(), p.z.value()]
++}
++
++fn pt(p: V) -> Point3 {
++    Point3 {
++        x: Length::new(p[0]),
++        y: Length::new(p[1]),
++        z: Length::new(p[2]),
++    }
++}
++
++fn sub(a: V, b: V) -> V {
++    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
++}
++
++fn dot(a: V, b: V) -> f64 {
++    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++}
++
++fn cross(a: V, b: V) -> V {
++    [
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    ]
++}
++
++fn norm(a: V) -> f64 {
++    dot(a, a).sqrt()
++}
++
++fn len(a: V, b: V) -> f64 {
++    norm(sub(a, b))
++}
++
++/// (name, stem, solid index, size, Gmsh's surface nodes).
++const INPUTS: [(&str, &str, usize, f64, usize); 4] = [
++    ("hex", "hex_prism", 0, 5.0, 230),
++    ("barrel", "triplet", 0, 1.0, 5688),
++    ("lens1", "triplet", 1, 1.0, 1443),
++    ("cooke1", "Cooke Triplet Barrel Demo", 0, 1.0, 836),
++];
++
++fn tmp() -> String {
++    let t = std::env::var("T").or_else(|_| std::env::var("TMPDIR")).unwrap_or_else(|_| "/tmp".into());
++    t.trim_end_matches('/').to_string()
++}
++
++fn path(stem: &str) -> PathBuf {
++    if stem == "hex_prism" {
++        return PathBuf::from(tmp()).join("rumi-sz-out/hex_prism.step");
++    }
++    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++        .join("../../fixtures/step")
++        .join(format!("{stem}.step"))
++}
++
++/// Radius-edge ratio, smallest angle (deg) and area of the triangle `p`.
++fn shape(p: [V; 3]) -> (f64, f64, f64) {
++    let e = [len(p[1], p[2]), len(p[2], p[0]), len(p[0], p[1])];
++    let s = (e[0] + e[1] + e[2]) / 2.0;
++    let area = (s * (s - e[0]) * (s - e[1]) * (s - e[2])).max(0.0).sqrt();
++    let shortest = e[0].min(e[1]).min(e[2]);
++    let ratio = e[0] * e[1] * e[2] / (4.0 * area) / shortest;
++    let ang = (1.0 / (2.0 * ratio)).clamp(-1.0, 1.0).asin().to_degrees();
++    (ratio, ang, area)
++}
++
++fn unit_normal(p: [V; 3]) -> V {
++    let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
++    let l = norm(n);
++    n.map(|x| x / l)
++}
++
++fn faces_by_tag(brep: &Brep, solid: rumi_brep::SolidId) -> BTreeMap<String, FaceId> {
++    let mut out = BTreeMap::new();
++    for &s in &brep.solid(solid).shells {
++        for &f in &brep.shell(s).faces {
++            let tag = brep.face(f).tag.clone().unwrap_or_else(|| format!("brep:{}", f.index()));
++            out.insert(tag, f);
++        }
++    }
++    out
++}
++
++#[test]
++fn nodes() {
++    let input = std::env::var("SZ_INPUT").expect("SZ_INPUT: hex, barrel, lens1 or cooke1");
++    let label = std::env::var("SZ_LABEL").unwrap_or_else(|_| "base".into());
++    let &(name, stem, k, h, gmsh) = INPUTS.iter().find(|i| i.0 == input).expect("input");
++    let bytes = std::fs::read(path(stem)).unwrap_or_else(|e| panic!("{stem}: {e}"));
++    let import = if stem.starts_with("Cooke") { IMPORT_COOKE } else { IMPORT_BOOLEAN };
++    let model = rumi_step::read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"));
++    let brep = &model.solids[k].brep;
++    let solid = brep.solid_ids().next().unwrap();
++    let floor = 30f64.to_radians();
++    // `SZ_CHORD` (mm) loosens the chord that steps 2 and 6 meet; the reads below stay against the default 0.01 mm.
++    let mut params = Params { sizing: Some((h, floor)), ..Params::default() };
++    if let Some(c) = std::env::var("SZ_CHORD").ok().and_then(|c| c.parse::<f64>().ok()) {
++        params.chord = rumi_core::tolerance::DistTol::new(Length::new(c));
++    }
++    let tag = format!("{name} [{label}]");
++    let start = Instant::now();
++    let m: SurfaceMesh = match mesh(brep, solid, &params) {
++        Ok(m) => m,
++        Err(e) => {
++            println!("{tag}: mesh {e} ({:.1} s)", start.elapsed().as_secs_f64());
++            return;
++        }
++    };
++    let secs = start.elapsed().as_secs_f64();
++    let constraints: BTreeSet<[usize; 2]> = rumi_mesh_surf::CONSTRAINTS.lock().unwrap().iter().copied().collect();
++    let pieces: Vec<(usize, [usize; 2])> = rumi_mesh_surf::EDGE_PIECES.lock().unwrap().clone();
++    let piece_set: BTreeMap<[usize; 2], usize> = pieces
++        .iter()
++        .map(|(e, p)| ([p[0].min(p[1]), p[0].max(p[1])], *e))
++        .collect();
++    // The dump read by nodes.cmd's statistics.
++    let dump = format!("{}/rumi-sz-out/dump-{name}-{label}.txt", tmp());
++    {
++        let mut f = std::io::BufWriter::new(std::fs::File::create(&dump).expect("dump"));
++        for p in &m.nodes {
++            let q = xyz(p);
++            writeln!(f, "n {} {} {}", q[0], q[1], q[2]).unwrap();
++        }
++        for (tg, ts) in &m.boundary {
++            for t in ts {
++                writeln!(f, "t {tg} {} {} {}", t[0], t[1], t[2]).unwrap();
++            }
++        }
++        for (e, p) in &pieces {
++            writeln!(f, "e {e} {} {}", p[0], p[1]).unwrap();
++        }
++    }
++    let by_tag = faces_by_tag(brep, solid);
++    let chord = Params::default().chord.length().value();
++    let limit = params.angle.radians();
++    let bar = 1.5 * gmsh as f64;
++    let (mut min_angle, mut worst) = (f64::INFINITY, 0f64);
++    let (mut under30, mut under30_c, mut under30_p, mut over25, mut over25_c) = (0, 0, 0, 0, 0);
++    let mut tris = 0;
++    let (mut max_sag, mut over_chord, mut max_ang, mut over_angle) = (0f64, 0, 0f64, 0);
++    let mut normals: BTreeMap<(String, usize), Option<V>> = BTreeMap::new();
++    let mut chord_by_face: BTreeMap<String, usize> = BTreeMap::new();
++    for (face, ts) in &m.boundary {
++        let fid = by_tag[face];
++        for t in ts {
++            tris += 1;
++            let p = t.map(|i| xyz(&m.nodes[i]));
++            let (ratio, ang, _) = shape(p);
++            min_angle = min_angle.min(ang);
++            worst = worst.max(ratio);
++            let edges = (0..3).map(|j| {
++                let (a, b) = (t[j], t[(j + 1) % 3]);
++                [a.min(b), a.max(b)]
++            });
++            let touches = edges.clone().any(|e| constraints.contains(&e));
++            let touches_p = edges.clone().any(|e| piece_set.contains_key(&e));
++            if ang < 30.0 {
++                under30 += 1;
++                under30_c += usize::from(touches);
++                under30_p += usize::from(touches_p);
++            }
++            if ratio > 2.5 {
++                over25 += 1;
++                over25_c += usize::from(touches);
++            }
++            // The chord and angle reads (step 6's tests): sag at the centroid, and the corner normals' spread.
++            let g = [0, 1, 2].map(|j| (p[0][j] + p[1][j] + p[2][j]) / 3.0);
++            if let Ok(c) = closest_point(brep, fid, pt(g)) {
++                let sag = c.distance.value();
++                max_sag = max_sag.max(sag);
++                over_chord += usize::from(sag > chord);
++                if sag > chord {
++                    *chord_by_face.entry(face.clone()).or_default() += 1;
++                    if chord_by_face[face] <= 2 {
++                        println!(
++                            "  chord read over: face {face} triangle {t:?} sag {sag:.4} mm at ({:.3}, {:.3}, {:.3}), edges {:.3} {:.3} {:.3}",
++                            g[0], g[1], g[2], len(p[1], p[2]), len(p[2], p[0]), len(p[0], p[1])
++                        );
++                    }
++                }
++            }
++            let mut ns: Vec<V> = Vec::new();
++            for &i in t {
++                let key = (face.clone(), i);
++                let n = *normals.entry(key).or_insert_with(|| {
++                    let c = closest_point(brep, fid, m.nodes[i]).ok()?;
++                    let v = face_normal(brep, fid, c.uv.0, c.uv.1).ok()?;
++                    Some([v.x.value(), v.y.value(), v.z.value()])
++                });
++                ns.extend(n);
++            }
++            let mut w = 0f64;
++            for i in 0..ns.len() {
++                for j in i + 1..ns.len() {
++                    w = w.max(dot(ns[i], ns[j]).clamp(-1.0, 1.0).acos());
++                }
++            }
++            max_ang = max_ang.max(w);
++            over_angle += usize::from(w > limit);
++        }
++    }
++    // The triangles under the 30 degree floor: where their smallest angle sits (a corner node of the B-rep, a node on a
++    // boundary piece, an interior node) and whether both edges at that corner are boundary pieces (a face corner
++    // angle the boundary forces); then the three worst.
++    {
++        let nv = {
++            let mut vs = std::collections::BTreeSet::new();
++            for &s in &brep.solid(solid).shells {
++                for &f in &brep.shell(s).faces {
++                    for &l in &brep.face(f).loops {
++                        for &t in &brep.loop_(l).trims {
++                            if let Some(e) = brep.trim(t).edge {
++                                vs.extend(brep.edge(e).vertices);
++                            }
++                        }
++                    }
++                }
++            }
++            vs.len()
++        };
++        let on_piece: BTreeSet<usize> = piece_set.keys().flat_map(|e| e.iter().copied()).collect();
++        let (mut at_vertex, mut at_piece_node, mut at_interior, mut forced) = (0, 0, 0, 0);
++        let mut worst3: Vec<(f64, String, [usize; 3], usize)> = Vec::new();
++        for (face, ts) in &m.boundary {
++            for t in ts {
++                let p = t.map(|i| xyz(&m.nodes[i]));
++                let (ratio, ang, _) = shape(p);
++                if ang >= 30.0 {
++                    continue;
++                }
++                // The corner with the smallest angle is opposite the shortest edge.
++                let e = [len(p[1], p[2]), len(p[2], p[0]), len(p[0], p[1])];
++                let c = (0..3).min_by(|&a, &b| e[a].total_cmp(&e[b])).unwrap();
++                let node = t[c];
++                let (a, b) = (t[(c + 1) % 3], t[(c + 2) % 3]);
++                let both = piece_set.contains_key(&[node.min(a), node.max(a)]) && piece_set.contains_key(&[node.min(b), node.max(b)]);
++                if node < nv {
++                    at_vertex += 1;
++                } else if on_piece.contains(&node) {
++                    at_piece_node += 1;
++                } else {
++                    at_interior += 1;
++                }
++                forced += usize::from(both);
++                worst3.push((ratio, face.clone(), *t, node));
++            }
++        }
++        worst3.sort_by(|a, b| b.0.total_cmp(&a.0));
++        println!(
++            "  under 30 deg: smallest angle at a B-rep vertex node {at_vertex}, at a node of a boundary piece {at_piece_node}, at an interior node {at_interior}; both edges at that corner boundary pieces {forced}"
++        );
++        for (ratio, face, t, node) in worst3.iter().take(3) {
++            let p = t.map(|i| xyz(&m.nodes[i]));
++            let e = [len(p[1], p[2]), len(p[2], p[0]), len(p[0], p[1])];
++            let pc = (0..3).filter(|&j| piece_set.contains_key(&[t[j].min(t[(j + 1) % 3]), t[j].max(t[(j + 1) % 3])])).count();
++            let np = xyz(&m.nodes[*node]);
++            println!(
++                "  worst {ratio:.3}: face {face} nodes {t:?}, edges {:.4} {:.4} {:.4}, {pc} boundary pieces, smallest angle at node {node} ({:.3}, {:.3}, {:.3}) {}",
++                e[0], e[1], e[2], np[0], np[1], np[2],
++                if *node < nv { "(a B-rep vertex)" } else if on_piece.contains(node) { "(on a boundary piece)" } else { "(interior)" }
++            );
++        }
++    }
++    let longest = pieces
++        .iter()
++        .map(|(_, c)| len(xyz(&m.nodes[c[0]]), xyz(&m.nodes[c[1]])))
++        .fold(0.0, f64::max);
++    let report = m.validate();
++    println!(
++        "{tag}: nodes {} ({:.3}x Gmsh's {gmsh}; bar {bar:.0}, {}), triangles {tris}, min 3D angle {min_angle:.2} deg, worst radius-edge {worst:.2}, \
++         under 30 deg {under30} (touching a constraint edge {under30_c}, a boundary piece {under30_p}), radius-edge over 2.5 {over25} (touching {over25_c}), \
++         longest boundary piece {longest:.3} mm (h {h}), chord read max {max_sag:.4} mm (over {chord}: {over_chord}), \
++         angle read max {:.2} deg (over {:.2}: {over_angle}), chord read over by face {chord_by_face:?}, spade incomplete faces {}, spade vertices {}, 3D Delaunay flips {}, surface check {}, mesh {secs:.1} s",
++        m.nodes.len(),
++        m.nodes.len() as f64 / gmsh as f64,
++        if (m.nodes.len() as f64) <= bar { "within" } else { "OVER" },
++        max_ang.to_degrees(),
++        limit.to_degrees(),
++        rumi_mesh_surf::SPADE_INCOMPLETE.load(Relaxed),
++        rumi_mesh_surf::SPADE_ADDED.load(Relaxed),
++        rumi_mesh_surf::FLIPS.load(Relaxed),
++        if report.is_pass() { "pass" } else { "FAIL" },
++    );
++    if std::env::var("SZ_NOREC").is_ok() {
++        return;
++    }
++    let start = Instant::now();
++    let r = match recover(&m, &[]) {
++        Ok(r) => r,
++        Err(e) => {
++            println!("{tag} recover: {e} ({:.1} s)", start.elapsed().as_secs_f64());
++            return;
++        }
++    };
++    println!(
++        "{tag} recover: ok, flips {}, steiner {} ({:.1} s)",
++        r.flips.len(),
++        r.steiner.len(),
++        start.elapsed().as_secs_f64()
++    );
++    // Trace each Steiner point: the nearest surface edge, its triangles, the nodes inside its diametral ball.
++    let mut tri_list: Vec<(&str, [usize; 3])> = Vec::new();
++    for (tg, ts) in &m.boundary {
++        for t in ts {
++            tri_list.push((tg.as_str(), *t));
++        }
++    }
++    let mut edge_tris: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
++    for (i, (_, t)) in tri_list.iter().enumerate() {
++        for j in 0..3 {
++            let (a, b) = (t[j], t[(j + 1) % 3]);
++            edge_tris.entry([a.min(b), a.max(b)]).or_default().push(i);
++        }
++    }
++    let mut node_tris: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
++    for (i, (_, t)) in tri_list.iter().enumerate() {
++        for &n in t {
++            node_tris.entry(n).or_default().push(i);
++        }
++    }
++    for (si, st) in r.steiner.iter().enumerate() {
++        let s = xyz(&st.at);
++        let seg_dist = |e: &[usize; 2]| {
++            let (a, b) = (xyz(&m.nodes[e[0]]), xyz(&m.nodes[e[1]]));
++            let ab = sub(b, a);
++            let t = (dot(sub(s, a), ab) / dot(ab, ab)).clamp(0.0, 1.0);
++            norm(sub(s, [0, 1, 2].map(|j| a[j] + t * ab[j])))
++        };
++        let (e, d) = edge_tris
++            .keys()
++            .map(|e| (*e, seg_dist(e)))
++            .min_by(|a, b| a.1.total_cmp(&b.1))
++            .unwrap();
++        let (a, b) = (xyz(&m.nodes[e[0]]), xyz(&m.nodes[e[1]]));
++        let l = len(a, b);
++        let mid = [0, 1, 2].map(|j| 0.5 * (a[j] + b[j]));
++        println!("{tag} STEINER {si}: at ({:.5}, {:.5}, {:.5}) tag {}, nearest surface edge {e:?} at {d:.2e} mm", s[0], s[1], s[2], st.tag);
++        println!(
++            "  edge nodes {} ({:.4}, {:.4}, {:.4}) and {} ({:.4}, {:.4}, {:.4}), length {l:.4} mm, boundary piece of brep edge {:?}, constraint {}",
++            e[0], a[0], a[1], a[2], e[1], b[0], b[1], b[2], piece_set.get(&e), constraints.contains(&e)
++        );
++        let tr = &edge_tris[&e];
++        let mut ns: Vec<V> = Vec::new();
++        for &ti in tr {
++            let (tg, t) = tri_list[ti];
++            let p = t.map(|i| xyz(&m.nodes[i]));
++            let (ratio, ang, area) = shape(p);
++            let e3 = [len(p[1], p[2]), len(p[2], p[0]), len(p[0], p[1])];
++            println!("  triangle {t:?} tag {tg}: edges {:.4} {:.4} {:.4}, smallest angle {ang:.2} deg, radius-edge {ratio:.3}, area {area:.5}", e3[0], e3[1], e3[2]);
++            ns.push(unit_normal(p));
++        }
++        if ns.len() == 2 {
++            let dih = dot(ns[0], ns[1]).clamp(-1.0, 1.0).acos().to_degrees();
++            println!("  angle between the two triangles' outward normals {dih:.3} deg (radius of curvature across the edge ~ {:.2} mm)", l / dih.to_radians());
++        }
++        // The tilt of the surface at the edge against the face's mean normal (the chart's projection axis).
++        {
++            let tg = tri_list[tr[0]].0;
++            let mut sum = [0.0f64; 3];
++            let mut all: Vec<V> = Vec::new();
++            for (tg2, t) in &tri_list {
++                if *tg2 == tg {
++                    let p = t.map(|i| xyz(&m.nodes[i]));
++                    let c = cross(sub(p[1], p[0]), sub(p[2], p[0]));
++                    sum = [sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]];
++                    all.push(unit_normal(p));
++                }
++            }
++            let l2 = norm(sum);
++            let axis = sum.map(|x| x / l2);
++            let tilt = |n: V| dot(n, axis).clamp(-1.0, 1.0).acos().to_degrees();
++            let here = ns.iter().map(|&n| tilt(n)).fold(0.0, f64::max);
++            let widest = all.iter().map(|&n| tilt(n)).fold(0.0, f64::max);
++            println!("  tilt of the surface at the edge against the face's mean normal {here:.2} deg (the face's widest {widest:.2} deg)");
++        }
++        // The nodes inside the edge's diametral ball: why the edge is not a Delaunay edge of the surface's nodes.
++        let mut inside: Vec<(f64, usize)> = Vec::new();
++        for (i, p) in m.nodes.iter().enumerate() {
++            if i == e[0] || i == e[1] {
++                continue;
++            }
++            let r = len(xyz(p), mid);
++            if r < 0.5 * l * (1.0 + 1e-9) {
++                inside.push((r / (0.5 * l), i));
++            }
++        }
++        inside.sort_by(|x, y| x.0.total_cmp(&y.0));
++        println!("  nodes inside the diametral ball (radius {:.4}): {}", 0.5 * l, inside.len());
++        for (rr, i) in inside.iter().take(8) {
++            let p = xyz(&m.nodes[*i]);
++            let tags: BTreeSet<&str> = node_tris[i].iter().map(|&t| tri_list[t].0).collect();
++            let on_edge = e.iter().any(|&q| edge_tris.get(&[q.min(*i), q.max(*i)]).is_some());
++            println!("    node {i} ({:.4}, {:.4}, {:.4}) at {rr:.3} of the radius, tags {tags:?}, joined to an end of the edge: {on_edge}", p[0], p[1], p[2]);
++        }
++        // The rings of both ends.
++        for &q in &e {
++            let ring = &node_tris[&q];
++            let (mut ma, mut mr) = (f64::INFINITY, 0f64);
++            let mut tags: BTreeSet<&str> = BTreeSet::new();
++            for &ti in ring {
++                let (tg, t) = tri_list[ti];
++                let (ratio, ang, _) = shape(t.map(|i| xyz(&m.nodes[i])));
++                ma = ma.min(ang);
++                mr = mr.max(ratio);
++                tags.insert(tg);
++            }
++            let qp = xyz(&m.nodes[q]);
++            let on_piece = piece_set.keys().any(|pe| pe[0] == q || pe[1] == q);
++            println!(
++                "  end node {q} ({:.4}, {:.4}, {:.4}): {} triangles, smallest angle {ma:.2} deg, worst radius-edge {mr:.3}, tags {tags:?}, on a boundary piece: {on_piece}",
++                qp[0], qp[1], qp[2], ring.len()
++            );
++        }
++        // The two corners opposite the edge and their distance to the edge's end nodes.
++        for &ti in tr {
++            let (_, t) = tri_list[ti];
++            let o = *t.iter().find(|n| !e.contains(n)).unwrap();
++            let op = xyz(&m.nodes[o]);
++            println!(
++                "  apex {o} ({:.4}, {:.4}, {:.4}): {:.4} and {:.4} mm from the ends, {:.3} of the edge from its midpoint",
++                op[0], op[1], op[2], len(op, a), len(op, b), len(op, mid) / l
++            );
++        }
++    }
++}
++
++/// The chord and angle reads of Gmsh's surface of `$SZ_INPUT` (its dump from `gmsh_dump.py`), each Gmsh surface
++/// matched to the B-rep face that its nodes lie on.
++#[test]
++fn gmsh_reads() {
++    let input = std::env::var("SZ_INPUT").expect("SZ_INPUT");
++    let &(name, stem, k, _h, _) = INPUTS.iter().find(|i| i.0 == input).expect("input");
++    let bytes = std::fs::read(path(stem)).unwrap_or_else(|e| panic!("{stem}: {e}"));
++    let import = if stem.starts_with("Cooke") { IMPORT_COOKE } else { IMPORT_BOOLEAN };
++    let model = rumi_step::read(&bytes, import, BrepChecks).unwrap();
++    let brep = &model.solids[k].brep;
++    let solid = brep.solid_ids().next().unwrap();
++    let by_tag = faces_by_tag(brep, solid);
++    let text = std::fs::read_to_string(format!("{}/rumi-sz-out/dump-{name}-gmsh.txt", tmp())).expect("gmsh dump");
++    let mut nodes: Vec<V> = Vec::new();
++    let mut tris: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
++    for ln in text.lines() {
++        let w: Vec<&str> = ln.split_whitespace().collect();
++        match w[0] {
++            "n" => nodes.push([w[1].parse().unwrap(), w[2].parse().unwrap(), w[3].parse().unwrap()]),
++            "t" => tris.entry(w[1].to_string()).or_default().push([w[2].parse().unwrap(), w[3].parse().unwrap(), w[4].parse().unwrap()]),
++            _ => {}
++        }
++    }
++    let chord = Params::default().chord.length().value();
++    let limit = Params::default().angle.radians();
++    let (mut max_sag, mut over_chord, mut max_ang, mut over_angle, mut total) = (0f64, 0, 0f64, 0, 0);
++    let mut worst_face = String::new();
++    for (gt, ts) in &tris {
++        // The B-rep face closest to this surface's first nodes.
++        let sample: Vec<usize> = ts.iter().flat_map(|t| t.iter().copied()).step_by(ts.len().max(1) * 3 / 12 + 1).take(12).collect();
++        let (face, fid) = by_tag
++            .iter()
++            .map(|(tg, &f)| {
++                let d: f64 = sample.iter().map(|&i| closest_point(brep, f, pt(nodes[i])).map_or(1e9, |c| c.distance.value())).sum();
++                (d, tg, f)
++            })
++            .min_by(|a, b| a.0.total_cmp(&b.0))
++            .map(|(_, tg, f)| (tg.clone(), f))
++            .unwrap();
++        let mut cache: BTreeMap<usize, Option<V>> = BTreeMap::new();
++        let mut face_over = 0;
++        for t in ts {
++            total += 1;
++            let p = t.map(|i| nodes[i]);
++            let g = [0, 1, 2].map(|j| (p[0][j] + p[1][j] + p[2][j]) / 3.0);
++            if let Ok(c) = closest_point(brep, fid, pt(g)) {
++                let sag = c.distance.value();
++                max_sag = max_sag.max(sag);
++                over_chord += usize::from(sag > chord);
++                face_over += usize::from(sag > chord);
++            }
++            let mut ns: Vec<V> = Vec::new();
++            for &i in t {
++                let n = *cache.entry(i).or_insert_with(|| {
++                    let c = closest_point(brep, fid, pt(nodes[i])).ok()?;
++                    let v = face_normal(brep, fid, c.uv.0, c.uv.1).ok()?;
++                    Some([v.x.value(), v.y.value(), v.z.value()])
++                });
++                ns.extend(n);
++            }
++            let mut w = 0f64;
++            for i in 0..ns.len() {
++                for j in i + 1..ns.len() {
++                    w = w.max(dot(ns[i], ns[j]).clamp(-1.0, 1.0).acos());
++                }
++            }
++            if w > max_ang {
++                max_ang = w;
++                worst_face = format!("{gt}->{face}");
++            }
++            over_angle += usize::from(w > limit);
++        }
++        if face_over > 0 {
++            println!("  gmsh surface {gt} (B-rep face {face}): {face_over} of {} triangles over the chord", ts.len());
++        }
++    }
++    println!(
++        "{name} [gmsh 4.15.2] reads: {total} triangles, chord read max {max_sag:.4} mm (over {chord}: {over_chord}), angle read max {:.2} deg (over {:.2}: {over_angle}; worst at {worst_face})",
++        max_ang.to_degrees(),
++        limit.to_degrees()
++    );
++}
