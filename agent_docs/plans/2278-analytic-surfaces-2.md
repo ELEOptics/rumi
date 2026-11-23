@@ -229,3 +229,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-22 CR #2369 (user, #2370): accept; its fix is #2372 (ADR-0047 names `nist_ftc_07_asme1_rd#0`'s re-recorded base figure, `1.603e-6` to `1.605e-6`), and #2366 is re-scoped to that `BASE_RESIDUAL` edit in `curve_free.rs`, After #2372, unblocked; #2289 runs After #2372.
 - 2026-11-23 #2375 (user): accept
 - 2026-11-23 CR #2374 (user, #2375): accept; its fix is #2378 (ADR-0047 names `Cooke Triplet Barrel Demo#3`'s re-recorded base figure, `1.234e-4` to `1.277e-4`, After #2372), and #2368 is re-scoped to that `BASE_RESIDUAL` edit in `curve_free.rs` (with its `11-quirks.md` line), After #2378, unblocked; #2289 runs After #2378.
+- 2026-11-23 #2382 (user): accept
