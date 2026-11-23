@@ -300,13 +300,14 @@ fn every_loop_closes_by_whole_turns() {
 
 /// Each solid's residual against OCCT at plan #2278's base head `746581c`, rounded up to four digits: the largest
 /// of area, volume and each centroid coordinate, `|got - want| / max(1, |want|)`, against the nearest volume of
-/// the file's `.mass.json`. `<stem>#<k>` is the file's `k`th solid. `nist_ftc_07_asme1_rd#0` alone was re-measured
-/// after #2287 removed the old fitted rim pcurves' fit error (ADR-0047): 1.6045e-6, rounded up.
+/// the file's `.mass.json`. `<stem>#<k>` is the file's `k`th solid. `nist_ftc_07_asme1_rd#0` and
+/// `Cooke Triplet Barrel Demo#3` alone were re-measured after the lift removed the old fitted rim pcurves' fit error
+/// (ADR-0047): 1.6045e-6 (#2287) and 1.2760e-4 (#2365), rounded up.
 const BASE_RESIDUAL: [(&str, f64); 39] = [
     ("Cooke Triplet Barrel Demo#0", 4.199e-3),
     ("Cooke Triplet Barrel Demo#1", 3.615e-3),
     ("Cooke Triplet Barrel Demo#2", 7.974e-14),
-    ("Cooke Triplet Barrel Demo#3", 1.234e-4),
+    ("Cooke Triplet Barrel Demo#3", 1.277e-4),
     ("Cooke Triplet Barrel Demo#4", 3.255e-15),
     ("apex#0", 4.829e-13),
     ("band#0", 7.917e-4),
