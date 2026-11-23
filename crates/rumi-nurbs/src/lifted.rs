@@ -9,7 +9,7 @@
 use crate::analytic::axes;
 use crate::{Analytic, Curve2D, Curve3D, Error, Raw};
 use rumi_core::Error as CoreError;
-use rumi_core::tolerance::{COINCIDENT, NURBS_FD_STEP};
+use rumi_core::tolerance::{COINCIDENT, KNOT_ROUND_OFF, NURBS_FD_STEP};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector2};
 use std::f64::consts::TAU;
 
@@ -124,8 +124,10 @@ impl Curve2D {
 impl Lifted {
     fn check(&self, s: Param) -> Result<f64, Error> {
         let v = s.value();
-        if (0.0..=1.0).contains(&v) {
-            Ok(v)
+        // The slack `basis::span_index` allows, on `[0, 1]` where the scale is 1.
+        let slack = KNOT_ROUND_OFF.param().value();
+        if (-slack..=1.0 + slack).contains(&v) {
+            Ok(v.clamp(0.0, 1.0))
         } else {
             Err(Error::OutOfDomain {
                 param: s,
@@ -319,6 +321,25 @@ mod tests {
 
     fn near(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn a_parameter_past_its_end_by_round_off_evaluates() {
+        let (_, c) = rim(0.5, 2.0, false, 0);
+        let at = |s: f64| c.evaluate(Param::new(s)).unwrap();
+        let slack = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        let (end, start) = (at(1.0), at(0.0));
+        let (past, before) = (at(1.0 + slack / 2.0), at(-slack / 2.0));
+        assert_eq!(
+            (past.x.value(), past.y.value()),
+            (end.x.value(), end.y.value())
+        );
+        assert_eq!(
+            (before.x.value(), before.y.value()),
+            (start.x.value(), start.y.value())
+        );
+        assert!(c.evaluate(Param::new(1.0 + 1e3 * slack)).is_err());
+        assert!(c.evaluate(Param::new(f64::NAN)).is_err());
     }
 
     #[test]
