@@ -226,3 +226,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-22 headless: CR #2367 accepted (Cooke Triplet Barrel Demo#3's residual rose to 1.2760e-4 against 1.234e-4 with #2365's lift; no test changed); its item #2368 in M1, After #2366, and #2289 runs After it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-22 #2370 (user): accept
 - 2026-11-22 CR #2369 (user, #2370): accept; its fix is #2372 (ADR-0047 names `nist_ftc_07_asme1_rd#0`'s re-recorded base figure, `1.603e-6` to `1.605e-6`), and #2366 is re-scoped to that `BASE_RESIDUAL` edit in `curve_free.rs`, After #2372, unblocked; #2289 runs After #2372.
+- 2026-11-23 #2375 (user): accept
