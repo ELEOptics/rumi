@@ -1,6 +1,6 @@
 # ADR-0048: Step 4's uv scaling on every path, and the rumi-mesh-tet values it moves
 
-Status: proposed
+Status: accepted (the user, 2026-11-23: `tests-changed-approved` on PR #2363)
 Date: 2026-11-22
 
 Plan: [#2351] (In-house surface source), milestone M1, work item [#2354], with [#1178] (reused), [#1127] and [#1187].
