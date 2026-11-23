@@ -119,7 +119,6 @@ fn at(b: &Brep, trim: &Trim, s: f64) -> (f64, f64) {
 /// oracle: closed-form the plane's `(x, y)` and the cylinder's `(atan2(y, x), z)` of the edge point in the surface's
 /// frame; spec E3-06 "Pcurves" as amended
 #[test]
-#[ignore = "#2289: unskipped there (written by #2284)"]
 fn plane_and_cylinder_trims_carry_no_fitted_curve() {
     let round_off = KNOT_ROUND_OFF.param().value();
     let (mut plane_trims, mut cylinder_trims) = (0, 0);
@@ -234,7 +233,6 @@ fn plane_and_cylinder_trims_carry_no_fitted_curve() {
 /// oracle: reference plan #1994 (AD) Verdict, every loop of 34 files closed to -1, 0 or +1 turns (#1997's comment);
 /// property a closed loop's net change of `u` is a whole number of periods
 #[test]
-#[ignore = "#2289: unskipped there (written by #2284)"]
 fn every_loop_closes_by_whole_turns() {
     let mut turns_seen: BTreeMap<i64, usize> = BTreeMap::new();
     for path in all_files() {
@@ -389,7 +387,6 @@ fn residuals() -> Vec<(String, f64)> {
 ///
 /// oracle: reference OCCT `.mass.json` (`record_oracle`); measurement each solid's residual at `746581c`
 #[test]
-#[ignore = "#2289: unskipped there (written by #2284)"]
 fn no_mass_residual_rises() {
     let base: BTreeMap<&str, f64> = BASE_RESIDUAL.into_iter().collect();
     let got = residuals();
@@ -415,7 +412,6 @@ fn no_mass_residual_rises() {
 ///
 /// oracle: fixture plan #1994's `seed.py` (the defect as AD's Verdict defined it); spec E3-06 "The surface swap"
 #[test]
-#[ignore = "#2289: unskipped there (written by #2284)"]
 fn a_surface_swapped_face_is_caught_naming_it() {
     let bytes = std::fs::read(fixtures().join("defects/surface_swap.step")).unwrap();
     match rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks) {
