@@ -81,6 +81,15 @@ becomes `LoopNotClosed { .. }`, nothing else in it changing.
 **If the user swaps (a) and (b) on [#2280]** (the edge-use test first, for a loop whose edge use is also refused),
 neither test changes and this section is void.
 
+### Changed (M1, work item [#2366]): one re-recorded base residual
+
+In `crates/rumi-step/tests/curve_free.rs`, `BASE_RESIDUAL`'s
+`nist_ftc_07_asme1_rd#0` goes from `1.603e-6` to `1.605e-6` (CR #2369, accepted by the user on #2370). Cause: lifting the cylinder trims (#2287) removed a fit error of
+about 1e-9 relative in the old fitted rim pcurves (faces 88 and 164 chiefly), which happened to sit nearer OCCT's
+`.mass.json`; the residual moved from 1.6029e-6 to 1.6045e-6. Both pcurve kinds converge in quadrature (`EXTRA_POINTS`
+8 to 40 leaves both unchanged) and the closure is unchanged. The figure is re-measured at the lifted head and rounded up
+to four digits as the others are. No other `BASE_RESIDUAL` row changes under this ADR.
+
 ### Not changed
 
 - `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
@@ -108,3 +117,4 @@ neither test changes and this section is void.
 [#2292]: https://github.com/ELEOptics/rumi/issues/2292
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
 [#2295]: https://github.com/ELEOptics/rumi/issues/2295
+[#2366]: https://github.com/ELEOptics/rumi/issues/2366
