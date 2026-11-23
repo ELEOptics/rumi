@@ -101,6 +101,29 @@ loop's closure gap is 7e-14. The figure is re-measured at the lifted head and ro
 are. `COOKE_SOLID_3_BOUND` (3.562e-4) is unchanged and still holds. No other `BASE_RESIDUAL` row changes under this
 entry.
 
+### Changed (M1, work item [#2384], named by [#2383]): a third re-recorded base residual
+
+In `crates/rumi-step/tests/curve_free.rs`, `BASE_RESIDUAL`'s `nist_ftc_10_asme1_rb#0` goes from `3.089e-6` to
+`3.092e-6` (CR #2381, accepted by the user on #2382; the edit is #2384). Cause: lifting the cylinder trims (#2287; the
+file has 103 `CYLINDRICAL_SURFACE` entities) removed the fit error of the old fitted rim pcurves, which happened to sit
+nearer OCCT's `.mass.json`; the residual moved from 3.0880e-6 at the base head `746581c` (below its recorded figure,
+so this is not the figure's rounding) to 3.0916226655477996e-6 at the lifted head, rounded up to four digits as the
+others are. `MASS_OCCT_REL` is unchanged.
+
+[#2383] measured every `BASE_RESIDUAL` entry at the head and at `746581c` (a scratch worktree) in one pass. Three
+entries have a head residual above their recorded figure; only the first needs an edit:
+
+| Entry | Recorded | Base `746581c` | Head | Edit |
+| -- | -- | -- | -- | -- |
+| `nist_ftc_10_asme1_rb#0` | 3.089e-6 | 3.0880e-6 | 3.0916e-6 | to 3.092e-6 (above) |
+| `Cooke Triplet Barrel Demo#2` | 7.974e-14 | 7.9739e-14 | 1.3979e-13 | none |
+| `triplet#1` | 2.002e-13 | 2.0017e-13 | 2.0037e-13 | none |
+
+The last two are analytic solids whose residual is float noise, about 1e-13, three decades under `MASS_OCCT_REL`
+(1e-10, which `no_mass_residual_rises` already takes as the floor of each bound: `figure.max(MASS_OCCT_REL)`), so the
+test holds with their figures unchanged and neither figure is edited. `MASS_OCCT_REL` is unchanged and still holds for
+all three. No other `BASE_RESIDUAL` row changes under this ADR.
+
 ### Not changed
 
 - `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
@@ -129,4 +152,6 @@ entry.
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
 [#2295]: https://github.com/ELEOptics/rumi/issues/2295
 [#2366]: https://github.com/ELEOptics/rumi/issues/2366
+[#2383]: https://github.com/ELEOptics/rumi/issues/2383
+[#2384]: https://github.com/ELEOptics/rumi/issues/2384
 [#2368]: https://github.com/ELEOptics/rumi/issues/2368
