@@ -2,12 +2,26 @@
 
 use crate::Params;
 use crate::edges::EdgeCache;
-use crate::refine::insert_uv;
+use crate::refine::{UvScale, insert_uv};
 use rumi_brep::query::{closest_point, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
 use rumi_core::Error;
 use rumi_core::units::Param;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+
+/// One boundary point of a face before it is inserted: its unwrapped uv, its mesh node, and where it came from.
+struct Pt {
+    uv: [f64; 2],
+    node: usize,
+    origin: Origin,
+}
+
+/// A boundary point's source, for the message when two nodes share a uv: a pole's vertex index, or an edge's
+/// index and sample index.
+enum Origin {
+    Pole(usize),
+    Sample(usize, usize),
+}
 
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
 /// CDT triangulates them, and the faces between the outer loop and the holes are kept. A triangle is three
@@ -55,14 +69,13 @@ pub fn triangulate(
         let w = wrap_period(periods, [Param::new(u), Param::new(v)], [u0, v0]);
         surface.evaluate(w[0], w[1])
     };
-    let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
-        ConstrainedDelaunayTriangulation::new();
-    // The mesh node of each CDT vertex, by vertex index.
-    let mut node_of: Vec<usize> = Vec::new();
+    // Each loop's points in travel order, as unwrapped uv with their mesh node and where they came from. They
+    // are inserted only once the outer ring's uv box has given the face's scale (step 4).
+    let mut rings: Vec<Vec<Pt>> = Vec::new();
     // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
     let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
     for &l in &f.loops {
-        let mut ring = Vec::new();
+        let mut ring: Vec<Pt> = Vec::new();
         let outer = brep.loop_(l).kind == LoopKind::Outer;
         // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
         // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
@@ -105,17 +118,11 @@ pub fn triangulate(
                             0.0
                         })
                 }));
-                let h = insert_uv(&mut cdt, pu, pv).map_err(|e| fail(format!("insert: {e}")))?;
-                if h.index() >= node_of.len() {
-                    node_of.resize(h.index() + 1, node);
-                } else if node_of[h.index()] != node {
-                    return Err(fail(format!(
-                        "pole vertex {} (node {node}) is at the uv of node {}",
-                        trim.vertices[0].index(),
-                        node_of[h.index()]
-                    )));
-                }
-                ring.push(h);
+                ring.push(Pt {
+                    uv: [pu, pv],
+                    node,
+                    origin: Origin::Pole(trim.vertices[0].index()),
+                });
                 for k in 0..2 {
                     seen.0[k] = seen.0[k].min([pu, pv][k]);
                     seen.1[k] = seen.1[k].max([pu, pv][k]);
@@ -128,7 +135,7 @@ pub fn triangulate(
                 .length()
                 .value()
                 .max(rumi_core::tolerance::BREP_DEFAULT.length().value());
-            let samples = cache.samples(eid)?.clone();
+            let samples = cache.samples(eid)?;
             let (a, z) = (edge.domain.0.value(), edge.domain.1.value());
             let (ta, tz) = (trim.domain.0.value(), trim.domain.1.value());
             let pcurve = brep.curve2d(trim.curve);
@@ -179,20 +186,12 @@ pub fn triangulate(
                         )));
                     }
                 }
-                let h = insert_uv(&mut cdt, u, v).map_err(|e| fail(format!("insert: {e}")))?;
-                // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
-                if h.index() >= node_of.len() {
-                    node_of.resize(h.index() + 1, samples.nodes[i]);
-                } else if node_of[h.index()] != samples.nodes[i] {
-                    return Err(fail(format!(
-                        "edge {} sample {i} (node {}) is at the uv of node {}",
-                        eid.index(),
-                        samples.nodes[i],
-                        node_of[h.index()]
-                    )));
-                }
                 prev = Some([u, v]);
-                ring.push(h);
+                ring.push(Pt {
+                    uv: [u, v],
+                    node: samples.nodes[i],
+                    origin: Origin::Sample(eid.index(), i),
+                });
                 for k in 0..2 {
                     seen.0[k] = seen.0[k].min([u, v][k]);
                     seen.1[k] = seen.1[k].max([u, v][k]);
@@ -201,6 +200,37 @@ pub fn triangulate(
         }
         if outer && outer_box.is_none() && !ring.is_empty() {
             outer_box = Some(seen);
+        }
+        rings.push(ring);
+    }
+    // Step 4: the CDT runs in uv scaled by the mean |S_u| and |S_v| over the outer ring's box.
+    let scale = match outer_box {
+        Some(b) => UvScale::of_face(brep, face, b)?,
+        None => UvScale::identity(),
+    };
+    let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
+        ConstrainedDelaunayTriangulation::new();
+    // The mesh node of each CDT vertex, by vertex index.
+    let mut node_of: Vec<usize> = Vec::new();
+    for pts in rings {
+        let mut ring = Vec::with_capacity(pts.len());
+        for pt in &pts {
+            let [x, y] = scale.to_cdt(pt.uv);
+            let h = insert_uv(&mut cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
+            // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
+            if h.index() >= node_of.len() {
+                node_of.resize(h.index() + 1, pt.node);
+            } else if node_of[h.index()] != pt.node {
+                let at = match pt.origin {
+                    Origin::Pole(v) => format!("pole vertex {v} (node {})", pt.node),
+                    Origin::Sample(e, i) => format!("edge {e} sample {i} (node {})", pt.node),
+                };
+                return Err(fail(format!(
+                    "{at} is at the uv of node {}",
+                    node_of[h.index()]
+                )));
+            }
+            ring.push(h);
         }
         for (k, &h) in ring.iter().enumerate() {
             let next = ring[(k + 1) % ring.len()];
@@ -213,7 +243,7 @@ pub fn triangulate(
             cdt.add_constraint(h, next);
         }
     }
-    crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params)?;
+    crate::refine::refine(brep, face, &mut cdt, scale, &mut node_of, cache, params)?;
     let mut tris = Vec::new();
     for [a, b, c] in crate::refine::kept(&mut cdt)
         .into_iter()

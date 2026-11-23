@@ -15,6 +15,82 @@ use std::collections::HashSet;
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
+/// The per-face scale of step 4: the CDT runs in `(su * u, sv * v)`, so a stretched patch is triangulated near
+/// its 3D shape. `to_cdt` maps a surface uv to the CDT's coordinates and `to_uv` maps a CDT position back; every
+/// read of a CDT position as a uv, and every insertion of a uv, goes through them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UvScale {
+    su: f64,
+    sv: f64,
+}
+
+impl UvScale {
+    /// No scaling: the CDT coordinates are the uv.
+    pub(crate) fn identity() -> Self {
+        Self { su: 1.0, sv: 1.0 }
+    }
+
+    /// The scale of `face`: the mean `|S_u|` and `|S_v|` (mm per unit of u and of v) over a 3x3 grid of the
+    /// unwrapped uv box `(lo, hi)`, which is the outer ring's, clamped to the surface domain.
+    ///
+    /// # Errors
+    /// `Error::Failed` when a mean is zero or not finite, or the surface cannot be evaluated.
+    pub(crate) fn of_face(
+        brep: &Brep,
+        face: FaceId,
+        (lo, hi): ([f64; 2], [f64; 2]),
+    ) -> Result<Self, Error> {
+        let fail = |detail: String| Error::Failed {
+            what: "mesh-surf face",
+            detail: format!("face {}: {detail}", face.index()),
+        };
+        let f = brep.face(face);
+        let surface = brep.surface(f.surface);
+        let ((u0, u1), (v0, v1)) = surface.domains();
+        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        let (mut su, mut sv) = (0.0, 0.0);
+        for i in 0..3 {
+            for j in 0..3 {
+                let at = |k: usize, n: usize| lo[k] + (hi[k] - lo[k]) * n as f64 / 2.0;
+                let w = wrap_period(
+                    periods,
+                    [Param::new(at(0, i)), Param::new(at(1, j))],
+                    [u0, v0],
+                );
+                // An open direction is clamped to the domain, as the boundary uv is.
+                let w = [
+                    Param::new(w[0].value().clamp(u0.value(), u1.value())),
+                    Param::new(w[1].value().clamp(v0.value(), v1.value())),
+                ];
+                let d = surface
+                    .partials(w[0], w[1], 1)
+                    .map_err(|e| fail(format!("surface: {e}")))?;
+                let norm = |v: &rumi_core::units::Vector3| {
+                    (v.x.value().powi(2) + v.y.value().powi(2) + v.z.value().powi(2)).sqrt()
+                };
+                su += norm(&d[1]) / 9.0;
+                sv += norm(&d[2]) / 9.0;
+            }
+        }
+        if !(su.is_finite() && sv.is_finite() && su > 0.0 && sv > 0.0) {
+            return Err(fail(format!(
+                "the surface's mean |S_u| {su} and |S_v| {sv} over the outer ring's box are not positive"
+            )));
+        }
+        Ok(Self { su, sv })
+    }
+
+    /// The CDT coordinates of the surface uv `uv`.
+    pub(crate) fn to_cdt(self, uv: [f64; 2]) -> [f64; 2] {
+        [uv[0] * self.su, uv[1] * self.sv]
+    }
+
+    /// The surface uv of the CDT position `p`.
+    pub(crate) fn to_uv(self, p: Point2<f64>) -> [f64; 2] {
+        [p.x / self.su, p.y / self.sv]
+    }
+}
+
 /// Inserts the uv point `(u, v)` into `cdt`. spade refuses a nonzero coordinate under `MIN_ALLOWED_VALUE`
 /// (about 1.8e-43) as `TooSmall`; a pcurve along a domain edge evaluates to such a residue (1e-58) where the
 /// exact coordinate is 0, so a coordinate that small is the exact 0, far under any tolerance.
@@ -49,6 +125,8 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
 /// from the surface point at its uv centroid, or its corner normals differ by more than the angle. A corner
 /// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
 ///
+/// The CDT is in `scale`d uv; `c` and the uv tests here are in the surface's uv.
+///
 /// `node_of` maps a CDT vertex index to its node in `cache`; a point inserted here gets a new node at the
 /// surface point of its uv. A centroid on a constraint edge or a vertex is not inserted: a boundary is
 /// never split here, because the neighbouring face shares it.
@@ -60,6 +138,7 @@ pub(crate) fn refine(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
+    scale: UvScale,
     node_of: &mut Vec<usize>,
     cache: &mut EdgeCache<'_>,
     params: &Params,
@@ -84,10 +163,8 @@ pub(crate) fn refine(
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
         let mut bad: Vec<[f64; 2]> = Vec::new();
         for t in &tris {
-            let uv = t.map(|i| {
-                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
-                [p.x, p.y]
-            });
+            let uv =
+                t.map(|i| scale.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position()));
             let c = [
                 (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
                 (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
@@ -122,15 +199,15 @@ pub(crate) fn refine(
         }
         let before = inserted;
         for c in bad {
-            let at = Point2::new(c[0], c[1]);
-            if !in_live_face(cdt, at, &live) {
+            let [x, y] = scale.to_cdt(c);
+            if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
             }
             let w = wrap(c);
             let s = surface
                 .evaluate(w[0], w[1])
                 .map_err(|e| fail(format!("surface: {e}")))?;
-            let v = insert_uv(cdt, c[0], c[1]).map_err(|e| fail(format!("insert: {e}")))?;
+            let v = insert_uv(cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
             if v.index() != node_of.len() {
                 return Err(fail("a new vertex has an unexpected index".to_string()));
             }
@@ -200,7 +277,7 @@ mod tests {
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::tolerance::{DistTol, MESH_ANGLE};
     use rumi_core::units::{Length, Param, Point2 as P2, Point3, Vector3};
-    use rumi_nurbs::{Curve2D, Curve3D, Frame, circle_arc_3d, sphere_patch};
+    use rumi_nurbs::{Curve2D, Curve3D, Frame, circle_arc_3d, cylinder_patch, sphere_patch};
 
     /// oracle: spec spade 2.15.1, `InsertionError::TooSmall`: a nonzero coordinate under `MIN_ALLOWED_VALUE`.
     /// A refinement point goes in through the same snap as a boundary sample (`face::tests`).
@@ -329,6 +406,128 @@ mod tests {
         let l = b.add_loop(LoopKind::Outer, trims);
         let f = b.add_face(s, reversed, vec![l], None);
         (b.build().unwrap(), f, vs)
+    }
+
+    /// A cylinder face of radius `RC` mm over `ARC` rad and `HEIGHT` mm, so `|S_u|` is 100 mm per unit of u and
+    /// `|S_v|` is 1: a 20 mm square in 3D that is 0.2 by 20 in uv.
+    const RC: f64 = 100.0;
+    const ARC: f64 = 0.2;
+    const HEIGHT: f64 = 20.0;
+
+    fn cylinder_face() -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let frame = |z: f64| Frame {
+            origin: pt(0., 0., z),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: vec3(0., 0., 1.),
+        };
+        let patch = cylinder_patch(
+            &frame(0.0),
+            Length::new(RC),
+            (Param::new(0.0), Param::new(ARC)),
+            (Length::new(0.0), Length::new(HEIGHT)),
+        )
+        .unwrap();
+        let s = b.add_surface(patch);
+        let at = |a: f64, z: f64| pt(RC * a.cos(), RC * a.sin(), z);
+        let corners = [(0.0, 0.0), (ARC, 0.0), (ARC, HEIGHT), (0.0, HEIGHT)];
+        let vs: Vec<VertexId> = corners
+            .iter()
+            .map(|&(a, z)| b.add_vertex(at(a, z)))
+            .collect();
+        let knots: Vec<Param> = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let uv = |(a, z): (f64, f64)| P2 {
+            x: Length::new(a),
+            y: Length::new(z),
+        };
+        let line = |p: Point3, q: Point3| Curve3D::new(1, knots.clone(), vec![p, q], None).unwrap();
+        let arcs = |z: f64| {
+            circle_arc_3d(&frame(z), Length::new(RC), Param::new(0.0), Param::new(ARC)).unwrap()
+        };
+        // Each edge runs with its parameter increasing; the last two are travelled against it.
+        let edges = [
+            (arcs(0.0), 0, 1, false),
+            (line(at(ARC, 0.0), at(ARC, HEIGHT)), 1, 2, false),
+            (arcs(HEIGHT), 3, 2, true),
+            (line(at(0.0, 0.0), at(0.0, HEIGHT)), 0, 3, true),
+        ];
+        let mut trims = Vec::new();
+        for (curve, i, j, rev) in edges {
+            let dom = curve.domain();
+            let c3 = b.add_curve3d(curve);
+            let (a, z) = if rev { (j, i) } else { (i, j) };
+            let pc =
+                Curve2D::new(1, knots.clone(), vec![uv(corners[a]), uv(corners[z])], None).unwrap();
+            let c2 = b.add_curve2d(pc);
+            let e = b.add_edge(c3, dom, [vs[i], vs[j]]);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: if rev { [vs[j], vs[i]] } else { [vs[i], vs[j]] },
+                reversed: rev,
+                kind: None,
+                curve: c2,
+                domain: (Param::new(0.0), Param::new(1.0)),
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, false, vec![l], None);
+        (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn scaled_cdt_on_a_stretched_cylinder() {
+        // oracle: closed form. The cylinder's |S_u| = R = 100 and |S_v| = 1 everywhere, so the scale is
+        // about (100, 1) and the scaled uv box is the 20 mm square it is in 3D. The same points triangulated in raw
+        // uv (0.2 by 20, a 100:1 stretch) give slivers in 3D; in the scaled uv the smallest 3D angle is larger.
+        let (brep, f) = cylinder_face();
+        let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
+        let [su, sv] = scale.to_cdt([1.0, 1.0]);
+        // The patch is a rational quadratic arc, whose speed in u varies by under 1% from R.
+        assert!(
+            (su / RC - 1.0).abs() < 0.01 && (sv - 1.0).abs() < 1e-9,
+            "{su} {sv}"
+        );
+        // Fixed points inside the box, from a linear congruential sequence, plus the corners.
+        let mut seed = 12345u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut uvs = vec![[0.0, 0.0], [ARC, 0.0], [ARC, HEIGHT], [0.0, HEIGHT]];
+        for _ in 0..40 {
+            uvs.push([ARC * next(), HEIGHT * next()]);
+        }
+        let surface = brep.surface(brep.face(f).surface);
+        let min_angle = |scale: UvScale| {
+            let mut cdt = Cdt::new();
+            for uv in &uvs {
+                let [x, y] = scale.to_cdt(*uv);
+                insert_uv(&mut cdt, x, y).unwrap();
+            }
+            let mut worst = f64::INFINITY;
+            for tri in cdt.inner_faces() {
+                let p = tri.vertices().map(|v| {
+                    let [u, w] = scale.to_uv(v.position());
+                    xyz(surface.evaluate(Param::new(u), Param::new(w)).unwrap())
+                });
+                for k in 0..3 {
+                    let (a, b, c) = (p[k], p[(k + 1) % 3], p[(k + 2) % 3]);
+                    let d = |q: [f64; 3], r: [f64; 3]| [0, 1, 2].map(|i| q[i] - r[i]);
+                    let (ab, ac) = (d(b, a), d(c, a));
+                    let dot: f64 = (0..3).map(|i| ab[i] * ac[i]).sum();
+                    let norm = |x: [f64; 3]| x.iter().map(|y| y * y).sum::<f64>().sqrt();
+                    worst = worst.min((dot / (norm(ab) * norm(ac))).clamp(-1.0, 1.0).acos());
+                }
+            }
+            worst
+        };
+        let (raw, scaled) = (min_angle(UvScale::identity()), min_angle(scale));
+        assert!(
+            scaled > raw,
+            "smallest 3D angle: scaled {scaled}, unscaled {raw}"
+        );
     }
 
     fn params(chord: f64, budget: usize) -> Params {
