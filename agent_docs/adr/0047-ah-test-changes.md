@@ -90,6 +90,17 @@ about 1e-9 relative in the old fitted rim pcurves (faces 88 and 164 chiefly), wh
 8 to 40 leaves both unchanged) and the closure is unchanged. The figure is re-measured at the lifted head and rounded up
 to four digits as the others are. No other `BASE_RESIDUAL` row changes under this ADR.
 
+### Changed (M1, work item [#2368], re-scoped): a second re-recorded base residual
+
+In `crates/rumi-step/tests/curve_free.rs`, `BASE_RESIDUAL`'s `Cooke Triplet Barrel Demo#3` goes from `1.234e-4` to
+`1.277e-4` (CR #2374, accepted by the user on #2375). Cause: lifting Lens 2's barrel face (face 248, #2365, `2ea7c11`)
+removed the fit error of the old fitted rim pcurves, which happened to sit nearer OCCT's `.mass.json`; the centroid-x
+residual moved from 1.2335e-4 (fitted) to 1.2760e-4 (lifted). A finer fit (`pcurve::N0` = 64) gives 1.2736e-4,
+approaching the lift. Quadrature is converged (`EXTRA_POINTS` 8 to 56 leaves it unchanged to 10 digits) and the lifted
+loop's closure gap is 7e-14. The figure is re-measured at the lifted head and rounded up to four digits as the others
+are. `COOKE_SOLID_3_BOUND` (3.562e-4) is unchanged and still holds. No other `BASE_RESIDUAL` row changes under this
+entry.
+
 ### Not changed
 
 - `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
@@ -118,3 +129,4 @@ to four digits as the others are. No other `BASE_RESIDUAL` row changes under thi
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
 [#2295]: https://github.com/ELEOptics/rumi/issues/2295
 [#2366]: https://github.com/ELEOptics/rumi/issues/2366
+[#2368]: https://github.com/ELEOptics/rumi/issues/2368
