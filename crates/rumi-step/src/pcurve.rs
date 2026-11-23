@@ -900,7 +900,7 @@ pub fn fit_from(trim: &Trim, start: Option<[f64; 2]>) -> Result<Curve2D, Error> 
         return Ok(c);
     }
     if plane
-        && trim.edge.degree() > 1
+        && (trim.edge.degree() > 1 || trim.edge.control_points().len() > 2)
         && let Some(c) = bspline_on_plane(trim, &face)?
         && let Some(c) = check(c)?
     {
@@ -1240,6 +1240,43 @@ mod tests {
             let end = c.evaluate(b).unwrap();
             let (sx, ex) = if reversed { (7.0, 1.0) } else { (1.0, 7.0) };
             assert!((start.x.value() - sx).abs() <= TOL && (end.x.value() - ex).abs() <= TOL);
+        }
+    }
+
+    #[test]
+    fn a_polyline_edge_on_a_plane_is_its_exact_image() {
+        // The plane z = 2 over [0, 10]^2, uv = xy; a three-span polyline whose corners are off any one line,
+        // so the 2-point segment branch (ends only) cannot fit it and a cubic fit is not exact.
+        let net = vec![
+            vec![p3(0.0, 0.0, 2.0), p3(0.0, 10.0, 2.0)],
+            vec![p3(10.0, 0.0, 2.0), p3(10.0, 10.0, 2.0)],
+        ];
+        let k = ks(&[0.0, 0.0, 10.0, 10.0]);
+        let plane = Surface::new(1, 1, k.clone(), k, net, None).unwrap();
+        let corners = [(1.0, 1.0), (4.0, 6.0), (7.0, 2.0), (9.0, 8.0)];
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 2.0, 3.0, 3.0]),
+            corners.iter().map(|&(x, y)| p3(x, y, 2.0)).collect(),
+            None,
+        )
+        .unwrap();
+        let t = Trim {
+            surface: &plane,
+            edge: &edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 1,
+            edge_id: 2,
+        };
+        let c = fit(&t).unwrap();
+        assert_eq!(c.degree(), 1);
+        let spans = c.spans();
+        assert_eq!(spans.len(), 4, "the edge's knots: {spans:?}");
+        for (s, &(x, y)) in spans.iter().zip(&corners) {
+            let q = c.evaluate(*s).unwrap();
+            assert!((q.x.value() - x).abs() <= TOL && (q.y.value() - y).abs() <= TOL);
         }
     }
 
