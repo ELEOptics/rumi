@@ -2788,8 +2788,8 @@ impl Solid<'_> {
             .collect())
     }
 
-    /// Trims of a loop on a cylinder or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
-    /// sphere"). A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
+    /// Trims of a loop on a cylinder, cone or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
+    /// sphere"). Every cylinder trim is lifted (`lifted_trims`); the other kinds as follows. A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
     /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
     /// from the same angles as the patch share its knots, so a segment is exact. A loop with a trim that
     /// is neither goes through the generic fit.

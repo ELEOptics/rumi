@@ -25,12 +25,12 @@ pub struct Trim<'a> {
     pub edge_id: u64,
 }
 
-/// Samples of the first fit; doubled until the fit is accepted (spec step 1).
+/// Samples of the first fit; doubled until the fit is accepted (spec E3-06, "A B-spline surface keeps the fit").
 const N0: usize = 8;
-/// Most spans a fit may use before it is `PcurveFit` (spec step 5).
+/// Most spans a fit may use before it is `PcurveFit` (spec E3-06, "A B-spline surface keeps the fit").
 const MAX_SPANS: usize = 64;
 /// Half the samples of the gap check: it runs at `2 * CHECK_SAMPLES + 1` = 65 fractions, 8 times
-/// `PcurveOnEdge`'s `N` (spec step 4, CR #2204).
+/// `PcurveOnEdge`'s `N` (spec E3-06, "A B-spline surface keeps the fit"; CR #2204).
 const CHECK_SAMPLES: usize = 32;
 /// First-guess grid points per direction over the surface's domain.
 const GUESS_GRID: usize = 16;
@@ -201,7 +201,7 @@ fn edge_at(trim: &Trim, s: f64) -> Result<rumi_core::units::Point3, Error> {
 ///
 /// A sample at a pole or apex has no coordinate along the collapsed row (the Jacobian is singular there): it
 /// takes the pole's coordinate (`v` at a collapsed `v` end, `u` at a collapsed `u` end) and the other one from
-/// its neighbouring sample on the same edge, the previous one, else the next (spec E3-06, "Pcurves" step 2),
+/// its neighbouring sample on the same edge, the previous one, else the next (spec E3-06, the pole-sample rule of "Pcurves"),
 /// so a generator through the apex is a straight pcurve of constant `u`.
 fn invert_samples(trim: &Trim, face: &Face, n: usize, start: Option<Uv>) -> Result<Vec<Uv>, Error> {
     let tol = trim.tolerance.value();
@@ -871,7 +871,7 @@ fn bspline_on_plane(trim: &Trim, face: &Face) -> Result<Option<Curve2D>, Error> 
 
 /// A pcurve over `[0, 1]` for `trim`, parametrised linearly in the trim fraction `s`, with
 /// `dist(surface(pcurve(s)), S(invert(edge(e(s))))) <= trim.tolerance` at 65 evenly spaced fractions `s = k/64`
-/// (E1-06's `PcurveOnEdge` samples and midpoints are among them; spec E3-06 step 4), and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
+/// (E1-06's `PcurveOnEdge` samples and midpoints are among them; spec E3-06, "A B-spline surface keeps the fit"), and the edge within `trim.ceiling` of its projection there. A plane with a straight edge is
 /// one segment, a rational quadratic edge (a circle or ellipse arc) or any other B-spline edge of degree 2 or more on a plane is its exact image; any other trim is inverted at `N0 = 8` samples (doubled until accepted) and interpolated by a
 /// cubic. More than 64 spans, or an edge farther from the surface than the ceiling, is [`Error::PcurveFit`].
 pub fn fit(trim: &Trim) -> Result<Curve2D, Error> {
@@ -1001,7 +1001,7 @@ mod tests {
 
     #[test]
     fn pole_samples_take_the_u_of_a_neighbouring_sample() {
-        // oracle: spec E3-06, "Pcurves" step 2: a pole sample has v of the pole and the u of the previous
+        // oracle: spec E3-06, the pole-sample rule of "Pcurves": a pole sample has v of the pole and the u of the previous
         // sample, else the next. S(u, v) = v * ((1 - u) (10, 0, 0) + u (0, 10, 0)) has its v = 0 row at the
         // origin; the edge leaves the origin along u = 1/2 to (5, 5, 0) and returns, so S(1/2, v) = v (5, 5, 0)
         // and the samples at s = k/4 sit at v = 0, 3/4, 1, 3/4, 0.
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[test]
     fn a_collapsed_u_row_is_a_pole() {
-        // oracle: spec E3-06, "Pcurves" step 2 and case F: a collapsed row at a `u` end is a pole as a `v` end
+        // oracle: spec E3-06, the pole-sample rule of "Pcurves" and case F: a collapsed row at a `u` end is a pole as a `v` end
         // is. S(u, v) = u ((1 - v) (10, 0, 0) + v (0, 10, 0)) has its u = 0 row at the origin; the edge leaves
         // the origin along v = 1/2 to (5, 5, 0) and returns, so S(u, 1/2) = u (5, 5, 0) and the samples at
         // s = k/4 sit at u = 0, 3/4, 1, 3/4, 0. The pole samples take v of their neighbour.
@@ -1155,7 +1155,7 @@ mod tests {
 
     #[test]
     fn an_edge_wholly_at_a_pole_is_refused_naming_it() {
-        // oracle: spec E3-06 step 2: an edge with every sample at a pole has no neighbour to take a coordinate
+        // oracle: spec E3-06, the pole-sample rule of "Pcurves": an edge with every sample at a pole has no neighbour to take a coordinate
         // from. A degenerate edge at the origin, on a surface collapsed at a `v` end and at a `u` end.
         let edge = Curve3D::new(
             1,
@@ -1178,7 +1178,7 @@ mod tests {
 
     #[test]
     fn an_edge_wholly_at_a_pole_is_refused_naming_the_pole() {
-        // oracle: spec E3-06 step 2: the refusal names the pole, its axis and value. The degenerate edge at the
+        // oracle: spec E3-06, the pole-sample rule of "Pcurves": the refusal names the pole, its axis and value. The degenerate edge at the
         // origin on the surface collapsed at a `v` end and at a `u` end; the pole is the one the surface has.
         let edge = Curve3D::new(
             1,
@@ -1357,7 +1357,7 @@ mod tests {
 
     #[test]
     fn fit_from_checks_its_gap_at_65_samples() {
-        // oracle: spec E3-06 step 4 (CR #2204): a fit's gap to its edge is checked at 65 samples, not only at the
+        // oracle: spec E3-06, "A B-spline surface keeps the fit" (CR #2204): a fit's gap to its edge is checked at 65 samples, not only at the
         // 17 of `PcurveOnEdge`'s points and midpoints. Property: on an analytic cylinder `u` is the angle, so the
         // rational circle's pcurve leaves its edge between samples; the fit lies within the import tolerance at
         // 65 fractions of the trim, for arcs inside the angle range and across the seam, either way round.
