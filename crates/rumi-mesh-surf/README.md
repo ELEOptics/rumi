@@ -9,6 +9,7 @@ points inserted until each triangle meets the chord and angle (`refine`, spec E4
 `max_points_per_face` per face, else `Error::Failed` naming the face. Seams mesh as one edge: a seam's two trims share its nodes.
 Singular trims (poles) get one node per pole, and the pole slivers (two corners at that node) are dropped.
 A loop across a closed direction's domain end meshes: each trim's uv is shifted by whole periods so consecutive trims join, the CDT keeps that unwrapped uv, and the surface and its normal are evaluated at the wrapped uv (`rumi_brep::query::wrap_period`). A hole loop is shifted by whole periods to the copy nearest the outer ring's unwrapped (u, v) bounding-box centre, so a hole across a closed direction's end is cut out. The CDT runs in uv scaled by the face's mean `|S_u|` and `|S_v|` (`refine::UvScale`, spec step 4), held beside the CDT on every path, sized or not, while the stored uv stays unscaled.
+When `Params::sizing` is set, `refine::size` (spec step 5, sized) runs spade's refinement with its angle limit off and `max_allowed_area` 1.5 x (sqrt(3)/4) h^2, in the scaled plane, within the face's `max_points_per_face`; each vertex it adds is lifted to a node (`EdgeCache::add_node`, ids from `node_of.len()`). `face::triangulate` runs `size`, then the step-6 loop, then `size` again until it adds nothing; a face over its budget is `Failed` and names it. `kept` is unchanged and `sizing: None` never calls `size`, so the default path is identical.
 
 ## Key types
 

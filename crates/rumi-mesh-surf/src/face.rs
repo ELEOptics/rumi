@@ -243,7 +243,57 @@ pub fn triangulate(
             cdt.add_constraint(h, next);
         }
     }
-    crate::refine::refine(brep, face, &mut cdt, scale, &mut node_of, cache, params)?;
+    // The node count before the face adds any point: the insertion budget counts from here.
+    let boundary = node_of.len();
+    if params.sizing.is_some() {
+        // Sized: step 5 (spade's area), step 6, step 5 again, until spade adds nothing (spec E4-05, step 5).
+        crate::refine::size(
+            brep,
+            face,
+            &mut cdt,
+            scale,
+            &mut node_of,
+            boundary,
+            cache,
+            params,
+        )?;
+        loop {
+            crate::refine::refine(
+                brep,
+                face,
+                &mut cdt,
+                scale,
+                &mut node_of,
+                boundary,
+                cache,
+                params,
+            )?;
+            let added = crate::refine::size(
+                brep,
+                face,
+                &mut cdt,
+                scale,
+                &mut node_of,
+                boundary,
+                cache,
+                params,
+            )?;
+            if added == 0 {
+                break;
+            }
+        }
+    } else {
+        crate::refine::refine(
+            brep,
+            face,
+            &mut cdt,
+            scale,
+            &mut node_of,
+            boundary,
+            cache,
+            params,
+        )?;
+    }
     let mut tris = Vec::new();
     for [a, b, c] in crate::refine::kept(&mut cdt)
         .into_iter()

@@ -8,7 +8,7 @@ use rumi_core::Error;
 use rumi_core::units::{Param, Point3};
 use spade::handles::FixedVertexHandle;
 use spade::{
-    ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2,
+    AngleLimit, ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2,
     PositionInTriangulation, RefinementParameters, Triangulation,
 };
 use std::collections::HashSet;
@@ -128,18 +128,21 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
 /// The CDT is in `scale`d uv; `c` and the uv tests here are in the surface's uv.
 ///
 /// `node_of` maps a CDT vertex index to its node in `cache`; a point inserted here gets a new node at the
-/// surface point of its uv. A centroid on a constraint edge or a vertex is not inserted: a boundary is
+/// surface point of its uv. `boundary` is `node_of.len()` before the face added any point: the budget counts every
+/// point since, an earlier [`size`] call's included. A centroid on a constraint edge or a vertex is not inserted: a boundary is
 /// never split here, because the neighbouring face shares it.
 ///
 /// # Errors
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
 /// #1077), when a bad triangle cannot be split, or when a surface or the CDT fails.
+#[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
 pub(crate) fn refine(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
     scale: UvScale,
     node_of: &mut Vec<usize>,
+    boundary: usize,
     cache: &mut EdgeCache<'_>,
     params: &Params,
 ) -> Result<(), Error> {
@@ -157,7 +160,6 @@ pub(crate) fn refine(
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
         * (u1.value() - u0.value()).max(v1.value() - v0.value());
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
-    let mut inserted = 0usize;
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
@@ -197,7 +199,7 @@ pub(crate) fn refine(
         if bad.is_empty() {
             return Ok(());
         }
-        let before = inserted;
+        let before = node_of.len();
         for c in bad {
             let [x, y] = scale.to_cdt(c);
             if !in_live_face(cdt, Point2::new(x, y), &live) {
@@ -212,21 +214,89 @@ pub(crate) fn refine(
                 return Err(fail("a new vertex has an unexpected index".to_string()));
             }
             node_of.push(cache.add_node(s));
-            inserted += 1;
-            if inserted > params.max_points_per_face {
+            if node_of.len() - boundary > params.max_points_per_face {
                 return Err(fail(format!(
                     "over its insertion budget of {}",
                     params.max_points_per_face
                 )));
             }
         }
-        if inserted == before {
+        if node_of.len() == before {
             return Err(fail(format!(
                 "no bad triangle can be split; over its insertion budget of {}",
                 params.max_points_per_face
             )));
         }
     }
+}
+
+/// spade's step 5 when sized: refines `cdt` until every kept triangle has at most the area of 1.5 equilateral
+/// triangles on `h` (`1.5 * (sqrt(3) / 4) * h^2`, in the scaled plane, about mm^2), with spade's angle limit off,
+/// and lifts each vertex it added to a node: a new node id from `node_of.len()` on, at the surface point of
+/// the vertex's uv. Constraint edges are kept, so no boundary is split. Returns the number of vertices added.
+/// With `params.sizing` `None` it does nothing and returns 0.
+///
+/// `boundary` is `node_of.len()` before the face added any point; spade may add at most
+/// `max_points_per_face` less the points added since.
+///
+/// # Errors
+/// `Error::Failed` when spade runs out of vertices before the area holds (over the insertion budget), or the
+/// surface cannot be evaluated.
+#[allow(clippy::too_many_arguments)] // as `refine`
+pub(crate) fn size(
+    brep: &Brep,
+    face: FaceId,
+    cdt: &mut Cdt,
+    scale: UvScale,
+    node_of: &mut Vec<usize>,
+    boundary: usize,
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<usize, Error> {
+    let Some(sizing) = params.sizing else {
+        return Ok(0);
+    };
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
+    let over = || {
+        fail(format!(
+            "over its insertion budget of {}",
+            params.max_points_per_face
+        ))
+    };
+    let used = node_of.len() - boundary;
+    let h = sizing.max_edge.value();
+    let area = 1.5 * (3f64.sqrt() / 4.0) * h * h;
+    let Some(room) = params.max_points_per_face.checked_sub(used) else {
+        return Err(over());
+    };
+    let done = cdt.refine(
+        RefinementParameters::new()
+            .exclude_outer_faces(true)
+            .keep_constraint_edges()
+            .with_angle_limit(AngleLimit::from_rad(0.0))
+            .with_max_allowed_area(area)
+            .with_max_additional_vertices(room),
+    );
+    if !done.refinement_complete {
+        return Err(over());
+    }
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let ((u0, _), (v0, _)) = surface.domains();
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let first = node_of.len();
+    for i in first..cdt.num_vertices() {
+        let uv = scale.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position());
+        let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+        let s = surface
+            .evaluate(w[0], w[1])
+            .map_err(|e| fail(format!("surface: {e}")))?;
+        node_of.push(cache.add_node(s));
+    }
+    Ok(node_of.len() - first)
 }
 
 /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
@@ -604,6 +674,209 @@ mod tests {
             matches!(&err, Error::Failed { what: "mesh-surf face", detail }
                 if detail.contains(&format!("face {}", f.index()))
                     && detail.contains("insertion budget of 1")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn spade_vertices_lie_on_the_face() {
+        // oracle: closed form. The cylinder of radius 100 mm is 20 mm square in the scaled plane, so with h 5 mm
+        // spade's bound is 1.5 * (sqrt 3 / 4) * 25 = 16.2 mm^2 on triangles of the 400 mm^2 box. Its vertices lie
+        // on the cylinder x^2 + y^2 = 100^2, are numbered after the existing nodes, and with its angle limit off
+        // spade adds fewer vertices than with the 30 degree limit on.
+        let (brep, f) = cylinder_face();
+        let sized = |budget: usize| Params {
+            max_points_per_face: budget,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(5.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let p = sized(100_000);
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
+        let surface = brep.surface(brep.face(f).surface);
+        // The boundary: each side cut into five unequal pieces of at most 5 mm (h), so no piece is encroached by spade's refinement
+        // (it never splits a constraint edge). Points in the unscaled uv, counter-clockwise.
+        let corners = [[0.0, 0.0], [ARC, 0.0], [ARC, HEIGHT], [0.0, HEIGHT]];
+        let ring: Vec<[f64; 2]> = (0..20)
+            .map(|k| {
+                let (a, b, t) = (
+                    corners[k / 5],
+                    corners[(k / 5 + 1) % 4],
+                    [0.0, 0.15, 0.4, 0.65, 0.9][k % 5],
+                );
+                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+            })
+            .collect();
+        let mut cdt = Cdt::new();
+        let mut node_of: Vec<usize> = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                let [x, y] = scale.to_cdt(*c);
+                node_of.push(
+                    cache.add_node(
+                        surface
+                            .evaluate(Param::new(c[0]), Param::new(c[1]))
+                            .unwrap(),
+                    ),
+                );
+                insert_uv(&mut cdt, x, y).unwrap()
+            })
+            .collect();
+        for k in 0..hs.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % hs.len()]);
+        }
+        let boundary = node_of.len();
+        let nodes_before = cache.positions().len();
+        // The same CDT, refined by spade with its angle limit on, for the count.
+        let mut with_angle = cdt.clone();
+        let reference = with_angle.refine(
+            RefinementParameters::new()
+                .exclude_outer_faces(true)
+                .keep_constraint_edges()
+                .with_angle_limit(spade::AngleLimit::from_deg(30.0))
+                .with_max_allowed_area(1.5 * 3f64.sqrt() / 4.0 * 25.0),
+        );
+        assert!(reference.refinement_complete);
+        let added = size(
+            &brep,
+            f,
+            &mut cdt,
+            scale,
+            &mut node_of,
+            boundary,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(added > 0, "nothing added");
+        assert!(
+            added < with_angle.num_vertices() - boundary,
+            "{added} vertices, {} with the angle limit on",
+            with_angle.num_vertices() - boundary
+        );
+        assert_eq!(cdt.num_vertices(), boundary + added);
+        assert_eq!(node_of.len(), boundary + added);
+        for (i, &node) in node_of.iter().enumerate().skip(boundary) {
+            // Numbered after the existing nodes, in order.
+            assert_eq!(node, nodes_before + i - boundary);
+            let q = cache.positions()[node];
+            let [u, v] = scale.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position());
+            let s = surface.evaluate(Param::new(u), Param::new(v)).unwrap();
+            assert_eq!(xyz(q), xyz(s), "vertex {i}");
+            let r = q.x.value().hypot(q.y.value());
+            assert!((r - RC).abs() < 1e-6, "vertex {i} at radius {r}");
+        }
+        // spade's bound, in the scaled plane.
+        let bound = 1.5 * 3f64.sqrt() / 4.0 * 25.0;
+        for t in kept(&mut cdt) {
+            let p = t.map(|i| cdt.vertex(FixedVertexHandle::from_index(i)).position());
+            let a = 0.5
+                * ((p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x))
+                    .abs();
+            assert!(a <= bound * (1.0 + 1e-9), "area {a} over {bound}");
+        }
+        // A second call has nothing to add.
+        let again = size(
+            &brep,
+            f,
+            &mut cdt,
+            scale,
+            &mut node_of,
+            boundary,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(again, 0);
+        // A budget smaller than what the area needs is Failed and names the face.
+        let tight = sized(added - 1);
+        let mut cdt2 = Cdt::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                let [x, y] = scale.to_cdt(*c);
+                insert_uv(&mut cdt2, x, y).unwrap()
+            })
+            .collect();
+        for k in 0..hs.len() {
+            cdt2.add_constraint(hs[k], hs[(k + 1) % hs.len()]);
+        }
+        let mut node2: Vec<usize> = node_of[..boundary].to_vec();
+        let err = size(
+            &brep, f, &mut cdt2, scale, &mut node2, boundary, &mut cache, &tight,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { what: "mesh-surf face", detail }
+                if detail.contains(&format!("face {}", f.index()))
+                    && detail.contains(&format!("insertion budget of {}", added - 1))),
+            "{err:?}"
+        );
+        // Unsized, it does nothing.
+        let none = size(
+            &brep,
+            f,
+            &mut cdt2,
+            scale,
+            &mut node2,
+            boundary,
+            &mut cache,
+            &Params::default(),
+        )
+        .unwrap();
+        assert_eq!(none, 0);
+    }
+
+    #[test]
+    fn a_sized_face_runs_the_step_5_and_6_loop_and_meets_the_chord() {
+        // oracle: closed form, as the unsized octant test: the sag of a flat triangle on the sphere r 10.
+        // Sized at h 1 mm the octant (about 15 x 8 mm) holds more nodes than at the chord alone, and a
+        // budget under what it needs is Failed naming the face.
+        let chord = 0.05;
+        let sized = |budget: usize| Params {
+            chord: DistTol::new(Length::new(chord)),
+            max_points_per_face: budget,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(1.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..params(chord, 0)
+        };
+        let (brep, f, vs) = octant(false);
+        let p = sized(100_000);
+        let mut cache = EdgeCache::new(&brep, vs.clone(), &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        let pos = cache.positions();
+        let plain = params(chord, 100_000);
+        let mut c0 = EdgeCache::new(&brep, vs.clone(), &plain);
+        crate::face::triangulate(&brep, f, &mut c0, &plain).unwrap();
+        assert!(
+            pos.len() > c0.positions().len(),
+            "{} nodes, {} unsized",
+            pos.len(),
+            c0.positions().len()
+        );
+        for t in &tris {
+            let g: [f64; 3] = [0, 1, 2].map(|k| {
+                t.iter()
+                    .map(|&i| [pos[i].x, pos[i].y, pos[i].z][k].value())
+                    .sum::<f64>()
+                    / 3.0
+            });
+            let sag = R - g.iter().map(|x| x * x).sum::<f64>().sqrt();
+            assert!(sag <= chord, "sag {sag} at {g:?}");
+        }
+        let tight = sized(5);
+        let mut cache = EdgeCache::new(&brep, vs, &tight);
+        let err = crate::face::triangulate(&brep, f, &mut cache, &tight).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { what: "mesh-surf face", detail }
+                if detail.contains(&format!("face {}", f.index()))
+                    && detail.contains("insertion budget of 5")),
             "{err:?}"
         );
     }
