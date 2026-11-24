@@ -285,8 +285,9 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
   surface at the circles' common vertex angle, between the two circles' vertices, and one loop of four trims in place
   of the two bounds: the first circle, the seam, the second circle reversed, the seam back. The seam's angle gives
-  `u_first`. It counts once. Circles that lie at one height, or any other seamless face (one closed circle, or a bound
-  of several edges with no seam other than the band below) is `Unsupported` with the `id` of the `ADVANCED_FACE`, not the surface.
+  `u_first`. It counts once. Circles that lie at one height are `Unsupported` with the `id` of the `ADVANCED_FACE`, not the surface
+  ("The surface swap"), and any other seamless face (one closed circle, or a bound of several edges with no seam
+  other than the band below) is `Unsupported` with the `id` of the surface.
   Two closed circles at differing angles (plan [#1569]: CTC 3 rc, FTC 11 rb; their vertices 90 or 180 degrees apart),
   on any face periodic in `u` (a cylinder, a cone, a torus's `u`), are the same face: the seam is synthesised at the
   first circle's vertex angle, from that vertex to the point of the second circle at the same angle, which splits
@@ -399,7 +400,7 @@ degree-1 segment along its collapsed row on every surface.
 out of `seam_point` ("circles at one height"), before any trim is built; so the refusal needs no new mechanism, but
 the error names the surface and not the face. The refusal now names the `ADVANCED_FACE`: `Unsupported { entity:
 "ADVANCED_FACE", id: 115 }` where a seam rule refuses a face because its bounds fit none, replacing the surface's id
-in that one place ("The seamless periodic face" says `id` of the surface; this item changes it, and an existing test
+in that one place (circles at one height only; "The seamless periodic face" says `id` of the surface for every other seamless face; this item changes the one, and an existing test
 that asserts the surface's `id` there is a stop and a CR, ADR-0011). A swap onto a torus or a plane is not refused:
 `read` flags it by how far its edges widen (spike: 12.58 mm against 0.01 mm declared), as ADR-0045 says. Flag, not
 refuse, is the whole mechanism there, and it is not claimed to catch every swap.
