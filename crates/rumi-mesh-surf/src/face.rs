@@ -28,7 +28,8 @@ enum Origin {
 /// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. Points are then
 /// inserted inside the face until each triangle meets `params`' chord and angle (`refine`). A seam edge is two trims over
 /// one sample list, so its nodes are shared; a singular trim (a pole) adds one point at the vertex's node, and a
-/// triangle with two equal nodes is dropped.
+/// triangle with two equal nodes is dropped. A sized face with a pole is triangulated in a projected chart
+/// instead (`chart::triangulate`, spec step 4).
 ///
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
@@ -203,6 +204,27 @@ pub fn triangulate(
         }
         rings.push(ring);
     }
+    // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v).
+    if params.sizing.is_some()
+        && rings
+            .iter()
+            .flatten()
+            .any(|p| matches!(p.origin, Origin::Pole(_)))
+    {
+        let rings: Vec<Vec<crate::chart::Boundary>> = rings
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|p| crate::chart::Boundary {
+                        uv: p.uv,
+                        node: p.node,
+                        pole: matches!(p.origin, Origin::Pole(_)),
+                    })
+                    .collect()
+            })
+            .collect();
+        return crate::chart::triangulate(brep, face, &rings, cache, params);
+    }
     // Step 4: the CDT runs in uv scaled by the mean |S_u| and |S_v| over the outer ring's box.
     let scale = match outer_box {
         Some(b) => UvScale::of_face(brep, face, b)?,
@@ -245,55 +267,17 @@ pub fn triangulate(
     }
     // The node count before the face adds any point: the insertion budget counts from here.
     let boundary = node_of.len();
-    if params.sizing.is_some() {
-        // Sized: step 5 (spade's area), step 6, step 5 again, until spade adds nothing (spec E4-05, step 5).
-        crate::refine::size(
-            brep,
-            face,
-            &mut cdt,
-            scale,
-            &mut node_of,
-            boundary,
-            cache,
-            params,
-        )?;
-        loop {
-            crate::refine::refine(
-                brep,
-                face,
-                &mut cdt,
-                scale,
-                &mut node_of,
-                boundary,
-                cache,
-                params,
-            )?;
-            let added = crate::refine::size(
-                brep,
-                face,
-                &mut cdt,
-                scale,
-                &mut node_of,
-                boundary,
-                cache,
-                params,
-            )?;
-            if added == 0 {
-                break;
-            }
-        }
-    } else {
-        crate::refine::refine(
-            brep,
-            face,
-            &mut cdt,
-            scale,
-            &mut node_of,
-            boundary,
-            cache,
-            params,
-        )?;
-    }
+    // Steps 5 and 6: sized, spade's area, step 6 and spade again until it adds nothing; else step 6 alone.
+    crate::refine::run(
+        brep,
+        face,
+        &mut cdt,
+        scale,
+        &mut node_of,
+        boundary,
+        cache,
+        params,
+    )?;
     let mut tris = Vec::new();
     for [a, b, c] in crate::refine::kept(&mut cdt)
         .into_iter()

@@ -120,15 +120,200 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
         .collect()
 }
 
-/// Inserts the uv centroid of every bad triangle of `face` until none is bad (spec E4-05, step 6). A
+/// The plane a face's CDT lives in, for steps 5 and 6: how a CDT point is read as a uv, how a triangle's chord is
+/// read, and how a CDT vertex is lifted to a node. [`UvScale`] is the uv plane (step 4's scaled `(u, v)`); a
+/// face with a pole runs in a projected chart (`chart.rs`).
+pub(crate) trait Plane {
+    /// The (unwrapped) uv of CDT vertex `i`, for the normals at a triangle's corners.
+    fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2];
+
+    /// The CDT position of the centroid of triangle `t`, whose corners' uv are `uv`.
+    fn centroid(&self, cdt: &Cdt, t: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2];
+
+    /// The chord read of triangle `t` (spec E4-05, step 6, "Chord read"): the distance from `g`, the mean of
+    /// its lifted corners, to the surface. A uv face reads the surface at the uv centroid of `uv`, a chart face
+    /// the surface point nearest `g`.
+    ///
+    /// # Errors
+    /// `Error::Failed` when the surface cannot be evaluated.
+    fn miss(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        g: [f64; 3],
+    ) -> Result<f64, Error>;
+
+    /// True when triangle `t` is too small to split: an edge below `min_edge` in uv (a chart face: below
+    /// `COINCIDENT` in mm).
+    fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool;
+
+    /// Lifts every CDT vertex from `node_of.len()` on to a new node, in vertex order, pushing it on `node_of`.
+    ///
+    /// # Errors
+    /// `Error::Failed` when a lift misses or the surface cannot be evaluated.
+    fn lift_new(
+        &mut self,
+        brep: &Brep,
+        face: FaceId,
+        cdt: &Cdt,
+        node_of: &mut Vec<usize>,
+        cache: &mut EdgeCache<'_>,
+    ) -> Result<(), Error>;
+}
+
+impl<P: Plane + ?Sized> Plane for &mut P {
+    fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+        (**self).corner_uv(cdt, i)
+    }
+    fn centroid(&self, cdt: &Cdt, t: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+        (**self).centroid(cdt, t, uv)
+    }
+    fn miss(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        g: [f64; 3],
+    ) -> Result<f64, Error> {
+        (**self).miss(brep, face, uv, g)
+    }
+    fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
+        (**self).tiny(cdt, t, min_edge)
+    }
+    fn lift_new(
+        &mut self,
+        brep: &Brep,
+        face: FaceId,
+        cdt: &Cdt,
+        node_of: &mut Vec<usize>,
+        cache: &mut EdgeCache<'_>,
+    ) -> Result<(), Error> {
+        (**self).lift_new(brep, face, cdt, node_of, cache)
+    }
+}
+
+impl Plane for UvScale {
+    fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+        self.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position())
+    }
+
+    fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+        self.to_cdt([
+            (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
+            (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
+        ])
+    }
+
+    fn miss(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        g: [f64; 3],
+    ) -> Result<f64, Error> {
+        let fail = |detail: String| Error::Failed {
+            what: "mesh-surf face",
+            detail: format!("face {}: {detail}", face.index()),
+        };
+        let f = brep.face(face);
+        let surface = brep.surface(f.surface);
+        let ((u0, _), (v0, _)) = surface.domains();
+        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        let c = [
+            (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
+            (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
+        ];
+        let w = wrap_period(periods, [Param::new(c[0]), Param::new(c[1])], [u0, v0]);
+        let s = surface
+            .evaluate(w[0], w[1])
+            .map_err(|e| fail(format!("surface: {e}")))?;
+        Ok((0..3)
+            .map(|k| (xyz(s)[k] - g[k]).powi(2))
+            .sum::<f64>()
+            .sqrt())
+    }
+
+    fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
+        let uv = t.map(|i| self.corner_uv(cdt, i));
+        (0..3).any(|k| {
+            let (p, q) = (uv[k], uv[(k + 1) % 3]);
+            (p[0] - q[0]).hypot(p[1] - q[1]) < min_edge
+        })
+    }
+
+    fn lift_new(
+        &mut self,
+        brep: &Brep,
+        face: FaceId,
+        cdt: &Cdt,
+        node_of: &mut Vec<usize>,
+        cache: &mut EdgeCache<'_>,
+    ) -> Result<(), Error> {
+        let fail = |detail: String| Error::Failed {
+            what: "mesh-surf face",
+            detail: format!("face {}: {detail}", face.index()),
+        };
+        let f = brep.face(face);
+        let surface = brep.surface(f.surface);
+        let ((u0, _), (v0, _)) = surface.domains();
+        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        for i in node_of.len()..cdt.num_vertices() {
+            let uv = self.corner_uv(cdt, i);
+            let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+            let s = surface
+                .evaluate(w[0], w[1])
+                .map_err(|e| fail(format!("surface: {e}")))?;
+            node_of.push(cache.add_node(s));
+        }
+        Ok(())
+    }
+}
+
+/// Steps 5 and 6 of a face's CDT: sized, step 5 ([`size`]), then step 6 ([`refine`]), then step 5 again until it
+/// adds nothing; not sized, step 6 alone. `boundary` is `node_of.len()` before the face added any point.
+///
+/// # Errors
+/// As [`size`] and [`refine`].
+#[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
+pub(crate) fn run<P: Plane>(
+    brep: &Brep,
+    face: FaceId,
+    cdt: &mut Cdt,
+    mut plane: P,
+    node_of: &mut Vec<usize>,
+    boundary: usize,
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<(), Error> {
+    if params.sizing.is_some() {
+        size(
+            brep, face, cdt, &mut plane, node_of, boundary, cache, params,
+        )?;
+        loop {
+            refine(
+                brep, face, cdt, &mut plane, node_of, boundary, cache, params,
+            )?;
+            let added = size(
+                brep, face, cdt, &mut plane, node_of, boundary, cache, params,
+            )?;
+            if added == 0 {
+                return Ok(());
+            }
+        }
+    } else {
+        refine(brep, face, cdt, plane, node_of, boundary, cache, params)
+    }
+}
+
+/// Inserts the centroid of every bad triangle of `face` until none is bad (spec E4-05, step 6). A
 /// triangle is bad when its lifted centroid `G` (the mean of its corner nodes) is farther than the chord
-/// from the surface point at its uv centroid, or its corner normals differ by more than the angle. A corner
+/// from the surface ([`Plane::miss`]), or its corner normals differ by more than the angle. A corner
 /// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
 ///
-/// The CDT is in `scale`d uv; `c` and the uv tests here are in the surface's uv.
+/// The CDT is in `plane`'s coordinates; `uv` here is the surface's.
 ///
-/// `node_of` maps a CDT vertex index to its node in `cache`; a point inserted here gets a new node at the
-/// surface point of its uv. `boundary` is `node_of.len()` before the face added any point: the budget counts every
+/// `node_of` maps a CDT vertex index to its node in `cache`; a point inserted here gets a new node ([`Plane::lift_new`]). `boundary` is `node_of.len()` before the face added any point: the budget counts every
 /// point since, an earlier [`size`] call's included. A centroid on a constraint edge or a vertex is not inserted: a boundary is
 /// never split here, because the neighbouring face shares it.
 ///
@@ -136,11 +321,11 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
 /// #1077), when a bad triangle cannot be split, or when a surface or the CDT fails.
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
-pub(crate) fn refine(
+pub(crate) fn refine<P: Plane>(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
-    scale: UvScale,
+    mut plane: P,
     node_of: &mut Vec<usize>,
     boundary: usize,
     cache: &mut EdgeCache<'_>,
@@ -165,29 +350,18 @@ pub(crate) fn refine(
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
         let mut bad: Vec<[f64; 2]> = Vec::new();
         for t in &tris {
-            let uv =
-                t.map(|i| scale.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position()));
-            let c = [
-                (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
-                (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
-            ];
-            let w = wrap(c);
-            let s = surface
-                .evaluate(w[0], w[1])
-                .map_err(|e| fail(format!("surface: {e}")))?;
+            let uv = t.map(|i| plane.corner_uv(cdt, i));
             let pos = cache.positions();
-            let g = |k: usize| t.iter().map(|&i| xyz(pos[node_of[i]])[k]).sum::<f64>() / 3.0;
-            let miss = (0..3)
-                .map(|k| (xyz(s)[k] - g(k)).powi(2))
-                .sum::<f64>()
-                .sqrt();
+            let g =
+                [0, 1, 2].map(|k| t.iter().map(|&i| xyz(pos[node_of[i]])[k]).sum::<f64>() / 3.0);
+            let miss = plane.miss(brep, face, &uv, g)?;
             if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
-                bad.push(c);
-                let short = (0..3).any(|k| {
-                    let (p, q) = (uv[k], uv[(k + 1) % 3]);
-                    (p[0] - q[0]).hypot(p[1] - q[1]) < min_edge
-                });
-                if short {
+                bad.push(plane.centroid(cdt, *t, &uv));
+                if plane.tiny(cdt, *t, min_edge) {
+                    let c = [
+                        (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
+                        (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
+                    ];
                     return Err(fail(format!(
                         "a triangle at uv ({}, {}) misses the chord or angle but is too small to split; \
                          over its insertion budget of {}",
@@ -199,41 +373,37 @@ pub(crate) fn refine(
         if bad.is_empty() {
             return Ok(());
         }
-        let before = node_of.len();
-        for c in bad {
-            let [x, y] = scale.to_cdt(c);
+        let before = cdt.num_vertices();
+        for [x, y] in bad {
             if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
             }
-            let w = wrap(c);
-            let s = surface
-                .evaluate(w[0], w[1])
-                .map_err(|e| fail(format!("surface: {e}")))?;
+            let expected = cdt.num_vertices();
             let v = insert_uv(cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
-            if v.index() != node_of.len() {
+            if v.index() != expected {
                 return Err(fail("a new vertex has an unexpected index".to_string()));
             }
-            node_of.push(cache.add_node(s));
-            if node_of.len() - boundary > params.max_points_per_face {
+            if cdt.num_vertices() - boundary > params.max_points_per_face {
                 return Err(fail(format!(
                     "over its insertion budget of {}",
                     params.max_points_per_face
                 )));
             }
         }
-        if node_of.len() == before {
+        if cdt.num_vertices() == before {
             return Err(fail(format!(
                 "no bad triangle can be split; over its insertion budget of {}",
                 params.max_points_per_face
             )));
         }
+        plane.lift_new(brep, face, cdt, node_of, cache)?;
     }
 }
 
 /// spade's step 5 when sized: refines `cdt` until every kept triangle has at most the area of 1.5 equilateral
-/// triangles on `h` (`1.5 * (sqrt(3) / 4) * h^2`, in the scaled plane, about mm^2), with spade's angle limit off,
-/// and lifts each vertex it added to a node: a new node id from `node_of.len()` on, at the surface point of
-/// the vertex's uv. Constraint edges are kept, so no boundary is split. Returns the number of vertices added.
+/// triangles on `h` (`1.5 * (sqrt(3) / 4) * h^2`, in the plane, about mm^2), with spade's angle limit off,
+/// and lifts each vertex it added to a node ([`Plane::lift_new`]): a new node id from `node_of.len()` on.
+/// Constraint edges are kept, so no boundary is split. Returns the number of vertices added.
 /// With `params.sizing` `None` it does nothing and returns 0.
 ///
 /// `boundary` is `node_of.len()` before the face added any point; spade may add at most
@@ -243,11 +413,11 @@ pub(crate) fn refine(
 /// `Error::Failed` when spade runs out of vertices before the area holds (over the insertion budget), or the
 /// surface cannot be evaluated.
 #[allow(clippy::too_many_arguments)] // as `refine`
-pub(crate) fn size(
+pub(crate) fn size<P: Plane>(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
-    scale: UvScale,
+    mut plane: P,
     node_of: &mut Vec<usize>,
     boundary: usize,
     cache: &mut EdgeCache<'_>,
@@ -283,19 +453,8 @@ pub(crate) fn size(
     if !done.refinement_complete {
         return Err(over());
     }
-    let f = brep.face(face);
-    let surface = brep.surface(f.surface);
-    let ((u0, _), (v0, _)) = surface.domains();
-    let periods = surface_periods(brep, f, "mesh-surf face")?;
     let first = node_of.len();
-    for i in first..cdt.num_vertices() {
-        let uv = scale.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position());
-        let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
-        let s = surface
-            .evaluate(w[0], w[1])
-            .map_err(|e| fail(format!("surface: {e}")))?;
-        node_of.push(cache.add_node(s));
-    }
+    plane.lift_new(brep, face, cdt, node_of, cache)?;
     Ok(node_of.len() - first)
 }
 

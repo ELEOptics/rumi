@@ -1,5 +1,6 @@
 //! The surface mesher of a `rumi-brep` solid (spec E4-05).
 
+mod chart;
 pub mod edges;
 pub mod face;
 mod refine;
