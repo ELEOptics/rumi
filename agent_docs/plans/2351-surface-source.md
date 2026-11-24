@@ -101,7 +101,9 @@ Demo: `cargo test --release -p rumi-mesh-tet --test surface_source` is green on 
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| #2361 | Unskip O2 | forced (`workflow.md`, TDD) | `surface_source.rs` | O2 | #2359 |
+| #2439 | Spike: dev-profile opt-levels against O2's 38 min debug time and the gate's (CR #2438): today's three crates at 2; plus every dependency; plus the measured hot crates; the whole workspace, `debug-assertions` and `overflow-checks` on in each; O2, the fixtures suite, full `check.sh`, cold build, all green | scratch patches on a `git archive` copy, because the user chose an optimised profile, measured first; considered running O2 in release only (rejected by the user) | `agent_docs/plans/2351-surface-source/` (`profile.cmd`, the variants) | none (spike: issue comment) | #2359 |
+| #2440 | The dev profile the user picks from #2439's reading, in the root `Cargo.toml`, with its measured reason | forced (CR #2438, the user) | `Cargo.toml` (the profile section, Core, CR #2438) | `scripts/check.sh` green | #2439 |
+| #2361 | Unskip O2 | forced (`workflow.md`, TDD) | `surface_source.rs` | O2 | #2359, #2440 |
 
 ### M3: Frozen record GitHub: `P2351 M3: Frozen record`
 
@@ -146,3 +148,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 review M1 round 2: the six round-1 CRs resolved; 1 blocking (CR #2430, accepted by the orchestrator) and 5 backlog: findings 3, 5 and 6 pulled into M1 with CR #2430 as #2433, #2431 and #2432 plain issues. M1 is now 22 items against 9 planned.
 - 2026-11-24 review M1 round 3 (code-reviewer): 0 blocking, nothing pulled in (CR #2430 resolved); M1 ticked. Backlog from M1's reviews: #2420, #2421, #2431, #2432.
 - 2026-11-24 course check M1 planned (user): continue. M1 accepted as built (demo on #2363). The course reviewer: the switch signal's first leg fired mid-M1 on barrel (#2376) and was answered by the boundary split (#2377, #2386); #2361 is the direct read on the curved inputs, and a failure there at a boundary triangle or a Steiner point goes to the user before items are added.
+- 2026-11-24 CR #2438 (user): O2 passes unskipped but takes 2283 s (38 min) in debug against 220 to 324 s in release; the user chose an optimised dev profile, measured first: added #2439 (spike) and #2440 (the profile, Core) ahead of #2361. M2 is now 3 items against 1 planned.
