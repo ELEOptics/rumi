@@ -11,7 +11,7 @@ use spade::{
     AngleLimit, ConstrainedDelaunayTriangulation, InsertionError, MIN_ALLOWED_VALUE, Point2,
     PositionInTriangulation, RefinementParameters, Triangulation,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
@@ -657,6 +657,191 @@ pub(crate) fn choose_piece(sides: &[Side], c: [f64; 3], outside: bool) -> Option
         .map(|(_, piece)| piece)
 }
 
+/// The most passes of the flip pass ([`flip_pass`]); the 200th that still flips is `Failed` (spec E4-05, step 6,
+/// "Flip pass"). A count, not a tolerance.
+const FLIP_PASS_CAP: usize = 200;
+
+/// The flip pass (spec E4-05, step 6, "Flip pass"), sized only: `tris` are the face's kept triangles as CDT vertex
+/// indices (as [`kept`] returns them), and the result is the same list with some edges flipped. An interior edge
+/// (shared by two triangles, not a constraint edge of `cdt`, so neither a boundary piece nor a plain face's seam
+/// piece) is flipped when its two opposite angles, measured in 3D from the lifted corners, sum to over 180 degrees,
+/// its quad is convex, and both new triangles' 3D centroids are within `chord` of the face by
+/// [`rumi_brep::query::closest_point`] (a read that fails refuses the flip). A pole sliver (two corners at one node)
+/// takes no part: it is kept as it is and none of its edges is flipped, as if it were already dropped. A flip adds no
+/// node. Unsized (`params.sizing` `None`) it returns `tris` as it is.
+///
+/// # Errors
+/// `Error::Failed` when the 200th pass still flips.
+pub(crate) fn flip_pass(
+    brep: &Brep,
+    face: FaceId,
+    cdt: &Cdt,
+    tris: Vec<[usize; 3]>,
+    node_of: &[usize],
+    cache: &EdgeCache<'_>,
+    params: &Params,
+) -> Result<Vec<[usize; 3]>, Error> {
+    if params.sizing.is_none() {
+        return Ok(tris);
+    }
+    let fixed: HashSet<(usize, usize)> = cdt
+        .undirected_edges()
+        .filter(|e| e.is_constraint_edge())
+        .map(|e| {
+            let [a, b] = e.vertices().map(|v| v.fix().index());
+            (a.min(b), a.max(b))
+        })
+        .collect();
+    let positions = cache.positions();
+    let at = |v: usize| xyz(positions[node_of[v]]);
+    let mut sag = |t: &[usize; 3]| {
+        let g = [0, 1, 2].map(|k| t.iter().map(|&v| at(v)[k]).sum::<f64>() / 3.0);
+        let p = Point3 {
+            x: rumi_core::units::Length::new(g[0]),
+            y: rumi_core::units::Length::new(g[1]),
+            z: rumi_core::units::Length::new(g[2]),
+        };
+        rumi_brep::query::closest_point(brep, face, p)
+            .ok()
+            .map(|c| c.distance.value())
+    };
+    flip_loop(
+        tris,
+        &fixed,
+        node_of,
+        &at,
+        &mut sag,
+        params.chord.length().value(),
+        face.index(),
+    )
+}
+
+/// [`flip_pass`] on plain data: `at` gives a CDT vertex's 3D position, `sag` the distance of a triangle's 3D centroid
+/// from the face (`None` when it cannot be read), `fixed` the constraint edges as `(min, max)` vertex pairs.
+fn flip_loop(
+    mut tris: Vec<[usize; 3]>,
+    fixed: &HashSet<(usize, usize)>,
+    node_of: &[usize],
+    at: &dyn Fn(usize) -> [f64; 3],
+    sag: &mut dyn FnMut(&[usize; 3]) -> Option<f64>,
+    chord: f64,
+    face: usize,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let is_sliver = |t: &[usize; 3]| {
+        let n = t.map(|v| node_of[v]);
+        n[0] == n[1] || n[1] == n[2] || n[0] == n[2]
+    };
+    // Directed edge -> (triangle, corner index of its start), for the triangles that take part.
+    let mut dir: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    let add = |dir: &mut HashMap<(usize, usize), (usize, usize)>, i: usize, t: [usize; 3]| {
+        for j in 0..3 {
+            dir.insert((t[j], t[(j + 1) % 3]), (i, j));
+        }
+    };
+    for (i, t) in tris.iter().enumerate() {
+        if !is_sliver(t) {
+            add(&mut dir, i, *t);
+        }
+    }
+    // The pair of triangles an edge was refused on: it is asked again only when a neighbour changed them.
+    let mut refused: HashMap<(usize, usize), ([usize; 3], [usize; 3])> = HashMap::new();
+    for pass in 1..=FLIP_PASS_CAP {
+        let mut flips = 0usize;
+        let mut keys: Vec<(usize, usize)> = dir.keys().copied().filter(|&(a, b)| a < b).collect();
+        keys.sort_unstable();
+        for (a, b) in keys {
+            if fixed.contains(&(a, b)) {
+                continue;
+            }
+            let (Some(&(t1, j1)), Some(&(t2, j2))) = (dir.get(&(a, b)), dir.get(&(b, a))) else {
+                continue;
+            };
+            let (c, d) = (tris[t1][(j1 + 2) % 3], tris[t2][(j2 + 2) % 3]);
+            if c == d
+                || node_of[c] == node_of[d]
+                || dir.contains_key(&(c, d))
+                || dir.contains_key(&(d, c))
+            {
+                continue;
+            }
+            let (pa, pb, pc, pd) = (at(a), at(b), at(c), at(d));
+            // cot of the angle at `apex` between `x` and `y`: the two sum below zero when the angles sum over 180 degrees.
+            let cot = |apex: [f64; 3], x: [f64; 3], y: [f64; 3]| {
+                let (u, v) = (sub(x, apex), sub(y, apex));
+                let n = cross(u, v);
+                let len = dot(n, n).sqrt();
+                (len > 0.0).then(|| dot(u, v) / len)
+            };
+            let (Some(cc), Some(cd)) = (cot(pc, pa, pb), cot(pd, pb, pa)) else {
+                continue;
+            };
+            let sum = cc + cd;
+            if sum.is_nan() || sum >= 0.0 {
+                continue;
+            }
+            // The new diagonal must not itself have opposite angles over 180 degrees: else a non-planar quad (or
+            // round-off on a cocircular one) lets the pair of flips undo each other and the pass never ends.
+            let (Some(ca), Some(cb)) = (cot(pa, pd, pc), cot(pb, pc, pd)) else {
+                continue;
+            };
+            let after = ca + cb;
+            if after.is_nan() || after < 0.0 {
+                continue;
+            }
+            let nrm = |x: [f64; 3], y: [f64; 3], z: [f64; 3]| cross(sub(y, x), sub(z, x));
+            let (o1, o2) = (nrm(pa, pb, pc), nrm(pb, pa, pd));
+            let old = [0, 1, 2].map(|k| o1[k] + o2[k]);
+            let (n1, n2) = ([a, d, c], [d, b, c]);
+            let (m1, m2) = (nrm(pa, pd, pc), nrm(pd, pb, pc));
+            // A convex quad: both new triangles face the way the old pair did.
+            if dot(m1, old) <= 0.0 || dot(m2, old) <= 0.0 {
+                continue;
+            }
+            let state = (sorted(tris[t1]), sorted(tris[t2]));
+            if refused.get(&(a, b)) == Some(&state) {
+                continue;
+            }
+            let mut held = |t: &[usize; 3]| sag(t).is_some_and(|s| s <= chord);
+            if !(held(&n1) && held(&n2)) {
+                refused.insert((a, b), state);
+                continue;
+            }
+            for t in [t1, t2] {
+                let q = tris[t];
+                for j in 0..3 {
+                    dir.remove(&(q[j], q[(j + 1) % 3]));
+                }
+            }
+            tris[t1] = n1;
+            tris[t2] = n2;
+            add(&mut dir, t1, n1);
+            add(&mut dir, t2, n2);
+            flips += 1;
+        }
+        if flips == 0 {
+            return Ok(tris);
+        }
+        if pass == FLIP_PASS_CAP {
+            return Err(Error::Failed {
+                what: "mesh-surf face",
+                detail: format!(
+                    "face {face} still flips an edge after the pass cap of {FLIP_PASS_CAP}"
+                ),
+            });
+        }
+    }
+    Ok(tris)
+}
+
 /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
 /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
 /// the point may fall into an excluded face; either way it is not inserted.
@@ -984,6 +1169,102 @@ mod tests {
             scaled > raw,
             "smallest 3D angle: scaled {scaled}, unscaled {raw}"
         );
+    }
+
+    /// oracle: closed form. Vertices a=(-1,0,0), b=(1,0,0), c=(0,0.3,0), d=(0,-0.3,0): the angles opposite the edge
+    /// ab are each 2 atan(1/0.3) = 147 degrees, 294 in all (over 180), and the quad is convex, so ab flips to cd.
+    /// The sag is a stand-in: `far` per triangle that has the new diagonal cd, `near` on every other.
+    #[test]
+    fn flip_past_the_chord_is_refused() {
+        const CHORD: f64 = 0.01;
+        let pts = [
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.3, 0.0],
+            [0.0, -0.3, 0.0],
+        ];
+        let flipped = vec![[0, 3, 2], [3, 1, 2]];
+        let old = vec![[0, 1, 2], [1, 0, 3]];
+        let run = |pts: [[f64; 3]; 4],
+                   tris: Vec<[usize; 3]>,
+                   fixed: &[(usize, usize)],
+                   sag: &mut dyn FnMut(&[usize; 3]) -> Option<f64>| {
+            let fixed: HashSet<(usize, usize)> = fixed.iter().copied().collect();
+            flip_loop(tris, &fixed, &[0, 1, 2, 3], &|v| pts[v], sag, CHORD, 0).unwrap()
+        };
+        let near = |_: &[usize; 3]| Some(0.001);
+        // The longer diagonal case: a new triangle on the diagonal cd sags past the chord, so the edge is left.
+        let across = |t: &[usize; 3]| {
+            Some(if t.contains(&2) && t.contains(&3) {
+                0.02
+            } else {
+                0.001
+            })
+        };
+        // Both new triangles sit within the chord: the flip is made.
+        assert_eq!(run(pts, old.clone(), &[], &mut { near }), flipped);
+        assert_eq!(
+            run(pts, old.clone(), &[], &mut { across }),
+            old,
+            "flipped past the chord"
+        );
+        // A read that fails refuses the flip.
+        assert_eq!(
+            run(pts, old.clone(), &[], &mut |_| None),
+            old,
+            "flipped on a failed read"
+        );
+        // A constraint edge (a boundary piece, or a plain face's seam piece) is never flipped.
+        assert_eq!(
+            run(pts, old.clone(), &[(0, 1)], &mut { near }),
+            old,
+            "flipped a constraint edge"
+        );
+        // An edge of one triangle only is a boundary.
+        assert_eq!(run(pts, vec![old[0]], &[], &mut { near }), vec![old[0]]);
+        // A non-convex quad: d on c's side of ab, so a new triangle faces against the old pair.
+        let bent = [pts[0], pts[1], pts[2], [1.1, 0.4, 0.0]];
+        assert_eq!(
+            run(bent, old.clone(), &[], &mut { near }),
+            old,
+            "flipped a non-convex quad"
+        );
+        // A pole sliver (two corners at one node) takes no part: its edge is not flipped.
+        let nodes = [0, 1, 2, 2];
+        let sliver = flip_loop(
+            vec![[0, 1, 2], [1, 0, 3]],
+            &HashSet::new(),
+            &nodes,
+            &|v| pts[v],
+            &mut { near },
+            CHORD,
+            0,
+        )
+        .unwrap();
+        assert_eq!(sliver, vec![[0, 1, 2], [1, 0, 3]]);
+    }
+
+    /// oracle: closed form, as above. A square-ish pair whose angles sum to under 180 degrees (a Delaunay edge) is kept.
+    #[test]
+    fn a_delaunay_edge_is_not_flipped() {
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.5, 0.0],
+            [1.0, 0.5, 0.0],
+        ];
+        let tris = vec![[0, 1, 3], [1, 0, 2]];
+        let out = flip_loop(
+            tris.clone(),
+            &HashSet::new(),
+            &[0, 1, 2, 3],
+            &|v| pts[v],
+            &mut |_| Some(0.0),
+            0.01,
+            0,
+        )
+        .unwrap();
+        assert_eq!(out, tris);
     }
 
     fn params(chord: f64, budget: usize) -> Params {

@@ -341,7 +341,10 @@ pub(crate) fn triangulate(
         params,
     )?;
     let mut tris = Vec::new();
-    for t in kept(&mut cdt) {
+    // The flip pass, on CDT vertex indices: the chart's seam is no constraint, so it flips like any edge.
+    let tris_cdt = kept(&mut cdt);
+    let tris_cdt = crate::refine::flip_pass(brep, face, &cdt, tris_cdt, &node_of, cache, params)?;
+    for t in tris_cdt {
         let [a, b, c] = t.map(|i| node_of[i]);
         if a == b || b == c || a == c {
             return Err(fail("a chart triangle repeats a node".to_string()));

@@ -279,10 +279,11 @@ pub fn triangulate(
         params,
     )?;
     let mut tris = Vec::new();
-    for [a, b, c] in crate::refine::kept(&mut cdt)
-        .into_iter()
-        .map(|t| t.map(|v| node_of[v]))
-    {
+    // The flip pass (sized only), on CDT vertex indices: a pole sliver takes no part, and the loop's segments
+    // (boundary pieces, seam pieces) are the CDT's constraint edges.
+    let kept = crate::refine::kept(&mut cdt);
+    let kept = crate::refine::flip_pass(brep, face, &cdt, kept, &node_of, cache, params)?;
+    for [a, b, c] in kept.into_iter().map(|t| t.map(|v| node_of[v])) {
         // A pole sliver: two corners at the pole's one node, so its other two edges coincide in 3D.
         if a == b || b == c || a == c {
             continue;
