@@ -1104,7 +1104,7 @@ mod tests {
         let (brep, f) = cylinder_face();
         let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
         let [su, sv] = scale.to_cdt([1.0, 1.0]);
-        // The patch is a rational quadratic arc, whose speed in u varies by under 1% from R.
+        // The patch is a rational quadratic arc, whose speed in u varies by under 0.1% from R (the bound asserted).
         assert!(
             (su / RC - 1.0).abs() < rumi_core::tolerance::ROUNDED_3DP.ratio().value()
                 && (sv - 1.0).abs() < rumi_core::tolerance::NURBS_ORACLE.ratio().value(),
@@ -1245,7 +1245,7 @@ mod tests {
             &[0, 1, 2, 3],
             &|v| pts[v],
             &mut |_| Some(0.0),
-            0.01,
+            rumi_core::tolerance::MESH_CHORD.length().value(),
             0,
         )
         .unwrap();
@@ -1755,6 +1755,16 @@ mod tests {
                 [1.0 / 3.0; 3],
                 (2.0f64 / 3.0).sqrt(),
                 std::f64::consts::FRAC_PI_3,
+            ),
+            // (3) The obtuse triangle (0,0,0), (10,0,0), (5,0.5,0) (the one face.rs's asking-face test uses): the
+            // circumcentre is on the perpendicular bisector x = 5 at y = c with 25 + c^2 = (0.5 - c)^2, so
+            // c = -24.75 (outside the triangle, below its base), R = 25.25, and the smallest angle is
+            // atan(0.5/5) at the base corners.
+            (
+                [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [5.0, 0.5, 0.0]],
+                [5.0, -24.75, 0.0],
+                25.25,
+                (0.5f64 / 5.0).atan(),
             ),
         ];
         for (p, centre, radius, angle) in cases {

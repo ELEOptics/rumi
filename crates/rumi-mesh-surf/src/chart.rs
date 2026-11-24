@@ -697,6 +697,25 @@ mod tests {
         }
     }
 
+    /// oracle: spec E4-05 step 6, "Boundary-piece split". The cap above latitude 50 degrees (40 degrees of half-width), sized with a
+    /// 20 degree floor and a coarse `max_edge`, asks to have a rim piece split (a circumcentre falls off the face or encroaches a piece); a face
+    /// that asks is discarded by `mesh`, so it returns no triangles, with no flip pass or orientation check.
+    #[test]
+    fn an_asking_chart_face_returns_no_triangles() {
+        let (brep, f, vs) = band(50f64.to_radians(), FRAC_PI_2);
+        let p = Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..sized(100_000)
+        };
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        assert!(cache.has_asks(), "the cap asked for nothing");
+        assert!(tris.is_empty(), "{} triangles", tris.len());
+    }
+
     /// The spec's two refusals, run by `sphere_cap_pole_is_one_interior_node`.
     fn two_poles_and_a_hemisphere_are_not_implemented() {
         // oracle: the spec's two refusals. A band from pole to pole has two singular trims; the hemisphere

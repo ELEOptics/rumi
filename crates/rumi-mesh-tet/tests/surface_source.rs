@@ -6,7 +6,7 @@
 //! Plan #2351 O2: as O1 for `triplet_barrel`, triplet lens 1 and Cooke Lens 1 at 1 mm (node bars 1.25 times 5688, 1443
 //! and 836). Prints the debug wall time of the whole test.
 //!
-//! oracle: property spec E4-05 as amended (radius-edge = 1/(2 sin theta_min); 2.5 = 1/(2 sin 11.54 degrees) is the frozen exception's bar of fixture doc 14, not the 20 degree floor, which is 1.462; the
+//! oracle: property spec E4-05 as amended (radius-edge = 1/(2 sin theta_min); 2.5 = 1/(2 sin 11.54 degrees) is the frozen exception's bar of spec E4-05's Test plan, not the 20 degree floor, which is 1.462; the
 //! centroid within the chord of the surface); user the 1.25 times bar; fixture doc 14's Gmsh 4.15.2 surface node counts
 //! (230, 5688, 1443, 836)
 
