@@ -74,7 +74,7 @@ pub enum Error {
     /// A periodic face's loop does not close after unwrapping: `read` returns it when a circle of a
     /// periodic face's loop (cylinder, cone, sphere or torus) does not start at the seam its seams
     /// give (a whole turn), or when `pcurve::lift_loop`'s integer test fails: the loop's rounded turn
-    /// sum is outside -1, 0, +1 (on a cylinder face whose seamless rims are fitted curves it is
+    /// sum is outside -1, 0, +1 (on a cylinder face with a seamless rim that is a fitted curve it is
     /// `Unsupported` naming the surface instead). A fitted loop whose last pcurve does not end
     /// where its first starts is no longer this error: it is an edge widening (ADR-0045; spec
     /// E3-06, "Topology").
