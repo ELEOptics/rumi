@@ -15,6 +15,19 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read a face's periods through [`face_periods`].
+    static PERIODS_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The periods of `face`'s surface (`surface_periods`), counted in tests: a read is 20 surface evaluations.
+fn face_periods(brep: &Brep, face: FaceId) -> Result<[Option<Param>; 2], Error> {
+    #[cfg(test)]
+    PERIODS_READS.with(|n| n.set(n.get() + 1));
+    surface_periods(brep, brep.face(face), "mesh-surf face")
+}
+
 /// The per-face scale of step 4: the CDT runs in `(su * u, sv * v)`, so a stretched patch is triangulated near
 /// its 3D shape. `to_cdt` maps a surface uv to the CDT's coordinates and `to_uv` maps a CDT position back; every
 /// read of a CDT position as a uv, and every insertion of a uv, goes through them.
@@ -22,12 +35,25 @@ pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 pub(crate) struct UvScale {
     su: f64,
     sv: f64,
+    /// The face's periods and the lower corner of its surface domain, read once: [`Plane::miss`], [`Plane::place`]
+    /// and [`Plane::lift_new`] wrap a uv with them for every triangle of every round.
+    periods: [Option<Param>; 2],
+    lo: [Param; 2],
 }
 
 impl UvScale {
-    /// No scaling: the CDT coordinates are the uv.
-    pub(crate) fn identity() -> Self {
-        Self { su: 1.0, sv: 1.0 }
+    /// No scaling: the CDT coordinates are the uv of `face`.
+    ///
+    /// # Errors
+    /// `Error::Failed` when the surface's periods cannot be read.
+    pub(crate) fn unscaled(brep: &Brep, face: FaceId) -> Result<Self, Error> {
+        let ((u0, _), (v0, _)) = brep.surface(brep.face(face).surface).domains();
+        Ok(Self {
+            su: 1.0,
+            sv: 1.0,
+            periods: face_periods(brep, face)?,
+            lo: [u0, v0],
+        })
     }
 
     /// The scale of `face`: the mean `|S_u|` and `|S_v|` (mm per unit of u and of v) over a 3x3 grid of the
@@ -47,7 +73,7 @@ impl UvScale {
         let f = brep.face(face);
         let surface = brep.surface(f.surface);
         let ((u0, u1), (v0, v1)) = surface.domains();
-        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        let periods = face_periods(brep, face)?;
         let (mut su, mut sv) = (0.0, 0.0);
         for i in 0..3 {
             for j in 0..3 {
@@ -77,7 +103,12 @@ impl UvScale {
                 "the surface's mean |S_u| {su} and |S_v| {sv} over the outer ring's box are not positive"
             )));
         }
-        Ok(Self { su, sv })
+        Ok(Self {
+            su,
+            sv,
+            periods,
+            lo: [u0, v0],
+        })
     }
 
     /// The CDT coordinates of the surface uv `uv`.
@@ -169,46 +200,6 @@ pub(crate) trait Plane {
     ) -> Result<(), Error>;
 }
 
-impl<P: Plane + ?Sized> Plane for &mut P {
-    fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
-        (**self).corner_uv(cdt, i)
-    }
-    fn centroid(&self, cdt: &Cdt, t: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
-        (**self).centroid(cdt, t, uv)
-    }
-    fn miss(
-        &self,
-        brep: &Brep,
-        face: FaceId,
-        uv: &[[f64; 2]; 3],
-        g: [f64; 3],
-    ) -> Result<f64, Error> {
-        (**self).miss(brep, face, uv, g)
-    }
-    fn place(
-        &self,
-        brep: &Brep,
-        face: FaceId,
-        uv: &[[f64; 2]; 3],
-        c: [f64; 3],
-    ) -> Option<[f64; 2]> {
-        (**self).place(brep, face, uv, c)
-    }
-    fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
-        (**self).tiny(cdt, t, min_edge)
-    }
-    fn lift_new(
-        &mut self,
-        brep: &Brep,
-        face: FaceId,
-        cdt: &Cdt,
-        node_of: &mut Vec<usize>,
-        cache: &mut EdgeCache<'_>,
-    ) -> Result<(), Error> {
-        (**self).lift_new(brep, face, cdt, node_of, cache)
-    }
-}
-
 impl Plane for UvScale {
     fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
         self.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position())
@@ -232,15 +223,12 @@ impl Plane for UvScale {
             what: "mesh-surf face",
             detail: format!("face {}: {detail}", face.index()),
         };
-        let f = brep.face(face);
-        let surface = brep.surface(f.surface);
-        let ((u0, _), (v0, _)) = surface.domains();
-        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        let surface = brep.surface(brep.face(face).surface);
         let c = [
             (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
             (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0,
         ];
-        let w = wrap_period(periods, [Param::new(c[0]), Param::new(c[1])], [u0, v0]);
+        let w = wrap_period(self.periods, [Param::new(c[0]), Param::new(c[1])], self.lo);
         let s = surface
             .evaluate(w[0], w[1])
             .map_err(|e| fail(format!("surface: {e}")))?;
@@ -257,12 +245,10 @@ impl Plane for UvScale {
         uv: &[[f64; 2]; 3],
         c: [f64; 3],
     ) -> Option<[f64; 2]> {
-        let f = brep.face(face);
-        let surface = brep.surface(f.surface);
-        let ((u0, _), (v0, _)) = surface.domains();
-        let periods = surface_periods(brep, f, "mesh-surf face").ok()?;
+        let surface = brep.surface(brep.face(face).surface);
+        let periods = self.periods;
         let mean = [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0);
-        let seed = wrap_period(periods, mean.map(Param::new), [u0, v0]);
+        let seed = wrap_period(periods, mean.map(Param::new), self.lo);
         let target = Point3 {
             x: rumi_core::units::Length::new(c[0]),
             y: rumi_core::units::Length::new(c[1]),
@@ -299,13 +285,14 @@ impl Plane for UvScale {
             what: "mesh-surf face",
             detail: format!("face {}: {detail}", face.index()),
         };
-        let f = brep.face(face);
-        let surface = brep.surface(f.surface);
-        let ((u0, _), (v0, _)) = surface.domains();
-        let periods = surface_periods(brep, f, "mesh-surf face")?;
+        let surface = brep.surface(brep.face(face).surface);
         for i in node_of.len()..cdt.num_vertices() {
             let uv = self.corner_uv(cdt, i);
-            let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+            let w = wrap_period(
+                self.periods,
+                [Param::new(uv[0]), Param::new(uv[1])],
+                self.lo,
+            );
             let s = surface
                 .evaluate(w[0], w[1])
                 .map_err(|e| fail(format!("surface: {e}")))?;
@@ -321,31 +308,25 @@ impl Plane for UvScale {
 /// # Errors
 /// As [`size`] and [`refine`].
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
-pub(crate) fn run<P: Plane>(
+pub(crate) fn run<P: Plane + ?Sized>(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
-    mut plane: P,
+    plane: &mut P,
     node_of: &mut Vec<usize>,
     boundary: usize,
     cache: &mut EdgeCache<'_>,
     params: &Params,
 ) -> Result<(), Error> {
     if params.sizing.is_some() {
-        size(
-            brep, face, cdt, &mut plane, node_of, boundary, cache, params,
-        )?;
+        size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
         loop {
-            refine(
-                brep, face, cdt, &mut plane, node_of, boundary, cache, params,
-            )?;
+            refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             // A face that asked for a boundary piece to be split is abandoned for the round (spec E4-05, step 6).
             if cache.has_asks() {
                 return Ok(());
             }
-            let added = size(
-                brep, face, cdt, &mut plane, node_of, boundary, cache, params,
-            )?;
+            let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             if added == 0 {
                 return Ok(());
             }
@@ -380,11 +361,11 @@ pub(crate) fn run<P: Plane>(
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
 /// #1077), when a bad triangle cannot be split, or when a surface or the CDT fails.
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
-pub(crate) fn refine<P: Plane>(
+pub(crate) fn refine<P: Plane + ?Sized>(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
-    mut plane: P,
+    plane: &mut P,
     node_of: &mut Vec<usize>,
     boundary: usize,
     cache: &mut EdgeCache<'_>,
@@ -398,7 +379,7 @@ pub(crate) fn refine<P: Plane>(
     let surface = brep.surface(f.surface);
     let ((u0, u1), (v0, v1)) = surface.domains();
     // The CDT's uv is unwrapped in a closed direction; the surface is evaluated at the wrapped uv.
-    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let periods = face_periods(brep, face)?;
     let wrap = |c: [f64; 2]| wrap_period(periods, [Param::new(c[0]), Param::new(c[1])], [u0, v0]);
     // A triangle with a uv edge below this is not split: it is a sliver or a degenerate corner.
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
@@ -533,11 +514,11 @@ pub(crate) fn refine<P: Plane>(
 /// `Error::Failed` when spade runs out of vertices before the area holds (over the insertion budget), or the
 /// surface cannot be evaluated.
 #[allow(clippy::too_many_arguments)] // as `refine`
-pub(crate) fn size<P: Plane>(
+pub(crate) fn size<P: Plane + ?Sized>(
     brep: &Brep,
     face: FaceId,
     cdt: &mut Cdt,
-    mut plane: P,
+    plane: &mut P,
     node_of: &mut Vec<usize>,
     boundary: usize,
     cache: &mut EdgeCache<'_>,
@@ -1164,7 +1145,10 @@ mod tests {
             }
             worst
         };
-        let (raw, scaled) = (min_angle(UvScale::identity()), min_angle(scale));
+        let (raw, scaled) = (
+            min_angle(UvScale::unscaled(&brep, f).unwrap()),
+            min_angle(scale),
+        );
         assert!(
             scaled > raw,
             "smallest 3D angle: scaled {scaled}, unscaled {raw}"
@@ -1362,7 +1346,7 @@ mod tests {
         };
         let p = sized(100_000);
         let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
-        let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
+        let mut scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
         let surface = brep.surface(brep.face(f).surface);
         // The boundary: each side cut into five unequal pieces of at most 5 mm (h), so no piece is encroached by spade's refinement
         // (it never splits a constraint edge). Points in the unscaled uv, counter-clockwise.
@@ -1412,7 +1396,7 @@ mod tests {
             &brep,
             f,
             &mut cdt,
-            scale,
+            &mut scale,
             &mut node_of,
             boundary,
             &mut cache,
@@ -1451,7 +1435,7 @@ mod tests {
             &brep,
             f,
             &mut cdt,
-            scale,
+            &mut scale,
             &mut node_of,
             boundary,
             &mut cache,
@@ -1474,7 +1458,7 @@ mod tests {
         }
         let mut node2: Vec<usize> = node_of[..boundary].to_vec();
         let err = size(
-            &brep, f, &mut cdt2, scale, &mut node2, boundary, &mut cache, &tight,
+            &brep, f, &mut cdt2, &mut scale, &mut node2, boundary, &mut cache, &tight,
         )
         .unwrap_err();
         assert!(
@@ -1488,7 +1472,7 @@ mod tests {
             &brep,
             f,
             &mut cdt2,
-            scale,
+            &mut scale,
             &mut node2,
             boundary,
             &mut cache,
@@ -1565,7 +1549,7 @@ mod tests {
                 min_angle: rumi_core::units::Angle::new(floor_deg.to_radians()),
             }),
         };
-        let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
+        let mut scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
         let surface = brep.surface(brep.face(f).surface);
         // The ring's corners, then the interior points, in uv (u in arc length / RC).
         let build = |interior: &[[f64; 2]], p: &Params| {
@@ -1661,7 +1645,17 @@ mod tests {
         let square = [[0., 0.], [20., 0.], [20., 20.], [0., 20.], [10., 10.]];
         let (mut cache, mut cdt, mut node_of) = flat(&square, &p);
         assert_eq!(kept(&mut cdt).len(), 4);
-        refine(&brep, f, &mut cdt, Flat, &mut node_of, 4, &mut cache, &p).unwrap();
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
         assert_eq!(
             cdt.num_vertices(),
             5,
@@ -1675,7 +1669,17 @@ mod tests {
         // interior circumcentre that is inserted is case (2) below.)
         let tri = [[0., 0.], [20., 0.], [20., 20.], [0., 20.], [11., 10.]];
         let (mut cache, mut cdt, mut node_of) = flat(&tri, &p);
-        refine(&brep, f, &mut cdt, Flat, &mut node_of, 4, &mut cache, &p).unwrap();
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
         assert_eq!(
             cdt.num_vertices(),
             5,
@@ -1699,7 +1703,17 @@ mod tests {
             })
             .collect();
         assert!(!first_feet.is_empty(), "no triangle is under the floor");
-        refine(&brep, f, &mut cdt, scale, &mut node_of, 4, &mut cache, &p).unwrap();
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut scale,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
         assert!(node_of.len() > 6, "nothing was inserted");
         let q = xyz(cache.positions()[node_of[6]]);
         let tol = rumi_core::tolerance::COINCIDENT.length().value();
@@ -1900,7 +1914,7 @@ mod tests {
                 &brep,
                 f,
                 &mut cdt,
-                Flat,
+                &mut Flat,
                 &mut node_of,
                 3,
                 &mut cache,
@@ -1921,5 +1935,28 @@ mod tests {
             long.take_asks().into_iter().collect::<Vec<_>>(),
             vec![[0, 1]]
         );
+    }
+
+    /// oracle: closed form. `periods_f64` is 20 surface evaluations; a triangle must not pay for them. On the
+    /// stretched cylinder (chord 0.01 mm, so many triangles) a face reads the
+    /// periods twice: once in `UvScale::of_face`, once in `refine`; not once per triangle in `miss`, `place` and
+    /// `lift_new`.
+    #[test]
+    fn uv_scale_reads_periods_once() {
+        let (brep, f) = cylinder_face();
+        let p = params(0.01, 100_000);
+        let verts: Vec<VertexId> = brep
+            .loop_(brep.face(f).loops[0])
+            .trims
+            .iter()
+            .flat_map(|&t| brep.edge(brep.trim(t).edge.unwrap()).vertices)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut cache = EdgeCache::new(&brep, verts, &p);
+        PERIODS_READS.with(|n| n.set(0));
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        assert!(tris.len() > 10, "{} triangles", tris.len());
+        assert_eq!(PERIODS_READS.with(|n| n.get()), 2);
     }
 }

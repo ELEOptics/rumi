@@ -226,9 +226,9 @@ pub fn triangulate(
         return crate::chart::triangulate(brep, face, &rings, cache, params);
     }
     // Step 4: the CDT runs in uv scaled by the mean |S_u| and |S_v| over the outer ring's box.
-    let scale = match outer_box {
+    let mut scale = match outer_box {
         Some(b) => UvScale::of_face(brep, face, b)?,
-        None => UvScale::identity(),
+        None => UvScale::unscaled(brep, face)?,
     };
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
         ConstrainedDelaunayTriangulation::new();
@@ -272,12 +272,16 @@ pub fn triangulate(
         brep,
         face,
         &mut cdt,
-        scale,
+        &mut scale,
         &mut node_of,
         boundary,
         cache,
         params,
     )?;
+    // A face that asked for a boundary piece to be split is discarded by the caller: no triangles, no flip pass.
+    if cache.has_asks() {
+        return Ok(Vec::new());
+    }
     let mut tris = Vec::new();
     // The flip pass (sized only), on CDT vertex indices: a pole sliver takes no part, and the loop's segments
     // (boundary pieces, seam pieces) are the CDT's constraint edges.
@@ -588,5 +592,35 @@ mod tests {
         );
         let report = rumi_validate::Validate::validate(&m);
         assert!(report.is_pass(), "{report}");
+    }
+
+    /// oracle: closed form. A 10 mm by 0.5 mm triangle has a 5.7 degree corner; sized with a 20 degree floor, its
+    /// circumcentre is 24.75 mm below the base, outside the face, so the base piece is asked to be split. A face
+    /// that asks is discarded by `mesh`, so it returns no triangles (and runs no flip pass on them).
+    #[test]
+    fn an_asking_face_returns_no_triangles() {
+        let outer = [[0., 0.], [10., 0.], [5., 0.5]];
+        let (brep, f) = plane_face(false, &outer, &[], 0.0);
+        let verts: Vec<VertexId> = (0..3)
+            .map(|i| {
+                brep.edge(
+                    brep.trim(brep.loop_(brep.face(f).loops[0]).trims[i])
+                        .edge
+                        .unwrap(),
+                )
+                .vertices[0]
+            })
+            .collect();
+        let params = Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let mut cache = EdgeCache::new(&brep, verts, &params);
+        let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
+        assert!(cache.has_asks(), "the face asked for nothing");
+        assert!(tris.is_empty(), "{} triangles", tris.len());
     }
 }

@@ -340,6 +340,10 @@ pub(crate) fn triangulate(
         cache,
         params,
     )?;
+    // A face that asked for a boundary piece to be split is discarded by the caller: no orientation check, no flip.
+    if cache.has_asks() {
+        return Ok(Vec::new());
+    }
     let mut tris = Vec::new();
     // The flip pass, on CDT vertex indices: the chart's seam is no constraint, so it flips like any edge.
     let tris_cdt = kept(&mut cdt);
