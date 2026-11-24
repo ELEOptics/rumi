@@ -120,7 +120,7 @@ Core changes, approved with this plan:
 
 ## Milestones
 
-### M1: plane and cylinder trims carry no fitted curve, read end to end GitHub: `P2278 M1: Plane and cylinder trims`
+### M1: plane and cylinder trims carry no fitted curve, read end to end ✅ done 2026-11-24 GitHub: `P2278 M1: Plane and cylinder trims`
 
 Demo: the spike's table on its issue; `cargo test -p rumi-step --test curve_free -- --nocapture`, printing per file the
 lifted trims on cylinders and the exact plane trims, each file loop's turn count, each solid's mass residual beside its
@@ -256,3 +256,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-24 #2409 (user): accept
 - 2026-11-24 headless: review M1 round 3, 0 blocking; backlog #2412 into M1, the `LoopNotClosed` rustdoc #2405 wrote (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-24 headless: review M1 round 4, 0 blocking; backlog #2413 into M1, the `LoopNotClosed` rustdoc #2412 wrote (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-24 headless: review M1 round 5 (code-reviewer): 0 blocking, nothing pulled in; M1 ticked (row: Split, CR triage, commit order, wave dispatch).
