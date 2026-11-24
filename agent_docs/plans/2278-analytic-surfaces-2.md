@@ -240,3 +240,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-23 headless: review M1 round 1, 3 blocking (all stale docs): CR #2389 (`LoopNotClosed` rustdoc) and CR #2390 (README, `periodic_trims` doc, old step citations) accepted, docs not Core, their items #2394 and #2395 in M1; CR #2388 (spec E3-06, Core) to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-23 headless: backlog #2393 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-23 headless: backlog #2396 into M1, After #2395, which also edits `pcurve.rs` (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-23 #2398 (user): accept
