@@ -289,7 +289,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      `chord` on any input; gated, barrel flips 0 edges (2 before), lens 1 11 and Cooke Lens 1 47, and `recover` adds 0
      Steiner points on all four. Each candidate costs four `closest_point` reads (about 1 ms each, #2352); cost is reported,
      not bounded. On a chart face the seam is interior and flips like any edge. Passes repeat until none flips, at most 200,
-     the 200th that still flips being `Failed`. A flip adds no node. Reading of #2373: on lens 1 it clears the one Steiner
+     the 200th that still flips being `Failed`. A flip adds no node. An edge is flipped only when the new diagonal's own two opposite angles do not sum to more than 180 degrees, so a flip never makes an edge the same rule flips back; on a planar quad this is the rule above, and on a non-planar quad where both diagonals read over 180 degrees the edge is left (CR #2411: the plain rule ran barrel solid 2 to the cap). The pass runs on the face's CDT triangles before the node mapping, and a pole sliver takes no part (none of its edges is flipped), so the outcome is that of a pass after the drop. It runs only when sized; `sizing: None` is unchanged. Reading of #2373: on lens 1 it clears the one Steiner
      point `recover` added, with 33 flips and 2109 nodes unchanged, and every other input kept 0. The chart's edge is
      Delaunay in the plane but not on the sphere (the opposite angles sum to 184.4 degrees there), because projection
      foreshortens the radial direction by `cos` of the tilt.
