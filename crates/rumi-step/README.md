@@ -28,7 +28,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `Error::Unsupported { entity, id }`; `Dangling` and `BadParameter` name a bad reference or value.
 - `pcurve::fit(&Trim) -> Result<Curve2D, Error>`: the pcurve of an edge on a face's surface, tried in
   this order: a rational quadratic edge (a circle or ellipse arc) on a plane is its exact image (`conic_on_plane`,
-  each span split in 4); a straight edge on a plane is one segment; a B-spline edge of degree 2 or more on a plane is its exact affine image (`bspline_on_plane`, #2285); any other trim is inverted by `Surface::invert`
+  each span split in 4); a straight edge on a plane is one segment; a B-spline edge of degree 2 or more, or a polyline of more than two points, on a plane is its exact affine image (`bspline_on_plane`, #2285; the guard is `degree > 1 || control points > 2`); any other trim is inverted by `Surface::invert`
   at 8 samples (doubled to 64) and cubic-fitted. Accepted when the pcurve's surface point is within the edge tolerance of the edge point's projection
   `S(invert(p))` at 65 evenly spaced fractions `s = k/64` of the trim (`PcurveOnEdge`'s samples and midpoints among them; spec E3-06, "A B-spline surface keeps the fit"), else `Error::PcurveFit { face, edge, gap, spans }` (a fit past 64 spans; `read` sets no edge ceiling, ADR-0045). An edge off its surface is
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
