@@ -733,6 +733,9 @@ fn edge_use_scan(ix: Ix, faces: &[u64]) -> Result<(Vec<u64>, Option<u64>), Error
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
+/// Anchor intervals of the whole sphere's lifted seam (`Curve2D::new_lifted` takes at least 32).
+const LIFT_ANCHORS: usize = 32;
+
 /// The seam of a B-spline band: the iso-line with the closed direction's coordinate `at` (direction `axis`),
 /// from the other coordinate `from` at rim a's vertex to `to` at `end` on rim b, where rim b is `split` when
 /// its vertex is off the line.
@@ -1451,51 +1454,62 @@ impl Solid<'_> {
             .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
         let turn = full_turn_floor(0.0, TAU);
         let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
-        let sface = self.b.add_surface(surface);
         let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
         let (s, n) = (pole(-1.0), pole(1.0));
-        let trim = |edge, vertices, points, reversed, from, to| -> Result<Built, Error> {
+        let Some(analytic) = surface.analytic().cloned() else {
+            return Err(refused());
+        };
+        // The seam's pcurve: the lifted kind over the meridian, `u` the longitude `periods` turns from 0.
+        let seam_trim = |reversed: bool, periods: i32| -> Result<Built, Error> {
+            let anchors = (0..=LIFT_ANCHORS)
+                .map(|k| {
+                    let t = k as f64 / LIFT_ANCHORS as f64;
+                    let lat = FRAC_PI_2
+                        * if reversed {
+                            1.0 - 2.0 * t
+                        } else {
+                            2.0 * t - 1.0
+                        };
+                    (Param::new(0.0), Param::new(lat))
+                })
+                .collect();
+            let pc = Curve2D::new_lifted(
+                arc.clone(),
+                arc.domain(),
+                reversed,
+                analytic.clone(),
+                (periods, 0),
+                anchors,
+            )?;
+            let (vertices, points) = if reversed {
+                ([north, south], [n, s])
+            } else {
+                ([south, north], [s, n])
+            };
             Ok(Built {
-                edge,
+                edge: Some(seam),
                 vertices,
                 points,
                 reversed,
+                pc,
+            })
+        };
+        let pole_trim = |vertex, point, from, to| -> Result<Built, Error> {
+            Ok(Built {
+                edge: None,
+                vertices: [vertex, vertex],
+                points: [point, point],
+                reversed: false,
                 pc: segment(from, to)?,
             })
         };
+        let sface = self.b.add_surface(surface);
+        let turns = |u: f64| i32::from(u != 0.0);
         let built = vec![
-            trim(
-                Some(seam),
-                [south, north],
-                [s, n],
-                false,
-                [ua, -FRAC_PI_2],
-                [ua, FRAC_PI_2],
-            )?,
-            trim(
-                None,
-                [north, north],
-                [n, n],
-                false,
-                [ua, FRAC_PI_2],
-                [ub, FRAC_PI_2],
-            )?,
-            trim(
-                Some(seam),
-                [north, south],
-                [n, s],
-                true,
-                [ub, FRAC_PI_2],
-                [ub, -FRAC_PI_2],
-            )?,
-            trim(
-                None,
-                [south, south],
-                [s, s],
-                false,
-                [ub, -FRAC_PI_2],
-                [ua, -FRAC_PI_2],
-            )?,
+            seam_trim(false, turns(ua))?,
+            pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?,
+            seam_trim(true, turns(ub))?,
+            pole_trim(south, s, [ub, -FRAC_PI_2], [ua, -FRAC_PI_2])?,
         ];
         let (ids, polygon) = self.commit(built)?;
         self.finish_face(
@@ -3569,6 +3583,50 @@ mod tests {
             }
         }
         assert!(seen > 0);
+    }
+
+    #[test]
+    fn the_whole_sphere_seam_is_lifted() {
+        // oracle: spec E3-06 ("Poles, seams, the whole sphere": the whole sphere's seam is a lifted pcurve of
+        // the meridian); fixture sphere.step (R 10): the face is on `Surface::sphere` and each of its two seam
+        // trims is the lifted kind, the two pole trims `Singular`.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let m = read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let (mut seams, mut poles) = (0, 0);
+        for s in &m.solids {
+            let b = &s.brep;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !matches!(
+                    b.surface(face.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Sphere { .. })
+                ) {
+                    continue;
+                }
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind == rumi_brep::TrimKind::Singular {
+                            poles += 1;
+                        } else {
+                            seams += 1;
+                            assert!(
+                                b.curve2d(trim.curve).lifted().is_some(),
+                                "a sphere seam is a fitted curve, not the lifted kind"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!((seams, poles), (2, 2));
     }
 
     #[test]

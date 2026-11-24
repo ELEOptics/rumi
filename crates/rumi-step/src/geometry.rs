@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Ratio, Vector3};
-use rumi_nurbs::{Curve3D, Frame, Surface, ellipse_arc_3d, sphere_patch};
+use rumi_nurbs::{Curve3D, Frame, Surface, ellipse_arc_3d};
 
 use crate::Error;
 use crate::part21::{File, Instance, Param as P};
@@ -1113,7 +1113,7 @@ impl Quadric {
         }
     }
 
-    /// An analytic cylinder, cone or torus, or a sphere patch, over the full turn `u.0 ..= u.1` and
+    /// An analytic cylinder, cone, sphere or torus over the full turn `u.0 ..= u.1` and
     /// `v` (height range in mm, or latitude range in radians). A plane is not built here
     /// ([`Geometry::face_plane`]); `surface` is the STEP surface instance, named in the error for a plane.
     pub(crate) fn patch(
@@ -1145,7 +1145,7 @@ impl Quadric {
                 u,
                 (Length::new(lo_hi.0), Length::new(lo_hi.1)),
             )?,
-            Shape::Sphere(r) => sphere_patch(
+            Shape::Sphere(r) => Surface::sphere(
                 &self.frame,
                 r,
                 u,
@@ -1809,6 +1809,25 @@ mod tests {
             .patch(6, (0.0, TAU), (0.0, 1.0))
             .unwrap();
         assert!(matches!(torus.analytic(), Some(Analytic::Torus { .. })));
+    }
+
+    // oracle: closed-form sphere patch is `Analytic::Sphere`; a latitude range past the poles snaps to them, so
+    // both are known rows (spec ISO 10303-42 spherical_surface).
+    #[test]
+    fn sphere_reads_analytic() {
+        use rumi_nurbs::Analytic;
+        let f = file(
+            "#2=CARTESIAN_POINT('',(0.,0.,0.));\n#3=AXIS2_PLACEMENT_3D('',#2,$,$);\n\
+             #4=SPHERICAL_SURFACE('',#3,2.);",
+        );
+        let g = Geometry::new(&f).unwrap();
+        let s = g
+            .quadric(4)
+            .unwrap()
+            .patch(4, (0.0, TAU), (-2.0, 2.0))
+            .unwrap();
+        assert!(matches!(s.analytic(), Some(Analytic::Sphere { .. })));
+        assert_eq!(s.poles().len(), 2);
     }
 
     #[test]
