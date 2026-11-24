@@ -65,7 +65,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Sized surface, hex prism; the curved inputs measured GitHub: `P2351 M1: Sized surface`
+### M1: Sized surface, hex prism; the curved inputs measured ✅ done 2026-11-24 GitHub: `P2351 M1: Sized surface`
 
 Demo: `cargo test -p rumi-mesh-tet --test surface_source hex_prism` is green, item 1's tables are on the plan issue, and ADR-0048 is accepted. Proves: O1
 
@@ -144,3 +144,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 CR #2411 (user): accepted. Spec E4-05's flip pass adds the new-diagonal guard, the pass on CDT triangles with pole slivers excluded, and sized only (from #2387).
 - 2026-11-24 review M1 round 1: 6 blocking (CR #2414 to CR #2419, accepted by the orchestrator) and 3 backlog: finding 7 pulled into M1, #2420 and #2421 plain issues. Fixed by #2422, #2423 and #2424. M1 is now 21 items against 9 planned.
 - 2026-11-24 review M1 round 2: the six round-1 CRs resolved; 1 blocking (CR #2430, accepted by the orchestrator) and 5 backlog: findings 3, 5 and 6 pulled into M1 with CR #2430 as #2433, #2431 and #2432 plain issues. M1 is now 22 items against 9 planned.
+- 2026-11-24 review M1 round 3 (code-reviewer): 0 blocking, nothing pulled in (CR #2430 resolved); M1 ticked. Backlog from M1's reviews: #2420, #2421, #2431, #2432.
