@@ -2,14 +2,17 @@
 //! Plan #2278 M1 acceptance tests (O1 to O4) for planes and cylinders: a trim on an analytic face carries no fitted
 //! curve, each loop closes by whole turns, no solid's mass residual rises, and the surface swap is still caught.
 //!
-//! The cone, torus and sphere are M2's (`every_analytic_trim_carries_no_fitted_curve`).
+//! The cone, torus and sphere are M2's (`every_analytic_trim_carries_no_fitted_curve`, `pole_trims_stay_on_known_rows`),
+//! ignored until #2294.
 
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::path::PathBuf;
 
 use rumi_brep::{Brep, FaceId, Trim, TrimKind};
-use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, KNOT_ROUND_OFF, MASS_OCCT_REL};
+use rumi_core::tolerance::{
+    COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE, KNOT_ROUND_OFF, MASS_OCCT_REL,
+};
 use rumi_nurbs::{Analytic, Frame};
 use rumi_step::Error;
 use rumi_validate::{BrepChecks, Validate};
@@ -294,6 +297,196 @@ fn every_loop_closes_by_whole_turns() {
         }
     }
     println!("file loops by turns round the axis: {turns_seen:?}");
+}
+
+/// `got` against `raw` plus a whole number of periods within `KNOT_ROUND_OFF`, the count changing between two
+/// samples only where `raw` crossed the cut.
+fn check_turns(what: &str, k: u32, raw: f64, got: f64, previous: &mut Option<(f64, i64)>) {
+    let round_off = KNOT_ROUND_OFF.param().value();
+    let turns = ((got - raw) / TAU).round();
+    assert!(
+        (got - raw - turns * TAU).abs() <= round_off * got.abs().max(1.0),
+        "{what} at s = {k}/64 is {got}, the raw value {raw} plus no whole turns"
+    );
+    if let Some((before, count)) = *previous {
+        assert!(
+            count == turns as i64 || (raw - before).abs() > PI,
+            "{what}: the turn count changed from {count} to {turns} off the cut at s = {k}/64"
+        );
+    }
+    *previous = Some((raw, turns as i64));
+}
+
+/// O1 (cone, torus, sphere): every non-singular trim on one of the three is the lifted kind whose `(u, v)` is the
+/// closed-form inversion of the edge point in the surface's frame plus a whole number of periods in each closed
+/// direction (the cone's and the sphere's `u`, the torus's `u` and `v`), at 65 fractions `s = k/64`. A point on the
+/// axis has no `u`: the sample is skipped for `u` there (a meridian's angle is its own, from its interior).
+///
+/// oracle: closed-form the cone's `(atan2(y, x), z)`, the sphere's `(atan2(y, x), atan2(z, rho))` and the torus's
+/// `(atan2(y, x), atan2(z, rho - R))` of the edge point in the surface's frame; spec E3-06 "Pcurves" as amended
+#[test]
+#[ignore = "#2291: the cone, torus and sphere arms still fit a curve; #2294 unskips it once #2293 lifts them"]
+fn every_analytic_trim_carries_no_fitted_curve() {
+    let round_off = KNOT_ROUND_OFF.param().value();
+    let (mut cone, mut torus, mut sphere) = (0, 0, 0);
+    for path in all_files() {
+        let (stem, model) = read_file(&path);
+        for s in &model.solids {
+            let b = &s.brep;
+            let report = b.validate();
+            assert!(report.is_pass(), "{stem}: {report}");
+            for f in faces(b) {
+                let face = b.face(f);
+                let analytic = b.surface(face.surface).analytic();
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind == TrimKind::Singular {
+                            continue;
+                        }
+                        let (frame, count) = match analytic {
+                            Some(Analytic::Cone { frame, .. }) => (frame, &mut cone),
+                            Some(Analytic::Torus { frame, .. }) => (frame, &mut torus),
+                            Some(Analytic::Sphere { frame, .. }) => (frame, &mut sphere),
+                            _ => continue,
+                        };
+                        *count += 1;
+                        assert!(
+                            b.curve2d(trim.curve).lifted().is_some(),
+                            "{stem}: a trim on face {f:?} is a fitted curve, not the lifted kind"
+                        );
+                        let (mut pu, mut pv) = (None, None);
+                        for k in 0..=64 {
+                            let sf = f64::from(k) / 64.0;
+                            let [x, y, z] = local(b, trim, frame, sf);
+                            let rho = x.hypot(y);
+                            let (u, v) = at(b, trim, sf);
+                            let what = format!("{stem}: face {f:?}");
+                            if rho > round_off * rho.max(z.abs()).max(1.0) {
+                                check_turns(&format!("{what} u"), k, y.atan2(x), u, &mut pu);
+                            } else {
+                                pu = None;
+                            }
+                            match analytic {
+                                Some(Analytic::Cone { .. }) => assert!(
+                                    (v - z).abs() <= round_off * z.abs().max(1.0),
+                                    "{what}: cone v at s = {k}/64: {v} vs {z}"
+                                ),
+                                Some(Analytic::Sphere { .. }) => assert!(
+                                    (v - z.atan2(rho)).abs() <= round_off,
+                                    "{what}: sphere v at s = {k}/64: {v} vs {}",
+                                    z.atan2(rho)
+                                ),
+                                Some(Analytic::Torus { major, .. }) => check_turns(
+                                    &format!("{what} v"),
+                                    k,
+                                    z.atan2(rho - major.value()),
+                                    v,
+                                    &mut pv,
+                                ),
+                                _ => unreachable!(),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("cone trims {cone}, torus trims {torus}, sphere trims {sphere}");
+    assert!(cone > 0 && torus > 0 && sphere > 0);
+}
+
+/// Whether both `ends` hold coordinate `axis` (0 for `u`, 1 for `v`) at one end of the surface's box, and the surface
+/// maps that whole row to one point within `COINCIDENT` (five samples along it).
+fn collapsed_row(surface: &rumi_nurbs::Surface, axis: usize, ends: [(f64, f64); 2]) -> bool {
+    let round_off = KNOT_ROUND_OFF.param().value();
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let (fixed, along) = if axis == 0 {
+        ((u0, u1), (v0, v1))
+    } else {
+        ((v0, v1), (u0, u1))
+    };
+    let c = |e: (f64, f64)| if axis == 0 { e.0 } else { e.1 };
+    let Some(row) = [fixed.0, fixed.1].into_iter().find(|r| {
+        ends.iter()
+            .all(|&e| (c(e) - r.value()).abs() <= round_off * r.value().abs().max(1.0))
+    }) else {
+        return false;
+    };
+    let at = |k: u32| {
+        let t = rumi_core::units::Param::new(
+            along.0.value() + f64::from(k) / 4.0 * (along.1.value() - along.0.value()),
+        );
+        let p = if axis == 0 {
+            surface.evaluate(row, t)
+        } else {
+            surface.evaluate(t, row)
+        };
+        arr(p.unwrap())
+    };
+    let first = at(0);
+    (1..=4).all(|k| {
+        let q = at(k);
+        let d = (0..3)
+            .map(|i| (q[i] - first[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        d <= COINCIDENT.length().value()
+    })
+}
+
+/// The `Singular` trims per file at plan #2278's base head `746581c`, measured by reading every file as
+/// `read_file` does; a file not listed has none.
+const BASE_SINGULAR: [(&str, usize); 10] = [
+    ("apex", 1),
+    ("nist_ctc_01_asme1_rd", 2),
+    ("nist_ctc_05_asme1_rd", 20),
+    ("nist_ftc_06_asme1_rd", 8),
+    ("nist_ftc_07_asme1_rd", 8),
+    ("nist_ftc_10_asme1_rb", 8),
+    ("octant", 1),
+    ("pole_row", 4),
+    ("sphere", 2),
+    ("triplet", 6),
+];
+
+/// O2 (poles): every `Singular` trim lies on a collapsed row of its surface (a box end that the surface maps to one
+/// point, `collapsed_row`), and each file's count of them equals `BASE_SINGULAR`.
+///
+/// oracle: measurement the `Singular` trims per file at base head `746581c`; property a pole row maps to one point (evaluated on the surface, not read from `Surface::poles()`, which a patch sphere such as `octant`'s reports empty)
+#[test]
+#[ignore = "#2291: green at the base head already; #2294 unskips it so #2293 and #1933 cannot move a pole trim"]
+fn pole_trims_stay_on_known_rows() {
+    for path in all_files() {
+        let (stem, model) = read_file(&path);
+        let mut count = 0;
+        for s in &model.solids {
+            let b = &s.brep;
+            for f in faces(b) {
+                let face = b.face(f);
+                let surface = b.surface(face.surface);
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind != TrimKind::Singular {
+                            continue;
+                        }
+                        count += 1;
+                        let ends = [at(b, trim, 0.0), at(b, trim, 1.0)];
+                        assert!(
+                            (0..2).any(|axis| collapsed_row(surface, axis, ends)),
+                            "{stem}: a singular trim on face {f:?} is on no collapsed row: {ends:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let want = BASE_SINGULAR
+            .iter()
+            .find(|(n, _)| *n == stem)
+            .map_or(0, |&(_, c)| c);
+        assert_eq!(count, want, "{stem}: Singular trims");
+    }
 }
 
 /// Each solid's residual against OCCT at plan #2278's base head `746581c`, rounded up to four digits: the largest
