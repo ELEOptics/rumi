@@ -6,7 +6,7 @@
 //! Plan #2351 O2: as O1 for `triplet_barrel`, triplet lens 1 and Cooke Lens 1 at 1 mm (node bars 1.25 times 5688, 1443
 //! and 836). Prints the debug wall time of the whole test.
 //!
-//! oracle: property spec E4-05 as amended (radius-edge = 1/(2 sin theta_min), so 2.5 is the 20 degree floor; the
+//! oracle: property spec E4-05 as amended (radius-edge = 1/(2 sin theta_min); 2.5 = 1/(2 sin 11.54 degrees) is the frozen exception's bar of fixture doc 14, not the 20 degree floor, which is 1.462; the
 //! centroid within the chord of the surface); user the 1.25 times bar; fixture doc 14's Gmsh 4.15.2 surface node counts
 //! (230, 5688, 1443, 836)
 
@@ -23,7 +23,8 @@ use rumi_mesh_surf::{Params, Sizing, mesh_with_report};
 use rumi_mesh_tet::recover;
 use rumi_validate::{BrepChecks, Validate};
 
-/// The largest radius-edge ratio of a triangle: 1 / (2 sin 20 degrees), rounded up to the bar's one decimal.
+/// The largest radius-edge ratio of a triangle: 1 / (2 sin 11.54 degrees) = 2.5, the frozen exception's bar (fixture
+/// doc 14; spec E4-05's Test plan), not the 20 degree floor, which is 1 / (2 sin 20 degrees) = 1.462.
 const MAX_RADIUS_EDGE: f64 = 2.5;
 
 fn xyz(p: Point3) -> [f64; 3] {
@@ -199,7 +200,7 @@ fn hex_prism_surface_is_sized_and_recovers() {
 
 // oracle: property as O1; fixture doc 14's Gmsh 4.15.2 surface nodes (5688, 1443, 836)
 #[test]
-#[ignore = "#2361: step 5/6 sizing is not in yet (spec E4-05 as amended; unskipped by the O2 item)"]
+#[ignore = "#2361: O2 (curved inputs at 1 mm) is M2's unskip"]
 fn curved_inputs_are_sized_and_recover() {
     let start = Instant::now();
     // The triplet's solids in the model's order: barrel, lens 1, lens 2, lens 3; the Cooke's Lens 1 is solid 0.
