@@ -6,13 +6,15 @@ labels: cr
 
 From: #<issue> Touches: \<core path | ADR-NNNN | plan scope>
 
+**<What is wrong, and what it costs: who or what it blocks, in the project's words.>**
+
 ## What
 
 The exact change, in one or two sentences. Type names and file paths.
 
 ## Why
 
-The behaviour that is impossible or wrong without it.
+What is wrong or impossible without it, and what it costs, in the project's words. Name each cited `#n`.
 
 ## Invariant touched
 
