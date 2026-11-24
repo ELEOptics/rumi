@@ -339,6 +339,10 @@ pub(crate) fn run<P: Plane>(
             refine(
                 brep, face, cdt, &mut plane, node_of, boundary, cache, params,
             )?;
+            // A face that asked for a boundary piece to be split is abandoned for the round (spec E4-05, step 6).
+            if cache.has_asks() {
+                return Ok(());
+            }
             let added = size(
                 brep, face, cdt, &mut plane, node_of, boundary, cache, params,
             )?;
@@ -359,6 +363,12 @@ pub(crate) fn run<P: Plane>(
 /// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
 /// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; the loop also ends when every
 /// bad triangle was skipped, or a round with no chord-bad triangle leaves the angle-bad count no lower.
+///
+/// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
+/// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
+/// in `cache` ([`EdgeCache::ask`]), nothing is inserted and `refine` returns with the face abandoned for the round; the
+/// caller (`mesh`) splits the asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
+/// instead ([`EdgeCache::refuse`]): its triangle is left as it is.
 ///
 /// The CDT is in `plane`'s coordinates; `uv` here is the surface's.
 ///
@@ -402,8 +412,8 @@ pub(crate) fn refine<P: Plane>(
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
         let mut bad: Vec<[f64; 2]> = Vec::new();
-        // The CDT positions of the circumcentres of the triangles bad by angle only, and how many are bad.
-        let mut circumcentres: Vec<[f64; 2]> = Vec::new();
+        // The triangles bad by angle only whose circumcentre has a CDT position, and how many are bad.
+        let mut angle_only: Vec<AngleBad> = Vec::new();
         let mut under = 0usize;
         for t in &tris {
             let uv = t.map(|i| plane.corner_uv(cdt, i));
@@ -430,7 +440,12 @@ pub(crate) fn refine<P: Plane>(
             {
                 under += 1;
                 if let Some(at) = plane.place(brep, face, &uv, centre) {
-                    circumcentres.push(at);
+                    angle_only.push(AngleBad {
+                        t: *t,
+                        corners,
+                        centre,
+                        at,
+                    });
                 }
             }
         }
@@ -443,6 +458,35 @@ pub(crate) fn refine<P: Plane>(
                 return Ok(());
             }
             last_under = under;
+        }
+        // The circumcentres to insert; a triangle that asks for a piece, or whose piece is refused, has none.
+        let mut circumcentres: Vec<[f64; 2]> = Vec::new();
+        let mut asked = false;
+        for a in &angle_only {
+            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let sides = piece_sides(cdt, a.t, &a.corners, node_of);
+            match choose_piece(&sides, a.centre, outside) {
+                None => circumcentres.push(a.at),
+                Some(piece) => {
+                    let pos = cache.positions();
+                    let chord = (0..3)
+                        .map(|k| (xyz(pos[piece[0]])[k] - xyz(pos[piece[1]])[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    if cache.is_refused(piece) {
+                        continue;
+                    }
+                    if chord < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
+                        cache.refuse(piece);
+                    } else {
+                        cache.ask(piece);
+                        asked = true;
+                    }
+                }
+            }
+        }
+        if asked {
+            return Ok(());
         }
         let before = cdt.num_vertices();
         let chord_bad = !bad.is_empty();
@@ -532,6 +576,85 @@ pub(crate) fn size<P: Plane>(
     let first = node_of.len();
     plane.lift_new(brep, face, cdt, node_of, cache)?;
     Ok(node_of.len() - first)
+}
+
+/// A kept triangle bad by angle only, with its 3D circumcentre and that point's CDT position ([`Plane::place`]).
+struct AngleBad {
+    t: [usize; 3],
+    corners: [[f64; 3]; 3],
+    centre: [f64; 3],
+    at: [f64; 2],
+}
+
+/// A side of a triangle that is a boundary piece: its key ([`crate::edges::piece_key`]) and its two end points in 3D.
+pub(crate) struct Side {
+    pub(crate) piece: [usize; 2],
+    pub(crate) p: [f64; 3],
+    pub(crate) q: [f64; 3],
+}
+
+/// The sides of triangle `t` that are constraint edges of `cdt` (the boundary pieces), as [`Side`]s; one whose end
+/// nodes are equal (a pole's singular segment) is never asked for, so it is left out.
+fn piece_sides(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3], node_of: &[usize]) -> Vec<Side> {
+    let mut out = Vec::new();
+    for j in 0..3 {
+        let k = (j + 1) % 3;
+        let (a, b) = (
+            FixedVertexHandle::from_index(t[j]),
+            FixedVertexHandle::from_index(t[k]),
+        );
+        let Some(e) = cdt.get_edge_from_neighbors(a, b) else {
+            continue;
+        };
+        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
+            continue;
+        }
+        let (na, nb) = (node_of[t[j]], node_of[t[k]]);
+        if na != nb {
+            out.push(Side {
+                piece: crate::edges::piece_key(na, nb),
+                p: corners[j],
+                q: corners[k],
+            });
+        }
+    }
+    out
+}
+
+/// The boundary piece a triangle with the 3D circumcentre `c` asks to have split, or `None` (spec E4-05, step 6,
+/// "Boundary-piece split"): among `sides`, the piece whose diametral sphere (diameter its chord) holds `c` deepest,
+/// least squared distance from the sphere's centre over its squared radius, whether `c` lands in the face or outside
+/// it; else, when `c` is `outside` the face, the side nearest `c` (3D distance to the segment); else none, and `c` is
+/// inserted as any circumcentre.
+///
+/// Both tests are metric ones on `c`, itself a rounded point of `Surface::invert` or a chart lift, not topological
+/// decisions on exact input, and `rumi-predicates` has no diametral-sphere predicate: they are plain float tests.
+pub(crate) fn choose_piece(sides: &[Side], c: [f64; 3], outside: bool) -> Option<[usize; 2]> {
+    let mut deepest: Option<(f64, [usize; 2])> = None;
+    let mut nearest: Option<(f64, [usize; 2])> = None;
+    for s in sides {
+        let mid = [0, 1, 2].map(|k| 0.5 * (s.p[k] + s.q[k]));
+        let r2 = (0..3).map(|k| (s.p[k] - s.q[k]).powi(2)).sum::<f64>() / 4.0;
+        let d2 = (0..3).map(|k| (c[k] - mid[k]).powi(2)).sum::<f64>();
+        if d2 < r2 && deepest.is_none_or(|d| d2 / r2 < d.0) {
+            deepest = Some((d2 / r2, s.piece));
+        }
+        let pq = [0, 1, 2].map(|k| s.q[k] - s.p[k]);
+        let pc = [0, 1, 2].map(|k| c[k] - s.p[k]);
+        let len2 = pq.iter().map(|x| x * x).sum::<f64>();
+        let along = if len2 > 0.0 {
+            ((0..3).map(|k| pq[k] * pc[k]).sum::<f64>() / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let dist2 = (0..3).map(|k| (pc[k] - along * pq[k]).powi(2)).sum::<f64>();
+        if nearest.is_none_or(|n| dist2 < n.0) {
+            nearest = Some((dist2, s.piece));
+        }
+    }
+    deepest
+        .or(nearest.filter(|_| outside))
+        .map(|(_, piece)| piece)
 }
 
 /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
@@ -1264,13 +1387,22 @@ mod tests {
             "a circumcentre on a constraint edge was inserted"
         );
         // Moving the centre to (11, 10) makes the bottom triangle acute with a smallest angle of 42.3 degrees, under
-        // the floor, and its circumcentre is inside the square: it is inserted.
+        // the floor, and its circumcentre (10, 0.05) is inside the square. It is also inside the diametral circle of the
+        // bottom piece (its apex angle is 89 degrees, in (45, 135)), so the spec as amended (step 6, "Boundary-piece
+        // split") splits the piece in place of inserting the circumcentre: nothing is inserted, and every piece whose
+        // triangle is under the floor is asked for. (This assertion was `cdt.num_vertices() > 5` before the split; the
+        // interior circumcentre that is inserted is case (2) below.)
         let tri = [[0., 0.], [20., 0.], [20., 20.], [0., 20.], [11., 10.]];
         let (mut cache, mut cdt, mut node_of) = flat(&tri, &p);
         refine(&brep, f, &mut cdt, Flat, &mut node_of, 4, &mut cache, &p).unwrap();
+        assert_eq!(
+            cdt.num_vertices(),
+            5,
+            "an encroaching circumcentre was inserted"
+        );
         assert!(
-            cdt.num_vertices() > 5,
-            "an interior circumcentre was not inserted"
+            cache.take_asks().contains(&[0, 1]),
+            "the bottom piece was not asked for"
         );
         // (2)
         let p = loose(20.0);
@@ -1295,6 +1427,218 @@ mod tests {
                 .iter()
                 .any(|f| (0..3).all(|k| (f[k] - q[k]).abs() < 1e-3 + tol)),
             "first inserted {q:?} is no circumcentre's foot among {first_feet:?}"
+        );
+    }
+
+    /// The solid of `fixtures/step/triplet.step` the O2 acceptance test calls the barrel (solid 0).
+    fn barrel() -> (Brep, rumi_brep::SolidId) {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/triplet.step");
+        let bytes = std::fs::read(&path).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = model.solids.into_iter().next().unwrap().brep;
+        let solid = brep.solid_ids().next().unwrap();
+        (brep, solid)
+    }
+
+    fn barrel_params() -> Params {
+        Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(1.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        }
+    }
+
+    #[test]
+    fn encroached_piece_splits_in_both_faces() {
+        // oracle: property spec E4-05 as amended, step 6's boundary-piece split: the barrel at 20 degrees has pieces whose
+        // diametral sphere holds a bad triangle's circumcentre (#2377: 4 splits clear its two triangles over 2.5); each
+        // split piece's midpoint node is a corner of triangles of both faces of its edge (two tags), no triangle still
+        // uses the old piece, and every edge of the mesh is shared by exactly two triangles.
+        let (brep, solid) = barrel();
+        let (m, report) = crate::mesh_with_report(&brep, solid, &barrel_params()).unwrap();
+        assert!(!report.pieces.is_empty(), "no piece was split: {report:?}");
+        assert!(report.rounds > 1, "{report:?}");
+        let mut uses: std::collections::BTreeMap<[usize; 2], usize> = Default::default();
+        let mut tags_at: std::collections::BTreeMap<usize, std::collections::BTreeSet<&str>> =
+            Default::default();
+        for (tag, tris) in &m.boundary {
+            for t in tris {
+                for j in 0..3 {
+                    let (a, b) = (t[j], t[(j + 1) % 3]);
+                    *uses.entry([a.min(b), a.max(b)]).or_default() += 1;
+                    tags_at.entry(a).or_default().insert(tag);
+                }
+            }
+        }
+        assert!(
+            uses.values().all(|&n| n == 2),
+            "the surface is not watertight"
+        );
+        for p in &report.pieces {
+            assert!(
+                !uses.contains_key(&p.ends),
+                "a triangle still uses the old piece {:?}",
+                p.ends
+            );
+            let tags = tags_at
+                .get(&p.node)
+                .unwrap_or_else(|| panic!("node {} is in no triangle", p.node));
+            assert!(
+                tags.len() >= 2,
+                "the midpoint {} is in faces {tags:?} only",
+                p.node
+            );
+        }
+        assert_eq!(report.refused, 0);
+    }
+
+    #[test]
+    fn a_cap_of_one_on_the_barrel_at_20_degrees_is_failed_naming_the_face_and_the_cap() {
+        // oracle: spec E4-05 step 6 "Termination": a round past the cap that still has asks is
+        // `Failed { what: "mesh-surf face", detail: "face <i> still asks to split a boundary piece after the round cap of <cap>" }`.
+        // The barrel at 20 degrees asks in round 1 (the test above), so a cap of 1 stops it there.
+        let (brep, solid) = barrel();
+        let err = crate::mesh_capped(&brep, solid, &barrel_params(), 1).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { what: "mesh-surf face", detail }
+                if detail.starts_with("face ")
+                    && detail.contains("still asks to split a boundary piece after the round cap of 1")),
+            "{err:?}"
+        );
+    }
+
+    fn side(piece: [usize; 2], p: [f64; 3], q: [f64; 3]) -> super::Side {
+        super::Side { piece, p, q }
+    }
+
+    #[test]
+    fn a_circumcentre_picks_the_deepest_sphere_else_the_nearest_piece_outside_else_none() {
+        // oracle: closed form (spec E4-05, step 6, "Boundary-piece split"). Side A runs (0,0,0) to (2,0,0): its
+        // diametral sphere has centre (1,0,0) and radius 1. Side B runs (2,0,0) to (2,2,0): centre (2,1,0), radius 1.
+        let a = side([0, 1], [0., 0., 0.], [2., 0., 0.]);
+        let b = side([1, 2], [2., 0., 0.], [2., 2., 0.]);
+        let sides = [a, b];
+        // (1.9, 0.4, 0): squared distance .97 from A's centre and .37 from B's, both inside: the deeper, B, whether the
+        // point lands in the face or outside it.
+        for outside in [false, true] {
+            assert_eq!(choose_piece(&sides, [1.9, 0.4, 0.], outside), Some([1, 2]));
+        }
+        // (1.0, -3.0, 0): in no sphere. Outside the face, A is the nearest (distance 3 against B's 3.16); inside it,
+        // the circumcentre is inserted as any other, so no piece is asked for.
+        assert_eq!(choose_piece(&sides, [1., -3., 0.], true), Some([0, 1]));
+        assert_eq!(choose_piece(&sides, [1., -3., 0.], false), None);
+        // A triangle with no boundary side asks for nothing.
+        assert_eq!(choose_piece(&[], [1., 0., 0.], true), None);
+    }
+
+    #[test]
+    fn a_piece_under_the_smallest_is_refused_and_a_longer_one_is_asked_for() {
+        // oracle: closed form. The obtuse triangle (0,0), (w,0), (w/2, w/5) on the plane z = 0 has its smallest angle
+        // atan(2/5) = 21.8 degrees, under the 30 degree floor, and its circumcentre (w/2, -0.52 w) is outside it, in no
+        // diametral sphere (the base's has radius w/2), so the nearest piece is the base. At w = 0.0005 mm it is under
+        // `MESH_MIN_PIECE` (1e-3): refused, nothing asked for, nothing inserted, and `refine` returns. At w = 0.05 mm
+        // the base is asked for.
+        let (brep, f) = cylinder_face();
+        let floor = Params {
+            chord: DistTol::new(Length::new(10.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(30f64.to_radians()),
+            }),
+        };
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let triangle = |w: f64| {
+            let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &floor);
+            let mut cdt = Cdt::new();
+            let mut node_of = Vec::new();
+            let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, w / 5.0]]
+                .iter()
+                .map(|c| {
+                    node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                    insert_uv(&mut cdt, c[0], c[1]).unwrap()
+                })
+                .collect();
+            for k in 0..3 {
+                cdt.add_constraint(hs[k], hs[(k + 1) % 3]);
+            }
+            refine(
+                &brep,
+                f,
+                &mut cdt,
+                Flat,
+                &mut node_of,
+                3,
+                &mut cache,
+                &floor,
+            )
+            .unwrap();
+            assert_eq!(cdt.num_vertices(), 3, "a vertex was inserted at w = {w}");
+            cache
+        };
+        let mut short = triangle(0.0005);
+        assert_eq!(short.refused(), 1);
+        assert!(short.is_refused([0, 1]));
+        assert!(!short.has_asks());
+        assert!(short.take_asks().is_empty());
+        let mut long = triangle(0.05);
+        assert_eq!(long.refused(), 0);
+        assert_eq!(
+            long.take_asks().into_iter().collect::<Vec<_>>(),
+            vec![[0, 1]]
         );
     }
 }

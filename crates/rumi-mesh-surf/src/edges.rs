@@ -40,6 +40,18 @@ pub struct EdgeCache<'a> {
     vertex_nodes: BTreeMap<VertexId, usize>,
     positions: Vec<Point3>,
     samples: BTreeMap<EdgeId, EdgeSamples>,
+    /// The boundary pieces (end nodes, smaller first) a face's step 6 asked to have split and nobody has split yet.
+    asks: BTreeSet<[usize; 2]>,
+    /// The boundary pieces too short to split (`MESH_MIN_PIECE`): never asked for again.
+    refused: BTreeSet<[usize; 2]>,
+}
+
+/// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
+const SPLIT_CHORDS: usize = 200;
+
+/// The key of the boundary piece between nodes `a` and `b`: its end nodes, the smaller first.
+pub(crate) fn piece_key(a: usize, b: usize) -> [usize; 2] {
+    [a.min(b), a.max(b)]
 }
 
 impl<'a> EdgeCache<'a> {
@@ -65,6 +77,8 @@ impl<'a> EdgeCache<'a> {
             vertex_nodes,
             positions,
             samples: BTreeMap::new(),
+            asks: BTreeSet::new(),
+            refused: BTreeSet::new(),
         }
     }
 
@@ -84,6 +98,127 @@ impl<'a> EdgeCache<'a> {
     pub fn add_node(&mut self, p: Point3) -> usize {
         self.positions.push(p);
         self.positions.len() - 1
+    }
+
+    /// Records that a face's step 6 asks to have the boundary piece `piece` (end nodes, see [`piece_key`]) split.
+    pub(crate) fn ask(&mut self, piece: [usize; 2]) {
+        self.asks.insert(piece);
+    }
+
+    /// True when a piece has been asked for and not yet taken by [`Self::take_asks`].
+    pub(crate) fn has_asks(&self) -> bool {
+        !self.asks.is_empty()
+    }
+
+    /// The pieces asked for since the last call, each once however often it was asked.
+    pub(crate) fn take_asks(&mut self) -> BTreeSet<[usize; 2]> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// Records that the piece `piece` is too short to split: it is never asked for again.
+    pub(crate) fn refuse(&mut self, piece: [usize; 2]) {
+        self.refused.insert(piece);
+    }
+
+    /// True when `piece` was refused as too short.
+    pub(crate) fn is_refused(&self, piece: [usize; 2]) -> bool {
+        self.refused.contains(&piece)
+    }
+
+    /// The number of distinct pieces refused as too short so far (not an error: spec E4-05, step 6).
+    pub fn refused(&self) -> usize {
+        self.refused.len()
+    }
+
+    /// Splits the boundary piece whose end nodes are `piece` at its arc-length midpoint on the edge's curve (read off a
+    /// polyline of 200 chords between its two parameters): the new parameter, point and node join the edge's samples,
+    /// so every face of the edge sees them. Pieces of other edges (or of one closed edge) with the same two end nodes
+    /// are split too, each at its own midpoint; the pair does not say which was meant. Returns each split edge and its
+    /// new node.
+    ///
+    /// # Errors
+    /// `Error::Failed` when no piece joins the two nodes or a curve cannot be evaluated.
+    pub(crate) fn split_piece(&mut self, piece: [usize; 2]) -> Result<Vec<(EdgeId, usize)>, Error> {
+        let mut found: Vec<(EdgeId, usize)> = Vec::new();
+        for (&e, s) in &self.samples {
+            for (i, w) in s.nodes.windows(2).enumerate() {
+                if piece_key(w[0], w[1]) == piece {
+                    found.push((e, i));
+                }
+            }
+        }
+        if found.is_empty() {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!(
+                    "no boundary piece joins nodes {} and {}",
+                    piece[0], piece[1]
+                ),
+            });
+        }
+        // The later piece of one edge first, so an insertion does not move the index of the next.
+        let mut out = Vec::with_capacity(found.len());
+        for &(e, i) in found.iter().rev() {
+            out.push((e, self.split_at(e, i)?));
+        }
+        Ok(out)
+    }
+
+    /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
+    fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
+        let brep = self.brep;
+        let curve = brep.curve3d(brep.edge(edge).curve);
+        let fail = |detail: String| Error::Failed {
+            what: "mesh-surf edge",
+            detail: format!("edge {}: {detail}", edge.index()),
+        };
+        let eval = |t: f64| {
+            curve
+                .evaluate(Param::new(t))
+                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
+                .map_err(|err| fail(format!("curve: {err}")))
+        };
+        let (ta, tb) = {
+            let s = &self.samples[&edge];
+            (s.params[i].value(), s.params[i + 1].value())
+        };
+        let at = |k: usize| ta + (tb - ta) * k as f64 / SPLIT_CHORDS as f64;
+        let mut cum = Vec::with_capacity(SPLIT_CHORDS + 1);
+        cum.push(0.0_f64);
+        let mut prev = eval(at(0))?;
+        for k in 1..=SPLIT_CHORDS {
+            let q = eval(at(k))?;
+            let d: f64 = (0..3).map(|c| (q[c] - prev[c]).powi(2)).sum::<f64>().sqrt();
+            cum.push(cum[k - 1] + d);
+            prev = q;
+        }
+        let want = cum[SPLIT_CHORDS] / 2.0;
+        let j = cum.partition_point(|&c| c < want).clamp(1, SPLIT_CHORDS);
+        let span = cum[j] - cum[j - 1];
+        let f = if span > 0.0 {
+            (want - cum[j - 1]) / span
+        } else {
+            0.5
+        };
+        let t = ta + (tb - ta) * ((j - 1) as f64 + f) / SPLIT_CHORDS as f64;
+        if !(t.is_finite() && t > ta.min(tb) && t < ta.max(tb)) {
+            return Err(fail(format!(
+                "the midpoint parameter {t} of [{ta}, {tb}] is not inside it"
+            )));
+        }
+        let [x, y, z] = eval(t)?;
+        let p = Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        self.positions.push(p);
+        let node = self.positions.len() - 1;
+        let s = self.samples.get_mut(&edge).expect("the edge was sampled");
+        s.params.insert(i + 1, Param::new(t));
+        s.points.insert(i + 1, p);
+        s.nodes.insert(i + 1, node);
+        Ok(node)
     }
 
     /// The samples of `edge`, made on first use and cached.

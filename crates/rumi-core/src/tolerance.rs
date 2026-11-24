@@ -169,6 +169,14 @@ pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 /// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
 pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 
+/// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
+/// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
+/// (distance). Ten times under `MESH_CHORD`, so a piece it spares is far under any sag the mesh is held to, and
+/// three decades over `COINCIDENT`, so each half of a piece it splits (at least 5e-4 mm) cannot put two nodes
+/// within `COINCIDENT` of each other (`Check::SURFACE`). It is a guard, not a tuned value: #2377 refused no piece
+/// on hex, barrel, lens 1 or Cooke Lens 1.
+pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
+
 /// The planarize snap of boundary recovery (spec E4-07, step 1): the largest spread of one coordinate over the
 /// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
 /// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about

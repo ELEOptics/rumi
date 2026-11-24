@@ -19,7 +19,7 @@ use rumi_brep::{Brep, FaceId};
 use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh::SurfaceMesh;
-use rumi_mesh_surf::{Params, Sizing, mesh};
+use rumi_mesh_surf::{Params, Sizing, mesh_with_report};
 use rumi_mesh_tet::recover;
 use rumi_validate::{BrepChecks, Validate};
 
@@ -84,8 +84,13 @@ fn read_sized(stem: &str, h: f64) -> Vec<(Brep, SurfaceMesh)> {
         .enumerate()
         .map(|(k, s)| {
             let solid = s.brep.solid_ids().next().unwrap();
-            let m =
-                mesh(&s.brep, solid, &params).unwrap_or_else(|e| panic!("{stem} solid {k}: {e}"));
+            let (m, split) = mesh_with_report(&s.brep, solid, &params)
+                .unwrap_or_else(|e| panic!("{stem} solid {k}: {e}"));
+            // A refused piece is no `Err`, so the `unwrap` above does not check it (spec E4-05, step 6, "Smallest piece").
+            assert_eq!(
+                split.refused, 0,
+                "{stem} solid {k}: a boundary piece was refused as too short"
+            );
             (s.brep, m)
         })
         .collect()
