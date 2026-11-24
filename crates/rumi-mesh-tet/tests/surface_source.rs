@@ -189,7 +189,6 @@ fn is_sized_and_recovers(name: &str, brep: &Brep, s: &SurfaceMesh, h: f64, gmsh:
 
 // oracle: property spec E4-05 as amended (radius-edge bound, chord, `h`); fixture doc 14's Gmsh 4.15.2 surface nodes (230)
 #[test]
-#[ignore = "#2359: step 5/6 sizing is not in yet (spec E4-05 as amended; unskipped by the O1 item)"]
 fn hex_prism_surface_is_sized_and_recovers() {
     let solids = read_sized("hex_prism", 5.0);
     assert_eq!(solids.len(), 1, "hex_prism: solid count");
