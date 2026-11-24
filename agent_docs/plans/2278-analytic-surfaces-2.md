@@ -251,3 +251,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-23 headless: backlog #2405 into M1 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-23 #2407 (user): accept
 - 2026-11-23 CR #2403 (user, #2407): accept; its fix is #2408 (spec E3-06 names the face for one-height circles only, the surface for every other seamless face) in M1, After none; the user approves on the issue, then review M1 runs again.
+- 2026-11-24 #2409 (user): accept
