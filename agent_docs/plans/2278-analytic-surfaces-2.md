@@ -257,3 +257,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-24 headless: review M1 round 3, 0 blocking; backlog #2412 into M1, the `LoopNotClosed` rustdoc #2405 wrote (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-24 headless: review M1 round 4, 0 blocking; backlog #2413 into M1, the `LoopNotClosed` rustdoc #2412 wrote (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-24 headless: review M1 round 5 (code-reviewer): 0 blocking, nothing pulled in; M1 ticked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-24 #2425 (user): amend b
