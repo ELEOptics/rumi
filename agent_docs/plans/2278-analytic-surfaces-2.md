@@ -243,3 +243,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-23 headless: backlog #2396 into M1, After #2395, which also edits `pcurve.rs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-23 #2398 (user): accept
 - 2026-11-23 CR #2388 (user, #2398): accept; its fix is #2401 (spec E3-06's one-height refusal, both `LoopNotClosed` sources and the named-paragraph citations) in M1, After none.
+- 2026-11-23 #2402 (user): approve
