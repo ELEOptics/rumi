@@ -328,6 +328,49 @@ impl std::ops::Deref for LiftedLoop {
     }
 }
 
+/// The `(u, height)` anchors of a lifted trim at `s = k / LIFT_INTERVALS`, `u` unwrapped along the trim. A
+/// sample on the frame's axis (within the trim's tolerance, a pole) takes the angle of its neighbour on the same
+/// edge, the previous sample's, else the next one's, so a meridian keeps its own angle to the pole.
+fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>, Error> {
+    let tau = std::f64::consts::TAU;
+    let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
+    let (x, z) = (c(frame.x_axis), c(frame.z_axis));
+    let y = [
+        z[1] * x[2] - z[2] * x[1],
+        z[2] * x[0] - z[0] * x[2],
+        z[0] * x[1] - z[1] * x[0],
+    ];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let o = frame.origin;
+    let tol = trim.tolerance.value();
+    let mut raw: Vec<(Option<f64>, f64)> = Vec::with_capacity(LIFT_INTERVALS + 1);
+    for k in 0..=LIFT_INTERVALS {
+        let p = edge_at(trim, k as f64 / LIFT_INTERVALS as f64)?;
+        let d = [
+            p.x.value() - o.x.value(),
+            p.y.value() - o.y.value(),
+            p.z.value() - o.z.value(),
+        ];
+        // A sample on the axis (a pole) has no angle of its own.
+        let angle = (dot(d, x).hypot(dot(d, y)) > tol).then(|| dot(d, y).atan2(dot(d, x)));
+        raw.push((angle, dot(d, z)));
+    }
+    let mut prev = raw.iter().find_map(|r| r.0).ok_or_else(|| {
+        nurbs(format!(
+            "every sample of edge {} on face {} is on the axis",
+            trim.edge_id, trim.face
+        ))
+    })?;
+    let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(raw.len());
+    for (angle, h) in raw {
+        let mut u = angle.unwrap_or(prev);
+        u += tau * ((prev - u) / tau).round();
+        prev = u;
+        anchors.push([u, h]);
+    }
+    Ok(anchors)
+}
+
 /// The lifted curves of one file loop on a cylinder, in loop order (spec E3-06, "Pcurves": the period by
 /// continuity and the integer test). The first trim starts at the whole period of `u` nearest `u0`, each
 /// later one where the previous ended. The loop's turns, the sum of its trims' changes in `u` in periods,
@@ -349,29 +392,7 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
             });
         };
         radius = r.value();
-        let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
-        let (x, z) = (c(frame.x_axis), c(frame.z_axis));
-        let y = [
-            z[1] * x[2] - z[2] * x[1],
-            z[2] * x[0] - z[0] * x[2],
-            z[0] * x[1] - z[1] * x[0],
-        ];
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let o = frame.origin;
-        let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(LIFT_INTERVALS + 1);
-        for k in 0..=LIFT_INTERVALS {
-            let p = edge_at(trim, k as f64 / LIFT_INTERVALS as f64)?;
-            let d = [
-                p.x.value() - o.x.value(),
-                p.y.value() - o.y.value(),
-                p.z.value() - o.z.value(),
-            ];
-            let mut u = dot(d, y).atan2(dot(d, x));
-            if let Some(prev) = anchors.last() {
-                u += tau * ((prev[0] - u) / tau).round();
-            }
-            anchors.push([u, dot(d, z)]);
-        }
+        let anchors = lift_anchors(trim, frame)?;
         let period = (at - anchors[0][0]) / tau;
         let period = period.round();
         let (first, last) = (anchors[0][0], anchors[LIFT_INTERVALS][0]);
@@ -1956,6 +1977,66 @@ mod tests {
                 );
             }
             other => panic!("expected LoopNotClosed, got {other:?}"),
+        }
+    }
+
+    /// Spec E3-06 "Pcurves" (the pole-sample rule): a meridian of a sphere to its pole keeps its own angle
+    /// there, not the `atan2(0, 0)` of the axis point.
+    #[test]
+    fn a_meridian_to_the_pole_keeps_its_angle() {
+        let phi: f64 = 0.7;
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let sphere_frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        // A chord of the meridian at angle phi, from the equator to the north pole at the axis exactly.
+        let half = std::f64::consts::FRAC_PI_2;
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(5.0 * phi.cos(), 5.0 * phi.sin(), 0.0), p3(0.0, 0.0, 5.0)],
+            None,
+        )
+        .unwrap();
+        let surf = Surface::sphere(
+            &sphere_frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(std::f64::consts::TAU)),
+            (Param::new(-half), Param::new(half)),
+        )
+        .unwrap();
+        let trim = Trim {
+            surface: &surf,
+            edge: &edge,
+            reversed: false,
+            tolerance: Length::new(TOL),
+            ceiling: Length::new(TOL),
+            face: 7,
+            edge_id: 9,
+        };
+        let anchors = lift_anchors(&trim, &sphere_frame).unwrap();
+        let curve = Curve2D::new_lifted(
+            edge.clone(),
+            edge.domain(),
+            false,
+            surf.analytic().unwrap().clone(),
+            (0, 0),
+            anchors
+                .iter()
+                .map(|q| (Param::new(q[0]), Param::new(q[1])))
+                .collect(),
+        )
+        .unwrap();
+        let (a, b) = curve.domain();
+        for s in [a, b] {
+            let u = curve.evaluate(s).unwrap().x.value();
+            assert!((u - phi).abs() < ROUND_OFF, "u {u} at {s:?}, want {phi}");
         }
     }
 }
