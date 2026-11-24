@@ -144,6 +144,13 @@ pub(crate) trait Plane {
         g: [f64; 3],
     ) -> Result<f64, Error>;
 
+    /// The CDT position of the 3D point `c`, the circumcentre of triangle `t` (spec E4-05, step 6, "3D-angle
+    /// rule"), or `None` when it has none. A uv face inverts `c` with `Surface::invert` seeded from the uv
+    /// centroid of `uv` (a uv that does not converge is `None`); a chart face projects `c` into its frame, and
+    /// [`Plane::lift_new`] lifts the vertex.
+    fn place(&self, brep: &Brep, face: FaceId, uv: &[[f64; 2]; 3], c: [f64; 3])
+    -> Option<[f64; 2]>;
+
     /// True when triangle `t` is too small to split: an edge below `min_edge` in uv (a chart face: below
     /// `COINCIDENT` in mm).
     fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool;
@@ -177,6 +184,15 @@ impl<P: Plane + ?Sized> Plane for &mut P {
         g: [f64; 3],
     ) -> Result<f64, Error> {
         (**self).miss(brep, face, uv, g)
+    }
+    fn place(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        c: [f64; 3],
+    ) -> Option<[f64; 2]> {
+        (**self).place(brep, face, uv, c)
     }
     fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
         (**self).tiny(cdt, t, min_edge)
@@ -232,6 +248,35 @@ impl Plane for UvScale {
             .map(|k| (xyz(s)[k] - g[k]).powi(2))
             .sum::<f64>()
             .sqrt())
+    }
+
+    fn place(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        c: [f64; 3],
+    ) -> Option<[f64; 2]> {
+        let f = brep.face(face);
+        let surface = brep.surface(f.surface);
+        let ((u0, _), (v0, _)) = surface.domains();
+        let periods = surface_periods(brep, f, "mesh-surf face").ok()?;
+        let mean = [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0);
+        let seed = wrap_period(periods, mean.map(Param::new), [u0, v0]);
+        let target = Point3 {
+            x: rumi_core::units::Length::new(c[0]),
+            y: rumi_core::units::Length::new(c[1]),
+            z: rumi_core::units::Length::new(c[2]),
+        };
+        let (u, v) = surface.invert(target, (seed[0], seed[1])).ok()?;
+        let mut at = [u.value(), v.value()];
+        // The CDT's uv is unwrapped in a closed direction: the copy of the inverted uv nearest the centroid.
+        for k in 0..2 {
+            if let Some(p) = periods[k] {
+                at[k] += p.value() * ((mean[k] - at[k]) / p.value()).round();
+            }
+        }
+        at.iter().all(|x| x.is_finite()).then(|| self.to_cdt(at))
     }
 
     fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
@@ -311,6 +356,10 @@ pub(crate) fn run<P: Plane>(
 /// from the surface ([`Plane::miss`]), or its corner normals differ by more than the angle. A corner
 /// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
 ///
+/// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
+/// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; the loop also ends when every
+/// bad triangle was skipped, or a round with no chord-bad triangle leaves the angle-bad count no lower.
+///
 /// The CDT is in `plane`'s coordinates; `uv` here is the surface's.
 ///
 /// `node_of` maps a CDT vertex index to its node in `cache`; a point inserted here gets a new node ([`Plane::lift_new`]). `boundary` is `node_of.len()` before the face added any point: the budget counts every
@@ -345,15 +394,22 @@ pub(crate) fn refine<P: Plane>(
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
         * (u1.value() - u0.value()).max(v1.value() - v0.value());
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
+    // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
+    let floor = params.sizing.map(|s| s.min_angle.value());
+    // The number of triangles under the floor in the last round that left no chord-bad triangle ("no lower").
+    let mut last_under = usize::MAX;
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
         let mut bad: Vec<[f64; 2]> = Vec::new();
+        // The CDT positions of the circumcentres of the triangles bad by angle only, and how many are bad.
+        let mut circumcentres: Vec<[f64; 2]> = Vec::new();
+        let mut under = 0usize;
         for t in &tris {
             let uv = t.map(|i| plane.corner_uv(cdt, i));
             let pos = cache.positions();
-            let g =
-                [0, 1, 2].map(|k| t.iter().map(|&i| xyz(pos[node_of[i]])[k]).sum::<f64>() / 3.0);
+            let corners = t.map(|i| xyz(pos[node_of[i]]));
+            let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
             let miss = plane.miss(brep, face, &uv, g)?;
             if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
                 bad.push(plane.centroid(cdt, *t, &uv));
@@ -368,13 +424,29 @@ pub(crate) fn refine<P: Plane>(
                         c[0], c[1], params.max_points_per_face
                     )));
                 }
+            } else if let Some(floor) = floor
+                && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)
+                && smallest < floor
+            {
+                under += 1;
+                if let Some(at) = plane.place(brep, face, &uv, centre) {
+                    circumcentres.push(at);
+                }
             }
         }
-        if bad.is_empty() {
+        if bad.is_empty() && under == 0 {
             return Ok(());
         }
+        if bad.is_empty() {
+            // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
+            if under >= last_under {
+                return Ok(());
+            }
+            last_under = under;
+        }
         let before = cdt.num_vertices();
-        for [x, y] in bad {
+        let chord_bad = !bad.is_empty();
+        for [x, y] in bad.into_iter().chain(circumcentres) {
             if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
             }
@@ -391,10 +463,14 @@ pub(crate) fn refine<P: Plane>(
             }
         }
         if cdt.num_vertices() == before {
-            return Err(fail(format!(
-                "no bad triangle can be split; over its insertion budget of {}",
-                params.max_points_per_face
-            )));
+            if chord_bad {
+                return Err(fail(format!(
+                    "no bad triangle can be split; over its insertion budget of {}",
+                    params.max_points_per_face
+                )));
+            }
+            // Every triangle under the floor was skipped (spec E4-05, step 6, "The loop's end").
+            return Ok(());
         }
         plane.lift_new(brep, face, cdt, node_of, cache)?;
     }
@@ -498,6 +574,34 @@ fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -
             sin.atan2(cos) > angle
         })
     })
+}
+
+/// The smallest angle, in radians, and the circumcentre of the 3D triangle `p`; `None` for a degenerate one
+/// (zero or non-finite area). The smallest angle is opposite the shortest side: `sin(angle) = shortest / (2 R)`
+/// with the circumradius `R = |ab| |ac| |bc| / (2 |ab x ac|)`; the circumcentre is
+/// `a + (|ac|^2 (n x ab) + |ab|^2 (ac x n)) / (2 |n|^2)` with `n = ab x ac` (Shewchuk 2002, Delaunay refinement).
+fn triangle_angle_and_circumcentre(p: [[f64; 3]; 3]) -> Option<(f64, [f64; 3])> {
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let len2 = |a: [f64; 3]| a.iter().map(|x| x * x).sum::<f64>();
+    let (ab, ac, bc) = (sub(p[1], p[0]), sub(p[2], p[0]), sub(p[2], p[1]));
+    let n = cross(ab, ac);
+    let nn = len2(n);
+    if nn == 0.0 || !nn.is_finite() {
+        return None;
+    }
+    let shortest = len2(ab).min(len2(ac)).min(len2(bc)).sqrt();
+    let radius = (len2(ab) * len2(ac) * len2(bc)).sqrt() / (2.0 * nn.sqrt());
+    let angle = (shortest / (2.0 * radius)).clamp(0.0, 1.0).asin();
+    let (x, y) = (cross(n, ab), cross(ac, n));
+    let centre = [0, 1, 2].map(|k| p[0][k] + (len2(ac) * x[k] + len2(ab) * y[k]) / (2.0 * nn));
+    Some((angle, centre))
 }
 
 #[cfg(test)]
@@ -1037,6 +1141,160 @@ mod tests {
                 if detail.contains(&format!("face {}", f.index()))
                     && detail.contains("insertion budget of 5")),
             "{err:?}"
+        );
+    }
+    #[test]
+    fn bad_by_angle_inserts_the_circumcentre() {
+        // oracle: closed form. On the cylinder r 100 the foot of a 3D point (x, y, z) is (100 (x, y) / |(x, y)|, z).
+        // The face is the 20 mm square patch (a 0.2 rad arc, 20 mm tall); chord and angle are loose, so a triangle is
+        // bad by the angle rule alone. (1) A centre point makes four right isosceles triangles (45 degrees) whose
+        // circumcentres are the midpoints of the four constraint edges: with the floor at 50 degrees every one is bad
+        // and none is inserted. (2) Two interior points, at (10.6, 4.3) and (13, 10.5) mm in the square, make one triangle of 19.8 degrees
+        // whose circumcentre is inside the face: with the floor at 20 degrees the first point inserted is its foot.
+        let (brep, f) = cylinder_face();
+        let loose = |floor_deg: f64| Params {
+            chord: DistTol::new(Length::new(10.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(floor_deg.to_radians()),
+            }),
+        };
+        let scale = UvScale::of_face(&brep, f, ([0.0, 0.0], [ARC, HEIGHT])).unwrap();
+        let surface = brep.surface(brep.face(f).surface);
+        // The ring's corners, then the interior points, in uv (u in arc length / RC).
+        let build = |interior: &[[f64; 2]], p: &Params| {
+            let corners = [[0.0, 0.0], [ARC, 0.0], [ARC, HEIGHT], [0.0, HEIGHT]];
+            let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), p);
+            let mut cdt = Cdt::new();
+            let mut node_of = Vec::new();
+            let mut hs = Vec::new();
+            for (k, c) in corners.iter().chain(interior).enumerate() {
+                let [x, y] = scale.to_cdt(*c);
+                node_of.push(
+                    cache.add_node(
+                        surface
+                            .evaluate(Param::new(c[0]), Param::new(c[1]))
+                            .unwrap(),
+                    ),
+                );
+                let h = insert_uv(&mut cdt, x, y).unwrap();
+                if k < 4 {
+                    hs.push(h);
+                }
+            }
+            for k in 0..4 {
+                cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+            }
+            (cache, cdt, node_of)
+        };
+        // (1) On a flat plane (a stand-in `Plane` whose CDT is the mm plane z = 0, so the circumcentres are exact).
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        // A 20 mm square with its centre: four right isosceles triangles (45 degrees) whose circumcentres are the
+        // midpoints of the four constraint edges. With the floor at 50 degrees every one is bad and none is inserted.
+        let flat = |pts: &[[f64; 2]], p: &Params| {
+            let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), p);
+            let mut cdt = Cdt::new();
+            let mut node_of = Vec::new();
+            let hs: Vec<_> = pts
+                .iter()
+                .map(|c| {
+                    node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                    insert_uv(&mut cdt, c[0], c[1]).unwrap()
+                })
+                .collect();
+            for k in 0..4 {
+                cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+            }
+            (cache, cdt, node_of)
+        };
+        let p = loose(50.0);
+        let square = [[0., 0.], [20., 0.], [20., 20.], [0., 20.], [10., 10.]];
+        let (mut cache, mut cdt, mut node_of) = flat(&square, &p);
+        assert_eq!(kept(&mut cdt).len(), 4);
+        refine(&brep, f, &mut cdt, Flat, &mut node_of, 4, &mut cache, &p).unwrap();
+        assert_eq!(
+            cdt.num_vertices(),
+            5,
+            "a circumcentre on a constraint edge was inserted"
+        );
+        // Moving the centre to (11, 10) makes the bottom triangle acute with a smallest angle of 42.3 degrees, under
+        // the floor, and its circumcentre is inside the square: it is inserted.
+        let tri = [[0., 0.], [20., 0.], [20., 20.], [0., 20.], [11., 10.]];
+        let (mut cache, mut cdt, mut node_of) = flat(&tri, &p);
+        refine(&brep, f, &mut cdt, Flat, &mut node_of, 4, &mut cache, &p).unwrap();
+        assert!(
+            cdt.num_vertices() > 5,
+            "an interior circumcentre was not inserted"
+        );
+        // (2)
+        let p = loose(20.0);
+        let (mut cache, mut cdt, mut node_of) = build(&[[10.6 / RC, 4.3], [13.0 / RC, 10.5]], &p);
+        let floor = 20f64.to_radians();
+        let first_feet: Vec<[f64; 3]> = kept(&mut cdt)
+            .iter()
+            .filter_map(|t| {
+                let c = t.map(|i| xyz(cache.positions()[node_of[i]]));
+                let (a, cc) = triangle_angle_and_circumcentre(c)?;
+                let r = cc[0].hypot(cc[1]);
+                (a < floor).then(|| [RC * cc[0] / r, RC * cc[1] / r, cc[2]])
+            })
+            .collect();
+        assert!(!first_feet.is_empty(), "no triangle is under the floor");
+        refine(&brep, f, &mut cdt, scale, &mut node_of, 4, &mut cache, &p).unwrap();
+        assert!(node_of.len() > 6, "nothing was inserted");
+        let q = xyz(cache.positions()[node_of[6]]);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            first_feet
+                .iter()
+                .any(|f| (0..3).all(|k| (f[k] - q[k]).abs() < 1e-3 + tol)),
+            "first inserted {q:?} is no circumcentre's foot among {first_feet:?}"
         );
     }
 }

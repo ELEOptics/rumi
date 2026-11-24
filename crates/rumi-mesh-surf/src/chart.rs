@@ -394,6 +394,11 @@ impl Plane for ChartPlane<'_> {
         Ok(closest_point(brep, face, point(g))?.distance.value())
     }
 
+    fn place(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], c: [f64; 3]) -> Option<[f64; 2]> {
+        let at = self.frame.project(c);
+        at.iter().all(|x| x.is_finite()).then_some(at)
+    }
+
     fn tiny(&self, cdt: &Cdt, t: [usize; 3], _: f64) -> bool {
         let p = t.map(|i| Self::xy(cdt, i));
         (0..3).any(|k| {
