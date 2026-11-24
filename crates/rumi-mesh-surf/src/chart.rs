@@ -577,7 +577,9 @@ mod tests {
         let dom = arc.domain();
         let c3 = b.add_curve3d(arc);
         let seam = b.add_edge(c3, dom, [va, vb]);
-        let end = |lat: f64| (lat.abs() - FRAC_PI_2).abs() < 1e-12;
+        let end = |lat: f64| {
+            (lat.abs() - FRAC_PI_2).abs() < rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
+        };
         let mut trims = Vec::new();
         for (lat, v, c2, rev) in [(lat0, va, c_bottom, false), (lat1, vb, c_top, true)] {
             if end(lat) {
@@ -730,7 +732,7 @@ mod tests {
             );
             let z = (R * R - xy[0] * xy[0] - xy[1] * xy[1]).sqrt();
             assert!(
-                (s.z.value() - z).abs() <= 1e-6,
+                (s.z.value() - z).abs() <= coincident,
                 "{xy:?}: z {} vs {z}",
                 s.z.value()
             );

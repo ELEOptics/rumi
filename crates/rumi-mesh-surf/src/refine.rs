@@ -1106,7 +1106,8 @@ mod tests {
         let [su, sv] = scale.to_cdt([1.0, 1.0]);
         // The patch is a rational quadratic arc, whose speed in u varies by under 1% from R.
         assert!(
-            (su / RC - 1.0).abs() < 0.01 && (sv - 1.0).abs() < 1e-9,
+            (su / RC - 1.0).abs() < rumi_core::tolerance::ROUNDED_3DP.ratio().value()
+                && (sv - 1.0).abs() < rumi_core::tolerance::NURBS_ORACLE.ratio().value(),
             "{su} {sv}"
         );
         // Fixed points inside the box, from a linear congruential sequence, plus the corners.
@@ -1160,7 +1161,7 @@ mod tests {
     /// The sag is a stand-in: `far` per triangle that has the new diagonal cd, `near` on every other.
     #[test]
     fn flip_past_the_chord_is_refused() {
-        const CHORD: f64 = 0.01;
+        let chord = rumi_core::tolerance::MESH_CHORD.length().value();
         let pts = [
             [-1.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -1174,7 +1175,7 @@ mod tests {
                    fixed: &[(usize, usize)],
                    sag: &mut dyn FnMut(&[usize; 3]) -> Option<f64>| {
             let fixed: HashSet<(usize, usize)> = fixed.iter().copied().collect();
-            flip_loop(tris, &fixed, &[0, 1, 2, 3], &|v| pts[v], sag, CHORD, 0).unwrap()
+            flip_loop(tris, &fixed, &[0, 1, 2, 3], &|v| pts[v], sag, chord, 0).unwrap()
         };
         let near = |_: &[usize; 3]| Some(0.001);
         // The longer diagonal case: a new triangle on the diagonal cd sags past the chord, so the edge is left.
@@ -1221,7 +1222,7 @@ mod tests {
             &nodes,
             &|v| pts[v],
             &mut { near },
-            CHORD,
+            chord,
             0,
         )
         .unwrap();
@@ -1419,7 +1420,10 @@ mod tests {
             let s = surface.evaluate(Param::new(u), Param::new(v)).unwrap();
             assert_eq!(xyz(q), xyz(s), "vertex {i}");
             let r = q.x.value().hypot(q.y.value());
-            assert!((r - RC).abs() < 1e-6, "vertex {i} at radius {r}");
+            assert!(
+                (r - RC).abs() < rumi_core::tolerance::COINCIDENT.length().value(),
+                "vertex {i} at radius {r}"
+            );
         }
         // spade's bound, in the scaled plane.
         let bound = 1.5 * 3f64.sqrt() / 4.0 * 25.0;
@@ -1428,7 +1432,10 @@ mod tests {
             let a = 0.5
                 * ((p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x))
                     .abs();
-            assert!(a <= bound * (1.0 + 1e-9), "area {a} over {bound}");
+            assert!(
+                a <= bound * (1.0 + rumi_core::tolerance::NURBS_ORACLE.ratio().value()),
+                "area {a} over {bound}"
+            );
         }
         // A second call has nothing to add.
         let again = size(
@@ -1689,7 +1696,8 @@ mod tests {
             cache.take_asks().contains(&[0, 1]),
             "the bottom piece was not asked for"
         );
-        // (2)
+        // (2) The expected feet come from `triangle_angle_and_circumcentre`, whose circumcentre and angle
+        // `circumcentre_of_a_closed_form_triangle` checks against closed forms.
         let p = loose(20.0);
         let (mut cache, mut cdt, mut node_of) = build(&[[10.6 / RC, 4.3], [13.0 / RC, 10.5]], &p);
         let floor = 20f64.to_radians();
@@ -1720,8 +1728,55 @@ mod tests {
         assert!(
             first_feet
                 .iter()
-                .any(|f| (0..3).all(|k| (f[k] - q[k]).abs() < 1e-3 + tol)),
+                .any(|f| (0..3).all(|k| (f[k] - q[k]).abs() < tol)),
             "first inserted {q:?} is no circumcentre's foot among {first_feet:?}"
+        );
+    }
+
+    #[test]
+    fn circumcentre_of_a_closed_form_triangle() {
+        // oracle: closed form. (1) The 3-4-5 right triangle (0,0,0), (4,0,0), (0,3,0): the circumcentre of a right
+        // triangle is the midpoint of the hypotenuse, (2, 1.5, 0), at R = 2.5 from each corner, and the smallest
+        // angle is opposite the side 3: asin(3/5). (2) The equilateral triangle (1,0,0), (0,1,0), (0,0,1), out of the
+        // coordinate planes: the circumcentre is the centroid (1/3, 1/3, 1/3) and every angle is pi/3.
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let angle_tol = rumi_core::tolerance::NURBS_ORACLE.ratio().value();
+        let dist =
+            |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+        let cases = [
+            (
+                [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 3.0, 0.0]],
+                [2.0, 1.5, 0.0],
+                2.5,
+                (3.0f64 / 5.0).asin(),
+            ),
+            (
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [1.0 / 3.0; 3],
+                (2.0f64 / 3.0).sqrt(),
+                std::f64::consts::FRAC_PI_3,
+            ),
+        ];
+        for (p, centre, radius, angle) in cases {
+            let (a, c) = triangle_angle_and_circumcentre(p).unwrap();
+            assert!(
+                dist(c, centre) < coincident,
+                "{p:?}: centre {c:?} vs {centre:?}"
+            );
+            for corner in p {
+                assert!(
+                    (dist(c, corner) - radius).abs() < coincident,
+                    "{p:?}: radius to {corner:?}"
+                );
+            }
+            assert!(
+                (a - angle).abs() < angle_tol * angle,
+                "{p:?}: angle {a} vs {angle}"
+            );
+        }
+        // A degenerate (collinear) triangle has none.
+        assert!(
+            triangle_angle_and_circumcentre([[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]).is_none()
         );
     }
 

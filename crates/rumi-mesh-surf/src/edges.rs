@@ -578,7 +578,11 @@ mod tests {
             for w in s.points.windows(2) {
                 let d = dist(&w[0], &w[1]);
                 assert!(d <= h, "h {h}: piece {d}");
-                assert!((d - 5.0 / pieces as f64).abs() < 1e-6, "h {h}: piece {d}");
+                assert!(
+                    (d - 5.0 / pieces as f64).abs()
+                        < rumi_core::tolerance::COINCIDENT.length().value(),
+                    "h {h}: piece {d}"
+                );
             }
         }
         // oracle: closed form. A circle of r 10 at the default chord (0.01 mm) and angle (0.3 rad): the least
@@ -596,7 +600,7 @@ mod tests {
                 // Equal arcs: each chord is 2 r sin(pi / n), to the polyline's accuracy.
                 let chord = 20.0 * (std::f64::consts::PI / pieces as f64).sin();
                 assert!(
-                    (d - chord).abs() < 1e-3 * arc,
+                    (d - chord).abs() < rumi_core::tolerance::ROUNDED_3DP.ratio().value() * arc,
                     "h {h}: piece {d} vs {chord}"
                 );
             }
