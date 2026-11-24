@@ -248,3 +248,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-23 #2402 (user): approve
 - 2026-11-23 headless: review M1 round 2, 2 blocking: stale-doc CR #2404 (README and `pcurve.rs` omit the polyline) accepted, not Core, its item #2406 in M1; CR #2403 (spec E3-06's seamless-face refusal id, Core) to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-23 headless: backlog #2405 into M1 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-23 #2407 (user): accept
