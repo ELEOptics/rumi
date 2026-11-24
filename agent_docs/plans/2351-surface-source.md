@@ -93,6 +93,7 @@ Demo: `cargo test -p rumi-mesh-tet --test surface_source hex_prism` is green, it
 | #2422 | Review M1 r1 (CR #2414, CR #2419, finding 7): `UvScale` holds the face's periods; the plane is passed `&mut`; an asking face returns at once | in place, because the periods are per face and the default path paid 3.8x for re-reading them; considered a cache in `surface_periods` (rumi-brep, outside) | `refine.rs`, `face.rs`, `chart.rs` | `refine.rs::uv_scale_reads_periods_once`, `face.rs::an_asking_face_returns_no_triangles` | #2359 |
 | #2423 | Review M1 r1 (CR #2415, CR #2416): M1's test tolerances from `rumi-core::tolerance`; a closed-form circumcentre test | forced (CLAUDE.md, tolerances in one place) | `refine.rs`, `edges.rs`, `chart.rs` (tests) | `refine.rs::circumcentre_of_a_closed_form_triangle` | #2422 |
 | #2424 | Review M1 r1 (CR #2417, CR #2418): `surface_source.rs`'s 2.5 comments and O2's ignore reason | forced (ADR-0011, a true ignore reason) | `surface_source.rs` | the gate | #2359 |
+| #2433 | Review M1 r2 (CR #2430, findings 3, 5, 6): `MESH_CHORD` in `a_delaunay_edge_is_not_flipped`; an asking chart face returns no triangles; an obtuse closed-form circumcentre; two comments | forced (CLAUDE.md, tolerances in one place; the review's pulled-in hardening) | `refine.rs`, `chart.rs` (tests, one comment), `surface_source.rs` (one comment) | `chart.rs::an_asking_chart_face_returns_no_triangles` | #2423, #2424 |
 
 ### M2: Curved inputs GitHub: `P2351 M2: Curved inputs`
 
@@ -142,3 +143,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 CR #2410 (orchestrator): accepted. #2387's Files add `face.rs` and `chart.rs`, one `refine::flip_pass` call each, because spade 2.15.1 has no public edge flip and both callers re-read the triangles with `refine::kept`, so a flip inside `refine::run` never reaches the mesh. Item count unchanged.
 - 2026-11-24 CR #2411 (user): accepted. Spec E4-05's flip pass adds the new-diagonal guard, the pass on CDT triangles with pole slivers excluded, and sized only (from #2387).
 - 2026-11-24 review M1 round 1: 6 blocking (CR #2414 to CR #2419, accepted by the orchestrator) and 3 backlog: finding 7 pulled into M1, #2420 and #2421 plain issues. Fixed by #2422, #2423 and #2424. M1 is now 21 items against 9 planned.
+- 2026-11-24 review M1 round 2: the six round-1 CRs resolved; 1 blocking (CR #2430, accepted by the orchestrator) and 5 backlog: findings 3, 5 and 6 pulled into M1 with CR #2430 as #2433, #2431 and #2432 plain issues. M1 is now 22 items against 9 planned.
