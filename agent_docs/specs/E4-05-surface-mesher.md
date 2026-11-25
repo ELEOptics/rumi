@@ -272,8 +272,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
        partial mesh. The cap is a kill signal, not an expected stop: #2377 reached it on no input. A face's insertion
        budget (e) is per triangulation and is spent again on each retriangulation; a face over it is `Failed` as before,
        in any round.
-     - **What this does not do.** Only a triangle that step 6 finds under `min_angle` and that has a circumcentre asks. A
-       piece whose diametral sphere holds a node that no under-floor triangle shares is not split (full Ruppert would):
+     - **What this does not do.** Only a triangle that step 6 finds bad (by chord, normal or angle: CR [#2449]) and that has a circumcentre asks. A
+       piece whose diametral sphere holds a node that no bad triangle shares is not split (full Ruppert would):
        #2377's barrel at 30 degrees has one such piece, and its Steiner point.
      The first draft did not split: it inserted an encroaching circumcentre if `OnFace` and left the corner at the piece's
      node under `min_angle`. #2377 measured that (and the split) on the two barrel triangles over 2.5 (2.64 and 2.52, each
@@ -317,7 +317,7 @@ Every interior edge of a face's triangulation is shared by two of its triangles.
 segment between consecutive samples of one edge, constrained in the CDT (`keep_constraint_edges`; spade never splits it),
 and the two faces that meet at the edge use the same sample list with the same node ids, in opposite directions. Step 6's
 piece split (sized only) changes that list, but in one place and for both faces (on a seam edge the one face, which reads the list in both
-directions: ADR-0050): the new node is in the list both read, and both faces are triangulated again against the new list before any triangle is kept, so no face keeps a triangle against
+directions: ADR-0050): the new node is in the list each reads, and the faces of the edge are triangulated again against the new list before any triangle is kept, so no face keeps a triangle against
 the old piece. A face never inserts a node on a boundary by itself (step 6d skips `OnEdge`). The pole sliver is the one
 place a segment is dropped, and its neighbours then share the surviving edge. Nodes that only a discarded triangulation
 used are in no triangle; step 8 drops them, so the mesh has no isolated node.
@@ -441,7 +441,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   When `sizing` is `Some`, `min_angle` is step 6's target, not a guarantee: a triangle stays under it where its
   circumcentre is skipped (`invert` does not converge, it lands in a face not live, in no kept triangle), where its
   boundary piece is refused as too short, and where the "no lower" stop fires. Grading and a full
-  Ruppert split (every encroached piece, whether or not an under-floor triangle asks) are out of scope.
+  Ruppert split (every encroached piece, whether or not a bad triangle asks) are out of scope.
 - Sized faces with a pole that the chart does not cover: more than one pole on a face, and a cap of 45 degrees or more
   (a hemisphere, a whole sphere). They are `NotImplemented`; an atlas of charts is a later item. A non-spherical pole
   and a cap between 18 and 45 degrees are accepted and untested.
