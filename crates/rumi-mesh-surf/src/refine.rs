@@ -341,6 +341,9 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// from the surface ([`Plane::miss`]), or its corner normals differ by more than the angle. A corner
 /// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
 ///
+/// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
+/// and split as the angle rule's below (CR #2449); where that skips it, the centroid is inserted.
+///
 /// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
 /// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; the loop also ends when every
 /// bad triangle was skipped, or a round with no chord-bad triangle leaves the angle-bad count no lower.
@@ -392,7 +395,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+        // Each chord- or normal-bad triangle's centroid, and (sized) its circumcentre with a CDT position.
         let mut bad: Vec<[f64; 2]> = Vec::new();
+        let mut chord_cc: Vec<(usize, AngleBad)> = Vec::new();
         // The triangles bad by angle only whose circumcentre has a CDT position, and how many are bad.
         let mut angle_only: Vec<AngleBad> = Vec::new();
         let mut under = 0usize;
@@ -404,6 +409,21 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let miss = plane.miss(brep, face, &uv, g)?;
             if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
                 bad.push(plane.centroid(cdt, *t, &uv));
+                // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
+                if floor.is_some()
+                    && let Some((_, centre)) = triangle_angle_and_circumcentre(corners)
+                    && let Some(at) = plane.place(brep, face, &uv, centre)
+                {
+                    chord_cc.push((
+                        bad.len() - 1,
+                        AngleBad {
+                            t: *t,
+                            corners,
+                            centre,
+                            at,
+                        },
+                    ));
+                }
                 if plane.tiny(cdt, *t, min_edge) {
                     let c = [
                         (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
@@ -443,26 +463,47 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         // The circumcentres to insert; a triangle that asks for a piece, or whose piece is refused, has none.
         let mut circumcentres: Vec<[f64; 2]> = Vec::new();
         let mut asked = false;
+        // A chord-bad triangle's circumcentre is placed, skipped and split as an angle-bad one's; where it is skipped
+        // (or its piece is refused) the centroid stays.
+        let ask_piece = |cache: &mut EdgeCache<'_>, piece: [usize; 2], asked: &mut bool| {
+            let pos = cache.positions();
+            let len = (0..3)
+                .map(|k| (xyz(pos[piece[0]])[k] - xyz(pos[piece[1]])[k]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            if cache.is_refused(piece) {
+                return false;
+            }
+            if len < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
+                cache.refuse(piece);
+                return false;
+            }
+            cache.ask(piece);
+            *asked = true;
+            true
+        };
+        let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
+        for (i, a) in &chord_cc {
+            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let sides = piece_sides(cdt, a.t, &a.corners, node_of);
+            match choose_piece(&sides, a.centre, outside) {
+                None => {
+                    if !outside {
+                        chord_circum[*i] = Some(a.at);
+                    }
+                }
+                Some(piece) => {
+                    ask_piece(cache, piece, &mut asked);
+                }
+            }
+        }
         for a in &angle_only {
             let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => circumcentres.push(a.at),
                 Some(piece) => {
-                    let pos = cache.positions();
-                    let chord = (0..3)
-                        .map(|k| (xyz(pos[piece[0]])[k] - xyz(pos[piece[1]])[k]).powi(2))
-                        .sum::<f64>()
-                        .sqrt();
-                    if cache.is_refused(piece) {
-                        continue;
-                    }
-                    if chord < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
-                        cache.refuse(piece);
-                    } else {
-                        cache.ask(piece);
-                        asked = true;
-                    }
+                    ask_piece(cache, piece, &mut asked);
                 }
             }
         }
@@ -471,7 +512,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         }
         let before = cdt.num_vertices();
         let chord_bad = !bad.is_empty();
-        for [x, y] in bad.into_iter().chain(circumcentres) {
+        // A chord-bad triangle gives its circumcentre where it has one, else its centroid.
+        let chord_points = bad
+            .iter()
+            .zip(&chord_circum)
+            .map(|(centroid, cc)| cc.unwrap_or(*centroid));
+        for [x, y] in chord_points.chain(circumcentres) {
             if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
             }
@@ -1734,6 +1780,118 @@ mod tests {
     }
 
     #[test]
+    fn sized_bad_by_chord_inserts_the_circumcentre() {
+        // oracle: closed form, on a flat stand-in `Plane` (the mm plane z = 0) whose chord read says "over the chord"
+        // only for a triangle whose 3D centroid is within 0.5 mm of (10, 10). The square (0,0)..(20,20) holds three
+        // interior points A (7, 8), B (13, 8), C (10, 14): the triangle ABC is the chord-bad one. Its circumcentre is
+        // on x = 10 at y with 9 + (y - 8)^2 = (14 - y)^2, so y = 10.25 (R about 4.0, 6 mm clear of every piece:
+        // inside no piece's sphere); its centroid is (10, 10). Sized, the first point inserted is the circumcentre.
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.05)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(1f64.to_radians()),
+            }),
+        };
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(if (g[0] - 10.0).hypot(g[1] - 10.0) < 0.5 {
+                    1.0
+                } else {
+                    0.0
+                })
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let pts = [
+            [0., 0.],
+            [20., 0.],
+            [20., 20.],
+            [0., 20.],
+            [7., 8.],
+            [13., 8.],
+            [10., 14.],
+        ];
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = pts
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        assert!(
+            kept(&mut cdt).iter().any(|t| sorted(*t) == [4, 5, 6]),
+            "ABC is not a triangle of the CDT"
+        );
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(node_of.len() > 7, "nothing was inserted");
+        let q = xyz(cache.positions()[node_of[7]]);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (q[0] - 10.0).abs() < tol && (q[1] - 10.25).abs() < tol,
+            "first inserted {q:?} is not the circumcentre (10, 10.25), the centroid is (10, 10)"
+        );
+    }
+
+    #[test]
     fn circumcentre_of_a_closed_form_triangle() {
         // oracle: closed form. (1) The 3-4-5 right triangle (0,0,0), (4,0,0), (0,3,0): the circumcentre of a right
         // triangle is the midpoint of the hypotenuse, (2, 1.5, 0), at R = 2.5 from each corner, and the smallest
@@ -1821,9 +1979,69 @@ mod tests {
         // oracle: property spec E4-05 as amended, step 6's boundary-piece split: the barrel at 20 degrees has pieces whose
         // diametral sphere holds a bad triangle's circumcentre (#2377: 4 splits clear its two triangles over 2.5); each
         // split piece's midpoint node is a corner of triangles of both faces of its edge (two tags), no triangle still
-        // uses the old piece, and every edge of the mesh is shared by exactly two triangles.
+        // uses the old piece, and every edge of the mesh is shared by exactly two triangles. ADR-0050: a piece on a
+        // seam edge (two `Seam` trims in one face) has that face's one tag; a piece on an edge between two faces
+        // has at least two. The edge is classified from the B-rep topology, never from the tag count.
         let (brep, solid) = barrel();
-        let (m, report) = crate::mesh_with_report(&brep, solid, &barrel_params()).unwrap();
+        let params = barrel_params();
+        let (m, report) = crate::mesh_with_report(&brep, solid, &params).unwrap();
+        let mut edges: Vec<rumi_brep::EdgeId> = Vec::new();
+        let mut verts: Vec<VertexId> = Vec::new();
+        for sh in brep.shells() {
+            for f in &sh.faces {
+                for l in &brep.face(*f).loops {
+                    for t in &brep.loop_(*l).trims {
+                        if let Some(e) = brep.trim(*t).edge
+                            && !edges.contains(&e)
+                        {
+                            edges.push(e);
+                            for v in brep.edge(e).vertices {
+                                if !verts.contains(&v) {
+                                    verts.push(v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut samples = EdgeCache::new(&brep, verts, &params);
+        // The seam face of a piece's edge (the edge nearest the piece's midpoint on the unsplit samples), if any.
+        let mut seam_face = |ends: [usize; 2]| -> Option<FaceId> {
+            let (a, b) = (xyz(m.nodes[ends[0]]), xyz(m.nodes[ends[1]]));
+            let mid = [0, 1, 2].map(|k| 0.5 * (a[k] + b[k]));
+            let mut best = (f64::MAX, edges[0]);
+            for &e in &edges {
+                for w in samples.samples(e).unwrap().points.windows(2) {
+                    let (u, v) = (xyz(w[0]), xyz(w[1]));
+                    let d = [0, 1, 2].map(|k| v[k] - u[k]);
+                    let l2: f64 = d.iter().map(|x| x * x).sum();
+                    let t = if l2 > 0.0 {
+                        ((0..3).map(|k| (mid[k] - u[k]) * d[k]).sum::<f64>() / l2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let dist = (0..3)
+                        .map(|k| (u[k] + t * d[k] - mid[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    if dist < best.0 {
+                        best = (dist, e);
+                    }
+                }
+            }
+            let trims = &brep.edge(best.1).trims;
+            let faces: Vec<FaceId> = trims
+                .iter()
+                .map(|t| brep.loop_(brep.trim(*t).loop_).face)
+                .collect();
+            (trims
+                .iter()
+                .all(|t| brep.trim(*t).kind == rumi_brep::TrimKind::Seam)
+                && faces.len() == 2
+                && faces[0] == faces[1])
+                .then_some(faces[0])
+        };
         assert!(!report.pieces.is_empty(), "no piece was split: {report:?}");
         assert!(report.rounds > 1, "{report:?}");
         let mut uses: std::collections::BTreeMap<[usize; 2], usize> = Default::default();
@@ -1851,11 +2069,26 @@ mod tests {
             let tags = tags_at
                 .get(&p.node)
                 .unwrap_or_else(|| panic!("node {} is in no triangle", p.node));
-            assert!(
-                tags.len() >= 2,
-                "the midpoint {} is in faces {tags:?} only",
-                p.node
-            );
+            if let Some(face) = seam_face(p.ends) {
+                // The mesh's tag for a face with none is `brep:<index>` (`lib.rs`).
+                let tag = brep
+                    .face(face)
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", face.index()));
+                let tag = tag.as_str();
+                assert!(
+                    tags.len() == 1 && tags.contains(tag),
+                    "the seam midpoint {} is in faces {tags:?}, not {tag} alone",
+                    p.node
+                );
+            } else {
+                assert!(
+                    tags.len() >= 2,
+                    "the midpoint {} is in faces {tags:?} only",
+                    p.node
+                );
+            }
         }
         assert_eq!(report.refused, 0);
     }
