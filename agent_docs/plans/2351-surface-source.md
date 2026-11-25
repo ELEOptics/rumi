@@ -151,3 +151,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 CR #2438 (user): O2 passes unskipped but takes 2283 s (38 min) in debug against 220 to 324 s in release; the user chose an optimised dev profile, measured first: added #2439 (spike) and #2440 (the profile, Core) ahead of #2361. M2 is now 3 items against 1 planned.
 - 2026-11-24 #2439 (user): profile (d), `[profile.dev] opt-level = 2` for the whole workspace (O2 1950 → 310 s, fixtures 1718 → 805 s; table on #2351); #2440 applies it.
 - 2026-11-24 review M2 round 1 (code-reviewer): 0 blocking, 2 backlog: finding 1 a plain issue (#2443); finding 2, #2439's full-`check.sh` leg was measured only for (d), by #2440 (19 min, green), since `check-immutable` needs a merge base the archive copies lack. M2 ticked.
+- 2026-11-24 M2 demo (user): go. M2 accepted (demo on #2363).
