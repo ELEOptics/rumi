@@ -95,7 +95,7 @@ Demo: `cargo test -p rumi-mesh-tet --test surface_source hex_prism` is green, it
 | #2424 | Review M1 r1 (CR #2417, CR #2418): `surface_source.rs`'s 2.5 comments and O2's ignore reason | forced (ADR-0011, a true ignore reason) | `surface_source.rs` | the gate | #2359 |
 | #2433 | Review M1 r2 (CR #2430, findings 3, 5, 6): `MESH_CHORD` in `a_delaunay_edge_is_not_flipped`; an asking chart face returns no triangles; an obtuse closed-form circumcentre; two comments | forced (CLAUDE.md, tolerances in one place; the review's pulled-in hardening) | `refine.rs`, `chart.rs` (tests, one comment), `surface_source.rs` (one comment) | `chart.rs::an_asking_chart_face_returns_no_triangles` | #2423, #2424 |
 
-### M2: Curved inputs GitHub: `P2351 M2: Curved inputs`
+### M2: Curved inputs ✅ done 2026-11-24 GitHub: `P2351 M2: Curved inputs`
 
 Demo: `cargo test --release -p rumi-mesh-tet --test surface_source` is green on all four inputs. Proves: O2
 
@@ -150,3 +150,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 course check M1 planned (user): continue. M1 accepted as built (demo on #2363). The course reviewer: the switch signal's first leg fired mid-M1 on barrel (#2376) and was answered by the boundary split (#2377, #2386); #2361 is the direct read on the curved inputs, and a failure there at a boundary triangle or a Steiner point goes to the user before items are added.
 - 2026-11-24 CR #2438 (user): O2 passes unskipped but takes 2283 s (38 min) in debug against 220 to 324 s in release; the user chose an optimised dev profile, measured first: added #2439 (spike) and #2440 (the profile, Core) ahead of #2361. M2 is now 3 items against 1 planned.
 - 2026-11-24 #2439 (user): profile (d), `[profile.dev] opt-level = 2` for the whole workspace (O2 1950 → 310 s, fixtures 1718 → 805 s; table on #2351); #2440 applies it.
+- 2026-11-24 review M2 round 1 (code-reviewer): 0 blocking, 2 backlog: finding 1 a plain issue (#2443); finding 2, #2439's full-`check.sh` leg was measured only for (d), by #2440 (19 min, green), since `check-immutable` needs a merge base the archive copies lack. M2 ticked.
