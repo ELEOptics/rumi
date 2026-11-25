@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use rumi_brep::{
     Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId, Widened,
 };
-use rumi_core::tolerance::{BAND_SPLIT, COINCIDENT, DistTol, KNOT_ROUND_OFF};
+use rumi_core::tolerance::{BAND_SPLIT, COINCIDENT, DistTol, KNOT_ROUND_OFF, POLE_TIE};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
 use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
 use rumi_predicates::{Orientation, orient3d};
@@ -787,9 +787,9 @@ struct EdgeInfo {
 /// An interval `(lo, hi)` of a surface parameter, in radians or mm.
 type Range = (f64, f64);
 
-/// The `(u, v)` box of a face on a cylinder: the full turn from `u0` in `u` (a surface takes one revolution at
-/// most), and in `v` the height range of its edges' samples (`vrange`) grown to cover every lifted pcurve at 65
-/// samples (spec E3-06, "Surface extent").
+/// The `(u, v)` box of a face on a periodic kind: the full turn from `u0` in `u` (a surface takes one revolution at
+/// most), and in `v` `vrange` (a torus's is empty: the samples' range sweeps past 2 pi) grown to cover every lifted
+/// pcurve at 65 samples (spec E3-06, "Surface extent").
 fn lifted_box(
     urange: (f64, f64),
     vrange: (f64, f64),
@@ -1210,6 +1210,21 @@ impl Solid<'_> {
                 .any(|p| quadric.lateral(*p) <= COINCIDENT.length().value())
         {
             quadric = quadric.at_apex();
+            // An edge end a rounding below the apex (within `COINCIDENT`) is a point of the face, and a lifted
+            // pcurve there has `v < 0`, which the apex patch does not evaluate: the apex moves down to it.
+            if let Shape::Cone(_, half) = quadric.shape {
+                let low = samples
+                    .iter()
+                    .map(|p| quadric.coords(*p)[1])
+                    .fold(0.0, f64::min);
+                if -low * half.value().tan().abs() <= COINCIDENT.length().value() {
+                    let f = &mut quadric.frame;
+                    let z = [f.z_axis.x, f.z_axis.y, f.z_axis.z];
+                    f.origin.x = Length::new(f.origin.x.value() + low * z[0].value());
+                    f.origin.y = Length::new(f.origin.y.value() + low * z[1].value());
+                    f.origin.z = Length::new(f.origin.z.value() + low * z[2].value());
+                }
+            }
         }
         let (surface, urange, vrange) = match quadric.shape {
             Shape::Plane => {
@@ -1236,8 +1251,10 @@ impl Solid<'_> {
             }
             _ => self.periodic_surface(id, sid, &quadric, &bounds, &samples)?,
         };
-        let lifted = matches!(quadric.shape, Shape::Cylinder(_));
-        let sface = (!lifted).then(|| self.b.add_surface(surface.clone()));
+        // The face box of a periodic kind is rebuilt from the lifted pcurves; a bound that went through
+        // `closed_seam_trims` keeps the patch from the edges' samples.
+        let cylinder = matches!(quadric.shape, Shape::Cylinder(_));
+        let mut rebuilt = quadric.shape != Shape::Plane;
 
         let mut loops = Vec::new();
         let mut all: Vec<Curve2D> = Vec::new();
@@ -1249,8 +1266,8 @@ impl Solid<'_> {
                 // segments would miss them: fit them as the closed B-spline annulus's are. A cylinder's are
                 // lifted instead, whatever their curve; rims that do not meet on the seam are refused naming
                 // the surface, as the fitted path refuses them.
-                if lifted {
-                    self.lifted_trims(id, &surface, urange.0, bound)
+                if cylinder {
+                    self.lifted_trims(id, &surface, urange.0, bound, !same_sense)
                         .map_err(|e| match e {
                             Error::LoopNotClosed { .. } => Error::Unsupported {
                                 entity: name_of(self.ix, sid)
@@ -1261,33 +1278,31 @@ impl Solid<'_> {
                             e => e,
                         })?
                 } else {
+                    rebuilt = false;
                     self.closed_seam_trims(id, sid, &surface, bound, false)?
                 }
             } else {
                 self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
             };
-            if lifted {
+            if rebuilt {
                 // `commit` takes the trims; the box is read from their pcurves first.
                 all.extend(built.iter().map(|b| b.pc.clone()));
             }
             let (ids, polygon) = self.commit(built)?;
             loops.push((bound.declared_outer, signed_area(&polygon), ids));
         }
-        let sface = match sface {
-            Some(s) => s,
-            None => {
-                let (u, v) = lifted_box(urange, vrange, &all)?;
-                let Shape::Cylinder(r) = quadric.shape else {
-                    unreachable!("only a cylinder is lifted")
-                };
-                let boxed = Surface::cylinder(
-                    &quadric.frame,
-                    r,
-                    (Param::new(u.0), Param::new(u.1)),
-                    (Length::new(v.0), Length::new(v.1)),
-                )?;
-                self.b.add_surface(boxed)
-            }
+        let sface = if rebuilt {
+            // A torus's `v` starts empty: the samples' range sweeps past 2 pi.
+            let seed = if matches!(quadric.shape, Shape::Torus(..)) {
+                (f64::INFINITY, f64::NEG_INFINITY)
+            } else {
+                vrange
+            };
+            let (u, v) = lifted_box(urange, seed, &all)?;
+            self.b
+                .add_surface(quadric.patch(sid, u, snap_to_poles(&quadric, v))?)
+        } else {
+            self.b.add_surface(surface.clone())
         };
         self.finish_face(id, sface, same_sense, loops)
     }
@@ -2739,6 +2754,7 @@ impl Solid<'_> {
             _ => (lo, hi),
         };
         let urange = (u0, full_turn_floor(u0, TAU));
+        let (lo, hi) = snap_to_poles(q, (lo, hi));
         Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
     }
 
@@ -2754,7 +2770,7 @@ impl Solid<'_> {
         self.bounded.length().value()
     }
 
-    /// Trims of a loop on a cylinder: the lifted kind over each edge, the first at the period nearest `u0`
+    /// Trims of a loop on a cylinder, cone, sphere or torus: the lifted kind over each edge, the first at the period nearest `u0`
     /// (spec E3-06, "Pcurves"). A loop that closes only within the remainder `pcurve::lift_loop` returns widens
     /// the edge of its last trim, as the fitted closure does (ADR-0045).
     fn lifted_trims(
@@ -2763,6 +2779,7 @@ impl Solid<'_> {
         surface: &Surface,
         u0: f64,
         bound: &Bound,
+        face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
         let mut travelled = Vec::new();
         for t in &bound.trims {
@@ -2781,7 +2798,43 @@ impl Solid<'_> {
                     edge_id: *edge_id,
                 })
                 .collect();
-            pcurve::lift_loop(&trims, Param::new(u0))?
+            let mut lifted = pcurve::lift_loop(&trims, Param::new(u0))?;
+            // `lift_loop` keeps `u` continuous across a pole, so a loop round it ends a whole turn from where it
+            // started: the trims after the first pole are lifted again a turn back, and `insert_pole_trims` adds
+            // the `Singular` trim across the step. A meridian a half turn from the one before the pole is a tie
+            // for continuity (a hemisphere): the side that runs the loop the way the face wants is taken.
+            let rows = PoleRows::Surface(pcurve::poles(surface)?);
+            let n = lifted.curves.len();
+            let pole = (0..n.saturating_sub(1)).find(|&i| {
+                let (a, b) = (&travelled[i].1, &travelled[i + 1].1);
+                a.1[1] == b.1[0] && rows.at(a.3[1]).is_some()
+            });
+            if let Some(i) = pole {
+                let turns = ((uv_end(&lifted.curves[n - 1], true)?
+                    - uv_end(&lifted.curves[0], false)?)
+                    / TAU)
+                    .round();
+                // The later trims lifted again from where the first of them started, `shift` turns on.
+                let first = uv_end(&lifted.curves[i + 1], false)?;
+                let relift = |shift: f64| -> Result<Vec<Curve2D>, Error> {
+                    let at = first + shift * TAU;
+                    Ok(pcurve::lift_loop(&trims[i + 1..], Param::new(at))?.curves)
+                };
+                let mut curves = lifted.curves[..=i].to_vec();
+                let mut back = relift(-turns)?;
+                let d = uv_end(&back[0], false)? - uv_end(&curves[i], true)?;
+                if (d.abs() - PI).abs() <= POLE_TIE.radians() {
+                    let mut all = curves.clone();
+                    all.extend(back.iter().cloned());
+                    // The loops of a face that is not reversed run counter-clockwise in `(u, v)`.
+                    if (uv_area(&all)? < 0.0) != face_reversed {
+                        back = relift(-turns - d.signum())?;
+                    }
+                }
+                curves.extend(back);
+                lifted.curves = curves;
+            }
+            lifted
         };
         let gap = lifted.remainder.value().abs();
         if gap > self.closure_limit()
@@ -2802,8 +2855,10 @@ impl Solid<'_> {
             .collect())
     }
 
-    /// Trims of a loop on a cylinder, cone or sphere: analytic pcurves (spec E3-06, "Poles, seams, the whole
-    /// sphere"). Every cylinder trim is lifted (`lifted_trims`); the other kinds as follows. A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
+    /// Trims of a loop on a cylinder, cone, sphere or torus: every trim is lifted (`lifted_trims`) and a `Singular`
+    /// trim inserted where two meet at a pole with different `u` (spec E3-06, "Poles, seams, the whole sphere").
+    /// The rest of this function, the analytic and fitted cases below, is kept for M3's removal of the case rules,
+    /// and is not reached for a quadric. A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
     /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
     /// from the same angles as the patch share its knots, so a segment is exact. A loop with a trim that
     /// is neither goes through the generic fit.
@@ -2816,8 +2871,9 @@ impl Solid<'_> {
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
-        if matches!(q.shape, Shape::Cylinder(_)) {
-            return self.lifted_trims(face, surface, lo, bound);
+        if !matches!(q.shape, Shape::Plane) {
+            let lifted = self.lifted_trims(face, surface, lo, bound, face_reversed)?;
+            return insert_pole_trims(&PoleRows::Surface(pcurve::poles(surface)?), lifted);
         }
         let mut trims = Vec::new();
         for t in &bound.trims {
@@ -3089,6 +3145,48 @@ impl Solid<'_> {
         out.sort_by_key(|t| t.0);
         let out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
         insert_pole_trims(&PoleRows::Quadric(q), out)
+    }
+}
+
+/// The `u` of `c` at its end (`last`) or its start.
+fn uv_end(c: &Curve2D, last: bool) -> Result<f64, Error> {
+    let (a, z) = c.domain();
+    Ok(c.evaluate(if last { z } else { a })
+        .map_err(nurbs)?
+        .x
+        .value())
+}
+
+/// The signed `(u, v)` area (counter-clockwise positive) of the polygon `commit` would build for `curves`.
+fn uv_area(curves: &[Curve2D]) -> Result<f64, Error> {
+    let mut polygon = Vec::new();
+    for c in curves {
+        sample(c, &mut polygon)?;
+    }
+    Ok(signed_area(&polygon))
+}
+
+/// `v` with an end within `COINCIDENT` of a pole row of `q` (a sphere's latitude +-pi/2, an apex cone's height 0)
+/// snapped onto it, so the box reaches the row exactly and `Surface::poles` finds it.
+fn snap_to_poles(q: &Quadric, (lo, hi): Range) -> Range {
+    let coincident = COINCIDENT.length().value();
+    let snap = |v: f64, row: f64, per_unit: f64| {
+        if (v - row).abs() * per_unit <= coincident {
+            row
+        } else {
+            v
+        }
+    };
+    match q.shape {
+        Shape::Sphere(r) => (
+            snap(lo, -FRAC_PI_2, r.value()),
+            snap(hi, FRAC_PI_2, r.value()),
+        ),
+        Shape::Cone(r, half) if r.value() == 0.0 => {
+            let k = half.value().tan().abs();
+            (snap(lo, 0.0, k), snap(hi, 0.0, k))
+        }
+        _ => (lo, hi),
     }
 }
 
@@ -3627,6 +3725,55 @@ mod tests {
             }
         }
         assert_eq!((seams, poles), (2, 2));
+    }
+
+    /// The trims of every face of `m` on an analytic surface of the kind `is`: (lifted, singular).
+    fn lifted_and_singular(m: &StepModel, is: fn(&rumi_nurbs::Analytic) -> bool) -> (usize, usize) {
+        let (mut lifted, mut singular) = (0, 0);
+        for s in &m.solids {
+            let b = &s.brep;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !b.surface(face.surface).analytic().is_some_and(is) {
+                    continue;
+                }
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind == rumi_brep::TrimKind::Singular {
+                            singular += 1;
+                        } else if b.curve2d(trim.curve).lifted().is_some() {
+                            lifted += 1;
+                        }
+                    }
+                }
+            }
+        }
+        (lifted, singular)
+    }
+
+    #[test]
+    fn an_apex_cone_rim_is_lifted() {
+        // oracle: spec E3-06 ("Pcurves": a cone's trim is the lifted kind); fixture apex.step (cone of height 10,
+        // base radius 5, apex at the origin): the loop is the rim and the seam down to the apex and back, all
+        // three lifted, and the one `Singular` trim across the apex where the turn of the rim is taken back.
+        let m = read_fixture("apex");
+        let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Cone { .. }));
+        assert_eq!(got.0, 3, "a cone trim is not lifted");
+        assert_eq!(got.1, 1, "one Singular trim across the apex");
+    }
+
+    #[test]
+    fn a_torus_fillet_lifts_across_its_tube_cut() {
+        // oracle: spec E3-06 ("Pcurves"); fixture boss.step's two fillet faces #168 and #485 (torus R 6, r 1), each
+        // of two rims and two seams across the tube cut: every trim is the lifted kind (4 trims a face, 8 in all).
+        let m = read_fixture("boss");
+        let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Torus { .. }));
+        assert_eq!(got.0, 8, "a torus trim is not lifted");
     }
 
     #[test]
@@ -6060,9 +6207,10 @@ END-ISO-10303-21;
     #[test]
     fn an_off_surface_arc_widens_to_its_gap_whatever_the_declared_value() {
         // oracle: closed form. HALF_CONE's rim is replaced by a half ellipse with semi-axes 5 (through the two
-        // rim vertices) and 5.005 mm: at its crest the rim is 5e-3 mm outside the cone's radius 5. The cone ends
-        // at the rim, so the nearest point of the face to the crest is the rim point beside it, 5e-3 mm away. An
-        // ellipse is no circle about the axis, so the rim is fitted, not analytic. Declared 1e-2 mm (the ceiling)
+        // rim vertices) and 5.005 mm: at its crest the rim is 5e-3 mm outside the cone's radius 5. The rim is
+        // lifted onto the unbounded cone (ADR-0047), so its gap is the crest's perpendicular distance to it,
+        // 5e-3 * cos(atan(0.5)) = 4.472e-3 mm. An ellipse is no circle about the axis, so the rim is lifted, not
+        // an analytic circle. Declared 1e-2 mm (the ceiling)
         // it reads and the edge widens to that gap (ADR-0027); declared 1e-3 mm it reads the same, since `read`
         // refuses on no gap size (ADR-0045).
         let off = |u: &str| {
@@ -6084,7 +6232,7 @@ END-ISO-10303-21;
             .iter()
             .map(|e| e.tolerance.length().value())
             .fold(0.0, f64::max);
-        let gap = 5e-3;
+        let gap = 4.472e-3;
         assert!(
             (widest - gap).abs() <= rumi_core::tolerance::COINCIDENT.length().value(),
             "the rim widens to its {gap} mm gap, got {widest}"
