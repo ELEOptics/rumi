@@ -605,7 +605,8 @@ pub(crate) fn size<P: Plane + ?Sized>(
     Ok(node_of.len() - first)
 }
 
-/// A kept triangle bad by angle only, with its 3D circumcentre and that point's CDT position ([`Plane::place`]).
+/// A kept bad triangle (sized) with its 3D circumcentre and that point's CDT position ([`Plane::place`]); since #2456
+/// this includes the chord-bad ones.
 struct AngleBad {
     t: [usize; 3],
     corners: [[f64; 3]; 3],
@@ -1888,6 +1889,118 @@ mod tests {
         assert!(
             (q[0] - 10.0).abs() < tol && (q[1] - 10.25).abs() < tol,
             "first inserted {q:?} is not the circumcentre (10, 10.25), the centroid is (10, 10)"
+        );
+    }
+
+    #[test]
+    fn sized_bad_by_chord_with_a_skipped_circumcentre_inserts_the_centroid() {
+        // oracle: closed form, on a flat stand-in `Plane` (the mm plane z = 0) whose chord read says "over the chord"
+        // only for a triangle whose 3D centroid is within 0.5 mm of (10, 10). The square (0,0)..(20,20) holds three
+        // interior points A (7, 8), B (13, 8), C (10, 14): the triangle ABC is the chord-bad one. Its circumcentre is
+        // on x = 10 at y with 9 + (y - 8)^2 = (14 - y)^2, so y = 10.25 (R about 4.0, 6 mm clear of every piece:
+        // inside no piece's sphere); its centroid is (10, 10). Here `place` returns `None`, so the circumcentre is skipped and the first point inserted is the centroid (10, 10).
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.05)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(1f64.to_radians()),
+            }),
+        };
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(if (g[0] - 10.0).hypot(g[1] - 10.0) < 0.5 {
+                    1.0
+                } else {
+                    0.0
+                })
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                None
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let pts = [
+            [0., 0.],
+            [20., 0.],
+            [20., 20.],
+            [0., 20.],
+            [7., 8.],
+            [13., 8.],
+            [10., 14.],
+        ];
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = pts
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        assert!(
+            kept(&mut cdt).iter().any(|t| sorted(*t) == [4, 5, 6]),
+            "ABC is not a triangle of the CDT"
+        );
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(node_of.len() > 7, "nothing was inserted");
+        let q = xyz(cache.positions()[node_of[7]]);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (q[0] - 10.0).abs() < tol && (q[1] - 10.0).abs() < tol,
+            "first inserted {q:?} is not the centroid (10, 10) the skipped circumcentre falls back to"
         );
     }
 

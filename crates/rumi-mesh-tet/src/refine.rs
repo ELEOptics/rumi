@@ -953,7 +953,7 @@ mod tests {
     // oracle: closed-form the ring (0, 0), (6, 0), (4, 4), (2, 2), (0.279, 4.458) has a reflex vertex P = (2, 2): its edges
     // leave at 45 and 125 degrees, 80 apart, so the solid's angle there is 280 and the in-face vectors form 80 degrees.
     // The wedge is concave, so the prism edge on P (nodes 3 and 8) is not an acute dihedral segment (spec E4-08); the
-    // convex 45-degree edge on (4, 4) (nodes 2 and 7) still is.
+    // convex 71.6-degree edge on (4, 4) (nodes 2 and 7) still is.
     #[test]
     fn a_concave_wedge_whose_face_vectors_read_acute_is_not_an_exception_segment() {
         let (c, s) = (125f64.to_radians().cos(), 125f64.to_radians().sin());

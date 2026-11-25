@@ -96,7 +96,7 @@ pub struct SplitReport {
 pub struct SplitPiece {
     /// The piece's end nodes, the smaller first.
     pub ends: [usize; 2],
-    /// The node at its arc-length midpoint, shared by both faces of its edge.
+    /// The node at its arc-length midpoint: shared by both faces of a mated edge, or in the one face of a seam edge (ADR-0050).
     pub node: usize,
 }
 
