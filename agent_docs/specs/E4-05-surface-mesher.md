@@ -107,12 +107,12 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      that polyline's accuracy; the acceptance tests measure the chord. The search for `n` stops at 64 times
      `ceil(L / h)`; a piece that is still refused there (a tangent break inside it) is bisected by the rule above, with
      the same depth limit of 24 and the same closed-piece rule. The cut is run once per edge and cached by `EdgeId`, so
-     both faces of an edge still share its nodes. The pieces are not graded: an edge next to a feature much smaller
+     every face of an edge still shares its nodes (the one face of a seam edge, ADR-0050). The pieces are not graded: an edge next to a feature much smaller
      than `h` keeps pieces of about `h` there (edge grading is out of scope). Reading of #2373: this cut puts barrel at
      8370 nodes against power-of-two bisection's 9341, and the chord, not `h`, sets most of a curved edge's piece length. Interior sample points get one node each; the end samples are the vertex nodes (step 1). The
      sample list is cached by `EdgeId`: its parameters, 3D points and node ids, in the edge's own direction. *Sized:* step 6's
      piece split inserts one parameter, point and node into this list, so the list is the one place a boundary node is born
-     after step 2 and both faces of the edge see it.
+     after step 2 and every face of the edge sees it (the one face of a seam edge, ADR-0050).
 3. **Pull each loop into `(u, v)`.** For trim `T` over edge `E`, the parameters of edge sample `t` on the pcurve are the
    linear map the checker `PcurveOnEdge` validates: `s = T.domain.0 + (t - E.domain.0) / (E.domain.1 - E.domain.0) * (T.domain.1 - T.domain.0)`, flipped end for end when `T.reversed`. Evaluate the pcurve at `s` for `uv`. Check
    `|S(uv) - C(t)| <= max(E.tolerance, BREP_DEFAULT)`; for a sample that misses by more, invert: `Surface::invert` from
@@ -216,8 +216,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      from the 3D centroid `G` of the triangle's three lifted corners, on every face: the flip gate (below) and the
      acceptance read (Test plan) use it. *Sized:* a bad triangle (by chord or normal, (b)) gets its circumcentre
      instead of its centroid, placed, skipped and split exactly as the 3D-angle rule's (`Plane::place`; an encroaching
-     one asks for its boundary piece's split); when that rule skips it (a constraint edge, a vertex or off the face),
-     the centroid is inserted as above. Reading of #2445: centroids inserted in rounds on barrel's r 6 mm cylinders,
+     one asks for its boundary piece's split); where that rule neither inserts nor asks (its placement fails, or it is off the face, on a constraint edge or on
+     a vertex with no piece of its own to ask for, or its piece is refused), the centroid is inserted as above. Reading of #2445: centroids inserted in rounds on barrel's r 6 mm cylinders,
      whose rims the chord cuts at about 0.7 mm under h = 1 mm, land 0.24 mm apart, and the frozen driver refuses the
      tets on those wall edges (CR #2449). The uv read is never smaller than `closest_point` (the surface point nearest
      `G` is at most that far), so a triangle the loop passes also passes the chord test. Reading of #2380: the two reads
@@ -257,7 +257,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      is split once. The faces of the split pieces' edges, and the faces that asked, run again; the rounds end when no
      face asks. The new node is an ordinary boundary node: a later round can split either half.
      - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under `MESH_MIN_PIECE` is not split:
-       it is refused, never asked for again, and the triangle that asked is left as it is (a refused piece is counted and
+       it is refused, never asked for again, and the triangle that asked is left as it is, except that one bad by chord or normal gets its centroid (Chord read)
+       (a refused piece is counted and
        is not an error). `MESH_MIN_PIECE` is a new `rumi_core::tolerance` constant, 1e-3 mm (`DistTol`, distance), added by
        the implementing item (a Core path the plan lists): ten times under `MESH_CHORD`, so a piece it spares is far under
        any sag the mesh is held to, and three decades over `COINCIDENT`, so each half of a piece it splits (at least 5e-4
@@ -279,8 +280,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      node under `min_angle`. #2377 measured that (and the split) on the two barrel triangles over 2.5 (2.64 and 2.52, each
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
-   - **The loop's end.** The loop within one triangulation ends when no triangle is bad, when every bad one was skipped,
-     or when a round leaves the count of bad triangles no lower ("no lower", fired 55 times on barrel at 30 degrees, none
+   - **The loop's end.** The loop within one triangulation ends when no triangle is bad, when every triangle bad by angle only was skipped,
+     or when a round with no triangle bad by chord or normal leaves the count under `min_angle` no lower ("no lower", fired 55 times on barrel at 30 degrees, none
      at 20); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
@@ -410,7 +411,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   and no triangle uses the old piece; a
   circumcentre outside the face in no sphere splits the nearest piece; a piece under `MESH_MIN_PIECE` is refused and
   the mesh still returns; the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
-  3 rounds are needed).
+  more than one round is needed).
   The acceptance tests are plan [#2351]'s O1 and O2 (`rumi-mesh-tet/tests/surface_source.rs`), at `min_angle` 20 degrees
   (the user's floor, 2026-11-23): the sized hex prism, `triplet_barrel`, triplet lens 1 and Cooke Lens 1 have every
   triangle's 3D radius-edge ratio at most 2.5, every boundary edge piece at most `h`, every triangle's centroid within
@@ -420,8 +421,9 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   `chord`, 0 Steiner points, and splits 0, 4, 0 and 0 in 1, 3, 1 and 1 rounds. (#2373 had 1.19 times at worst with
   spade's limit on; 30 degrees fails barrel, 1.36 times and 1 Steiner point.) The longest interior edge is recorded, not
   bounded.
-  *What the floor does not promise.* A triangle may stay under 20 degrees where step 6 skips its circumcentre; barrel
-  keeps one at 18.11 degrees (radius-edge 1.61), from 4 circumcentres skipped as "in a face not live". The bound that
+  *What the floor does not promise.* A triangle may stay under 20 degrees where step 6 skips its circumcentre; #2380's
+  barrel kept one at 18.11 degrees (radius-edge 1.61), from 4 circumcentres skipped as "in a face not live" (after #2456,
+  #2458's barrel has 20.8 degrees and 1.410 at worst). The bound that
   holds is the radius-edge bar: a triangle's radius-edge ratio is `1 / (2 sin(smallest angle))`, so at most 2.5 means
   every smallest angle is at least 11.54 degrees, and that is what the tests assert, not 20. The tests record the
   count of triangles under `min_angle` and the smallest angle and do not bound the count.
