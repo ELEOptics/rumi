@@ -342,17 +342,19 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
 ///
 /// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
-/// and split as the angle rule's below (CR #2449); where that skips it, the centroid is inserted.
+/// and split as the angle rule's below (CR #2449); where that skips it, or its piece is refused, the centroid is inserted.
 ///
 /// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
-/// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; the loop also ends when every
-/// bad triangle was skipped, or a round with no chord-bad triangle leaves the angle-bad count no lower.
+/// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; a skipped one, or one whose
+/// piece is refused, is left as it is. The loop's end conditions cover triangles bad by angle only: it ends when every
+/// one of them was skipped or refused, or when a round with no chord- or normal-bad triangle leaves their count no lower.
 ///
 /// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
 /// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
 /// in `cache` ([`EdgeCache::ask`]), nothing is inserted and `refine` returns with the face abandoned for the round; the
 /// caller (`mesh`) splits the asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
-/// instead ([`EdgeCache::refuse`]): its triangle is left as it is.
+/// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
+/// centroid.
 ///
 /// The CDT is in `plane`'s coordinates; `uv` here is the surface's.
 ///
@@ -2090,11 +2092,12 @@ mod tests {
     #[test]
     fn encroached_piece_splits_in_both_faces() {
         // oracle: property spec E4-05 as amended, step 6's boundary-piece split: the barrel at 20 degrees has pieces whose
-        // diametral sphere holds a bad triangle's circumcentre (#2377: 4 splits clear its two triangles over 2.5); each
-        // split piece's midpoint node is a corner of triangles of both faces of its edge (two tags), no triangle still
-        // uses the old piece, and every edge of the mesh is shared by exactly two triangles. ADR-0050: a piece on a
-        // seam edge (two `Seam` trims in one face) has that face's one tag; a piece on an edge between two faces
-        // has at least two. The edge is classified from the B-rep topology, never from the tag count.
+        // diametral sphere holds a bad triangle's circumcentre (#2377 counted 4 splits there; the count moved with
+        // CR #2449 and is not asserted, #2465); each split piece of a mated edge has its midpoint node as a corner of
+        // triangles of both faces of its edge (two tags), no triangle still uses the old piece, and every edge of the
+        // mesh is shared by exactly two triangles. The seam exception (ADR-0050): a piece on a seam edge (two `Seam`
+        // trims in one face) has that face's one tag. The edge is classified from the B-rep topology, never from the
+        // tag count.
         let (brep, solid) = barrel();
         let params = barrel_params();
         let (m, report) = crate::mesh_with_report(&brep, solid, &params).unwrap();
@@ -2345,6 +2348,115 @@ mod tests {
         assert_eq!(
             long.take_asks().into_iter().collect::<Vec<_>>(),
             vec![[0, 1]]
+        );
+    }
+
+    #[test]
+    fn sized_chord_bad_with_a_refused_piece_inserts_the_centroid() {
+        // oracle: closed form, on a flat stand-in `Plane` (the mm plane z = 0). The triangle (0,0), (w,0),
+        // (w/2, w/5) at w = 0.0005 mm has its circumcentre (w/2, -0.52 w) outside it, in no diametral sphere, so it
+        // asks for its base, whose chord w is under `MESH_MIN_PIECE`: refused. The chord read says 1 mm, over the
+        // 0.5 mm chord, for a triangle whose centroid is within `COINCIDENT` of (w/2, w/15), the triangle's own. Bad by
+        // chord, it gets its centroid, so exactly one vertex is added, there; nothing is asked for.
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.5)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(1f64.to_radians()),
+            }),
+        };
+        let w = 0.0005;
+        struct Flat(f64);
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(
+                    if (g[0] - self.0 / 2.0).hypot(g[1] - self.0 / 15.0)
+                        < rumi_core::tolerance::COINCIDENT.length().value()
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                )
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, w / 5.0]]
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..3 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 3]);
+        }
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat(w),
+            &mut node_of,
+            3,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(cache.refused(), 1);
+        assert!(cache.is_refused([0, 1]));
+        assert!(!cache.has_asks());
+        assert_eq!(node_of.len(), 4, "not exactly one vertex was inserted");
+        let q = xyz(cache.positions()[node_of[3]]);
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (q[0] - w / 2.0).abs() < tol && (q[1] - w / 15.0).abs() < tol,
+            "inserted {q:?} is not the centroid ({}, {})",
+            w / 2.0,
+            w / 15.0
         );
     }
 
