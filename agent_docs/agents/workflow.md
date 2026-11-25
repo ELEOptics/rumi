@@ -167,18 +167,19 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   Decision rights row. Options is a table `| Choice (type this) | Option | Trade-off |`, one row per option;
   Choice is one lowercase word, the recommended row first with `(recommended)` after its word, e.g.
   `` `drop` (recommended) ``. Where the question or its options can be seen (geometry, meshes, rays,
-  fields, plots, a before and after), Context leads with an image or graphic of it, one per option where they
-  differ, captioned and hosted as in Writing for review; a demo request leads with the go/no-go image.
+  fields, plots, a before and after), Context opens with the question in one plain sentence and, after the question, an image or graphic of it, one per option where they
+  differ, captioned and hosted as in Writing for review; a demo request's question is whether M<k> passes its demo, with the go/no-go image after it.
   Text-only only when nothing can be drawn, and Context says so.
   A planned course check (Flow, step 3) is one escalation titled `Course check M<k>: <recommendation>`, with the
-  demo request's Context first when the milestone has a demo, then the course reviewer's report as a blockquote
-  (every line `> `), never a fenced code block: GitHub doesn't wrap a fence's lines; its answer is applied once and logged in the
+  demo request's Context first when the milestone has a demo, then a plain-words summary of the course
+  reviewer's report (its recommendation, what fired and why, what each option changes), then the report itself folded
+  in `<details>` as a blockquote (every line `> `), never a fenced code block: GitHub doesn't wrap a fence's lines; its answer is applied once and logged in the
   plan's Change log as `course check M<k> planned (user, #<e>)`. The decision-rights row is "Change a plan's
   course at its course check".
   The plan issue gets `blocked` and a "waiting on #<e>" comment. Before a
   plan is approved, `/plan` publishes a draft plan issue (body starts `Status: draft`) to hang it on. The line stays until the plan branch is pushed and its draft PR open, so a publish stopped by a red gate resumes in /plan.
   Between plans (a row drop is yours) the escalation has no plan issue: `/roadmap` writes `Waiting on: #<e>`
-  in `roadmap.md`, the director skips the repo until #<e> has an answer, and the run that applies it clears
+  in `roadmap.md`, the director runs no `/roadmap` until #<e> has an answer (a `question:` there gets the answer run), and the run that applies it clears
   the line.
 - **Answer** with a comment `decision: <choice> <code>`, `<choice>` a word from the Choice column, e.g.
   `decision: drop <code>`, from an approver's login (`APPROVERS` in `settings.env`; ADR-0016). A `decision:` comment by any other login
@@ -187,6 +188,9 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   A `decision:` comment without the right code gets one "Not applied" reply, and so does one that ends in the
   code but doesn't start with `decision:` (it is never applied). The next run applies the answer
   (quoted in the plan's Change log), closes the issue, and unblocks the plan.
+- **Ask** with a comment `question: <text>` from an approver's login, no code. One read-only run answers it in the
+  issue (`**Answer** (comment <id>)`, a push "your question is answered"), or says `couldn't answer:`. A question
+  never decides; a `decision:` with the code still wins.
 - **Never close an escalation to drop it**: a close without an answer reopens it. Answer a duplicate or moot
   one with its code instead, e.g. `decision: duplicate of #5 <code>`.
 - **Merge**: a finished plan merges headless only through `director/merge.sh` and only with the merge row
@@ -283,8 +287,22 @@ An oracle is where a test's expected values come from. It must not be the code u
 
 PR bodies, issues and review or demo comments. The reader should find the point in one screen.
 
+- **The reader**: the user, reading cold, maybe on a phone, who hasn't opened the plan since approving it and
+  didn't see the run. The issue stands on its own.
+- **Problem before mechanism**: the first lines say what is wrong or what is asked, and why it matters, in the
+  project's own words (what a user, a test or the demo sees), before any file, function or variable name.
+- **Name what you cite**: each `#n`, `CR #n`, `M<k>`, `O<k>` and ADR gets a few words on first use, e.g.
+  `#3448 (BeamFootprint's grid launch)`. A list of bare numbers is not a reason.
+- **No unexplained labels**: a term from a plan, a script or a reviewer prompt (an arm, a pass, a lens, a hold,
+  a cache file) is said in plain words or defined once.
+- **Consequences**: a CR or escalation says the consequences of each choice, including doing nothing.
+- **Summarize agent reports**: a report written for another agent (a reviewer's, a course reviewer's, a
+  worker's) reaches the user as the writer's plain-words summary, with the original folded in `<details>`, as a
+  blockquote (#1936): `<summary>...</summary>`, then a blank line, then the blockquote, or GitHub shows the
+  markdown raw.
 - **TL;DR first**: anything longer than a few paragraphs opens with a one-line status, verdict or ask.
-  Escalations meet this through their title (the question) and Options (recommended first).
+  An escalation's Context opens with the question in one plain sentence. An image follows the question, never replaces it. The title keeps its fixed form, because
+  the director and the skills key on it (`Course check M<k>:`, `CR #<c>:`). Options put the recommended row first.
 - **Tables** for comparisons and options, not prose.
 - **Mermaid** blocks for flows and state, not ASCII art.
 - **Images** for anything the user reviews or decides that can be drawn: demos, escalations and their
