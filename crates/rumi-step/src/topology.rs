@@ -2640,7 +2640,11 @@ impl Solid<'_> {
                 pc,
             });
         }
-        insert_pole_trims(&PoleRows::Surface(pcurve::poles(surface)?), out)
+        insert_pole_trims(
+            &PoleRows::Surface(pcurve::poles(surface)?),
+            out,
+            self.tol.length().value(),
+        )
     }
 
     /// Set a torus's tube cut opposite the midpoint of the seam's tube arc (with no seam, opposite the circular
@@ -2807,7 +2811,7 @@ impl Solid<'_> {
             let n = lifted.curves.len();
             let pole = (0..n.saturating_sub(1)).find(|&i| {
                 let (a, b) = (&travelled[i].1, &travelled[i + 1].1);
-                a.1[1] == b.1[0] && rows.at(a.3[1]).is_some()
+                a.1[1] == b.1[0] && rows.at(a.3[1], self.tol.length().value()).is_some()
             });
             if let Some(i) = pole {
                 let turns = ((uv_end(&lifted.curves[n - 1], true)?
@@ -2873,7 +2877,11 @@ impl Solid<'_> {
     ) -> Result<Vec<Built>, Error> {
         if !matches!(q.shape, Shape::Plane) {
             let lifted = self.lifted_trims(face, surface, lo, bound, face_reversed)?;
-            return insert_pole_trims(&PoleRows::Surface(pcurve::poles(surface)?), lifted);
+            return insert_pole_trims(
+                &PoleRows::Surface(pcurve::poles(surface)?),
+                lifted,
+                self.tol.length().value(),
+            );
         }
         let mut trims = Vec::new();
         for t in &bound.trims {
@@ -3039,7 +3047,7 @@ impl Solid<'_> {
                     pc,
                 })
                 .collect();
-            return insert_pole_trims(&PoleRows::Quadric(q), fitted);
+            return insert_pole_trims(&PoleRows::Quadric(q), fitted, self.tol.length().value());
         }
         // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
         // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
@@ -3144,7 +3152,7 @@ impl Solid<'_> {
         }
         out.sort_by_key(|t| t.0);
         let out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
-        insert_pole_trims(&PoleRows::Quadric(q), out)
+        insert_pole_trims(&PoleRows::Quadric(q), out, self.tol.length().value())
     }
 }
 
@@ -3197,12 +3205,12 @@ enum PoleRows<'a> {
 }
 
 impl PoleRows<'_> {
-    /// The collapsed row `point` lies on, as (fixed axis, its value); `None` if it is on none.
-    fn at(&self, point: Point3) -> Option<(usize, f64)> {
-        let coincident = COINCIDENT.length().value();
+    /// The collapsed row `point` lies on within `tol`, the vertex's own tolerance, as (fixed axis, its value);
+    /// `None` if it is on none.
+    fn at(&self, point: Point3, tol: f64) -> Option<(usize, f64)> {
         match self {
             PoleRows::Quadric(q) => {
-                if !has_pole(q) || q.lateral(point) > coincident {
+                if !has_pole(q) || q.lateral(point) > tol {
                     return None;
                 }
                 // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
@@ -3215,7 +3223,7 @@ impl PoleRows<'_> {
             }
             PoleRows::Surface(rows) => rows
                 .iter()
-                .find(|p| dist(p.point, point) <= coincident)
+                .find(|p| dist(p.point, point) <= tol)
                 .map(|p| (p.axis, p.value)),
         }
     }
@@ -3223,7 +3231,7 @@ impl PoleRows<'_> {
 
 /// Where two trims of a loop meet at a pole or apex with different coordinates along its row, a `Singular` trim
 /// between them.
-fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>, Error> {
+fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<Vec<Built>, Error> {
     let n = out.len();
     let mut poles = Vec::new();
     for i in 0..n {
@@ -3232,7 +3240,7 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>) -> Result<Vec<Built>,
         if a.vertices[1] != b.vertices[0] {
             continue;
         }
-        let Some((axis, value)) = rows.at(pole) else {
+        let Some((axis, value)) = rows.at(pole, tol) else {
             continue;
         };
         let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
@@ -3483,6 +3491,45 @@ mod tests {
     }
 
     #[test]
+    fn a_vertex_1e_5_mm_off_the_pole_row_gets_its_singular_trim() {
+        // closed-form: a two-trim loop whose shared vertex is BAND_SPLIT (1e-5 mm) off the only collapsed row,
+        // within the import tolerance (1e-3 mm) and beyond COINCIDENT (1e-6 mm), meets at that pole: the two
+        // pcurve ends differ by 1 in `u`, so one Singular trim joins them (length 2 in, length 3 out).
+        let pt = |x: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        let off = BAND_SPLIT.length().value();
+        let mut b = BrepBuilder::new(BrepChecks);
+        let v = [b.add_vertex(pt(0.0)), b.add_vertex(pt(1.0))];
+        let built = vec![
+            Built {
+                edge: None,
+                vertices: [v[0], v[1]],
+                points: [pt(0.0), pt(off)],
+                reversed: false,
+                pc: segment([0.0, 1.0], [1.0, 0.0]).unwrap(),
+            },
+            Built {
+                edge: None,
+                vertices: [v[1], v[0]],
+                points: [pt(off), pt(2.0)],
+                reversed: false,
+                pc: segment([2.0, 0.0], [3.0, 1.0]).unwrap(),
+            },
+        ];
+        let rows = PoleRows::Surface(vec![pcurve::Pole {
+            axis: 1,
+            value: 0.0,
+            point: pt(0.0),
+        }]);
+        let out = insert_pole_trims(&rows, built, IMPORT_BOOLEAN.length().value()).unwrap();
+        assert_eq!(out.len(), 3);
+        assert!(out[1].edge.is_none() && out[1].vertices[0] == out[1].vertices[1]);
+    }
+
+    #[test]
     fn insert_pole_trims_leaves_a_loop_with_no_pole_unchanged() {
         // oracle: closed-form: a two-trim loop whose shared vertex is 1 mm off the only collapsed row, and one with
         // no collapsed row at all, meet at no pole, so no Singular trim joins them (length 2 in, length 2 out).
@@ -3517,7 +3564,7 @@ mod tests {
             point: pt(2.0),
         }]);
         for rows in [PoleRows::Surface(vec![]), off_row] {
-            let out = insert_pole_trims(&rows, built()).unwrap();
+            let out = insert_pole_trims(&rows, built(), IMPORT_BOOLEAN.length().value()).unwrap();
             assert_eq!(out.len(), 2);
             assert!(
                 out.iter()
