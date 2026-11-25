@@ -3,7 +3,7 @@
 - Status: approved 2026-10-24 ([#1106])
 - Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
-- Amended: plan [#2351] (CR [#2449]): a sized chord-bad triangle gets its circumcentre; the user accepts it on [#2449], 2026-11-25
+- Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -214,7 +214,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      uv centroid: a seam and a pole make the average of its corners' `(u, v)` meaningless); a triangle that fails gets its
      centroid inserted (a chart face: the centroid's chart point, lifted as in step 4). The *chord test* is `closest_point`
      from the 3D centroid `G` of the triangle's three lifted corners, on every face: the flip gate (below) and the
-     acceptance read (Test plan) use it. *Sized:* a triangle that fails the loop's chord read gets its circumcentre
+     acceptance read (Test plan) use it. *Sized:* a bad triangle (by chord or normal, (b)) gets its circumcentre
      instead of its centroid, placed, skipped and split exactly as the 3D-angle rule's (`Plane::place`; an encroaching
      one asks for its boundary piece's split); when that rule skips it (a constraint edge, a vertex or off the face),
      the centroid is inserted as above. Reading of #2445: centroids inserted in rounds on barrel's r 6 mm cylinders,
