@@ -557,3 +557,72 @@ no kill record stands in for an image.
 | lens1 | `agent_docs/plans/2319-frozen-boundary-spike/lens1-frozen.png` |
 | barrel | `agent_docs/plans/2319-frozen-boundary-spike/barrel-frozen.png` |
 | cooke1 | `agent_docs/plans/2319-frozen-boundary-spike/cooke1-frozen.png` |
+
+## Frozen boundary on rumi's sized surfaces (#2362, plan #2351, O3)
+
+Run 2026-11-24 on Isaacs-MacBook-Pro, `BASE` d162759 (M2's last code commit is 5f44ca9; d162759 adds plan-log commits only),
+Gmsh 4.15.2, release, one process per input: `agent_docs/plans/2351-surface-source/run.sh d162759 frozen hex barrel lens1 cooke1`
+(`frozen.deps` names #2319's `frozen.patch`; `ss_probe.rs` is #2319's `fb_probe.rs` with `rumi_mesh_surf::mesh` sized,
+`max_edge` h (5 mm hex, 1 mm the rest), `min_angle` 20°, as the surface source and Gmsh's solid counts hard-coded). The rule
+is #2319's v2 with the improvement pass; go is #2319's (ended `Ok`, exception at most 5%, `validate` with every `Check::ALL`,
+the boundary unchanged, every tet outside the exception at least 15°) plus O3's two bars (under 4 × Gmsh's solid nodes, no
+refused tet). No test, constant or production code changed.
+
+**Verdict: three of four meet go; barrel does not (the kill row's signal).** Barrel ends `Ok` at 8860 nodes (1.02× Gmsh,
+cap 34688) but has an exception of 2296 of 31963 tets (7.18%, over 5%), one tet outside the exception at 12.6° (under 15°) and
+6 refused tets.
+
+### Surface table (rumi's sized surface beside Gmsh's)
+
+| Input / surface | Nodes | Tris | Min 3D angle | Worst radius-edge | Edges (mm) | `recover` flips / Steiner |
+| -- | -- | -- | -- | -- | -- | -- |
+| hex / gmsh | 230 | 456 | 44.9° | 0.708 | 1.76 to 2.78 | 0 / 0 |
+| hex / rumi | 62 | 120 | 32.6° | 0.927 | 3.33 to 6.17 | 0 / 0 |
+| hex / rumi, spade only | 62 | | 32.64° | 0.93 | | 0 / 0 |
+| barrel / gmsh | 5688 | 11376 | 33.6° | 0.903 | 0.58 to 1.39 | 0 / 0 |
+| barrel / rumi | 6098 | 12196 | 20.0° | 1.459 | 0.23 to 1.65 | 0 / 0 |
+| barrel / rumi, spade only | 6074 | | 10.92° | 2.64 | | 0 / 0 |
+| lens1 / gmsh | 1443 | 2882 | 34.8° | 0.877 | 0.59 to 1.51 | 0 / 0 |
+| lens1 / rumi | 1348 | 2692 | 26.4° | 1.125 | 0.69 to 1.67 | 0 / 0 |
+| lens1 / rumi, spade only | 1356 | | 28.95° | 1.03 | | 0 / 0 |
+| cooke1 / gmsh | 836 | 1668 | 38.7° | 0.800 | 0.50 to 1.30 | 0 / 0 |
+| cooke1 / rumi | 854 | 1704 | 20.4° | 1.437 | 0.37 to 1.66 | 0 / 0 |
+| cooke1 / rumi, spade only | 854 | | 20.37° | 1.44 | | 0 / 0 |
+
+The rumi rows are this run's (`ss_probe.rs`, `Check::SURFACE` passes on all four). Gmsh's rows: nodes, triangles, smallest
+angle and edges are the table of #2321 above; the worst radius-edge ratio is new, read from the same MSH files
+(`run.sh gmsh` of plan #2319, a Gmsh Python script with Crelle's formula on each triangle's three corners). The spade-only
+rows are #2373's and #2376's "limit off, no step-6 rule" readings of plan #2351's M1 spikes (nodes, worst radius-edge and
+smallest angle as recorded there; triangle count and edges were not recorded, and they are not the shipped surface: M1's
+splitting and chord items and the step-6 rule came after). Rumi's smallest angle is the 20° floor on barrel and cooke1
+(Gmsh 33.6° to 38.7°); its worst radius-edge is at most 1.459 against Gmsh's at most 0.903.
+
+### Frozen runs on rumi's surfaces
+
+| Input | Gmsh solid nodes | Nodes (× Gmsh, cap 4×) | Exception | Min dihedral outside the exception | Refused | Restore flips | Wall | Go |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| hex | 280 | 68 (0.24×) | 0 of 148 (0.0%) | 28.2° | 0 | 0 | 0.0 s | meets |
+| barrel | 8672 | 8860 (1.02×) | 2296 of 31963 (7.18%) | 12.6° (1 tet under 15°) | 6 | 2 | 39.1 s | does not meet |
+| lens1 | 1963 | 2369 (1.21×) | 0 of 9281 (0.0%) | 25.0° | 0 | 0 | 13.4 s | meets |
+| cooke1 | 1332 | 1412 (1.06×) | 0 of 5372 (0.0%) | 25.0° | 0 | 0 | 5.7 s | meets |
+
+`validate` passes with every `Check::ALL` on all four; the boundary equals the driver's (no Steiner point) on all four;
+Gmsh's minimum dihedral (hard-coded from the table above) is 15.0°, 11.1°, 13.5°, 12.8°.
+
+**Barrel.** The exception is 2296 tets: 2290 input-derived (the acute dihedral segments of rumi's barrel surface) and 6
+refused, of which 19 are over the radius-edge bound, 2240 are size only and 37 are not bad (worst radius-edge 3.5); 1797
+have a boundary face and 499 a boundary node. `restore` flipped 2 triangles (2 differ from rumi's input). Before the
+improvement pass: 1459 tets under 15° outside the exception, minimum 0.3°. After it (27.9 s, 5 rounds, 2307 points inserted,
+455 by the refinement): 1 tet under 15° outside the exception, minimum 12.6°, with all four vertices on the boundary (2251
+such tets, minimum 12.6°; with an interior vertex 27416, minimum 20.2°). The exception's own minimum dihedral is 1.4°.
+Interior edges over `max_edge`: max 5.34×, median 1.33×, p95 2.67×. On Gmsh's barrel surface the same driver met go with an
+exception of 3.9% (1237 tets, 392 exception nodes, 1 refused) and 21.5° outside it; on rumi's surface the input-derived
+exception is nearly twice as large (2290 input-derived tets against 1236). The cause is not traced: the stop condition forbids
+tuning, and the surface's acute dihedral segments are the likely place to look.
+
+**Other inputs.** Lens1 (13.4 s) and cooke1 (5.7 s) have no exception; their improvement passes inserted 997 and 542
+points (refinement 24 and 16) and lifted the minimum dihedral outside the exception from 0.0° to 25.0° on both. The hex
+prism's 62-node surface gives a 68-node volume (0.24× Gmsh's 280): the frozen driver's interior is coarse where the
+surface is, as #2319 recorded for the hex.
+
+Records: `$TMPDIR/rumi-fb-out/<input>-{surface,frozen}.txt` of the run.
