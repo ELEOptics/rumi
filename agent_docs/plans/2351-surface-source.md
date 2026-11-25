@@ -105,7 +105,7 @@ Demo: `cargo test --release -p rumi-mesh-tet --test surface_source` is green on 
 | #2440 | The dev profile the user picks from #2439's reading, in the root `Cargo.toml`, with its measured reason | forced (CR #2438, the user) | `Cargo.toml` (the profile section, Core, CR #2438) | `scripts/check.sh` green | #2439 |
 | #2361 | Unskip O2 | forced (`workflow.md`, TDD) | `surface_source.rs` | O2 | #2359, #2440 |
 
-### M3: Frozen record GitHub: `P2351 M3: Frozen record`
+### M3: Frozen record ✅ done 2026-11-25 GitHub: `P2351 M3: Frozen record`
 
 Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel lens1 cooke1` prints four `meets go` lines, and doc 14 gains the surface table. Proves: O3
 
@@ -163,3 +163,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-25 CR #2449 (user): circumcentre in step 6d (spec E4-05 amended); CR #2455 (user): amend E4-08 in this plan (an acute dihedral segment is also convex). Added #2456, #2457 and #2458 (the rerun). M3 is now 5 items against 1 planned.
 - 2026-11-25 review M3 round 1 (code-reviewer): 3 blocking, 4 backlog. Findings 1 and 2 (spec E4-05's 3D-angle and split sentences, spec E4-08's Facts under the old rule; doc 14's Barrel 360 note, which named the wrong solid) fixed in 33706da. Finding 3 is CR #2460 (accepted by the orchestrator), with 4 and 7 pulled into #2461. Findings 5 and 6 are plain issues #2462 and #2463. M3 is now 6 items against 1 planned.
 - 2026-11-25 review M3 rounds 2 to 5 (code-reviewer): each found stale doc wording after #2456 and ADR-0050 (spec E4-05, the rumi-mesh-surf README, rustdoc), fixed in 1a468a4, b256ca2, 3e54685 and 44ee905. Round 5 swept every doc in one pass: 2 blocking, 6 backlog. The spec and README lines are fixed in 44ee905; the rustdoc and a missing test are CR #2466 (accepted by the orchestrator) and #2467, with #2465 pulled in. Backlog #2464. M3 is now 7 items against 1 planned.
+- 2026-11-25 review M3 rounds 6 and 7 (code-reviewer): round 6, 1 blocking (the loop's end conditions, fixed in 72190c5 by the orchestrator, wording only) and backlog #2468; round 7, 0 blocking, backlog #2469. M3 ticked.
