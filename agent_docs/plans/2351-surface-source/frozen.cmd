@@ -1,4 +1,4 @@
-# Plan #2351 item #2362 (O3): the spike's frozen driver on rumi's sized surfaces.
+# Plan #2351 items #2362 and #2458 (O3): the spike's frozen driver on rumi's sized surfaces; go is O3's bars (ss_probe.rs).
 #   run.sh <BASE> frozen [hex barrel lens1 cooke1 ...]
 # frozen.deps names plan #2319's frozen.patch (refine_frozen, improve_frozen, NODES, PATCH_AREAS). ss_probe.rs is #2319's
 # fb_probe.rs with rumi_mesh_surf::mesh (sized) as the surface source and Gmsh's solid counts hard-coded. One process per

@@ -3,7 +3,8 @@
 //! source replaced: the input of `frozen` is `rumi_mesh_surf::mesh` with `Sizing { max_edge: h, min_angle: 20 degrees }`
 //! (as `tests/surface_source.rs` builds the four inputs), not Gmsh's MSH, and Gmsh's solid node counts (280, 8672, 1963,
 //! 1332) and minimum dihedrals (doc 14) are hard-coded. Before `recover`, `frozen` also prints the surface table's rumi row
-//! (`<input> / surface:`). The meets-go line adds the stop condition's two bars: under 4 x Gmsh's solid nodes, no refused tet.
+//! (`<input> / surface:`). The meets-go line is O3's (#2458): `Ok`, under 4 x Gmsh's solid nodes, no refused tet, `validate` green, every tet outside
+//! the exception at 15 degrees or more; no share bar (the exception's share is printed as context).
 //! The other tests are #2319's, unchanged and not run by `frozen.cmd`.
 //!
 //! oracle: property `rumi-validate` `Check::SURFACE`, `Check::ALL`, `constrained_delaunay`; closed-form Crelle's formula
@@ -898,21 +899,19 @@ fn frozen() {
     let after = quality(mesh, &exception.iter().copied().collect(), size);
     let gmsh_min = gmsh_min_text;
     let own = dihedral(report.min_dihedral());
-    // Go (the user, 2026-11-21): the end state is `Ok` (here), the exception at most 5%, `validate` with every
-    // `Check::ALL`, the boundary unchanged, and every tet outside the exception with all dihedrals at least 15 degrees.
+    // Go (plan #2351 O3, #2458): the end state is `Ok` (here), `validate` with every `Check::ALL`, the boundary unchanged,
+    // every tet outside the exception with all dihedrals at least 15 degrees, under 4 x Gmsh's solid nodes, no refused tet.
+    // There is no share bar: the exception is recorded by count, and #2319's 5% is printed as context only.
     // `constrained_delaunay` is recorded (before and after improvement), not required.
     let dihedral_ok = after.outside_min().is_some_and(|d| d >= 15.0);
     // Plan #2351 O3 adds: under 4 x Gmsh's solid nodes (here: the cap, a node count at it fails) and no refused tet.
     let under_cap = nodes < cap;
     let no_refused = fz.refused.is_empty();
-    let meets = same_boundary && share <= 5.0 && validate && dihedral_ok && under_cap && no_refused;
+    let meets = same_boundary && validate && dihedral_ok && under_cap && no_refused;
     let verdict = if meets {
         "meets go".to_string()
     } else {
         let mut why = Vec::new();
-        if !(share <= 5.0) {
-            why.push(format!("exception {share:.2}% > 5%"));
-        }
         if !validate {
             why.push("validate FAIL".to_string());
         }

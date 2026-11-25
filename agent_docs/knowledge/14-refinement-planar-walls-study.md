@@ -626,3 +626,63 @@ prism's 62-node surface gives a 68-node volume (0.24× Gmsh's 280): the frozen d
 surface is, as #2319 recorded for the hex.
 
 Records: `$TMPDIR/rumi-fb-out/<input>-{surface,frozen}.txt` of the run.
+
+## Frozen boundary on rumi's sized surfaces, rerun on the fixed head (#2458, plan #2351, O3)
+
+Run 2026-11-25 on Isaacs-MacBook-Pro, `BASE` ec84c22 (after #2456's circumcentre for a bad sized triangle and #2457's
+convex rule for an acute dihedral segment), Gmsh 4.15.2, release, one process per input:
+`agent_docs/plans/2351-surface-source/run.sh ec84c22 frozen hex barrel lens1 cooke1`. Same `frozen.deps`, same surface source
+(`rumi_mesh_surf::mesh` sized, `max_edge` h, `min_angle` 20°) and same driver as #2362's section above, which stays as the
+history of the first run. Only the go line changed: it is O3's bars, not #2319's. **Go:** ended `Ok`, under 4 × Gmsh's solid
+nodes, no refused tet, `validate` with every `Check::ALL`, the boundary unchanged, and every tet outside the exception at 15° or
+more; the exception is recorded by count. There is no share bar; #2319's 5% is context only. No test, constant or production
+code changed.
+
+**Verdict: all four meet go.** #2362's barrel failure (6 refused tets, one tet at 12.6° outside the exception) is gone: barrel
+has no refused tet and 18.6° is its minimum dihedral outside the exception.
+
+### Surface table (rumi's sized surface beside Gmsh's)
+
+| Input / surface | Nodes | Tris | Min 3D angle | Worst radius-edge | Edges (mm) | `recover` flips / Steiner |
+| -- | -- | -- | -- | -- | -- | -- |
+| hex / gmsh | 230 | 456 | 44.9° | 0.708 | 1.76 to 2.78 | 0 / 0 |
+| hex / rumi | 62 | 120 | 32.6° | 0.927 | 3.33 to 6.17 | 0 / 0 |
+| barrel / gmsh | 5688 | 11376 | 33.6° | 0.903 | 0.58 to 1.39 | 0 / 0 |
+| barrel / rumi | 6004 | 12008 | 20.8° | 1.410 | 0.37 to 1.66 | 0 / 0 |
+| lens1 / gmsh | 1443 | 2882 | 34.8° | 0.877 | 0.59 to 1.51 | 0 / 0 |
+| lens1 / rumi | 1348 | 2692 | 26.4° | 1.125 | 0.69 to 1.67 | 0 / 0 |
+| cooke1 / gmsh | 836 | 1668 | 38.7° | 0.800 | 0.50 to 1.30 | 0 / 0 |
+| cooke1 / rumi | 853 | 1702 | 27.2° | 1.094 | 0.67 to 1.66 | 0 / 0 |
+
+The Gmsh rows are #2362's, unchanged. The rumi rows are this run's (`Check::SURFACE` passes on all four); against #2362's they
+move on barrel (6098 to 6004 nodes, worst radius-edge 1.459 to 1.410, edges from 0.23 to 0.37 mm at the short end) and cooke1
+(854 to 853 nodes, 20.4° to 27.2°); hex and lens1 are unchanged.
+
+### Frozen runs on rumi's surfaces
+
+| Input | Gmsh solid nodes | Nodes (× Gmsh, cap 4×) | Exception | Min dihedral outside the exception | Refused | Restore flips | Wall | Go |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| hex | 280 | 68 (0.24×) | 0 of 148 (0.0%) | 28.2° | 0 | 0 | 0.0 s | meets |
+| barrel | 8672 | 8962 (1.03×) | 1509 of 32710 (4.6%) | 18.6° | 0 | 0 | 84.3 s | meets |
+| lens1 | 1963 | 2369 (1.21×) | 0 of 9281 (0.0%) | 25.0° | 0 | 0 | 25.1 s | meets |
+| cooke1 | 1332 | 1702 (1.28×) | 0 of 7010 (0.0%) | 25.0° | 0 | 0 | 65.3 s | meets |
+
+`validate` passes with every `Check::ALL` on all four; the boundary equals the driver's (no Steiner point) on all four.
+Gmsh's minimum dihedral (hard-coded) is 15.0°, 11.1°, 13.5°, 12.8°; this run's overall minimum is 28.2°, 17.9°, 25.0°, 25.0°.
+Wall times are on a loaded machine and are not comparable with #2362's.
+
+**Barrel.** The exception is 1509 tets under the convex rule of #2457, all input-derived (0 refused, 0 coincident): 1509 have a
+boundary face, none only a boundary node; 1483 are size only and 26 are not bad (worst radius-edge 1.6, none over the bound).
+That is 1509 against #2362's 2296 (2290 input-derived), and 4.6% of the tets against 7.18%, under #2319's 5% as context but
+with no bar on it. The count replaces spec E4-08's Facts "Barrel 360", which counted segments by the earlier rule and is stale.
+Before the improvement pass: 1655 tets under 15° outside the exception, minimum 0.2°. After it (65.7 s, 6 rounds, 2652 points
+inserted, 306 by the refinement): none under 15° outside the exception, minimum 18.6° (all four vertices on the boundary: 2575
+tets, minimum 18.6°; with an interior vertex: 28626 tets, minimum 21.0°). The 12.6° tet of #2362 is not there: the minimum
+outside the exception rose from 12.6° to 18.6°. The exception's own minimum dihedral is 17.9°. Interior edges over `max_edge`:
+max 5.56×, median 1.31×, p95 2.72×.
+
+**Other inputs.** Hex, lens1 and cooke1 have no exception. Lens1's improvement pass inserted 997 points (refinement 24) and
+cooke1's 849 (refinement 0), lifting the minimum dihedral outside the exception from 0.0° to 25.0° on both. Cooke1's node count
+rose from 1412 to 1702 (1.06× to 1.28× Gmsh) with #2456's change to its surface, still under the cap.
+
+Records: `$TMPDIR/rumi-fb-out/<input>-{surface,frozen}.txt` of the run.
