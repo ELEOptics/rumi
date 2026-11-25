@@ -249,8 +249,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      3. when `c` is inside the face and in no sphere: none; `c` is inserted as above.
      A piece with equal end nodes (a pole's singular segment) is never asked for. The piece is split at its arc-length
      midpoint on the edge's curve (read off a polyline of 200 chords between its two parameters); the new parameter, point
-     and node join the edge's list (step 2) and so the node is shared by both faces of the edge, in opposite directions as
-     before; both faces are triangulated again from scratch, and so is any face of any other piece asked for in the same
+     and node join the edge's list (step 2) and so the node is shared by both faces of a mated edge, in opposite directions
+     as before, or is in the one face of a seam edge (ADR-0050); both faces are triangulated again from scratch, and so is any face of any other piece asked for in the same
      round. Rounds: all faces run steps 4 to 6 on the node lists as they stand; a face that asked is abandoned for the
      round (its triangles discarded, no circumcentre of it inserted) and the asks of the round, read against each face's
      CDT as it stood when it asked, are applied together after the last face; a piece asked by several faces or triangles
@@ -405,7 +405,8 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   on a boundary piece, a plain face's seam piece or a non-convex quad, and not when either new triangle's centroid is
   over `chord` from the surface (a refused flip leaves the edge, a unit test on a patch whose longer diagonal sags past
   the chord); a triangle under the floor whose circumcentre is in a boundary piece's diametral sphere splits that piece
-  at its arc-length midpoint, the new node is in both faces' triangulations, and no triangle uses the old piece; a
+  at its arc-length midpoint, the new node is in both faces' triangulations (the one face's on a seam edge, ADR-0050),
+  and no triangle uses the old piece; a
   circumcentre outside the face in no sphere splits the nearest piece; a piece under `MESH_MIN_PIECE` is refused and
   the mesh still returns; the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
   3 rounds are needed).
