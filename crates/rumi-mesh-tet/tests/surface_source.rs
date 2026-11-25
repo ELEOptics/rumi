@@ -200,7 +200,6 @@ fn hex_prism_surface_is_sized_and_recovers() {
 
 // oracle: property as O1; fixture doc 14's Gmsh 4.15.2 surface nodes (5688, 1443, 836)
 #[test]
-#[ignore = "#2361: O2 (curved inputs at 1 mm) is M2's unskip"]
 fn curved_inputs_are_sized_and_recover() {
     let start = Instant::now();
     // The triplet's solids in the model's order: barrel, lens 1, lens 2, lens 3; the Cooke's Lens 1 is solid 0.
