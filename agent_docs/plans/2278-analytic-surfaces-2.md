@@ -276,3 +276,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-25 headless: stale-doc CR #2450 (from #2293's worker: `crates/rumi-step/README.md` says only a cylinder's trims are lifted) accepted, not Core; its item #2451 in M2, After none, and #2294 runs After it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-25 headless: stale-doc CR #2452 (from #1933's worker: `11-quirks.md:152` "probably untrue") rejected: `widen_loop_closure` still hides a missing `Singular` trim; #1933 only narrows when it is missing (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-25 #2454 (user): reject increase the test tolerance to account for the noise
+- 2026-11-25 CR #2453 (user, #2454): reject increase the test tolerance to account for the noise; #2426 unblocked and re-dispatched with the rejection.
