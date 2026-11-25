@@ -301,7 +301,7 @@ Measured on `recover`'s output, before any refinement:
 
 The Barrel's 360 is 348 tets at the 65 nodes of its acute dihedral segments and 12 more at its one acute vertex. These are
 the tets of `recover`'s mesh; refinement adds points on the same segments (the ancestry rule), so the share at the end is
-re-measured by O3, which prints it.
+re-measured by O3, which prints it. The table and this count are under the rule before CR [#2455]'s convexity clause, not re-measured.
 
 Why the rule counts feature segments only. The same test on **every** patch outline edge (the plan's first reading)
 puts the exception at 100% of the tets on every curved solid (triplet lenses 1 to 3, Cooke Lens 1, Lens 3, Lens 2) and

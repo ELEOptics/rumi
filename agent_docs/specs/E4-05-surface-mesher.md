@@ -228,15 +228,16 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      normal-turn test of (b) runs on a chart face too, its normals from `face_normal` at the corners' lifted `(u, v)`;
      the pole corner's normal is skipped (undefined). It never binds on lens 1 (at most 1.95 degrees against 17.19).
    - **3D-angle rule.** A second bad test: a kept triangle is bad when its smallest angle, in 3D from its three lifted
-     corners, is under `min_angle`. A triangle bad by sag or normal gets its centroid as above; one bad by angle only
-     gets its 3D circumcentre, inverted to `uv` by `Surface::invert` seeded from the triangle's `uv` centroid
-     (`query::closest_point` costs about 1 ms a call and a lens run did not finish with it, #2352), and on a chart
-     face projected into the chart and lifted as in step 4. It is inserted under (d)'s rules (`OnFace` only, never on a
-     constraint edge, never on a vertex). It is skipped when `invert` does not converge or when it lands in no kept
-     triangle of the face. The circumcentre removes a small angle where the centroid of a skinny triangle leaves
-     skinny children (Ruppert 1995).
+     corners, is under `min_angle`. A triangle bad by sag or normal gets its circumcentre, or its centroid where that is
+     skipped, as the Chord read's *Sized* sentence says (CR [#2449]); one bad by angle only gets its 3D circumcentre,
+     inverted to `uv` by `Surface::invert` seeded from the triangle's `uv` centroid (`query::closest_point` costs about
+     1 ms a call and a lens run did not finish with it, #2352), and on a chart face projected into the chart and lifted
+     as in step 4. It is inserted under (d)'s rules (`OnFace` only, never on a constraint edge, never on a vertex). It
+     is skipped when `invert` does not converge or when it lands in no kept triangle of the face. The circumcentre
+     removes a small angle where the centroid of a skinny triangle leaves skinny children (Ruppert 1995).
    - **Boundary-piece split** (*sized*; Ruppert 1995's segment split, in 3D). A boundary piece is a segment between two
-     consecutive samples of one edge (step 2). A triangle that is bad by angle only and has a 3D circumcentre `c` (inverted
+     consecutive samples of one edge (step 2). A bad triangle (by chord, normal or angle: CR [#2449]) that has a 3D
+     circumcentre `c` (inverted
      as above) asks for a piece to be split instead of inserting `c` when `c` is outside the face (the `(u, v)` or chart
      point of `c` is in no kept triangle: step (d)'s "since marked excluded" test) or inside the diametral sphere of one of
      the triangle's own boundary pieces (the sphere whose diameter is the piece's chord; the triangle's three sides are

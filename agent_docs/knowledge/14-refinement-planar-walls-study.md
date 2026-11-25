@@ -674,7 +674,7 @@ Wall times are on a loaded machine and are not comparable with #2362's.
 **Barrel.** The exception is 1509 tets under the convex rule of #2457, all input-derived (0 refused, 0 coincident): 1509 have a
 boundary face, none only a boundary node; 1483 are size only and 26 are not bad (worst radius-edge 1.6, none over the bound).
 That is 1509 against #2362's 2296 (2290 input-derived), and 4.6% of the tets against 7.18%, under #2319's 5% as context but
-with no bar on it. The count replaces spec E4-08's Facts "Barrel 360", which counted segments by the earlier rule and is stale.
+with no bar on it. Spec E4-08's Facts "Barrel 360" is the Cooke Barrel on its own surface, another solid, so this count does not replace it.
 Before the improvement pass: 1655 tets under 15° outside the exception, minimum 0.2°. After it (65.7 s, 6 rounds, 2652 points
 inserted, 306 by the refinement): none under 15° outside the exception, minimum 18.6° (all four vertices on the boundary: 2575
 tets, minimum 18.6°; with an interior vertex: 28626 tets, minimum 21.0°). The 12.6° tet of #2362 is not there: the minimum
