@@ -277,3 +277,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-25 headless: stale-doc CR #2452 (from #1933's worker: `11-quirks.md:152` "probably untrue") rejected: `widen_loop_closure` still hides a missing `Singular` trim; #1933 only narrows when it is missing (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-25 #2454 (user): reject increase the test tolerance to account for the noise
 - 2026-11-25 CR #2453 (user, #2454): reject increase the test tolerance to account for the noise; #2426 unblocked and re-dispatched with the rejection.
+- 2026-11-25 headless: #2426 re-dispatched after CR #2453's rejection came back with no change: `no_mass_residual_rises` already bounds each residual by `max(figure, MASS_OCCT_REL)` (1e-10), 3 or more decades above the three noise rises; the tolerance question goes to the user, and #2426's next dispatch follows that answer (row: not listed, one level up: user).
