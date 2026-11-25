@@ -346,8 +346,8 @@ pub(crate) fn run<P: Plane + ?Sized>(
 ///
 /// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
 /// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; a skipped one, or one whose
-/// piece is refused, is left as it is. The loop's end conditions cover triangles bad by angle only: it ends when every
-/// one of them was skipped or refused, or when a round with no chord- or normal-bad triangle leaves their count no lower.
+/// piece is refused, is left as it is. The loop ends when no triangle is bad, or, in a round with no chord- or
+/// normal-bad triangle, when every one bad by angle only was skipped or refused, or their count is no lower.
 ///
 /// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
 /// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
@@ -392,7 +392,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
-    // The number of triangles under the floor in the last round that left no chord-bad triangle ("no lower").
+    // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
     loop {
         let tris = kept(cdt);
@@ -2251,7 +2251,7 @@ mod tests {
     #[test]
     fn a_piece_under_the_smallest_is_refused_and_a_longer_one_is_asked_for() {
         // oracle: closed form. The obtuse triangle (0,0), (w,0), (w/2, w/5) on the plane z = 0 has its smallest angle
-        // atan(2/5) = 21.8 degrees, under the 30 degree floor, and its circumcentre (w/2, -0.52 w) is outside it, in no
+        // atan(2/5) = 21.8 degrees, under the 30 degree floor, and its circumcentre (w/2, -21 w / 40) is outside it, in no
         // diametral sphere (the base's has radius w/2), so the nearest piece is the base. At w = 0.0005 mm it is under
         // `MESH_MIN_PIECE` (1e-3): refused, nothing asked for, nothing inserted, and `refine` returns. At w = 0.05 mm
         // the base is asked for.
@@ -2354,7 +2354,7 @@ mod tests {
     #[test]
     fn sized_chord_bad_with_a_refused_piece_inserts_the_centroid() {
         // oracle: closed form, on a flat stand-in `Plane` (the mm plane z = 0). The triangle (0,0), (w,0),
-        // (w/2, w/5) at w = 0.0005 mm has its circumcentre (w/2, -0.52 w) outside it, in no diametral sphere, so it
+        // (w/2, w/5) at w = 0.0005 mm has its circumcentre (w/2, -21 w / 40) outside it, in no diametral sphere, so it
         // asks for its base, whose chord w is under `MESH_MIN_PIECE`: refused. The chord read says 1 mm, over the
         // 0.5 mm chord, for a triangle whose centroid is within `COINCIDENT` of (w/2, w/15), the triangle's own. Bad by
         // chord, it gets its centroid, so exactly one vertex is added, there; nothing is asked for.

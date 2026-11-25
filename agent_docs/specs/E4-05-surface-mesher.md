@@ -280,8 +280,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      node under `min_angle`. #2377 measured that (and the split) on the two barrel triangles over 2.5 (2.64 and 2.52, each
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
-   - **The loop's end.** The loop within one triangulation ends when no triangle is bad, when every triangle bad by angle only was skipped,
-     or when a round with no triangle bad by chord or normal leaves the count under `min_angle` no lower ("no lower", fired 55 times on barrel at 30 degrees, none
+   - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
+     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower ("no lower", fired 55 times on barrel at 30 degrees, none
      at 20); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
