@@ -124,6 +124,17 @@ The last two are analytic solids whose residual is float noise, about 1e-13, thr
 test holds with their figures unchanged and neither figure is edited. `MASS_OCCT_REL` is unchanged and still holds for
 all three. No other `BASE_RESIDUAL` row changes under this ADR.
 
+### Changed (M2, work item [#2293], named by [#2446]): an off-surface cone rim's lifted gap
+
+In `crates/rumi-step/src/topology.rs`, module `tests`, the test
+`an_off_surface_arc_widens_to_its_gap_whatever_the_declared_value`: its one `gap` figure goes from `5e-3` to `4.472e-3` mm
+(5e-3 * cos(atan(0.5))), in [#2293] (CR #2441, accepted by the user on #2442). Cause: [#2293] lifts the
+cone arm of `periodic_trims`, and a lifted pcurve is the closed-form inversion onto the unbounded cone, so the rim
+crest's gap is its perpendicular distance to the cone; the old fitted pcurve was clamped to the face box, so the nearest
+point was the rim point beside the crest, 5e-3 mm away. The test's comment changes with it (the nearest point is no
+longer the rim point). Both declarations assert against that one `gap` (the 1e-2 mm read and the 1e-3 mm read), so
+both reads' expected widening changes to 4.472e-3 mm. No other assertion of the test changes under this entry.
+
 ### Not changed
 
 - `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
@@ -150,6 +161,7 @@ all three. No other `BASE_RESIDUAL` row changes under this ADR.
 [#2281]: https://github.com/ELEOptics/rumi/issues/2281
 [#2292]: https://github.com/ELEOptics/rumi/issues/2292
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
+[#2446]: https://github.com/ELEOptics/rumi/issues/2446
 [#2295]: https://github.com/ELEOptics/rumi/issues/2295
 [#2366]: https://github.com/ELEOptics/rumi/issues/2366
 [#2383]: https://github.com/ELEOptics/rumi/issues/2383
