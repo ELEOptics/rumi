@@ -103,7 +103,8 @@ fn acute(u: V3, w: V3) -> bool {
 /// The input-derived exception's seeds (spec E4-08), from `r` alone: the nodes at an endpoint of an acute dihedral
 /// segment or at an acute vertex, and the acute dihedral segments (sorted node pairs). A segment is an outline edge of a
 /// patch; it is a feature when its faces have different tags or normals more than `MESH_ANGLE` apart (or are not two);
-/// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees; a node
+/// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees and the
+/// wedge is convex (the vector into one face lies below the other face's plane); a node
 /// where two feature segments leave at an angle below 90 degrees is an acute vertex.
 fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
     let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
@@ -149,7 +150,10 @@ fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
                 let k = dot(d, ax) / dot(ax, ax);
                 [0, 1, 2].map(|i| d[i] - ax[i] * k)
             };
-            if acute(inward(inc[0].1), inward(inc[1].1)) {
+            // Convex: the vector into one face lies under the other face's plane (a concave rim lies over it).
+            let (w, n) = (inward(inc[0].1), normal(inc[1].1));
+            let convex = dot(w, n) < -PLANAR_SNAP.length().value() * norm(w) * norm(n);
+            if convex && acute(w, inward(inc[1].1)) {
                 segs.insert(*e);
                 nodes.extend(*e);
             }
@@ -944,6 +948,26 @@ mod tests {
             .collect();
         assert!(!on_edge.is_empty());
         assert_eq!(refined.exception, on_edge);
+    }
+
+    // oracle: closed-form the ring (0, 0), (6, 0), (4, 4), (2, 2), (0.279, 4.458) has a reflex vertex P = (2, 2): its edges
+    // leave at 45 and 125 degrees, 80 apart, so the solid's angle there is 280 and the in-face vectors form 80 degrees.
+    // The wedge is concave, so the prism edge on P (nodes 3 and 8) is not an acute dihedral segment (spec E4-08); the
+    // convex 45-degree edge on (4, 4) (nodes 2 and 7) still is.
+    #[test]
+    fn a_concave_wedge_whose_face_vectors_read_acute_is_not_an_exception_segment() {
+        let (c, s) = (125f64.to_radians().cos(), 125f64.to_radians().sin());
+        let ring = [
+            (0., 0.),
+            (6., 0.),
+            (4., 4.),
+            (2., 2.),
+            (2. + 3. * c, 2. + 3. * s),
+        ];
+        let r = recover(&prism_of(&ring, 5.), &[]).expect("the prism recovers");
+        let (_, segs) = input_exception(&r);
+        assert!(!segs.contains(&[3, 8]), "the concave edge on P: {segs:?}");
+        assert!(segs.contains(&[2, 7]), "the convex acute edge: {segs:?}");
     }
 
     // oracle: closed-form the debug hook asserts constrained_delaunay beside validate; a size bound of 1.5 mm under the box's
