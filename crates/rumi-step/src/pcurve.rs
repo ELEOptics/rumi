@@ -316,8 +316,8 @@ const LIFT_INTERVALS: usize = 32;
 pub struct LiftedLoop {
     /// The lifted curves, in loop order.
     pub curves: Vec<Curve2D>,
-    /// The fractional remainder of the turn sum as a signed arc length at the cylinder's radius
-    /// (`r * tau * (turns - round(turns))`).
+    /// The fractional remainder of the turn sum as a signed arc length at the kind's radius
+    /// (`r * tau * (turns - round(turns))`, the larger closed direction's).
     pub remainder: Length,
 }
 
@@ -328,9 +328,11 @@ impl std::ops::Deref for LiftedLoop {
     }
 }
 
-/// The `(u, height)` anchors of a lifted trim at `s = k / LIFT_INTERVALS`, `u` unwrapped along the trim. A
-/// sample on the frame's axis (within the trim's tolerance, a pole) takes the angle of its neighbour on the same
-/// edge, the previous sample's, else the next one's, so a meridian keeps its own angle to the pole.
+/// The `(u, v)` anchors of a lifted trim at `s = k / LIFT_INTERVALS`, unwrapped along the trim. `u` is the angle
+/// about the frame's axis; `v` is the height (a cylinder, and a cone's foot on its generator), the latitude (a
+/// sphere) or the tube angle (a torus, unwrapped with the tube's period). A sample on the frame's axis (within
+/// the trim's tolerance, a pole) takes the angle of its neighbour on the same edge, the previous sample's, else
+/// the next one's, so a meridian keeps its own angle to the pole.
 fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>, Error> {
     let tau = std::f64::consts::TAU;
     let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
@@ -343,6 +345,8 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let o = frame.origin;
     let tol = trim.tolerance.value();
+    let kind = trim.surface.analytic();
+    // `(angle about the axis if off it, v)`; a torus's `v` is unwrapped below.
     let mut raw: Vec<(Option<f64>, f64)> = Vec::with_capacity(LIFT_INTERVALS + 1);
     for k in 0..=LIFT_INTERVALS {
         let p = edge_at(trim, k as f64 / LIFT_INTERVALS as f64)?;
@@ -351,9 +355,15 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
             p.y.value() - o.y.value(),
             p.z.value() - o.z.value(),
         ];
+        let (radial, h) = (dot(d, x).hypot(dot(d, y)), dot(d, z));
         // A sample on the axis (a pole) has no angle of its own.
-        let angle = (dot(d, x).hypot(dot(d, y)) > tol).then(|| dot(d, y).atan2(dot(d, x)));
-        raw.push((angle, dot(d, z)));
+        let angle = (radial > tol).then(|| dot(d, y).atan2(dot(d, x)));
+        let v = match kind {
+            Some(Analytic::Sphere { .. }) => h.atan2(radial),
+            Some(Analytic::Torus { major, .. }) => h.atan2(radial - major.value()),
+            _ => h,
+        };
+        raw.push((angle, v));
     }
     let mut prev = raw.iter().find_map(|r| r.0).ok_or_else(|| {
         nurbs(format!(
@@ -361,70 +371,117 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
             trim.edge_id, trim.face
         ))
     })?;
+    let torus = matches!(kind, Some(Analytic::Torus { .. }));
+    let mut prev_v = raw[0].1;
     let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(raw.len());
-    for (angle, h) in raw {
+    for (angle, mut v) in raw {
         let mut u = angle.unwrap_or(prev);
         u += tau * ((prev - u) / tau).round();
         prev = u;
-        anchors.push([u, h]);
+        if torus {
+            v += tau * ((prev_v - v) / tau).round();
+            prev_v = v;
+        }
+        anchors.push([u, v]);
     }
     Ok(anchors)
 }
 
-/// The lifted curves of one file loop on a cylinder, in loop order (spec E3-06, "Pcurves": the period by
-/// continuity and the integer test). The first trim starts at the whole period of `u` nearest `u0`, each
-/// later one where the previous ended. The loop's turns, the sum of its trims' changes in `u` in periods,
-/// are rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is [`Error::LoopNotClosed`] with
-/// the gap of the arc of the missing turns. The fractional remainder is no error: it comes back as
-/// [`LiftedLoop::remainder`], the closing joint, for the widening of ADR-0045.
+/// The radii in mm that turn a change in `(u, v)` into a gap: the cylinder's radius, the cone's at the trim's
+/// last foot, the sphere's, and the torus's circle at the trim's last tube angle for `u` and its minor radius
+/// for `v` (unused where `v` is not closed).
+fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
+    match kind {
+        Analytic::Cone {
+            radius, half_angle, ..
+        } => [
+            (radius.value() + last[1] * half_angle.value().tan()).abs(),
+            0.0,
+        ],
+        Analytic::Torus { major, minor, .. } => {
+            [major.value() + minor.value() * last[1].cos(), minor.value()]
+        }
+        Analytic::Cylinder { radius, .. } | Analytic::Sphere { radius, .. } => {
+            [radius.value(), 0.0]
+        }
+        Analytic::Plane { .. } => [0.0; 2],
+    }
+}
+
+/// The lifted curves of one file loop on a cylinder, cone, sphere or torus, in loop order (spec E3-06,
+/// "Pcurves": the period by continuity and the integer test). The first trim starts at the whole period of `u`
+/// nearest `u0` (and of a torus's `v` nearest 0), each later one where the previous ended. The loop's turns,
+/// the sum of its trims' changes in a closed direction in periods, are rounded to the nearest integer per
+/// closed direction (`u`, and a torus's `v`), and only a rounded sum outside -1, 0, +1 is
+/// [`Error::LoopNotClosed`] with the gap of the arc of the missing turns at that kind's radius. The
+/// fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], the closing joint (the larger
+/// direction's), for the widening of ADR-0045.
 pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
-    let mut at = u0.value();
-    let mut turned = 0.0;
-    let mut radius = 0.0;
+    let mut at = [u0.value(), 0.0];
+    let mut turned = [0.0; 2];
+    let mut radius = [0.0; 2];
+    let mut closed_v = false;
     for trim in trims {
-        let Some(Analytic::Cylinder { frame, radius: r }) = trim.surface.analytic() else {
+        let Some(
+            kind @ (Analytic::Cylinder { frame, .. }
+            | Analytic::Cone { frame, .. }
+            | Analytic::Sphere { frame, .. }
+            | Analytic::Torus { frame, .. }),
+        ) = trim.surface.analytic()
+        else {
             return Err(Error::Unsupported {
-                entity: "lifted pcurve on a surface that is not a cylinder (not implemented)"
+                entity: "lifted pcurve on a surface that is not a cylinder, cone, sphere or torus (not implemented)"
                     .into(),
                 id: trim.face,
             });
         };
-        radius = r.value();
+        closed_v = matches!(kind, Analytic::Torus { .. });
         let anchors = lift_anchors(trim, frame)?;
-        let period = (at - anchors[0][0]) / tau;
-        let period = period.round();
-        let (first, last) = (anchors[0][0], anchors[LIFT_INTERVALS][0]);
+        let (first, last) = (anchors[0], anchors[LIFT_INTERVALS]);
+        radius = gap_radii(kind, last);
+        let period_u = ((at[0] - first[0]) / tau).round();
+        let period_v = if closed_v {
+            ((at[1] - first[1]) / tau).round()
+        } else {
+            0.0
+        };
         let curve = Curve2D::new_lifted(
             trim.edge.clone(),
             trim.edge.domain(),
             trim.reversed,
-            Analytic::Cylinder {
-                frame: *frame,
-                radius: *r,
-            },
-            (period as i32, 0),
+            kind.clone(),
+            (period_u as i32, period_v as i32),
             anchors
                 .iter()
                 .map(|q| (Param::new(q[0]), Param::new(q[1])))
                 .collect(),
         )?;
-        turned += (last - first) / tau;
-        at = last + tau * period;
+        turned[0] += (last[0] - first[0]) / tau;
+        turned[1] += (last[1] - first[1]) / tau;
+        at = [last[0] + tau * period_u, last[1] + tau * period_v];
         curves.push(curve);
     }
-    let whole = turned.round();
-    if whole.abs() > 1.0 {
-        let missing = (turned.abs().ceil() / 2.0).ceil().max(1.0);
-        return Err(Error::LoopNotClosed {
-            face: trims[0].face,
-            gap: Length::new(radius * tau * missing),
-        });
+    let dirs = if closed_v { 2 } else { 1 };
+    let mut remainder = 0.0_f64;
+    for k in 0..dirs {
+        let whole = turned[k].round();
+        if whole.abs() > 1.0 {
+            let missing = (turned[k].abs().ceil() / 2.0).ceil().max(1.0);
+            return Err(Error::LoopNotClosed {
+                face: trims[0].face,
+                gap: Length::new(radius[k] * tau * missing),
+            });
+        }
+        let arc = radius[k] * tau * (turned[k] - whole);
+        if arc.abs() > remainder.abs() {
+            remainder = arc;
+        }
     }
     Ok(LiftedLoop {
         curves,
-        remainder: Length::new(radius * tau * (turned - whole)),
+        remainder: Length::new(remainder),
     })
 }
 
@@ -2038,5 +2095,161 @@ mod tests {
             let u = curve.evaluate(s).unwrap().x.value();
             assert!((u - phi).abs() < ROUND_OFF, "u {u} at {s:?}, want {phi}");
         }
+    }
+
+    /// A frame about +Z at the origin.
+    fn z_frame() -> Frame {
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        }
+    }
+
+    /// The lifted `(u, v)` at the start, midpoint and end of every curve of `trims` (in loop order), and
+    /// whether each differs from `want(edge parameter)` by whole periods `(tau, tau_v)` only.
+    /// Returns `(first start, last end)` of the loop for its turn sums.
+    fn check_lifted(
+        trims: &[Trim],
+        want: impl Fn(f64) -> (f64, f64),
+        v_closed: bool,
+    ) -> ([f64; 2], [f64; 2]) {
+        let tau = std::f64::consts::TAU;
+        let same = |a: f64, b: f64, closed: bool| {
+            if closed {
+                ((a - b) / tau - ((a - b) / tau).round()).abs() * tau < ROUND_OFF
+            } else {
+                (a - b).abs() < ROUND_OFF
+            }
+        };
+        let lifted = lift_loop(trims, Param::new(0.0)).unwrap();
+        assert_eq!(lifted.len(), trims.len());
+        let mut first = [0.0; 2];
+        let mut last = [0.0; 2];
+        for (k, (c, t)) in lifted.iter().zip(trims).enumerate() {
+            let (a, b) = c.domain();
+            let (e0, e1) = t.edge.domain();
+            for s in [0.0, 0.5, 1.0] {
+                let q = c
+                    .evaluate(Param::new(a.value() + s * (b.value() - a.value())))
+                    .unwrap();
+                let e = e0.value() + s * (e1.value() - e0.value());
+                let (u, v) = want(e);
+                assert!(same(q.x.value(), u, true), "u {} want {u}", q.x.value());
+                assert!(same(q.y.value(), v, v_closed), "v {} want {v}", q.y.value());
+                if k == 0 && s == 0.0 {
+                    first = [q.x.value(), q.y.value()];
+                }
+                if k == trims.len() - 1 && s == 1.0 {
+                    last = [q.x.value(), q.y.value()];
+                }
+            }
+        }
+        (first, last)
+    }
+
+    /// Spec E3-06 "Pcurves": a rim round a cone lifts, `v` the height of the foot on the generator.
+    #[test]
+    fn a_cone_trim_lifts() {
+        let tau = std::f64::consts::TAU;
+        let (frame, ha, h) = (z_frame(), 0.3_f64, 3.0);
+        let surf = Surface::cone(
+            &frame,
+            Length::new(5.0),
+            Param::new(ha),
+            (Param::new(0.0), Param::new(tau)),
+            (Length::new(0.0), Length::new(10.0)),
+        )
+        .unwrap();
+        let at = Frame {
+            origin: p3(0.0, 0.0, h),
+            ..frame
+        };
+        let r = 5.0 + h * ha.tan();
+        let edges: Vec<_> = [(4.0, 5.5), (5.5, 4.0 + tau)]
+            .iter()
+            .map(|&(a, b)| {
+                circle_arc_3d(&at, Length::new(r), Param::new(a), Param::new(b)).unwrap()
+            })
+            .collect();
+        let trims = loop_trims(&surf, &edges, false);
+        let (first, last) = check_lifted(&trims, |t| (t, h), false);
+        assert!((last[0] - first[0] - tau).abs() < ROUND_OFF);
+    }
+
+    /// Spec E3-06 "Pcurves": a loop round a torus's tube (across the cut of `v`) turns once in `v` and
+    /// not in `u`, `v` unwrapped with the tube's period.
+    #[test]
+    fn a_torus_trim_lifts_across_its_tube_cut() {
+        let tau = std::f64::consts::TAU;
+        let (major, minor) = (6.0, 2.0);
+        let surf = Surface::torus(
+            &z_frame(),
+            Length::new(major),
+            Length::new(minor),
+            (Param::new(0.0), Param::new(tau)),
+            (Param::new(0.0), Param::new(tau)),
+        )
+        .unwrap();
+        // The tube circle in the xz plane: x_axis +X, normal +Y, so its angle runs down: z = -r sin t.
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let at = Frame {
+            origin: p3(major, 0.0, 0.0),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 1.0, 0.0),
+        };
+        let edges: Vec<_> = [(1.0, 2.5), (2.5, 1.0 + tau)]
+            .iter()
+            .map(|&(a, b)| {
+                circle_arc_3d(&at, Length::new(minor), Param::new(a), Param::new(b)).unwrap()
+            })
+            .collect();
+        let trims = loop_trims(&surf, &edges, false);
+        let (first, last) = check_lifted(&trims, |t| (0.0, -t), true);
+        assert!((last[0] - first[0]).abs() < ROUND_OFF, "u turns");
+        assert!((last[1] - first[1] + tau).abs() < ROUND_OFF, "v turns");
+    }
+
+    /// Spec E3-06 "Pcurves": a parallel of a sphere lifts, `v` its latitude.
+    #[test]
+    fn a_sphere_trim_lifts() {
+        let tau = std::f64::consts::TAU;
+        let (frame, radius, lat) = (z_frame(), 5.0_f64, 0.4_f64);
+        let half = std::f64::consts::FRAC_PI_2;
+        let surf = Surface::sphere(
+            &frame,
+            Length::new(radius),
+            (Param::new(0.0), Param::new(tau)),
+            (Param::new(-half), Param::new(half)),
+        )
+        .unwrap();
+        let at = Frame {
+            origin: p3(0.0, 0.0, radius * lat.sin()),
+            ..frame
+        };
+        let edges: Vec<_> = [(4.0, 5.5), (5.5, 4.0 + tau)]
+            .iter()
+            .map(|&(a, b)| {
+                circle_arc_3d(
+                    &at,
+                    Length::new(radius * lat.cos()),
+                    Param::new(a),
+                    Param::new(b),
+                )
+                .unwrap()
+            })
+            .collect();
+        let trims = loop_trims(&surf, &edges, false);
+        let (first, last) = check_lifted(&trims, |t| (t, lat), false);
+        assert!((last[0] - first[0] - tau).abs() < ROUND_OFF);
     }
 }
