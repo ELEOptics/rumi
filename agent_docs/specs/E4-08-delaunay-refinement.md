@@ -2,6 +2,7 @@
 
 - Status: approved 2026-11-06 (the user's `cap2x` on [#1801], the escalation of [#1779], ADR-0012; plan [#1772], row AB). The user's `split` on [#1774] is the
   scope: the boundary is not frozen.
+- Amended: plan [#2351] (CR [#2455]): an acute dihedral segment is also convex; the user accepts it on [#2455], 2026-11-25
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -220,7 +221,11 @@ smoothness:
   shorter on the longer lies farther than `PLANAR_SNAP` past the right angle; a right angle that `f64` writes as
   `1e-17` is not acute).
 - An **acute dihedral segment** is a feature segment whose two faces meet inside the solid below 90°: the vectors
-  perpendicular to the segment in each face, pointing into the face, form an angle below 90°.
+  perpendicular to the segment in each face, pointing into the face, form an angle below 90°, and the wedge is convex:
+  the vector into one face points out of the other face's outward side (`dot(w, n_u) < -PLANAR_SNAP * |w|`, `n_u` the
+  unit outward normal of `u`'s face). A concave rim, 270° inside the solid, has in-face vectors at 90° whose sag tilt
+  can read below 90°, and is not acute (CR [#2455], from plan [#2351]'s #2445: 24 such edges on barrel's sized surface
+  flagged 719 tets).
 - An **acute vertex** is a node where two feature segments meet below 90° (the same test on their vectors out of the
   node). Concentric shells (step 4) are about these.
 - The exception is every tet of the final mesh with a vertex at an endpoint of an acute dihedral segment or at an acute
@@ -410,3 +415,5 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#1964]: https://github.com/ELEOptics/rumi/issues/1964
 [#1968]: https://github.com/ELEOptics/rumi/issues/1968
 [#2030]: https://github.com/ELEOptics/rumi/issues/2030
+[#2351]: https://github.com/ELEOptics/rumi/issues/2351
+[#2455]: https://github.com/ELEOptics/rumi/issues/2455
