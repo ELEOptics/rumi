@@ -29,7 +29,7 @@
 Mesh the boundary of a `rumi-brep` solid into a watertight triangle surface whose triangles carry the B-rep face tags,
 within a chord tolerance of the true surface, made in-house (ADR-0005). The volume mesher (R6) consumes it. Edge-first:
 every B-rep edge is sampled once up front (sized, step 6 can later add a node to an edge's list, shared by both of its
-faces), and every face is triangulated in its own `(u, v)` plane with those samples as fixed
+faces, or in the one face of a seam edge: ADR-0050), and every face is triangulated in its own `(u, v)` plane with those samples as fixed
 boundary nodes, so two faces that share an edge share its nodes and the mesh is closed by construction, with no node
 merge by coordinate.
 
@@ -250,7 +250,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      A piece with equal end nodes (a pole's singular segment) is never asked for. The piece is split at its arc-length
      midpoint on the edge's curve (read off a polyline of 200 chords between its two parameters); the new parameter, point
      and node join the edge's list (step 2) and so the node is shared by both faces of a mated edge, in opposite directions
-     as before, or is in the one face of a seam edge (ADR-0050); both faces are triangulated again from scratch, and so is any face of any other piece asked for in the same
+     as before, or is in the one face of a seam edge (ADR-0050); the faces of the edge are triangulated again from scratch, and so is any face of any other piece asked for in the same
      round. Rounds: all faces run steps 4 to 6 on the node lists as they stand; a face that asked is abandoned for the
      round (its triangles discarded, no circumcentre of it inserted) and the asks of the round, read against each face's
      CDT as it stood when it asked, are applied together after the last face; a piece asked by several faces or triangles
@@ -316,8 +316,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 Every interior edge of a face's triangulation is shared by two of its triangles. Every boundary segment of a face is a
 segment between consecutive samples of one edge, constrained in the CDT (`keep_constraint_edges`; spade never splits it),
 and the two faces that meet at the edge use the same sample list with the same node ids, in opposite directions. Step 6's
-piece split (sized only) changes that list, but in one place and for both faces: the new node is in the list both read, and
-both faces are triangulated again against the new list before any triangle is kept, so no face keeps a triangle against
+piece split (sized only) changes that list, but in one place and for both faces (on a seam edge the one face, which reads the list in both
+directions: ADR-0050): the new node is in the list both read, and both faces are triangulated again against the new list before any triangle is kept, so no face keeps a triangle against
 the old piece. A face never inserts a node on a boundary by itself (step 6d skips `OnEdge`). The pole sliver is the one
 place a segment is dropped, and its neighbours then share the surviving edge. Nodes that only a discarded triangulation
 used are in no triangle; step 8 drops them, so the mesh has no isolated node.
@@ -398,7 +398,8 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   the vertices spade adds lie on the face (`S(uv)` exactly) and are numbered after the existing nodes; a face whose
   `max_points_per_face` is too small for the area is `Failed` and names it; spade's angle limit is off (a sized plane's
   CDT has spade's area bound and no angle refinement); step 6's 3D-angle rule inserts a circumcentre for a triangle bad
-  by angle only, inserts none on a constraint edge or a vertex, and never inserts on a constraint edge (a point on a boundary piece is not inserted; the piece is split only by the rule below); a sphere cap's
+  by angle only (sized, a chord-bad triangle's first insert is its circumcentre, and its centroid when `place` skips
+  it: CR [#2449]), inserts none on a constraint edge or a vertex, and never inserts on a constraint edge (a point on a boundary piece is not inserted; the piece is split only by the rule below); a sphere cap's
   polar face meshes in the chart with its pole one interior node, every added vertex on the surface within `COINCIDENT`
   of its chart point, the seam's nodes ordinary, and no triangle dropped as a pole sliver; a sphere with two poles and
   a hemisphere are `NotImplemented`; a flip is made on an edge whose opposite angles sum to over 180 degrees and not
