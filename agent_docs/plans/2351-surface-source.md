@@ -112,6 +112,7 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
 | #2362 | Frozen run on rumi's sized surfaces, with the table appended to doc 14 | `frozen.deps` naming `../2319-frozen-boundary-spike/frozen.patch`, plus `ss_probe.rs`, a copy of `fb_probe.rs` with only the surface source replaced (`rumi_mesh_surf::mesh` sized) and Gmsh's solid counts (280, 8672, 1963, 1332) hard-coded from doc 14, because the archive carries this plan's code; considered dumping rumi's surface to MSH for `fb_probe.rs` (rejected: no MSH writer exists, and `read_msh` returns a volume mesh). `frozen.cmd` drops #2319's `--test refinement` pre-run, whose counts move | `agent_docs/plans/2351-surface-source/` (`frozen.cmd`, `frozen.deps`, `ss_probe.rs`), `agent_docs/knowledge/14-refinement-planar-walls-study.md` | O3 (record) | #2361 |
+| #2445 | Spike: trace barrel's 6 refused tets, its 12.6° tet and its input-derived exception (2290 against Gmsh's 1236) to a surface cause, against Gmsh's surface in the same places (CR #2444) | a reading, no code change, because the user chose to continue on the kill row; considered cutting barrel or Gmsh's 2D source (rejected by the user) | `agent_docs/plans/2351-surface-source/` (`trace.cmd`) | none (spike: issue comment) | #2362 |
 
 ## Risks and spikes
 
@@ -152,3 +153,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-24 #2439 (user): profile (d), `[profile.dev] opt-level = 2` for the whole workspace (O2 1950 → 310 s, fixtures 1718 → 805 s; table on #2351); #2440 applies it.
 - 2026-11-24 review M2 round 1 (code-reviewer): 0 blocking, 2 backlog: finding 1 a plain issue (#2443); finding 2, #2439's full-`check.sh` leg was measured only for (d), by #2440 (19 min, green), since `check-immutable` needs a merge base the archive copies lack. M2 ticked.
 - 2026-11-24 M2 demo (user): go. M2 accepted (demo on #2363).
+- 2026-11-24 CR #2444 (user): #2362's frozen run fails O3 on barrel (6 refused tets, one tet at 12.6° outside the exception; hex, lens1 and cooke1 meet go): the R6 kill row. The user chose to continue: added #2445 (spike, trace barrel to a surface cause); its fix item is planned from the reading, and #2362's record is rerun after it. M3 is now 2 items against 1 planned.
