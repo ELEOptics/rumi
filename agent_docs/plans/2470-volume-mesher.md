@@ -97,6 +97,7 @@ To be drafted once O2's bar is settled.
 ## Change log
 
 - 2026-11-26 headless: draft published to ask OQ-13 (R6's 15° bar) before scoping, as the roadmap asks (row: not listed; changing an acceptance test is the user's).
+- 2026-11-26 [#2471] (user): keep
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -127,3 +128,4 @@ To be drafted once O2's bar is settled.
 [#2458]: https://github.com/ELEOptics/rumi/issues/2458
 [#2462]: https://github.com/ELEOptics/rumi/issues/2462
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
+[#2471]: https://github.com/ELEOptics/rumi/issues/2471
