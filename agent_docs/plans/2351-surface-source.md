@@ -1,6 +1,6 @@
 # Plan #2351: In-house surface source
 
-Status: approved 2026-11-22
+Status: done 2026-11-25
 Branch: `plan/2351-surface-source` PR: #2363 Depends on: none (shares spec E4-05 with plan #2278, AH; rebase if AH merges first) Roadmap: `agent_docs/roadmap.md`, row Surface-source
 Course check: M1 — item 1 runs lens1 and cooke1 in M1, so M1 is the earliest test of the riskiest assumption (spade's limit in scaled uv, or one step-6 rule, holds a 3D floor on polar spheres and B-splines). Switch signal: at M1's end, any input has a triangle under the floor that touches a constraint edge after bisection to `h` (neither spade under `keep_constraint_edges` nor step 6 splits a boundary, so only edge grading, which no item builds, could fix it), or `recover` adds a Steiner point on any input.
 
@@ -165,3 +165,4 @@ Demo: `agent_docs/plans/2351-surface-source/run.sh <M2 head> frozen hex barrel l
 - 2026-11-25 review M3 rounds 2 to 5 (code-reviewer): each found stale doc wording after #2456 and ADR-0050 (spec E4-05, the rumi-mesh-surf README, rustdoc), fixed in 1a468a4, b256ca2, 3e54685 and 44ee905. Round 5 swept every doc in one pass: 2 blocking, 6 backlog. The spec and README lines are fixed in 44ee905; the rustdoc and a missing test are CR #2466 (accepted by the orchestrator) and #2467, with #2465 pulled in. Backlog #2464. M3 is now 7 items against 1 planned.
 - 2026-11-25 review M3 rounds 6 and 7 (code-reviewer): round 6, 1 blocking (the loop's end conditions, fixed in 72190c5 by the orchestrator, wording only) and backlog #2468; round 7, 0 blocking, backlog #2469. M3 ticked.
 - 2026-11-25 M3 demo (user): go. M3 accepted (demo on #2363).
+- 2026-11-25 plan end: CLAUDE.md commands re-verified (setup.sh, check.sh with --fast and --full, push.sh, the scripts check.sh names, the Gmsh venv PATH, docs/agent-guide.md and tools/oracle-onshape/mass.py all present; check.sh and push.sh ran green throughout). main caught up (catchup.sh: clean). Status done; roadmap row Surface-source done.
