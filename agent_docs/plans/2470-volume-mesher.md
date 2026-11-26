@@ -1,7 +1,7 @@
 # Plan [#2470]: Volume mesher
 
 Status: approved 2026-11-26
-Branch: `plan/2470-volume-mesher` PR: none yet Depends on: plan [#2351] (done) Roadmap: `agent_docs/roadmap.md`, row AK
+Branch: `plan/2470-volume-mesher` PR: [#2492] Depends on: plan [#2351] (done) Roadmap: `agent_docs/roadmap.md`, row AK
 Course check: M1 — M1 holds the riskiest part, the coplanar overlay that bonds two solids (no run has tried it), and its record meshes every triplet solid on its overlaid surface before the merge and tag work. Switch signal: M1's record has a tet under 15° with a vertex on an overlay annulus, or an overlaid annulus with a triangle under 20°, or the overlay needs a change inside `rumi-mesh-surf` (a CR into plan [#2278]'s files)
 
 ## Problem
@@ -208,6 +208,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-26 plan critic (claude-fable-5-1), 14 findings. Applied: the overlay moved into M1 and the course check to M1 (findings 7, 12); identical loops copied, a shared edge with different nodes refused (2, 11); a typed error under 20° on the overlay (3); O5 reuses O4's mesh and M1's record times the dev profile (4); a duplicate product refused (5); the tag ADR written `proposed` with its decision in the plan (6); O4 reads exposed faces (8); schema text, guide, `rumi-mcp` README and root README named in Files (9); named constants for the tests' comparisons (10); spec E4-09 covers the overlay (13); exact invocations in the user-facing cells (11). Rejected: ADR-0005's verdict at M1 (6): its premise is R6, which only M2 and M3 test, stated in Decisions; a tool-level triplet test from a copy without its face map (1): a second triplet mesh in the gate for a documented workaround; the record of the refusal in `11-quirks.md` (9): documented behaviour, not a quirk; the constants merge (14): no gain (row: Choose, add or reorder rows)
 - 2026-11-26 headless: approved after the critique, acceptance tests and oracles as in Outcomes (row: Choose, add or reorder rows)
 - 2026-11-26 [#2494] (user): accept
+- 2026-11-26 headless: spec E4-09 set approved on [#2494]'s `accept` (the escalation's `approve`), [#2472] done (row: not listed; the user's answer applied)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -239,6 +240,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2458]: https://github.com/ELEOptics/rumi/issues/2458
 [#2462]: https://github.com/ELEOptics/rumi/issues/2462
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
+[#2492]: https://github.com/ELEOptics/rumi/pull/2492
 [#2494]: https://github.com/ELEOptics/rumi/issues/2494
 [#2471]: https://github.com/ELEOptics/rumi/issues/2471
 [#38]: https://github.com/ELEOptics/rumi/issues/38

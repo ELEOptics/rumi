@@ -1,6 +1,6 @@
 # E4-09 ([#2472]): The frozen volume mesher and the interface overlay
 
-- Status: draft (plan [#2470], row AK; the human approves it on [#2472], ADR-0012; the items that run After it, [#2341], [#2475] to [#2478], wait for that)
+- Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -348,3 +348,4 @@ edges.
 [#2478]: https://github.com/ELEOptics/rumi/issues/2478
 [#2481]: https://github.com/ELEOptics/rumi/issues/2481
 [#2485]: https://github.com/ELEOptics/rumi/issues/2485
+[#2494]: https://github.com/ELEOptics/rumi/issues/2494
