@@ -12,5 +12,9 @@ rust-version.workspace = true
 rumi-core = { path = "../rumi-core" }
 rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
+rumi-step = { path = "../rumi-step" }
 
 [dev-dependencies]
+rumi-brep = { path = "../rumi-brep" }
+rumi-mesh-surf = { path = "../rumi-mesh-surf" }
+rumi-validate = { path = "../rumi-validate" }

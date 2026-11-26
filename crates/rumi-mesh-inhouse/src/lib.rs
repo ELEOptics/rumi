@@ -6,6 +6,7 @@ use std::path::Path;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use rumi_step::StepModel;
 
 /// What to mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,6 +15,14 @@ pub struct Spec {
     pub max_edge: Length,
     /// The STEP import tolerance.
     pub import_tolerance: Length,
+}
+
+/// Meshes the solids of `model` into one `VolumeMesh`. Scaffold: `Error::NotImplemented`.
+pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
+    let _ = (model, spec);
+    Err(Error::NotImplemented {
+        what: "rumi_mesh_inhouse::mesh_solids",
+    })
 }
 
 /// Meshes the STEP file `step` into a new run under `runs_root`. Scaffold: reads `step` (a missing or

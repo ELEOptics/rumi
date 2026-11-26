@@ -461,3 +461,120 @@ fn structural_on_a_mesh_run_is_run_not_found() {
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
+
+/// Given `fixtures/step/hex_prism.step` at 5 mm; when `mesh` runs with `"mesher": "inhouse"`; then it returns a
+/// run id written through `rumi-jobs` (tool `inhouse`), the mesh passes every `Check::ALL`, region `hex_prism`,
+/// faces `brep:0` to `brep:7`; with no `mesher` the request gives the Gmsh run it gave before (same run id).
+/// `Check::ALL` is enforced by the pipeline (`mesh_step` validates and errors on a failed check, #2477) and
+/// asserted on the hex prism directly by `r6.rs::single_solids_meet_r6`; `inspect` of an in-house run is a Non-goal.
+/// oracle: property `rumi-validate` checkers; fixture hex_prism.py (eight planar faces)
+#[test]
+#[ignore = "#2474: unskipped by #2482; the in-house pipeline is #2477, the `mesher` field is #2479"]
+fn inhouse_mesh_of_the_hex_prism() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_mesh_of_the_hex_prism");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let out = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    assert_eq!(out.result["regions"], serde_json::json!(["hex_prism"]));
+    let faces: Vec<String> = (0..8).map(|i| format!("brep:{i}")).collect();
+    assert_eq!(out.result["faces"], serde_json::json!(faces));
+    let dir = runs.join(&out.run_id);
+    let manifest = std::fs::read_to_string(dir.join("manifest.json")).expect("manifest.json");
+    assert!(manifest.contains("\"inhouse\""), "{manifest}");
+    assert!(out.result["nodes"].as_u64().unwrap() > 0);
+    assert!(out.result["tets"].as_u64().unwrap() > 0);
+    assert!(dir.join("mesh.vtk").is_file(), "mesh.vtk in the run");
+
+    let plain = serde_json::json!({"step_path": step, "size_mm": 5.0});
+    let gmsh = call("mesh", &plain.to_string(), &runs).expect("gmsh mesh call");
+    let explicit = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "gmsh"});
+    let again = call("mesh", &explicit.to_string(), &runs).expect("explicit gmsh");
+    assert_eq!(gmsh.run_id, again.run_id);
+}
+
+/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or `order: quadratic`, or the STEP has a
+/// `<stem>.faces.json` or `<stem>.heal.json` beside it, or a `thermal_steady` convection names a `gmsh:<id>` face;
+/// then the tool returns `invalid_request` naming the field or file (`quadratic`: `not_implemented`), and no run
+/// is written.
+/// oracle: property typed errors (roadmap `### AK`, finding 10)
+#[test]
+#[ignore = "#2474: unskipped by #2482; the refusals are #2480 (beside-files from `mesh_step`, #2477), the field is #2479"]
+fn inhouse_refuses_gmsh_only_inputs() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_refuses_gmsh_only_inputs");
+    let _ = std::fs::remove_dir_all(&runs);
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let hex = fixtures.join("hex_prism.step");
+    let base = |extra: serde_json::Value| {
+        let mut r = serde_json::json!({"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"});
+        r.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        r
+    };
+
+    let err = call(
+        "mesh",
+        &base(serde_json::json!({"boolean_tolerance_mm": 0.002})).to_string(),
+        &runs,
+    )
+    .expect_err("boolean_tolerance_mm");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(
+        err.detail.contains("boolean_tolerance_mm"),
+        "{}",
+        err.detail
+    );
+
+    let err = call(
+        "mesh",
+        &base(serde_json::json!({"order": "quadratic"})).to_string(),
+        &runs,
+    )
+    .expect_err("quadratic");
+    assert_eq!(err.kind, "not_implemented");
+
+    // A face map beside the STEP: the sphere fixture has a `sphere.faces.json`.
+    let sphere = serde_json::json!({
+        "step_path": fixtures.join("sphere.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &sphere.to_string(), &runs).expect_err("faces.json beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("faces.json"), "{}", err.detail);
+
+    // A heal map beside the STEP, alone: a copy of the hex prism with a `<stem>.heal.json`.
+    let beside = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_refuses_heal_beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    std::fs::copy(&hex, beside.join("hex.step")).unwrap();
+    std::fs::write(beside.join("hex.heal.json"), r#"{"drop": [], "cut": []}"#).unwrap();
+    let healed = serde_json::json!({
+        "step_path": beside.join("hex.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &healed.to_string(), &runs).expect_err("heal.json beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("heal.json"), "{}", err.detail);
+
+    // The Cooke export has both files; the detail names one of them.
+    let cooke = serde_json::json!({
+        "step_path": fixtures.join("Cooke Triplet Barrel Demo.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &cooke.to_string(), &runs).expect_err("both beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(
+        err.detail.contains("faces.json") || err.detail.contains("heal.json"),
+        "{}",
+        err.detail
+    );
+
+    let thermal = serde_json::json!({
+        "mesh": {"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"},
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 300.0}],
+        "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 10.0, "ambient_k": 293.15}],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let err = call("thermal_steady", &thermal.to_string(), &runs).expect_err("gmsh face");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("gmsh:1"), "{}", err.detail);
+
+    assert!(!runs.exists(), "no run was written");
+}
