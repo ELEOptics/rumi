@@ -282,3 +282,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-26 #2493 (user): amend keep POLE_TIE; restate O3 and the exit to ADR-0047's figures floored at MASS_OCCT_REL
 - 2026-11-26 course check M2 triggered (user, #2493): amend keep POLE_TIE; restate O3 and the exit to ADR-0047's figures floored at MASS_OCCT_REL
 - 2026-11-26 headless: course check M2 amend applied mid-milestone, accepting nothing: O3 reads at most ADR-0047's figure floored at `MASS_OCCT_REL`; the Non-goal keeps `POLE_TIE` as its one exception (plan #1772 done 713a3f9); roadmap row AH's exit restated to match; no item added, dropped or re-scoped, so M2 goes on to #2294 (row: Change a plan's course at its course check).
+- 2026-11-26 #2496 (user): accept
