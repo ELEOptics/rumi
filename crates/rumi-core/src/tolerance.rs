@@ -327,6 +327,85 @@ pub const MASS_OCCT_BSPLINE_REL: RelTol = RelTol(Ratio::new(1e-2));
 /// `MASS_OCCT_BSPLINE_REL` (ADR-0030).
 pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
 
+// Volume mesher (spec E4-09). Values are the frozen spike's, as measured in #2458; the justifications are the
+// spec's table. Angles are `AngTol`, ratios `RelTol`, a count a plain `usize` (unit: count, no kind).
+
+/// An operation of the improvement pass is applied only if it raises the worst dihedral of what it touches by more
+/// than this (spike `EPS`). 1e-6 rad (angle), 6e-5 degrees: far above the `f64` noise of a dihedral (about 1e-15
+/// rad) and far below a gain worth a round; keeps equal-quality moves from cycling.
+pub const IMPROVE_MIN_GAIN: AngTol = AngTol(1e-6);
+
+/// A round counts as progress if the worst tet outside the exception gained more than this (spike `GAIN`). 1e-4
+/// rad (angle), 0.006 degrees; with `IMPROVE_PATIENCE` it ends a pass that crawls.
+pub const IMPROVE_ROUND_GAIN: AngTol = AngTol(1e-4);
+
+/// Only a vertex whose star has a dihedral below this is smoothed. 30 degrees in rad (angle): the measured design
+/// (#2458); the 15 degree bar plus a margin so smoothing one vertex does not leave a neighbour just under it.
+pub const IMPROVE_SMOOTH_BELOW: AngTol = AngTol(30.0 * std::f64::consts::PI / 180.0);
+
+/// Edge removal and 2-3 flips are tried on tets below this. 30 degrees in rad (angle); as `IMPROVE_SMOOTH_BELOW`.
+pub const IMPROVE_TOPO_BELOW: AngTol = AngTol(30.0 * std::f64::consts::PI / 180.0);
+
+/// Interior insertion is tried on tets below this, when nothing else helped. 25 degrees in rad (angle); as
+/// `IMPROVE_SMOOTH_BELOW`; insertion adds nodes, so it is the last resort and starts lower.
+pub const IMPROVE_INSERT_BELOW: AngTol = AngTol(25.0 * std::f64::consts::PI / 180.0);
+
+/// The longest edge ring an edge removal handles. 7 (count): the dynamic programme is cubic in the ring; 3 to 7 is
+/// what #2458's records used.
+pub const IMPROVE_MAX_RING_REMOVE: usize = 7;
+
+/// The longest ring an edge split (insertion) retriangulates. 24 (count): bounds an insertion's work.
+pub const IMPROVE_MAX_RING_SPLIT: usize = 24;
+
+/// Rounds of the improvement pass. 40 (count): a termination guard; the spike's longest run is in doc 14.
+pub const IMPROVE_MAX_ROUNDS: usize = 40;
+
+/// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
+pub const IMPROVE_PATIENCE: usize = 3;
+
+/// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
+/// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
+pub const SMOOTH_STEPS: [f64; 6] = [0.4, 0.2, 0.1, 0.05, 0.02, 0.01];
+
+/// The Laplacian smoothing candidates, each a fraction of the way to the link's centroid (dimensionless). As
+/// measured.
+pub const SMOOTH_PULLS: [f64; 3] = [1.0, 0.5, 0.25];
+
+/// Search rounds per vertex per smoothing call. 6 (count), as measured.
+pub const SMOOTH_ITERATIONS: usize = 6;
+
+/// Where on the opposite edge a bisector point may fall: from `.0` to `.1`, a parameter of the edge, 0.05 to 0.95
+/// (dimensionless, parametric). A point nearer an end than 5% makes a sliver of its own.
+pub const SPLIT_WINDOW: (ParamTol, ParamTol) =
+    (ParamTol(Param::new(0.05)), ParamTol(Param::new(0.95)));
+
+/// The two edge-perpendicular directions are antiparallel, so there is no bisector, when the norm of their sum is
+/// under this. 1e-6 (dimensionless, a sum of two unit vectors): a dihedral within 2e-6 rad of flat, where there is
+/// nothing to bisect.
+pub const BISECTOR_DIR_FLOOR: RelTol = RelTol(Ratio::new(1e-6));
+
+/// The bisecting plane is parallel to the opposite edge when the absolute denominator is under this. 1e-12 mm^2
+/// (distance-squared: a length times a cross product of a length and a unit vector), a plain `f64` because
+/// `rumi-core::units` has no area. The spike's literal, absolute, valid for parts in mm (`CONVENTIONS.md`); a
+/// scale-free form would change the measured design, so a record that shows it matters is a CR.
+pub const BISECTOR_DEN_FLOOR: f64 = 1e-12;
+
+/// R6's bar: every tet's minimum dihedral is above it. 15 degrees in rad (angle): the user's R6 as written, kept
+/// on #2471 (2026-11-26). Not read by the driver or the pass, only by the pipeline's check and the tests.
+pub const R6_MIN_DIHEDRAL: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
+
+/// The overlay's CDT angle limit, and the floor of an overlaid triangle. 20 degrees in rad (angle): the surface
+/// mesher's own floor (E4-05, the user's 2026-11-23 decision); the 15 degree dihedral bar needs no worse a face.
+pub const OVERLAY_MIN_ANGLE: AngTol = AngTol(20.0 * std::f64::consts::PI / 180.0);
+
+/// The CDT's maximum triangle area as a multiple of an equilateral triangle's area on `h`: `1.5 * (sqrt(3)/4) *
+/// h^2` (dimensionless). The same rule as E4-05 step 5, so overlaid and plain faces have the same size.
+pub const OVERLAY_AREA_FACTOR: RelTol = RelTol(Ratio::new(1.5));
+
+/// The most points one overlay may add. 10 000 (count): a guard far above need (a lens annulus at h = 1 mm has some
+/// hundreds); a choice, not a measurement; running out is `Failed`.
+pub const OVERLAY_POINT_BUDGET: usize = 10_000;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +548,43 @@ mod tests {
         assert!(BREP_FLOOR.length().value() > 0.0);
         assert_eq!(BREP_DEFAULT, COINCIDENT);
         assert!(BREP_DEFAULT < IMPORT_BOOLEAN);
+    }
+
+    #[test]
+    fn volume_mesher_constants_have_their_unit_and_range() {
+        // oracle: spec E4-09, "The constants" table (values as measured in #2458)
+        let deg = std::f64::consts::PI / 180.0;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        // angles, rad
+        assert_eq!(IMPROVE_MIN_GAIN.radians(), 1e-6);
+        assert_eq!(IMPROVE_ROUND_GAIN.radians(), 1e-4);
+        assert!(IMPROVE_MIN_GAIN < IMPROVE_ROUND_GAIN);
+        assert!(close(IMPROVE_SMOOTH_BELOW.radians(), 30.0 * deg));
+        assert!(close(IMPROVE_TOPO_BELOW.radians(), 30.0 * deg));
+        assert!(close(IMPROVE_INSERT_BELOW.radians(), 25.0 * deg));
+        assert!(close(R6_MIN_DIHEDRAL.radians(), 15.0 * deg));
+        assert!(close(OVERLAY_MIN_ANGLE.radians(), 20.0 * deg));
+        // the bar is below every pass threshold, insertion starts lowest
+        assert!(R6_MIN_DIHEDRAL < IMPROVE_INSERT_BELOW);
+        assert!(IMPROVE_INSERT_BELOW < IMPROVE_TOPO_BELOW);
+        // counts
+        assert_eq!(IMPROVE_MAX_RING_REMOVE, 7);
+        assert_eq!(IMPROVE_MAX_RING_SPLIT, 24);
+        assert_eq!(IMPROVE_MAX_ROUNDS, 40);
+        assert_eq!(IMPROVE_PATIENCE, 3);
+        assert_eq!(SMOOTH_ITERATIONS, 6);
+        assert_eq!(OVERLAY_POINT_BUDGET, 10_000);
+        // dimensionless ladders: strictly decreasing, in (0, 1]
+        assert_eq!(SMOOTH_STEPS, [0.4, 0.2, 0.1, 0.05, 0.02, 0.01]);
+        assert!(SMOOTH_STEPS.windows(2).all(|w| w[0] > w[1]));
+        assert_eq!(SMOOTH_PULLS, [1.0, 0.5, 0.25]);
+        assert!(SMOOTH_PULLS.windows(2).all(|w| w[0] > w[1]));
+        // parametric window inside (0, 1)
+        let (lo, hi) = SPLIT_WINDOW;
+        assert_eq!((lo.param().value(), hi.param().value()), (0.05, 0.95));
+        // floors
+        assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
+        assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
+        assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
     }
 }
