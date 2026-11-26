@@ -1,8 +1,8 @@
 # Plan [#2470]: Volume mesher
 
-Status: draft
+Status: approved 2026-11-26
 Branch: `plan/2470-volume-mesher` PR: none yet Depends on: plan [#2351] (done) Roadmap: `agent_docs/roadmap.md`, row AK
-Course check: to be set once the outcomes are fixed (after the user answers OQ-13, R6's dihedral bar). Switch signal: to be set with it.
+Course check: M1 — M1 holds the riskiest part, the coplanar overlay that bonds two solids (no run has tried it), and its record meshes every triplet solid on its overlaid surface before the merge and tag work. Switch signal: M1's record has a tet under 15° with a vertex on an overlay annulus, or an overlaid annulus with a triangle under 20°, or the overlay needs a change inside `rumi-mesh-surf` (a CR into plan [#2278]'s files)
 
 ## Problem
 
@@ -14,90 +14,199 @@ run Gmsh only, review 2026-11-17 finding 12), so neither an agent nor phos-core 
 
 ## Ground truth
 
-- **Volume driver.** `crates/rumi-mesh-tet` has the Delaunay core, boundary recovery and refinement (`refine.rs`, spec
-  E4-08 with CR [#2449]'s circumcentre rule and CR [#2455]'s convex wedge). The improvement pass (smoothing, edge removal for
-  rings of 3 to 7, 2-3 and 3-2 flips, interior insertion) exists only in `agent_docs/plans/2319-frozen-boundary-spike/frozen.patch`
-  (`improve.rs`) with inline constants ([#2341]). E4-09 (sliver handling) is a `[SPEC]` backlog item.
+- **Volume driver.** `crates/rumi-mesh-tet` has the Delaunay core, `recover` and `refine` (spec E4-08, the boundary-splitting
+  path, with CR [#2449]'s circumcentre rule and CR [#2455]'s convex wedge). The frozen driver (`refine_frozen`, rule v2: no size
+  bound) and the improvement pass (`improve.rs`: smoothing, edge removal for rings of 3 to 7, 2-3 and 3-2 flips, interior
+  insertion, boundary and exception untouched) exist only in `agent_docs/plans/2319-frozen-boundary-spike/frozen.patch` (1054
+  added lines: `improve.rs` new, frozen branches in `refine.rs`), with inline constants ([#2341]) and the defects [#2342] and
+  [#2330]. E4-09 (sliver handling) is a `[SPEC]` backlog item: its spec comes first (ADR-0012).
 
-- **Surface source.** `rumi_mesh_surf::mesh` sized (`max_edge` h, `min_angle` 20°), done on plan [#2351]; spec E4-05 and
-  `rumi-mesh-surf` are AH's (plan [#2278]) until it merges, so this plan edits neither.
+- **Surface source.** `rumi_mesh_surf::mesh(&Brep, SolidId, &Params)` sized (`max_edge` h, `min_angle` 20°), done on plan
+  [#2351]; spec E4-05 and `rumi-mesh-surf` are AH's (plan [#2278], MacMini1) until it merges, so this plan edits neither.
+  `crates/rumi-mesh-tet/tests/surface_source.rs` already chains `rumi_step::read` → `rumi_mesh_surf::mesh` → `recover`.
 
-- **Measured, [#2458] (doc 14, "rerun on the fixed head", 2026-11-25), rumi's surface, boundary frozen:**
+- **Measured, [#2458]** (doc 14, "rerun on the fixed head", 2026-11-25, release), rumi's surface, boundary frozen:
 
-  | Input | Nodes (× Gmsh) | Exception | Min dihedral outside the exception | Min dihedral over the whole mesh | Gmsh's whole-mesh min |
-  | -- | -- | -- | -- | -- | -- |
-  | hex | 68 (0.24×) | 0 of 148 | 28.2° | 28.2° | 15.0° |
-  | barrel | 8962 (1.03×) | 1509 of 32710 (4.6%) | 18.6° | 17.9° | 11.1° |
-  | lens1 | 2369 (1.21×) | 0 of 9281 | 25.0° | 25.0° | 13.5° |
-  | cooke1 | 1702 (1.28×) | 0 of 7010 | 25.0° | 25.0° | 12.8° |
+  | Input | Nodes (× Gmsh) | Exception | Min dihedral outside the exception | Min dihedral over the whole mesh | Gmsh's whole-mesh min | Wall |
+  | -- | -- | -- | -- | -- | -- | -- |
+  | hex (5 mm) | 68 (0.24×) | 0 of 148 | 28.2° | 28.2° | 15.0° | 0.0 s |
+  | triplet barrel (1 mm) | 8962 (1.03×) | 1509 of 32710 (4.6%) | 18.6° | 17.9° | 11.1° | 84.3 s |
+  | triplet lens 1 (1 mm) | 2369 (1.21×) | 0 of 9281 | 25.0° | 25.0° | 13.5° | 25.1 s |
+  | Cooke Lens 1 (1 mm) | 1702 (1.28×) | 0 of 7010 | 25.0° | 25.0° | 12.8° | 65.3 s |
 
-  OQ-13's premise (the barrel's needles at 1.0°) is from Gmsh's surface ([#2319]); on rumi's surface the whole-mesh minimum
-  clears 15° on all four. The whole assembly (`fixtures/step/Cooke Triplet Barrel Demo.step`, every solid) has not been run.
+  Unmeasured: triplet lens 2 and lens 3, and the Cooke's other solids, each alone; any two solids meshed as one.
 
-- **Tool boundary.** `MeshRequest` is `crates/rumi-mcp/src/tools.rs:74`; it has no `mesher` field.
+- **The sample assembly.** `fixtures/step/triplet.step` (ADR-0022, the v1 lens assembly: barrel and three lenses, products
+  `barrel`, `lens1`, `lens2`, `lens3`). Each lens touches the barrel only on an overlap annulus where the lens's planar flat
+  and the barrel's shoulder are coplanar; the rim never touches the bore (0.5 mm clearance). The concentric boundaries of the
+  two faces do not cross. Gmsh bonds them by `fragment` (189, 87 and 140 shared triangles). The Cooke export needs
+  `heal.json` (drops Lens 2 and Image Plane, cuts the barrel by Lens 1 and Lens 3): a Gmsh-only input, so it is not the
+  in-house sample assembly; its solids are meshed one at a time.
 
-- **Gate cost.** A heavy gate test is timed in debug before it is committed (CR [#2438]: O2 of plan [#2351] needed opt-level 2).
+- **Two solids.** `fixtures/step/two_slab.step`: `metal` (10 × 10 × 30) under `glass` (10 × 10 × 20), sharing the whole
+  10 × 10 face at z = 30 mm. `rumi_step::read` returns one `Brep` per solid (`StepModel::solids`, `StepSolid::product`), so
+  the shared face is two faces, meshed separately, with nothing making their triangles agree.
+
+- **Face tags.** ADR-0032: an untagged face is `brep:<face index>` in its own `Brep`; `rumi-step` sets no tag. In an assembly
+  every solid has a `brep:0`, so the tags collide; no ADR covers it. ADR-0023's `opt:<k>` tags come from the face map
+  (`<stem>.faces.json`), a Gmsh-path input (roadmap, `### AK`, finding 10).
+
+- **Tool boundary.** `MeshRequest` (`crates/rumi-mcp/src/tools.rs:74`, nested in `thermal_steady`) has `step_path`,
+  `size_mm`, `order`, `boolean_tolerance_mm`, no `mesher`; spec E8-01 (approved, Core) and `docs/agent-guide.md` describe
+  it. `mesh` calls `rumi_mesh_gmsh::mesh_step_spec`; `thermal_steady` calls `rumi_thermal::run_steady_meshed`, which meshes
+  with Gmsh inside and hands the mesh to the private `steady_run_with`. `inspect` and `structural` reopen a Gmsh run
+  (`existing_run(.., "gmsh", ..)`, `rumi_mesh_gmsh::open_mesh`). `rumi_core::Error::NotImplemented` maps to `not_implemented`.
+
+- **Quality and oracles.** `rumi-validate`'s report has `min_dihedral()`; `fixtures/step/{hex_prism,triplet}.mass.json` hold
+  each solid's exact area and volume (OCCT); `MESH_CHORD` is 0.01 mm. spade 2.15.1 (in `[workspace.dependencies]`, ADR-0031)
+  has `add_constraint_and_split` and `RefinementParameters::keep_constraint_edges` (read in the registry source, 2026-11-26).
+
+- **Gate cost.** The dev profile is opt-level 2 (CR [#2438]); a heavy gate test is timed in debug before it is committed.
 
 - **Sizing history.** Plan [#2351] ran 31 items against 11 planned; the kill clause keeps a four-times bound.
 
 ## Outcomes
 
-Proposed; O2's bar waits on the user's answer to OQ-13 (Change log).
-
 Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agents/workflow.md`, Oracles).
 
 | ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
 | -- | -- | -- | -- | -- |
-| O1 | `mesh` with `mesher: inhouse` returns an in-house tet mesh | given a fixture STEP / when `rumi mesh` runs with `mesher: inhouse` / then the run ends `Ok` through `rumi-jobs` and `validate` passes every `Check::ALL` | `property` `rumi-validate` checkers | tbd |
-| O2 | R6's dihedral bar on the four inputs | given hex, lens1, barrel, cooke1 / when meshed in-house / then the bar OQ-13 settles holds | `property` quality thresholds (R6) | tbd |
-| O3 | Interface conformity | given a two-solid fixture / when meshed / then the shared face's triangles match on both solids | `property` triangle sets equal | tbd |
-| O4 | Gmsh comparison | given the four inputs / when both meshers run, each on its own surface / then quality and volume are reported side by side | `reference` Gmsh ([#1290]) | tbd |
-| O5 | Gmsh-only inputs refused | given `inhouse` with `boolean_tolerance_mm`, a `heal.json` or a `gmsh:<id>` face name / then `invalid_request` names the accepted forms | `property` typed error | tbd |
+| O1 | `mesh` with `mesher: inhouse` returns an in-house tet mesh | given `fixtures/step/hex_prism.step` at 5 mm / when `mesh` runs with `"mesher": "inhouse"` / then it returns a run id written through `rumi-jobs` (tool `inhouse`), the mesh passes every `Check::ALL`, region `hex_prism`, faces `brep:0` to `brep:7`; with no `mesher` the request gives the Gmsh run it gave before (same run id) | `property` `rumi-validate` checkers; `fixture` hex_prism.py (eight planar faces) | `crates/rumi-mcp/tests/tools.rs::inhouse_mesh_of_the_hex_prism` |
+| O2 | R6's bar on single solids | given the hex prism (5 mm) and Cooke Lens 1 (1 mm, `IMPORT_COOKE`) / when each is meshed in-house alone / then every tet's minimum dihedral is above 15° over the whole mesh, every `Check::ALL` passes, and the volume mesh's boundary is the surface mesh's triangles unchanged | `user` R6 as written, kept on [#2471] (2026-11-26); `property` `rumi-validate` | `crates/rumi-mesh-inhouse/tests/r6.rs::single_solids_meet_r6` |
+| O3 | Interface conformity | given `two_slab.step` (5 mm) / when meshed in-house / then one mesh with regions `metal` and `glass`, the z = 30 face is interior (no boundary triangle on it), the triangles there are faces of one tet of each region over the same node ids, and every `Check::ALL` passes | `property` shared triangle sets equal; `rumi-validate` `Conformity` | `r6.rs::two_slabs_share_their_face` |
+| O4 | R6 on the sample assembly | given `triplet.step` (1 mm) / when meshed in-house / then one mesh with regions `barrel`, `lens1`, `lens2`, `lens3`, each lens bonded to the barrel on its annulus (shared triangles, none on the boundary), every tet above 15° over the whole mesh, every `Check::ALL` passes, and every B-rep face with an exposed triangle has its tag (`brep:<k>:<i>`, the ADR of M2; a wholly bonded face has none) | `user` R6 as written ([#2471]); `property` `rumi-validate`; `fixture` ADR-0022 (bonded on the annuli) | `r6.rs::triplet_assembly_meets_r6` |
+| O5 | Gmsh compared, each on its own surface | given the hex prism (5 mm) and the triplet (1 mm), both meshers live, and Cooke Lens 1 with Gmsh's recorded minimum / when both are measured per region / then a table prints min dihedral and volume side by side (the triplet's in-house mesh is O4's, shared through one `OnceLock`); the in-house minimum is at or above Gmsh's for every region, and the in-house volume is within (area × `MESH_CHORD`) of the exact volume; Gmsh's volume is printed, not bounded (its surface breaks the sag bound, [#2445]) | `reference` Gmsh 4.15.2 (live, and doc 14's 12.8° for Cooke Lens 1); `fixture` `mass.json` (OCCT) | `r6.rs::inhouse_against_gmsh` |
+| O6 | Gmsh-only inputs refused | given `mesher: inhouse` / when the request has `boolean_tolerance_mm`, or `order: quadratic`, or the STEP has a `<stem>.faces.json` or `<stem>.heal.json` beside it, or a `thermal_steady` convection names a `gmsh:<id>` face / then the tool returns `invalid_request` naming the field or file and the accepted forms (`quadratic`: `not_implemented`), and no run is written | `property` typed errors (roadmap `### AK`, finding 10) | `tools.rs::inhouse_refuses_gmsh_only_inputs` |
+| O7 | `thermal_steady` on the in-house mesh | given the hex prism (5 mm), `mesher: inhouse`, 300 K on z = 0 and 400 K on z = 10, no source / when `thermal_steady` runs / then every node's temperature is 300 + 10 z (K, z in mm), and the thermal run's upstream is the in-house mesh run | `closed-form` 1D conduction (a linear field is exact on Tet4) | `tools.rs::inhouse_thermal_of_the_hex_prism` |
 
 ## Non-goals
 
+- The face map (`faces.json`, ADR-0023's `opt:<k>`) and `heal.json` on the in-house path: refused (O6) as the row says. So through the tool, `triplet.step` and `two_slab.step` (each with a face map beside it) are refused in-house; a copy without the map meshes, and `docs/agent-guide.md` says so (the refusals item). Named optical tags in-house come with E3-09 v2 (STEP face names, ADR-0032 Consequences) or a next plan.
+- `inspect` and `structural` on an in-house mesh run: they reopen Gmsh runs only and refuse another tool's run (`run_not_found`) today; next plan. The in-house run writes `mesh.vtk`, with no reader.
+- Bonding solids that touch other than on exactly coplanar planar faces (a rim on a bore, near-coplanar exports, boundaries that cross): crossing boundaries are `not_implemented`; other contact meshes unbonded, as the crate README says. Next plan.
+- A continuous size penalty in the improvement pass (the user, 2026-11-21): rule v2 (no size bound, never a hard cap) is the measured design; M1's record prints the share of edges within 1/√2 to √2 of h, so a next plan has its baseline.
+- `split` (E4-15, [#1878]) and its ignored tests stay as they are: the frozen driver sits beside `refine`, and removing tests needs an ADR no outcome asks for.
 - E4-10 (Tet10), E4-11 (corpus scoreboard), E4-12 (minimizer), E4-13 (axisymmetric): not on the row (roadmap, Plans).
 - Spec E4-05 and `rumi-mesh-surf` changes: AH's until plan [#2278] merges.
 
 ## Existing issues
 
-Proposed buckets, from the row's notes (`roadmap-history.md`, `### AK`); confirmed with the outcomes.
-
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
-| [#2341] | absorb | the improvement pass's constants into `rumi-core::tolerance` |
-| [#2233] | absorb | O3 `fixture_solids_refine` unignored by O2 |
-| [#2342], [#2343], [#2330], [#2335] | absorb | the spike's defects, ported fixed |
-| [#2462] | absorb | convex-wedge test reads `PLANAR_SNAP` as a sine |
-| [#1878] | tbd | E4-15: whether `split` and its ignored tests stay |
-| [#2222], [#2234], [#2241], [#2242], [#2249] | tbd | split-path defects: moot if `split` goes ([#1878]) |
-| [#1829], [#1830], [#1900], [#1901], [#1912], [#1294], [#1723] | tbd | read at scoping |
-| [#1290] | absorb | O4 |
+| [#2341] | absorb | M1, reused as the constants item |
+| [#2342] | absorb | M1, the improvement pass item: an undone split keeps its ring's ids |
+| [#2330] | absorb | M1, the frozen driver item: frozen branches folded into the merged bodies |
+| [#2343] | supersede | the probe is not ported; production measures with `rumi-validate`'s `min_dihedral` |
+| [#2335] | supersede | the probe is not ported, so its clippy lint never reaches a crate |
+| [#2233] | related | `fixture_solids_refine` tests the splitting `refine`, which this plan leaves as it is |
+| [#1878] | related | `split` stays (Non-goals) |
+| [#2222], [#2234], [#2241], [#2242], [#2249] | related | defects of the splitting path, which the frozen driver does not run |
+| [#1829], [#1830], [#1900], [#1901], [#1912] | related | `refine` and `constrained.rs` internals no outcome needs (the frozen barrel ran in 84 s) |
+| [#2462] | related | the convex-wedge unit slip is negligible at the fixtures' scale; no outcome needs it |
+| [#1294], [#1723] | related | `tetrahedralize`'s precondition assert, `recover`'s flat-face snap: no outcome needs them |
+| [#1290] | related (closed) | why O5 reads quality and volume, never tet sets |
 
 ## Constraints and assumptions
 
 - Boundary frozen: the volume step never changes the surface (plan [#2319]'s go).
-- Shape first, size a soft penalty, never a hard edge cap (the user, 2026-11-21).
+- Shape first, size never a hard edge cap (the user, 2026-11-21).
+- R6 as written: minimum dihedral above 15° over every tet (the user on [#2471], `keep`).
+- The triplet's lens flats and barrel shoulders are exactly coplanar in the STEP: each seat z is one decimal written in both
+  solids (`triplet.step`, `triplet.py:76,102-106`; checked by the critic, 2026-11-26). A pair within the import tolerance but
+  not exact is `NotImplemented` (Non-goals), never snapped.
+- The debug-build `rumi-validate` hook runs once per public call (`refine.rs:830`, `recover.rs:166`,
+  `rumi-mesh-surf/src/lib.rs:346`), so a gate test costs a small multiple of the release wall time; M1's record measures it in
+  the dev profile before `r6.rs` is unskipped.
+- Assumption: product names are unique in the two fixtures; a duplicate product in a multi-solid model is `NotImplemented`
+  (regions are keyed by product, and `rumi-thermal`'s `k` by region).
+- The acceptance tests' comparisons use named constants (`rumi-core::tolerance`, or the test's oracle bound with its source);
+  a constant they need that does not exist goes into the [#2341] item.
 
 ## Decisions
 
-- ADR-0005 verdict at plan end. E4-09 is `[SPEC]`: a spec work item first (ADR-0012).
-- Core: `rumi-core::tolerance` ([#2341]'s constants, beside AH's `POLE_TIE`).
+- Spec E4-09 (new, `[SPEC]`, ADR-0012): the frozen driver, the improvement pass and the interface overlay (its inputs, the
+  20° floor, its errors), approved by the human on its issue before the code items.
+- ADR-0005: verdict at plan end (M3), not at M1's demo as `workflow.md`, Plans, has it: its premise is the E4 exit (R6, "in-house
+  meshers, Gmsh only as fallback"), which only M2's bonded triplet and M3's comparison test. M1's demo reports O1 and O2 against it.
+- New ADR (M2), written `proposed`, verdict at M2's demo: in a mesh of more than one solid, an untagged face `i` of solid `k`
+  (its index in `StepModel::solids`) is `brep:<k>:<i>`; a one-solid mesh keeps ADR-0032's `brep:<i>`; a wholly bonded face has
+  no tag, and the indices keep their gaps. It extends ADR-0032 (silent on several `Brep`s); it does not supersede it.
+- Core changes, approved with the plan: `rumi-core::tolerance` ([#2341]'s constants, and any the tests need, in their own
+  section beside AH's `POLE_TIE`); spec E8-01 (the `mesher` field, its refusals); `CONVENTIONS.md`, Meshes (one line for the
+  assembly tag); `agent_docs/adr/` (the new ADR, ADR-0005's verdict); `Cargo.toml` `members` (the new crate; no new workspace
+  dependency: spade and `rumi-predicates` are in the workspace already); `rumi-thermal`'s public API gains
+  `run_steady_on_mesh` (additive, nothing phos-core uses changes).
 
 ## Milestones
 
-To be drafted once O2's bar is settled.
+### M1: In-house mesh of one solid, and the overlay measured GitHub: `P2470 M1: In-house mesh of one solid`
+
+Demo: `rumi mesh hex.json` with `{"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}` prints
+`{"run_id": "…", "nodes": …, "tets": …, "regions": ["hex_prism"], "faces": ["brep:0", …, "brep:7"]}` and the run's `mesh.vtk`
+opens in ParaView; `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture` prints the hex prism's and Cooke Lens 1's
+minimum dihedral; doc 14 has the record of every solid of the triplet (each on its overlaid surface) and of the Cooke export,
+each alone, with the dev-profile wall times. Proves: O1, O2, O6
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#2472] | Spec E4-09: the frozen volume mesher (rule v2 driver, improvement pass, the exception, the constants by name, the errors) and the interface overlay (identical loops copied, nested loops overlaid, the 20° floor, `NotImplemented` cases) | forced (ADR-0012: E4-09 is `[SPEC]`; the human approves it on the issue) | `agent_docs/specs/E4-09-frozen-volume-mesher.md` | none (spec) |  |
+| [#2473] | `rumi-mesh-inhouse` scaffold: `mesh_step(&Path, &Spec, runs_root) -> Result<(Run, VolumeMesh), Error>`, `Error::NotImplemented` after reading the file; the layer diagram gains the crate | a new crate beside `rumi-mesh-gmsh` because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`, which the Delaunay crate must not depend on, and `rumi-thermal` and phos-core must reach it without `rumi-mcp`; considered the pipeline inside `rumi-mcp/src/tools.rs` (no library caller reaches it) and inside `rumi-mesh-tet` (the STEP reader and provenance under the Delaunay core) | `Cargo.toml` (`members`), `crates/rumi-mesh-inhouse/Cargo.toml`, `crates/rumi-mesh-inhouse/src/lib.rs`, `crates/rumi-mesh-inhouse/README.md`, `README.md` | `lib.rs::tests::a_missing_step_is_io` |  |
+| [#2474] | O1, O2, O6 acceptance tests, skipped | forced (`workflow.md`, TDD); after the scaffold because `r6.rs` calls its API to compile (the pipeline item adds `mesh_solids`; `r6.rs` names it, so this item adds its stub too) | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mesh-inhouse/tests/r6.rs` | the three tests, ignored citing this issue | [#2473] |
+| [#2341] reuse | The spike's constants into `rumi-core::tolerance`, each with unit, kind and justification, in their own section; plus any constant the acceptance tests' comparisons need | forced (CLAUDE.md, tolerances in one place; [#2341]) | `crates/rumi-core/src/tolerance.rs` | `tolerance.rs` unit test: each constant's unit and range | [#2472] |
+| [#2475] | `refine_frozen`: the spike's rule v2 driver (about 250 added lines in `refine.rs`), its frozen branches folded into `refine`'s bodies as flags ([#2330]) | a `frozen` flag on the one `Driver` because the spike measured exactly that driver and `refine`'s tests keep running on the shared code; considered a separate driver file (copies `push_around`, `seed` and `take_tet`, [#2330]'s finding) | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/src/lib.rs` | `crates/rumi-mesh-tet/tests/frozen.rs::hex_prism_refines_frozen` (boundary unchanged, no tet outside the exception above the bound) | [#2472], [#2341] |
+| [#2476] | The improvement pass: `improve(&Refined) -> Result<Improved, TetError>` (smoothing, edge removal, 2-3 and 3-2 flips, interior insertion; boundary and exception untouched); an undone split keeps its ring's ids ([#2342]) | every operation kind of the spike's `improve.rs` because [#2458]'s record was taken with all of them, and dropping one changes the measured design; considered porting only the kinds the records count most (unmeasured, so the 15° results would need a rerun first) | `crates/rumi-mesh-tet/src/improve.rs`, `crates/rumi-mesh-tet/README.md` | `frozen.rs::improve_lifts_the_hex_prism` and `improve.rs::tests::an_undone_split_keeps_its_ring` | [#2475] |
+| [#2477] | The one-solid pipeline: `mesh_solids(&StepModel, &Spec)` meshes the surface (`max_edge` h, `min_angle` 20°), `recover`, `refine_frozen`, `improve`, validates; `mesh_step` reads with the spec's import tolerance, refuses a `faces.json` or `heal.json` beside the STEP, writes `input.step`, `params.json` and `mesh.vtk` (`rumi_mesh::write_vtk`) through `rumi-jobs` (tool `inhouse`); more than one solid stays `NotImplemented` until M2 | the refusal of the beside-files in `mesh_step` because every library caller reads them, not only the tool; considered refusing in `tools.rs` only (a phos-core caller would get `brep:<i>` where it expects `opt:<k>`, silently) | `crates/rumi-mesh-inhouse/src/lib.rs`, `crates/rumi-mesh-inhouse/README.md` | `lib.rs::tests::the_hex_prism_meshes` and `::a_face_map_beside_is_refused` | [#2473], [#2476] |
+| [#2478] | The coplanar overlay: for planar faces of two solids that are exactly coplanar with opposite normals (`orient3d`, `rumi-predicates`) and overlap: identical loops (equal node sets) give the second face the first's triangles reversed; nested loops (one face's boundary inside the other, as on the triplet's annuli) get one spade CDT of both faces' boundary edges and nodes (`keep_constraint_edges`, 20° angle limit, h area bound), split back by region; a shared boundary edge with different node sets, crossing boundaries, or an overlaid triangle under 20° are typed errors (`NotImplemented`, `Error::Failed` naming the face) | copy-or-overlay in the pipeline crate because `rumi-mesh-surf` is AH's until it merges, copying needs no CDT where the loops agree, and spade is already the surface mesher's CDT (ADR-0031); considered one CDT for both cases (near-duplicate nodes on collinear constraints when two `Brep`s discretize a shared edge an ulp apart) and imprinting the B-rep faces (a new `rumi-brep` boolean) | `crates/rumi-mesh-inhouse/src/interface.rs`, `crates/rumi-mesh-inhouse/Cargo.toml` | `interface.rs::tests::identical_faces_share_triangles` (two_slab), `::nested_annuli_cover_each_face_once`, `::a_shared_edge_with_different_nodes_is_not_implemented`, `::crossing_boundaries_are_not_implemented` | [#2477] |
+| [#2479] | `mesher: gmsh \| inhouse` on `MeshRequest` (default `gmsh`), `mesh` dispatches; `thermal_steady` with `inhouse` is `not_implemented` until M3. `rumi mesh hex.json` (`{"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}`) prints `{"run_id": "…", "nodes": …, "tets": …, "regions": ["hex_prism"], "faces": ["brep:0", …, "brep:7"]}`; with no `mesher`, the Gmsh run id it gave before. `stdio.rs` and `contract.rs` stay green unchanged | an enum on the shared DTO because `thermal_steady` nests `MeshRequest` and the row puts the field there; considered a separate `mesh_inhouse` tool (two schemas for one request, and `thermal_steady` could not choose) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/Cargo.toml`, `agent_docs/specs/E8-01-mcp-tools.md`, `docs/agent-guide.md` | `tools.rs` unit test: no `mesher` parses to `gmsh`, an unknown value is `invalid_request` | [#2477] |
+| [#2480] | Refusals under `inhouse` (O6): `boolean_tolerance_mm`, a beside-file (from `mesh_step`), `order: quadratic` (`not_implemented`), a `gmsh:<id>` convection face; each names the accepted forms (`brep:<i>`, `brep:<k>:<i>`, a face's own tag). The schema docs (`tools.rs` "A face name from the face map, or `gmsh:<id>`", the `step_path` sidecar line) and the guide's error table say which mesher reads what; the guide says a STEP with a face map beside it meshes in-house from a copy without it. `rumi mesh` with `"mesher": "inhouse", "boolean_tolerance_mm": 0.01` prints `{"kind": "invalid_request", "message": "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none"}` | checks in `MeshRequest::spec` and the convection parse because they are request fields, before any run is created; considered checking after meshing (a run directory for a refused request) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md`, `crates/rumi-mcp/README.md` | O6's acceptance test; `tools.rs` unit tests per refusal | [#2479] |
+| [#2481] | Record: every solid of `triplet.step` (each on its overlaid surface) and of the Cooke export, each alone at 1 mm, in release: end state, nodes, exception, minimum dihedral over the whole mesh, outside the exception and on the overlay annuli, the overlaid annuli's minimum triangle angle, edges within 1/√2 to √2 of h, wall; Cooke Lens 1 and the triplet barrel also in the dev profile; the kill check (AK / R6) and the course check's counts | an example run once because the Cooke's other solids are not gate inputs (its assembly is Gmsh-only); considered a gate test on all nine solids (about ten minutes in release). `cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0` prints one line per solid, `<product>: Ok, nodes N, exception E of T, min dihedral D (outside the exception D', annuli A), annulus min angle G, size share S, wall W s`; `cargo run -p rumi-mesh-inhouse --example solids -- … --only "Lens 1"` gives the dev-profile wall | `crates/rumi-mesh-inhouse/examples/solids.rs`, `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (a measurement; examples are TDD-exempt, CR #38) | [#2478] |
+| [#2482] | Unskip O1, O2, O6; O2's debug wall time printed and recorded on the issue | forced (`workflow.md`, TDD) | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mesh-inhouse/tests/r6.rs` | the three tests | [#2474], [#2341], [#2475], [#2476], [#2477], [#2478], [#2479], [#2480], [#2481] |
+
+### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
+
+Demo: `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each region's nodes, tets and
+minimum dihedral and the shared triangles per lens; `target/inhouse/triplet.vtk` (cell data `region`) shows the four solids
+in one mesh, bonded on the annuli; the new tag ADR gets its verdict. Proves: O3, O4
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#2483] | O3, O4 acceptance tests, skipped (O4's triplet mesh in a `OnceLock` that O5 reuses) | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs` | the two tests, ignored citing this issue | [#2482] |
+| [#2484] | ADR, `proposed`: the assembly face tag `brep:<k>:<i>` (Decisions), a wholly bonded face untagged, a duplicate product refused; its line in `CONVENTIONS.md`, Meshes | solid index plus face index because both are fixed for one read and need no name; considered `<product>:brep:<i>` (products repeat across instances and may hold `:` or `/`) and renaming the one-solid tags too (changes ADR-0032's tags for no outcome) | `agent_docs/adr/<next>-assembly-face-tags.md`, `dev_docs/adr/<next>-assembly-face-tags.md` (symlink), `zensical.toml`, `CONVENTIONS.md` | none (ADR); the merge item's test asserts the tags |  |
+| [#2485] | Assembly meshing: `mesh_solids` for more than one solid: the overlay, each solid frozen-meshed on its overlaid surface, nodes merged through the overlay's shared ids, shared triangles off the boundary, regions by product (a duplicate product `NotImplemented`), tags by the ADR | merge by the overlay's node identity because the frozen boundary keeps those nodes bit-identical; considered merging by coordinates (a float comparison standing in for a topological decision, ADR-0007) | `crates/rumi-mesh-inhouse/src/lib.rs`, `crates/rumi-mesh-inhouse/README.md` | `lib.rs::tests::two_solids_merge` and `::a_duplicate_product_is_not_implemented` | [#2484], [#2483] |
+| [#2486] | Unskip O3, O4; `r6.rs`'s debug wall time printed and recorded | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs` | the two tests | [#2483], [#2485] |
+
+### M3: Gmsh compared, thermal on the in-house mesh, ADR-0005's verdict GitHub: `P2470 M3: Gmsh comparison, thermal, ADR-0005`
+
+Demo: `cargo test -p rumi-mesh-inhouse --test r6 inhouse_against_gmsh -- --nocapture` prints the per-region table (min
+dihedral, volume, exact volume, both meshers); `rumi thermal_steady` with `"mesh": {…, "mesher": "inhouse"}` on the hex prism
+gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Proves: O5, O7
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| [#2487] | O5, O7 acceptance tests, skipped | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs` | the two tests, ignored citing this issue | [#2486] |
+| [#2488] | `rumi_thermal::run_steady_on_mesh(&VolumeMesh, &RunId, fixed, convection, k, q, runs_root)`: the post-mesh half made public | the existing `steady_run_with` exposed because `rumi-thermal` then needs no mesher choice; considered a `mesher` in `MeshSpec` (a `rumi-mesh-gmsh` type, so `rumi-thermal` would depend on both meshers and dispatch as the tool does) | `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/README.md` | `lib.rs::tests::on_mesh_is_the_meshed_run` (same run id as `run_steady_meshed`'s second half) |  |
+| [#2489] | `thermal_steady` with `mesher: inhouse`: meshes with `rumi_mesh_inhouse::mesh_step`, solves through `run_steady_on_mesh`. `rumi thermal_steady t.json` with `"mesh": {"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}` prints the thermal run id, its upstream the in-house mesh run | forced (the row: `mesher` behind `mesh` and `thermal_steady`; M1's `not_implemented` placeholder) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | O7's acceptance test | [#2488], [#2480] |
+| [#2490] | ADR-0005: `accepted`, Decision rewritten to what was built (`rumi-mesh-inhouse` behind `mesher`, Gmsh the default and fallback, no `Mesher` trait), Verdict from O4's and O5's measured lines; `README.md`'s architecture text names both paths and the in-house tags | forced (`workflow.md`, Plans: the ADR the plan rests on gets its verdict; R6 names it) | `agent_docs/adr/0005-meshing-strategy.md`, `README.md` | none (ADR); reads `r6.rs` run with `--ignored` | [#2487] |
+| [#2491] | Unskip O5, O7 | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs` | the two tests | [#2487], [#2488], [#2489], [#2490] |
 
 ## Risks and spikes
 
 | Risk | Impact | Spike or mitigation |
 | -- | -- | -- |
-| The whole assembly behaves unlike the four solids | O2 fails | M1 runs the assembly before the pass is productionised |
-
+| Triplet lens 2 or lens 3, or a Cooke solid kept by `heal.json` (Barrel, Lens 3), lands under 15° alone | O2/O4 fail | M1's record runs every solid before M2 starts; the kill row asks the user |
+| The overlay's strips (0.5 to 0.7 mm wide at h = 1 mm) leave triangles under 20° despite spade's limit | O4 fails | the overlay returns a typed error under 20°; M1's record counts it; the course check at M1 |
+| `r6.rs` in debug costs minutes in the gate (the barrel took 84 s in release) | slow gate | O5 reuses O4's mesh; M1's record measures the dev profile first; each unskip item measures it; over 600 s is a stop and a CR |
+| Merging with AH: both edit `rumi-core/src/tolerance.rs` | merge conflict | [#2341]'s constants in their own section |
 ## Change log
 
 - 2026-11-26 headless: draft published to ask OQ-13 (R6's 15° bar) before scoping, as the roadmap asks (row: not listed; changing an acceptance test is the user's).
 - 2026-11-26 [#2471] (user): keep
+- 2026-11-26 headless: the sample assembly is `triplet.step` (ADR-0022's lens assembly); the Cooke export needs `heal.json`, a Gmsh-only input, so its solids are recorded one at a time, and the kill check reads the ones `heal.json` keeps (Barrel, Lens 1, Lens 3) (row: Choose, add or reorder rows)
+- 2026-11-26 headless: buckets as in Existing issues; `split` and [#2233] stay; [#2462] related (row: Choose, add or reorder rows)
+- 2026-11-26 headless: no size penalty in this plan, rule v2 as measured; the face map and `heal.json` refused in-house as the row says (row: Choose, add or reorder rows)
+- 2026-11-26 headless: 21 items over three milestones, above the 15-item guideline: one row, R6 needs all three slices (row: Choose, add or reorder rows)
+- 2026-11-26 plan critic (claude-fable-5-1), 14 findings. Applied: the overlay moved into M1 and the course check to M1 (findings 7, 12); identical loops copied, a shared edge with different nodes refused (2, 11); a typed error under 20° on the overlay (3); O5 reuses O4's mesh and M1's record times the dev profile (4); a duplicate product refused (5); the tag ADR written `proposed` with its decision in the plan (6); O4 reads exposed faces (8); schema text, guide, `rumi-mcp` README and root README named in Files (9); named constants for the tests' comparisons (10); spec E4-09 covers the overlay (13); exact invocations in the user-facing cells (11). Rejected: ADR-0005's verdict at M1 (6): its premise is R6, which only M2 and M3 test, stated in Decisions; a tool-level triplet test from a copy without its face map (1): a second triplet mesh in the gate for a documented workaround; the record of the refusal in `11-quirks.md` (9): documented behaviour, not a quirk; the constants merge (14): no gain (row: Choose, add or reorder rows)
+- 2026-11-26 headless: approved after the critique, acceptance tests and oracles as in Outcomes (row: Choose, add or reorder rows)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -123,9 +232,31 @@ To be drafted once O2's bar is settled.
 [#2343]: https://github.com/ELEOptics/rumi/issues/2343
 [#2351]: https://github.com/ELEOptics/rumi/issues/2351
 [#2438]: https://github.com/ELEOptics/rumi/issues/2438
+[#2445]: https://github.com/ELEOptics/rumi/issues/2445
 [#2449]: https://github.com/ELEOptics/rumi/issues/2449
 [#2455]: https://github.com/ELEOptics/rumi/issues/2455
 [#2458]: https://github.com/ELEOptics/rumi/issues/2458
 [#2462]: https://github.com/ELEOptics/rumi/issues/2462
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
 [#2471]: https://github.com/ELEOptics/rumi/issues/2471
+[#38]: https://github.com/ELEOptics/rumi/issues/38
+[#2472]: https://github.com/ELEOptics/rumi/issues/2472
+[#2473]: https://github.com/ELEOptics/rumi/issues/2473
+[#2474]: https://github.com/ELEOptics/rumi/issues/2474
+[#2475]: https://github.com/ELEOptics/rumi/issues/2475
+[#2476]: https://github.com/ELEOptics/rumi/issues/2476
+[#2477]: https://github.com/ELEOptics/rumi/issues/2477
+[#2478]: https://github.com/ELEOptics/rumi/issues/2478
+[#2479]: https://github.com/ELEOptics/rumi/issues/2479
+[#2480]: https://github.com/ELEOptics/rumi/issues/2480
+[#2481]: https://github.com/ELEOptics/rumi/issues/2481
+[#2482]: https://github.com/ELEOptics/rumi/issues/2482
+[#2483]: https://github.com/ELEOptics/rumi/issues/2483
+[#2484]: https://github.com/ELEOptics/rumi/issues/2484
+[#2485]: https://github.com/ELEOptics/rumi/issues/2485
+[#2486]: https://github.com/ELEOptics/rumi/issues/2486
+[#2487]: https://github.com/ELEOptics/rumi/issues/2487
+[#2488]: https://github.com/ELEOptics/rumi/issues/2488
+[#2489]: https://github.com/ELEOptics/rumi/issues/2489
+[#2490]: https://github.com/ELEOptics/rumi/issues/2490
+[#2491]: https://github.com/ELEOptics/rumi/issues/2491
