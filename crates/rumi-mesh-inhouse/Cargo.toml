@@ -1,0 +1,16 @@
+[package]
+name = "rumi-mesh-inhouse"
+version = "0.1.0"
+description = "STEP to a Tet4 VolumeMesh with the in-house mesher (plan 2470); replaces rumi-mesh-gmsh"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { path = "../rumi-core" }
+rumi-jobs = { path = "../rumi-jobs" }
+rumi-mesh = { path = "../rumi-mesh" }
+
+[dev-dependencies]

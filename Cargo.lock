@@ -1350,6 +1350,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-inhouse"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+]
+
+[[package]]
 name = "rumi-mesh-surf"
 version = "0.1.0"
 dependencies = [
