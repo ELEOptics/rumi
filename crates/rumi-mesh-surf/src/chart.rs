@@ -1,0 +1,760 @@
+//! The projected chart of a face with one pole (spec E4-05, algorithm step 4, "Sized, a face with a singular trim").
+//!
+//! One scale `(k_u, k_v)` cannot hold at a pole, where a whole parallel of `u` shrinks to a point, so a face
+//! with a pole is triangulated in an orthographic chart instead: the tangent plane at the pole along the mean
+//! outward normal of the boundary nodes' normals. A node is the chart point `((x - o) . e1, (x - o) . e2)`, in
+//! mm; the pole is one ordinary interior point and the seam is no constraint. Steps 5 and 6 run on the chart's
+//! CDT, and a vertex they add is lifted back to the surface ([`Lifter::lift`]).
+
+use crate::Params;
+use crate::edges::EdgeCache;
+use crate::refine::{Cdt, Plane, insert_uv, kept};
+use rumi_brep::query::{closest_point, face_normal, surface_periods, wrap_period};
+use rumi_brep::{Brep, FaceId};
+use rumi_core::Error;
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::units::{Length, Param, Point3, Vector3};
+use spade::Triangulation;
+use spade::handles::FixedVertexHandle;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The widest a boundary normal may tilt from the chart's normal, in rad: the radial direction is foreshortened
+/// by its cosine, 0.71 there (spec E4-05, step 4). A choice, not a derived value; lens 1's caps tilt about 18
+/// degrees.
+const MAX_TILT: f64 = std::f64::consts::FRAC_PI_4;
+
+/// Newton's iteration limit for a lift (spec E4-05, step 4).
+const LIFT_ITERATIONS: usize = 30;
+
+/// A Newton step is at most this fraction of the surface's domain in each direction, so a step near a pole
+/// (where the Jacobian is nearly singular) cannot throw the point across the surface.
+const LIFT_STEP: f64 = 0.25;
+
+/// One boundary point of a face: its unwrapped uv (for the normal there), its mesh node, and whether it is
+/// the point of the face's singular trim.
+pub(crate) struct Boundary {
+    pub(crate) uv: [f64; 2],
+    pub(crate) node: usize,
+    pub(crate) pole: bool,
+}
+
+type V3 = [f64; 3];
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn xyz(p: Point3) -> V3 {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+fn xyz_v(v: &Vector3) -> V3 {
+    [v.x.value(), v.y.value(), v.z.value()]
+}
+
+fn point(p: V3) -> Point3 {
+    Point3 {
+        x: Length::new(p[0]),
+        y: Length::new(p[1]),
+        z: Length::new(p[2]),
+    }
+}
+
+/// The chart's right-handed frame `(e1, e2, n)` at the pole `o`: `n` the outward normal.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    o: V3,
+    e1: V3,
+    e2: V3,
+    n: V3,
+}
+
+impl Frame {
+    /// A frame at `o` with unit normal `n`; `e1` is `n` crossed with the coordinate axis it is least aligned with.
+    fn new(o: V3, n: V3) -> Self {
+        let axis = if n[0].abs() < n[1].abs() && n[0].abs() < n[2].abs() {
+            [1.0, 0.0, 0.0]
+        } else if n[1].abs() < n[2].abs() {
+            [0.0, 1.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let e1 = unit(cross(n, axis));
+        Self {
+            o,
+            e1,
+            e2: cross(n, e1),
+            n,
+        }
+    }
+
+    /// The chart point of the 3D point `p`.
+    fn project(&self, p: V3) -> [f64; 2] {
+        let r = sub(p, self.o);
+        [dot(r, self.e1), dot(r, self.e2)]
+    }
+
+    /// The height of `p` above the tangent plane.
+    fn height(&self, p: V3) -> f64 {
+        dot(sub(p, self.o), self.n)
+    }
+
+    /// The 3D point at chart point `xy` and height `z`.
+    fn target(&self, xy: [f64; 2], z: f64) -> V3 {
+        [0, 1, 2].map(|k| self.o[k] + xy[0] * self.e1[k] + xy[1] * self.e2[k] + z * self.n[k])
+    }
+}
+
+fn unit(a: V3) -> V3 {
+    let l = dot(a, a).sqrt();
+    a.map(|x| x / l)
+}
+
+/// Lifts chart points to the face's surface.
+struct Lifter<'a> {
+    brep: &'a Brep,
+    face: FaceId,
+    periods: [Option<Param>; 2],
+    lo: [Param; 2],
+    hi: [Param; 2],
+}
+
+impl<'a> Lifter<'a> {
+    fn new(brep: &'a Brep, face: FaceId) -> Result<Self, Error> {
+        let ((u0, u1), (v0, v1)) = brep.surface(brep.face(face).surface).domains();
+        Ok(Self {
+            brep,
+            face,
+            periods: surface_periods(brep, brep.face(face), "mesh-surf face")?,
+            lo: [u0, v0],
+            hi: [u1, v1],
+        })
+    }
+
+    fn fail(&self, detail: String) -> Error {
+        Error::Failed {
+            what: "mesh-surf face",
+            detail: format!("face {}: {detail}", self.face.index()),
+        }
+    }
+
+    /// `uv` moved into the domain: whole periods in a closed direction, a clamp in an open one.
+    fn wrap(&self, uv: [f64; 2]) -> [Param; 2] {
+        let w = wrap_period(self.periods, uv.map(Param::new), self.lo);
+        [0, 1].map(|k| Param::new(w[k].value().clamp(self.lo[k].value(), self.hi[k].value())))
+    }
+
+    /// The surface point at the chart point `xy`, seeded at height `z` above the tangent plane: the surface
+    /// point nearest the 3D target is the start of Newton's iteration on "the chart point of `S(u, v)` is
+    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Returns the unwrapped `uv` and the surface point.
+    ///
+    /// # Errors
+    /// `Error::Failed` when the lift ends more than `COINCIDENT` from `xy`, or the surface cannot be evaluated.
+    fn lift(&self, frame: &Frame, xy: [f64; 2], z: f64) -> Result<([f64; 2], Point3), Error> {
+        let surface = self.brep.surface(self.brep.face(self.face).surface);
+        let seed = closest_point(self.brep, self.face, point(frame.target(xy, z)))?;
+        let mut w = [seed.uv.0.value(), seed.uv.1.value()];
+        let tol = COINCIDENT.length().value();
+        let mut miss = f64::INFINITY;
+        for step in 0..=LIFT_ITERATIONS {
+            let q = self.wrap(w);
+            let d = surface
+                .partials(q[0], q[1], 1)
+                .map_err(|e| self.fail(format!("surface: {e}")))?;
+            let (s, su, sv) = (xyz_v(&d[0]), xyz_v(&d[1]), xyz_v(&d[2]));
+            let p = frame.project(s);
+            let r = [p[0] - xy[0], p[1] - xy[1]];
+            miss = r[0].hypot(r[1]);
+            if miss <= tol || step == LIFT_ITERATIONS {
+                break;
+            }
+            let (e1, e2) = (frame.e1, frame.e2);
+            let j = [[dot(e1, su), dot(e1, sv)], [dot(e2, su), dot(e2, sv)]];
+            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+            if det == 0.0 || !det.is_finite() {
+                break;
+            }
+            let dw = [
+                (j[1][1] * r[0] - j[0][1] * r[1]) / det,
+                (-j[1][0] * r[0] + j[0][0] * r[1]) / det,
+            ];
+            w = [0, 1].map(|k| {
+                let cap = LIFT_STEP * (self.hi[k].value() - self.lo[k].value());
+                w[k] - dw[k].clamp(-cap, cap)
+            });
+        }
+        if miss.is_nan() || miss > tol {
+            return Err(self.fail(format!(
+                "a lifted chart point ({}, {}) is {miss} mm from its chart point, past {tol} mm",
+                xy[0], xy[1]
+            )));
+        }
+        let q = self.wrap(w);
+        let s = surface
+            .evaluate(q[0], q[1])
+            .map_err(|e| self.fail(format!("surface: {e}")))?;
+        Ok((w, s))
+    }
+
+    /// The face's outward unit normal at an unwrapped `uv`, `None` at a pole.
+    fn normal(&self, uv: [f64; 2]) -> Option<V3> {
+        let q = self.wrap(uv);
+        face_normal(self.brep, self.face, q[0], q[1])
+            .ok()
+            .map(|v| xyz_v(&v))
+    }
+}
+
+/// Triangulates a sized face with one pole in the chart. `rings` are the face's loops' boundary points in travel
+/// order, wound by the loops: a segment whose two nodes occur an odd number of times among them is a constraint.
+///
+/// # Errors
+/// `Error::NotImplemented` for a face with more than one pole or one wider than its chart; `Error::Failed` when
+/// a lift misses, the face is over its insertion budget, or a chart triangle faces away from the chart's normal.
+pub(crate) fn triangulate(
+    brep: &Brep,
+    face: FaceId,
+    rings: &[Vec<Boundary>],
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
+    if params.sizing.is_none() {
+        return Err(fail("the chart is for a sized mesh".to_string()));
+    }
+    let poles: BTreeSet<usize> = rings
+        .iter()
+        .flatten()
+        .filter(|p| p.pole)
+        .map(|p| p.node)
+        .collect();
+    let singular = rings.iter().flatten().filter(|p| p.pole).count();
+    if poles.len() != 1 || singular != 1 {
+        return Err(Error::NotImplemented {
+            what: "rumi_mesh_surf::mesh: sized face with more than one pole",
+        });
+    }
+    let pole = *poles.first().expect("one pole");
+    let wide = Error::NotImplemented {
+        what: "rumi_mesh_surf::mesh: sized pole face wider than its chart",
+    };
+    let lifter = Lifter::new(brep, face)?;
+    // The mean of the boundary nodes' outward normals (the pole's is undefined and left out): `n`.
+    let mut seen = BTreeSet::new();
+    let mut normals: Vec<V3> = Vec::new();
+    for p in rings.iter().flatten() {
+        if !p.pole && seen.insert(p.node) {
+            normals.extend(lifter.normal(p.uv));
+        }
+    }
+    if normals.is_empty() {
+        return Err(fail("no boundary node has a normal".to_string()));
+    }
+    let mean = [0, 1, 2].map(|k| normals.iter().map(|v| v[k]).sum::<f64>() / normals.len() as f64);
+    // When every normal is within `MAX_TILT` of the mean direction the mean is longer than `cos(MAX_TILT)`.
+    let cos = MAX_TILT.cos();
+    let len = dot(mean, mean).sqrt();
+    if len.is_nan() || len <= cos {
+        return Err(wide);
+    }
+    let n = unit(mean);
+    if normals.iter().any(|v| dot(*v, n) <= cos) {
+        return Err(wide);
+    }
+    let o = xyz(cache.positions()[pole]);
+    let frame = Frame::new(o, n);
+    // The chart's CDT: one vertex per node.
+    let mut cdt = Cdt::new();
+    let mut node_of: Vec<usize> = Vec::new();
+    let mut uv_of: Vec<[f64; 2]> = Vec::new();
+    let mut handle: BTreeMap<usize, FixedVertexHandle> = BTreeMap::new();
+    for p in rings.iter().flatten() {
+        if handle.contains_key(&p.node) {
+            continue;
+        }
+        let pos = xyz(cache.positions()[p.node]);
+        let [x, y] = frame.project(pos);
+        let h = insert_uv(&mut cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
+        if h.index() < node_of.len() {
+            return Err(fail(format!(
+                "node {} is at the chart point of node {}",
+                p.node,
+                node_of[h.index()]
+            )));
+        }
+        node_of.push(p.node);
+        uv_of.push(lifter.wrap(p.uv).map(Param::value));
+        handle.insert(p.node, h);
+    }
+    // A segment whose nodes occur an odd number of times among the trims is a constraint: the seam is
+    // traversed once per trim, so it is not one.
+    let mut count: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for ring in rings {
+        for (k, p) in ring.iter().enumerate() {
+            let q = &ring[(k + 1) % ring.len()];
+            if p.node != q.node {
+                *count
+                    .entry((p.node.min(q.node), p.node.max(q.node)))
+                    .or_default() += 1;
+            }
+        }
+    }
+    for (&(a, b), &c) in &count {
+        if c % 2 == 1 {
+            let (ha, hb) = (handle[&a], handle[&b]);
+            if !cdt.can_add_constraint(ha, hb) {
+                return Err(fail("a loop crosses another constraint".to_string()));
+            }
+            cdt.add_constraint(ha, hb);
+        }
+    }
+    let boundary = node_of.len();
+    let mut plane = ChartPlane {
+        lifter,
+        frame,
+        uv_of,
+    };
+    // Steps 5 and 6, as on a uv face, in the chart's plane.
+    crate::refine::run(
+        brep,
+        face,
+        &mut cdt,
+        &mut plane,
+        &mut node_of,
+        boundary,
+        cache,
+        params,
+    )?;
+    // A face that asked for a boundary piece to be split is discarded by the caller: no orientation check, no flip.
+    if cache.has_asks() {
+        return Ok(Vec::new());
+    }
+    let mut tris = Vec::new();
+    // The flip pass, on CDT vertex indices: the chart's seam is no constraint, so it flips like any edge.
+    let tris_cdt = kept(&mut cdt);
+    let tris_cdt = crate::refine::flip_pass(brep, face, &cdt, tris_cdt, &node_of, cache, params)?;
+    for t in tris_cdt {
+        let [a, b, c] = t.map(|i| node_of[i]);
+        if a == b || b == c || a == c {
+            return Err(fail("a chart triangle repeats a node".to_string()));
+        }
+        // Counter-clockwise in the chart is counter-clockwise seen along the outward normal: no swap.
+        let p = [a, b, c].map(|i| xyz(cache.positions()[i]));
+        if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), n) <= 0.0 {
+            return Err(fail(format!(
+                "chart triangle {a}, {b}, {c} does not face along the chart's normal"
+            )));
+        }
+        tris.push([a, b, c]);
+    }
+    Ok(tris)
+}
+
+/// The chart as the plane of steps 5 and 6: CDT points are chart points in mm, a vertex is lifted by
+/// [`Lifter::lift`], and the chord is read by `closest_point` (spec E4-05, step 6, "Chord read").
+struct ChartPlane<'a> {
+    lifter: Lifter<'a>,
+    frame: Frame,
+    /// The (wrapped) uv of each CDT vertex, for the normals at a triangle's corners.
+    uv_of: Vec<[f64; 2]>,
+}
+
+impl ChartPlane<'_> {
+    fn xy(cdt: &Cdt, i: usize) -> [f64; 2] {
+        let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+        [p.x, p.y]
+    }
+}
+
+impl Plane for ChartPlane<'_> {
+    fn corner_uv(&self, _: &Cdt, i: usize) -> [f64; 2] {
+        self.uv_of[i]
+    }
+
+    fn centroid(&self, cdt: &Cdt, t: [usize; 3], _: &[[f64; 2]; 3]) -> [f64; 2] {
+        let p = t.map(|i| Self::xy(cdt, i));
+        [0, 1].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0)
+    }
+
+    fn miss(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        _: &[[f64; 2]; 3],
+        g: [f64; 3],
+    ) -> Result<f64, Error> {
+        Ok(closest_point(brep, face, point(g))?.distance.value())
+    }
+
+    fn place(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], c: [f64; 3]) -> Option<[f64; 2]> {
+        let at = self.frame.project(c);
+        at.iter().all(|x| x.is_finite()).then_some(at)
+    }
+
+    fn tiny(&self, cdt: &Cdt, t: [usize; 3], _: f64) -> bool {
+        let p = t.map(|i| Self::xy(cdt, i));
+        (0..3).any(|k| {
+            let (a, b) = (p[k], p[(k + 1) % 3]);
+            (a[0] - b[0]).hypot(a[1] - b[1]) < COINCIDENT.length().value()
+        })
+    }
+
+    fn lift_new(
+        &mut self,
+        _: &Brep,
+        face: FaceId,
+        cdt: &Cdt,
+        node_of: &mut Vec<usize>,
+        cache: &mut EdgeCache<'_>,
+    ) -> Result<(), Error> {
+        let first = node_of.len();
+        // The height above the tangent plane of each vertex: its node's, or, for a vertex not yet lifted, the
+        // mean of its neighbours' (spread outward from the lifted ones).
+        let mut at: Vec<Option<f64>> = (0..cdt.num_vertices())
+            .map(|i| {
+                node_of
+                    .get(i)
+                    .map(|&n| self.frame.height(xyz(cache.positions()[n])))
+            })
+            .collect();
+        let mut pending: Vec<usize> = (first..cdt.num_vertices()).collect();
+        while !pending.is_empty() {
+            let mut next = Vec::new();
+            let mut done = Vec::new();
+            for &i in &pending {
+                let hs: Vec<f64> = cdt
+                    .vertex(FixedVertexHandle::from_index(i))
+                    .out_edges()
+                    .filter_map(|e| at[e.to().fix().index()])
+                    .collect();
+                if hs.is_empty() {
+                    next.push(i);
+                } else {
+                    done.push((i, hs.iter().sum::<f64>() / hs.len() as f64));
+                }
+            }
+            if done.is_empty() {
+                return Err(Error::Failed {
+                    what: "mesh-surf face",
+                    detail: format!(
+                        "face {}: an added vertex has no neighbour with a height",
+                        face.index()
+                    ),
+                });
+            }
+            for (i, z) in done {
+                at[i] = Some(z);
+            }
+            pending = next;
+        }
+        for (i, z) in at.iter().enumerate().skip(first) {
+            let (w, s) =
+                self.lifter
+                    .lift(&self.frame, Self::xy(cdt, i), z.expect("seeded height"))?;
+            node_of.push(cache.add_node(s));
+            self.uv_of.push(self.lifter.wrap(w).map(Param::value));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind, VertexId};
+    use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
+    use rumi_nurbs::{Curve2D, Frame, circle_arc_3d, sphere_patch};
+    use std::collections::BTreeMap;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    const R: f64 = 10.0;
+
+    fn pt(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn vec3(x: f64, y: f64, z: f64) -> Vector3 {
+        Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A latitude band of the sphere of radius `R` about the origin, all the way round, as one face with a
+    /// seam at longitude 0: the parallel at `lat0` (a singular trim when it is `-pi/2`), the seam up, the
+    /// parallel at `lat1` (singular at `pi/2`), the seam down. Returns the face and its vertices.
+    fn band(lat0: f64, lat1: f64) -> (Brep, FaceId, Vec<VertexId>) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let z = vec3(0., 0., 1.);
+        let frame = Frame {
+            origin: pt(0., 0., 0.),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let s = b.add_surface(
+            sphere_patch(
+                &frame,
+                Length::new(R),
+                (Param::new(0.0), Param::new(TAU)),
+                (Param::new(lat0), Param::new(lat1)),
+            )
+            .unwrap(),
+        );
+        let on = |lat: f64| pt(R * lat.cos(), 0., R * lat.sin());
+        let (va, vb) = (b.add_vertex(on(lat0)), b.add_vertex(on(lat1)));
+        let knots: Vec<Param> = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let uv = |u: f64, v: f64| Point2 {
+            x: Length::new(u),
+            y: Length::new(v),
+        };
+        let mut line = |from: (f64, f64), to: (f64, f64)| {
+            b.add_curve2d(
+                Curve2D::new(
+                    1,
+                    knots.clone(),
+                    vec![uv(from.0, from.1), uv(to.0, to.1)],
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let (c_bottom, c_right, c_top, c_left) = (
+            line((0., lat0), (TAU, lat0)),
+            line((TAU, lat0), (TAU, lat1)),
+            line((TAU, lat1), (0., lat1)),
+            line((0., lat1), (0., lat0)),
+        );
+        let unit = (Param::new(0.0), Param::new(1.0));
+        let parallel = |b: &mut BrepBuilder, lat: f64, v: VertexId| {
+            let f = Frame {
+                origin: pt(0., 0., R * lat.sin()),
+                x_axis: vec3(1., 0., 0.),
+                z_axis: z,
+            };
+            let c = circle_arc_3d(
+                &f,
+                Length::new(R * lat.cos()),
+                Param::new(0.0),
+                Param::new(TAU),
+            )
+            .unwrap();
+            let dom = c.domain();
+            let c3 = b.add_curve3d(c);
+            b.add_edge(c3, dom, [v, v])
+        };
+        let meridian = Frame {
+            origin: pt(0., 0., 0.),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: vec3(0., -1., 0.),
+        };
+        let arc = circle_arc_3d(
+            &meridian,
+            Length::new(R),
+            Param::new(lat0),
+            Param::new(lat1),
+        )
+        .unwrap();
+        let dom = arc.domain();
+        let c3 = b.add_curve3d(arc);
+        let seam = b.add_edge(c3, dom, [va, vb]);
+        let end = |lat: f64| {
+            (lat.abs() - FRAC_PI_2).abs() < rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
+        };
+        let mut trims = Vec::new();
+        for (lat, v, c2, rev) in [(lat0, va, c_bottom, false), (lat1, vb, c_top, true)] {
+            if end(lat) {
+                trims.push((None, [v, v], false, Some(TrimKind::Singular), c2));
+            } else {
+                let e = parallel(&mut b, lat, v);
+                trims.push((Some(e), [v, v], rev, None, c2));
+            }
+        }
+        let [bottom, top] = [trims.remove(0), trims.remove(0)];
+        let order = [
+            bottom,
+            (Some(seam), [va, vb], false, None, c_right),
+            top,
+            (Some(seam), [vb, va], true, None, c_left),
+        ];
+        let ids: Vec<_> = order
+            .into_iter()
+            .map(|(edge, vertices, reversed, kind, curve)| {
+                b.add_trim(TrimInput {
+                    edge,
+                    vertices,
+                    reversed,
+                    kind,
+                    curve,
+                    domain: unit,
+                })
+            })
+            .collect();
+        let l = b.add_loop(LoopKind::Outer, ids);
+        let f = b.add_face(s, false, vec![l], None);
+        (b.build().unwrap(), f, vec![va, vb])
+    }
+
+    fn sized(budget: usize) -> Params {
+        Params {
+            chord: rumi_core::tolerance::DistTol::new(Length::new(0.05)),
+            angle: rumi_core::tolerance::AngTol::new(0.5).unwrap(),
+            max_points_per_face: budget,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(1.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+        }
+    }
+
+    fn mesh_band(lat0: f64, lat1: f64) -> Result<(Vec<Point3>, Vec<[usize; 3]>), Error> {
+        let (brep, f, vs) = band(lat0, lat1);
+        let p = sized(100_000);
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p)?;
+        Ok((cache.positions().to_vec(), tris))
+    }
+
+    #[test]
+    fn sphere_cap_pole_is_one_interior_node() {
+        // oracle: closed form. The cap is the sphere r 10 above latitude 72 degrees (18 degrees of half-width,
+        // inside the 45 degree bound); the pole is (0, 0, 10) and every node lies on the sphere. In the chart
+        // the pole is one ordinary vertex and the seam (the meridian at longitude 0) is no constraint, so
+        // every edge of the mesh but the rim's pieces borders two triangles, and the pole's fan is closed.
+        two_poles_and_a_hemisphere_are_not_implemented();
+        let lat0 = 72f64.to_radians();
+        let (pos, tris) = mesh_band(lat0, FRAC_PI_2).unwrap();
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let radius = |i: usize| {
+            let p = pos[i];
+            (p.x.value().powi(2) + p.y.value().powi(2) + p.z.value().powi(2)).sqrt()
+        };
+        let used: std::collections::BTreeSet<usize> = tris.iter().flatten().copied().collect();
+        for &i in &used {
+            assert!(
+                (radius(i) - R).abs() <= coincident,
+                "node {i} off the sphere"
+            );
+        }
+        let at_pole = |i: usize| (pos[i].z.value() - R).abs() <= coincident;
+        assert_eq!(used.iter().filter(|&&i| at_pole(i)).count(), 1);
+        // No triangle repeats a node: none is a pole sliver that was dropped.
+        assert!(
+            tris.iter()
+                .all(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
+        );
+        let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let on_rim = |i: usize| (pos[i].z.value() - R * lat0.sin()).abs() <= coincident;
+        for (&(a, b), &n) in &edges {
+            let rim = on_rim(a) && on_rim(b);
+            assert_eq!(n, if rim { 1 } else { 2 }, "edge {a}-{b}");
+        }
+        // Every triangle faces outward: its normal has a positive component along its centroid.
+        for t in &tris {
+            let p = t.map(|i| pos[i]);
+            let d = |a: Point3, b: Point3| {
+                [
+                    b.x.value() - a.x.value(),
+                    b.y.value() - a.y.value(),
+                    b.z.value() - a.z.value(),
+                ]
+            };
+            let (u, v) = (d(p[0], p[1]), d(p[0], p[2]));
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let g: Vec<f64> = (0..3)
+                .map(|k| p.iter().map(|q| [q.x, q.y, q.z][k].value()).sum::<f64>())
+                .collect();
+            assert!(n.iter().zip(&g).map(|(a, b)| a * b).sum::<f64>() > 0.0);
+        }
+    }
+
+    /// oracle: spec E4-05 step 6, "Boundary-piece split". The cap above latitude 50 degrees (40 degrees of half-width), sized with a
+    /// 20 degree floor and a coarse `max_edge`, asks to have a rim piece split (a circumcentre falls off the face or encroaches a piece); a face
+    /// that asks is discarded by `mesh`, so it returns no triangles, with no flip pass or orientation check.
+    #[test]
+    fn an_asking_chart_face_returns_no_triangles() {
+        let (brep, f, vs) = band(50f64.to_radians(), FRAC_PI_2);
+        let p = Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..sized(100_000)
+        };
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        assert!(cache.has_asks(), "the cap asked for nothing");
+        assert!(tris.is_empty(), "{} triangles", tris.len());
+    }
+
+    /// The spec's two refusals, run by `sphere_cap_pole_is_one_interior_node`.
+    fn two_poles_and_a_hemisphere_are_not_implemented() {
+        // oracle: the spec's two refusals. A band from pole to pole has two singular trims; the hemisphere
+        // above latitude 0 has an equator whose normals are 90 degrees from the mean normal.
+        let two = mesh_band(-FRAC_PI_2, FRAC_PI_2).unwrap_err();
+        assert!(
+            matches!(&two, Error::NotImplemented { what }
+                if *what == "rumi_mesh_surf::mesh: sized face with more than one pole"),
+            "{two:?}"
+        );
+        let half = mesh_band(0.0, FRAC_PI_2).unwrap_err();
+        assert!(
+            matches!(&half, Error::NotImplemented { what }
+                if *what == "rumi_mesh_surf::mesh: sized pole face wider than its chart"),
+            "{half:?}"
+        );
+    }
+
+    #[test]
+    fn a_lifted_chart_point_is_within_coincident_of_its_chart_point() {
+        // oracle: closed form. On the sphere r 10 about the origin with the chart at the pole (0, 0, 10) and
+        // n = +Z, the chart point (x, y) lifts to z = sqrt(100 - x^2 - y^2); the lift's chart point is (x, y).
+        let (brep, f, _) = band(72f64.to_radians(), FRAC_PI_2);
+        let frame = super::Frame::new([0., 0., R], [0., 0., 1.]);
+        let lifter = Lifter::new(&brep, f).unwrap();
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        for xy in [[0.0, 0.0], [1.0, 0.0], [-2.0, 1.5], [0.3, -2.9], [0.0, 2.5]] {
+            let (_, s) = lifter.lift(&frame, xy, 0.0).unwrap();
+            let p = frame.project(xyz(s));
+            assert!(
+                (p[0] - xy[0]).hypot(p[1] - xy[1]) <= coincident,
+                "{xy:?} -> {p:?}"
+            );
+            let z = (R * R - xy[0] * xy[0] - xy[1] * xy[1]).sqrt();
+            assert!(
+                (s.z.value() - z).abs() <= coincident,
+                "{xy:?}: z {} vs {z}",
+                s.z.value()
+            );
+        }
+    }
+}

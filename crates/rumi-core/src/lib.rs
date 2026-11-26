@@ -117,6 +117,11 @@ pub mod units {
         "J/(kg·K)"
     );
     quantity!(
+        /// Plane angle, stored in rad.
+        Angle,
+        "rad"
+    );
+    quantity!(
         /// Surface area, stored in mm².
         Area,
         "mm²"
@@ -212,6 +217,11 @@ pub mod units {
         fn area_and_volume_store_mm_squared_and_cubed() {
             assert_eq!(Area::new(4200.0).value(), 4200.0);
             assert_eq!(Volume::new(1e4).value(), 1e4);
+        }
+
+        #[test]
+        fn angle_is_stored_in_rad() {
+            assert_eq!(Angle::new(0.5).value(), 0.5);
         }
 
         #[test]
