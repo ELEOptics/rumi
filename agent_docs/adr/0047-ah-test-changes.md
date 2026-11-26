@@ -135,6 +135,17 @@ point was the rim point beside the crest, 5e-3 mm away. The test's comment chang
 longer the rim point). Both declarations assert against that one `gap` (the 1e-2 mm read and the 1e-3 mm read), so
 both reads' expected widening changes to 4.472e-3 mm. No other assertion of the test changes under this entry.
 
+### Changed (M2, work item [#2498], named by [#2495]): the cone arm's expected `v` is the foot on the generator
+
+In `crates/rumi-step/tests/curve_free.rs`, the `Analytic::Cone` arm of `every_analytic_trim_carries_no_fitted_curve`'s
+65-sample check compares the lifted `v` with the edge point's foot on the generator,
+`((rho - R) tan a + z) / (1 + tan^2 a)`, instead of its local height `z`, at the same `KNOT_ROUND_OFF * max(|z|, 1)`
+bound, in [#2294] (CR #2495, accepted by the user on #2496; the ADR edit is #2498). The foot is the inversion
+`Curve2D::new_lifted` uses (`crates/rumi-nurbs/src/lifted.rs`). Cause: the two agree only for a point exactly on the
+cone; a file edge point `d` off its cone gives `v - z = d sin a cos a`, so `nist_ctc_01_asme1_rd` face 73 at s = 1/64
+differs by 1.84e-10 against a 5.9e-12 bound. The sphere and torus arms are unchanged, and O1's wording ("the
+closed-form inversion of `edge(t(s))`") stands.
+
 ### Not changed
 
 - `bspline_class_follows_each_solid`'s sphere row and `corpus.rs`'s per-class mass bound (the spike's `degree()` 1 with
@@ -162,6 +173,9 @@ both reads' expected widening changes to 4.472e-3 mm. No other assertion of the 
 [#2292]: https://github.com/ELEOptics/rumi/issues/2292
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
 [#2446]: https://github.com/ELEOptics/rumi/issues/2446
+[#2294]: https://github.com/ELEOptics/rumi/issues/2294
+[#2495]: https://github.com/ELEOptics/rumi/issues/2495
+[#2498]: https://github.com/ELEOptics/rumi/issues/2498
 [#2295]: https://github.com/ELEOptics/rumi/issues/2295
 [#2366]: https://github.com/ELEOptics/rumi/issues/2366
 [#2383]: https://github.com/ELEOptics/rumi/issues/2383
