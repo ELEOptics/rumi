@@ -2,8 +2,7 @@
 //! Plan #2278 M1 acceptance tests (O1 to O4) for planes and cylinders: a trim on an analytic face carries no fitted
 //! curve, each loop closes by whole turns, no solid's mass residual rises, and the surface swap is still caught.
 //!
-//! The cone, torus and sphere are M2's (`every_analytic_trim_carries_no_fitted_curve`, `pole_trims_stay_on_known_rows`),
-//! ignored until #2294.
+//! The cone, torus and sphere are M2's (`every_analytic_trim_carries_no_fitted_curve`, `pole_trims_stay_on_known_rows`).
 
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -322,10 +321,9 @@ fn check_turns(what: &str, k: u32, raw: f64, got: f64, previous: &mut Option<(f6
 /// direction (the cone's and the sphere's `u`, the torus's `u` and `v`), at 65 fractions `s = k/64`. A point on the
 /// axis has no `u`: the sample is skipped for `u` there (a meridian's angle is its own, from its interior).
 ///
-/// oracle: closed-form the cone's `(atan2(y, x), z)`, the sphere's `(atan2(y, x), atan2(z, rho))` and the torus's
+/// oracle: closed-form the cone's `(atan2(y, x), ((rho - R) tan a + z) / (1 + tan^2 a))`, the foot on the generator (ADR-0047, #2498), the sphere's `(atan2(y, x), atan2(z, rho))` and the torus's
 /// `(atan2(y, x), atan2(z, rho - R))` of the edge point in the surface's frame; spec E3-06 "Pcurves" as amended
 #[test]
-#[ignore = "#2291: the cone, torus and sphere arms still fit a curve; #2294 unskips it once #2293 lifts them"]
 fn every_analytic_trim_carries_no_fitted_curve() {
     let round_off = KNOT_ROUND_OFF.param().value();
     let (mut cone, mut torus, mut sphere) = (0, 0, 0);
@@ -368,10 +366,17 @@ fn every_analytic_trim_carries_no_fitted_curve() {
                                 pu = None;
                             }
                             match analytic {
-                                Some(Analytic::Cone { .. }) => assert!(
-                                    (v - z).abs() <= round_off * z.abs().max(1.0),
-                                    "{what}: cone v at s = {k}/64: {v} vs {z}"
-                                ),
+                                Some(Analytic::Cone {
+                                    radius, half_angle, ..
+                                }) => {
+                                    // The foot of the edge point on the generator (ADR-0047, #2498).
+                                    let t = half_angle.value().tan();
+                                    let foot = ((rho - radius.value()) * t + z) / (1.0 + t * t);
+                                    assert!(
+                                        (v - foot).abs() <= round_off * z.abs().max(1.0),
+                                        "{what}: cone v at s = {k}/64: {v} vs {foot}"
+                                    );
+                                }
                                 Some(Analytic::Sphere { .. }) => assert!(
                                     (v - z.atan2(rho)).abs() <= round_off,
                                     "{what}: sphere v at s = {k}/64: {v} vs {}",
@@ -455,7 +460,6 @@ const BASE_SINGULAR: [(&str, usize); 10] = [
 ///
 /// oracle: measurement the `Singular` trims per file at base head `746581c`; property a pole row maps to one point (evaluated on the surface, not read from `Surface::poles()`, which a patch sphere such as `octant`'s reports empty)
 #[test]
-#[ignore = "#2291: green at the base head already; #2294 unskips it so #2293 and #1933 cannot move a pole trim"]
 fn pole_trims_stay_on_known_rows() {
     for path in all_files() {
         let (stem, model) = read_file(&path);
