@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use rumi_core::tolerance::IMPORT_BOOLEAN;
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh_surf::{Params, Sizing, mesh};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, recover, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, improve, recover, refine_frozen};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 /// The cap on the node count: far above what the hex prism at 5 mm needs (68 nodes measured, plan #2470).
@@ -119,4 +119,113 @@ fn hex_prism_refines_frozen() {
             "tet {i} {t:?} has radius-edge {re}, over {bound}"
         );
     }
+}
+
+/// The smallest dihedral (radians) of the tet `p` from the outward normals of its faces: it shares no code with
+/// `improve`.
+fn min_dihedral(p: [Point3; 4]) -> f64 {
+    let q = p.map(|q| [q.x.value(), q.y.value(), q.z.value()]);
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    // The unit normal of the face opposite corner k, pointing out of the tet.
+    let normal = |k: usize| {
+        let [a, b, c] = match k {
+            0 => [1, 2, 3],
+            1 => [0, 2, 3],
+            2 => [0, 1, 3],
+            _ => [0, 1, 2],
+        };
+        let mut n = cross(sub(q[b], q[a]), sub(q[c], q[a]));
+        if dot(n, sub(q[k], q[a])) > 0.0 {
+            n = n.map(|x| -x);
+        }
+        let l = dot(n, n).sqrt();
+        n.map(|x| x / l)
+    };
+    let mut worst = std::f64::consts::PI;
+    for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        let mut other = (0..4).filter(|&k| k != i && k != j);
+        let (k, l) = (other.next().unwrap(), other.next().unwrap());
+        let angle = std::f64::consts::PI - dot(normal(k), normal(l)).clamp(-1.0, 1.0).acos();
+        worst = worst.min(angle);
+    }
+    worst
+}
+
+/// The hex prism's sized surface, recovered.
+fn hex_recovered() -> rumi_mesh_tet::Recovered {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("hex_prism reads");
+    let params = Params {
+        sizing: Some(Sizing {
+            max_edge: Length::new(5.0),
+            min_angle: Angle::new(20f64.to_radians()),
+        }),
+        ..Params::default()
+    };
+    let brep = &model.solids[0].brep;
+    let surface = mesh(brep, brep.solid_ids().next().unwrap(), &params).expect("surface meshes");
+    recover(&surface, &[]).expect("recovers")
+}
+
+#[test]
+fn improve_lifts_the_hex_prism() {
+    // oracle: property spec E4-09 (`improve`: the worst dihedral outside the exception rises, the boundary and its
+    // nodes are the input's bit for bit, the exception tets are untouched, `Check::ALL`), the dihedral by the
+    // face normals of each tet
+    let recovered = hex_recovered();
+    let frozen = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, NODE_CAP).expect("refines frozen");
+    let before = &frozen.refined;
+    let improved = improve(before, NODE_CAP).expect("improves");
+    let after = &improved.refined;
+    let m = &after.mesh;
+
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for check in Check::ALL {
+        assert!(report.ran().contains(&check), "{check} did not run");
+    }
+
+    let worst = |r: &rumi_mesh_tet::Refined| {
+        let exception: std::collections::HashSet<usize> = r.exception.iter().copied().collect();
+        r.mesh
+            .tets
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !exception.contains(i))
+            .map(|(_, t)| min_dihedral(t.map(|v| r.mesh.nodes[v])))
+            .fold(std::f64::consts::PI, f64::min)
+    };
+    let (b, a) = (worst(before), worst(after));
+    assert!(
+        a > b,
+        "the worst dihedral did not rise: {:.3} deg before, {:.3} after ({:?})",
+        b.to_degrees(),
+        a.to_degrees(),
+        improved.ops
+    );
+
+    assert_eq!(m.boundary, before.mesh.boundary, "the boundary changed");
+    let boundary_nodes: std::collections::BTreeSet<usize> =
+        m.boundary.values().flatten().flatten().copied().collect();
+    for &v in &boundary_nodes {
+        assert_eq!(m.nodes[v], before.mesh.nodes[v], "boundary node {v} moved");
+    }
+    assert!(after.steiner.is_empty());
+    // The exception's tets keep their four nodes, at their coordinates, in order.
+    let corners = |r: &rumi_mesh_tet::Refined| -> Vec<[Point3; 4]> {
+        r.exception
+            .iter()
+            .map(|&i| r.mesh.tets[i].map(|v| r.mesh.nodes[v]))
+            .collect()
+    };
+    assert_eq!(corners(after), corners(before), "an exception tet changed");
 }

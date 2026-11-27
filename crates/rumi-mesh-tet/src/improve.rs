@@ -1,0 +1,856 @@
+//! The improvement pass of the frozen volume mesher (spec E4-09, `improve`, plan #2470, #2476): an interior-only pass
+//! over a `refine_frozen` mesh. Ported from plan #2319's spike (`agent_docs/plans/2319-frozen-boundary-spike/`, ours),
+//! with every constant named in `rumi-core::tolerance` (#2341) and an undone insertion restoring its ring's tets under
+//! their own ids (#2342).
+//!
+//! Written from the published description of the algorithms, papers only (ADR-0002): optimisation-based smoothing of
+//! each free vertex, edge removal for rings of three to seven tets (a dynamic programme over the ring's polygon),
+//! 2-3 flips, and the insertion of an interior point (on the edge opposite a tet's largest dihedral, where the plane
+//! bisecting that dihedral meets it, or at a midpoint) with a local smoothing of the new vertex. The objective is the
+//! smallest dihedral angle of a tet. An operation is kept only when the worst tet it touches improves.
+//!
+//! Nothing here moves a boundary vertex or touches a boundary triangle: an operation acts on a face two tets share
+//! (a boundary triangle has one tet), on an edge whose ring of tets is closed (an edge of a boundary triangle has an
+//! open ring), or on a vertex no boundary triangle and no exception tet uses. Every orientation decision is
+//! `rumi_predicates::orient3d`. The tets of the exception are never touched.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::f64::consts::PI;
+
+use rumi_core::tolerance::{
+    BISECTOR_DEN_FLOOR, BISECTOR_DIR_FLOOR, IMPROVE_INSERT_BELOW, IMPROVE_MAX_RING_REMOVE,
+    IMPROVE_MAX_RING_SPLIT, IMPROVE_MAX_ROUNDS, IMPROVE_MIN_GAIN, IMPROVE_PATIENCE,
+    IMPROVE_ROUND_GAIN, IMPROVE_SMOOTH_BELOW, IMPROVE_TOPO_BELOW, SMOOTH_ITERATIONS, SMOOTH_PULLS,
+    SMOOTH_STEPS, SPLIT_WINDOW,
+};
+use rumi_core::{Length, Point3};
+use rumi_mesh::VolumeMesh;
+use rumi_predicates::{Orientation, orient3d};
+
+use crate::TetError;
+use crate::refine::Refined;
+
+type V3 = [f64; 3];
+
+/// A change smaller than this is no improvement (radians).
+const EPS: f64 = IMPROVE_MIN_GAIN.radians();
+/// Vertices whose star has a dihedral below this are smoothed (radians).
+const SMOOTH_BELOW: f64 = IMPROVE_SMOOTH_BELOW.radians();
+/// Tets below this get edge removals and flips (radians).
+const TOPO_BELOW: f64 = IMPROVE_TOPO_BELOW.radians();
+/// Tets below this get an insertion when nothing else helped (radians).
+const INSERT_BELOW: f64 = IMPROVE_INSERT_BELOW.radians();
+/// A round raised the worst tet if it gained more than this (radians).
+const GAIN: f64 = IMPROVE_ROUND_GAIN.radians();
+
+/// The operations the pass applied, by kind.
+#[derive(Debug, Clone, Default)]
+pub struct Ops {
+    /// Vertices moved by smoothing (a vertex counts once per sweep).
+    pub smooth: usize,
+    /// 2-3 flips.
+    pub flip23: usize,
+    /// Edge removals by ring size `n`, at index `n - 3` (n = 3 is the 3-2 flip).
+    pub removal: [usize; 5],
+    /// Interior points inserted.
+    pub inserted: usize,
+    /// Rounds run.
+    pub rounds: usize,
+    /// Whether an insertion was refused by the node cap.
+    pub capped: bool,
+}
+
+/// What `improve` returns: the improved mesh with the exception's new indices, and the operation counts.
+#[derive(Debug, Clone)]
+pub struct Improved {
+    /// The result; the boundary and its nodes are the input's, `steiner` is empty.
+    pub refined: Refined,
+    /// What was applied.
+    pub ops: Ops,
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn norm(a: V3) -> f64 {
+    dot(a, a).sqrt()
+}
+fn lerp(a: V3, b: V3, s: f64) -> V3 {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * s)
+}
+fn point(q: V3) -> Point3 {
+    Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(q[2]),
+    }
+}
+
+/// The edges of a tet as corner index pairs; edge `e` is opposite edge `5 - e`.
+const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+
+/// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+    let mut n = [[0.0; 3]; 4];
+    for k in 0..4 {
+        let [a, b, c] = OPP[k];
+        let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
+        if dot(v, sub(p[k], p[a])) > 0.0 {
+            v = [-v[0], -v[1], -v[2]];
+        }
+        let l = norm(v);
+        if l <= 0.0 || l.is_nan() {
+            return [0.0; 6];
+        }
+        n[k] = [v[0] / l, v[1] / l, v[2] / l];
+    }
+    // The dihedral at edge (i, j) lies between the faces opposite the other two corners.
+    EDGES.map(|(i, j)| {
+        let mut other = (0..4).filter(|&k| k != i && k != j);
+        let (k, l) = (other.next().expect("k"), other.next().expect("l"));
+        PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos()
+    })
+}
+
+fn min_dihedral(p: [V3; 4]) -> f64 {
+    dihedrals(p).into_iter().fold(PI, f64::min)
+}
+
+fn sorted3(a: usize, b: usize, c: usize) -> [usize; 3] {
+    let mut k = [a, b, c];
+    k.sort_unstable();
+    k
+}
+
+/// A candidate operation: replace the tets `old` by `new`.
+struct Plan {
+    old: Vec<usize>,
+    new: Vec<[usize; 4]>,
+    old_q: f64,
+    new_q: f64,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Flip23,
+    Removal(usize),
+}
+
+struct Mesh {
+    p: Vec<V3>,
+    pt: Vec<Point3>,
+    t: Vec<[usize; 4]>,
+    alive: Vec<bool>,
+    /// The exception's tets: never touched.
+    locked_t: Vec<bool>,
+    /// Boundary nodes and nodes of an exception tet: never moved.
+    locked_v: Vec<bool>,
+    star: Vec<Vec<usize>>,
+    face: HashMap<[usize; 3], Vec<usize>>,
+}
+
+impl Mesh {
+    /// The pass's structure over `src`: the boundary's nodes and the nodes of the `exception` tets are locked, and so
+    /// are the exception tets.
+    fn new(src: &VolumeMesh, exception: &[usize]) -> Mesh {
+        let locked_t0: HashSet<usize> = exception.iter().copied().collect();
+        let n = src.nodes.len();
+        let mut m = Mesh {
+            p: src
+                .nodes
+                .iter()
+                .map(|q| [q.x.value(), q.y.value(), q.z.value()])
+                .collect(),
+            pt: src.nodes.clone(),
+            t: Vec::new(),
+            alive: Vec::new(),
+            locked_t: Vec::new(),
+            locked_v: vec![false; n],
+            star: vec![Vec::new(); n],
+            face: HashMap::new(),
+        };
+        for tri in src.boundary.values().flatten() {
+            for &v in tri {
+                m.locked_v[v] = true;
+            }
+        }
+        for (i, &t) in src.tets.iter().enumerate() {
+            let locked = locked_t0.contains(&i);
+            if locked {
+                for v in t {
+                    m.locked_v[v] = true;
+                }
+            }
+            m.add(t, locked);
+        }
+        m
+    }
+
+    fn q(&self, t: [usize; 4]) -> f64 {
+        min_dihedral(t.map(|v| self.p[v]))
+    }
+
+    fn positive(&self, t: [usize; 4]) -> bool {
+        orient3d(self.pt[t[0]], self.pt[t[1]], self.pt[t[2]], self.pt[t[3]])
+            == Orientation::Positive
+    }
+
+    fn add(&mut self, t: [usize; 4], locked: bool) -> usize {
+        let id = self.t.len();
+        self.t.push(t);
+        self.alive.push(true);
+        self.locked_t.push(locked);
+        for v in t {
+            self.star[v].push(id);
+        }
+        for k in 0..4 {
+            let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+            self.face
+                .entry(sorted3(f[0], f[1], f[2]))
+                .or_default()
+                .push(id);
+        }
+        id
+    }
+
+    /// Bring the removed tet `id` back under its own id: `alive` set, `star` and `face` re-indexed.
+    fn revive(&mut self, id: usize) {
+        let t = self.t[id];
+        self.alive[id] = true;
+        for v in t {
+            self.star[v].push(id);
+        }
+        for k in 0..4 {
+            let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+            self.face
+                .entry(sorted3(f[0], f[1], f[2]))
+                .or_default()
+                .push(id);
+        }
+    }
+
+    fn remove(&mut self, id: usize) {
+        let t = self.t[id];
+        self.alive[id] = false;
+        for v in t {
+            self.star[v].retain(|&x| x != id);
+        }
+        for k in 0..4 {
+            let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+            let key = sorted3(f[0], f[1], f[2]);
+            if let Some(list) = self.face.get_mut(&key) {
+                list.retain(|&x| x != id);
+                if list.is_empty() {
+                    self.face.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// The smallest dihedral over the star of `v`.
+    fn star_q(&self, v: usize) -> f64 {
+        self.star[v]
+            .iter()
+            .map(|&id| self.q(self.t[id]))
+            .fold(PI, f64::min)
+    }
+
+    /// The smallest dihedral over the star of `v` with `v` at `pos`; `-inf` if any tet of the star is not positively
+    /// oriented there (exact).
+    fn star_q_at(&self, v: usize, pos: V3) -> f64 {
+        let pp = point(pos);
+        let mut m = PI;
+        for &id in &self.star[v] {
+            let t = self.t[id];
+            let tp = t.map(|u| if u == v { pp } else { self.pt[u] });
+            if orient3d(tp[0], tp[1], tp[2], tp[3]) != Orientation::Positive {
+                return f64::NEG_INFINITY;
+            }
+            m = m.min(min_dihedral(
+                t.map(|u| if u == v { pos } else { self.p[u] }),
+            ));
+        }
+        m
+    }
+
+    /// Optimise the position of the free vertex `v` for the worst dihedral of its star: a pattern search over the
+    /// coordinate and diagonal directions and the neighbours' centroid, at shrinking steps. Whether it moved.
+    fn smooth(&mut self, v: usize) -> bool {
+        if self.locked_v[v] || self.star[v].is_empty() {
+            return false;
+        }
+        let mut link: BTreeSet<usize> = BTreeSet::new();
+        for &id in &self.star[v] {
+            link.extend(self.t[id].iter().copied().filter(|&u| u != v));
+        }
+        let scale = link
+            .iter()
+            .map(|&u| norm(sub(self.p[u], self.p[v])))
+            .fold(f64::INFINITY, f64::min);
+        let mut centroid = [0.0; 3];
+        for &u in &link {
+            for (c, x) in centroid.iter_mut().zip(self.p[u]) {
+                *c += x / link.len() as f64;
+            }
+        }
+        let mut dirs: Vec<V3> = Vec::new();
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if (x, y, z) != (0, 0, 0) {
+                        let d = [x as f64, y as f64, z as f64];
+                        let l = norm(d);
+                        dirs.push([d[0] / l, d[1] / l, d[2] / l]);
+                    }
+                }
+            }
+        }
+        let mut cur = self.star_q_at(v, self.p[v]);
+        let mut moved = false;
+        for _ in 0..SMOOTH_ITERATIONS {
+            let at = self.p[v];
+            let mut best = (cur, at);
+            for step in SMOOTH_STEPS {
+                for d in &dirs {
+                    let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
+                    let q = self.star_q_at(v, c);
+                    if q > best.0 + EPS {
+                        best = (q, c);
+                    }
+                }
+            }
+            for s in SMOOTH_PULLS {
+                let c = lerp(at, centroid, s);
+                let q = self.star_q_at(v, c);
+                if q > best.0 + EPS {
+                    best = (q, c);
+                }
+            }
+            if best.0 > cur + EPS {
+                cur = best.0;
+                self.p[v] = best.1;
+                self.pt[v] = point(best.1);
+                moved = true;
+            } else {
+                break;
+            }
+        }
+        moved
+    }
+
+    fn smooth_sweep(&mut self) -> usize {
+        let mut n = 0;
+        for v in 0..self.p.len() {
+            if !self.locked_v[v] && self.star_q(v) < SMOOTH_BELOW && self.smooth(v) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// The smallest dihedral over the tets outside the exception.
+    fn worst(&self) -> f64 {
+        (0..self.t.len())
+            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .map(|id| self.q(self.t[id]))
+            .fold(PI, f64::min)
+    }
+
+    /// The live tets that have both `a` and `b`.
+    fn ring_tets(&self, a: usize, b: usize) -> Vec<usize> {
+        self.star[a]
+            .iter()
+            .copied()
+            .filter(|&id| self.t[id].contains(&b))
+            .collect()
+    }
+
+    /// The ring of `a`-`b` as the vertices around it, ordered so that `orient3d(a, b, r[i], r[i + 1])` is positive for
+    /// every `i` (cyclically); `None` when the ring is open (the edge is on the boundary), an exception tet is in it or
+    /// it has more than `max` tets.
+    fn ring(&self, a: usize, b: usize, max: usize) -> Option<(Vec<usize>, Vec<usize>)> {
+        let ids = self.ring_tets(a, b);
+        let n = ids.len();
+        if n < 3 || n > max || ids.iter().any(|&id| self.locked_t[id]) {
+            return None;
+        }
+        let mut nbr: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &id in &ids {
+            let o: Vec<usize> = self.t[id]
+                .iter()
+                .copied()
+                .filter(|&v| v != a && v != b)
+                .collect();
+            nbr.entry(o[0]).or_default().push(o[1]);
+            nbr.entry(o[1]).or_default().push(o[0]);
+        }
+        if nbr.len() != n || nbr.values().any(|v| v.len() != 2) {
+            return None;
+        }
+        let start = *nbr.keys().min().expect("a ring vertex");
+        let mut r = vec![start];
+        let mut prev = usize::MAX;
+        let mut cur = start;
+        while r.len() < n {
+            let next = *nbr[&cur].iter().find(|&&x| x != prev)?;
+            if next == start {
+                return None;
+            }
+            r.push(next);
+            prev = cur;
+            cur = next;
+        }
+        let pos = |i: usize| self.pt[r[i % n]];
+        let fwd = orient3d(self.pt[a], self.pt[b], pos(0), pos(1));
+        if fwd == Orientation::Zero {
+            return None;
+        }
+        if fwd == Orientation::Negative {
+            r.reverse();
+        }
+        let pos = |i: usize| self.pt[r[i % n]];
+        if (0..n)
+            .any(|i| orient3d(self.pt[a], self.pt[b], pos(i), pos(i + 1)) != Orientation::Positive)
+        {
+            return None;
+        }
+        Some((r, ids))
+    }
+
+    /// Remove the edge `a`-`b` (a ring of 3 to 7 tets) by the best triangulation of its ring polygon, if it beats the
+    /// ring's worst tet.
+    fn plan_removal(&self, a: usize, b: usize) -> Option<Plan> {
+        let (r, ids) = self.ring(a, b, IMPROVE_MAX_RING_REMOVE)?;
+        let n = r.len();
+        let old_q = ids.iter().map(|&id| self.q(self.t[id])).fold(PI, f64::min);
+        // The two tets a triangle (i, j, k), i < j < k, makes with the edge's ends, and the worse of their qualities.
+        let tri = |i: usize, j: usize, k: usize| -> Option<([usize; 4], [usize; 4], f64)> {
+            let (ri, rj, rk) = (r[i], r[j], r[k]);
+            let ta = [a, ri, rj, rk];
+            let tb = [b, rj, ri, rk];
+            if !self.positive(ta) || !self.positive(tb) {
+                return None;
+            }
+            Some((ta, tb, self.q(ta).min(self.q(tb))))
+        };
+        // best[i][j]: the best worst quality of a triangulation of the sub-polygon i..=j; choice[i][j] its apex.
+        let mut best = vec![vec![f64::NEG_INFINITY; n]; n];
+        let mut choice = vec![vec![usize::MAX; n]; n];
+        for i in 0..n - 1 {
+            best[i][i + 1] = f64::INFINITY;
+        }
+        for len in 2..n {
+            for i in 0..n - len {
+                let j = i + len;
+                for k in i + 1..j {
+                    let Some((_, _, q)) = tri(i, k, j) else {
+                        continue;
+                    };
+                    let v = best[i][k].min(best[k][j]).min(q);
+                    if v > best[i][j] {
+                        best[i][j] = v;
+                        choice[i][j] = k;
+                    }
+                }
+            }
+        }
+        let new_q = best[0][n - 1];
+        if new_q <= old_q + EPS || new_q.is_nan() || new_q == f64::INFINITY {
+            return None;
+        }
+        let mut new = Vec::new();
+        let mut stack = vec![(0, n - 1)];
+        while let Some((i, j)) = stack.pop() {
+            if j == i + 1 {
+                continue;
+            }
+            let k = choice[i][j];
+            let (ta, tb, _) = tri(i, k, j)?;
+            new.push(ta);
+            new.push(tb);
+            stack.push((i, k));
+            stack.push((k, j));
+        }
+        Some(Plan {
+            old: ids,
+            new,
+            old_q,
+            new_q,
+            kind: Kind::Removal(n),
+        })
+    }
+
+    /// The 2-3 flip of the face `f`, if two unlocked tets share it and the flip beats the pair's worst tet.
+    fn plan_flip23(&self, f: [usize; 3]) -> Option<Plan> {
+        let ids = self.face.get(&f)?;
+        if ids.len() != 2 || ids.iter().any(|&id| self.locked_t[id]) {
+            return None;
+        }
+        let apex = |id: usize| self.t[id].iter().copied().find(|v| !f.contains(v));
+        let (p, q) = (apex(ids[0])?, apex(ids[1])?);
+        let [x, y, z] = f;
+        let o = |a, b, c, d: usize| orient3d(self.pt[a], self.pt[b], self.pt[c], self.pt[d]);
+        let os = [o(p, q, x, y), o(p, q, y, z), o(p, q, z, x)];
+        let new = if os.iter().all(|&s| s == Orientation::Positive) {
+            vec![[p, q, x, y], [p, q, y, z], [p, q, z, x]]
+        } else if os.iter().all(|&s| s == Orientation::Negative) {
+            vec![[q, p, x, y], [q, p, y, z], [q, p, z, x]]
+        } else {
+            return None;
+        };
+        let old_q = ids.iter().map(|&id| self.q(self.t[id])).fold(PI, f64::min);
+        let new_q = new.iter().map(|&t| self.q(t)).fold(PI, f64::min);
+        if new_q <= old_q + EPS || new_q.is_nan() {
+            return None;
+        }
+        Some(Plan {
+            old: ids.clone(),
+            new,
+            old_q,
+            new_q,
+            kind: Kind::Flip23,
+        })
+    }
+
+    fn apply(&mut self, plan: Plan, ops: &mut Ops) {
+        for id in plan.old {
+            self.remove(id);
+        }
+        for t in plan.new {
+            self.add(t, false);
+        }
+        match plan.kind {
+            Kind::Flip23 => ops.flip23 += 1,
+            Kind::Removal(n) => ops.removal[n - 3] += 1,
+        }
+    }
+
+    /// Edge removals and 2-3 flips on the tets below `TOPO_BELOW`, worst first; each tet takes the best of its
+    /// candidates. The count applied.
+    fn topo_pass(&mut self, ops: &mut Ops) -> usize {
+        let mut bad: Vec<(f64, usize)> = (0..self.t.len())
+            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .map(|id| (self.q(self.t[id]), id))
+            .filter(|&(q, _)| q < TOPO_BELOW)
+            .collect();
+        bad.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut n = 0;
+        for (_, id) in bad {
+            if !self.alive[id] {
+                continue;
+            }
+            let t = self.t[id];
+            let mut best: Option<Plan> = None;
+            let mut consider = |p: Option<Plan>| {
+                if let Some(p) = p
+                    && best.as_ref().is_none_or(|b| p.new_q > b.new_q)
+                {
+                    best = Some(p);
+                }
+            };
+            for (i, j) in EDGES {
+                consider(self.plan_removal(t[i], t[j]));
+            }
+            for k in 0..4 {
+                let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
+                consider(self.plan_flip23(sorted3(f[0], f[1], f[2])));
+            }
+            if let Some(p) = best {
+                debug_assert!(p.new_q > p.old_q);
+                self.apply(p, ops);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Split the edge `c`-`d` at `m` (an interior edge, closed ring of at most `IMPROVE_MAX_RING_SPLIT` unlocked tets), smooth
+    /// the new vertex, and keep it when the worst tet of the ring improves; otherwise undo it exactly.
+    fn try_split(&mut self, c: usize, d: usize, m: V3) -> bool {
+        let Some((_, ids)) = self.ring(c, d, IMPROVE_MAX_RING_SPLIT) else {
+            return false;
+        };
+        let old: Vec<[usize; 4]> = ids.iter().map(|&id| self.t[id]).collect();
+        let tets_before = self.t.len();
+        let old_q = old.iter().map(|&t| self.q(t)).fold(PI, f64::min);
+        let v = self.p.len();
+        self.p.push(m);
+        self.pt.push(point(m));
+        self.star.push(Vec::new());
+        self.locked_v.push(false);
+        let mut new = Vec::new();
+        for t in &old {
+            new.push(t.map(|u| if u == c { v } else { u }));
+            new.push(t.map(|u| if u == d { v } else { u }));
+        }
+        let valid = new.iter().all(|&t| self.positive(t));
+        let mut kept = false;
+        if valid {
+            for &id in &ids {
+                self.remove(id);
+            }
+            let added: Vec<usize> = new.iter().map(|&t| self.add(t, false)).collect();
+            self.smooth(v);
+            if self.star_q(v) > old_q + EPS {
+                kept = true;
+            } else {
+                // Undo exactly: the new tets go, their ids are released, and the ring's tets come back under theirs.
+                for id in added {
+                    self.remove(id);
+                }
+                self.t.truncate(tets_before);
+                self.alive.truncate(tets_before);
+                self.locked_t.truncate(tets_before);
+                for &id in &ids {
+                    self.revive(id);
+                }
+            }
+        }
+        if !kept {
+            self.p.pop();
+            self.pt.pop();
+            self.star.pop();
+            self.locked_v.pop();
+        }
+        kept
+    }
+
+    /// The point where the plane bisecting the dihedral at the edge `a`-`b` of the tet meets the opposite edge `c`-`d`
+    /// (`None` when it does not meet it well inside).
+    fn bisector_point(&self, a: usize, b: usize, c: usize, d: usize) -> Option<V3> {
+        let (pa, pb, pc, pd) = (self.p[a], self.p[b], self.p[c], self.p[d]);
+        let ab = sub(pb, pa);
+        let l2 = dot(ab, ab);
+        let perp = |x: V3| {
+            let w = sub(x, pa);
+            let s = dot(w, ab) / l2;
+            let u = [0, 1, 2].map(|i| w[i] - ab[i] * s);
+            let n = norm(u);
+            [u[0] / n, u[1] / n, u[2] / n]
+        };
+        let (u, w) = (perp(pc), perp(pd));
+        let dir = [0, 1, 2].map(|i| u[i] + w[i]);
+        if norm(dir) < BISECTOR_DIR_FLOOR.ratio().value() {
+            return None;
+        }
+        let nrm = cross(ab, dir);
+        let den = dot(nrm, sub(pd, pc));
+        if den.abs() < BISECTOR_DEN_FLOOR {
+            return None;
+        }
+        let s = dot(nrm, sub(pa, pc)) / den;
+        (s > SPLIT_WINDOW.0.param().value() && s < SPLIT_WINDOW.1.param().value())
+            .then(|| lerp(pc, pd, s))
+    }
+
+    /// Insert one interior point for the tet `id`: on the edge opposite its largest dihedral where the bisecting plane
+    /// meets it, else at the midpoint of one of its edges; the first that improves the ring's worst tet stays.
+    fn try_insert(&mut self, id: usize) -> bool {
+        let t = self.t[id];
+        let dih = dihedrals(t.map(|v| self.p[v]));
+        let top = (0..6)
+            .max_by(|&a, &b| dih[a].total_cmp(&dih[b]))
+            .expect("an edge");
+        let mut tries: Vec<(usize, usize, V3)> = Vec::new();
+        {
+            let (a, b) = EDGES[top];
+            let (c, d) = EDGES[5 - top];
+            if let Some(m) = self.bisector_point(t[a], t[b], t[c], t[d]) {
+                tries.push((t[c], t[d], m));
+            }
+        }
+        let mut order: Vec<usize> = (0..6).collect();
+        order.sort_by(|&a, &b| dih[a].total_cmp(&dih[b]));
+        for e in order {
+            let (i, j) = EDGES[e];
+            tries.push((t[i], t[j], lerp(self.p[t[i]], self.p[t[j]], 0.5)));
+        }
+        tries.into_iter().any(|(c, d, m)| self.try_split(c, d, m))
+    }
+
+    fn insert_pass(&mut self, ops: &mut Ops, max_nodes: usize) -> usize {
+        let mut bad: Vec<(f64, usize)> = (0..self.t.len())
+            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .map(|id| (self.q(self.t[id]), id))
+            .filter(|&(q, _)| q < INSERT_BELOW)
+            .collect();
+        bad.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut n = 0;
+        for (_, id) in bad {
+            if !self.alive[id] {
+                continue;
+            }
+            if self.p.len() >= max_nodes {
+                ops.capped = true;
+                break;
+            }
+            if self.try_insert(id) {
+                ops.inserted += 1;
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+/// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
+/// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
+/// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet outside the exception by
+/// `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
+/// `max_nodes` (`Ops::capped`).
+///
+/// Every boundary node is bit for bit the input's and so is the boundary; the exception's tets keep their nodes. Nodes
+/// are only added or moved, never removed.
+///
+/// # Errors
+///
+/// `NodeCap` when the input already has more than `max_nodes` nodes.
+pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError> {
+    let src = &refined.mesh;
+    if src.nodes.len() > max_nodes {
+        return Err(TetError::NodeCap {
+            nodes: src.nodes.len(),
+            max_nodes,
+        });
+    }
+    let mut m = Mesh::new(src, &refined.exception);
+    let mut ops = Ops::default();
+    let mut worst = m.worst();
+    let mut stale = 0;
+    for round in 0..IMPROVE_MAX_ROUNDS {
+        ops.rounds = round + 1;
+        let s = m.smooth_sweep();
+        ops.smooth += s;
+        let tp = m.topo_pass(&mut ops);
+        let s2 = m.smooth_sweep();
+        ops.smooth += s2;
+        let ins = m.insert_pass(&mut ops, max_nodes);
+        let now = m.worst();
+        stale = if now > worst + GAIN { 0 } else { stale + 1 };
+        worst = worst.max(now);
+        if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
+            break;
+        }
+    }
+    // Compact: the live tets in id order; the exception's tets keep their order.
+    let mut tets = Vec::new();
+    let mut exception = Vec::new();
+    for id in 0..m.t.len() {
+        if m.alive[id] {
+            if m.locked_t[id] {
+                exception.push(tets.len());
+            }
+            tets.push(m.t[id]);
+        }
+    }
+    let mesh = VolumeMesh {
+        nodes: m.pt,
+        regions: vec![src.regions.first().cloned().unwrap_or_default(); tets.len()],
+        tets,
+        boundary: src.boundary.clone(),
+        ..Default::default()
+    };
+    #[cfg(debug_assertions)]
+    {
+        use rumi_validate::Validate;
+        let report = mesh.validate();
+        assert!(report.is_pass(), "improved tet mesh check: {report}");
+    }
+    Ok(Improved {
+        refined: Refined {
+            mesh,
+            steiner: Vec::new(),
+            exception,
+        },
+        ops,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        point([x, y, z])
+    }
+
+    /// The pass's structure over a bipyramid: the edge `0`-`1` along z, closed by a ring of three tets around it.
+    fn bipyramid() -> Mesh {
+        let h = 3f64.sqrt() / 2.0;
+        let nodes = vec![
+            p(0., 0., -1.),
+            p(0., 0., 1.),
+            p(1., 0., 0.),
+            p(-0.5, h, 0.),
+            p(-0.5, -h, 0.),
+        ];
+        let tets = vec![[0, 1, 2, 3], [0, 1, 3, 4], [0, 1, 4, 2]];
+        let mesh = VolumeMesh {
+            regions: vec!["solid".to_string(); 3],
+            nodes,
+            tets,
+            ..Default::default()
+        };
+        Mesh::new(&mesh, &[])
+    }
+
+    /// The structure's tets with their `alive` and `locked_t`, and each star and each face's tet list, sorted.
+    #[allow(clippy::type_complexity)]
+    fn snapshot(
+        m: &Mesh,
+    ) -> (
+        Vec<[usize; 4]>,
+        Vec<bool>,
+        Vec<bool>,
+        Vec<Vec<usize>>,
+        Vec<([usize; 3], Vec<usize>)>,
+    ) {
+        let sorted = |v: &Vec<usize>| {
+            let mut v = v.clone();
+            v.sort_unstable();
+            v
+        };
+        let mut faces: Vec<_> = m.face.iter().map(|(k, v)| (*k, sorted(v))).collect();
+        faces.sort();
+        (
+            m.t.clone(),
+            m.alive.clone(),
+            m.locked_t.clone(),
+            m.star.iter().map(sorted).collect(),
+            faces,
+        )
+    }
+
+    #[test]
+    fn an_undone_split_keeps_its_ring() {
+        // oracle: property spec E4-09 (`improve`, step 4: an undone try restores the ring's tets under their old ids,
+        // `alive`, `star` and `face` as before, the node dropped)
+        let mut m = bipyramid();
+        assert!(
+            (0..3).all(|id| m.positive(m.t[id])),
+            "the fixture is positive"
+        );
+        let before = snapshot(&m);
+        let nodes = m.p.len();
+        // The midpoint of the edge cuts the ring's tets into flatter ones: valid, but worse, so it is undone.
+        let kept = m.try_split(0, 1, [0., 0., 0.]);
+        assert!(
+            !kept,
+            "the split must be refused for this test to mean anything"
+        );
+        assert_eq!(m.p.len(), nodes, "the node stayed");
+        assert_eq!(snapshot(&m), before, "the ring's tet ids changed");
+    }
+}

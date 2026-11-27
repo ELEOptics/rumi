@@ -35,6 +35,14 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
 
+- `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
+  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
+  (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
+  (the constants are `rumi-core::tolerance`'s `IMPROVE_*`, `SMOOTH_*`, `SPLIT_WINDOW`, `BISECTOR_*`). Every boundary node and the boundary are the input's bit for bit; the
+  exception's tets are untouched and renumbered to the compacted list; `NodeCap` for an input over `max_nodes`, and an insertion refused by the cap sets `ops.capped`. An undone
+  insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
+  `tests/frozen.rs::improve_lifts_the_hex_prism` and `improve.rs::tests::an_undone_split_keeps_its_ring`.
+
 Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
 Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).
 `triplet_barrel` (1 mm, cap 34688): did not end; 15940 nodes at the last record against Gmsh's 8672, stuck in `locate` at about 960 s, killed (#2219); a 900 s run in #2220 got to 13000 nodes at 787 s.
