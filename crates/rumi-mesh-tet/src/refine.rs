@@ -261,6 +261,15 @@ struct Driver {
     tet_q: Vec<[u32; 4]>,
     /// Which tets are inside the solid, until the next insertion.
     interior: Option<Vec<bool>>,
+    /// The frozen driver (spec E4-09, rule v2): no subsegment or subfacet is queued or split, and a tet whose
+    /// circumcentre does not go in joins `refused`, the exception's, by its vertices.
+    frozen: bool,
+    /// Frozen: the tets whose circumcentre did not go in, by sorted vertices. Empty when not frozen.
+    refused: HashSet<[u32; 4]>,
+    /// Frozen: the refused tets whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`).
+    coincident: HashSet<[u32; 4]>,
+    /// Frozen: the interior points inserted.
+    inserted: usize,
 }
 
 impl Driver {
@@ -281,6 +290,10 @@ impl Driver {
             facet_in: HashSet::new(),
             tet_q: Vec::new(),
             interior: None,
+            frozen: false,
+            refused: HashSet::new(),
+            coincident: HashSet::new(),
+            inserted: 0,
         }
     }
 
@@ -301,9 +314,9 @@ impl Driver {
     }
 
     /// Whether the finite tet `v` is bad: a radius-edge ratio above the bound, or an edge over the size bound. A tet of
-    /// the exception is never bad.
+    /// the exception, or a refused one (frozen), is never bad.
     fn bad(&self, v: [u32; 4]) -> bool {
-        if v.iter().any(|x| self.exc_nodes.contains(x)) {
+        if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
             return false;
         }
         let p = v.map(|i| self.pt(i));
@@ -329,6 +342,9 @@ impl Driver {
         for v in around {
             if self.bad(v) {
                 self.tet_q.push(sorted4(v));
+            }
+            if self.frozen {
+                continue;
             }
             for i in 0..4 {
                 let f = crate::flip::facet(v, i);
@@ -664,13 +680,22 @@ impl Driver {
         };
         match self.c.store.insert_walled(at, id as TetId, &self.c.segs) {
             Walled::Inserted(x) => {
+                self.inserted += 1;
                 self.interior = None;
                 self.push_around(x);
                 if self.c.store.tri.tets.iter().any(|t| sorted4(t.v) == key) {
                     self.tet_q.push(key);
                 }
             }
-            Walled::Coincident(_) => {}
+            Walled::Coincident(_) => {
+                if self.frozen {
+                    self.coincident.insert(key);
+                    self.refused.insert(key);
+                }
+            }
+            Walled::Refused(_) if self.frozen => {
+                self.refused.insert(key);
+            }
             Walled::Refused(e) => {
                 let mut any = false;
                 for s in e.subsegments {
@@ -734,15 +759,8 @@ impl Driver {
 
     /// Queue every subsegment, subfacet and bad tet of the store.
     fn seed(&mut self) {
-        let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
-        segs.sort_unstable();
-        for s in segs {
-            self.push_seg(s);
-        }
-        let mut walls: Vec<[u32; 3]> = self.c.walls.iter().copied().collect();
-        walls.sort_unstable();
-        for f in walls {
-            self.push_facet(f);
+        if !self.frozen {
+            self.seed_walls();
         }
         let bad: Vec<[u32; 4]> = self
             .c
@@ -755,6 +773,139 @@ impl Driver {
             .collect();
         self.tet_q.extend(bad);
     }
+
+    /// Queue every subsegment and subfacet of the store.
+    fn seed_walls(&mut self) {
+        let mut segs: Vec<[u32; 2]> = self.c.segs.iter().copied().collect();
+        segs.sort_unstable();
+        for s in segs {
+            self.push_seg(s);
+        }
+        let mut walls: Vec<[u32; 3]> = self.c.walls.iter().copied().collect();
+        walls.sort_unstable();
+        for f in walls {
+            self.push_facet(f);
+        }
+    }
+}
+
+/// The input after the restoring step (spec E4-08 step 1), checked: the store `refine` and `refine_frozen` start from,
+/// and the restoring step's flip count.
+fn restored(recovered: &Recovered, max_nodes: usize) -> Result<(Recovered, usize), TetError> {
+    let nodes = recovered.mesh.nodes.len();
+    if nodes > max_nodes {
+        return Err(TetError::NodeCap { nodes, max_nodes });
+    }
+    let mut input = recovered.clone();
+    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches. When it flipped nothing the
+    // input mesh's own count stands: the store has nothing to say about a mesh that disagrees with it.
+    let restored = restore(&mut input.store, &mut input.patches);
+    let faces = if restored.flips == 0 {
+        rumi_validate::constrained_delaunay(&recovered.mesh)
+            .violations()
+            .len()
+    } else {
+        restored.faces
+    };
+    if faces > 0 {
+        return Err(TetError::NotDelaunay { faces });
+    }
+    Ok((input, restored.flips))
+}
+
+/// The refined mesh of a finished driver: the carved tets, the nodes and the patches as the boundary.
+fn carved(d: &Driver) -> Result<VolumeMesh, TetError> {
+    let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for p in &d.c.patches {
+        boundary
+            .entry(p.tag.clone())
+            .or_default()
+            .extend(p.triangles.iter().copied());
+    }
+    Ok(VolumeMesh {
+        nodes: d.c.store.tri.points.clone(),
+        regions: vec![REGION.to_string(); tets.len()],
+        tets,
+        boundary,
+        ..Default::default()
+    })
+}
+
+/// What `refine_frozen` returns (spec E4-09): the refined mesh, the boundary the driver received and what it counted.
+#[derive(Debug, Clone)]
+pub struct Frozen {
+    /// The result; its `steiner` is empty and its boundary is `received`'s.
+    pub refined: Refined,
+    /// Per tag, the triangles of the patches the driver started from (after the restoring step).
+    pub received: BTreeMap<String, Vec<[usize; 3]>>,
+    /// The restoring step's flips (they only swap interior faces).
+    pub restore_flips: usize,
+    /// The interior points inserted.
+    pub inserted: usize,
+    /// The refused tets still in the mesh, by sorted vertices; each is in the exception.
+    pub refused: Vec<[usize; 4]>,
+    /// The refused tets whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`).
+    pub coincident: Vec<[usize; 4]>,
+}
+
+/// Refine `recovered` with the boundary frozen (spec E4-09, rule v2): no subsegment or subfacet is queued or split,
+/// no size bound is applied, a bad tet's circumcentre goes in by the walled insertion, and a tet whose circumcentre
+/// does not go in joins the exception. No tet outside the exception has a radius-edge ratio above `bound`; the
+/// boundary is the one received.
+///
+/// `max_nodes` caps the result's node count, the input's included (`NodeCap`, no partial mesh). `NotDelaunay` as for
+/// `refine`. `InvalidSurface` when an interior tet outside the exception is still bad once the queue is empty.
+pub fn refine_frozen(
+    recovered: &Recovered,
+    bound: RadiusEdge,
+    max_nodes: usize,
+) -> Result<Frozen, TetError> {
+    let (input, restore_flips) = restored(recovered, max_nodes)?;
+    let mut received: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for p in &input.patches {
+        received
+            .entry(p.tag.clone())
+            .or_default()
+            .extend(p.triangles.iter().copied());
+    }
+    let mut d = Driver::new(&input, bound.value().value(), None, max_nodes);
+    d.frozen = true;
+    d.seed();
+    d.run()?;
+    d.finished()?;
+    let mesh = carved(&d)?;
+    let key = |t: &[usize; 4]| sorted4(t.map(|v| v as u32));
+    let alive = |set: &HashSet<[u32; 4]>| -> Vec<[usize; 4]> {
+        mesh.tets
+            .iter()
+            .map(key)
+            .filter(|k| set.contains(k))
+            .map(|k| k.map(|v| v as usize))
+            .collect()
+    };
+    let exception: Vec<usize> = mesh
+        .tets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            t.iter().any(|&v| d.exc_nodes.contains(&(v as u32))) || d.refused.contains(&key(t))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let (refused, coincident) = (alive(&d.refused), alive(&d.coincident));
+    Ok(Frozen {
+        refined: Refined {
+            steiner: d.steiner.clone(),
+            exception,
+            mesh,
+        },
+        received,
+        restore_flips,
+        inserted: d.inserted,
+        refused,
+        coincident,
+    })
 }
 
 /// Refine `recovered` (spec E4-08): no tet outside the exception has a radius-edge ratio above `bound`, nor, with
@@ -778,24 +929,7 @@ pub fn refine(
             detail: format!("size bound {l} mm is not finite and positive"),
         });
     }
-    let nodes = recovered.mesh.nodes.len();
-    if nodes > max_nodes {
-        return Err(TetError::NodeCap { nodes, max_nodes });
-    }
-    let mut input = recovered.clone();
-    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches. When it flipped nothing the
-    // input mesh's own count stands: the store has nothing to say about a mesh that disagrees with it.
-    let restored = restore(&mut input.store, &mut input.patches);
-    let faces = if restored.flips == 0 {
-        rumi_validate::constrained_delaunay(&recovered.mesh)
-            .violations()
-            .len()
-    } else {
-        restored.faces
-    };
-    if faces > 0 {
-        return Err(TetError::NotDelaunay { faces });
-    }
+    let (input, _) = restored(recovered, max_nodes)?;
     // The driver starts from the restored store: its subsegments and shells follow a wall swap.
     let mut d = Driver::new(
         &input,
@@ -806,27 +940,14 @@ pub fn refine(
     d.seed();
     d.run()?;
     d.finished()?;
-    let tets = carve(&d.c.store.tri, &d.c.store.tris)?;
-    let exception: Vec<usize> = tets
+    let mesh = carved(&d)?;
+    let exception: Vec<usize> = mesh
+        .tets
         .iter()
         .enumerate()
         .filter(|(_, t)| t.iter().any(|&v| d.exc_nodes.contains(&(v as u32))))
         .map(|(i, _)| i)
         .collect();
-    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
-    for p in &d.c.patches {
-        boundary
-            .entry(p.tag.clone())
-            .or_default()
-            .extend(p.triangles.iter().copied());
-    }
-    let mesh = VolumeMesh {
-        nodes: d.c.store.tri.points.clone(),
-        regions: vec![REGION.to_string(); tets.len()],
-        tets,
-        boundary,
-        ..Default::default()
-    };
     #[cfg(debug_assertions)]
     {
         use rumi_validate::Validate;
