@@ -1358,9 +1358,11 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-surf",
  "rumi-mesh-tet",
+ "rumi-predicates",
  "rumi-step",
  "rumi-validate",
  "serde_json",
+ "spade",
 ]
 
 [[package]]

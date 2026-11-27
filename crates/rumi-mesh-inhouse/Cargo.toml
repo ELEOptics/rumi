@@ -14,6 +14,8 @@ rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-mesh-surf = { path = "../rumi-mesh-surf" }
 rumi-mesh-tet = { path = "../rumi-mesh-tet" }
+rumi-predicates = { path = "../rumi-predicates" }
 rumi-step = { path = "../rumi-step" }
 rumi-validate = { path = "../rumi-validate" }
 serde_json = { workspace = true }
+spade = { workspace = true }

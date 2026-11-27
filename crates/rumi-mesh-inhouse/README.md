@@ -16,6 +16,12 @@ One solid per model. More than one solid is `Error::NotImplemented` until the M2
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
   `input.step`, `params.json` and `mesh.vtk` into a `rumi-jobs` run (tool `inhouse`).
+- `interface::overlay(&[SurfaceMesh], max_edge) -> Result<Overlaid, rumi_core::Error>`: for planar faces of two
+  meshes that are exactly coplanar (`orient3d`) with opposite normals, identical loops give the second face the first's
+  triangles reversed; nested loops get one spade CDT of both faces' boundary edges (20 degree limit, the h area bound),
+  split back by region on an axis-aligned plane. `Overlaid { meshes, bonds }`, `Bond { a, b, shared }`. A shared edge
+  with different nodes, crossing boundaries, a face meeting two faces or a nested plane off the axes is
+  `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
 
 ## Test
 
