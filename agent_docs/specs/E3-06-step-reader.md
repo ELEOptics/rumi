@@ -56,8 +56,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
 - `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
   crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
 - Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
-  surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (vertex-on-pole test,
-  degenerate-edge length),
+  surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (degenerate-edge
+  length only; the vertex-on-pole test is the vertex's own tolerance, "Poles, seams, the whole sphere"),
   `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX`,
   `ORACLE_BBOX_REL` (#1638) and the new `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
 
