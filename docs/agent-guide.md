@@ -22,7 +22,7 @@ Rules for every call:
 - Units are in the field names: mm, K, Pa, W. Axes are `x`, `y`, `z`.
 - A run id is a hash of the request and its upstream runs: the same request gives the same id, anywhere.
 - Paths in a request (`step_path`) are relative to the working directory. A `<stem>.faces.json` beside the
-  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`.
+  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`. These are the `gmsh` mesher's: `mesher: inhouse` reads neither file and refuses a STEP that has one, so a STEP with a face map beside it meshes in-house from a copy without it; its faces are `brep:<i>` (`brep:<k>:<i>` with several solids) or a face's own tag, never `gmsh:<id>`.
 - Runs are written to `<runs>/<run id>/` (`--runs`, default `runs`). Every run holds `manifest.json`
   with its `upstream` run ids.
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
@@ -56,7 +56,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, or a `gmsh:<id>` convection face | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>` |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
@@ -67,7 +67,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet | do not retry; choose another path |
+| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` or `thermal_steady` under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

@@ -33,7 +33,7 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(request: &str) -> Result<T, To
 }
 
 /// The element order of a mesh.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum OrderDto {
@@ -84,14 +84,14 @@ impl From<AxisDto> for Axis {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct MeshRequest {
-    /// STEP file, read relative to the working directory; a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids.
+    /// STEP file, read relative to the working directory. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
     step_path: PathBuf,
     /// Element size at most, in mm (> 0).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10).
+    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh` only, `inhouse` is `not_implemented`).
     #[serde(default)]
     order: OrderDto,
-    /// Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
+    /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
     /// `gmsh` (default) or `inhouse`. `thermal_steady` supports `gmsh` only.
@@ -103,6 +103,20 @@ impl MeshRequest {
     fn spec(&self) -> Result<MeshSpec, ToolError> {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
+        }
+        if self.mesher == MesherDto::Inhouse {
+            if self.boolean_tolerance_mm.is_some() {
+                return Err(err(
+                    "invalid_request",
+                    "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
+                ));
+            }
+            if self.order == OrderDto::Quadratic {
+                return Err(err(
+                    "not_implemented",
+                    "order quadratic: mesher inhouse makes Tet4 only; use order linear or mesher gmsh",
+                ));
+            }
         }
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
@@ -175,7 +189,7 @@ struct FixedDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct ConvectionDto {
-    /// A face name from the face map, or `gmsh:<id>`.
+    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; `gmsh:<id>` is refused.
     face: String,
     /// Heat transfer coefficient, in W/(m²·K).
     h_w_per_m2_k: f64,
@@ -231,7 +245,7 @@ enum MountDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct FaceMountDto {
-    /// A face name from the face map, or `gmsh:<id>`.
+    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; `gmsh:<id>` is refused.
     face: String,
     /// `[x, y, z]` displacement in mm, each a number or `null`.
     u_mm: [Option<f64>; 3],
@@ -337,6 +351,14 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
     match e {
         rumi_core::Error::NotImplemented { .. } => err("not_implemented", e.to_string()),
         rumi_core::Error::Failed { what, detail } => {
+            if *what == "sidecar" {
+                return err(
+                    "invalid_request",
+                    format!(
+                        "{e}; the in-house mesher names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag"
+                    ),
+                );
+            }
             let kind = match *what {
                 "gmsh" => gmsh_kind(detail),
                 "face selection" | "convection" => "unknown_face",
@@ -465,6 +487,15 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
     if req.mesh.mesher == MesherDto::Inhouse {
+        if let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:")) {
+            return Err(err(
+                "invalid_request",
+                format!(
+                    "convection face {}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag",
+                    c.face
+                ),
+            ));
+        }
         return Err(err(
             "not_implemented",
             "thermal_steady meshes with gmsh only; the in-house mesher is not wired to it yet",
@@ -656,6 +687,60 @@ mod tests {
         assert_eq!(r.mesher, MesherDto::Inhouse);
         let e = parse::<MeshRequest>(&format!(r#"{{{base}, "mesher": "tetgen"}}"#)).unwrap_err();
         assert_eq!(e.kind, "invalid_request");
+    }
+
+    /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
+    /// first is `invalid_request` with the issue's message and the second `not_implemented`; `gmsh` takes both.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn inhouse_spec_refuses_boolean_tolerance_and_quadratic() {
+        let base = r#""step_path": "a.step", "size_mm": 5.0"#;
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
+        ))
+        .unwrap();
+        let e = r.spec().unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+        assert_eq!(
+            e.detail,
+            "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none"
+        );
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "mesher": "inhouse", "order": "quadratic"}}"#
+        ))
+        .unwrap();
+        let e = r.spec().unwrap_err();
+        assert_eq!(e.kind, "not_implemented");
+        assert!(e.detail.contains("Tet4"), "{}", e.detail);
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "boolean_tolerance_mm": 0.01, "order": "quadratic"}}"#
+        ))
+        .unwrap();
+        r.spec().unwrap();
+    }
+
+    /// Given a `core_error` of kind `sidecar`; when mapped; then `invalid_request` naming the accepted face forms.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn sidecar_refusal_is_invalid_request_naming_accepted_forms() {
+        let e = core_error(&failed("sidecar", "a.faces.json: no map"));
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("a.faces.json"), "{}", e.detail);
+        assert!(e.detail.contains("brep:<k>:<i>"), "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` whose convection names `gmsh:1`; when called; then `invalid_request`
+    /// naming it and the accepted forms, before the `not_implemented` of the thermal path.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn inhouse_thermal_refuses_gmsh_face() {
+        let req = r#"{"mesh": {"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"},
+            "fixed": [], "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 1.0, "ambient_k": 293.0}],
+            "conductivity_w_per_m_k": {}}"#;
+        let e = thermal_steady(req, Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("gmsh:1"), "{}", e.detail);
+        assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
     }
 
     fn gmsh_failed(stderr: &str) -> rumi_mesh_gmsh::Error {
