@@ -9,7 +9,7 @@
 use crate::analytic::axes;
 use crate::{Analytic, Curve2D, Curve3D, Error, Raw};
 use rumi_core::Error as CoreError;
-use rumi_core::tolerance::{COINCIDENT, KNOT_ROUND_OFF, NURBS_FD_STEP};
+use rumi_core::tolerance::{KNOT_ROUND_OFF, NURBS_FD_STEP};
 use rumi_core::units::{Length, Param, Point2, Point3, Vector2};
 use std::f64::consts::TAU;
 
@@ -33,6 +33,8 @@ pub struct Lifted {
     pub periods: (i32, i32),
     /// The `(u, v)` at `s = k / N` for `k = 0..=N`, `N >= 32`, on one continuous branch.
     pub anchors: Vec<(Param, Param)>,
+    /// A sample this close to the frame's axis (a pole or the apex) is on it: its angle is the anchor's.
+    pub pole_radius: Length,
 }
 
 fn bad(msg: &str) -> Error {
@@ -51,7 +53,8 @@ impl Curve2D {
     /// A pcurve that is the closed-form inversion of `edge` over `sub_domain` onto `analytic` (a
     /// cylinder, cone, sphere or torus), `reversed` when it runs against the edge. `periods` are
     /// whole turns added to `(u, v)`, and `anchors` the `(u, v)` at `s = k / N`, `N >= 32`, that
-    /// each periodic coordinate is unwrapped against.
+    /// each periodic coordinate is unwrapped against. A sample within `pole_radius` of the axis is on it
+    /// and keeps its anchor's angle.
     pub fn new_lifted(
         edge: Curve3D,
         sub_domain: (Param, Param),
@@ -59,6 +62,7 @@ impl Curve2D {
         analytic: Analytic,
         periods: (i32, i32),
         anchors: Vec<(Param, Param)>,
+        pole_radius: Length,
     ) -> Result<Self, Error> {
         let (a, b) = (sub_domain.0.value(), sub_domain.1.value());
         let (d0, d1) = edge.domain();
@@ -87,6 +91,9 @@ impl Curve2D {
         {
             return Err(bad("lifted anchors: fewer than 33 or not finite"));
         }
+        if !(pole_radius.value().is_finite() && pole_radius.value() >= 0.0) {
+            return Err(bad("lifted pole radius is negative or not finite"));
+        }
         // The placeholder: degree 1 over the edge's spans inside the sub-domain, as `s`.
         let mut s: Vec<f64> = edge
             .spans()
@@ -111,6 +118,7 @@ impl Curve2D {
             analytic,
             periods,
             anchors,
+            pole_radius,
         };
         Ok(Curve2D(raw, Some(Box::new(parts))))
     }
@@ -170,7 +178,7 @@ impl Lifted {
         let (au, av) = self.anchors[(s * n as f64).round() as usize];
         let (au, av) = (au.value(), av.value());
         // Off the axis the angle is `atan2`; on it (a pole or the apex) the anchor's own.
-        let angle = if rho <= COINCIDENT.length().value() {
+        let angle = if rho <= self.pole_radius.value() {
             au
         } else {
             ly.atan2(lx)
@@ -207,7 +215,7 @@ impl Lifted {
         let (lx, ly, lz) = (dot(d, x), dot(d, y), dot(d, z));
         let (ex, ey, ez) = (dot(e, x), dot(e, y), dot(e, z));
         let rho = lx.hypot(ly);
-        if rho <= COINCIDENT.length().value() {
+        if rho <= self.pole_radius.value() {
             return Err(bad("derivative of a lifted pcurve at the axis").into());
         }
         let drho = (lx * ex + ly * ey) / rho;
@@ -314,6 +322,7 @@ mod tests {
             kind,
             (periods, 0),
             anchors,
+            rumi_core::tolerance::COINCIDENT.length(),
         )
         .unwrap();
         (edge, c)

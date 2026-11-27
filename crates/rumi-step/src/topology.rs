@@ -1498,6 +1498,7 @@ impl Solid<'_> {
                 analytic.clone(),
                 (periods, 0),
                 anchors,
+                COINCIDENT.length(),
             )?;
             let (vertices, points) = if reversed {
                 ([north, south], [n, s])

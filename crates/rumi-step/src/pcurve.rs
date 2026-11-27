@@ -457,6 +457,7 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
                 .iter()
                 .map(|q| (Param::new(q[0]), Param::new(q[1])))
                 .collect(),
+            trim.tolerance,
         )?;
         turned[0] += (last[0] - first[0]) / tau;
         turned[1] += (last[1] - first[1]) / tau;
@@ -2088,6 +2089,7 @@ mod tests {
                 .iter()
                 .map(|q| (Param::new(q[0]), Param::new(q[1])))
                 .collect(),
+            trim.tolerance,
         )
         .unwrap();
         let (a, b) = curve.domain();
@@ -2095,6 +2097,69 @@ mod tests {
             let u = curve.evaluate(s).unwrap().x.value();
             assert!((u - phi).abs() < ROUND_OFF, "u {u} at {s:?}, want {phi}");
         }
+    }
+
+    /// A pole end 1e-5 mm off the axis, within the trim's tolerance, keeps the meridian's angle.
+    #[test]
+    fn a_pole_end_off_the_axis_keeps_its_angle() {
+        let phi: f64 = 0.7;
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let sphere_frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        // A trim tolerance a decade above the offset.
+        let (off, tol, half) = (1e-5, Length::new(1e-4), std::f64::consts::FRAC_PI_2);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 0.99, 1.0, 1.0]),
+            vec![
+                p3(5.0 * phi.cos(), 5.0 * phi.sin(), 0.0),
+                // On the meridian, so every anchor but the last is at phi.
+                p3(0.05 * phi.cos(), 0.05 * phi.sin(), 5.0),
+                p3(off * (phi + 2.5).cos(), off * (phi + 2.5).sin(), 5.0),
+            ],
+            None,
+        )
+        .unwrap();
+        let surf = Surface::sphere(
+            &sphere_frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(std::f64::consts::TAU)),
+            (Param::new(-half), Param::new(half)),
+        )
+        .unwrap();
+        let trim = Trim {
+            surface: &surf,
+            edge: &edge,
+            reversed: false,
+            tolerance: tol,
+            ceiling: tol,
+            face: 7,
+            edge_id: 9,
+        };
+        let anchors = lift_anchors(&trim, &sphere_frame).unwrap();
+        let curve = Curve2D::new_lifted(
+            edge.clone(),
+            edge.domain(),
+            false,
+            surf.analytic().unwrap().clone(),
+            (0, 0),
+            anchors
+                .iter()
+                .map(|q| (Param::new(q[0]), Param::new(q[1])))
+                .collect(),
+            trim.tolerance,
+        )
+        .unwrap();
+        let (_, b) = curve.domain();
+        let u = curve.evaluate(b).unwrap().x.value();
+        assert!((u - phi).abs() < ROUND_OFF, "u {u} at {b:?}, want {phi}");
     }
 
     /// A frame about +Z at the origin.
