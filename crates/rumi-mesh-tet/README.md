@@ -1,6 +1,6 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), and `refine`, its Delaunay refinement (spec E4-08; plan #1772).
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), `refine`, its Delaunay refinement (spec E4-08; plan #1772), and `refine_frozen` (spec E4-09; plan #2470).
 
 Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
@@ -34,6 +34,8 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `rumi-validate` hook once per call. Measured 2026-11-07, plan #1772: the bar at a 10 mm size bound refines from 8 to 154 nodes (cap 360), no tet above 2.5
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
+
+- `refine_frozen(&Recovered, RadiusEdge, max_nodes) -> Result<Frozen, TetError>`: `refine` under rule v2 (spec E4-09; plan #2470): the boundary is frozen (no subsegment or subfacet is queued or split, so `steiner` is empty), no size bound applies, a bad tet's circumcentre goes in by the walled insertion, and a tet whose circumcentre does not go in joins the exception. `Frozen { refined, received, restore_flips, inserted, refused, coincident }`: `refined` is the result (its boundary is `received`'s), `received` the triangles per tag of the patches the driver started from (after the restoring step), `restore_flips` that step's flips, `inserted` the interior points put in, `refused` the refused tets still in the mesh (sorted vertices; each is in the exception), `coincident` those whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`). `NodeCap` counts the input's nodes too; `NotDelaunay` as for `refine`; `InvalidSurface` when a tet outside the exception is still bad once the queue is empty.
 
 - `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
   `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
