@@ -44,6 +44,18 @@ enum OrderDto {
     Quadratic,
 }
 
+/// The volume mesher.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum MesherDto {
+    /// Gmsh, as a subprocess.
+    #[default]
+    Gmsh,
+    /// The in-house mesher (`rumi-mesh-inhouse`).
+    Inhouse,
+}
+
 /// A coordinate axis.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -82,6 +94,9 @@ pub(crate) struct MeshRequest {
     /// Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
+    /// `gmsh` (default) or `inhouse`. `thermal_steady` supports `gmsh` only.
+    #[serde(default)]
+    mesher: MesherDto,
 }
 
 impl MeshRequest {
@@ -343,8 +358,17 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let req: MeshRequest = parse(req)?;
     let spec = req.spec()?;
     let step = req.step()?;
-    let (run, mesh) = rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
-        .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
+    let (run, mesh) = match req.mesher {
+        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
+        MesherDto::Inhouse => {
+            let inhouse = rumi_mesh_inhouse::Spec {
+                max_edge: spec.size,
+                import_tolerance: spec.boolean_tolerance,
+            };
+            rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| core_error(&e))?
+        }
+    };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
@@ -440,6 +464,12 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
+    if req.mesh.mesher == MesherDto::Inhouse {
+        return Err(err(
+            "not_implemented",
+            "thermal_steady meshes with gmsh only; the in-house mesher is not wired to it yet",
+        ));
+    }
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -612,6 +642,20 @@ mod tests {
             what,
             detail: detail.into(),
         }
+    }
+
+    /// Given a mesh request with no `mesher`, one with `inhouse` and one naming an unknown mesher; when parsed;
+    /// then the first is `gmsh`, the second `inhouse`, the third `invalid_request`.
+    /// oracle: spec E8-01 `mesher` field, default `gmsh`
+    #[test]
+    fn mesher_defaults_to_gmsh_and_rejects_unknown() {
+        let base = r#""step_path": "a.step", "size_mm": 5.0"#;
+        let r: MeshRequest = parse(&format!("{{{base}}}")).unwrap();
+        assert_eq!(r.mesher, MesherDto::Gmsh);
+        let r: MeshRequest = parse(&format!(r#"{{{base}, "mesher": "inhouse"}}"#)).unwrap();
+        assert_eq!(r.mesher, MesherDto::Inhouse);
+        let e = parse::<MeshRequest>(&format!(r#"{{{base}, "mesher": "tetgen"}}"#)).unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
     }
 
     fn gmsh_failed(stderr: &str) -> rumi_mesh_gmsh::Error {

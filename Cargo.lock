@@ -1318,6 +1318,7 @@ dependencies = [
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
  "rumi-structural",
  "rumi-thermal",
  "rumi-validate",
