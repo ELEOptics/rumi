@@ -214,6 +214,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-26 headless: CR [#2510] accepted: the stale `rumi-mesh-tet` README entry [#2475]'s worker noticed, as work item [#2511] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-26 headless: CR [#2512] accepted: `crates/rumi-mesh-tet/src/lib.rs` (the module line and re-export) and `tests/frozen.rs` into [#2476]'s Files, its signature `improve(&Refined, max_nodes)` as spec E4-09 has it (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-26 headless: CR [#2519] accepted: `crates/rumi-mesh-inhouse/src/lib.rs` (`pub mod interface;`) and its README into [#2478]'s Files (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-27 #2521 (user): accept
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
