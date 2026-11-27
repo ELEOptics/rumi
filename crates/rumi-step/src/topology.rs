@@ -1210,7 +1210,7 @@ impl Solid<'_> {
                 .any(|p| quadric.lateral(*p) <= self.tol.length().value())
         {
             quadric = quadric.at_apex();
-            // An edge end a rounding below the apex (within `COINCIDENT`) is a point of the face, and a lifted
+            // An edge end a rounding below the apex (within the import tolerance) is a point of the face, and a lifted
             // pcurve there has `v < 0`, which the apex patch does not evaluate: the apex moves down to it.
             if let Shape::Cone(_, half) = quadric.shape {
                 let low = samples
