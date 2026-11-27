@@ -1442,7 +1442,7 @@ impl Solid<'_> {
             y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
             z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
         };
-        if dist(at, pole(-1.0)).min(dist(at, pole(1.0))) > COINCIDENT.length().value() {
+        if dist(at, pole(-1.0)).min(dist(at, pole(1.0))) > self.tol.length().value() {
             return Err(refused());
         }
         let given_is_north = q.coords(at)[1] > 0.0;
@@ -3936,6 +3936,32 @@ mod tests {
             matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn a_whole_sphere_pole_vertex_1e_5_mm_off_the_axis_reads() {
+        // oracle: spec E3-06, "Poles, seams, the whole sphere": the vertex is on a pole within its own tolerance.
+        // sphere.step with vertex #21 moved 1e-5 mm off the south pole along x: within the import tolerance
+        // (1e-3 mm), beyond COINCIDENT (1e-6 mm), so the face reads with its two Singular trims.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(6.123233995737E-16,-1.499759782662E-31,-10.)",
+            "(1.E-5,0.,-10.)",
+        );
+        assert_ne!(moved, text, "the fixture's vertex line changed");
+        let m = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let b = &m.solids[0].brep;
+        passes("sphere moved", b);
+        let singular = b
+            .trims()
+            .iter()
+            .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
+            .count();
+        assert_eq!(singular, 2);
     }
 
     #[test]
