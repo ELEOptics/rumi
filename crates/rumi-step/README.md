@@ -34,7 +34,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
-  Every trim on a cylinder, cone, torus or sphere face is lifted, not fitted: `topology::periodic_trims` lifts each loop
+  Every trim on a cylinder, cone, torus or sphere face is lifted, not fitted, except a loop of two whole non-circle rims with synthesised seams, which `closed_seam_trims` still fits until M3 (#2295) removes that branch: `topology::periodic_trims` lifts each loop
   (`lifted_trims`, through `pcurve::lift_loop`; the lifted `Curve2D` kind, the first trim at the period nearest `u0`), and where a loop
   meets a pole row it inserts a `Singular` trim (`insert_pole_trims`, rows from `Surface::poles()`). The face's box is the fixed turn
   `(u0, u0 + tau)` in `u` and, in `v`, grown to cover every lifted trim at 65 samples (`lifted_box`), a torus's seeded empty box, and
@@ -87,7 +87,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a solid listed by two representations (an SR and the ABSR an SRR
   joins to it) is built once, with the placements of both merged; a sketch's curve-set representation yields none. Seam synthesis
   and `classify` compare against the import tolerance; the trims on a cylinder, cone, torus or sphere face are lifted
-  (#2365, #2293, `lifted_trims`).
+  (#2365, #2293, `lifted_trims`), except a loop of two whole non-circle rims with synthesised seams, which `closed_seam_trims` still fits until M3 (#2295).
   Anything else (any other entity) is `Error::Unsupported`.
 - `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the tolerance the build starts from (the Cooke reads at `IMPORT_COOKE`); `read` and the build here have no edge ceiling (ADR-0041, ADR-0045), so an edge any distance past its declared value reads and is listed in `widened`; each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
