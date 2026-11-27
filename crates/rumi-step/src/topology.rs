@@ -16,7 +16,7 @@ use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::Error;
-use crate::geometry::{Geometry, Quadric, Shape, cross, dist, full_turn_floor};
+use crate::geometry::{Geometry, Quadric, Shape, cross, dist, frame_along_axis, full_turn_floor};
 use crate::part21::{self, File, Instance, Param as P};
 use crate::pcurve::{self, Trim};
 
@@ -1218,11 +1218,7 @@ impl Solid<'_> {
                     .map(|p| quadric.coords(*p)[1])
                     .fold(0.0, f64::min);
                 if -low * half.value().tan().abs() <= COINCIDENT.length().value() {
-                    let f = &mut quadric.frame;
-                    let z = [f.z_axis.x, f.z_axis.y, f.z_axis.z];
-                    f.origin.x = Length::new(f.origin.x.value() + low * z[0].value());
-                    f.origin.y = Length::new(f.origin.y.value() + low * z[1].value());
-                    f.origin.z = Length::new(f.origin.z.value() + low * z[2].value());
+                    quadric = lowered_apex(&quadric, low);
                 }
             }
         }
@@ -3442,11 +3438,60 @@ fn signed_area(poly: &[[f64; 2]]) -> f64 {
         .sum()
 }
 
+/// `quadric` (a cone at its apex) with its placement moved `low` mm along the axis, to an edge end a rounding
+/// below the apex.
+fn lowered_apex(quadric: &Quadric, low: f64) -> Quadric {
+    let mut moved = Quadric::new(quadric.shape, frame_along_axis(&quadric.frame, low));
+    moved.tube_cut = quadric.tube_cut;
+    moved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL};
     use rumi_validate::{BrepChecks, Check, Validate};
+
+    #[test]
+    fn a_cone_moved_to_its_apex_reads_from_the_new_origin() {
+        // oracle: closed form. A cone of half angle 0.5 rad about a tilted axis (1, 2, 2) / 3, apex placement,
+        // moved 1e-3 mm down the axis: the point h = 4 mm above the moved origin has height 4 and angle 0.
+        let len = Length::new;
+        let z = Vector3 {
+            x: len(1.0 / 3.0),
+            y: len(2.0 / 3.0),
+            z: len(2.0 / 3.0),
+        };
+        let x = Vector3 {
+            x: len(2.0 / 3.0),
+            y: len(1.0 / 3.0),
+            z: len(-2.0 / 3.0),
+        };
+        let frame = rumi_nurbs::Frame {
+            origin: Point3 {
+                x: len(1.0),
+                y: len(2.0),
+                z: len(3.0),
+            },
+            x_axis: x,
+            z_axis: z,
+        };
+        let q = Quadric::new(Shape::Cone(len(0.0), Param::new(0.5)), frame);
+        let low = -1e-3;
+        let moved = lowered_apex(&q, low);
+        let o = moved.frame.origin;
+        let h = 4.0;
+        let p = Point3 {
+            x: len(o.x.value() + h * z.x.value()),
+            y: len(o.y.value() + h * z.y.value()),
+            z: len(o.z.value() + h * z.z.value()),
+        };
+        let v = moved.coords(p)[1];
+        assert!(
+            (v - h).abs() <= KNOT_ROUND_OFF.param().value(),
+            "v = {v}, want {h}"
+        );
+    }
 
     #[test]
     fn raw_trim_copies_keep_edge_and_direction() {

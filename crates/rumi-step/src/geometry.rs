@@ -983,7 +983,7 @@ fn cone_surface(
 }
 
 /// `frame` with its origin moved `h` mm along its own Z axis.
-fn frame_along_axis(frame: &Frame, h: f64) -> Frame {
+pub(crate) fn frame_along_axis(frame: &Frame, h: f64) -> Frame {
     let (z, o) = (frame.z_axis, frame.origin);
     Frame {
         origin: Point3 {
