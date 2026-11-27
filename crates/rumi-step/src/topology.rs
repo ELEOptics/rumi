@@ -1299,8 +1299,11 @@ impl Solid<'_> {
                 vrange
             };
             let (u, v) = lifted_box(urange, seed, &all)?;
-            self.b
-                .add_surface(quadric.patch(sid, u, snap_to_poles(&quadric, v))?)
+            self.b.add_surface(quadric.patch(
+                sid,
+                u,
+                snap_to_poles(&quadric, v, self.tol.length().value()),
+            )?)
         } else {
             self.b.add_surface(surface.clone())
         };
@@ -2758,7 +2761,7 @@ impl Solid<'_> {
             _ => (lo, hi),
         };
         let urange = (u0, full_turn_floor(u0, TAU));
-        let (lo, hi) = snap_to_poles(q, (lo, hi));
+        let (lo, hi) = snap_to_poles(q, (lo, hi), self.tol.length().value());
         Ok((q.patch(surface, urange, (lo, hi))?, urange, (lo, hi)))
     }
 
@@ -3174,12 +3177,11 @@ fn uv_area(curves: &[Curve2D]) -> Result<f64, Error> {
     Ok(signed_area(&polygon))
 }
 
-/// `v` with an end within `COINCIDENT` of a pole row of `q` (a sphere's latitude +-pi/2, an apex cone's height 0)
-/// snapped onto it, so the box reaches the row exactly and `Surface::poles` finds it.
-fn snap_to_poles(q: &Quadric, (lo, hi): Range) -> Range {
-    let coincident = COINCIDENT.length().value();
+/// `v` with an end within `tol`, the vertex's own tolerance, of a pole row of `q` (a sphere's latitude +-pi/2,
+/// an apex cone's height 0) snapped onto it, so the box reaches the row exactly and `Surface::poles` finds it.
+fn snap_to_poles(q: &Quadric, (lo, hi): Range, tol: f64) -> Range {
     let snap = |v: f64, row: f64, per_unit: f64| {
-        if (v - row).abs() * per_unit <= coincident {
+        if (v - row).abs() * per_unit <= tol {
             row
         } else {
             v
@@ -3465,6 +3467,38 @@ mod tests {
         let m = read_fixture("octant");
         let b = &m.solids[0].brep;
         passes("octant", b);
+        let singular = b
+            .trims()
+            .iter()
+            .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
+            .count();
+        assert_eq!(singular, 1);
+    }
+
+    #[test]
+    fn a_pole_vertex_1e_5_mm_off_the_axis_reads_its_singular_trim() {
+        // closed-form: octant.step with pole vertex #25 moved from (0, 0, 5) to (1e-5, 1e-5, 5), 1.4e-5 mm off
+        // the axis: within the vertex's import tolerance (1e-3 mm) and beyond COINCIDENT (1e-6 mm), so the
+        // sphere's `v` box still ends at pi/2, `Surface::poles` has that one row and the loop has one Singular trim.
+        let path = format!(
+            "{}/../../fixtures/step/octant.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let moved = text.replace(
+            "(3.399077683617E-32,3.061616997868E-16,5.)",
+            "(1.E-5,1.E-5,5.)",
+        );
+        assert_ne!(moved, text);
+        let m = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let b = &m.solids[0].brep;
+        passes("octant moved", b);
+        let rows: usize = b
+            .faces()
+            .iter()
+            .map(|f| b.surface(f.surface).poles().len())
+            .sum();
+        assert_eq!(rows, 1);
         let singular = b
             .trims()
             .iter()
