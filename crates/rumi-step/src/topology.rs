@@ -1207,7 +1207,7 @@ impl Solid<'_> {
         if matches!(quadric.shape, Shape::Cone(..))
             && samples
                 .iter()
-                .any(|p| quadric.lateral(*p) <= COINCIDENT.length().value())
+                .any(|p| quadric.lateral(*p) <= self.tol.length().value())
         {
             quadric = quadric.at_apex();
             // An edge end a rounding below the apex (within `COINCIDENT`) is a point of the face, and a lifted
@@ -1217,7 +1217,7 @@ impl Solid<'_> {
                     .iter()
                     .map(|p| quadric.coords(*p)[1])
                     .fold(0.0, f64::min);
-                if -low * half.value().tan().abs() <= COINCIDENT.length().value() {
+                if -low * half.value().tan().abs() <= self.tol.length().value() {
                     quadric = lowered_apex(&quadric, low);
                 }
             }
@@ -1554,7 +1554,7 @@ impl Solid<'_> {
         let vps = entity(self.ix, lp, "VERTEX_LOOP")?;
         let (v, at) = self.vertex(Geometry::reference(lp, "VERTEX_LOOP", vps, 1)?)?;
         let o = q.at_apex().frame.origin;
-        if dist(at, o) > COINCIDENT.length().value() {
+        if dist(at, o) > self.tol.length().value() {
             return Err(refused());
         }
         Ok((v, at))
@@ -6015,6 +6015,54 @@ END-ISO-10303-21;
                 "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
             )
         }));
+    }
+
+    #[test]
+    fn an_apex_vertex_1e_5_mm_off_the_axis_reads_at_its_apex() {
+        // closed-form: the vertex-loop apex cone (placement r = 5 at z = 10) with apex vertex #57 moved from the origin
+        // to (1e-5, 1e-5, 0), 1.4e-5 mm off the axis: within the vertex's import tolerance (1e-3 mm) and beyond
+        // COINCIDENT (1e-6 mm), so the cone is reframed at its apex, has one pole row and the loop one Singular trim.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "#33 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#33 = CARTESIAN_POINT('',(0.,0.,10.));",
+            );
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,",
+                "CONICAL_SURFACE('',#32,5.,",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            let t = swap(
+                &t,
+                "#57 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#57 = CARTESIAN_POINT('',(1.E-5,1.E-5,0.));",
+            );
+            swap(
+                &t,
+                "ADVANCED_FACE('',(#18),#31,.T.);",
+                "ADVANCED_FACE('',(#18,#90),#31,.T.);\n#90 = FACE_BOUND('',#91,.T.);\n#91 = VERTEX_LOOP('',#56);",
+            )
+        });
+        let b = &m.solids[0].brep;
+        passes("apex moved", b);
+        let rows: usize = b
+            .faces()
+            .iter()
+            .map(|f| b.surface(f.surface).poles().len())
+            .sum();
+        assert_eq!(rows, 1);
+        let singular = b
+            .trims()
+            .iter()
+            .filter(|t| t.kind == rumi_brep::TrimKind::Singular)
+            .count();
+        assert_eq!(singular, 1);
     }
 
     #[test]
