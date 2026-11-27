@@ -129,13 +129,13 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   duplicated (one node id per point per mesh). A shared triangle is in both meshes' tag lists, with opposite winding.
 - Every triangle of every overlaid face (shared or exposed) has its smallest angle at or above `OVERLAY_MIN_ANGLE`.
 - Errors, `rumi_core::Error`:
-  - `NotImplemented { what: "mesh-inhouse overlay: shared edge with different nodes: <product-index>:<tag> and <product-index>:<tag>" }`
+  - `NotImplemented { what: "mesh-inhouse overlay: shared edge with different nodes" }`
     (two faces of coplanar opposite-normal planes share part of an edge, or a node of one lies on an edge of the other,
     with different node sets, step 3);
-  - `NotImplemented { what: "mesh-inhouse overlay: crossing boundaries: …" }` (two boundary edges cross properly, step 3);
-  - `NotImplemented { what: "mesh-inhouse overlay: a face meets more than one face: …" }` (a face overlaps two or more
+  - `NotImplemented { what: "mesh-inhouse overlay: crossing boundaries" }` (two boundary edges cross properly, step 3);
+  - `NotImplemented { what: "mesh-inhouse overlay: a face meets more than one face" }` (a face overlaps two or more
     faces of other solids, or two faces of one other solid);
-  - `NotImplemented { what: "mesh-inhouse overlay: plane not axis-aligned: …" }` (a nested overlay, step 4, on a plane whose
+  - `NotImplemented { what: "mesh-inhouse overlay: plane not axis-aligned" }` (a nested overlay, step 4, on a plane whose
     nodes do not share one exact coordinate; identical loops, step 2, have no such limit);
   - `Failed { what: "mesh-inhouse overlay", detail }` naming the face (`<mesh index>:<tag>`) with the triangle's smallest
     angle against `OVERLAY_MIN_ANGLE`, or the point budget run out (`OVERLAY_POINT_BUDGET`, spade's
@@ -215,8 +215,8 @@ For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, 
    `tj` is on the plane of `ti` by `orient3d`. Both exact; a pair that is within `COINCIDENT` but not exactly coplanar is not
    a pair (Non-goals: never snapped).
 2. **Opposite normals.** Take any node `x` of either mesh off the plane (exists, a solid has volume): the normals are
-   opposite when `orient3d(t_i0, t_i1, t_i2, x)` and `orient3d(t_j0, t_j1, t_j2, x)` have the same sign for one outward
-   triangle of each (the same side of two coplanar, oppositely oriented triangles). A coplanar pair with the same normal is
+   opposite when `orient3d(t_i0, t_i1, t_i2, x)` and `orient3d(t_j0, t_j1, t_j2, x)` have different signs for one outward
+   triangle of each (a point off the plane is on opposite sides of two coplanar, oppositely oriented triangles). A coplanar pair with the same normal is
    not a pair (the solids lie on one side of the plane: their faces overlap only if the solids interpenetrate, which the
    overlay does not detect, Out of scope).
 3. **Boundary loops and crossings.** The loops of a face are its boundary edges (edges used by one triangle of the tag), as
