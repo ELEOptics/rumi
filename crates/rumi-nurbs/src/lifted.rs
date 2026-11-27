@@ -215,11 +215,17 @@ impl Lifted {
         let (lx, ly, lz) = (dot(d, x), dot(d, y), dot(d, z));
         let (ex, ey, ez) = (dot(e, x), dot(e, y), dot(e, z));
         let rho = lx.hypot(ly);
-        if rho <= self.pole_radius.value() {
+        // On the axis the angle is undefined: it holds constant within `pole_radius` (as `uv` holds it
+        // at the anchor's), so `du` is 0 there. Only the axis itself has no derivative.
+        if rho <= rumi_core::tolerance::COINCIDENT.length().value() {
             return Err(bad("derivative of a lifted pcurve at the axis").into());
         }
         let drho = (lx * ex + ly * ey) / rho;
-        let du = (lx * ey - ly * ex) / (rho * rho);
+        let du = if rho <= self.pole_radius.value() {
+            0.0
+        } else {
+            (lx * ey - ly * ex) / (rho * rho)
+        };
         let dv = match &self.analytic {
             Analytic::Cylinder { .. } => ez,
             Analytic::Cone { half_angle, .. } => {
@@ -330,6 +336,68 @@ mod tests {
 
     fn near(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn a_sample_inside_the_pole_radius_has_no_u_rate() {
+        // A meridian of a sphere of radius 3, latitude 0.5 rad up to 1e-4 mm short of the pole.
+        let v = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let o = Point3 {
+            x: Length::new(0.0),
+            y: Length::new(0.0),
+            z: Length::new(0.0),
+        };
+        // The meridian's plane is xz: its x axis is +X, its normal -Y, so its y axis is +Z.
+        let mer = Frame {
+            origin: o,
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, -1.0, 0.0),
+        };
+        let sphere = Frame {
+            origin: o,
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        let (r, a) = (3.0, 0.5);
+        let b = std::f64::consts::FRAC_PI_2 - 1e-4 / r;
+        let edge = circle_arc_3d(&mer, Length::new(r), Param::new(a), Param::new(b)).unwrap();
+        let anchors = (0..=32)
+            .map(|k| {
+                let lat = a + f64::from(k) / 32.0 * (b - a);
+                (Param::new(0.0), Param::new(lat))
+            })
+            .collect();
+        let c = Curve2D::new_lifted(
+            edge.clone(),
+            (Param::new(a), Param::new(b)),
+            false,
+            Analytic::Sphere {
+                frame: sphere,
+                radius: Length::new(r),
+            },
+            (0, 0),
+            anchors,
+            Length::new(1e-3),
+        )
+        .unwrap();
+        let d = c.derivatives(Param::new(1.0), 1).unwrap();
+        assert_eq!(d[1].x.value(), 0.0, "du");
+        // A meridian is a great circle: the latitude rate is the edge's speed over the radius.
+        let e = edge.derivatives(Param::new(b), 1).unwrap()[1];
+        let speed = (e.x.value().powi(2) + e.y.value().powi(2) + e.z.value().powi(2)).sqrt();
+        assert!(
+            near(
+                d[1].y.value(),
+                speed * (b - a) / r,
+                NURBS_ORACLE.ratio().value()
+            ),
+            "dv {}",
+            d[1].y.value()
+        );
     }
 
     #[test]
