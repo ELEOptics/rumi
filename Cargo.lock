@@ -1353,13 +1353,14 @@ dependencies = [
 name = "rumi-mesh-inhouse"
 version = "0.1.0"
 dependencies = [
- "rumi-brep",
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-surf",
+ "rumi-mesh-tet",
  "rumi-step",
  "rumi-validate",
+ "serde_json",
 ]
 
 [[package]]
