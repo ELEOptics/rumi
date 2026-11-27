@@ -169,7 +169,7 @@ its two files.
 | #2413 | The `Error::LoopNotClosed` rustdoc's exception holds when any one seamless rim of a cylinder face is a fitted curve, not only when every rim is (review M1 round 4, finding 1) | in the rustdoc because #2412's "whose seamless rims are fitted curves" reads as every rim, while `synthesised_off_analytic` (`topology.rs:1294-1310`) remaps on the first `Run::Other` trim; considered widening or narrowing the mapping, which changes an error a caller can see | `crates/rumi-step/src/lib.rs` | `grep` of `a seamless rim that is a fitted curve` in the rustdoc (a measurement) |  |
 | #2408 | Spec E3-06 names the `ADVANCED_FACE` for circles at one height only and the surface for every other seamless face, at :288-289 and :402's parenthetical, as the code and its tests do (CR #2403, review M1 round 2) | forced (CR #2403, accepted by the user on #2407: #2401 widened the face's id to every seamless face, which the code and two passing tests contradict; the spec is Core, ADR-0012); spec text only; considered changing the band's refusal to name the face, which changes an error a caller sees and two existing assertions | `agent_docs/specs/E3-06-step-reader.md` | the user's approval on the issue; `grep` of `any other seamless face` in the spec (a measurement) |  |
 
-### M2: cone, torus and sphere, the poles kept as known rows GitHub: `P2278 M2: Cone, torus, sphere and poles`
+### M2: cone, torus and sphere, the poles kept as known rows ✅ done 2026-11-27 GitHub: `P2278 M2: Cone, torus, sphere and poles`
 
 Demo: the same command, now printing the four periodic kinds per file; `pole_trims_stay_on_known_rows`' counts against
 the base; the suites green as in M1.
@@ -303,3 +303,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-27 CR #2515 (user, #2518): accept; its fix is #2522 (spec E3-06 line 59 names the vertex's own tolerance as the pole test) in M2, After none.
 - 2026-11-27 headless: review M2 round 3 (code-reviewer), 1 blocking: CR #2523 (`whole_sphere`'s pole test at `COINCIDENT`) accepted, not Core, its item #2524 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-27 headless: backlog #2525 into M2, the apex-lowering comment (review M2 round 3, finding 2), After #2524 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-27 headless: review M2 round 4 (code-reviewer): 0 blocking, nothing pulled in; M2 ticked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-27 headless: M2 accepted, every acceptance test with a machine oracle (O1 `spec` and `closed-form`, O2 `reference` and `measurement`) (row: milestone acceptance within the plan).
