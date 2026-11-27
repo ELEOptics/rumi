@@ -686,3 +686,41 @@ cooke1's 849 (refinement 0), lifting the minimum dihedral outside the exception 
 rose from 1412 to 1702 (1.06× to 1.28× Gmsh) with #2456's change to its surface, still under the cap.
 
 Records: `$TMPDIR/rumi-fb-out/<input>-{surface,frozen}.txt` of the run.
+
+## Every triplet and Cooke solid in-house, the kill and course checks (#2481, plan #2470, O2, O4)
+
+Run 2026-11-27 on MacMini2, `HEAD` a075bccb, `h` 1.0 mm, one process per STEP, 20° surface minimum angle, the pipeline of
+`mesh_solids` (`recover`, `refine_frozen`, `improve`) run per solid by `examples/solids.rs`; every line is `Ok` with every
+`Check::ALL` passing. Commands: `cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0`,
+the same with `"fixtures/step/Cooke Triplet Barrel Demo.step"`, and, in the dev profile, `cargo run -p rumi-mesh-inhouse
+--example solids -- … --only "Lens 1"` (Cooke) and `--only barrel` (triplet). No test, constant or production code changed.
+Size share is the share of tet edges within 1/√2 to √2 of h.
+
+| Input / solid | Nodes | Exception | Min dihedral | Outside the exception | Size share | Wall |
+| -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | 9107 | 1509 of 33486 | 17.9° | 18.6° | 0.57 | 73.8 s |
+| triplet / lens1 | 2457 | 0 of 9807 | 25.0° | 25.0° | 0.65 | 7.8 s |
+| triplet / lens2 | 1435 | 252 of 5661 | **2.5°** | 21.9° | 0.59 | 4.7 s |
+| triplet / lens3 | 1673 | 0 of 6871 | 25.0° | 25.0° | 0.68 | 5.2 s |
+| Cooke / Lens 1 | 1806 | 0 of 7533 | 25.0° | 25.0° | 0.66 | 5.5 s |
+| Cooke / Lens 3 | 1107 | 0 of 4402 | 25.0° | 25.0° | 0.68 | 2.9 s |
+| Cooke / Barrel | 8883 | 1163 of 34959 | **1.9°** | 24.3° | 0.57 | 79.4 s |
+| Cooke / Lens 2 | 491 | 281 of 1487 | **1.7°** | 23.0° | 0.70 | 0.4 s |
+| Cooke / Image Plane | 3901 | 6396 of 11110 | **0.1°** | 0.5° | 0.48 | 4.5 s |
+
+Dev profile: Cooke Lens 1 6.8 s, triplet barrel 122.6 s (the workspace's dev profile is not unoptimised enough to show a
+tenfold gap; wall times are on a machine in use).
+
+**Kill check (AK / R6): signalled, for the orchestrator.** R6 is a minimum dihedral above 15° over the whole mesh. Triplet
+lens2 is at 2.5° (all 252 exception tets, 21.9° outside it) and Cooke Barrel, which `heal.json` keeps, is at 1.9° (1163
+exception tets, 24.3° outside it): both are under 15° after `read`. The plan's kill row ("Triplet lens 2 or lens 3, or a Cooke
+solid kept by `heal.json` (Barrel, Lens 3), lands under 15° alone") is met by those two. Cooke Lens 1 and Lens 3 and triplet
+lens1, lens3 and barrel are above 15°. Cooke Lens 2 and Image Plane are not kept by `heal.json`; they are under 15° too.
+
+**Course check's counts: the overlay bonded nothing.** `interface::overlay` returned 0 bonds on `triplet.step` at h 1.0, so
+the annulus columns (tets with a vertex on an annulus, the overlaid triangles' minimum angle) have no value (`-` in every
+line) and the switch signals about them could not be read. Cause, from the surface meshes: the planar faces that should
+bond are not exactly coplanar in the file as read. The barrel shoulder `brep:12` has z from 0.92595158776499975 to
+0.92595158776500019 and lens1's flat `brep:1` from 0.92595158776499975 to 0.92595158776500008 (the same pair on lens 2
+against `brep:8`, lens 3 against `brep:4`: ulp-level spread); `orient3d` is exact, so no pair is coplanar and `overlay`
+passes over them without an error. The overlay's tests use exactly coplanar fixtures (`two_slab`).
