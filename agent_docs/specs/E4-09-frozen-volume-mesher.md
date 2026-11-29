@@ -1,6 +1,8 @@
 # E4-09 ([#2472]): The frozen volume mesher and the interface overlay
 
-- Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK)
+- Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK); the overlay's
+  coplanarity amended by CR [#2529] (the user's `continue` on [#2527], 2026-11-29): axis-aligned faces within `COINCIDENT`
+  are coplanar (part 3 step 1)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -50,10 +52,13 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `brep:<i>`, E4-05's postconditions, `Check::SURFACE` passing), each solid meshed alone. `max_edge` is the `h` of the
   surface meshes, the area bound of step 4 below.
 - Tolerances, all in `rumi-core::tolerance` under one new section, "Volume mesher (spec E4-09)", beside plan [#2278]'s
-  `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `MESH_ANGLE` are E4-08's for the input-derived exception; no
-  other tolerance is read. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
+  `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `MESH_ANGLE` are E4-08's for the input-derived exception; the
+  overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); no other tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
   `rumi-predicates`, ADR-0007); a float comparison appears only where the text below says it is a quality measure
-  (dihedral, angle, radius-edge), never to decide an orientation or a coincidence.
+  (dihedral, angle, radius-edge), never to decide an orientation or a coincidence, with one exception: the overlay's
+  `COINCIDENT` test of part 3 step 1 (CR [#2529]) is a float comparison of coordinates on one axis. It only decides which
+  faces are projected onto one plane; every sign after the projection is an exact predicate, so ADR-0007's rule on
+  topological decisions holds for the overlay.
 
 ### The constants
 
@@ -121,9 +126,15 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 
 `Overlaid` (from `overlay`):
 
-- `meshes[i]` is `meshes_in[i]` with each bonded face's triangles replaced (the tag stays); `Check::SURFACE` still passes
-  for it. Every other face of every mesh is unchanged triangle for triangle, and so are the edges of the bonded face's own
+- `meshes[i]` is `meshes_in[i]` with each bonded face's triangles replaced (the tag stays) and the projection of part 3
+  step 1 applied; `Check::SURFACE` still passes for it (checked after the projection and the overlay, else `Failed` naming
+  the mesh). Every other face of every mesh is unchanged triangle for triangle (the same node ids; a projected node keeps its
+  id, so a triangle of another face that uses it moves with it), and so are the edges of the bonded face's own
   boundary loops: the overlay adds nodes and edges inside a face, never on its loops, so its neighbours still conform.
+- **Projection** (part 3 step 1): the only nodes whose coordinates differ from the input's are the nodes of the faces of a
+  pair that was not exactly coplanar; each moves on the pair's axis only, to `c`, by at most `COINCIDENT`; its other two
+  coordinates are bit for bit the input's, and no node is added, removed or renumbered by it. `meshes_in` is not mutated
+  (the result is a copy). A mesh with no such pair is returned with its node coordinates bit for bit.
 - For each bond `(a, b)`: the shared triangles cover the overlap of the two faces exactly once, `shared[k].1` is
   `shared[k].0` reversed with each node id mapped to the same point of mesh `b`, and no shared triangle's node is
   duplicated (one node id per point per mesh). A shared triangle is in both meshes' tag lists, with opposite winding.
@@ -131,12 +142,14 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 - Errors, `rumi_core::Error`:
   - `NotImplemented { what: "mesh-inhouse overlay: shared edge with different nodes" }`
     (two faces of coplanar opposite-normal planes share part of an edge, or a node of one lies on an edge of the other,
-    with different node sets, step 3);
+    with different node sets, step 3; the sets are compared after the projection, so nodes a few ulps apart on the pair's
+    axis are the same node, and nodes apart in the plane are still different);
   - `NotImplemented { what: "mesh-inhouse overlay: crossing boundaries" }` (two boundary edges cross properly, step 3);
   - `NotImplemented { what: "mesh-inhouse overlay: a face meets more than one face" }` (a face overlaps two or more
-    faces of other solids, or two faces of one other solid);
-  - `NotImplemented { what: "mesh-inhouse overlay: plane not axis-aligned" }` (a nested overlay, step 4, on a plane whose
-    nodes do not share one exact coordinate; identical loops, step 2, have no such limit);
+    faces of other solids, or two faces of one other solid, counted on the stored coordinates, so a chain is this error,
+    step 1; also a node that two pairs would project to different `c` on one axis);
+  - `NotImplemented { what: "mesh-inhouse overlay: plane not axis-aligned" }` (a nested overlay, step 4, on a plane that is
+    not axis-aligned within `COINCIDENT` (step 1); identical loops, step 4, have no such limit);
   - `Failed { what: "mesh-inhouse overlay", detail }` naming the face (`<mesh index>:<tag>`) with the triangle's smallest
     angle against `OVERLAY_MIN_ANGLE`, or the point budget run out (`OVERLAY_POINT_BUDGET`, spade's
     `refinement_complete == false`).
@@ -210,10 +223,29 @@ exception by `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. It t
 For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, `tj` of `j`) whose bounding boxes overlap
 (a comparison of stored coordinates, never an approximate test: disjoint boxes mean disjoint faces):
 
-1. **Planar and coplanar.** A face is planar when `orient3d` is zero for every node of it against one non-degenerate triangle
-   of it (the first whose `orient3d` against a fourth node is zero for all nodes). The two are coplanar when every node of
-   `tj` is on the plane of `ti` by `orient3d`. Both exact; a pair that is within `COINCIDENT` but not exactly coplanar is not
-   a pair (Non-goals: never snapped).
+1. **Planar and coplanar.** Two routes, on the stored coordinates of the input meshes.
+   - *Axis-aligned, within `COINCIDENT`* (CR [#2529]). A face is axis-aligned on axis `k` when the spread of its nodes'
+     coordinates on `k` (largest minus smallest) is at most `COINCIDENT`. `ti` and `tj` are coplanar when both are
+     axis-aligned on the same `k` and every node of both is within `COINCIDENT` of `c`, where `c` is the coordinate on `k`
+     of the lowest-indexed node of `ti` (`i < j`: the lower-indexed mesh's face; node order is the mesh's own). That is one
+     rule, deterministic, independent of the face order and of the order of the pairs. If the face is axis-aligned on
+     more than one axis (a face inside `COINCIDENT` of a point), it is not planar, and not a face of this step. The
+     bounding-box overlap test above is widened by `COINCIDENT` on each axis for this route.
+   - *Exactly coplanar, any plane* (as before). A face is planar when `orient3d` is zero for every node of it against one
+     non-degenerate triangle of it (the first whose `orient3d` against a fourth node is zero for all nodes); the two are
+     coplanar when every node of `tj` is on the plane of `ti` by `orient3d`. Exact. Only an identical-loops pair (step 4)
+     can use it off the axes; a pair of axis-aligned faces exactly coplanar is the first route's.
+   - A near-coplanar pair that is not axis-aligned (a tilted plane within `COINCIDENT` but not exactly coplanar) is not a
+     pair: nothing is moved, and the faces are meshed unbonded.
+   **Projection.** After every pair of every mesh pair is decided (on the stored coordinates, so the order of the pairs
+   changes nothing), for each axis-aligned pair every node of `ti` and of `tj` has its coordinate on `k` set to `c`. Only
+   that coordinate moves, by at most `COINCIDENT` (it was within `COINCIDENT` of `c`); the node keeps its id, so the other
+   faces that use it follow, and a node already at `c` is not touched. After it, steps 2 to 4 read the projected
+   coordinates and every sign is an exact predicate (`orient3d`; the in-plane coordinates are the input's). The
+   projected meshes must still pass `Check::SURFACE`, else `Failed` naming the mesh and the check (a node moved by
+   `COINCIDENT` cannot invert a surface triangle of any size the surface mesher makes, but the check, not the argument,
+   decides). A node that two pairs would project to different `c` on one axis is `NotImplemented` (a face meets more than
+   one face), not resolved by an order.
 2. **Opposite normals.** Take any node `x` of either mesh off the plane (exists, a solid has volume): the normals are
    opposite when `orient3d(t_i0, t_i1, t_i2, x)` and `orient3d(t_j0, t_j1, t_j2, x)` have different signs for one outward
    triangle of each (a point off the plane is on opposite sides of two coplanar, oppositely oriented triangles). A coplanar pair with the same normal is
@@ -226,18 +258,22 @@ For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, 
    (an endpoint of one on the interior of the other, or collinear overlap) is `NotImplemented` (shared edge with different
    nodes). An endpoint shared by both with different edges is fine (a corner two faces share).
 4. **At most one partner.** A face that has a pair with more than one face is `NotImplemented` (a face meets more than one
-   face). A pair whose faces' interiors do not overlap (the loops disjoint and neither inside the other) is not a bond;
+   face). The count is on the stored coordinates, and a *chain* (a face within `COINCIDENT` of the planes of two others,
+   which need not be within `COINCIDENT` of each other: `A`, `B`, `C` at `z = 0`, `0.8·COINCIDENT`, `1.6·COINCIDENT`, with
+   `B` overlapping both) is still two partners for `B`, so `NotImplemented`, and nothing is projected: the rule never
+   picks which neighbour `B` joins. A pair whose faces' interiors do not overlap (the loops disjoint and neither inside the other) is not a bond;
    membership of one loop in the other face is by winding of its loops (exact, `orient3d` against `x`).
 
 ### 4. The overlay: copy or overlay
 
-- **Identical loops** (every loop of `ti` is the same cycle of the same edges as a loop of `tj` and the reverse, so the two
+- **Identical loops** (after the projection of step 1; every loop of `ti` is the same cycle of the same edges as a loop of `tj` and the reverse, so the two
   faces are the same region): `tj`'s triangles are replaced by `ti`'s, each reversed and with `ti`'s node ids mapped to
   `j`'s by coordinate equality (every node of the loops has its counterpart, the loop's equal node sets; interior nodes of
   `ti` get new nodes of `j`, and `tj`'s old interior nodes, now unused, are removed from `j`'s node list, the ids of the
   rest compacted). `shared` lists every triangle. No CDT, no new angle: `ti`'s triangles keep the surface mesher's quality.
 - **Otherwise (nested or partly overlapping loops that do not cross; the triplet's annuli):** on a plane that is axis-aligned
-  (all nodes of both faces share one exact coordinate `c` on axis `k`, else `NotImplemented`), project to the other two
+  (step 1's first route; after the projection all nodes of both faces share one exact coordinate `c` on axis `k`, else
+  `NotImplemented`), project to the other two
   axes in the cyclic order `(k+1, k+2)` (a positive normal along `k` is counter-clockwise) and build one spade
   `ConstrainedDelaunayTriangulation` of every loop edge of both faces (the same edge once). Then
   `refine(RefinementParameters::default().keep_constraint_edges().with_angle_limit(AngleLimit::from_rad(OVERLAY_MIN_ANGLE)) .with_max_allowed_area(OVERLAY_AREA_FACTOR · √3/4 · h²).with_max_additional_vertices(OVERLAY_POINT_BUDGET) .exclude_outer_faces(false))`:
@@ -257,9 +293,10 @@ For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, 
 
 Degenerate cases: a loop of 2 nodes or a face with no boundary edge (a closed surface) is not planar and is not a face of
 this step. A pair that is nested with a loop of one face passing through a node of the other (a touch) is "different nodes"
-(step 3). Two faces whose planes agree but whose nodes were discretised from opposite ends of a shared edge, one ulp
-apart, read as different nodes: that is `NotImplemented` and the first measured behaviour of [#2478]'s two-slab test;
-a shared edge that fails there goes to the human as a CR (a fix by `COINCIDENT` equality is a tolerance on a topological
+(step 3). Two faces whose nodes were discretised from opposite ends of a shared edge, one ulp
+apart **in the plane** (on an axis other than the pair's), still read as different nodes: that is `NotImplemented` and
+[#2478]'s two-slab test's behaviour; the projection only equates coordinates on the pair's own axis, and a shared edge
+that fails there goes to the human as a CR (a `COINCIDENT` equality of in-plane nodes is a tolerance on a topological
 decision, ADR-0007, not made here).
 
 ## Conventions touched
@@ -297,6 +334,13 @@ edges.
   are `a`'s reversed, `Check::SURFACE`), `::nested_annuli_cover_each_face_once` (two concentric annuli: each face's area, the
   shared triangles' area and the exposed triangles' area sum as the closed-form areas, every triangle at or above
   `OVERLAY_MIN_ANGLE`), `::a_shared_edge_with_different_nodes_is_not_implemented`, `::crossing_boundaries_are_not_implemented`;
+  for CR [#2529]: `::faces_within_coincident_share_triangles` (`two_slab` with one slab's z = 30 nodes moved by
+  `COINCIDENT / 2`: bonded as identical loops, `Check::SURFACE`, every moved node differs from the input on z only and by
+  at most `COINCIDENT`, the other coordinates bit for bit, the input meshes unchanged), `::nested_annuli_within_coincident_bond`
+  (the annuli test with a z offset of `COINCIDENT / 2`, the same areas), `::c_is_the_lower_meshs_node` (swap the offset's
+  sign: the projected z is mesh 0's), `::a_pair_beyond_coincident_is_not_a_bond` (offset `2 · COINCIDENT`: no bond, no
+  node moved), `::a_tilted_near_coplanar_pair_is_not_a_bond`, `::a_chain_is_not_implemented` (a face within `COINCIDENT`
+  of two others: the error, no node moved), and the projected neighbour face's triangles follow its moved node;
   `tolerance.rs`: each constant's unit and range.
 - Property (named generators from `rumi-validate::gen`): `Check::ALL` on every `Frozen` and `Improved` mesh; boundary
   triangle sets equal before and after; every tet positively oriented by `orient3d`.
@@ -313,9 +357,11 @@ edges.
 
 - Splitting boundary triangles or subsegments (that is `refine`, E4-08, and `split`, E4-15 [#1878]); a size bound or a
   continuous size penalty in the pass (rule v2; the user, 2026-11-21).
-- Interpenetrating solids and same-normal coplanar faces; contact other than on exactly coplanar planar faces (a rim on a
-  bore, near-coplanar exports, crossing boundaries: `NotImplemented` or meshed unbonded, never snapped); bonded faces on a
-  plane that is not axis-aligned, other than identical loops.
+- Interpenetrating solids and same-normal coplanar faces; contact other than on axis-aligned faces within `COINCIDENT` or
+  exactly coplanar planar faces (a rim on a bore, tilted near-coplanar exports, crossing boundaries: `NotImplemented` or
+  meshed unbonded; nothing is moved except the projection of part 3 step 1, and no in-plane coordinate ever is); bonded faces on
+  a plane that is not axis-aligned, other than identical loops; a chain of faces within `COINCIDENT` (`NotImplemented`).
+- The exception (a separate CR, from [#2527]'s spike).
 - Merging the bonded solids into one `VolumeMesh`, regions by product and assembly tags (plan [#2470], M2, [#2485] and its
   ADR).
 - The probe (`fb_probe.rs`, `NODES`, `PATCH_AREAS`, the watcher): not ported ([#2343], [#2335]).
@@ -331,6 +377,12 @@ edges.
 4. spade's refinement also refines the dropped regions of the overlay CDT (it cannot exclude by our classification); the
    budget and the 20° floor apply to what is kept only. If this makes the budget bind on the triplet's annuli, M1's record
    shows it and the course check on M1 reads it.
+5. The projection moves nodes of the input meshes by up to `COINCIDENT` (1 nm), so a bonded solid is no longer exactly the
+   `Brep`'s discretisation on that face; the plan's reading is that this is below every tolerance the physics reads. A node
+   that two pairs project to different `c` reuses the error text "a face meets more than one face"; a text of its own would
+   be an API change, the approver's.
+6. `c` comes from the lower-indexed mesh's lowest-indexed node, so the order of the solids in `meshes` decides which
+   solid's face stays put to a nanometre. The alternative (the mean, the lowest coordinate) is as deterministic.
 
 [#1878]: https://github.com/ELEOptics/rumi/issues/1878
 [#2278]: https://github.com/ELEOptics/rumi/issues/2278
@@ -349,3 +401,5 @@ edges.
 [#2481]: https://github.com/ELEOptics/rumi/issues/2481
 [#2485]: https://github.com/ELEOptics/rumi/issues/2485
 [#2494]: https://github.com/ELEOptics/rumi/issues/2494
+[#2527]: https://github.com/ELEOptics/rumi/issues/2527
+[#2529]: https://github.com/ELEOptics/rumi/issues/2529
