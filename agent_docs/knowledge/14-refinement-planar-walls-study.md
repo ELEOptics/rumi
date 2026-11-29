@@ -724,3 +724,153 @@ bond are not exactly coplanar in the file as read. The barrel shoulder `brep:12`
 0.92595158776500019 and lens1's flat `brep:1` from 0.92595158776499975 to 0.92595158776500008 (the same pair on lens 2
 against `brep:8`, lens 3 against `brep:4`: ulp-level spread); `orient3d` is exact, so no pair is coplanar and `overlay`
 passes over them without an error. The overlay's tests use exactly coplanar fixtures (`two_slab`).
+
+## Gmsh alone on the failing solids, and what flags their exceptions (#2530, plan #2470, O2, O4, from #2527 ideas 1 and 2)
+
+Run 2026-11-29 on MacMini2, `HEAD` 5bf779ea, `h` 1.0 mm, Gmsh 4.15.2 (`tools/oracle-gmsh` venv, `PATH` first). No test, constant
+or production code changed; the new file is `crates/rumi-mesh-inhouse/examples/exception.rs`.
+
+### 1. Gmsh alone
+
+Each solid alone: the STEP is read with `gmsh.merge`, every other volume is removed (`occ.remove(..., recursive=True)`), and the
+one left is meshed at `Mesh.MeshSizeMax` 1.0, Tet4, no `heal.json`, no fragment. `Geometry.ToleranceBoolean` is `IMPORT_BOOLEAN`
+(0.001) for the triplet and `IMPORT_COOKE` (0.002) for the Cooke. This is the same input the in-house run of #2481 reads (the STEP
+as read, no heal). The script is below (kept in `$TMPDIR`, not in the repo; Gmsh stays a subprocess of Python, ADR-0005). Min dihedral
+and tets under 15° are computed from the tets' corner coordinates, as `solids.rs` does. "Nodes" are the nodes some tet uses; Gmsh's
+node table also holds the nodes of lower-dimension entities, so the Cooke solids' tables are larger (9419 and 3763, "all dims" in the
+output), not their volume meshes.
+
+```sh
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+python3 -I $TMPDIR/gmsh-alone/alone.py fixtures/step/triplet.step 1.0 0.001 lens2 lens3 barrel
+python3 -I $TMPDIR/gmsh-alone/alone.py "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 0.002 Barrel "Lens 3"
+```
+
+```python
+import math, sys, gmsh
+
+def dihedrals(p):
+    sub = lambda a, b: [a[i] - b[i] for i in range(3)]
+    dot = lambda a, b: sum(a[i] * b[i] for i in range(3))
+    cross = lambda a, b: [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    n = []
+    for i in range(4):
+        f = [p[j] for j in range(4) if j != i]
+        c = cross(sub(f[1], f[0]), sub(f[2], f[0]))
+        if dot(c, sub(f[0], p[i])) < 0:
+            c = [-x for x in c]
+        l = math.sqrt(dot(c, c))
+        n.append([x / l for x in c])
+    return [180 - math.degrees(math.acos(max(-1, min(1, dot(n[i], n[j]))))) for i in range(4) for j in range(i + 1, 4)]
+
+path, h, tol, names = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4:]
+for name in names:
+    gmsh.initialize(["gmsh"], readConfigFiles=False)
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", h)
+    gmsh.option.setNumber("Geometry.ToleranceBoolean", tol)
+    gmsh.merge(path)
+    occ = gmsh.model.occ
+    vols = occ.getEntities(3)
+    keep = [t for _, t in vols if gmsh.model.getEntityName(3, t).split("/")[-1] == name]
+    assert len(keep) == 1, (name, [gmsh.model.getEntityName(3, t) for _, t in vols])
+    occ.remove([(3, t) for _, t in vols if t != keep[0]], recursive=True)
+    occ.synchronize()
+    gmsh.model.mesh.generate(3)
+    ts, tags, nd = gmsh.model.mesh.getElements(3)
+    ntag, ncoord, _ = gmsh.model.mesh.getNodes()
+    pos = {t: tuple(ncoord[3*i:3*i+3]) for i, t in enumerate(ntag)}
+    tets = [nd[0][4*i:4*i+4] for i in range(len(nd[0]) // 4)]
+    ds = [min(dihedrals([list(pos[t]) for t in tt])) for tt in tets]
+    used = len({t for tt in tets for t in tt})
+    print(f"{name}: nodes {used} (all dims {len(pos)}), tets {len(tets)}, min dihedral {min(ds):.1f}, tets under 15 deg {sum(d < 15 for d in ds)}")
+    gmsh.finalize()
+```
+
+(The run's script also held three unused lines, `_, coords, _ = ...getNodes()` and `nodes = len(coords) // 3`; they are left out here.)
+
+| Solid | Gmsh nodes | Gmsh tets | Gmsh min dihedral | Gmsh tets under 15° | In-house nodes | In-house min dihedral (#2481) | Gmsh better on min dihedral |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / lens2 | 544 | 1856 | 12.3° | 6 | 1435 | **2.5°** | yes, 12.3° against 2.5° |
+| triplet / lens3 | 1130 | 3995 | 12.7° | 15 | 1673 | 25.0° | no, in-house 25.0° |
+| triplet / barrel | 8672 | 35748 | 11.1° | 94 | 9107 | 17.9° | no, in-house 17.9° |
+| Cooke / Barrel | 6312 | 26908 | 10.9° | 64 | 8883 | **1.9°** | yes, 10.9° against 1.9° |
+| Cooke / Lens 3 | 656 | 2200 | 13.1° | 3 | 1107 | 25.0° | no, in-house 25.0° |
+
+Findings. On both failing in-house solids Gmsh's minimum is far higher (12.3° against 2.5° on lens2, 10.9° against 1.9° on the
+Cooke Barrel), but **Gmsh is itself under 15° on all five solids alone** (10.9° to 13.1°), with 3 to 94 tets under 15°. R6 as
+stated (a whole-mesh minimum dihedral above 15°) is therefore not a bar Gmsh meets on any of these solids at 1 mm, and the two
+in-house failures are 9.8° (lens2) and 9.0° (Cooke Barrel) below Gmsh's minimum, not below a bar Gmsh clears. Gmsh meshes lens2,
+lens3 and Cooke Lens 3 with fewer nodes than the in-house run (0.38×, 0.68×, 0.59×), and the triplet barrel's 8672 equals the
+"Gmsh solid nodes" of #2321's table. The triplet barrel's 35748 tets and 11.1° are a measurement of Gmsh alone; the 11.1° of
+#2321's table is the same figure.
+
+### 2. What the exception flags
+
+`examples/exception.rs` runs the pipeline of `solids.rs` on one solid (`--only`), then lists the groups. `input_exception` of
+`rumi-mesh-tet/src/refine.rs` is private, so the example's `flagged` mirrors its rule from `Recovered`'s public fields (`mesh.nodes`,
+`patches`); it does not call it. The exception tets the example counts are the pipeline's own
+(`improved.refined.exception`, sizes equal to #2481's: 252 of 5661, 1509 of 33486, 1163 of 34959); the groups come from the mirror,
+whose agreement with the private rule is by reading, not by a test. A group is the sorted pair of face tags of an acute dihedral segment. "Facet
+angle" is the angle between the two faces' in-face vectors perpendicular to the segment, from the facets' third vertices
+(degrees); "under 90 by" is 90 minus it. "Convex but not flagged" are the segments of the same tag pair that the rule does not
+flag because their facet angle is 90° or more. A tet "touches" a group when a vertex is an endpoint of one of its segments or lies
+on one of them (`PLANAR_SNAP`, so the subsegment points count). Only exception tets with a dihedral under 15° are counted.
+
+```sh
+cargo run --release -p rumi-mesh-inhouse --example exception -- fixtures/step/triplet.step 1.0 --only lens2
+cargo run --release -p rumi-mesh-inhouse --example exception -- fixtures/step/triplet.step 1.0 --only barrel
+cargo run --release -p rumi-mesh-inhouse --example exception -- "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only Barrel
+```
+
+| Solid | Exception tets | Of them under 15° | Flagged segments | Groups | Acute vertices | Tets under 15° touching no group |
+| -- | -- | -- | -- | -- | -- | -- |
+| triplet / lens2 | 252 of 5661 | 14 | 67 | 1 | 0 | 0 |
+| triplet / barrel | 1509 of 33486 | 0 | 429 | 9 | 0 | 0 |
+| Cooke / Barrel | 1163 of 34959 | 1 | 336 | 8 | 0 | 0 |
+
+The three solids have no acute vertex. Per group (segments; facet angle min to max; under 90 by; exception tets under 15° that
+touch it; the convex segments of the same pair at 90° or more):
+
+| Solid | Group | Segments | Facet angle | Under 90 by | Tets under 15° touching | Convex, not flagged |
+| -- | -- | -- | -- | -- | -- | -- |
+| lens2 | brep:1 / brep:2 | 67 | 88.71° to 89.96° | 0.04° to 1.29° | 14 of 14 | 45 (90.03° to 90.97°) |
+| barrel | brep:0 / brep:1 | 3 | 89.70° to 89.94° | 0.06° to 0.30° | 0 of 0 | 89 (90.00° to 90.86°) |
+| barrel | brep:0 / brep:13 | 73 | 88.88° to 89.96° | 0.04° to 1.12° | 0 of 0 | 4 (90.00° to 90.13°) |
+| barrel | brep:1 / brep:2 | 1 | 89.65° | 0.35° | 0 of 0 | 91 (90.00° to 90.85°) |
+| barrel | brep:10 / brep:9 | 47 | 88.67° to 89.95° | 0.05° to 1.33° | 0 of 0 | 8 (90.05° to 90.22°) |
+| barrel | brep:12 / brep:13 | 74 | 89.07° to 89.99° | 0.01° to 0.93° | 0 of 0 | 3 (90.00° to 90.10°) |
+| barrel | brep:2 / brep:3 | 67 | 88.85° to 89.89° | 0.11° to 1.15° | 0 of 0 | 5 (90.22° to 90.37°) |
+| barrel | brep:4 / brep:5 | 61 | 88.94° to 89.97° | 0.03° to 1.06° | 0 of 0 | 7 (90.00° to 90.31°) |
+| barrel | brep:6 / brep:7 | 54 | 88.61° to 89.99° | 0.01° to 1.39° | 0 of 0 | 8 (90.00° to 90.41°) |
+| barrel | brep:8 / brep:9 | 49 | 88.58° to 89.95° | 0.05° to 1.42° | 0 of 0 | 6 (90.05° to 90.22°) |
+| Cooke Barrel | brep:0 / brep:13 | 58 | 88.60° to 89.98° | 0.02° to 1.40° | 0 of 1 | 3 (90.00° to 90.07°) |
+| Cooke Barrel | brep:1 / brep:2 | 52 | 88.91° to 89.99° | 0.01° to 1.09° | 0 of 1 | 7 (90.00° to 90.32°) |
+| Cooke Barrel | brep:10 / brep:11 | 68 | 88.82° to 89.75° | 0.25° to 1.18° | 0 of 1 | 1 (90.00°) |
+| Cooke Barrel | brep:11 / brep:12 | 3 | 89.73° to 89.82° | 0.18° to 0.27° | 0 of 1 | 75 (90.00° to 91.02°) |
+| Cooke Barrel | brep:12 / brep:13 | 6 | 89.26° to 89.97° | 0.03° to 0.74° | 0 of 1 | 73 (90.09° to 91.13°) |
+| Cooke Barrel | brep:4 / brep:5 | 48 | **55.03° to 56.56°** | **33.44° to 34.97°** | 0 of 1 | 0 |
+| Cooke Barrel | brep:6 / brep:7 | 44 | 88.42° to 89.86° | 0.14° to 1.58° | 0 of 1 | 6 (90.00° to 90.47°) |
+| Cooke Barrel | brep:8 / brep:9 | 57 | 88.64° to 89.90° | 0.10° to 1.36° | 1 of 1 | 2 (90.00° to 90.10°) |
+
+Findings.
+
+- **Lens2's flagged edges are 90° edges tipped under by the faceting, as far as the mesh shows.** All 67 flagged segments are one
+  pair (brep:1 and brep:2), 0.04° to 1.29° under 90°, and the same pair has 45 more segments at 90.03° to 90.97°: the facet angles
+  of the pair scatter on both sides of 90° by about 1°, so the rule's one-sided test (`dot > PLANAR_SNAP * ...`) flags the segments
+  whose facet leans under. This is the mesh's evidence, not the B-rep's: the example reads the facets, not the surface
+  normals, so it does not prove the surfaces meet at exactly 90° (the example cannot call `rumi-brep`'s `face_normal`: the crate
+  does not depend on `rumi-brep`).
+- All 14 lens2 exception tets under 15° touch that one group; none touches no group, and there is no acute vertex. The same holds
+  for the other two solids' few tets under 15° (barrel 0, Cooke Barrel 1, touching brep:8 / brep:9).
+- **The triplet barrel's exception holds no tet under 15°**: its overall minimum is #2481's 17.9°. The nine groups are all under 90° by 0.01° to 1.42°, 429 segments, each with a larger number of segments at
+  90° or more in the same pair on some groups (e.g. brep:0 / brep:1: 3 flagged, 89 not).
+- **Cooke Barrel has one genuinely acute group: brep:4 / brep:5**, 48 segments at 55.03° to 56.56° (33° to 35° under 90°, none of
+  its pair at 90° or more). Its exception tets under 15° do not touch it (0 of 1). The other seven Cooke Barrel groups are 90°
+  edges tipped under by 0.01° to 1.58°. Its one exception tet under 15° (the 1.9° tet, as the minimum outside the exception is
+  24.3°) touches brep:8 / brep:9, a 90° pair tipped under by 0.10° to 1.36°, not the genuinely acute brep:4 / brep:5; the other
+  1162 exception tets are 15° or more.
+- On both failing solids the tets under 15° are all exception tets (the minimum outside the exception is 21.9° and 24.3°) and all
+  touch a group that is a tipped 90° edge, not the one real acute wedge (Cooke Barrel brep:4 / brep:5).
+
+Records: the output of the three example runs above and the two Gmsh runs, this session.
