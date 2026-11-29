@@ -305,3 +305,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-27 headless: backlog #2525 into M2, the apex-lowering comment (review M2 round 3, finding 2), After #2524 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-27 headless: review M2 round 4 (code-reviewer): 0 blocking, nothing pulled in; M2 ticked (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-27 headless: M2 accepted, every acceptance test with a machine oracle (O1 `spec` and `closed-form`, O2 `reference` and `measurement`) (row: milestone acceptance within the plan).
+- 2026-11-29 #2528 (user): continue
+- 2026-11-29 course check M2 triggered (user, #2528): continue
+- 2026-11-29 headless: course check M2 continue applied: M2 accepted as built, M3 runs as planned; no note (row: Change a plan's course at its course check).
