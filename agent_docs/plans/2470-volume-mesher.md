@@ -217,6 +217,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-26 headless: CR [#2519] accepted: `crates/rumi-mesh-inhouse/src/lib.rs` (`pub mod interface;`) and its README into [#2478]'s Files (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-27 #2521 (user): accept
 - 2026-11-27 CR [#2520] (user, [#2521]): accept, as work item [#2526]
+- 2026-11-29 [#2527] (user): continue and work through the ideas given in the comment thread to develop the in house version further
+- 2026-11-29 headless: not yet turned into work items: the thread's ideas are the numbered table in [#2527]'s answer (comment 7263962378; 1 to 3 are measurements or an improvement-pass trial, 3 and 4 and the overlay's `COINCIDENT` rule change spec E4-09, so each needs a CR), R6's 15° stays. The next run writes them before M2 starts (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -280,3 +282,4 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2520]: https://github.com/ELEOptics/rumi/issues/2520
 [#2521]: https://github.com/ELEOptics/rumi/issues/2521
 [#2526]: https://github.com/ELEOptics/rumi/issues/2526
+[#2527]: https://github.com/ELEOptics/rumi/issues/2527
