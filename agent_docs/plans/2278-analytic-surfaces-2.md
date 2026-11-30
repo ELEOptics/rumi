@@ -323,3 +323,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: review M3 round 1 (code-reviewer), 3 blocking: CR #2572 (a pole joint by the edge end) accepted, not Core, its item #2576; CR #2573 (an open joint lost at an apex) accepted, not Core, its item #2577; CR #2574 (spec E3-06's deleted analytic path, Core) to the user at wave end; backlog #2575 (`PoleRows`) left a plain issue, it needs a Core spec word (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: backlog #2578 into M3, `invert_point`'s tolerance (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: backlog #2579 into M3, the item count in ADR-0042 and Facts (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 headless: #2579 (the item count) also runs after CR #2574's item, if the user accepts it, because that item adds a row (row: Split, CR triage, commit order, wave dispatch).
