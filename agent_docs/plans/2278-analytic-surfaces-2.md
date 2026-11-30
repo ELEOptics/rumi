@@ -335,3 +335,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 course check M3 triggered (user, #2584): continue
 - 2026-11-30 headless: course check M3 continue applied mid-milestone, accepting nothing: M3 goes on with #2579; no note (row: Change a plan's course at its course check).
 - 2026-11-30 headless: review M3 round 2 (code-reviewer), 4 blocking: CR #2593 (`lift_loop`'s largest radius) accepted, its item #2597; stale-doc CR #2594 (README) accepted, its item #2598; CR #2596 (stale comments) accepted, its item #2599; none Core. CR #2595 (spec E3-06's case A and sphere text, Core) to the user at wave end. #2600 re-counts and re-runs the scoreboard after them, and after CR #2595's item if the user accepts it, because each adds a row (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 #2603 (user): accept
