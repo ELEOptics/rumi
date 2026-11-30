@@ -70,24 +70,28 @@ fn canonical(t: [usize; 3]) -> [usize; 3] {
     [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
 }
 
-/// Refuses a volume mesh whose boundary is not the surface mesh: its first `surface.nodes.len()` nodes are the
-/// surface's, bit for bit (so a later merge by node id holds), and every face tag has the same triangles, with
-/// the same winding. Steiner points and boundary flips of `recover` show up here.
-fn check_boundary(surface: &SurfaceMesh, mesh: &VolumeMesh) -> Result<(), Error> {
+/// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
+/// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
+/// `recover` snaps by design), and every face tag has the surface's triangles by id, with the same winding.
+/// Steiner points and boundary flips of `recover` show up in the triangles.
+fn check_boundary(
+    surface: &SurfaceMesh,
+    recovered: &[rumi_core::units::Point3],
+    mesh: &VolumeMesh,
+) -> Result<(), Error> {
     let fail = |detail: String| Error::Failed {
         what: "boundary",
         detail,
     };
-    let n = surface.nodes.len();
+    let n = recovered.len();
     if mesh.nodes.len() < n
-        || surface
-            .nodes
+        || recovered
             .iter()
             .zip(&mesh.nodes)
             .any(|(a, b)| node_bits(a) != node_bits(b))
     {
         return Err(fail(
-            "the volume mesh's first nodes are not the surface mesh's".into(),
+            "the volume mesh's first nodes are not recover's".into(),
         ));
     }
     let sorted = |m: &std::collections::BTreeMap<String, Vec<[usize; 3]>>| {
@@ -114,7 +118,7 @@ fn check_boundary(surface: &SurfaceMesh, mesh: &VolumeMesh) -> Result<(), Error>
 /// # Errors
 /// `Error::NotImplemented` for more than one solid; `Error::Failed` for no solid, a failing stage (`what`
 /// `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the surface mesh (`boundary`: other
-/// nodes first, or other triangles per tag), or a mesh that fails a check (`invalid mesh`).
+/// nodes than `recover`'s first, or other triangles per tag), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solid = match model.solids.as_slice() {
         [one] => one,
@@ -137,7 +141,7 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![solid.product.clone(); mesh.tets.len()];
-    check_boundary(&surface, &mesh)?;
+    check_boundary(&surface, &recovered.mesh.nodes, &mesh)?;
     let report = mesh.validate();
     if !report.is_pass() || !Check::ALL.iter().all(|c| report.ran().contains(c)) {
         return Err(Error::Failed {
@@ -290,6 +294,29 @@ mod tests {
         }
     }
 
+    /// Given the triplet's `lens2` alone at 1 mm; when `mesh_solids` meshes it; then it is Ok: `recover`'s nodes
+    /// may differ from the surface's by up to `PLANAR_SNAP` and the check holds the mesh to `recover`'s.
+    /// oracle: property `rumi-mesh-tet` README (`recover` snaps planar faces by at most `PLANAR_SNAP`)
+    #[test]
+    fn a_snapped_lens_meshes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/triplet.step");
+        let bytes = std::fs::read(path).unwrap();
+        let mut model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        model.solids.retain(|s| s.product == "lens2");
+        assert_eq!(model.solids.len(), 1);
+        let spec = Spec {
+            max_edge: rumi_core::Length::new(1.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        mesh_solids(&model, &spec).expect("lens2 meshes");
+    }
+
     /// Given the hex prism's surface and its volume mesh; when the boundary is compared; then the mesh passes, and
     /// a moved node (one bit), a node added first, a triangle of another tag or a reversed winding is `Failed`.
     /// oracle: metamorphic a boundary edited from the passing one differs from the surface
@@ -304,9 +331,10 @@ mod tests {
         .unwrap();
         let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
         let mesh = mesh_solids(&model, &hex_spec()).unwrap();
-        check_boundary(&surface, &mesh).expect("the hex prism's boundary is its surface");
+        let nodes = recover(&surface, &[]).unwrap().mesh.nodes;
+        check_boundary(&surface, &nodes, &mesh).expect("the hex prism's boundary is its surface");
 
-        let failed = |m: &VolumeMesh| match check_boundary(&surface, m) {
+        let failed = |m: &VolumeMesh| match check_boundary(&surface, &nodes, m) {
             Err(rumi_core::Error::Failed {
                 what: "boundary", ..
             }) => {}
