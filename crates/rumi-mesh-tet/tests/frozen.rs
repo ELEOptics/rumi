@@ -229,3 +229,47 @@ fn improve_lifts_the_hex_prism() {
     };
     assert_eq!(corners(after), corners(before), "an exception tet changed");
 }
+
+#[test]
+fn improve_ignores_the_exception() {
+    // oracle: property spec E4-09 as amended by #2539 (`improve` locks the boundary only: with every tet named in
+    // the input exception, the worst dihedral over the whole mesh rises, the output exception is empty, the boundary
+    // and its nodes are the input's bit for bit, `Check::ALL`), the dihedral by the face normals of each tet
+    let recovered = hex_recovered();
+    let frozen = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, NODE_CAP).expect("refines frozen");
+    let mut before = frozen.refined.clone();
+    before.exception = (0..before.mesh.tets.len()).collect();
+    let improved = improve(&before, NODE_CAP).expect("improves");
+    let after = &improved.refined;
+    let m = &after.mesh;
+
+    assert!(after.exception.is_empty(), "the exception is not empty");
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for check in Check::ALL {
+        assert!(report.ran().contains(&check), "{check} did not run");
+    }
+
+    let worst = |r: &rumi_mesh_tet::Refined| {
+        r.mesh
+            .tets
+            .iter()
+            .map(|t| min_dihedral(t.map(|v| r.mesh.nodes[v])))
+            .fold(std::f64::consts::PI, f64::min)
+    };
+    let (b, a) = (worst(&before), worst(after));
+    assert!(
+        a > b,
+        "the worst dihedral did not rise: {:.3} deg before, {:.3} after ({:?})",
+        b.to_degrees(),
+        a.to_degrees(),
+        improved.ops
+    );
+
+    assert_eq!(m.boundary, before.mesh.boundary, "the boundary changed");
+    let boundary_nodes: std::collections::BTreeSet<usize> =
+        m.boundary.values().flatten().flatten().copied().collect();
+    for &v in &boundary_nodes {
+        assert_eq!(m.nodes[v], before.mesh.nodes[v], "boundary node {v} moved");
+    }
+}

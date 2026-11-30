@@ -11,10 +11,10 @@
 //!
 //! Nothing here moves a boundary vertex or touches a boundary triangle: an operation acts on a face two tets share
 //! (a boundary triangle has one tet), on an edge whose ring of tets is closed (an edge of a boundary triangle has an
-//! open ring), or on a vertex no boundary triangle and no exception tet uses. Every orientation decision is
-//! `rumi_predicates::orient3d`. The tets of the exception are never touched.
+//! open ring), or on a vertex no boundary triangle uses. Every orientation decision is `rumi_predicates::orient3d`.
+//! The input's exception is ignored: its tets are improved like any other and the output's exception is empty (#2539).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::PI;
 
 use rumi_core::tolerance::{
@@ -60,7 +60,7 @@ pub struct Ops {
     pub capped: bool,
 }
 
-/// What `improve` returns: the improved mesh with the exception's new indices, and the operation counts.
+/// What `improve` returns: the improved mesh (its exception is empty), and the operation counts.
 #[derive(Debug, Clone)]
 pub struct Improved {
     /// The result; the boundary and its nodes are the input's, `steiner` is empty.
@@ -153,19 +153,15 @@ struct Mesh {
     pt: Vec<Point3>,
     t: Vec<[usize; 4]>,
     alive: Vec<bool>,
-    /// The exception's tets: never touched.
-    locked_t: Vec<bool>,
-    /// Boundary nodes and nodes of an exception tet: never moved.
+    /// Boundary nodes: never moved.
     locked_v: Vec<bool>,
     star: Vec<Vec<usize>>,
     face: HashMap<[usize; 3], Vec<usize>>,
 }
 
 impl Mesh {
-    /// The pass's structure over `src`: the boundary's nodes and the nodes of the `exception` tets are locked, and so
-    /// are the exception tets.
-    fn new(src: &VolumeMesh, exception: &[usize]) -> Mesh {
-        let locked_t0: HashSet<usize> = exception.iter().copied().collect();
+    /// The pass's structure over `src`: the boundary's nodes are locked.
+    fn new(src: &VolumeMesh) -> Mesh {
         let n = src.nodes.len();
         let mut m = Mesh {
             p: src
@@ -176,7 +172,6 @@ impl Mesh {
             pt: src.nodes.clone(),
             t: Vec::new(),
             alive: Vec::new(),
-            locked_t: Vec::new(),
             locked_v: vec![false; n],
             star: vec![Vec::new(); n],
             face: HashMap::new(),
@@ -186,14 +181,8 @@ impl Mesh {
                 m.locked_v[v] = true;
             }
         }
-        for (i, &t) in src.tets.iter().enumerate() {
-            let locked = locked_t0.contains(&i);
-            if locked {
-                for v in t {
-                    m.locked_v[v] = true;
-                }
-            }
-            m.add(t, locked);
+        for &t in &src.tets {
+            m.add(t);
         }
         m
     }
@@ -207,11 +196,10 @@ impl Mesh {
             == Orientation::Positive
     }
 
-    fn add(&mut self, t: [usize; 4], locked: bool) -> usize {
+    fn add(&mut self, t: [usize; 4]) -> usize {
         let id = self.t.len();
         self.t.push(t);
         self.alive.push(true);
-        self.locked_t.push(locked);
         for v in t {
             self.star[v].push(id);
         }
@@ -360,10 +348,10 @@ impl Mesh {
         n
     }
 
-    /// The smallest dihedral over the tets outside the exception.
+    /// The smallest dihedral over the live tets.
     fn worst(&self) -> f64 {
         (0..self.t.len())
-            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .filter(|&id| self.alive[id])
             .map(|id| self.q(self.t[id]))
             .fold(PI, f64::min)
     }
@@ -378,12 +366,12 @@ impl Mesh {
     }
 
     /// The ring of `a`-`b` as the vertices around it, ordered so that `orient3d(a, b, r[i], r[i + 1])` is positive for
-    /// every `i` (cyclically); `None` when the ring is open (the edge is on the boundary), an exception tet is in it or
-    /// it has more than `max` tets.
+    /// every `i` (cyclically); `None` when the ring is open (the edge is on the boundary) or it has more than `max`
+    /// tets.
     fn ring(&self, a: usize, b: usize, max: usize) -> Option<(Vec<usize>, Vec<usize>)> {
         let ids = self.ring_tets(a, b);
         let n = ids.len();
-        if n < 3 || n > max || ids.iter().any(|&id| self.locked_t[id]) {
+        if n < 3 || n > max {
             return None;
         }
         let mut nbr: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -492,10 +480,10 @@ impl Mesh {
         })
     }
 
-    /// The 2-3 flip of the face `f`, if two unlocked tets share it and the flip beats the pair's worst tet.
+    /// The 2-3 flip of the face `f`, if two tets share it and the flip beats the pair's worst tet.
     fn plan_flip23(&self, f: [usize; 3]) -> Option<Plan> {
         let ids = self.face.get(&f)?;
-        if ids.len() != 2 || ids.iter().any(|&id| self.locked_t[id]) {
+        if ids.len() != 2 {
             return None;
         }
         let apex = |id: usize| self.t[id].iter().copied().find(|v| !f.contains(v));
@@ -529,7 +517,7 @@ impl Mesh {
             self.remove(id);
         }
         for t in plan.new {
-            self.add(t, false);
+            self.add(t);
         }
         match plan.kind {
             Kind::Flip23 => ops.flip23 += 1,
@@ -541,7 +529,7 @@ impl Mesh {
     /// candidates. The count applied.
     fn topo_pass(&mut self, ops: &mut Ops) -> usize {
         let mut bad: Vec<(f64, usize)> = (0..self.t.len())
-            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .filter(|&id| self.alive[id])
             .map(|id| (self.q(self.t[id]), id))
             .filter(|&(q, _)| q < TOPO_BELOW)
             .collect();
@@ -576,7 +564,7 @@ impl Mesh {
         n
     }
 
-    /// Split the edge `c`-`d` at `m` (an interior edge, closed ring of at most `IMPROVE_MAX_RING_SPLIT` unlocked tets), smooth
+    /// Split the edge `c`-`d` at `m` (an interior edge, closed ring of at most `IMPROVE_MAX_RING_SPLIT` tets), smooth
     /// the new vertex, and keep it when the worst tet of the ring improves; otherwise undo it exactly.
     fn try_split(&mut self, c: usize, d: usize, m: V3) -> bool {
         let Some((_, ids)) = self.ring(c, d, IMPROVE_MAX_RING_SPLIT) else {
@@ -601,7 +589,7 @@ impl Mesh {
             for &id in &ids {
                 self.remove(id);
             }
-            let added: Vec<usize> = new.iter().map(|&t| self.add(t, false)).collect();
+            let added: Vec<usize> = new.iter().map(|&t| self.add(t)).collect();
             self.smooth(v);
             if self.star_q(v) > old_q + EPS {
                 kept = true;
@@ -612,7 +600,6 @@ impl Mesh {
                 }
                 self.t.truncate(tets_before);
                 self.alive.truncate(tets_before);
-                self.locked_t.truncate(tets_before);
                 for &id in &ids {
                     self.revive(id);
                 }
@@ -682,7 +669,7 @@ impl Mesh {
 
     fn insert_pass(&mut self, ops: &mut Ops, max_nodes: usize) -> usize {
         let mut bad: Vec<(f64, usize)> = (0..self.t.len())
-            .filter(|&id| self.alive[id] && !self.locked_t[id])
+            .filter(|&id| self.alive[id])
             .map(|id| (self.q(self.t[id]), id))
             .filter(|&(q, _)| q < INSERT_BELOW)
             .collect();
@@ -707,12 +694,12 @@ impl Mesh {
 
 /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
 /// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
-/// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet outside the exception by
+/// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet by
 /// `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
 /// `max_nodes` (`Ops::capped`).
 ///
-/// Every boundary node is bit for bit the input's and so is the boundary; the exception's tets keep their nodes. Nodes
-/// are only added or moved, never removed.
+/// Every boundary node is bit for bit the input's and so is the boundary; `refined.exception` is ignored and the
+/// result's is empty. Nodes are only added or moved, never removed.
 ///
 /// # Errors
 ///
@@ -725,7 +712,7 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
             max_nodes,
         });
     }
-    let mut m = Mesh::new(src, &refined.exception);
+    let mut m = Mesh::new(src);
     let mut ops = Ops::default();
     let mut worst = m.worst();
     let mut stale = 0;
@@ -744,17 +731,11 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
             break;
         }
     }
-    // Compact: the live tets in id order; the exception's tets keep their order.
-    let mut tets = Vec::new();
-    let mut exception = Vec::new();
-    for id in 0..m.t.len() {
-        if m.alive[id] {
-            if m.locked_t[id] {
-                exception.push(tets.len());
-            }
-            tets.push(m.t[id]);
-        }
-    }
+    // Compact: the live tets in id order.
+    let tets: Vec<[usize; 4]> = (0..m.t.len())
+        .filter(|&id| m.alive[id])
+        .map(|id| m.t[id])
+        .collect();
     let mesh = VolumeMesh {
         nodes: m.pt,
         regions: vec![src.regions.first().cloned().unwrap_or_default(); tets.len()],
@@ -772,7 +753,7 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         refined: Refined {
             mesh,
             steiner: Vec::new(),
-            exception,
+            exception: Vec::new(),
         },
         ops,
     })
@@ -803,16 +784,15 @@ mod tests {
             tets,
             ..Default::default()
         };
-        Mesh::new(&mesh, &[])
+        Mesh::new(&mesh)
     }
 
-    /// The structure's tets with their `alive` and `locked_t`, and each star and each face's tet list, sorted.
+    /// The structure's tets with their `alive`, and each star and each face's tet list, sorted.
     #[allow(clippy::type_complexity)]
     fn snapshot(
         m: &Mesh,
     ) -> (
         Vec<[usize; 4]>,
-        Vec<bool>,
         Vec<bool>,
         Vec<Vec<usize>>,
         Vec<([usize; 3], Vec<usize>)>,
@@ -827,7 +807,6 @@ mod tests {
         (
             m.t.clone(),
             m.alive.clone(),
-            m.locked_t.clone(),
             m.star.iter().map(sorted).collect(),
             faces,
         )
