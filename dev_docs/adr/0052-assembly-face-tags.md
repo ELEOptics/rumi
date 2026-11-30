@@ -1,0 +1,1 @@
+../../agent_docs/adr/0052-assembly-face-tags.md
