@@ -324,3 +324,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: backlog #2578 into M3, `invert_point`'s tolerance (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: backlog #2579 into M3, the item count in ADR-0042 and Facts (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: #2579 (the item count) also runs after CR #2574's item, if the user accepts it, because that item adds a row (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 #2580 (user): accept
