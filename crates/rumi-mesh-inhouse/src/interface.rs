@@ -76,6 +76,8 @@ struct Face {
     plane: [Point3; 3],
     /// The directed boundary edges (a triangle's edge whose reverse no triangle of the face has).
     edges: Vec<[Point3; 2]>,
+    /// The face's triangles.
+    tris: Vec<[Point3; 3]>,
     lo: [f64; 3],
     hi: [f64; 3],
 }
@@ -139,6 +141,7 @@ fn faces_of(meshes: &[SurfaceMesh]) -> Vec<Face> {
                 tag: tag.clone(),
                 plane,
                 edges,
+                tris: tris.iter().map(|t| t.map(|i| m.nodes[i])).collect(),
                 lo,
                 hi,
             });
@@ -235,6 +238,33 @@ fn identical(fa: &Face, fb: &Face) -> bool {
             .collect()
     };
     set(fa, false) == set(fb, true)
+}
+
+/// Whether the interiors of two coplanar faces overlap (spec E4-09 part 3 step 4: a pair whose interiors do not
+/// overlap is not a bond). They do iff some triangle of `fa` and some triangle of `fb` have overlapping interiors,
+/// and two coplanar triangles have disjoint interiors iff an edge of one separates them: every vertex of the other
+/// has `orient3d` against `x` (an off-plane point) zero or opposite to the edge's own third vertex. Exact, no
+/// projection; O(triangles of `fa` times triangles of `fb`).
+fn overlaps(fa: &Face, fb: &Face, x: Point3) -> bool {
+    // An edge of `s` separates `s` from `t`.
+    let separates = |s: &[Point3; 3], t: &[Point3; 3]| {
+        (0..3).any(|k| {
+            let (p, q, r) = (s[k], s[(k + 1) % 3], s[(k + 2) % 3]);
+            let own = orient3d(p, q, r, x);
+            t.iter().all(|v| {
+                let o = orient3d(p, q, *v, x);
+                o == Orientation::Zero || o != own
+            })
+        })
+    };
+    // A triangle with no area has no interior.
+    let flat = |t: &[Point3; 3]| orient3d(t[0], t[1], t[2], x) == Orientation::Zero;
+    fa.tris.iter().filter(|s| !flat(s)).any(|s| {
+        fb.tris
+            .iter()
+            .filter(|t| !flat(t))
+            .any(|t| !separates(s, t) && !separates(t, s))
+    })
 }
 
 /// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region.
@@ -550,6 +580,9 @@ pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Erro
                 continue;
             }
             check_edges(fa, fb, *x)?;
+            if !overlaps(fa, fb, *x) {
+                continue;
+            }
             let tris: Vec<(Class, [Point3; 3])> = if identical(fa, fb) {
                 meshes[fa.mesh].boundary[&fa.tag]
                     .iter()
@@ -1130,6 +1163,95 @@ mod tests {
         let out = overlay(&[a.clone(), b.clone()], h(5.0)).expect("overlay");
         assert!(out.bonds.is_empty());
         assert_eq!(out.meshes, vec![a, b]);
+    }
+
+    /// The square annulus `[0, 8]` with hole `[2, 6]` at z = 0, corners only.
+    fn coarse_annulus(up: bool) -> SurfaceMesh {
+        let pts = [
+            [0.0, 0.0],
+            [8.0, 0.0],
+            [8.0, 8.0],
+            [0.0, 8.0],
+            [2.0, 2.0],
+            [6.0, 2.0],
+            [6.0, 6.0],
+            [2.0, 6.0],
+        ];
+        let tris: Vec<[usize; 3]> = (0..4)
+            .flat_map(|i| {
+                let j = (i + 1) % 4;
+                [[i, j, 4 + i], [j, 4 + j, 4 + i]]
+            })
+            .collect();
+        patch(&pts, &tris, 0.0, up)
+    }
+
+    /// The face's nodes of `m` moved onto the exact plane z = x.
+    fn onto_slope(mut m: SurfaceMesh) -> SurfaceMesh {
+        let ids: BTreeSet<usize> = m.boundary["face"].iter().flatten().copied().collect();
+        for i in ids {
+            m.nodes[i].z = Length::new(m.nodes[i].x.value());
+        }
+        m
+    }
+
+    /// Given a square annulus (hole 2..6) and a square strictly inside its hole, opposite normals, on z = 0 and on
+    /// the exact plane z = x; when overlaid; then Ok, no bond, meshes unchanged.
+    /// oracle: spec E4-09 part 3 step 4 (such a pair is not a bond)
+    #[test]
+    fn a_face_in_the_others_hole_is_not_a_bond() {
+        for tilted in [false, true] {
+            for side in [2.0, 3.0, 3.8] {
+                let lo = 4.0 - side / 2.0;
+                let mut a = coarse_annulus(true);
+                let mut b = square(lo, lo + side, 0.0, false);
+                if tilted {
+                    (a, b) = (onto_slope(a), onto_slope(b));
+                }
+                let out = overlay(&[a.clone(), b.clone()], h(4.0)).expect("overlay");
+                assert!(out.bonds.is_empty(), "tilted {tilted}, side {side}");
+                assert_eq!(out.meshes, vec![a, b]);
+            }
+        }
+    }
+
+    /// Given two thin disjoint triangles on z = 0 whose bounding boxes overlap; when overlaid; then Ok, no bond,
+    /// meshes unchanged.
+    /// oracle: spec E4-09 part 3 step 4
+    #[test]
+    fn disjoint_loops_are_not_a_bond() {
+        let a = patch(
+            &[[0.0, 0.0], [10.0, 0.0], [0.0, 1.0]],
+            &[[0, 1, 2]],
+            0.0,
+            true,
+        );
+        let b = patch(
+            &[[10.0, 0.5], [10.0, 1.2], [0.0, 1.2]],
+            &[[0, 1, 2]],
+            0.0,
+            false,
+        );
+        let out = overlay(&[a.clone(), b.clone()], h(4.0)).expect("overlay");
+        assert!(out.bonds.is_empty());
+        assert_eq!(out.meshes, vec![a, b]);
+    }
+
+    /// Given a square and a triangle on three of its corners, opposite normals, on z = 0; when overlaid; then the
+    /// pair is not skipped: it reaches the overlay as it did before the overlap guard.
+    /// oracle: spec E4-09 part 3 step 4 (every vertex shared, interiors overlap)
+    #[test]
+    fn a_triangle_on_three_of_the_squares_corners_is_not_skipped() {
+        let a = square(0.0, 4.0, 0.0, true);
+        let b = patch(
+            &[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]],
+            &[[0, 1, 2]],
+            0.0,
+            false,
+        );
+        let out = overlay(&[a, b], h(4.0));
+        assert!(out.is_ok(), "{out:?}");
+        assert_eq!(out.expect("overlay").bonds.len(), 1);
     }
 
     /// Given three faces at z = 0, 0.8 and 1.6 COINCIDENT, the middle overlapping both; when overlaid; then
