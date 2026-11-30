@@ -70,10 +70,61 @@ fn canonical(t: [usize; 3]) -> [usize; 3] {
     [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
 }
 
+/// Whether the triangles `got` are the triangles `want`, except for quads that carry their other diagonal: the
+/// triangles lost and gained pair off two for two, each pair the same four nodes and the same directed outline edges
+/// (so the winding is kept), every lost and every gained triangle in exactly one pair. By node id only (ADR-0007).
+fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
+    use std::collections::BTreeSet;
+    let set = |ts: &[[usize; 3]]| -> Option<BTreeSet<[usize; 3]>> {
+        let s: BTreeSet<[usize; 3]> = ts.iter().map(|&t| canonical(t)).collect();
+        (s.len() == ts.len()).then_some(s)
+    };
+    let (Some(want), Some(got)) = (set(want), set(got)) else {
+        return false;
+    };
+    let lost: Vec<[usize; 3]> = want.difference(&got).copied().collect();
+    let gained: BTreeSet<[usize; 3]> = got.difference(&want).copied().collect();
+    if lost.len() != gained.len() {
+        return false;
+    }
+    // Every lost triangle must have exactly one neighbour (opposite directed shared edge) among the lost whose
+    // quad's other diagonal is two gained triangles; each gained triangle is then used in one pair.
+    let mut used: std::collections::BTreeMap<[usize; 3], usize> = std::collections::BTreeMap::new();
+    for (i, a) in lost.iter().enumerate() {
+        let mut found: Vec<[[usize; 3]; 2]> = Vec::new();
+        for (j, b) in lost.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            for k in 0..3 {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                for l in 0..3 {
+                    if b[l] == v && b[(l + 1) % 3] == u {
+                        let x = b[(l + 2) % 3];
+                        let (s1, s2) = (canonical([x, v, w]), canonical([w, u, x]));
+                        if gained.contains(&s1) && gained.contains(&s2) {
+                            found.push([s1, s2]);
+                        }
+                    }
+                }
+            }
+        }
+        let [pair] = found.as_slice() else {
+            return false;
+        };
+        for t in pair {
+            *used.entry(*t).or_insert(0) += 1;
+        }
+    }
+    // A pair is found from both of its lost triangles, so each gained triangle is counted exactly twice.
+    used.len() == gained.len() && used.values().all(|&n| n == 2)
+}
+
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
-/// `recover` snaps by design), and every face tag has the surface's triangles by id, with the same winding.
-/// Steiner points and boundary flips of `recover` show up in the triangles.
+/// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
+/// the same winding, except for wall quads that carry their other diagonal (spec E4-09, `same_but_swapped_quads`).
+/// Steiner points and any other boundary change of `recover` show up in the triangles.
 fn check_boundary(
     surface: &SurfaceMesh,
     recovered: &[rumi_core::units::Point3],
@@ -94,19 +145,17 @@ fn check_boundary(
             "the volume mesh's first nodes are not recover's".into(),
         ));
     }
-    let sorted = |m: &std::collections::BTreeMap<String, Vec<[usize; 3]>>| {
-        m.iter()
-            .map(|(tag, ts)| {
-                let mut ts: Vec<[usize; 3]> = ts.iter().map(|&t| canonical(t)).collect();
-                ts.sort_unstable();
-                (tag.clone(), ts)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-    };
-    if sorted(&surface.boundary) != sorted(&mesh.boundary) {
+    if !surface.boundary.keys().eq(mesh.boundary.keys()) {
         return Err(fail(
-            "the volume mesh's boundary triangles are not the surface mesh's".into(),
+            "the volume mesh's face tags are not the surface mesh's".into(),
         ));
+    }
+    for (tag, want) in &surface.boundary {
+        if !same_but_swapped_quads(want, &mesh.boundary[tag]) {
+            return Err(fail(
+                "the volume mesh's boundary triangles are not the surface mesh's".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -118,7 +167,7 @@ fn check_boundary(
 /// # Errors
 /// `Error::NotImplemented` for more than one solid; `Error::Failed` for no solid, a failing stage (`what`
 /// `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the surface mesh (`boundary`: other
-/// nodes than `recover`'s first, or other triangles per tag), or a mesh that fails a check (`invalid mesh`).
+/// nodes than `recover`'s first, other tags, or other triangles per tag but for quads that carry their other diagonal), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solid = match model.solids.as_slice() {
         [one] => one,
@@ -360,5 +409,102 @@ mod tests {
         let t = &mut reversed.boundary.values_mut().next().unwrap()[0];
         t.swap(1, 2);
         failed(&reversed);
+    }
+
+    /// The first pair of triangles of one tag that share an edge with opposite directions, and the pair of the quad's
+    /// other diagonal with the same outline: `(tag, [t1, t2], [s1, s2])`.
+    fn a_quad(m: &VolumeMesh) -> (String, [[usize; 3]; 2], [[usize; 3]; 2]) {
+        for (tag, ts) in &m.boundary {
+            for (i, a) in ts.iter().enumerate() {
+                for b in &ts[i + 1..] {
+                    for k in 0..3 {
+                        let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                        for l in 0..3 {
+                            if b[l] == v && b[(l + 1) % 3] == u {
+                                let x = b[(l + 2) % 3];
+                                return (tag.clone(), [*a, *b], [[x, v, w], [w, u, x]]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no quad");
+    }
+
+    fn replace(m: &mut VolumeMesh, tag: &str, old: [[usize; 3]; 2], new: &[[usize; 3]]) {
+        let ts = m.boundary.get_mut(tag).unwrap();
+        ts.retain(|t| !old.iter().any(|o| canonical(*o) == canonical(*t)));
+        ts.extend_from_slice(new);
+    }
+
+    /// Given the hex prism's passing mesh; when one quad's diagonal is changed; then the boundary passes, and
+    /// changing one triangle only, a gained pair of another tag or a gained pair of reversed winding is `Failed`.
+    /// oracle: metamorphic a boundary edited from the passing one by one diagonal swap (spec E4-09)
+    #[test]
+    fn a_swapped_quad_is_accepted() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
+        let mesh = mesh_solids(&model, &hex_spec()).unwrap();
+        let nodes = recover(&surface, &[]).unwrap().mesh.nodes;
+        let (tag, old, new) = a_quad(&mesh);
+
+        let mut swapped = mesh.clone();
+        replace(&mut swapped, &tag, old, &new);
+        check_boundary(&surface, &nodes, &swapped).expect("a swapped quad is accepted");
+
+        let failed = |m: &VolumeMesh| match check_boundary(&surface, &nodes, m) {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        };
+        let mut alone = mesh.clone();
+        replace(&mut alone, &tag, [old[0], old[0]], &new[..1]);
+        failed(&alone);
+
+        let mut other = mesh.clone();
+        let other_tag = mesh.boundary.keys().find(|k| **k != tag).unwrap().clone();
+        replace(&mut other, &tag, old, &[]);
+        other.boundary.get_mut(&other_tag).unwrap().extend(new);
+        failed(&other);
+
+        let mut extra_tag = mesh.clone();
+        extra_tag.boundary.insert("brep:none".into(), Vec::new());
+        failed(&extra_tag);
+
+        let mut reversed = mesh.clone();
+        let rev: Vec<[usize; 3]> = new.iter().map(|t| [t[0], t[2], t[1]]).collect();
+        replace(&mut reversed, &tag, old, &rev);
+        failed(&reversed);
+    }
+
+    /// Given Cooke Lens 2 at 1 mm (`IMPORT_COOKE`); when `mesh_solids` meshes it; then it is Ok: its boundary
+    /// differs from the surface's by wall quads that carry their other diagonal.
+    /// oracle: property spec E4-09 (a wall quad may carry its other diagonal)
+    #[test]
+    fn cooke_lens2_meshes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+        let bytes = std::fs::read(path).unwrap();
+        let mut model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_COOKE.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        model.solids.retain(|s| s.product == "Lens 2");
+        assert_eq!(model.solids.len(), 1);
+        let spec = Spec {
+            max_edge: rumi_core::Length::new(1.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_COOKE.length(),
+        };
+        mesh_solids(&model, &spec).expect("Cooke Lens 2 meshes");
     }
 }

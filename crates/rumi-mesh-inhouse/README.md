@@ -14,7 +14,9 @@ One solid per model. More than one solid is `Error::NotImplemented` until the M2
   is the product name, face tags are `brep:<i>`. Two or more solids is `Error::NotImplemented`. Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
-  surface's, by node id and winding; else `Error::Failed { what: "boundary", .. }`.
+  surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
+  each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
+  E4-09); else `Error::Failed { what: "boundary", .. }`.
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes

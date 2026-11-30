@@ -1148,3 +1148,17 @@ dihedral quality (the base mesh is 5.3°, #2534) or its wall time; any solid wit
    on its own surface with no overlay, as `mesh_solids` does.
 4. **Keep refusing** these three: they are three of the nine solids and, of the three, Image Plane is already outside `heal.json` (#2534). Barrel is one of
    the three kept Cooke solids, so the kill row's Cooke Barrel (AK / R6) is a solid this refuses.
+
+### `mesh_solids` once `check_boundary` accepts a wall quad's other diagonal (#2618)
+
+`check_boundary` now accepts the triangles lost and gained of one tag when they pair off two for two, each pair the same four nodes and the
+same directed outline edges, traded for the quad's other diagonal (spec E4-09). Measured with `mesh_solids` in release, each solid alone,
+`IMPORT_COOKE`, h 1 mm (a temporary example, not kept; the minimum dihedral is over the final tets):
+
+| Solid | Result | Nodes | Tets | Minimum dihedral | Wall time |
+| -- | -- | -- | -- | -- | -- |
+| Cooke Barrel | Ok | 8798 | 34424 | 25.02° | 66.0 s |
+| Cooke Lens 2 | Ok | 470 | 1368 | 25.12° | 0.4 s |
+| Cooke Image Plane | Ok | 9780 | 36640 | 5.28° | 174.9 s |
+
+Barrel, Lens 2 and Image Plane all mesh. This is a narrower form of option 3 above: the check accepts a diagonal per quad, not whatever `received` holds. Image Plane's 5.28° is the figure #2534 noted; it is under R6's 15° (it is outside `heal.json`).
