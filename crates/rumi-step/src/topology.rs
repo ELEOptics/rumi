@@ -2792,17 +2792,22 @@ impl Solid<'_> {
                     edge_id: *edge_id,
                 })
                 .collect();
-            let mut lifted = pcurve::lift_loop(&trims, Param::new(u0))?;
+            // `lift_loop` counts a joint as a pole's by the predicate `insert_pole_trims` uses: the trims share
+            // the vertex and it lies on a known row within its own tolerance, the closing joint included.
+            let rows = PoleRows::Surface(pcurve::poles(surface)?);
+            let n = travelled.len();
+            let joints: Vec<bool> = (0..n)
+                .map(|i| {
+                    let (a, b) = (&travelled[i].1, &travelled[(i + 1) % n].1);
+                    a.1[1] == b.1[0] && rows.at(a.3[1], self.tol.length().value()).is_some()
+                })
+                .collect();
+            let mut lifted = pcurve::lift_loop(&trims, Param::new(u0), &joints)?;
             // `lift_loop` keeps `u` continuous across a pole, so a loop round it ends a whole turn from where it
             // started: the trims after the first pole are lifted again a turn back, and `insert_pole_trims` adds
             // the `Singular` trim across the step. A meridian a half turn from the one before the pole is a tie
             // for continuity (a hemisphere): the side that runs the loop the way the face wants is taken.
-            let rows = PoleRows::Surface(pcurve::poles(surface)?);
-            let n = lifted.curves.len();
-            let pole = (0..n.saturating_sub(1)).find(|&i| {
-                let (a, b) = (&travelled[i].1, &travelled[i + 1].1);
-                a.1[1] == b.1[0] && rows.at(a.3[1], self.tol.length().value()).is_some()
-            });
+            let pole = (0..n.saturating_sub(1)).find(|&i| joints[i]);
             if let Some(i) = pole {
                 let turns = ((uv_end(&lifted.curves[n - 1], true)?
                     - uv_end(&lifted.curves[0], false)?)
@@ -2812,7 +2817,7 @@ impl Solid<'_> {
                 let first = uv_end(&lifted.curves[i + 1], false)?;
                 let relift = |shift: f64| -> Result<Vec<Curve2D>, Error> {
                     let at = first + shift * TAU;
-                    Ok(pcurve::lift_loop(&trims[i + 1..], Param::new(at))?.curves)
+                    Ok(pcurve::lift_loop(&trims[i + 1..], Param::new(at), &[])?.curves)
                 };
                 let mut curves = lifted.curves[..=i].to_vec();
                 let mut back = relift(-turns)?;
@@ -3136,7 +3141,7 @@ fn lowered_apex(quadric: &Quadric, low: f64) -> Quadric {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL};
+    use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL};
     use rumi_validate::{BrepChecks, Check, Validate};
 
     #[test]
@@ -3221,6 +3226,44 @@ mod tests {
             "widened {:?}",
             m.solids[0].widened
         );
+    }
+
+    #[test]
+    fn a_meridian_that_overshoots_the_axis_widens_by_its_gap() {
+        // oracle: spec E3-06 `Pole` rule, ADR-0045: octant.step with the centre of a meridian circle (#29 of
+        // circle #27, #90 of circle #88) moved 2e-3 mm, so that meridian's end passes the axis by that gap,
+        // more than the vertex's import tolerance (1e-3 mm): the edge widens by the gap, never by the pole's
+        // angle (a quarter turn of the 5 mm sphere, 7.85 mm; both meridians' step, 15.7 mm).
+        let path = format!(
+            "{}/../../fixtures/step/octant.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        const GAP: f64 = 2e-3; // the move in the file, mm
+        for (was, now) in [
+            (
+                "#29 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#29 = CARTESIAN_POINT('',(0.,-2.E-3,0.));",
+            ),
+            (
+                "#90 = CARTESIAN_POINT('',(0.,0.,0.));",
+                "#90 = CARTESIAN_POINT('',(-2.E-3,0.,0.));",
+            ),
+        ] {
+            let moved = text.replace(was, now);
+            assert_ne!(moved, text);
+            let m = read(moved.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let widest = m.solids[0]
+                .widened
+                .iter()
+                .map(|w| w.to.length().value())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                widest <= GAP + COINCIDENT.length().value(),
+                "{now}: widest {widest} mm of {:?}",
+                m.solids[0].widened
+            );
+        }
     }
 
     #[test]

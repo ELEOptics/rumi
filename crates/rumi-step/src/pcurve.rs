@@ -333,16 +333,7 @@ impl std::ops::Deref for LiftedLoop {
 /// sphere) or the tube angle (a torus, unwrapped with the tube's period). A sample on the frame's axis (within
 /// the trim's tolerance, a pole) takes the angle of its neighbour on the same edge, the previous sample's, else
 /// the next one's, so a meridian keeps its own angle to the pole.
-#[cfg(test)]
 fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>, Error> {
-    Ok(lift_anchors_ends(trim, frame)?.0)
-}
-
-/// `lift_anchors` and whether the trim's first and last samples are on the axis (a pole).
-fn lift_anchors_ends(
-    trim: &Trim,
-    frame: &rumi_nurbs::Frame,
-) -> Result<(Vec<[f64; 2]>, [bool; 2]), Error> {
     let tau = std::f64::consts::TAU;
     let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
     let (x, z) = (c(frame.x_axis), c(frame.z_axis));
@@ -382,7 +373,6 @@ fn lift_anchors_ends(
     })?;
     let torus = matches!(kind, Some(Analytic::Torus { .. }));
     let mut prev_v = raw[0].1;
-    let on_axis = [raw[0].0.is_none(), raw[LIFT_INTERVALS].0.is_none()];
     let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(raw.len());
     for (angle, mut v) in raw {
         let mut u = angle.unwrap_or(prev);
@@ -394,7 +384,7 @@ fn lift_anchors_ends(
         }
         anchors.push([u, v]);
     }
-    Ok((anchors, on_axis))
+    Ok(anchors)
 }
 
 /// The radii in mm that turn a change in `(u, v)` into a gap: the cylinder's radius, the cone's at the trim's
@@ -429,7 +419,10 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// on the axis) is the pole's own: the step in `u` between the two meridians is closed by the `Singular` trim
 /// of zero length, so it is counted into the turns before the remainder is taken (spec E3-06, "At a pole"); a
 /// joint that is open elsewhere stays in the remainder.
-pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
+/// The caller gives the pole joints: `poles[i]` is true if the joint after trim `i` (the closing joint for the
+/// last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the vertex and it lies on a known
+/// row within its own tolerance). A joint that is not stays in the remainder.
+pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
     let mut at = [u0.value(), 0.0];
@@ -438,10 +431,8 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
     let mut closed_v = false;
     // The `u` the pole joints step by, in radians, and whether the previous trim ended on the axis.
     let mut pole_step = 0.0_f64;
-    let mut prev_on_axis = false;
     let mut first_u = None;
-    let mut first_on_axis = false;
-    for trim in trims {
+    for (i, trim) in trims.iter().enumerate() {
         let Some(
             kind @ (Analytic::Cylinder { frame, .. }
             | Analytic::Cone { frame, .. }
@@ -456,7 +447,7 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
             });
         };
         closed_v = matches!(kind, Analytic::Torus { .. });
-        let (anchors, on_axis) = lift_anchors_ends(trim, frame)?;
+        let anchors = lift_anchors(trim, frame)?;
         let (first, last) = (anchors[0], anchors[LIFT_INTERVALS]);
         radius = gap_radii(kind, last);
         let period_u = ((at[0] - first[0]) / tau).round();
@@ -479,20 +470,17 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
         )?;
         turned[0] += (last[0] - first[0]) / tau;
         turned[1] += (last[1] - first[1]) / tau;
-        if prev_on_axis && on_axis[0] {
+        if i > 0 && poles.get(i - 1) == Some(&true) {
             pole_step += first[0] + tau * period_u - at[0];
         }
         if first_u.is_none() {
             first_u = Some(first[0] + tau * period_u);
-            first_on_axis = on_axis[0];
         }
-        prev_on_axis = on_axis[1];
         at = [last[0] + tau * period_u, last[1] + tau * period_v];
         curves.push(curve);
     }
     // The closing joint, last trim to first, at a pole: the step to the first start's nearest period.
-    if prev_on_axis
-        && first_on_axis
+    if poles.last() == Some(&true)
         && let Some(start) = first_u
     {
         pole_step += (start - at[0]) - tau * ((start - at[0]) / tau).round();
@@ -1050,6 +1038,43 @@ mod tests {
     use super::*;
     use rumi_core::units::{Point2, Point3, Vector3};
     use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch, ellipse_arc_3d};
+
+    /// `super::lift_loop` with the pole joints found here by the axis test, for the tests of the lifting alone:
+    /// the import reads them from `PoleRows` (spec E3-06, one comparison for every site).
+    fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
+        let n = trims.len();
+        let mut poles = Vec::with_capacity(n);
+        for (i, t) in trims.iter().enumerate() {
+            let next = &trims[(i + 1) % n];
+            poles.push(match (t.surface.analytic(), next.surface.analytic()) {
+                (
+                    Some(
+                        Analytic::Cylinder { frame, .. }
+                        | Analytic::Cone { frame, .. }
+                        | Analytic::Sphere { frame, .. }
+                        | Analytic::Torus { frame, .. },
+                    ),
+                    Some(_),
+                ) => on_axis(t, frame, 1.0)? && on_axis(next, frame, 0.0)?,
+                _ => false,
+            });
+        }
+        super::lift_loop(trims, u0, &poles)
+    }
+
+    /// Whether the end of `trim` (`s` = 1) or its start (`s` = 0) is on the frame's axis within the trim's tolerance.
+    fn on_axis(trim: &Trim, frame: &rumi_nurbs::Frame, s: f64) -> Result<bool, Error> {
+        let p = edge_at(trim, s)?;
+        let (o, z) = (frame.origin, frame.z_axis);
+        let d = [
+            p.x.value() - o.x.value(),
+            p.y.value() - o.y.value(),
+            p.z.value() - o.z.value(),
+        ];
+        let h = d[0] * z.x.value() + d[1] * z.y.value() + d[2] * z.z.value();
+        let r2 = d.iter().map(|c| c * c).sum::<f64>() - h * h;
+        Ok(r2 <= trim.tolerance.value().powi(2))
+    }
 
     /// The edge tolerance of a fresh edge.
     const TOL: f64 = rumi_core::tolerance::BREP_DEFAULT.length().value();
