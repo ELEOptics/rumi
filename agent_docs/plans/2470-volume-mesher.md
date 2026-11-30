@@ -173,6 +173,16 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2543] | `IMPROVE_ROUND_GAIN`'s comment says the worst tet of the mesh (CR [#2542], a stale doc from [#2540]) | forced (spec E4-09's table, CR [#2535]) | `crates/rumi-core/src/tolerance.rs` (comment) | none (a comment) | [#2540] |
 | [#2534] | Record again, as [#2481], on the bonded overlay: every solid, the annuli, the kill check and the course check's counts | [#2481]'s example rerun because its annulus columns had no value; considered only the triplet (the Cooke Barrel is a kill-row solid too) | `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (a measurement) | [#2533], [#2531], [#2541] |
 | [#2482] | Unskip O1, O2, O6; O2's debug wall time printed and recorded on the issue | forced (`workflow.md`, TDD) | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mesh-inhouse/tests/r6.rs` | the three tests | [#2474], [#2341], [#2475], [#2476], [#2477], [#2478], [#2479], [#2480], [#2481], [#2534] |
+| [#2555] | The overlay skips coplanar faces that do not overlap (CR [#2546]) | overlap decided first, by exact loop winding, because step 4 says such a pair is not a bond and the later checks must see bonds only; considered catching the errors after the CDT (an error of a real bond would be swallowed) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs::tests::a_face_in_the_others_hole_is_not_a_bond` (axis-aligned and tilted) and `::disjoint_loops_are_not_a_bond`: Ok, no bond, meshes unchanged |  |
+| [#2556] | The overlay checks its result with Check::SURFACE (CR [#2547]) | `project`'s passed-before rule reused because the tests overlay open patches that never pass; considered an unconditional check (fails those tests) | `crates/rumi-mesh-inhouse/src/interface.rs` | an inline test that a mesh passing before and failing after gives `Failed` naming it | [#2555] |
+| [#2557] | refine_frozen runs the debug validate hook (CR [#2548]) | `refine`'s hook shared because both public calls owe it; considered leaving it to `improve`'s hook (a caller of `refine_frozen` alone gets no check) | `crates/rumi-mesh-tet/src/refine.rs` | none new if the hook cannot be made to fire from a valid input (say so); `frozen.rs` and `refinement.rs` stay green in debug |  |
+| [#2558] | thermal_steady in-house checks the mesh fields first (CR [#2549]) | `spec()` moved above the in-house block because E8-01 puts `invalid_request` first; considered a second copy of the checks | `crates/rumi-mcp/src/tools.rs` | `tools.rs` unit test: `thermal_steady` with `inhouse` and `boolean_tolerance_mm`, or `size_mm: -5.0`, is `invalid_request` |  |
+| [#2559] | In-house failures get their error kinds (CR [#2550]) | the existing kinds because E8-01 already has them for these failures; considered a new kind for `step` (a schema change for one path) | `crates/rumi-mcp/src/tools.rs`, `agent_docs/specs/E8-01-mcp-tools.md`, `docs/agent-guide.md` | `tools.rs` unit test: `Failed "invalid mesh"` is `invalid_mesh`, `Failed "step"` is `invalid_request` | [#2558] |
+| [#2560] | The mount's face schema text restored (CR [#2551]) | forced (the text is false: `structural_static` has no mesher) | `crates/rumi-mcp/src/tools.rs` | none (a doc comment in the schema); `contract.rs` and `stdio.rs` stay green unchanged | [#2559] |
+| [#2561] | Spec E8-01 describes the in-house refusals (CR [#2552]) | forced (the plan's Decisions list spec E8-01's refusals) | `agent_docs/specs/E8-01-mcp-tools.md` | none (spec) | [#2559] |
+| [#2562] | mesh_solids refuses a boundary that is not the surface mesh (review finding 10) | comparing the triangle sets because it holds whatever `recover` did; considered reading `steiner` and `flips` (two lists to keep in step with `recover`) | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs` inline test: a boundary differing from the surface is `Failed`, the hex prism passes |  |
+| [#2563] | The scaling test of spec E4-09 (review finding 11) | forced (spec E4-09's test plan) | `crates/rumi-mesh-tet/tests/frozen.rs` | `frozen.rs`: the hex prism scaled by 2 gives nodes scaled by 2 (spec E4-09's metamorphic property). One that fails is a CR, not a changed spec |  |
+| [#2564] | improve's add calls revive (review finding 12) | `add` calling `revive` because the two index loops are identical; considered a shared helper (one more function) | `crates/rumi-mesh-tet/src/improve.rs` | none (no behaviour change); `an_undone_split_keeps_its_ring` and `frozen.rs` stay green |  |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -234,6 +244,10 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-29 #2536 (user): accept
 - 2026-11-29 CR [#2535] (user, [#2536]): accept, as work items [#2539], [#2540] and [#2541]
 - 2026-11-29 headless: CR [#2542] accepted: `IMPROVE_ROUND_GAIN`'s stale comment [#2540]'s worker noticed, as work item [#2543] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-29 headless: review M1 round 1 CRs [#2546], [#2547], [#2548], [#2549], [#2550], [#2551], [#2552] accepted, as work items [#2555], [#2556], [#2557], [#2558], [#2559], [#2560], [#2561]; [#2553] and [#2554] are the user's, asked at wave end (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-29 headless: backlog [#2562] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-29 headless: backlog [#2563] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-29 headless: backlog [#2564] into M1 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -311,3 +325,22 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2541]: https://github.com/ELEOptics/rumi/issues/2541
 [#2542]: https://github.com/ELEOptics/rumi/issues/2542
 [#2543]: https://github.com/ELEOptics/rumi/issues/2543
+[#2546]: https://github.com/ELEOptics/rumi/issues/2546
+[#2547]: https://github.com/ELEOptics/rumi/issues/2547
+[#2548]: https://github.com/ELEOptics/rumi/issues/2548
+[#2549]: https://github.com/ELEOptics/rumi/issues/2549
+[#2550]: https://github.com/ELEOptics/rumi/issues/2550
+[#2551]: https://github.com/ELEOptics/rumi/issues/2551
+[#2552]: https://github.com/ELEOptics/rumi/issues/2552
+[#2553]: https://github.com/ELEOptics/rumi/issues/2553
+[#2554]: https://github.com/ELEOptics/rumi/issues/2554
+[#2555]: https://github.com/ELEOptics/rumi/issues/2555
+[#2556]: https://github.com/ELEOptics/rumi/issues/2556
+[#2557]: https://github.com/ELEOptics/rumi/issues/2557
+[#2558]: https://github.com/ELEOptics/rumi/issues/2558
+[#2559]: https://github.com/ELEOptics/rumi/issues/2559
+[#2560]: https://github.com/ELEOptics/rumi/issues/2560
+[#2561]: https://github.com/ELEOptics/rumi/issues/2561
+[#2562]: https://github.com/ELEOptics/rumi/issues/2562
+[#2563]: https://github.com/ELEOptics/rumi/issues/2563
+[#2564]: https://github.com/ELEOptics/rumi/issues/2564
