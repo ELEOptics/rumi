@@ -2102,10 +2102,10 @@ impl Solid<'_> {
         };
         // Spec E3-06: rim b is split only when its vertex is off the iso-line by more than `BAND_SPLIT`.
         let tol = BAND_SPLIT.length().value();
-        let ua = pcurve::invert_point(surface, pa).map_err(refused)?;
+        let ua = pcurve::invert_point(surface, pa, tol).map_err(refused)?;
         let split = pcurve::crossing(surface, curve, axis, ua[axis], tol).map_err(refused)?;
         let end = split.unwrap_or(pb);
-        let ub = pcurve::invert_point(surface, end).map_err(refused)?;
+        let ub = pcurve::invert_point(surface, end, tol).map_err(refused)?;
         Ok(Some(BandSeam {
             axis,
             at: ua[axis],

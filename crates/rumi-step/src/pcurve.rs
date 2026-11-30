@@ -434,7 +434,7 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
     // The largest radius at an open joint (the end of a trim whose joint is not a pole's), per direction.
     let mut open_radius: Option<[f64; 2]> = None;
     let mut closed_v = false;
-    // The `u` the pole joints step by, in radians, and whether the previous trim ended on the axis.
+    // The `u` the pole joints step by, in radians.
     let mut pole_step = 0.0_f64;
     let mut first_u = None;
     for (i, trim) in trims.iter().enumerate() {
@@ -631,12 +631,12 @@ fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
     )?)
 }
 
-/// The point of `surface` nearest `p`, as `(u, v)` inside the domain: inversion from the best of a grid.
-pub(crate) fn invert_point(surface: &Surface, p: Point3) -> Result<Uv, Error> {
+/// The point of `surface` nearest `p`, as `(u, v)` inside the domain: inversion from the best of a grid,
+/// skipping the nodes within `tolerance` of a pole (as `crossing` does at its caller's tolerance).
+pub(crate) fn invert_point(surface: &Surface, p: Point3, tolerance: f64) -> Result<Uv, Error> {
     let face = Face::new(surface)?;
     // A node on a pole row has a singular Jacobian: start from the best node off every pole.
-    let g =
-        face.grid_guess_off_poles(p, Some(rumi_core::tolerance::BREP_DEFAULT.length().value()))?;
+    let g = face.grid_guess_off_poles(p, Some(tolerance))?;
     let (u, v) = surface
         .invert(p, (Param::new(g[0]), Param::new(g[1])))
         .map_err(Error::Nurbs)?;
@@ -1272,8 +1272,28 @@ mod tests {
     fn invert_point_starts_off_a_pole_row() {
         // 0.14 mm from the apex (beyond TOL): the grid's nearest node is the apex row, whose Jacobian is singular.
         let s = cone(1);
-        let uv = invert_point(&s, p3(0.1, 0.1, 0.0)).unwrap();
+        let uv = invert_point(&s, p3(0.1, 0.1, 0.0), TOL).unwrap();
         assert!((uv[1] - 0.1 / 5.0).abs() <= TOL, "{uv:?}");
+    }
+
+    #[test]
+    fn invert_point_skips_nodes_within_its_tolerance() {
+        // The cone's apex row is a pole; the next row's nodes lie 5 sqrt(2) / GUESS_GRID to 10 / GUESS_GRID from
+        // it, beyond `TOL` but inside the passed tolerance, so the passed tolerance skips them as poles. The
+        // point is that row's middle node; the inversion converges to it from the next row up.
+        let s = cone(1);
+        let row = 1.0 / GUESS_GRID as f64;
+        let p = p3(10.0 * row / 2.0, 10.0 * row / 2.0, 0.0);
+        let wide = 10.0 * row * 1.01;
+        let uv = invert_point(&s, p, wide).unwrap();
+        assert!(
+            (uv[0] - 0.5).abs() <= TOL && (uv[1] - row).abs() <= TOL,
+            "{uv:?}"
+        );
+        // A tolerance beyond the cone's extent skips every node: the start falls back to the domain corner on the
+        // apex row, whose Jacobian is singular, so the inversion is refused.
+        let all = invert_point(&s, p, 100.0);
+        assert!(all.is_err(), "{all:?}");
     }
 
     #[test]
@@ -1690,7 +1710,7 @@ mod tests {
         let want = surf.evaluate(Param::new(1.5), Param::new(3.0)).unwrap();
         let w = crossing(&surf, &circle, 0, 1.5, TOL).unwrap().unwrap();
         assert!(dist(w, want) <= TOL, "{w:?} vs {want:?}");
-        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap()).unwrap()[0];
+        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap(), TOL).unwrap()[0];
         assert!(crossing(&surf, &circle, 0, u0, TOL).unwrap().is_none());
         let line = iso_curve(&surf, 0, 1.5, 0.0, 10.0, TOL).unwrap();
         let q = line.evaluate(Param::new(0.3)).unwrap();
@@ -1737,7 +1757,7 @@ mod tests {
         )
         .unwrap();
         let band = rumi_core::tolerance::BAND_SPLIT.length().value();
-        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap()).unwrap()[0];
+        let u0 = invert_point(&surf, circle.evaluate(circle.domain().0).unwrap(), TOL).unwrap()[0];
         assert!(crossing(&surf, &circle, 0, u0, band).unwrap().is_none());
     }
 
