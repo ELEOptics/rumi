@@ -260,8 +260,8 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
             std::array::from_fn(|k| c.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max)),
         )
     };
-    let disjoint = |s: &[Point3; 3], t: &[Point3; 3]| {
-        let ((slo, shi), (tlo, thi)) = (span(s), span(t));
+    let disjoint = |(slo, shi): &([f64; 3], [f64; 3]), t: &[Point3; 3]| {
+        let (tlo, thi) = span(t);
         (0..3).any(|k| shi[k] < tlo[k] || thi[k] < slo[k])
     };
     // An edge of `s` separates `s` from `t`.
@@ -277,9 +277,15 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
     };
     // A triangle with no area has no interior.
     let flat = |t: &[Point3; 3]| orient3d(t[0], t[1], t[2], x) == Orientation::Zero;
-    fa.tris.iter().filter(|s| !flat(s)).any(|s| {
-        fb.tris.iter().filter(|t| !flat(t)).any(|t| {
-            if prune && disjoint(s, t) {
+    fa.tris.iter().any(|s| {
+        // `prune` is a test switch: the box test must change the work, never the answer, and the
+        // tests count the pairs that reach the predicates with and without it.
+        let sbox = prune.then(|| span(s));
+        fb.tris.iter().any(|t| {
+            if sbox.as_ref().is_some_and(|b| disjoint(b, t)) {
+                return false;
+            }
+            if flat(s) || flat(t) {
                 return false;
             }
             *tested += 1;
@@ -773,6 +779,25 @@ mod tests {
         let mut tested = 0;
         assert!(!overlaps_counting(&fa, &fb, x, true, &mut tested));
         assert_eq!(tested, 0);
+    }
+
+    /// Given a 4 by 4 grid face and a copy shifted by `dx` in x; when tested for overlap from a point above;
+    /// then it overlaps for dx 0 and 2.5, and not for 4 (a shared side) or 9 (apart).
+    /// oracle: closed-form interval overlap of [0,4] and [dx,dx+4]
+    #[test]
+    fn overlaps_matches_interval_overlap_of_shifted_grids() {
+        let x = pt(0.0, 0.0, 1.0);
+        for (dx, want) in [(0.0, true), (2.5, true), (4.0, false), (9.0, false)] {
+            for prune in [false, true] {
+                let (fa, fb) = (grid_face(4, 0.0), grid_face(4, dx));
+                let mut tested = 0;
+                assert_eq!(
+                    overlaps_counting(&fa, &fb, x, prune, &mut tested),
+                    want,
+                    "dx {dx}, prune {prune}"
+                );
+            }
+        }
     }
 
     fn area(m: &SurfaceMesh, t: [usize; 3]) -> f64 {
