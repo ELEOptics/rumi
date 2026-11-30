@@ -333,7 +333,16 @@ impl std::ops::Deref for LiftedLoop {
 /// sphere) or the tube angle (a torus, unwrapped with the tube's period). A sample on the frame's axis (within
 /// the trim's tolerance, a pole) takes the angle of its neighbour on the same edge, the previous sample's, else
 /// the next one's, so a meridian keeps its own angle to the pole.
+#[cfg(test)]
 fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>, Error> {
+    Ok(lift_anchors_ends(trim, frame)?.0)
+}
+
+/// `lift_anchors` and whether the trim's first and last samples are on the axis (a pole).
+fn lift_anchors_ends(
+    trim: &Trim,
+    frame: &rumi_nurbs::Frame,
+) -> Result<(Vec<[f64; 2]>, [bool; 2]), Error> {
     let tau = std::f64::consts::TAU;
     let c = |v: rumi_core::units::Vector3| [v.x.value(), v.y.value(), v.z.value()];
     let (x, z) = (c(frame.x_axis), c(frame.z_axis));
@@ -373,6 +382,7 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
     })?;
     let torus = matches!(kind, Some(Analytic::Torus { .. }));
     let mut prev_v = raw[0].1;
+    let on_axis = [raw[0].0.is_none(), raw[LIFT_INTERVALS].0.is_none()];
     let mut anchors: Vec<[f64; 2]> = Vec::with_capacity(raw.len());
     for (angle, mut v) in raw {
         let mut u = angle.unwrap_or(prev);
@@ -384,7 +394,7 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
         }
         anchors.push([u, v]);
     }
-    Ok(anchors)
+    Ok((anchors, on_axis))
 }
 
 /// The radii in mm that turn a change in `(u, v)` into a gap: the cylinder's radius, the cone's at the trim's
@@ -415,7 +425,10 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// closed direction (`u`, and a torus's `v`), and only a rounded sum outside -1, 0, +1 is
 /// [`Error::LoopNotClosed`] with the gap of the arc of the missing turns at that kind's radius. The
 /// fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], the closing joint (the larger
-/// direction's), for the widening of ADR-0045.
+/// direction's), for the widening of ADR-0045. A joint at a pole (the end of one trim and the start of the next
+/// on the axis) is the pole's own: the step in `u` between the two meridians is closed by the `Singular` trim
+/// of zero length, so it is counted into the turns before the remainder is taken (spec E3-06, "At a pole"); a
+/// joint that is open elsewhere stays in the remainder.
 pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
@@ -423,6 +436,11 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
     let mut turned = [0.0; 2];
     let mut radius = [0.0; 2];
     let mut closed_v = false;
+    // The `u` the pole joints step by, in radians, and whether the previous trim ended on the axis.
+    let mut pole_step = 0.0_f64;
+    let mut prev_on_axis = false;
+    let mut first_u = None;
+    let mut first_on_axis = false;
     for trim in trims {
         let Some(
             kind @ (Analytic::Cylinder { frame, .. }
@@ -438,7 +456,7 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
             });
         };
         closed_v = matches!(kind, Analytic::Torus { .. });
-        let anchors = lift_anchors(trim, frame)?;
+        let (anchors, on_axis) = lift_anchors_ends(trim, frame)?;
         let (first, last) = (anchors[0], anchors[LIFT_INTERVALS]);
         radius = gap_radii(kind, last);
         let period_u = ((at[0] - first[0]) / tau).round();
@@ -461,8 +479,23 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
         )?;
         turned[0] += (last[0] - first[0]) / tau;
         turned[1] += (last[1] - first[1]) / tau;
+        if prev_on_axis && on_axis[0] {
+            pole_step += first[0] + tau * period_u - at[0];
+        }
+        if first_u.is_none() {
+            first_u = Some(first[0] + tau * period_u);
+            first_on_axis = on_axis[0];
+        }
+        prev_on_axis = on_axis[1];
         at = [last[0] + tau * period_u, last[1] + tau * period_v];
         curves.push(curve);
+    }
+    // The closing joint, last trim to first, at a pole: the step to the first start's nearest period.
+    if prev_on_axis
+        && first_on_axis
+        && let Some(start) = first_u
+    {
+        pole_step += (start - at[0]) - tau * ((start - at[0]) / tau).round();
     }
     let dirs = if closed_v { 2 } else { 1 };
     let mut remainder = 0.0_f64;
@@ -475,7 +508,12 @@ pub fn lift_loop(trims: &[Trim], u0: Param) -> Result<LiftedLoop, Error> {
                 gap: Length::new(radius[k] * tau * missing),
             });
         }
-        let arc = radius[k] * tau * (turned[k] - whole);
+        let turns = if k == 0 {
+            turned[0] + pole_step / tau
+        } else {
+            turned[k]
+        };
+        let arc = radius[k] * tau * (turns - turns.round());
         if arc.abs() > remainder.abs() {
             remainder = arc;
         }
@@ -2043,6 +2081,79 @@ mod tests {
             "remainder {}",
             lifted.remainder.value()
         );
+    }
+
+    /// A sphere of radius 5 and the three edges of a loop through its north pole: the meridian chord `A` from
+    /// the equator at `u = 0` to the pole, the chord `B` from the pole to the equator at `u = 1`, and the
+    /// equator arc `C` from `u = c0` to 1 (walked backwards in the loop, so the loop closes at `c0`).
+    fn pole_loop(c0: f64) -> (Surface, [Curve3D; 3]) {
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = Frame {
+            origin: p3(0.0, 0.0, 0.0),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        let half = std::f64::consts::FRAC_PI_2;
+        let surf = Surface::sphere(
+            &frame,
+            Length::new(5.0),
+            (Param::new(0.0), Param::new(std::f64::consts::TAU)),
+            (Param::new(-half), Param::new(half)),
+        )
+        .unwrap();
+        let line = |a: Point3, b: Point3| {
+            Curve3D::new(1, ks(&[0.0, 0.0, 1.0, 1.0]), vec![a, b], None).unwrap()
+        };
+        let (eq0, pole, eq1) = (
+            p3(5.0, 0.0, 0.0),
+            p3(0.0, 0.0, 5.0),
+            p3(5.0 * 1.0_f64.cos(), 5.0 * 1.0_f64.sin(), 0.0),
+        );
+        let arc = circle_arc_3d(&frame, Length::new(5.0), Param::new(c0), Param::new(1.0)).unwrap();
+        (surf, [line(eq0, pole), line(pole, eq1), arc])
+    }
+
+    fn pole_trims<'a>(surf: &'a Surface, e: &'a [Curve3D; 3], order: [usize; 3]) -> Vec<Trim<'a>> {
+        order
+            .iter()
+            .map(|&k| Trim {
+                surface: surf,
+                edge: &e[k],
+                reversed: k == 2,
+                tolerance: Length::new(TOL),
+                ceiling: Length::new(TOL),
+                face: 7,
+                edge_id: 9,
+            })
+            .collect()
+    }
+
+    /// Spec E3-06 "The integer test", "At a pole": the step in `u` between the meridians is the pole's own, so a
+    /// loop through a pole whose joints all meet has no remainder, whichever joint is the pole (the closing
+    /// one included), and a loop with a real gap of 3e-3 mm elsewhere keeps exactly that remainder.
+    #[test]
+    fn a_pole_joint_is_not_a_remainder_and_an_open_joint_is() {
+        // [A, B, C]: the pole is the middle joint; [B, C, A]: the closing joint; [C, A, B]: the first joint.
+        for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+            let (surf, e) = pole_loop(0.0);
+            let lifted = lift_loop(&pole_trims(&surf, &e, order), Param::new(0.0)).unwrap();
+            assert!(
+                lifted.remainder.value().abs() < ROUND_OFF,
+                "{order:?}: {}",
+                lifted.remainder.value()
+            );
+            let (surf, e) = pole_loop(6e-4);
+            let lifted = lift_loop(&pole_trims(&surf, &e, order), Param::new(0.0)).unwrap();
+            assert!(
+                (lifted.remainder.value().abs() - 5.0 * 6e-4).abs() < ROUND_OFF,
+                "{order:?}: {}",
+                lifted.remainder.value()
+            );
+        }
     }
 
     /// Spec E3-06 "Pcurves" 2: two turns is no loop of a face; the gap is one full turn at the radius.

@@ -3209,6 +3209,21 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_through_a_pole_widens_no_edge() {
+        // oracle: spec E3-06 "The integer test", "At a pole": the sum is fractional there and the remainder is the
+        // pole's own, closed by the `Singular` trim, so a closed loop through a pole widens nothing. Fixture:
+        // octant.step, whose face has the equator arc (a quarter turn) and two meridians meeting at the pole a
+        // quarter turn apart, every joint meeting. The loop with a real gap in a direction with no pole is
+        // `a_mid_loop_discontinuity_widens_its_edge`.
+        let m = read_fixture("octant");
+        assert!(
+            m.solids[0].widened.is_empty(),
+            "widened {:?}",
+            m.solids[0].widened
+        );
+    }
+
+    #[test]
     fn a_pole_vertex_1e_5_mm_off_the_axis_reads_its_singular_trim() {
         // closed-form: octant.step with pole vertex #25 moved from (0, 0, 5) to (1e-5, 1e-5, 5), 1.4e-5 mm off
         // the axis: within the vertex's import tolerance (1e-3 mm) and beyond COINCIDENT (1e-6 mm), so the
