@@ -245,7 +245,7 @@ enum MountDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct FaceMountDto {
-    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; `gmsh:<id>` is refused.
+    /// A face name from the face map, or `gmsh:<id>`.
     face: String,
     /// `[x, y, z]` displacement in mm, each a number or `null`.
     u_mm: [Option<f64>; 3],
