@@ -315,21 +315,23 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   rim b's parts reversed, the seam back, as for circles. The refusal stays where the fit does not reach the import
   tolerance, or where rim b does not cross the iso-line: `Unsupported` with the `id` of the surface. The quadric
   caller (the Cooke's rims) keeps its rule: rims starting at an end of the closed direction and a line or arc seam.
-- Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
-  path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
-  or neither) compare vertices and an edge's distance from its surface against the import tolerance `tolerance`
+- Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and `classify` (which
+  `synthesised_off_analytic` calls, on a cylinder, cone, sphere or torus alike, to decide whether a rim of a loop of
+  two whole rims and two synthesised seams is a plain circle of constant height) compare vertices and an edge's
+  distance from its surface against the import tolerance `tolerance`
   (default `IMPORT_BOOLEAN`), not `COINCIDENT`. A CAD kernel's edges lie off their surfaces by its own healing
   tolerance, not by 1e-6 mm: the Cooke's edges lie up to 0.7 um off their cylinders, and Lens 2's circle vertices
   (#121, #122) are 5e-6 mm of arc apart, which `COINCIDENT` (1e-6 mm) refuses as `Unsupported`. `COINCIDENT` stays
   the degenerate-edge length, where the question is a collapse and not a CAD gap; the pole test is the vertex's own tolerance ("Poles, seams, the whole sphere", [#1933]).
 - Periodic B-spline rims (amendment 2 of [#943]). A rim of a cylinder or cone face that is a periodic
-  `B_SPLINE_CURVE_WITH_KNOTS` (the Cooke's curves #141 and #142, edges #99 and #100) is non-uniform in angle, so the
-  analytic constant-v pcurve is wrong by 2.49e-3 mm, above the 1e-3 mm tolerance. Such a rim takes the fitted-pcurve
-  path of "Pcurves" (the same path as the closed B-spline face's rims), never the analytic constant-v pcurve.
-  A `CIRCLE` rim still takes the analytic path.
+  `B_SPLINE_CURVE_WITH_KNOTS` (the Cooke's curves #141 and #142, edges #99 and #100) is non-uniform in angle, so a
+  constant-v pcurve would be wrong by 2.49e-3 mm, above the 1e-3 mm tolerance. A loop of two whole rims and
+  synthesised seams whose rims are all plain circles of constant height is lifted. A loop with an off-circle rim is
+  lifted on a cylinder and, on a cone, sphere or torus, fitted whole by `closed_seam_trims` (both rims, the circle
+  one included, and the seams; "Pcurves"). No rim takes a constant-v pcurve.
 - Rim direction and closed ends (amendment 3 of [#943]). A full-circle rim starts and ends at one point, so which way
-  it runs cannot be read from its ends (`end_u > start_u` is noise there); the reader reads its direction a quarter
-  of the way along it. When fitting pcurves on a closed surface (closed in u without being periodic), u = lo and
+  it runs cannot be read from its ends (`end_u > start_u` is noise there); `closed_seam_trims` reads its direction a
+  quarter of the way along it. When it fits pcurves on a closed surface (closed in u without being periodic), u = lo and
   u = hi are two ends of the knot range and are not treated as one place when unwrapping a trim to its predecessor
   (the Cooke's face #242 does not refit without it).
 - The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u or in v (u checked first; its surface at
@@ -346,7 +348,10 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
 STEP pcurves are not read: OCCT writes them in the angle parametrisation of its analytic surfaces, which is not the
 knot parametrisation of the `rumi-nurbs` patches (a rational quadratic arc is not uniform in angle), and the Cooke
 has none. Plan [#2278] (spike [#2279]) takes the fit off an analytic face: a trim is computed from its edge, never
-fitted to samples of it. Three paths, by the face's surface:
+fitted to samples of it, with one exception: on a cone, sphere or torus face, a loop of two whole rims, at least one
+off-circle (`synthesised_off_analytic`), and synthesised seams is fitted by `closed_seam_trims`, both rims and the
+seams, as ADR-0042's part 2 and `crates/rumi-step/README.md` say; a cylinder's such loop is lifted. Three paths, by
+the face's surface:
 
 **A cylinder, cone, sphere or torus: the lifted kind** (E1-06's `Curve2D` row). A non-`Singular` trim is
 `Curve2D::lifted` over its edge, the surface's `Analytic` kind, its sense, a whole-period count per closed direction
