@@ -388,7 +388,7 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
 }
 
 /// The radii in mm that turn a change in `(u, v)` into a gap: the cylinder's radius, the cone's at the trim's
-/// last foot, the sphere's, and the torus's circle at the trim's last tube angle for `u` and its minor radius
+/// last foot, the sphere's (at its equator), and the torus's circle at the trim's last tube angle for `u` and its minor radius
 /// for `v` (unused where `v` is not closed).
 fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
     match kind {
@@ -408,6 +408,17 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// The radii in mm of an open joint at the trim's last point `last`: [`gap_radii`], the sphere's scaled by
+/// `cos(v)` there, the radius of its parallel. The cosine is for the joints only: `LoopNotClosed`'s gap keeps
+/// [`gap_radii`].
+fn joint_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
+    let mut r = gap_radii(kind, last);
+    if matches!(kind, Analytic::Sphere { .. }) {
+        r[0] *= last[1].cos();
+    }
+    r
+}
+
 /// The lifted curves of one file loop on a cylinder, cone, sphere or torus, in loop order (spec E3-06,
 /// "Pcurves": the period by continuity and the integer test). The first trim starts at the whole period of `u`
 /// nearest `u0` (and of a torus's `v` nearest 0), each later one where the previous ended. The loop's turns,
@@ -424,13 +435,16 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// Per closed direction it is the sum over the joints that are not a pole's of the joint's own step (the next start
 /// minus the previous end, the closing joint to the nearest period) times that joint's radius (the previous
 /// trim's end), so a gap at a cone's small end is not scaled to its rim, whichever trim is listed last; the
-/// remainder is the larger direction's sum.
+/// remainder is the larger direction's sum. A sphere's joint is scaled by the radius times `cos(v)` at the joint
+/// (see `joint_radii`), a cone's and a torus's by theirs; `LoopNotClosed`'s `gap` keeps `gap_radii`, the cosine
+/// applying to the joints only.
 pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
     let mut at = [u0.value(), 0.0];
     let mut turned = [0.0; 2];
     let mut radius = [0.0; 2];
+    let mut joints = [0.0; 2];
     // The open joints' steps times their radii, per direction (the sign of the turns they close).
     let mut open_arc = [0.0_f64; 2];
     let mut closed_v = false;
@@ -452,8 +466,9 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
         closed_v = matches!(kind, Analytic::Torus { .. });
         let anchors = lift_anchors(trim, frame)?;
         let (first, last) = (anchors[0], anchors[LIFT_INTERVALS]);
-        let joint_radius = radius;
+        let joint_radius = joints;
         radius = gap_radii(kind, last);
+        joints = joint_radii(kind, last);
         let period_u = ((at[0] - first[0]) / tau).round();
         let period_v = if closed_v {
             ((at[1] - first[1]) / tau).round()
@@ -492,7 +507,7 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
     {
         for k in 0..if closed_v { 2 } else { 1 } {
             let d = start[k] - at[k];
-            open_arc[k] -= (d - tau * (d / tau).round()) * radius[k];
+            open_arc[k] -= (d - tau * (d / tau).round()) * joints[k];
         }
     }
     let dirs = if closed_v { 2 } else { 1 };
@@ -2673,5 +2688,48 @@ mod tests {
         let trims = loop_trims(&surf, &edges, false);
         let (first, last) = check_lifted(&trims, |t| (t, lat), false);
         assert!((last[0] - first[0] - tau).abs() < ROUND_OFF);
+    }
+
+    /// Spec E3-06 "The integer test": a parallel of a sphere near its pole (latitude 1.4 rad) with one joint open by
+    /// 0.06 rad is a remainder at the parallel's own radius, the sphere's radius times `cos(v)`, in every rotation.
+    #[test]
+    fn an_open_joint_on_a_sphere_near_its_pole_keeps_its_own_radius() {
+        let tau = std::f64::consts::TAU;
+        let (frame, radius, lat, gap) = (z_frame(), 5.0_f64, 1.4_f64, 0.06_f64);
+        let half = std::f64::consts::FRAC_PI_2;
+        let surf = Surface::sphere(
+            &frame,
+            Length::new(radius),
+            (Param::new(0.0), Param::new(tau)),
+            (Param::new(-half), Param::new(half)),
+        )
+        .unwrap();
+        let at = Frame {
+            origin: p3(0.0, 0.0, radius * lat.sin()),
+            ..frame
+        };
+        let edges: Vec<_> = [(4.0, 5.5), (5.5, 4.0 + tau - gap)]
+            .iter()
+            .map(|&(a, b)| {
+                circle_arc_3d(
+                    &at,
+                    Length::new(radius * lat.cos()),
+                    Param::new(a),
+                    Param::new(b),
+                )
+                .unwrap()
+            })
+            .collect();
+        for shift in 0..2 {
+            let rotated: Vec<_> = (0..2).map(|i| edges[(i + shift) % 2].clone()).collect();
+            let trims = loop_trims(&surf, &rotated, false);
+            let lifted = lift_loop(&trims, Param::new(0.0)).unwrap();
+            // oracle: closed-form, the step 0.06 rad times r cos(v) at the joint.
+            assert!(
+                (lifted.remainder.value().abs() - gap * radius * lat.cos()).abs() < ROUND_OFF,
+                "shift {shift}: {}",
+                lifted.remainder.value()
+            );
+        }
     }
 }
