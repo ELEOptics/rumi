@@ -427,9 +427,8 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
 - their inline tests: `topology::tests::{circle_rim_classifies_horizontal, concave_fillet_face_reads_across_the_tube_cut,
   torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap, a_cylinder_rim_on_an_angle_surface_lies_on_its_edge}`, and
   `tests/analytic.rs` lines 170 and 227, which assert the sphere face is a patch. The `pcurve.rs` tests call code that
-  stays. These are the ADR's to approve, under the `tests-changed-approved` label (ADR-0011); the cone and sphere
-  parts go in M2 and M3, and may stay until the cone and sphere poles are clean (spike: direct cone gave 3 mass
-  refusals and 5 rises, direct sphere 1 refusal on `ftc_06_rd` face #89, not yet resolved).
+  stays. These are the ADR's to approve, under the `tests-changed-approved` label (ADR-0011). Built: the cone,
+  torus and sphere are lifted (#2293) and every listed rule is gone (#2295).
 
 Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
 loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
