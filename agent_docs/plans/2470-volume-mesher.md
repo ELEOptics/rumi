@@ -262,6 +262,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: backlog [#2591] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2592] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 #2601 (user): accept
+- 2026-11-30 #2602 (user): Trace
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
