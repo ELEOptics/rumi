@@ -352,3 +352,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 #2619 (user): accept
 - 2026-11-30 CR #2616 (user, #2619): accept; its spike is #2630 in M3, After none, and M3 is reopened (unticked) until its items land. The accept also approves the E4-05 link list resolution (both sides' links kept), as #2619 says.
 - 2026-11-30 headless: spike #2630 done: the merge's cone has main's rim nodes bit for bit and interior nodes on the cone to 8.2e-15 mm, so the trims misplace no point; `recover` runs away on a valid surface (131 points added), and none of four trial fixes works. What to do goes to the user as a CR in M3 (row: Split, CR triage, commit order, wave dispatch). The course check `due` prints is left to M3's end: every item is done, so this was M3's last wave.
+- 2026-11-30 #2633 (user): accept
