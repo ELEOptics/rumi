@@ -185,6 +185,10 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2564] | improve's add calls revive (review finding 12) | `add` calling `revive` because the two index loops are identical; considered a shared helper (one more function) | `crates/rumi-mesh-tet/src/improve.rs` | none (no behaviour change); `an_undone_split_keeps_its_ring` and `frozen.rs` stay green |  |
 | [#2581] | Spec E4-09's `R6_MIN_DIHEDRAL` text as built (CR [#2553]) | forced (the user's accept on [#2570]: the bar is the acceptance test's, a mesh under it is returned) | `agent_docs/specs/E4-09-frozen-volume-mesher.md`, `crates/rumi-core/src/tolerance.rs` (comment) | none (texts) |  |
 | [#2582] | Named bounds in the overlay tests and `close`, same values; ADR-0051 (CR [#2554]) | constants in `rumi-core::tolerance` because tolerances live in one place; considered `coincident() * SIDE_MM` (12 000 times looser, rejected on [#2571]) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-inhouse/src/interface.rs`, `agent_docs/adr/0051-overlay-test-bounds-named.md` | none (no behaviour change); the existing tests stay green | [#2581] |
+| [#2589] | `mesh_solids` accepts `recover`'s snapped nodes (CR [#2585]) | `recovered.mesh.nodes` compared bit for bit because `recover` promises at most `PLANAR_SNAP` of move and the later merge needs its nodes; considered a `PLANAR_SNAP` band on the surface's nodes (the existing one-bit test would have to change) | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs` inline test: a triplet lens alone is Ok |  |
+| [#2590] | `thermal_steady` in-house: `invalid_request` before `not_implemented` (CR [#2586]) | the convection checks moved above `not_implemented` because E8-01 puts `invalid_request` first; considered a second copy of them | `crates/rumi-mcp/src/tools.rs` | `tools.rs` unit test: quadratic with a `gmsh:` face, and a negative `h`, are `invalid_request` |  |
+| [#2591] | README names `mesh_solids`' and `overlay`'s failures (review round 2, finding 5) | forced (CLAUDE.md: a crate's README follows its types) | `crates/rumi-mesh-inhouse/README.md` | none (docs) | [#2589] |
+| [#2592] | `overlaps` skips triangle pairs with disjoint boxes (review round 2, finding 6) | a box test in the loop because it needs no new structure; considered a spatial index (no outcome needs it) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs`: same answer as before for every pair |  |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -254,6 +258,9 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 #2571 (user): accept
 - 2026-11-30 CR [#2553] (user, [#2570]): accept, as work item [#2581]
 - 2026-11-30 CR [#2554] (user, [#2571]): accept, as work item [#2582]
+- 2026-11-30 headless: review M1 round 2 CRs [#2585] and [#2586] accepted, as work items [#2589] and [#2590]; [#2587] (an approved spec's text) is the user's, asked at wave end (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2591] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2592] into M1 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -354,3 +361,11 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2571]: https://github.com/ELEOptics/rumi/issues/2571
 [#2581]: https://github.com/ELEOptics/rumi/issues/2581
 [#2582]: https://github.com/ELEOptics/rumi/issues/2582
+[#2585]: https://github.com/ELEOptics/rumi/issues/2585
+[#2586]: https://github.com/ELEOptics/rumi/issues/2586
+[#2587]: https://github.com/ELEOptics/rumi/issues/2587
+[#2588]: https://github.com/ELEOptics/rumi/issues/2588
+[#2589]: https://github.com/ELEOptics/rumi/issues/2589
+[#2590]: https://github.com/ELEOptics/rumi/issues/2590
+[#2591]: https://github.com/ELEOptics/rumi/issues/2591
+[#2592]: https://github.com/ELEOptics/rumi/issues/2592
