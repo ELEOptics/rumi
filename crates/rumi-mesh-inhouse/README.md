@@ -31,8 +31,9 @@ One solid per model. More than one solid is `Error::NotImplemented` until the M2
   `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
   A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
   (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
-  A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at an edge or point, or
-  their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
+  A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
+  identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
+  A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
 
 ## Test
 
