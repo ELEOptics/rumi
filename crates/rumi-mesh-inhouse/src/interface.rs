@@ -246,6 +246,24 @@ fn identical(fa: &Face, fb: &Face) -> bool {
 /// has `orient3d` against `x` (an off-plane point) zero or opposite to the edge's own third vertex. Exact, no
 /// projection; O(triangles of `fa` times triangles of `fb`).
 fn overlaps(fa: &Face, fb: &Face, x: Point3) -> bool {
+    overlaps_counting(fa, fb, x, true, &mut 0)
+}
+
+/// `overlaps`; `prune` skips a triangle pair whose coordinate boxes are disjoint on some axis (exact comparison of
+/// the stored coordinates: such triangles cannot share an interior point), and `tested` counts the pairs that reach
+/// the predicates.
+fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut usize) -> bool {
+    let span = |t: &[Point3; 3]| -> ([f64; 3], [f64; 3]) {
+        let c = t.map(coords);
+        (
+            std::array::from_fn(|k| c.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min)),
+            std::array::from_fn(|k| c.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max)),
+        )
+    };
+    let disjoint = |s: &[Point3; 3], t: &[Point3; 3]| {
+        let ((slo, shi), (tlo, thi)) = (span(s), span(t));
+        (0..3).any(|k| shi[k] < tlo[k] || thi[k] < slo[k])
+    };
     // An edge of `s` separates `s` from `t`.
     let separates = |s: &[Point3; 3], t: &[Point3; 3]| {
         (0..3).any(|k| {
@@ -260,10 +278,13 @@ fn overlaps(fa: &Face, fb: &Face, x: Point3) -> bool {
     // A triangle with no area has no interior.
     let flat = |t: &[Point3; 3]| orient3d(t[0], t[1], t[2], x) == Orientation::Zero;
     fa.tris.iter().filter(|s| !flat(s)).any(|s| {
-        fb.tris
-            .iter()
-            .filter(|t| !flat(t))
-            .any(|t| !separates(s, t) && !separates(t, s))
+        fb.tris.iter().filter(|t| !flat(t)).any(|t| {
+            if prune && disjoint(s, t) {
+                return false;
+            }
+            *tested += 1;
+            !separates(s, t) && !separates(t, s)
+        })
     })
 }
 
@@ -710,6 +731,48 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    /// A face of the unit-spaced grid of `n` by `n` squares in z = 0, two triangles a square.
+    fn grid_face(n: usize, dx: f64) -> Face {
+        let mut tris = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let (x, y) = (dx + i as f64, j as f64);
+                let (a, b) = (pt(x, y, 0.0), pt(x + 1.0, y, 0.0));
+                let (c, d) = (pt(x + 1.0, y + 1.0, 0.0), pt(x, y + 1.0, 0.0));
+                tris.push([a, b, c]);
+                tris.push([a, c, d]);
+            }
+        }
+        Face {
+            mesh: 0,
+            tag: "g".into(),
+            plane: tris[0],
+            edges: Vec::new(),
+            tris,
+            lo: [dx, 0.0, 0.0],
+            hi: [dx + n as f64, n as f64, 0.0],
+        }
+    }
+
+    #[test]
+    fn overlaps_skips_pairs_with_disjoint_boxes_and_agrees() {
+        let x = pt(0.0, 0.0, 1.0);
+        // Partly overlapping, disjoint, and touching along a side: the same answer with and without the skip.
+        for dx in [0.0, 2.5, 4.0, 9.0] {
+            let (fa, fb) = (grid_face(4, 0.0), grid_face(4, dx));
+            let (mut all, mut some) = (0, 0);
+            let slow = overlaps_counting(&fa, &fb, x, false, &mut all);
+            let fast = overlaps_counting(&fa, &fb, x, true, &mut some);
+            assert_eq!(slow, fast, "dx {dx}");
+            assert!(some <= all);
+        }
+        // Two far-apart faces: no pair reaches the predicates.
+        let (fa, fb) = (grid_face(6, 0.0), grid_face(6, 100.0));
+        let mut tested = 0;
+        assert!(!overlaps_counting(&fa, &fb, x, true, &mut tested));
+        assert_eq!(tested, 0);
     }
 
     fn area(m: &SurfaceMesh, t: [usize; 3]) -> f64 {
