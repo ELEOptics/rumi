@@ -308,3 +308,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-29 #2528 (user): continue
 - 2026-11-29 course check M2 triggered (user, #2528): continue
 - 2026-11-29 headless: course check M2 continue applied: M2 accepted as built, M3 runs as planned; no note (row: Change a plan's course at its course check).
+- 2026-11-29 #2538 (user): accept
