@@ -201,7 +201,7 @@ Proves: O1, O2.
 | #2524 | `whole_sphere` decides a `VERTEX_LOOP` vertex is on a pole within the vertex's own tolerance, as `apex_vertex` does (CR #2523) | forced (CR #2523, review M2 round 3: the last pole decision at `COINCIDENT`, so `read` refuses a whole sphere whose pole vertex is 1e-5 mm off the axis, against #2522's spec line); one tolerance for every pole decision (#1933); considered leaving `whole_sphere` at `COINCIDENT`, which keeps the refusal | `crates/rumi-step/src/topology.rs` | `topology::tests::a_whole_sphere_pole_vertex_1e_5_mm_off_the_axis_reads` | none |
 | #2525 | The apex-lowering comment in `topology.rs` names the import tolerance, not `COINCIDENT` (review M2 round 3, backlog finding 2) | the comment only, because #2517 moved the test it describes to `self.tol`; After #2524 because both edit `topology.rs`; considered leaving it to M3, which keeps this code | `crates/rumi-step/src/topology.rs` | none (a comment edit): the grep for `within \`COINCIDENT\`` no longer prints the apex comment | #2524 |
 
-### M3: the case rules out, measured and written GitHub: `P2278 M3: Case rules out and measured`
+### M3: the case rules out, measured and written ✅ done 2026-11-30 GitHub: `P2278 M3: Case rules out and measured`
 
 Demo: the grep for E3-06's literal list over `topology.rs` and `pcurve.rs` empty; the suites green with only the ADR's
 named tests removed, under the label; the scoreboard print (32 of 32) and its Facts line; #2211's times on its issue;
@@ -344,3 +344,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: review M3 round 3 (code-reviewer), 2 blocking: CR #2607 (a sphere's open joint at the equator radius) accepted, its item #2609; stale-doc CR #2608 (citations of the passage #2606 deleted) accepted, its item #2610; none Core. #2612 re-counts and re-runs the scoreboard after them (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: backlog #2611 into M3, `lift_loop`'s `dirs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: #2611 taken out of M3, a plain issue: the pre-commit test check refuses the refactor without a test, and an existing test already covers the branch, so a new one would serve only the hook (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 headless: review M3 round 4 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked (row: Split, CR triage, commit order, wave dispatch).
