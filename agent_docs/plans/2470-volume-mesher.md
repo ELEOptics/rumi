@@ -189,6 +189,8 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2590] | `thermal_steady` in-house: `invalid_request` before `not_implemented` (CR [#2586]) | the convection checks moved above `not_implemented` because E8-01 puts `invalid_request` first; considered a second copy of them | `crates/rumi-mcp/src/tools.rs` | `tools.rs` unit test: quadratic with a `gmsh:` face, and a negative `h`, are `invalid_request` |  |
 | [#2591] | README names `mesh_solids`' and `overlay`'s failures (review round 2, finding 5) | forced (CLAUDE.md: a crate's README follows its types) | `crates/rumi-mesh-inhouse/README.md` | none (docs) | [#2589] |
 | [#2592] | `overlaps` skips triangle pairs with disjoint boxes (review round 2, finding 6) | a box test in the loop because it needs no new structure; considered a spatial index (no outcome needs it) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs`: same answer as before for every pair |  |
+| [#2604] | Spec E4-09: overlap is decided by separating edges of triangle pairs (CR [#2587]) | forced (the user's accept on [#2601]: the text follows the code, which also decides loops sharing every vertex) | `agent_docs/specs/E4-09-frozen-volume-mesher.md` | none (spec) |  |
+| [#2605] | Spike: which boundary triangles change on Cooke Barrel, Lens 2 and Image Plane, at which step, and whether they are only diagonals in a flat face ([#2602], kill row AK / R6) | a patch and a record, no production code, because the fix, the acceptance or the refusal is the user's and needs the cause first; considered loosening `check_boundary` now (an unexplained change becomes accepted behaviour, rejected on [#2602]) | `agent_docs/plans/2470-boundary-trace/trace.patch`, `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (spike) | [#2604] |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -263,6 +265,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: backlog [#2592] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 #2601 (user): accept
 - 2026-11-30 #2602 (user): Trace
+- 2026-11-30 CR [#2587] (user, [#2601]): accept, as work item [#2604]
+- 2026-11-30 headless: [#2602]'s `trace` as the spike [#2605] in M1, before review round 3; its record comes back as a CR, which is the user's, and [#2588] is decided with it (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -371,3 +375,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2590]: https://github.com/ELEOptics/rumi/issues/2590
 [#2591]: https://github.com/ELEOptics/rumi/issues/2591
 [#2592]: https://github.com/ELEOptics/rumi/issues/2592
+[#2601]: https://github.com/ELEOptics/rumi/issues/2601
+[#2602]: https://github.com/ELEOptics/rumi/issues/2602
+[#2604]: https://github.com/ELEOptics/rumi/issues/2604
+[#2605]: https://github.com/ELEOptics/rumi/issues/2605
