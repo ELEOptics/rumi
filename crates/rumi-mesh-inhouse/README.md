@@ -11,7 +11,10 @@ One solid per model. More than one solid is `Error::NotImplemented` until the M2
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the one solid: the sized surface
   (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen`, `improve`, then every `Check::ALL`. The region
-  is the product name, face tags are `brep:<i>`. Two or more solids is `Error::NotImplemented`.
+  is the product name, face tags are `brep:<i>`. Two or more solids is `Error::NotImplemented`. Before the checks it
+  compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
+  from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
+  surface's, by node id and winding; else `Error::Failed { what: "boundary", .. }`.
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
@@ -24,6 +27,10 @@ One solid per model. More than one solid is `Error::NotImplemented` until the M2
   split back by region on an axis-aligned plane. `Overlaid { meshes, bonds }`, `Bond { a, b, shared }`. A shared edge
   with different nodes, crossing boundaries, a face meeting two faces (or a node projected to two coordinates) or a nested plane off the axes is
   `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
+  A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
+  (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
+  A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at an edge or point, or
+  their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
 
 ## Test
 
