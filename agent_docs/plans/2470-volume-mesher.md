@@ -198,6 +198,8 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2623] | README: which touching faces are not a bond (CR [#2621]) | forced (the README contradicts spec E4-09 step 3) | `crates/rumi-mesh-inhouse/README.md` | none (docs) |  |
 | [#2624] | A test holds the swapped-quad pairing unique (review round 3, finding 3) | literal triangle lists because they reach the ambiguous cases a solid does not; considered a fixture solid | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs::tests::the_quad_pairing_is_unique` | [#2618] |
 | [#2625] | `overlaps`: box test before `flat`, literal test (review round 3, findings 4 and 6) | `prune` kept because removing it changes an existing assertion; considered dropping it (an ADR for no outcome) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs`: the four literals of the interval overlap |  |
+| [#2628] | `overlaps` without the flat check (CR [#2627]) | deleted because `separates` already covers it; considered `flat(s)` in the outer filter (still a check that decides nothing) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs::tests::a_flat_triangle_overlaps_nothing` | [#2625] |
+| [#2629] | The quad pairing's last check is one condition (review round 4, finding 2) | `used.len()` kept because it needs a set only; considered keeping the counts | `crates/rumi-mesh-inhouse/src/lib.rs` | the existing pairing tests, unchanged | [#2624] |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -280,6 +282,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: review M1 round 3 CRs [#2620] and [#2621] accepted, as work items [#2622] and [#2623] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2624] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2625] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: review M1 round 4 CR [#2627] accepted, as work item [#2628] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2629] into M1 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -402,3 +406,6 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2623]: https://github.com/ELEOptics/rumi/issues/2623
 [#2624]: https://github.com/ELEOptics/rumi/issues/2624
 [#2625]: https://github.com/ELEOptics/rumi/issues/2625
+[#2627]: https://github.com/ELEOptics/rumi/issues/2627
+[#2628]: https://github.com/ELEOptics/rumi/issues/2628
+[#2629]: https://github.com/ELEOptics/rumi/issues/2629
