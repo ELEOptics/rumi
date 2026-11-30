@@ -3215,8 +3215,8 @@ mod tests {
 
     #[test]
     fn a_loop_through_a_pole_widens_no_edge() {
-        // oracle: spec E3-06 "The integer test", "At a pole": the sum is fractional there and the remainder is the
-        // pole's own, closed by the `Singular` trim, so a closed loop through a pole widens nothing. Fixture:
+        // oracle: spec E3-06 "The integer test": the remainder is the sum over the joints that are not a pole's, and
+        // a pole's joint is closed by the `Singular` trim, so a closed loop through a pole widens nothing. Fixture:
         // octant.step, whose face has the equator arc (a quarter turn) and two meridians meeting at the pole a
         // quarter turn apart, every joint meeting. The loop with a real gap in a direction with no pole is
         // `a_mid_loop_discontinuity_widens_its_edge`.

@@ -430,7 +430,7 @@ fn joint_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// `i` (the closing joint for the last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the
 /// vertex and it lies on a known row within its own tolerance). The step in `u` between the two meridians at a
 /// pole is closed by the `Singular` trim of zero length, so a pole joint adds nothing to the remainder (spec E3-06,
-/// "At a pole").
+/// "The integer test").
 /// The fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], for the widening of ADR-0045.
 /// Per closed direction it is the sum over the joints that are not a pole's of the joint's own step (the next start
 /// minus the previous end, the closing joint to the nearest period) times that joint's radius (the previous
@@ -2197,7 +2197,7 @@ mod tests {
             .collect()
     }
 
-    /// Spec E3-06 "The integer test", "At a pole": the step in `u` between the meridians is the pole's own, so a
+    /// Spec E3-06 "The integer test" (a pole's joint adds nothing to the remainder): the step in `u` between the meridians is the pole's own, so a
     /// loop through a pole whose joints all meet has no remainder, whichever joint is the pole (the closing
     /// one included), and a loop with a real gap of 3e-3 mm elsewhere keeps exactly that remainder.
     #[test]
@@ -2261,7 +2261,7 @@ mod tests {
         (surf, [line(rim0, apex), line(apex, rim1), arc])
     }
 
-    /// Spec E3-06 "The integer test", "At a pole": an open joint on an apex cone is a remainder at the rim's
+    /// Spec E3-06 "The integer test" (a pole's joint adds nothing to the remainder): an open joint on an apex cone is a remainder at the rim's
     /// radius, the joint's own, whichever trim the file lists last (the apex end's radius is 0).
     #[test]
     fn an_open_joint_on_an_apex_cone_is_a_remainder_in_every_order() {
