@@ -229,8 +229,8 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
 - Pole. A surface collapses along a boundary iso-curve when it is one of its known rows, or, for a patch, when its five
   samples (ends, middle, quarters) are all within `COINCIDENT` of one another: the sphere's two v-ends, the cone's apex
   end, a B-spline with a collapsed control row. An analytic surface takes `Surface::poles()` (plan [#2171]: the sphere's
-  `v = +-pi/2`, the cone's apex row, exact rows in the box, no sampling); a patch, a `SPHERICAL_SURFACE` face among them
-  until row AH, and a B-spline keep the sampled test. If, in a loop, the end vertex of trim `i` and the start vertex of trim `i+1` are one vertex lying at
+  `v = +-pi/2`, the cone's apex row, exact rows in the box, no sampling); only a patch and a B-spline keep the
+  sampled test (a `SPHERICAL_SURFACE` face is analytic and takes `Surface::poles()`, [#2292]). If, in a loop, the end vertex of trim `i` and the start vertex of trim `i+1` are one vertex lying at
   such a pole (within the vertex's own tolerance of the known row, in `PoleRows::at` and `pcurve::Face::pole_at` alike; [#1933]: not `COINCIDENT`, and the one comparison serves both sites), and the two pcurve ends differ in the surface's parameter, the reader
   inserts a `Singular` trim between them: no edge, both `vertices` the pole vertex, a degree-1 `Curve2D` along the
   collapsed iso-curve from the end of trim `i` to the start of trim `i+1` (a spherical cap holding the pole has seam,
@@ -248,7 +248,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   closes the loop opposite. The pole rule above applies to it unchanged: where the end of trim `i` and the start of
   trim `i+1` are the pole vertex and their pcurve ends differ in `u`, the reader inserts a `Singular` trim along
   the constant-`v` iso-curve, from the `u` of the first to the `u` of the second. The pole's `u` is whichever
-  the neighbouring trims give (the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind"), so each edge is fitted on the sphere
+  the neighbouring trims give (the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind"), so each edge is lifted on the sphere ([#2293])
   and the loop closes through the `Singular` trim, not through a gap of the arc's turn. The pole is a vertex of the
   patch only; no seam edge is invented, and the face is not the whole sphere.
 - The apex cone (plan [#1569]). A `CONICAL_SURFACE` face reaches the apex row `h = -r / tan(semi_angle)` (`h` the
@@ -276,7 +276,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
   increases v XOR `face.reversed`, else `u_first` (the CCW rule above).
 - The whole sphere. A `FACE_BOUND` whose loop is a `VERTEX_LOOP` on a `SPHERICAL_SURFACE` with the vertex at a pole is
-  the whole sphere, on `Surface::sphere` once M2 of plan [#2278] builds it (before, on `sphere_patch`), its seam a lifted pcurve of the meridian (the sphere's segment fit is gone, [#2189]). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
+  the whole sphere, on `Surface::sphere`, its seam a lifted pcurve of the meridian (the sphere's segment fit is gone, [#2189]). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
   the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
   `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
   F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
@@ -354,7 +354,7 @@ seams, as ADR-0042's part 2 and `crates/rumi-step/README.md` say; a cylinder's s
 the face's surface:
 
 **A cylinder, cone, sphere or torus: the lifted kind** (E1-06's `Curve2D` row). A non-`Singular` trim is
-`Curve2D::lifted` over its edge, the surface's `Analytic` kind, its sense, a whole-period count per closed direction
+`Curve2D::new_lifted` over its edge, the surface's `Analytic` kind, its sense, a whole-period count per closed direction
 and the unwrap anchors. Its `(u, v)` at `s` is the closed-form inversion of the edge's point at `e(s)` (the E1-06
 trim-to-edge map, reversed accounted for) plus the whole periods; no sample is inverted by Newton, no curve is
 interpolated, and the 65-sample acceptance of the previous text is gone with the fit (the lifted kind agrees with the
@@ -371,13 +371,22 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
 2. **The integer test.** The loop of a file (the bounds as the file gives them, before any seam is synthesised) is
    summed per closed direction: the sum of its trims' lifted shifts, in whole periods. A closed loop sums to an
    integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is the one a seam rule cuts, row AI's; the spike measured
-   0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). In a direction with no pole the sum is
+   0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). With or without a pole the sum is
    rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is `LoopNotClosed { face, gap }`, with `gap`
    the length of the arc of the missing turns (`r * tau * ceil(|turns| / 2)`, so that a loop two turns round still reports
-   one full turn as the circle-cursor test does). The fractional remainder is the loop's closing joint: the trim's
-   `ParamTol` continuity holds it, and it is widened as the fitted closure is (Error order (c), ADR-0045), so
-   `read_healed` never raises `LoopNotClosed` for it. **At a pole** the sum is fractional: the whole turns are taken at the
-   first pole, from the `Singular` trim's change in `u`, and the remainder is the pole's own. The built loop (after seam
+   one full turn as the circle-cursor test does). The fractional remainder is, per closed direction, the sum over the
+   joints that are not a pole's of the joint's own step (the next start minus the previous end, the closing joint to
+   the nearest period) times that joint's radius (the previous trim's end, [#2597]); the remainder is the larger
+   direction's sum. A pole's joint adds nothing to it: the `Singular` trim of zero length closes it ([#2567], [#2576]).
+   Placement is separate from the test: where a loop has a pole joint before its closing joint, `u` stays continuous
+   across the pole, so the lifted loop ends whole turns from where it started. Those turns (the last trim's end
+   minus the first trim's start, rounded) are taken back at the first pole: the trims after it are lifted again that
+   many turns back, from where the first of them started. A meridian a half turn (within `POLE_TIE`) from the one
+   before the pole is a tie for continuity, and the side that runs the loop counter-clockwise in `(u, v)` (clockwise
+   for a reversed face) is taken. `insert_pole_trims` then puts the `Singular` trim across the step; it is inserted
+   after and is no part of the summed changes.
+   The remainder is widened as the fitted closure is (Error order (c), ADR-0045), so `read_healed` never raises
+   `LoopNotClosed` for it. The built loop (after seam
    synthesis) closes at 0 turns under `rumi-validate`'s `LoopClosure`, which wraps no period.
 3. **Error order.** One read has one first error, in this order: (a) the integer test, as each face's loops are built;
    (b) the edge-use `BadParameter` ("Edge-use repair"), after the shell's faces are built; (c) the widening of an edge
@@ -663,6 +672,11 @@ Gmsh path to `rumi-step`.
 [#2189]: https://github.com/ELEOptics/rumi/issues/2189
 [#2278]: https://github.com/ELEOptics/rumi/issues/2278
 [#2279]: https://github.com/ELEOptics/rumi/issues/2279
+[#2597]: https://github.com/ELEOptics/rumi/issues/2597
+[#2576]: https://github.com/ELEOptics/rumi/issues/2576
+[#2567]: https://github.com/ELEOptics/rumi/issues/2567
+[#2293]: https://github.com/ELEOptics/rumi/issues/2293
+[#2292]: https://github.com/ELEOptics/rumi/issues/2292
 [#2280]: https://github.com/ELEOptics/rumi/issues/2280
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
 [#2201]: https://github.com/ELEOptics/rumi/issues/2201
