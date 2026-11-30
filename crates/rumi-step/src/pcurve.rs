@@ -316,7 +316,7 @@ const LIFT_INTERVALS: usize = 32;
 pub struct LiftedLoop {
     /// The lifted curves, in loop order.
     pub curves: Vec<Curve2D>,
-    /// The fractional remainder of the turn sum as a signed arc length at the kind's radius
+    /// The fractional remainder of the turn sum as a signed arc length at the radius of the open joints
     /// (`r * tau * (turns - round(turns))`, the larger closed direction's).
     pub remainder: Length,
 }
@@ -422,12 +422,17 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// The caller gives the pole joints: `poles[i]` is true if the joint after trim `i` (the closing joint for the
 /// last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the vertex and it lies on a known
 /// row within its own tolerance). A joint that is not stays in the remainder.
+/// The remainder is taken at the radius of the open joints (a trim's end whose joint is not a pole's), the
+/// largest of them where several are open, so an open joint on an apex cone is the same remainder whichever trim
+/// is listed last. [`Error::LoopNotClosed`]'s gap keeps the last trim's end radius.
 pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
     let mut at = [u0.value(), 0.0];
     let mut turned = [0.0; 2];
     let mut radius = [0.0; 2];
+    // The largest radius at an open joint (the end of a trim whose joint is not a pole's), per direction.
+    let mut open_radius: Option<[f64; 2]> = None;
     let mut closed_v = false;
     // The `u` the pole joints step by, in radians, and whether the previous trim ended on the axis.
     let mut pole_step = 0.0_f64;
@@ -450,6 +455,12 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
         let anchors = lift_anchors(trim, frame)?;
         let (first, last) = (anchors[0], anchors[LIFT_INTERVALS]);
         radius = gap_radii(kind, last);
+        if poles.get(i) != Some(&true) {
+            let at_joint = open_radius.get_or_insert([0.0; 2]);
+            for k in 0..2 {
+                at_joint[k] = at_joint[k].max(radius[k]);
+            }
+        }
         let period_u = ((at[0] - first[0]) / tau).round();
         let period_v = if closed_v {
             ((at[1] - first[1]) / tau).round()
@@ -486,6 +497,10 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
         pole_step += (start - at[0]) - tau * ((start - at[0]) / tau).round();
     }
     let dirs = if closed_v { 2 } else { 1 };
+    // The remainder is the open joints' misfit, so it is taken at their radius, not at the last trim's end (an
+    // apex's is 0). The split of the misfit between several open joints is unknown, so the largest radius bounds
+    // it. A loop with no open joint keeps the last trim's end radius.
+    let joint_radius = open_radius.unwrap_or(radius);
     let mut remainder = 0.0_f64;
     for k in 0..dirs {
         let whole = turned[k].round();
@@ -501,7 +516,7 @@ pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<Lif
         } else {
             turned[k]
         };
-        let arc = radius[k] * tau * (turns - turns.round());
+        let arc = joint_radius[k] * tau * (turns - turns.round());
         if arc.abs() > remainder.abs() {
             remainder = arc;
         }
@@ -2175,6 +2190,62 @@ mod tests {
             let lifted = lift_loop(&pole_trims(&surf, &e, order), Param::new(0.0)).unwrap();
             assert!(
                 (lifted.remainder.value().abs() - 5.0 * 6e-4).abs() < ROUND_OFF,
+                "{order:?}: {}",
+                lifted.remainder.value()
+            );
+        }
+    }
+
+    /// An apex cone (half angle 45 degrees, rim radius 5 at height 5) and the three edges of a loop through its
+    /// apex: the generator `A` from the rim at `u = 0` to the apex, the generator `B` from the apex to the rim
+    /// at `u = 1`, and the rim arc `C` from `u = c0` to 1 (walked backwards in the loop, so the loop closes at `c0`).
+    fn apex_cone_loop(c0: f64) -> (Surface, [Curve3D; 3]) {
+        let v = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = |z| Frame {
+            origin: p3(0.0, 0.0, z),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        let surf = Surface::cone(
+            &frame(0.0),
+            Length::new(0.0),
+            Param::new(std::f64::consts::FRAC_PI_4),
+            (Param::new(0.0), Param::new(std::f64::consts::TAU)),
+            (Length::new(0.0), Length::new(5.0)),
+        )
+        .unwrap();
+        let line = |a: Point3, b: Point3| {
+            Curve3D::new(1, ks(&[0.0, 0.0, 1.0, 1.0]), vec![a, b], None).unwrap()
+        };
+        let (rim0, apex, rim1) = (
+            p3(5.0, 0.0, 5.0),
+            p3(0.0, 0.0, 0.0),
+            p3(5.0 * 1.0_f64.cos(), 5.0 * 1.0_f64.sin(), 5.0),
+        );
+        let arc = circle_arc_3d(
+            &frame(5.0),
+            Length::new(5.0),
+            Param::new(c0),
+            Param::new(1.0),
+        )
+        .unwrap();
+        (surf, [line(rim0, apex), line(apex, rim1), arc])
+    }
+
+    /// Spec E3-06 "The integer test", "At a pole": an open joint on an apex cone is a remainder at the rim's
+    /// radius, the joint's own, whichever trim the file lists last (the apex end's radius is 0).
+    #[test]
+    fn an_open_joint_on_an_apex_cone_is_a_remainder_in_every_order() {
+        for order in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+            let (surf, e) = apex_cone_loop(0.06);
+            let lifted = lift_loop(&pole_trims(&surf, &e, order), Param::new(0.0)).unwrap();
+            // oracle: closed-form, radius 5 mm times the 0.06 rad of the open rim joint.
+            assert!(
+                (lifted.remainder.value().abs() - 5.0 * 0.06).abs() < ROUND_OFF,
                 "{order:?}: {}",
                 lifted.remainder.value()
             );
