@@ -366,6 +366,8 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
                 "io" => "io",
+                "invalid mesh" => "invalid_mesh",
+                "step" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => "internal",
             };
@@ -727,6 +729,20 @@ mod tests {
         assert_eq!(e.kind, "invalid_request");
         assert!(e.detail.contains("a.faces.json"), "{}", e.detail);
         assert!(e.detail.contains("brep:<k>:<i>"), "{}", e.detail);
+    }
+
+    /// Given a `core_error` `Failed` of `what` `invalid mesh` and one of `what` `step`; when mapped; then
+    /// `invalid_mesh` and `invalid_request`, not `internal`.
+    /// oracle: spec E8-01 Error kinds (`invalid_mesh`, `invalid_request`)
+    #[test]
+    fn inhouse_invalid_mesh_and_bad_step_get_their_kinds() {
+        assert_eq!(
+            core_error(&failed("invalid mesh", "tet 3 inverted")).kind,
+            "invalid_mesh"
+        );
+        let e = core_error(&failed("step", "bad.step: not Part 21 at byte 0"));
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("bad.step"), "{}", e.detail);
     }
 
     /// Given an in-house `thermal_steady` whose convection names `gmsh:1`; when called; then `invalid_request`

@@ -56,7 +56,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, or a `gmsh:<id>` convection face | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>` |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
