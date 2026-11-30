@@ -520,21 +520,26 @@ fn project(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
         }
     }
     if moved {
-        // A mesh the projection broke: it passed before and does not now (an open input never passed).
-        let passes = |m: &SurfaceMesh| {
-            let r = m.validate();
-            r.is_pass() && Check::SURFACE.iter().all(|c| r.ran().contains(c))
-        };
-        for (i, (before, after)) in meshes.iter().zip(&out).enumerate() {
-            if passes(before) && !passes(after) {
-                return Err(failed(format!(
-                    "mesh {i} fails Check::SURFACE after the projection: {}",
-                    after.validate()
-                )));
-            }
-        }
+        keep_surface(meshes, &out, "the projection")?;
     }
     Ok(out)
+}
+
+/// A mesh the step broke: it passed `Check::SURFACE` before and does not now (an open input never passed).
+fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Result<(), Error> {
+    let passes = |m: &SurfaceMesh| {
+        let r = m.validate();
+        r.is_pass() && Check::SURFACE.iter().all(|c| r.ran().contains(c))
+    };
+    for (i, (b, a)) in before.iter().zip(after).enumerate() {
+        if passes(b) && !passes(a) {
+            return Err(failed(format!(
+                "mesh {i} fails Check::SURFACE after {step}: {}",
+                a.validate()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Finds the planar faces of different meshes that are coplanar (axis-aligned faces within `COINCIDENT` are first
@@ -546,7 +551,7 @@ fn project(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
 /// `Error::NotImplemented` for a shared edge with different nodes, crossing boundaries, a face that meets more than
 /// one face (or a node two pairs project to different coordinates), a nested overlay on a plane that is not
 /// axis-aligned; `Error::Failed` (`what` `"mesh-inhouse overlay"`) for an overlaid triangle under 20 degrees, the
-/// point budget run out, or a projection that breaks `Check::SURFACE` on a mesh that passed it, naming the faces.
+/// point budget run out, or a projection or overlay that breaks `Check::SURFACE` on a mesh that passed it, naming the mesh.
 pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
     let projected = project(input)?;
     let meshes = &projected[..];
@@ -610,7 +615,9 @@ pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Erro
             }
         }
     }
-    apply(meshes, &plans)
+    let out = apply(meshes, &plans)?;
+    keep_surface(input, &out.meshes, "the overlay")?;
+    Ok(out)
 }
 
 fn apply(input: &[SurfaceMesh], plans: &[Plan]) -> Result<Overlaid, Error> {
@@ -1005,6 +1012,29 @@ mod tests {
             moved_z(&m[0], 30.0, 30.0 + dz0),
             moved_z(&m[1], 30.0, 30.0 + dz1),
         ]
+    }
+
+    /// Given a closed mesh that passes `Check::SURFACE` and a copy with one boundary triangle dropped; when the step
+    /// is checked; then `Failed` names mesh 1, an unchanged pair passes, and an open input is never blamed.
+    /// oracle: fixture two_slab.step, Check::SURFACE
+    #[test]
+    fn a_mesh_that_passed_and_fails_now_is_failed() {
+        let (_, m) = surf_meshes("two_slab.step", 5.0);
+        let mut broken = m[1].clone();
+        broken.boundary.values_mut().next().unwrap().pop();
+        let ok = keep_surface(&m, &m.clone(), "the overlay");
+        assert!(ok.is_ok(), "{ok:?}");
+        let after = [m[0].clone(), broken.clone()];
+        let err = keep_surface(&m, &after, "the overlay").unwrap_err();
+        let Error::Failed { what, detail } = err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(what, "mesh-inhouse overlay");
+        assert!(
+            detail.starts_with("mesh 1 fails Check::SURFACE after the overlay"),
+            "{detail}"
+        );
+        assert!(keep_surface(&[broken.clone()], &[broken], "the overlay").is_ok());
     }
 
     fn checked(ms: &[SurfaceMesh]) {
