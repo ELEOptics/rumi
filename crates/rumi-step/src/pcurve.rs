@@ -593,7 +593,9 @@ fn interpolate(pts: &[Uv]) -> Result<Curve2D, Error> {
 /// The point of `surface` nearest `p`, as `(u, v)` inside the domain: inversion from the best of a grid.
 pub(crate) fn invert_point(surface: &Surface, p: Point3) -> Result<Uv, Error> {
     let face = Face::new(surface)?;
-    let g = face.grid_guess(p)?;
+    // A node on a pole row has a singular Jacobian: start from the best node off every pole.
+    let g =
+        face.grid_guess_off_poles(p, Some(rumi_core::tolerance::BREP_DEFAULT.length().value()))?;
     let (u, v) = surface
         .invert(p, (Param::new(g[0]), Param::new(g[1])))
         .map_err(Error::Nurbs)?;
@@ -693,7 +695,7 @@ pub(crate) fn crossing(
     let invert = |p: Point3, prev: Option<Uv>| -> Result<Uv, Error> {
         let g = match prev {
             Some(q) => q,
-            None => face.grid_guess(p)?,
+            None => face.grid_guess_off_poles(p, Some(tolerance))?,
         };
         let g = face.fit_into(g);
         let (u, v) = surface
@@ -1186,6 +1188,30 @@ mod tests {
         let face = Face::new(&s).unwrap();
         let out = invert_samples(&t, &face, 4, None).unwrap();
         assert!((out[0][1] - 0.1 / 5.0).abs() <= TOL, "{:?}", out[0]);
+    }
+
+    #[test]
+    fn invert_point_starts_off_a_pole_row() {
+        // 0.14 mm from the apex (beyond TOL): the grid's nearest node is the apex row, whose Jacobian is singular.
+        let s = cone(1);
+        let uv = invert_point(&s, p3(0.1, 0.1, 0.0)).unwrap();
+        assert!((uv[1] - 0.1 / 5.0).abs() <= TOL, "{uv:?}");
+    }
+
+    #[test]
+    fn crossing_starts_off_a_pole_row() {
+        // The edge starts 0.14 mm from the apex, so its first sample's grid guess is the apex row.
+        let s = cone(1);
+        let edge = Curve3D::new(
+            1,
+            ks(&[0.0, 0.0, 1.0, 1.0]),
+            vec![p3(0.1, 0.1, 0.0), p3(5.0, 5.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        // The edge lies on the iso-line u = 1/2: no crossing, once its inversions succeed.
+        let r = crossing(&s, &edge, 0, 0.5, TOL);
+        assert!(matches!(r, Ok(None)), "{r:?}");
     }
 
     fn trim_of<'a>(surface: &'a Surface, edge: &'a Curve3D) -> Trim<'a> {
