@@ -1028,3 +1028,123 @@ outside the kill row. It is still a bad mesh
 
 The Cooke solids are meshed one at a time with no overlay (its assembly is Gmsh-only), so their annulus columns are `-`.
 The third signal (a change inside `rumi-mesh-surf`) is not a measurement of this run.
+
+## Which boundary triangles change on Cooke Barrel, Lens 2 and Image Plane (#2605, spike, plan #2470, O2, O4)
+
+Run 2026-11-30 on MacMini2, `h` 1.0 mm, `IMPORT_COOKE`, release profile, 20° surface minimum angle, the pipeline of `mesh_solids`
+(no overlay), on `fixtures/step/Cooke Triplet Barrel Demo.step` (`--only Barrel`, `"Lens 2"`, `"Image Plane"`). The measuring
+code is `agent_docs/plans/2470-boundary-trace/trace.patch` against `e94e1e0c` (an example `trace.rs`, a `trace_restore` hook in
+`rumi-mesh-tet`, `TRACE_FLIPS` prints, and two switches that are the two fixes measured below). No production code or test is kept.
+It reads `recover`'s and the restoring step's patches through the same public and crate-internal paths the pipeline uses, so every
+stage is compared with the surface mesh's triangles per tag, by node ids, winding kept, rotation ignored.
+
+Reproduce, from the repo root (about 7 minutes with the Image Plane run, which is 221 s on its own):
+
+```text
+git apply agent_docs/plans/2470-boundary-trace/trace.patch
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+cargo build --release -p rumi-mesh-inhouse --example trace
+for p in Barrel "Lens 2" "Image Plane"; do
+  TRACE_FLIPS=1 timeout 1500 target/release/examples/trace "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only "$p"
+done
+# the two fixes, nine solids (the three above, Cooke Lens 1 and 3, the four triplet solids); one verdict line each:
+#   NO_WALL_SWAP=1 and DIAG_BACK=1 are the two switches, set either, both or neither before the command above, and
+#   `triplet` is `fixtures/step/triplet.step` with `--only barrel|lens1|lens2|lens3`
+git apply -R agent_docs/plans/2470-boundary-trace/trace.patch
+```
+
+Stdout has one `[stage]` line per stage (`recover: mesh.boundary`, `recover: patches`, `restore: after flatten`, `restore: after
+settle`, `frozen.received`, `refine_frozen: mesh.boundary`, `improve: mesh.boundary`) saying `same as the surface` or `DIFFERS`, and
+for a differing tag the lost and gained triangles with node ids and coordinates; stderr has `TRACE` lines for each restoring flip.
+
+### Measured: where the boundary first changes
+
+| Solid | First differing stage | Step inside it | Triangles of the surface / changed tag | Lost / gained | `recover` flips, Steiner | `refine_frozen`'s `restore_flips` |
+| -- | -- | -- | -- | -- | -- | -- |
+| Cooke Barrel | `restore`, after `settle` (`flatten` changes nothing) | `swap_diagonal` (the wall swap of `flip_face`), 3 times | 9876 / `brep:4` 437 | 6 / 6 | 0, 0 | 3 |
+| Cooke Lens 2 | `restore`, after `settle` (`flatten` changes nothing) | `swap_diagonal`, once | 812 / `brep:2` 233 | 2 / 2 | 0, 0 | 1 |
+| Cooke Image Plane | `recover`, step 6.3 (`represent`); `restore` then changes nothing | `recover_facet` then `represent` | 7394 / `brep:0` 920 | 440 / 440 | 0, 0 | 0 |
+
+Every later stage (`frozen.received`, `refine_frozen`'s mesh boundary, `improve`'s) carries the same difference unchanged:
+`frozen.received` equals the settled patches on all three, and `improve` changes no boundary triangle. No other tag differs. No `flatten` flip
+was made on any of the three (`TRACE flatten` never prints). `recover` moved 350 of 4938 (Barrel), 0 of 408 (Lens 2) and 404 of 3699
+(Image Plane) surface nodes by its planar snap. No node is moved, lost or gained by any stage after that: every changed triangle uses
+nodes that are in the surface mesh and in `recover`'s with the ids they have in both.
+
+### Measured: the triangles lost and gained
+
+All three: the lost and the gained triangles have the same node set (no node lost, gained or moved by the change), the same outline
+edges, and are 2-for-2 quads: the other diagonal of a quad of two triangles.
+
+- **Barrel, `brep:4`**: 3 disjoint quads, nodes 466 2869 2913 2914 (lost diagonal 466-2869 for 2913-2914), 499 2881 2938 2950 (499-2881
+  for 2938-2950) and 502 2883 2941 2943 (502-2883 for 2941-2943). `brep:4` is a curved face (z 10.89 to 12.54 mm over an x extent of
+  11.4 mm) of 437 one-triangle patches. The four nodes of each quad are **not coplanar** (exact `orient3d`: the fourth node off the plane
+  of the other three, by 3.1e-2, 3.2e-2 and 3.2e-2 mm); the triangle normals differ by up to 4.56, 4.59 and 4.60°. The lost diagonal's
+  far apex lies 8.6%, 5.2% and 3.9% of the circumradius from the near triangle's circumcircle: not cocircular. Smallest triangle angle
+  37.8° lost, 39.2° gained (the surface's triangles are not degenerate). Area 1.405331 lost, 1.405264 gained mm² (the surface moves by the quad's sag).
+- **Lens 2, `brep:2`**: 1 quad, nodes 98 335 349 383 (98-335 for 349-383) on a curved face of 233 one-triangle patches, off the plane by 3.5e-3 mm, normals
+  0.37° apart, apex 1.3% of the radius from the circle, smallest angle 33.9° lost, 34.3° gained, area 1.0476229 against 1.0476228 mm².
+  Coordinates of the four nodes of each quad are in the `trace` output (lost and gained triangles are printed with them).
+- **Image Plane, `brep:0`**: the side wall (a cylinder, z 60.18 to 60.28 mm, 920 triangles, **460 patches of two triangles**, each the
+  rectangle of a strip between two rings). 220 of the 460 patches hold the other diagonal after `recover` (440 of 920 triangles lost and
+  gained). All 220 are exactly planar (`orient3d` zero) and exactly cocircular (`insphere` of the fourth corner against the sphere through
+  the other three and an off-plane node is zero in all 220), as a rectangle is. The flat faces `brep:1` and `brep:2` (3240 and 3234
+  triangles, one patch each) do not change. Smallest triangle angle 21.9° both ways.
+
+### Why `recover` differs on Image Plane with 0 flips (measured, then read)
+
+`Recovered::flips` counts the ADR-0039 pre-flips only, and `preflip` considers a tag named in `protected` only; `mesh_solids` passes `&[]`,
+so it is 0 by construction. The change is step 6.3: `recover_facet` makes each patch a union of faces of the Delaunay store; for a
+two-triangle patch the store holds one of the two diagonals, and `represent` reports the store's when it is not the input's. The four
+corners of each rectangle are cocircular (measured), so the store's diagonal is a tie. That the tie is broken by the symbolic
+perturbation of `insphere_sos`, by node id, is read from the code and not traced. The store's diagonal is the surface's for 240 of the
+460 patches and the other for 220 (`TRACE recover: 220 patches represented by other triangles` is the count). The restoring step keeps it: `flatten` flips only when the apex is **strictly** inside the circle
+(`flatten_edge`), and a cocircular quad is not.
+
+### The guess in #2602 against what was found
+
+#2602 guessed "in-plane diagonal flips of the restoring step". **It does not hold for any of the three.**
+
+- Barrel and Lens 2: the restoring step does change the boundary, but not by `flatten` (the in-plane flips: none were made) and
+  not in a plane. It is `swap_diagonal`, the 3-2 wall swap of `settle` that CR #1943/#1950 allow for two single-triangle patches of one tag whose normals
+  are within `MESH_ANGLE`: a diagonal of a curved quad, 4 nodes not coplanar, the surface moving by the sag (3.5e-3 to 3.2e-2 mm here).
+  The lost diagonal's apex is 4 to 9% of the radius from the circle, so this is no tie.
+- Image Plane: the change is made by `recover`, before the restoring step, on exactly cocircular planar rectangles. That is an in-plane
+  diagonal change of a planar quad, so the guess is right about the kind of change and wrong about the step.
+
+### Fixes tried in the patch (measured on the three solids and the six that pass today)
+
+Each row: does `improve`'s boundary equal the surface's, per solid. Both switches are in the patch and off by default.
+
+| Variant | Barrel | Lens 2 | Image Plane | Cooke Lens 1, Lens 3, triplet barrel, lens1, lens2, lens3 (6) |
+| -- | -- | -- | -- | -- |
+| base (HEAD) | differs | differs | differs | all 6 same |
+| `NO_WALL_SWAP=1`: `swap_diagonal` refuses | `NotDelaunay { faces: 3 }` | `NotDelaunay { faces: 1 }` | differs | all 6 same |
+| `DIAG_BACK=1`: after `represent`, flip each changed 2-triangle patch back with `flip_diagonal` | differs | differs | **same** (220 of 220 flipped back) | all 6 same |
+| both | `NotDelaunay { faces: 3 }` | `NotDelaunay { faces: 1 }` | **same** | all 6 same |
+
+Not measured on these runs: that the `DIAG_BACK` Image Plane mesh passes `mesh.validate()` and the `rumi-validate` checks in `mesh_solids`
+(the example does not run them; the mesh is Delaunay-checked only by the stages' own debug assertion, which release builds skip), its
+dihedral quality (the base mesh is 5.3°, #2534) or its wall time; any solid with more than the three diagonals changed.
+
+### Possible fixes the evidence supports (it does not choose; the user decides, by CR)
+
+1. **Image Plane: keep the input diagonal in `recover`** (what `DIAG_BACK` does: one `flip_diagonal` per changed patch of two triangles).
+   Measured: the boundary is then the surface's on Image Plane and nothing changes on the six. Consequence for M2: both solids of a bonded
+   pair get the surface's diagonal, the same on each side, which is what a shared triangle needs. Unmeasured: a patch of more than two triangles
+   that `represent` re-triangulates (none changed on these nine solids: Image Plane has 460 two-triangle patches and two patches of 3240 and
+   3234 triangles, and only the two-triangle ones changed); the validation noted above.
+2. **Barrel and Lens 2: keep refusing the wall swap** does not work alone: without it `refine_frozen` returns `NotDelaunay` (3 and 1
+   faces), because those interior faces are only Delaunay after the swap. A fix there is to let `refine_frozen` start from a store that is not
+   Delaunay at a wall quad (a change to the walled insertion's precondition, E4-08/E4-09) or to split the quad with a Steiner point
+   (not allowed when the boundary is frozen). Neither was tried.
+3. **Accept the change**: `check_boundary` compares with the triangles after the restoring step (`Frozen::received`) instead of the
+   surface's, so Barrel, Lens 2 and Image Plane mesh. Measured: `received` equals the final boundary on all three, nodes and winding
+   included. Consequence for M2: a triangle shared by two solids is moved independently per solid by each one's
+   own interior (the swap depends on the tets behind the wall; Image Plane's tie depends on node ids), so the two meshes can disagree on a shared
+   quad, unless the shared triangles are protected from the swap and the cocircular choice is fixed by the same rule for both (not tested: no two-solid
+   run was made, so this is inference). On the six solids that pass today `refine_frozen`'s `restore_flips` is 0 (Cooke Lens 1 and 3, triplet barrel, lens1, lens2, lens3), and
+   their boundaries equal the surface's in every variant, so no swap or tie is at work there; this run meshed each triplet solid
+   on its own surface with no overlay, as `mesh_solids` does.
+4. **Keep refusing** these three: they are three of the nine solids and, of the three, Image Plane is already outside `heal.json` (#2534). Barrel is one of
+   the three kept Cooke solids, so the kill row's Cooke Barrel (AK / R6) is a solid this refuses.
