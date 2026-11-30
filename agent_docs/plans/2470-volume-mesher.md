@@ -141,7 +141,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: In-house mesh of one solid, and the overlay measured GitHub: `P2470 M1: In-house mesh of one solid`
+### M1: In-house mesh of one solid, and the overlay measured ✅ done 2026-11-30 GitHub: `P2470 M1: In-house mesh of one solid`
 
 Demo: `rumi mesh hex.json` with `{"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}` prints
 `{"run_id": "…", "nodes": …, "tets": …, "regions": ["hex_prism"], "faces": ["brep:0", …, "brep:7"]}` and the run's `mesh.vtk`
@@ -286,6 +286,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: review M1 round 4 CR [#2627] accepted, as work item [#2628] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2629] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2631] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 review M1 round 6 (code-reviewer): 0 blocking, nothing pulled in; M1 ticked. Backlog from M1's reviews left as a plain issue: #2626.
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
