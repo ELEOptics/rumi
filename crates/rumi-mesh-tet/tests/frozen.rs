@@ -2,8 +2,8 @@
 //! surface it received, node for node and triangle for triangle, and no tet outside the exception has a radius-edge
 //! ratio above the bound.
 //!
-//! oracle: property spec E4-09 (`refine_frozen`: boundary equals `received`, which equals `recovered`'s with no
-//! Steiner point; no tet outside the exception above the bound), the radius-edge ratio by Crelle's formula
+//! oracle: property spec E4-09 (`refine_frozen`: boundary equals `received`; the hex prism has no wall swap, so its boundary
+//! also equals `recovered`'s, with no Steiner point; no tet outside the exception above the bound), the radius-edge ratio by Crelle's formula
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

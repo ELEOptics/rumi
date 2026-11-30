@@ -849,7 +849,7 @@ pub struct Frozen {
     pub refined: Refined,
     /// Per tag, the triangles of the patches the driver started from (after the restoring step).
     pub received: BTreeMap<String, Vec<[usize; 3]>>,
-    /// The restoring step's flips (they only swap interior faces).
+    /// The restoring step's flips (interior faces, and by the wall swap a wall quad's diagonal).
     pub restore_flips: usize,
     /// The interior points inserted.
     pub inserted: usize,
