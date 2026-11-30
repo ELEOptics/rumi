@@ -194,6 +194,10 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2605] | Spike: which boundary triangles change on Cooke Barrel, Lens 2 and Image Plane, at which step, and whether they are only diagonals in a flat face ([#2602], kill row AK / R6) | a patch and a record, no production code, because the fix, the acceptance or the refusal is the user's and needs the cause first; considered loosening `check_boundary` now (an unexplained change becomes accepted behaviour, rejected on [#2602]) | `agent_docs/plans/2470-boundary-trace/trace.patch`, `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (spike) | [#2604] |
 | [#2617] | Spec E4-09: a wall quad may carry its other diagonal (CR [#2614], [#2588]) | forced (the user's accept on [#2615]) | `agent_docs/specs/E4-09-frozen-volume-mesher.md` | none (spec) | [#2605] |
 | [#2618] | `check_boundary` accepts a quad's other diagonal and nothing else (CR [#2614]); Cooke Lens 2 meshes, Cooke Barrel measured in release | lost and gained triangles paired by node id because it accepts exactly the measured difference; considered comparing with `Frozen`'s `received` (accepts whatever the restoring step did) | `crates/rumi-mesh-inhouse/src/lib.rs`, `crates/rumi-mesh-inhouse/README.md`, `agent_docs/knowledge/14-refinement-planar-walls-study.md` | `lib.rs::tests::a_swapped_quad_is_accepted` and `::cooke_lens2_meshes` | [#2617] |
+| [#2622] | `restore_flips`' doc and `frozen.rs`'s module doc name the wall swap (CR [#2620]) | forced (the text is false since [#2617]) | `crates/rumi-mesh-tet/src/refine.rs`, `crates/rumi-mesh-tet/tests/frozen.rs` | none (comments) | [#2617] |
+| [#2623] | README: which touching faces are not a bond (CR [#2621]) | forced (the README contradicts spec E4-09 step 3) | `crates/rumi-mesh-inhouse/README.md` | none (docs) |  |
+| [#2624] | A test holds the swapped-quad pairing unique (review round 3, finding 3) | literal triangle lists because they reach the ambiguous cases a solid does not; considered a fixture solid | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs::tests::the_quad_pairing_is_unique` | [#2618] |
+| [#2625] | `overlaps`: box test before `flat`, literal test (review round 3, findings 4 and 6) | `prune` kept because removing it changes an existing assertion; considered dropping it (an ADR for no outcome) | `crates/rumi-mesh-inhouse/src/interface.rs` | `interface.rs`: the four literals of the interval overlap |  |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -273,6 +277,9 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 #2615 (user): accept
 - 2026-11-30 CR [#2614] (user, [#2615]): accept, as work items [#2617] and [#2618]
 - 2026-11-30 headless: [#2588] superseded by [#2617]; [#2485]'s Behaviour keeps bonded faces strict (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: review M1 round 3 CRs [#2620] and [#2621] accepted, as work items [#2622] and [#2623] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2624] into M1 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2625] into M1 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -389,3 +396,9 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2615]: https://github.com/ELEOptics/rumi/issues/2615
 [#2617]: https://github.com/ELEOptics/rumi/issues/2617
 [#2618]: https://github.com/ELEOptics/rumi/issues/2618
+[#2620]: https://github.com/ELEOptics/rumi/issues/2620
+[#2621]: https://github.com/ELEOptics/rumi/issues/2621
+[#2622]: https://github.com/ELEOptics/rumi/issues/2622
+[#2623]: https://github.com/ELEOptics/rumi/issues/2623
+[#2624]: https://github.com/ELEOptics/rumi/issues/2624
+[#2625]: https://github.com/ELEOptics/rumi/issues/2625
