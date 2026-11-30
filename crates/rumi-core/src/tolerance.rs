@@ -335,7 +335,7 @@ pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
 /// rad) and far below a gain worth a round; keeps equal-quality moves from cycling.
 pub const IMPROVE_MIN_GAIN: AngTol = AngTol(1e-6);
 
-/// A round counts as progress if the worst tet outside the exception gained more than this (spike `GAIN`). 1e-4
+/// A round counts as progress if the worst tet of the mesh gained more than this (spike `GAIN`). 1e-4
 /// rad (angle), 0.006 degrees; with `IMPROVE_PATIENCE` it ends a pass that crawls.
 pub const IMPROVE_ROUND_GAIN: AngTol = AngTol(1e-4);
 
