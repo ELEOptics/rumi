@@ -874,3 +874,110 @@ Findings.
   touch a group that is a tipped 90° edge, not the one real acute wedge (Cooke Barrel brep:4 / brep:5).
 
 Records: the output of the three example runs above and the two Gmsh runs, this session.
+
+## Does rule B or the 90 degree limit cause the exception's low minima? Improve over the exception, an acute limit under 90 degrees (#2531, plan #2470, O2, O4, from #2527 ideas 3 and 4)
+
+Run 2026-11-29 on MacMini2, `HEAD` c4be0034 (the overlay bonds the triplet now), `h` 1.0 mm, release, one process per STEP, 20 degree
+surface minimum angle, `examples/solids.rs` with the patch `agent_docs/plans/2470-exception-trial/trial.patch` (`git apply` on c4be0034;
+`crates/` is restored after, no production code kept). The triplet's solids are meshed on their overlaid surfaces (`interface::overlay`,
+as `solids.rs` reads at this head); the Cooke export's are meshed alone, as read (`solids.rs` does not overlay it). Every line is `Ok`
+with every `Check::ALL` passing, and the boundary is unchanged in every run: the boundary triangles and tags equal `refine_frozen`'s and
+every boundary node is bit for bit the same (`boundary_same true` in the output). Debug builds were not run.
+
+The variants, switched by environment in the patched code:
+
+- **base**: no variable.
+- **V1** (`TRIAL_V1=1`): `improve` locks no exception tet and no exception node (`Mesh::new(src, &[])`); boundary nodes and triangles stay locked
+  (`improve.rs`, the `locked_v` of the boundary triangles' nodes, and the ring test at `:386` no longer sees a locked tet).
+- **V2** (`TRIAL_ACUTE_DEG=85`): `input_exception`'s dihedral-segment test is "the two facet vectors form an angle under 85 degrees" instead of
+  "under 90 degrees less `PLANAR_SNAP`" (acute-vertex test unchanged; no acute vertex on these solids, #2530).
+- **V3**: both.
+
+Why 85, and not a value fitted to a pass: #2530's facet angles put every tipped 90 degree edge on these solids within 1.58 degrees of 90 (88.42 to
+89.99, the worst on Cooke Barrel's brep:6 / brep:7), and the one real acute wedge, Cooke Barrel brep:4 / brep:5, at 55.03 to 56.56 degrees. A
+limit has to lie under 88.42 to leave the tipped edges out and over 56.56 to keep the wedge in; on those 429 + 67 + 336 flagged segments every value
+in that gap flags the same set, and 85 is the round number with 3.4 degrees of margin to the worst tipped edge (the faceting's tip, measured on
+the mesh, not the B-rep, #2530) and 28 degrees to the wedge. Only 85 was run; no other limit was tried, and 85 was not changed after a result.
+
+"Input exception" is `refine_frozen`'s tet count, before `improve` (`exc0`; its mesh's total was not printed, so it is no share). "Exception after
+`improve`" is the final mesh's, of its tets: in V1 and V3 `improve` locks nothing, so it is 0. "Outside" is the minimum over the tets with no vertex among the input exception's
+vertices. Rounds are `Ops::rounds`. Wall is `recover` + `refine_frozen` + `improve`, on a machine in use.
+
+```sh
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+git apply agent_docs/plans/2470-exception-trial/trial.patch
+cargo build --release -p rumi-mesh-inhouse --example solids
+# per variant: no variable (base), TRIAL_V1=1, TRIAL_ACUTE_DEG=85, or both exported
+target/release/examples/solids fixtures/step/triplet.step 1.0
+target/release/examples/solids "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only Barrel   # also "Lens 1", "Lens 3"
+```
+
+### Minimum dihedral over the whole mesh (degrees; in brackets: tets under 15 degrees)
+
+| Solid | base | V1 | V2 | V3 |
+| -- | -- | -- | -- | -- |
+| triplet / barrel | 17.9 (0) | 22.9 (0) | 22.9 (0) | 22.9 (0) |
+| triplet / lens1 | 25.2 (0) | 25.2 (0) | 25.2 (0) | 25.2 (0) |
+| triplet / lens2 | **0.8** (15) | 22.7 (0) | 22.7 (0) | 22.7 (0) |
+| triplet / lens3 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+| Cooke / Barrel | **1.9** (1) | 25.0 (0) | 19.3 (0) | 25.0 (0) |
+| Cooke / Lens 1 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+| Cooke / Lens 3 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+
+Every solid is above 15 degrees in V1, V2 and V3. Base's two failures are the #2481 pair, triplet lens2 (now 0.8, it was 2.5 on the
+unbonded surface; not investigated) and Cooke Barrel (1.9, as before).
+
+### Nodes, exception, outside the exception, rounds, wall
+
+| Solid | Variant | Nodes | Input exception | Exception after `improve` | Outside | Rounds | Wall |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | base | 9653 | 1562 | 1562 of 35739 (4.4%) | 20.4 (23.1 by vertices) | 8 | 70.3 s |
+| | V1 | 9613 | 1562 | 0 of 35531 | 22.9 | 7 | 69.2 s |
+| | V2 | 9613 | 0 | 0 of 35531 | 22.9 | 7 | 68.7 s |
+| | V3 | 9613 | 0 | 0 of 35531 | 22.9 | 7 | 69.1 s |
+| triplet / lens1 | all four | 2490 | 0 | 0 of 9985 | 25.2 | 8 | 8.5 s to 8.6 s |
+| triplet / lens2 | base | 1468 | 255 | 255 of 5796 (4.4%) | 22.0 (25.2 by vertices) | 7 | 4.4 s |
+| | V1 | 1448 | 255 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| | V2 | 1448 | 0 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| | V3 | 1448 | 0 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| triplet / lens3 | all four | 1799 | 0 | 0 of 7416 | 25.0 | 8 | 5.5 s |
+| Cooke / Barrel | base | 8883 | 1163 | 1163 of 34959 (3.3%) | 24.3 (25.0 by vertices) | 10 | 68.3 s |
+| | V1 | 8798 | 1163 | 0 of 34424 | 25.0 | 8 | 64.1 s |
+| | V2 | 8778 | 157 | 157 of 34355 (0.5%) | 25.0 | 8 | 64.2 s |
+| | V3 | 8798 | 157 | 0 of 34424 | 25.0 | 8 | 64.0 s |
+| Cooke / Lens 1 | all four | 1806 | 0 | 0 of 7533 | 25.0 | 7 | 5.4 s |
+| Cooke / Lens 3 | all four | 1107 | 0 | 0 of 4402 | 25.0 | 7 | 2.7 s |
+
+"Outside" for base is `solids.rs`'s figure (outside the exception's tets); the bracket is the same minimum over tets with no vertex among
+the input exception's vertices, the figure used for the other variants' comparison. Where V1, V2 or V3 is "outside the exception", it is the
+whole mesh in the variants that lock nothing (all tets are "outside"). The annuli's minimum dihedral on the triplet is 22.9 (barrel, V1 to V3)
+and 22.7 (lens2) and 0.8 in base lens2; the overlaid annuli's minimum triangle angle is 27.9, 36.3, 27.9 and 37.6 degrees (barrel, lens1,
+lens2, lens3) in every variant (the surface does not change).
+
+### Which constraint binds
+
+In base, every one of the 16 tets under 15 degrees (15 on triplet lens2, 1 on Cooke Barrel) has **all four nodes on the boundary**: the
+output's `tets under 15 by boundary-node count 0..4` is `[0, 0, 0, 0, 15]` and `[0, 0, 0, 0, 1]`. A node lock cannot lift such a tet (its four nodes
+never move in any variant); only a connectivity change, a flip or an edge removal, can, and rule B forbids that for a tet in the exception
+(`locked_t`, `improve.rs:386` and `:498`). In V1, with the boundary nodes still locked, the same tets are flipped away and the minimum is 22.7 degrees on lens2 and 25.0 on
+Cooke Barrel: **rule B alone is what holds lens2 and Cooke Barrel under 15 degrees**, not the node lock and not the surface, which is
+unchanged. V2 reaches the same end for the tipped edges by never putting their tets in the exception; what it leaves in is the real wedge (157 tets of
+Cooke Barrel, brep:4 / brep:5), which stays locked and at 19.3 degrees, the minimum of that mesh. That 19.3 is what `refine_frozen` and the
+insertion rule make of a 55 degree wedge without `improve`; it is one wedge on one solid, not a guarantee for other wedges.
+
+### The smallest spec change
+
+Either one alone puts all seven above 15 degrees on these inputs; V3 adds nothing in the minimum (it equals V1 on Cooke Barrel and V1 and V2 on the triplet).
+
+- **V2, the limit**: one number in spec E4-08's acute-dihedral test (85 degrees for "below 90"), and no change to E4-09. It leaves the
+  exception's tets locked, so it passes only while the real wedge's own tets stay above 15 degrees without `improve` (19.3 here). It also depends on the
+  faceting's tip staying under the margin (1.58 degrees was the worst here at h = 1 mm; a coarser or a finer surface was not run).
+- **V1, improve over the exception**: E4-09's "the exception's tets are never touched" becomes "boundary nodes and triangles never change"; the
+  locked-tet rule and the `Refined::exception` hand-off to `improve` go. It does not depend on the faceting, and it improves the real wedge's tets
+  where they can be (Cooke Barrel 25.0 against V2's 19.3), at the cost of the output's `exception` list no longer meaning "untouched" (it is empty in V1).
+  A tet whose four nodes are on the boundary and whose dihedral no flip lifts would still bind; none remained here.
+
+Neither was tried on another `h`, another STEP or in the debug profile; whether V2 alone or V1 alone is enough beyond these seven solids is not
+measured. Ideas 5 and 6 of #2527 are not needed on these seven: every solid is above 15 degrees in V1 and in V2.
+
+The orchestrator re-ran all four variants on the seven solids from the patch on 2026-11-29: the same nodes, minima, exceptions and rounds.

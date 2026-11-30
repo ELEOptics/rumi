@@ -1,0 +1,98 @@
+diff --git a/crates/rumi-mesh-inhouse/examples/solids.rs b/crates/rumi-mesh-inhouse/examples/solids.rs
+index d8c68dea..9e261d7a 100644
+--- a/crates/rumi-mesh-inhouse/examples/solids.rs
++++ b/crates/rumi-mesh-inhouse/examples/solids.rs
+@@ -192,6 +192,39 @@ fn main() {
+         };
+         let wall = start.elapsed().as_secs_f64();
+         let mesh = &improved.refined.mesh;
++        // TRIAL: the input exception's nodes (ids are kept by `improve`), the boundary check, the binding constraint.
++        let (exc0, nb0, nodes0) = {
++            let r = recover(surface, &[]).unwrap();
++            let f = refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes).unwrap();
++            let n0: BTreeSet<usize> = f
++                .refined
++                .exception
++                .iter()
++                .flat_map(|&i| f.refined.mesh.tets[i])
++                .collect();
++            (f.refined.exception.len(), f.refined.mesh.clone(), n0)
++        };
++        let bnodes: BTreeSet<usize> = mesh.boundary.values().flatten().flatten().copied().collect();
++        let boundary_same = nb0.boundary == mesh.boundary
++            && bnodes
++                .iter()
++                .all(|&i| v(nb0.nodes[i]) == v(mesh.nodes[i]));
++        let (mut u15, mut u15_by_bnd) = (0usize, [0usize; 5]);
++        let mut outside0 = f64::INFINITY;
++        for t in &mesh.tets {
++            let d = dihedrals(t.map(|j| v(mesh.nodes[j]))).into_iter().fold(f64::INFINITY, f64::min);
++            if !t.iter().any(|j| nodes0.contains(j)) {
++                outside0 = outside0.min(d);
++            }
++            if d < 15.0 {
++                u15 += 1;
++                u15_by_bnd[t.iter().filter(|j| bnodes.contains(j)).count()] += 1;
++            }
++        }
++        println!(
++            "{name}: TRIAL exc0 {exc0} rounds {} u15 {u15} (tets under 15 by boundary-node count 0..4: {u15_by_bnd:?}) min outside input-exception nodes {outside0:.1} boundary_same {boundary_same}",
++            improved.ops.rounds
++        );
+         let report = mesh.validate();
+         let ok = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
+         let exception: BTreeSet<usize> = improved.refined.exception.iter().copied().collect();
+diff --git a/crates/rumi-mesh-tet/src/improve.rs b/crates/rumi-mesh-tet/src/improve.rs
+index 92e4805c..b06332ca 100644
+--- a/crates/rumi-mesh-tet/src/improve.rs
++++ b/crates/rumi-mesh-tet/src/improve.rs
+@@ -725,7 +725,14 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
+             max_nodes,
+         });
+     }
+-    let mut m = Mesh::new(src, &refined.exception);
++    // TRIAL (#2531, V1): no tet and no node of the exception is locked; boundary nodes still are.
++    let none: Vec<usize> = Vec::new();
++    let lock = if std::env::var("TRIAL_V1").is_ok() {
++        &none
++    } else {
++        &refined.exception
++    };
++    let mut m = Mesh::new(src, lock);
+     let mut ops = Ops::default();
+     let mut worst = m.worst();
+     let mut stale = 0;
+diff --git a/crates/rumi-mesh-tet/src/refine.rs b/crates/rumi-mesh-tet/src/refine.rs
+index 4223767f..44f4030d 100644
+--- a/crates/rumi-mesh-tet/src/refine.rs
++++ b/crates/rumi-mesh-tet/src/refine.rs
+@@ -100,6 +100,20 @@ fn acute(u: V3, w: V3) -> bool {
+     dot(u, w) > PLANAR_SNAP.length().value() * norm(u).max(norm(w))
+ }
+ 
++/// TRIAL (#2531, V2): the dihedral segment is acute when its facet angle is under `TRIAL_ACUTE_DEG` (default: the
++/// spec's rule, 90 degrees less `PLANAR_SNAP`).
++fn acute_limit(u: V3, w: V3) -> bool {
++    static LIM: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
++    match LIM.get_or_init(|| {
++        std::env::var("TRIAL_ACUTE_DEG")
++            .ok()
++            .and_then(|s| s.parse::<f64>().ok())
++    }) {
++        Some(deg) => dot(u, w) > deg.to_radians().cos() * norm(u) * norm(w),
++        None => acute(u, w),
++    }
++}
++
+ /// The input-derived exception's seeds (spec E4-08), from `r` alone: the nodes at an endpoint of an acute dihedral
+ /// segment or at an acute vertex, and the acute dihedral segments (sorted node pairs). A segment is an outline edge of a
+ /// patch; it is a feature when its faces have different tags or normals more than `MESH_ANGLE` apart (or are not two);
+@@ -153,7 +167,7 @@ fn acute(u: V3, w: V3) -> bool {
+             // Convex: the vector into one face lies under the other face's plane (a concave rim lies over it).
+             let (w, n) = (inward(inc[0].1), normal(inc[1].1));
+             let convex = dot(w, n) < -PLANAR_SNAP.length().value() * norm(w) * norm(n);
+-            if convex && acute(w, inward(inc[1].1)) {
++            if convex && acute_limit(w, inward(inc[1].1)) {
+                 segs.insert(*e);
+                 nodes.extend(*e);
+             }
