@@ -84,7 +84,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `SPLIT_WINDOW` | 0.05 to 0.95 | parameter of the edge, dimensionless (parametric) | where on the opposite edge a bisector point may fall | a point nearer an end than 5% makes a sliver of its own |
 | `BISECTOR_DIR_FLOOR` | 1e-6 | dimensionless (sum of two unit vectors) | the two edge-perpendicular directions are antiparallel: no bisector | 1e-6 is a dihedral within 2e-6 rad of flat, where there is nothing to bisect |
 | `BISECTOR_DEN_FLOOR` | 1e-12 | mm² (a length times a cross product of a length and a unit vector), distance-squared | the bisecting plane is parallel to the opposite edge | the spike's literal, absolute, valid for parts in mm (CONVENTIONS); a scale-free form would change the measured design, so a record that shows it matters is a CR |
-| `R6_MIN_DIHEDRAL` | 15° | rad, angle | R6's bar: every tet's minimum dihedral is above it | the user's R6 as written, kept on [#2471] (2026-11-26); not read by the driver or the pass, only by the pipeline's check and the tests |
+| `R6_MIN_DIHEDRAL` | 15° | rad, angle | R6's bar: every tet's minimum dihedral is above it | the user's R6 as written, kept on [#2471] (2026-11-26); read by no production code (not the driver, the pass or the pipeline); the acceptance test `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6, against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is returned, not refused (CR [#2553], the user, 2026-11-30), so the missing check is not an oversight |
 | `OVERLAY_MIN_ANGLE` | 20° | rad, angle | the overlay's CDT angle limit, and the floor of an overlaid triangle | the surface mesher's own floor (E4-05, the user's 2026-11-23 decision); the volume mesher's 15° dihedral bar needs no worse a face |
 | `OVERLAY_AREA_FACTOR` | 1.5 | multiple of an equilateral triangle's area on `h`, dimensionless | the CDT's maximum triangle area, `1.5 · (√3/4) · h²` | the same rule as E4-05 step 5, so overlaid and plain faces have the same size |
 | `OVERLAY_POINT_BUDGET` | 10 000 | count | the most points one overlay may add | a guard far above need (a lens annulus at h = 1 mm has some hundreds); a choice, not a measurement; M1's record prints the count used; running out is `Failed` |
@@ -418,3 +418,4 @@ edges.
 [#2535]: https://github.com/ELEOptics/rumi/issues/2535
 [#2527]: https://github.com/ELEOptics/rumi/issues/2527
 [#2529]: https://github.com/ELEOptics/rumi/issues/2529
+[#2553]: https://github.com/ELEOptics/rumi/issues/2553
