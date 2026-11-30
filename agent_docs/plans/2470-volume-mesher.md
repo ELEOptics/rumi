@@ -227,6 +227,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-29 headless: not yet turned into work items: the thread's ideas are the numbered table in [#2527]'s answer (comment 7263962378; 1 to 3 are measurements or an improvement-pass trial, 3 and 4 and the overlay's `COINCIDENT` rule change spec E4-09, so each needs a CR), R6's 15° stays. The next run writes them before M2 starts (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-29 CR [#2529] (user, [#2527]): accept (`continue`'s row: "with the same overlay CR"), as work items [#2532] and [#2533]
 - 2026-11-29 headless: [#2527]'s ideas into M1 before [#2482]: 1 and 2 as [#2530], 3 and 4 as the spike [#2531] (its record carries the evidence for a CR on spec E4-09, which is the user's), the record again as [#2534]; ideas 5 and 6 only if the spike falls short, and then the user's (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-29 #2536 (user): accept
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
