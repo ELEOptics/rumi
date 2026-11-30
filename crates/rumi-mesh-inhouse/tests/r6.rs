@@ -1,4 +1,4 @@
-//! Plan #2470 acceptance tests of the in-house volume mesher, all ignored until the issue named on each removes it.
+//! Plan #2470 acceptance tests of the in-house volume mesher, run in the gate.
 //!
 //! oracle: user R6 as written, kept on #2471 (2026-11-26); property `rumi-validate` checkers
 
@@ -81,7 +81,6 @@ fn meets_r6(model: &StepModel, m: &VolumeMesh, max_edge: Length) {
 /// boundary is the surface mesh's triangles unchanged.
 /// oracle: user R6 as written, kept on #2471 (2026-11-26); property `rumi-validate`
 #[test]
-#[ignore = "#2474: unskipped by #2482; the pipeline is #2477"]
 fn single_solids_meet_r6() {
     let cases = [
         ("hex_prism", IMPORT_BOOLEAN, 5.0),
@@ -102,7 +101,9 @@ fn single_solids_meet_r6() {
             max_edge,
             import_tolerance: import.length(),
         };
+        let t0 = std::time::Instant::now();
         let m = mesh_solids(&model, &spec).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        println!("{stem}: mesh_solids wall time {:?}", t0.elapsed());
         meets_r6(&model, &m, max_edge);
     }
 }

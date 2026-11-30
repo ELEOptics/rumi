@@ -469,7 +469,6 @@ fn structural_on_a_mesh_run_is_run_not_found() {
 /// asserted on the hex prism directly by `r6.rs::single_solids_meet_r6`; `inspect` of an in-house run is a Non-goal.
 /// oracle: property `rumi-validate` checkers; fixture hex_prism.py (eight planar faces)
 #[test]
-#[ignore = "#2474: unskipped by #2482; the in-house pipeline is #2477, the `mesher` field is #2479"]
 fn inhouse_mesh_of_the_hex_prism() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_mesh_of_the_hex_prism");
     let _ = std::fs::remove_dir_all(&runs);
@@ -499,7 +498,6 @@ fn inhouse_mesh_of_the_hex_prism() {
 /// is written.
 /// oracle: property typed errors (roadmap `### AK`, finding 10)
 #[test]
-#[ignore = "#2474: unskipped by #2482; the refusals are #2480 (beside-files from `mesh_step`, #2477), the field is #2479"]
 fn inhouse_refuses_gmsh_only_inputs() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_refuses_gmsh_only_inputs");
     let _ = std::fs::remove_dir_all(&runs);
