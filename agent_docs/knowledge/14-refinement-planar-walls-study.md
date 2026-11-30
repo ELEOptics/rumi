@@ -981,3 +981,50 @@ Neither was tried on another `h`, another STEP or in the debug profile; whether 
 measured. Ideas 5 and 6 of #2527 are not needed on these seven: every solid is above 15 degrees in V1 and in V2.
 
 The orchestrator re-ran all four variants on the seven solids from the patch on 2026-11-29: the same nodes, minima, exceptions and rounds.
+
+## Every triplet and Cooke solid again, on the bonded overlay (#2534, plan #2470, O2, O4)
+
+Run 2026-11-29 on MacMini2, `HEAD` 892ee485, `h` 1.0 mm, one process per STEP, 20° surface minimum angle, the pipeline of
+`mesh_solids` per solid by `examples/solids.rs`, after #2539 and #2540 (`improve` works on the exception's tets with the
+boundary locked) and #2541 (the example reads `refine_frozen`'s exception). Every line is `Ok`, boundary `same`. Commands:
+`cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0`, the same with
+`"fixtures/step/Cooke Triplet Barrel Demo.step"`, and in the dev profile `… --example solids -- "fixtures/step/Cooke Triplet
+Barrel Demo.step" 1.0 --only "Lens 1"` and `… -- fixtures/step/triplet.step 1.0 --only barrel`. No test, constant or production
+code changed. Raw output: `/tmp/rec2534/{triplet,cooke,dev-cooke-lens1,dev-triplet-barrel}.txt` (MacMini2, not committed).
+
+**The exception column is not comparable with #2481's.** It is now a share of the frozen mesh's tets (`refine_frozen`'s
+exception over the frozen mesh's tet count, #2541), where #2481 printed a share of the improved mesh's tets, so a percentage
+here against a percentage there compares two denominators. The whole-mesh minima, nodes and wall times compare. "Outside the
+exception" does not either: here it is over the tets with no vertex among the exception's vertices, in #2481 over the tets not in it.
+
+| Input / solid | Nodes | Exception (of the frozen mesh) | Min dihedral | Outside the exception | Annuli min dihedral | Annulus min triangle angle | Under 15° | Size share | Wall |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | 9613 | 1562 of 20521 | 22.9° | 23.1° | 22.9° | 27.9° | 0 | 0.57 | 77.7 s |
+| triplet / lens1 | 2490 | 0 of 3993 | 25.2° | 25.2° | 25.3° | 36.3° | 0 | 0.65 | 8.6 s |
+| triplet / lens2 | 1448 | 255 of 2015 | 22.7° | 25.2° | 22.7° | 27.9° | 0 | 0.59 | 4.3 s |
+| triplet / lens3 | 1799 | 0 of 2720 | 25.0° | 25.0° | 25.7° | 37.6° | 0 | 0.71 | 5.6 s |
+| Cooke / Lens 1 | 1806 | 0 of 2477 | 25.0° | 25.0° | - | - | 0 | 0.66 | 5.4 s |
+| Cooke / Lens 3 | 1107 | 0 of 1701 | 25.0° | 25.0° | - | - | 0 | 0.68 | 2.7 s |
+| Cooke / Barrel | 8798 | 1163 of 16556 | 25.0° | 25.0° | - | - | 0 | 0.56 | 77.1 s |
+| Cooke / Lens 2 | 470 | 281 of 1131 | 25.1° | 25.3° | - | - | 0 | 0.71 | 0.4 s |
+| Cooke / Image Plane | 9780 | 6396 of 10354 | **5.3°** | 6.7° | - | - | 14560 | 0.17 | 221.0 s |
+
+Dev profile: Cooke Lens 1 6.8 s, triplet barrel 105.4 s (#2481: 6.8 s and 122.6 s).
+
+**Kill check (AK / R6): not signalled.** The roadmap's row asks whether any solid of `triplet.step`, or of the Cooke export that
+its `heal.json` keeps (Barrel, Lens 1, Lens 3), meshed alone, has a tet under 15° anywhere or fails after `read`. None does: triplet lens2 is at 22.7° (2.5° in #2481), lens3
+25.0°, Cooke Barrel 25.0° (1.9° in #2481), Cooke Lens 3 25.0°. All four triplet solids and all kept Cooke solids are above
+15° over the whole mesh. The one solid under 15° is Cooke Image Plane (5.3°, 14560 tets under 15°); `heal.json` drops it (and Lens 2), so it is
+outside the kill row. It is still a bad mesh
+(size share 0.17, 221 s): reported, not worked on here.
+
+**Course check's counts: the overlay bonds now, and neither switch signal fires.** Every triplet solid has annulus values
+(the overlay bonded), where #2481 had `-`:
+
+| Count | Value | Switch signal |
+| -- | -- | -- |
+| Tets under 15° with a vertex on an annulus | 0 (annuli minima 22.7° to 25.7°) | any: not met |
+| Overlay annulus triangles under 20° | 0 (minima 27.9° to 37.6°) | any: not met |
+
+The Cooke solids are meshed one at a time with no overlay (its assembly is Gmsh-only), so their annulus columns are `-`.
+The third signal (a change inside `rumi-mesh-surf`) is not a measurement of this run.
