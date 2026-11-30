@@ -327,3 +327,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: #2579 (the item count) also runs after CR #2574's item, if the user accepts it, because that item adds a row (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 #2580 (user): accept
 - 2026-11-30 CR #2574 (user, #2580): accept; its fix is #2583 (spec E3-06's rims as built and the fitted exception in "Pcurves") in M3, After none; #2579 runs After it.
+- 2026-11-30 #2584 (user): continue
+- 2026-11-30 course check M3 triggered (user, #2584): continue
+- 2026-11-30 headless: course check M3 continue applied mid-milestone, accepting nothing: M3 goes on with #2579; no note (row: Change a plan's course at its course check).
