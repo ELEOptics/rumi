@@ -199,17 +199,8 @@ impl Mesh {
     fn add(&mut self, t: [usize; 4]) -> usize {
         let id = self.t.len();
         self.t.push(t);
-        self.alive.push(true);
-        for v in t {
-            self.star[v].push(id);
-        }
-        for k in 0..4 {
-            let f: Vec<usize> = (0..4).filter(|&j| j != k).map(|j| t[j]).collect();
-            self.face
-                .entry(sorted3(f[0], f[1], f[2]))
-                .or_default()
-                .push(id);
-        }
+        self.alive.push(false);
+        self.revive(id);
         id
     }
 
@@ -831,5 +822,25 @@ mod tests {
         );
         assert_eq!(m.p.len(), nodes, "the node stayed");
         assert_eq!(snapshot(&m), before, "the ring's tet ids changed");
+    }
+
+    #[test]
+    fn add_indexes_a_tet_as_revive_does() {
+        // oracle: `revive`'s indexing of a removed tet, which `add` must repeat for a new one
+        let mut m = bipyramid();
+        let id = m.add([1, 2, 3, 4]);
+        assert!(m.alive[id], "the new tet is alive");
+        for v in [1, 2, 3, 4] {
+            assert!(m.star[v].contains(&id), "node {v}'s star lacks the tet");
+        }
+        assert!(m.star[0].iter().all(|&x| x != id), "node 0 is not a vertex");
+        let added = snapshot(&m);
+        m.remove(id);
+        m.revive(id);
+        assert_eq!(snapshot(&m), added, "add and revive index differently");
+        let faces = [[1, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]];
+        for f in faces {
+            assert!(m.face[&f].contains(&id), "face {f:?} lacks the tet");
+        }
     }
 }
