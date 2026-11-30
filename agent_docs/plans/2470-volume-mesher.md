@@ -183,6 +183,8 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2562] | mesh_solids refuses a boundary that is not the surface mesh (review finding 10) | comparing the triangle sets because it holds whatever `recover` did; considered reading `steiner` and `flips` (two lists to keep in step with `recover`) | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs` inline test: a boundary differing from the surface is `Failed`, the hex prism passes |  |
 | [#2563] | The scaling test of spec E4-09 (review finding 11) | forced (spec E4-09's test plan) | `crates/rumi-mesh-tet/tests/frozen.rs` | `frozen.rs`: the hex prism scaled by 2 gives nodes scaled by 2 (spec E4-09's metamorphic property). One that fails is a CR, not a changed spec |  |
 | [#2564] | improve's add calls revive (review finding 12) | `add` calling `revive` because the two index loops are identical; considered a shared helper (one more function) | `crates/rumi-mesh-tet/src/improve.rs` | none (no behaviour change); `an_undone_split_keeps_its_ring` and `frozen.rs` stay green |  |
+| [#2581] | Spec E4-09's `R6_MIN_DIHEDRAL` text as built (CR [#2553]) | forced (the user's accept on [#2570]: the bar is the acceptance test's, a mesh under it is returned) | `agent_docs/specs/E4-09-frozen-volume-mesher.md`, `crates/rumi-core/src/tolerance.rs` (comment) | none (texts) |  |
+| [#2582] | Named bounds in the overlay tests and `close`, same values; ADR-0051 (CR [#2554]) | constants in `rumi-core::tolerance` because tolerances live in one place; considered `coincident() * SIDE_MM` (12 000 times looser, rejected on [#2571]) | `crates/rumi-core/src/tolerance.rs`, `crates/rumi-mesh-inhouse/src/interface.rs`, `agent_docs/adr/0051-overlay-test-bounds-named.md` | none (no behaviour change); the existing tests stay green | [#2581] |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
 
@@ -250,6 +252,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-29 headless: backlog [#2564] into M1 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 #2570 (user): accept
 - 2026-11-30 #2571 (user): accept
+- 2026-11-30 CR [#2553] (user, [#2570]): accept, as work item [#2581]
+- 2026-11-30 CR [#2554] (user, [#2571]): accept, as work item [#2582]
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -346,3 +350,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2562]: https://github.com/ELEOptics/rumi/issues/2562
 [#2563]: https://github.com/ELEOptics/rumi/issues/2563
 [#2564]: https://github.com/ELEOptics/rumi/issues/2564
+[#2545]: https://github.com/ELEOptics/rumi/issues/2545
+[#2571]: https://github.com/ELEOptics/rumi/issues/2571
+[#2581]: https://github.com/ELEOptics/rumi/issues/2581
+[#2582]: https://github.com/ELEOptics/rumi/issues/2582
