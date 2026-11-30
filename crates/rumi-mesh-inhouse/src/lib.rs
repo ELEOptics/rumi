@@ -89,7 +89,7 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
     }
     // Every lost triangle must have exactly one neighbour (opposite directed shared edge) among the lost whose
     // quad's other diagonal is two gained triangles; each gained triangle is then used in one pair.
-    let mut used: std::collections::BTreeMap<[usize; 3], usize> = std::collections::BTreeMap::new();
+    let mut used: BTreeSet<[usize; 3]> = BTreeSet::new();
     for (i, a) in lost.iter().enumerate() {
         let mut found: Vec<[[usize; 3]; 2]> = Vec::new();
         for (j, b) in lost.iter().enumerate() {
@@ -113,11 +113,12 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
             return false;
         };
         for t in pair {
-            *used.entry(*t).or_insert(0) += 1;
+            used.insert(*t);
         }
     }
-    // A pair is found from both of its lost triangles, so each gained triangle is counted exactly twice.
-    used.len() == gained.len() && used.values().all(|&n| n == 2)
+    // `used` is a set: a pair is found from both of its lost triangles, so each gained triangle is inserted twice
+    // and counts once. Every gained triangle used means the pairs cover `gained` exactly.
+    used.len() == gained.len()
 }
 
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
@@ -537,5 +538,48 @@ mod tests {
             &[[0, 1, 4], [0, 2, 4], [0, 3, 1], [0, 3, 2]],
             &[[0, 1, 2], [0, 3, 4], [1, 4, 3], [2, 4, 3]]
         ));
+    }
+
+    /// Given the five literal lists of `the_quad_pairing_is_unique`; when their triangles are listed in reverse order
+    /// and each is rotated one corner; then `same_but_swapped_quads` gives the same five answers.
+    /// oracle: metamorphic, a triangle set has no order and a rotation keeps the winding
+    #[test]
+    fn the_quad_pairing_ignores_order() {
+        type Tris<'a> = &'a [[usize; 3]];
+        let cases: [(Tris, Tris, bool); 5] = [
+            (
+                &[[0, 1, 2], [0, 2, 3], [0, 3, 4]],
+                &[[1, 2, 3], [1, 3, 4], [1, 4, 0]],
+                false,
+            ),
+            (
+                &[[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+                &[[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 0]],
+                false,
+            ),
+            (
+                &[[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]],
+                &[[0, 1, 3], [1, 4, 3], [1, 2, 4], [2, 5, 4]],
+                true,
+            ),
+            (
+                &[[2, 0, 3], [3, 0, 4], [2, 3, 4], [4, 0, 2], [1, 2, 0]],
+                &[[1, 2, 4], [4, 0, 1], [2, 4, 3], [3, 0, 2], [0, 4, 2]],
+                false,
+            ),
+            (
+                &[[0, 1, 4], [0, 2, 4], [0, 3, 1], [0, 3, 2]],
+                &[[0, 1, 2], [0, 3, 4], [1, 4, 3], [2, 4, 3]],
+                false,
+            ),
+        ];
+        let shuffled =
+            |ts: Tris| -> Vec<[usize; 3]> { ts.iter().rev().map(|&[a, b, c]| [b, c, a]).collect() };
+        for (want, got, answer) in cases {
+            assert_eq!(
+                same_but_swapped_quads(&shuffled(want), &shuffled(got)),
+                answer
+            );
+        }
     }
 }
