@@ -264,7 +264,8 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
         let (tlo, thi) = span(t);
         (0..3).any(|k| shi[k] < tlo[k] || thi[k] < slo[k])
     };
-    // An edge of `s` separates `s` from `t`.
+    // An edge of `s` separates `s` from `t`. A triangle with no area has own sign `Zero`, so every edge separates it:
+    // it overlaps nothing.
     let separates = |s: &[Point3; 3], t: &[Point3; 3]| {
         (0..3).any(|k| {
             let (p, q, r) = (s[k], s[(k + 1) % 3], s[(k + 2) % 3]);
@@ -275,17 +276,12 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
             })
         })
     };
-    // A triangle with no area has no interior.
-    let flat = |t: &[Point3; 3]| orient3d(t[0], t[1], t[2], x) == Orientation::Zero;
     fa.tris.iter().any(|s| {
         // `prune` is a test switch: the box test must change the work, never the answer, and the
         // tests count the pairs that reach the predicates with and without it.
         let sbox = prune.then(|| span(s));
         fb.tris.iter().any(|t| {
             if sbox.as_ref().is_some_and(|b| disjoint(b, t)) {
-                return false;
-            }
-            if flat(s) || flat(t) {
                 return false;
             }
             *tested += 1;
@@ -796,6 +792,25 @@ mod tests {
                     want,
                     "dx {dx}, prune {prune}"
                 );
+            }
+        }
+    }
+
+    /// Given a triangle with no area (collinear, a repeated vertex, a point) inside an overlapping grid face; when
+    /// tested for overlap as the first or the second face, with and without the box skip; then false.
+    /// oracle: closed-form, a set of no area has no interior
+    #[test]
+    fn a_flat_triangle_overlaps_nothing() {
+        let x = pt(0.0, 0.0, 1.0);
+        let (a, b, c) = (pt(0.5, 0.5, 0.0), pt(1.5, 0.5, 0.0), pt(2.5, 0.5, 0.0));
+        for flat in [[a, b, c], [a, b, b], [a, a, a]] {
+            let mut one = grid_face(1, 0.0);
+            one.tris = vec![flat];
+            one.plane = flat;
+            for prune in [false, true] {
+                let grid = grid_face(4, 0.0);
+                assert!(!overlaps_counting(&one, &grid, x, prune, &mut 0));
+                assert!(!overlaps_counting(&grid, &one, x, prune, &mut 0));
             }
         }
     }
