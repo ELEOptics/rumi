@@ -311,7 +311,7 @@ impl Face<'_> {
 /// Anchor intervals of a lifted trim: `Curve2D::new_lifted` takes at least 32.
 const LIFT_INTERVALS: usize = 32;
 
-/// The lifted curves of one file loop (they deref as a slice) and its closing joint.
+/// The lifted curves of one file loop (they deref as a slice) and the arc of its open joints.
 #[derive(Debug)]
 pub struct LiftedLoop {
     /// The lifted curves, in loop order.
@@ -411,21 +411,20 @@ fn gap_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// The lifted curves of one file loop on a cylinder, cone, sphere or torus, in loop order (spec E3-06,
 /// "Pcurves": the period by continuity and the integer test). The first trim starts at the whole period of `u`
 /// nearest `u0` (and of a torus's `v` nearest 0), each later one where the previous ended. The loop's turns,
-/// the sum of its trims' changes in a closed direction in periods, are rounded to the nearest integer per
-/// closed direction (`u`, and a torus's `v`), and only a rounded sum outside -1, 0, +1 is
-/// [`Error::LoopNotClosed`] with the gap of the arc of the missing turns at that kind's radius. The
-/// fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], the closing joint (the larger
-/// direction's), for the widening of ADR-0045. A joint at a pole (the end of one trim and the start of the next
-/// on the axis) is the pole's own: the step in `u` between the two meridians is closed by the `Singular` trim
-/// of zero length, so it is counted into the turns before the remainder is taken (spec E3-06, "At a pole"); a
-/// joint that is open elsewhere stays in the remainder.
-/// The caller gives the pole joints: `poles[i]` is true if the joint after trim `i` (the closing joint for the
-/// last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the vertex and it lies on a known
-/// row within its own tolerance). A joint that is not stays in the remainder.
-/// The remainder is the sum over the joints that are not a pole's of the joint's own step (the next start minus
-/// the previous end, the closing joint to the nearest period) times that joint's radius (the previous trim's end),
-/// so a gap at a cone's small end is not scaled to its rim, whichever trim is listed last.
-/// [`Error::LoopNotClosed`]'s gap keeps the last trim's end radius.
+/// the sum of its trims' own changes in a closed direction in periods (the joints' steps are not in it), are
+/// rounded to the nearest integer per closed direction (`u`, and a torus's `v`), and only a rounded sum outside
+/// -1, 0, +1 is [`Error::LoopNotClosed`], with the gap of the arc of the missing turns at the last trim's end
+/// radius.
+/// The caller gives the pole joints, the one definition of a pole joint: `poles[i]` is true if the joint after trim
+/// `i` (the closing joint for the last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the
+/// vertex and it lies on a known row within its own tolerance). The step in `u` between the two meridians at a
+/// pole is closed by the `Singular` trim of zero length, so a pole joint adds nothing to the remainder (spec E3-06,
+/// "At a pole").
+/// The fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], for the widening of ADR-0045.
+/// Per closed direction it is the sum over the joints that are not a pole's of the joint's own step (the next start
+/// minus the previous end, the closing joint to the nearest period) times that joint's radius (the previous
+/// trim's end), so a gap at a cone's small end is not scaled to its rim, whichever trim is listed last; the
+/// remainder is the larger direction's sum.
 pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
@@ -2118,7 +2117,7 @@ mod tests {
     }
 
     /// Spec E3-06 "Pcurves" 2: the turn sum is rounded; a loop short of closing by 3.1e-3 mm lifts, and the
-    /// remainder (the closing joint, a signed arc length at the radius) is returned.
+    /// remainder (the open joints' arc, here the closing joint's, a signed arc length at the radius) is returned.
     #[test]
     fn a_loop_closing_within_its_tolerance_lifts() {
         let tau = std::f64::consts::TAU;

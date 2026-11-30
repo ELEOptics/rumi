@@ -5141,8 +5141,9 @@ END-ISO-10303-21;
 
     #[test]
     fn seamless_cylinder_rims_are_not_off_analytic() {
-        // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": the seamless fixture's
-        // rims are not off-analytic.
+        // oracle: spec E3-06 amendment 2 of #943, "Periodic B-spline rims": a loop of two whole rims and
+        // synthesised seams whose rims are all plain circles of constant height is lifted; the seamless
+        // fixture's rims are not off-analytic.
         let tol = IMPORT_BOOLEAN;
         let text = seamless_cylinder_step();
         let file = part21::parse(text.as_bytes()).unwrap();
