@@ -167,7 +167,10 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2531] | Spike: `improve` over the exception tets, an acute limit under 90°, and both, surface fixed, on the seven solids ([#2527], ideas 3 and 4) | a patch and a record, no production code, because ideas 3 and 4 change approved spec E4-09 and the CR needs the measured variant; considered changing the spec first (a Core change on an unmeasured guess) | `agent_docs/plans/2470-exception-trial/trial.patch`, `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (spike) | [#2530] |
 | [#2532] | Spec E4-09: axis-aligned faces within `COINCIDENT` of one plane are coplanar and projected onto it (CR [#2529]) | forced (CR [#2529], the user's `continue` on [#2527]: "the same overlay CR") | `agent_docs/specs/E4-09-frozen-volume-mesher.md` | none (spec) |  |
 | [#2533] | `interface::overlay` projects and bonds near-coplanar axis-aligned faces; `triplet.step` bonds each lens to the barrel | projecting before the overlay because every later decision then stays an exact predicate; considered tolerant tests inside the overlay (a tolerance on each topological decision, ADR-0007) | `crates/rumi-mesh-inhouse/src/interface.rs`, `crates/rumi-mesh-inhouse/README.md` | `interface.rs::tests::near_coplanar_faces_bond` and a triplet check (three bonds) | [#2532] |
-| [#2534] | Record again, as [#2481], on the bonded overlay: every solid, the annuli, the kill check and the course check's counts | [#2481]'s example rerun because its annulus columns had no value; considered only the triplet (the Cooke Barrel is a kill-row solid too) | `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (a measurement) | [#2533], [#2531] |
+| [#2539] | Spec E4-09: `improve` locks the boundary only, the exception's tets are improved like any other (CR [#2535]) | forced (CR [#2535], the user's `accept` on [#2536]) | `agent_docs/specs/E4-09-frozen-volume-mesher.md` | none (spec) | [#2531] |
+| [#2540] | `improve` works on the exception's tets, boundary nodes and triangles locked; `Improved.refined.exception` is empty (CR [#2535]) | dropping the lock in `improve` because the trial measured exactly that on seven solids and it does not depend on how the surface is faceted; considered the 85° acute limit (leaves the real 55° wedge unimproved at 19.3°) | `crates/rumi-mesh-tet/src/improve.rs`, `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-tet/tests/frozen.rs` | `frozen.rs::improve_ignores_the_exception` | [#2539] |
+| [#2541] | The record examples read `refine_frozen`'s exception, since `improve`'s is now empty | reading the frozen mesh's list because [#2534]'s columns would otherwise all print 0; considered dropping the columns (the record could not be compared with [#2481]'s) | `crates/rumi-mesh-inhouse/examples/solids.rs`, `crates/rumi-mesh-inhouse/examples/exception.rs` | none (examples are TDD-exempt, CR #38) | [#2540] |
+| [#2534] | Record again, as [#2481], on the bonded overlay: every solid, the annuli, the kill check and the course check's counts | [#2481]'s example rerun because its annulus columns had no value; considered only the triplet (the Cooke Barrel is a kill-row solid too) | `agent_docs/knowledge/14-refinement-planar-walls-study.md` | none (a measurement) | [#2533], [#2531], [#2541] |
 | [#2482] | Unskip O1, O2, O6; O2's debug wall time printed and recorded on the issue | forced (`workflow.md`, TDD) | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mesh-inhouse/tests/r6.rs` | the three tests | [#2474], [#2341], [#2475], [#2476], [#2477], [#2478], [#2479], [#2480], [#2481], [#2534] |
 
 ### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
@@ -228,6 +231,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-29 CR [#2529] (user, [#2527]): accept (`continue`'s row: "with the same overlay CR"), as work items [#2532] and [#2533]
 - 2026-11-29 headless: [#2527]'s ideas into M1 before [#2482]: 1 and 2 as [#2530], 3 and 4 as the spike [#2531] (its record carries the evidence for a CR on spec E4-09, which is the user's), the record again as [#2534]; ideas 5 and 6 only if the spike falls short, and then the user's (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-29 #2536 (user): accept
+- 2026-11-29 CR [#2535] (user, [#2536]): accept, as work items [#2539], [#2540] and [#2541]
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -298,3 +302,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2532]: https://github.com/ELEOptics/rumi/issues/2532
 [#2533]: https://github.com/ELEOptics/rumi/issues/2533
 [#2534]: https://github.com/ELEOptics/rumi/issues/2534
+[#2535]: https://github.com/ELEOptics/rumi/issues/2535
+[#2536]: https://github.com/ELEOptics/rumi/issues/2536
+[#2539]: https://github.com/ELEOptics/rumi/issues/2539
+[#2540]: https://github.com/ELEOptics/rumi/issues/2540
+[#2541]: https://github.com/ELEOptics/rumi/issues/2541
