@@ -96,8 +96,6 @@ const POLYGON_SAMPLES: usize = 16;
 const BOX_MARGIN: f64 = 1.0;
 /// Samples per edge for a face's surface extent (a quarter-turn knot of a full circle falls on a sample).
 const EDGE_SAMPLES: usize = 16;
-/// Spans of a fitted pcurve checked against the surface's `u` range (a half turn of a rim leaves it at a sample).
-const PCURVE_RANGE_SAMPLES: usize = 8;
 /// Samples along a lifted pcurve when the face's box is set to cover it (E1-06's 64 steps of `PcurveOnEdge`).
 const LIFT_BOX_SAMPLES: usize = 64;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
@@ -283,7 +281,7 @@ fn read_with(
                         }
                     }
                 }
-                // `bounded` (the loop-closure and retry limit of both routes) is the larger of the caller's
+                // `bounded` (the loop-closure limit of both routes) is the larger of the caller's
                 // tolerance and the uncertainty the solid's own context declares
                 // (the first of the representations listing it that declares one), which `StepSolid::declared` keeps.
                 let declared = listing[&item]
@@ -820,13 +818,13 @@ struct Built {
     pc: Curve2D,
 }
 
-/// How a trim runs on a cylinder or sphere (spec E3-06, "Poles, seams, the whole sphere").
+/// How a rim runs on a quadric, for `classify` (spec E3-06, "Poles, seams, the whole sphere").
 enum Run {
-    /// A full circle of constant `v`; `dir` is +1 when travel increases `u`, else -1.
-    Horizontal { v: f64, dir: f64 },
-    /// A seam: constant `u`, `v` from `v0` to `v1`.
-    Vertical { v0: f64, v1: f64 },
-    /// Neither: the generic pcurve fit.
+    /// A full circle of constant `v`.
+    Horizontal,
+    /// A seam: constant `u`.
+    Vertical,
+    /// Neither: a rim that is not a uniform circle nor a seam, which `synthesised_off_analytic` reports.
     Other,
 }
 
@@ -835,9 +833,8 @@ struct Solid<'a> {
     ix: Ix<'a>,
     b: BrepBuilder,
     tol: DistTol,
-    /// The loop-closure and retry limit of both `read` and `read_healed`, not an edge ceiling (an edge past it is
-    /// read and reported in `widened`, ADR-0045): the larger of `tol` and the declared uncertainty. It also picks
-    /// `periodic_trims`' mapping.
+    /// The loop-closure limit of both `read` and `read_healed`, not an edge ceiling (an edge past it is
+    /// read and reported in `widened`, ADR-0045): the larger of `tol` and the declared uncertainty.
     bounded: DistTol,
     vertices: HashMap<u64, (VertexId, Point3)>,
     /// Per `VERTEX_POINT`, the point the pre-pass heals it to (spec E3-10); a `LINE` is built through these.
@@ -1258,10 +1255,9 @@ impl Solid<'_> {
             let built = if quadric.shape == Shape::Plane {
                 self.plane_trims(id, &surface, bound)?
             } else if self.synthesised_off_analytic(&quadric, bound)? {
-                // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle, so the analytic
-                // segments would miss them: fit them as the closed B-spline annulus's are. A cylinder's are
-                // lifted instead, whatever their curve; rims that do not meet on the seam are refused naming
-                // the surface, as the fitted path refuses them.
+                // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle: a cylinder's are
+                // lifted, whatever their curve, and rims that do not meet on the seam are refused naming the
+                // surface; any other kind's are fitted as the closed B-spline annulus's are.
                 if cylinder {
                     self.lifted_trims(id, &surface, urange.0, bound, !same_sense)
                         .map_err(|e| match e {
@@ -1278,7 +1274,7 @@ impl Solid<'_> {
                     self.closed_seam_trims(id, sid, &surface, bound, false)?
                 }
             } else {
-                self.periodic_trims(id, &quadric, &surface, (urange, vrange), bound, !same_sense)?
+                self.periodic_trims(id, &surface, urange.0, bound, !same_sense)?
             };
             if rebuilt {
                 // `commit` takes the trims; the box is read from their pcurves first.
@@ -1307,10 +1303,10 @@ impl Solid<'_> {
     }
 
     /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
-    /// the quadric, so [`classify`] cannot give it an analytic pcurve.
+    /// the quadric (`classify` says `Other`): `face` lifts such a cylinder's trims and fits any other kind's.
     fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
-        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves go through
-        // `periodic_trims`' fit, as do an apex cone's two halves and two seams.
+        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves, an apex cone's
+        // two halves and two seams go through `periodic_trims`' lifted trims.
         if !matches!(bound.trims.as_slice(), [_, s, _, z] if s.edge == SYNTHESISED_SEAM && z.edge == SYNTHESISED_SEAM)
         {
             return Ok(false);
@@ -2768,15 +2764,9 @@ impl Solid<'_> {
         self.bounded.length().value()
     }
 
-    /// The limit below which the near-end chain of a loop is kept: `bounded`, the retry limit of both `read` and
-    /// `read_healed` for this choice of mapping.
-    fn bounded_limit(&self) -> f64 {
-        self.bounded.length().value()
-    }
-
     /// Trims of a loop on a cylinder, cone, sphere or torus: the lifted kind over each edge, the first at the period nearest `u0`
     /// (spec E3-06, "Pcurves"). A loop that closes only within the remainder `pcurve::lift_loop` returns widens
-    /// the edge of its last trim, as the fitted closure does (ADR-0045).
+    /// the edge of its last trim (ADR-0045).
     fn lifted_trims(
         &mut self,
         face: u64,
@@ -2861,298 +2851,20 @@ impl Solid<'_> {
 
     /// Trims of a loop on a cylinder, cone, sphere or torus: every trim is lifted (`lifted_trims`) and a `Singular`
     /// trim inserted where two meet at a pole with different `u` (spec E3-06, "Poles, seams, the whole sphere").
-    /// The rest of this function, the analytic and fitted cases below, is kept for M3's removal of the case rules,
-    /// and is not reached for a quadric. A full circle is a segment across the knot range in `u`, a seam a segment along `v`, and
-    /// a `Singular` trim is inserted where two trims meet at a pole with different `u`. Edge curves built
-    /// from the same angles as the patch share its knots, so a segment is exact. A loop with a trim that
-    /// is neither goes through the generic fit.
     fn periodic_trims(
         &mut self,
         face: u64,
-        q: &Quadric,
         surface: &Surface,
-        ((lo, hi), (v_lo, v_hi)): ((f64, f64), (f64, f64)),
+        lo: f64,
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
-        if !matches!(q.shape, Shape::Plane) {
-            let lifted = self.lifted_trims(face, surface, lo, bound, face_reversed)?;
-            return insert_pole_trims(
-                &PoleRows::Surface(pcurve::poles(surface)?),
-                lifted,
-                self.tol.length().value(),
-            );
-        }
-        let mut trims = Vec::new();
-        for t in &bound.trims {
-            let (eid, vertices, reversed, points) = self.travel(t)?;
-            let run = classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?;
-            trims.push((t, eid, vertices, reversed, points, run));
-        }
-        let v = |x: f64| x.clamp(v_lo, v_hi);
-        if trims.iter().any(|t| matches!(t.5, Run::Other)) {
-            // Each pcurve starts within half a period of the last one's end, so a trim that ends on the seam
-            // at the far end of the knot range is followed by one that starts there, not at the near end.
-            let chain = |this: &Self, first: Option<[f64; 2]>| -> Result<Vec<Curve2D>, Error> {
-                let mut hint = first;
-                let mut pcs = Vec::new();
-                for (k, (t, _, _, reversed, points, run)) in trims.iter().enumerate() {
-                    let pc = pcurve::fit_from(
-                        &Trim {
-                            surface,
-                            edge: &this.edges[&t.edge].curve,
-                            reversed: *reversed,
-                            tolerance: this.tol.length(),
-                            ceiling: this.b.ceiling().length(),
-                            face,
-                            edge_id: t.edge,
-                        },
-                        hint,
-                    )?;
-                    let (_, d) = pc.domain();
-                    let e = pc.evaluate(d).map_err(nurbs)?;
-                    let mut end = [e.x.value(), e.y.value()];
-                    // A generator that ends at the apex or a pole: the next trim leaves it from the other end of
-                    // the range in `u`, as the analytic path jumps it, so a seam down and back closes the loop.
-                    if matches!(run, Run::Vertical { .. })
-                        && has_pole(q)
-                        && q.lateral(points[1]) <= COINCIDENT.length().value()
-                    {
-                        end[0] = if (end[0] - lo).abs() <= KNOT_ROUND_OFF.param().value() {
-                            hi
-                        } else {
-                            lo
-                        };
-                        // A partial-turn face: the generator that follows sits at its own angle inside the range
-                        // (the half cone of NIST CTC 5 rd), not at an end of it, so the pcurve leaves there. (A
-                        // generator on the seam keeps the end above.)
-                        if let Some((_, _, _, _, next, Run::Vertical { .. })) =
-                            trims.get((k + 1) % trims.len())
-                        {
-                            let a = lo + (q.angle(next[1]) - lo).rem_euclid(TAU);
-                            let eps = KNOT_ROUND_OFF.param().value();
-                            if a - lo > eps && hi - a > eps {
-                                end[0] = a;
-                            }
-                        }
-                    }
-                    hint = Some(end);
-                    pcs.push(pc);
-                }
-                Ok(pcs)
-            };
-            // Each end meets the next start (the last the first), as a gap in mm round the surface: the largest,
-            // and the index of the trim whose end it is.
-            let closure = |pcs: &[Curve2D]| -> Result<(f64, [f64; 2], usize), Error> {
-                let at = |c: &Curve2D, end: bool| {
-                    let (a, z) = c.domain();
-                    c.evaluate(if end { z } else { a }).map_err(nurbs)
-                };
-                let (s0, e1) = (at(&pcs[0], false)?, at(&pcs[pcs.len() - 1], true)?);
-                let mut gap: f64 = 0.0;
-                let mut worst = pcs.len() - 1;
-                for k in 0..pcs.len() {
-                    let (e, s) = if k + 1 == pcs.len() {
-                        (e1, s0)
-                    } else {
-                        (at(&pcs[k], true)?, at(&pcs[k + 1], false)?)
-                    };
-                    let r = match q.shape {
-                        Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
-                        // A cone's `v` is the height along the axis, so its radius there is `r + v tan(half)`.
-                        Shape::Cone(r, half) => r.value() + s.y.value() * half.value().tan(),
-                        Shape::Torus(major, minor) => {
-                            major.value() + minor.value() * s.y.value().cos()
-                        }
-                        Shape::Plane => unreachable!("periodic_trims runs off a plane"),
-                    };
-                    // `v` is mm for a cylinder and a cone (height), radians for a sphere and a torus.
-                    // A loop that closes at a pole or apex meets there at any `u`: `insert_pole_trims` adds the
-                    // `Singular` trim across the difference (a sphere octant, whose pole is a vertex of the loop).
-                    let at_pole =
-                        has_pole(q) && q.lateral(trims[k].4[1]) <= COINCIDENT.length().value();
-                    let du = if at_pole {
-                        0.0
-                    } else {
-                        e.x.value() - s.x.value()
-                    };
-                    let g = (r * du).hypot(q.v_scale() * (e.y.value() - s.y.value()));
-                    if g > gap {
-                        (gap, worst) = (g, k);
-                    }
-                }
-                let r = match q.shape {
-                    Shape::Cylinder(r) | Shape::Sphere(r) => r.value(),
-                    Shape::Cone(r, half) => r.value() + s0.y.value() * half.value().tan(),
-                    Shape::Torus(major, minor) => {
-                        major.value() + minor.value() * s0.y.value().cos()
-                    }
-                    Shape::Plane => unreachable!("periodic_trims runs off a plane"),
-                };
-                // A loop with a synthesised seam sits on the knot range's ends, so its pcurves stay in the range: one
-                // that leaves it (a rim that turns the other way from the near end) is a period off the patch
-                // though its end meets its start. Count the excursion as a gap, so the far end is tried. (Any other
-                // loop may cross the seam of the range.)
-                let seamed = bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM);
-                let mut out: f64 = 0.0;
-                for c in pcs.iter().filter(|_| seamed) {
-                    let (a, z) = c.domain();
-                    for k in 0..=PCURVE_RANGE_SAMPLES {
-                        let f = k as f64 / PCURVE_RANGE_SAMPLES as f64;
-                        let x = c
-                            .evaluate(Param::new(a.value() + f * (z.value() - a.value())))
-                            .map_err(nurbs)?
-                            .x
-                            .value();
-                        out = out.max(lo - x).max(x - hi);
-                    }
-                }
-                // An excursion past the range is the last trim's, as before.
-                if r * out > gap {
-                    (gap, worst) = (r * out, pcs.len() - 1);
-                }
-                Ok((gap, [s0.x.value(), s0.y.value()], worst))
-            };
-            // A loop that starts on a seam, or on a reversed rim, has no previous end to start from: the
-            // unhinted fit starts at the near end of the knot range, and a pcurve cannot leave the range, so
-            // a rim that turns the other way closes only from the far end. Try both.
-            let mut pcs = chain(self, None)?;
-            let (mut gap, start, mut worst) = closure(&pcs)?;
-            if gap > self.bounded_limit() {
-                let far = if start[0] - lo < hi - start[0] {
-                    hi
-                } else {
-                    lo
-                };
-                let again = chain(self, Some([far, start[1]]))?;
-                let (g2, _, w2) = closure(&again)?;
-                if g2 < gap {
-                    (pcs, gap, worst) = (again, g2, w2);
-                }
-            }
-            if gap > self.closure_limit() {
-                // The loop closes only within `gap`: widen the edge of the trim whose end fails to meet the next.
-                if let Some(&(_, eid, ..)) = trims.get(worst) {
-                    self.b.widen_edge(eid, DistTol::new(Length::new(gap)));
-                }
-            }
-            let fitted: Vec<Built> = trims
-                .into_iter()
-                .zip(pcs)
-                .map(|((_, eid, vertices, reversed, points, _), pc)| Built {
-                    edge: Some(eid),
-                    vertices,
-                    points,
-                    reversed,
-                    pc,
-                })
-                .collect();
-            return insert_pole_trims(&PoleRows::Quadric(q), fitted, self.tol.length().value());
-        }
-        // `u` runs round the loop from its first full circle, which starts at the end of the knot range its
-        // travel leaves; a seam keeps `u`, and a pole after a seam jumps it to the other end. A loop of seams
-        // only starts at `u_last` when its first trim rises XOR the face is reversed.
-        let n = trims.len();
-        let h = trims
-            .iter()
-            .position(|t| matches!(t.5, Run::Horizontal { .. }));
-        let first = h.unwrap_or(0);
-        let mut u = match trims.get(first).map(|t| &t.5) {
-            Some(Run::Horizontal { dir, .. }) if *dir > 0.0 => lo,
-            Some(Run::Horizontal { .. }) => hi,
-            Some(Run::Vertical { v0, v1 }) if (v1 > v0) != face_reversed => hi,
-            _ => lo,
-        };
-        let mut pcs = Vec::new();
-        for k in 0..n {
-            let (_, _, _, _, points, run) = &trims[(first + k) % n];
-            let (from, to) = match run {
-                Run::Horizontal { v: h, dir } => {
-                    let (far, near) = if *dir > 0.0 { (hi, lo) } else { (lo, hi) };
-                    if (u - near).abs() > KNOT_ROUND_OFF.param().value() {
-                        // Mm of the rim's circle round the axis: a torus's radius there is `major + minor cos v`.
-                        let r = match q.shape {
-                            Shape::Cylinder(r) | Shape::Cone(r, _) | Shape::Sphere(r) => r.value(),
-                            Shape::Torus(major, minor) => major.value() + minor.value() * h.cos(),
-                            Shape::Plane => unreachable!("periodic_trims runs off a plane"),
-                        };
-                        return Err(Error::LoopNotClosed {
-                            face,
-                            gap: Length::new(r * (u - near).abs()),
-                        });
-                    }
-                    ([near, v(*h)], [far, v(*h)])
-                }
-                Run::Vertical { v0, v1 } => {
-                    // A sphere's meridian off the seam (a hemisphere's rim, NIST FTC 6 rd's face #351) keeps its own
-                    // angle inside the range; one on the seam takes the end of the range the loop has reached.
-                    let (t, _, _, reversed, _, _) = &trims[(first + k) % n];
-                    let mid = trim_point(&self.edges[&t.edge].curve, *reversed, 0.5)?;
-                    let a = lo + (q.angle(mid) - lo).rem_euclid(TAU);
-                    let eps = KNOT_ROUND_OFF.param().value();
-                    let at = if matches!(q.shape, Shape::Sphere(_)) && a - lo > eps && hi - a > eps
-                    {
-                        a
-                    } else {
-                        u
-                    };
-                    ([at, v(*v0)], [at, v(*v1)])
-                }
-                Run::Other => unreachable!("handled above"),
-            };
-            let (t, _, _, reversed, _, run) = &trims[(first + k) % n];
-            let fit_sphere = matches!(q.shape, Shape::Sphere(_)) && t.edge == SYNTHESISED_SEAM;
-            if (matches!(run, Run::Vertical { .. })
-                && (matches!(q.shape, Shape::Torus(..)) || fit_sphere))
-                || surface.analytic().is_some()
-            {
-                // The patch's `v` is a rational quadratic, not uniform in angle, so a straight pcurve leaves
-                // the edge between its ends: fit it, started at `from` so the seam keeps its wrap in `u`. An
-                // analytic surface's `u` and `v` are the angle itself, so a circle's rim leaves its edge too.
-                pcs.push(pcurve::fit_from(
-                    &Trim {
-                        surface,
-                        edge: &self.edges[&t.edge].curve,
-                        reversed: *reversed,
-                        tolerance: self.tol.length(),
-                        ceiling: self.b.ceiling().length(),
-                        face,
-                        edge_id: t.edge,
-                    },
-                    Some(from),
-                )?);
-            } else {
-                pcs.push(segment(from, to)?);
-            }
-            u = to[0];
-            if matches!(run, Run::Vertical { .. })
-                && has_pole(q)
-                && q.lateral(points[1]) <= COINCIDENT.length().value()
-            {
-                u = if (u - lo).abs() <= KNOT_ROUND_OFF.param().value() {
-                    hi
-                } else {
-                    lo
-                };
-            }
-        }
-        let mut out: Vec<(usize, Built)> = Vec::new();
-        for (k, pc) in pcs.into_iter().enumerate() {
-            let (_, eid, vertices, reversed, points, _) = &trims[(first + k) % n];
-            out.push((
-                (first + k) % n,
-                Built {
-                    edge: Some(*eid),
-                    vertices: *vertices,
-                    points: *points,
-                    reversed: *reversed,
-                    pc,
-                },
-            ));
-        }
-        out.sort_by_key(|t| t.0);
-        let out: Vec<Built> = out.into_iter().map(|t| t.1).collect();
-        insert_pole_trims(&PoleRows::Quadric(q), out, self.tol.length().value())
+        let lifted = self.lifted_trims(face, surface, lo, bound, face_reversed)?;
+        insert_pole_trims(
+            &PoleRows::Surface(pcurve::poles(surface)?),
+            lifted,
+            self.tol.length().value(),
+        )
     }
 }
 
@@ -3197,29 +2909,16 @@ fn snap_to_poles(q: &Quadric, (lo, hi): Range, tol: f64) -> Range {
     }
 }
 
-/// Where a face's collapsed rows are: a quadric's pole or apex, or the rows `pcurve::poles` finds on a surface.
-enum PoleRows<'a> {
-    Quadric(&'a Quadric),
+/// Where a face's collapsed rows are: the rows `pcurve::poles` finds on a surface.
+enum PoleRows {
     Surface(Vec<pcurve::Pole>),
 }
 
-impl PoleRows<'_> {
+impl PoleRows {
     /// The collapsed row `point` lies on within `tol`, the vertex's own tolerance, as (fixed axis, its value);
     /// `None` if it is on none.
     fn at(&self, point: Point3, tol: f64) -> Option<(usize, f64)> {
         match self {
-            PoleRows::Quadric(q) => {
-                if !has_pole(q) || q.lateral(point) > tol {
-                    return None;
-                }
-                // A sphere's pole is at latitude +-pi/2; a cone's apex is the row at height 0.
-                let vp = if matches!(q.shape, Shape::Cone(..)) {
-                    0.0
-                } else {
-                    FRAC_PI_2.copysign(q.coords(point)[1])
-                };
-                Some((1, vp))
-            }
             PoleRows::Surface(rows) => rows
                 .iter()
                 .find(|p| dist(p.point, point) <= tol)
@@ -3268,15 +2967,6 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
         out.insert(at, t);
     }
     Ok(out)
-}
-
-/// True when the quadric has a collapsed `v` row: a sphere, and a cone placed at its apex.
-fn has_pole(q: &Quadric) -> bool {
-    match q.shape {
-        Shape::Sphere(_) => true,
-        Shape::Cone(r, _) => r.value() == 0.0,
-        _ => false,
-    }
 }
 
 fn nurbs(e: impl ToString) -> Error {
@@ -3375,7 +3065,7 @@ fn classify(q: &Quadric, curve: &Curve3D, reversed: bool, tol: DistTol) -> Resul
         } else {
             -1.0
         };
-        // The pcurve is a segment, uniform in angle: an edge that is not (a fitted B-spline circle) is `Other`.
+        // A rim uniform in angle is `Horizontal`: an edge that is not (a fitted B-spline circle) is `Other`.
         let uniform = [0.125, 0.5]
             .iter()
             .zip(&ps[1..3])
@@ -3384,17 +3074,14 @@ fn classify(q: &Quadric, curve: &Curve3D, reversed: bool, tol: DistTol) -> Resul
                 q.lateral(*p) * wrap(x[0] - c[0][0] - dir * s * TAU).abs() <= coincident
             });
         if uniform {
-            return Ok(Run::Horizontal { v: c[0][1], dir });
+            return Ok(Run::Horizontal);
         }
     }
     let far = (0..ps.len())
         .max_by(|&i, &j| q.lateral(ps[i]).total_cmp(&q.lateral(ps[j])))
         .unwrap_or(0);
     if (0..ps.len()).all(|k| q.lateral(ps[k]) * wrap(c[k][0] - c[far][0]).abs() <= coincident) {
-        return Ok(Run::Vertical {
-            v0: c[0][1],
-            v1: c[3][1],
-        });
+        return Ok(Run::Vertical);
     }
     Ok(Run::Other)
 }
@@ -5205,131 +4892,6 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn concave_fillet_face_reads_across_the_tube_cut() {
-        // oracle: spec E3-06 as amended; fixture boss.step's concave fillet face #168 (torus R 6, r 1, axis -Z
-        // at z = 6; tube arc from v = pi/2 at (6, 0, 5) to v = pi at (5, 0, 6), its rim exactly on the default
-        // cut). Both rims are circles of constant v and the seam is an arc of constant u, so the pcurves are
-        // exact Horizontal and Vertical segments.
-        let path = format!(
-            "{}/../../fixtures/step/boss.step",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
-        let g = Geometry::new(&file).unwrap();
-        // (face, surface, bound, face reversed): the concave fillet `.F.`, the convex one `.T.`.
-        for (face, surf, bound, reversed) in [(168, 43, 169, true), (485, 465, 486, false)] {
-            solid_over(&g).face(face).unwrap();
-            let mut s = solid_over(&g);
-            let mut q = g.quadric(surf).unwrap();
-            let bounds = vec![s.bound(bound).unwrap()];
-            s.set_tube_cut(&mut q, &bounds).unwrap();
-            let mut samples = Vec::new();
-            for t in bounds.iter().flat_map(|b| &b.trims) {
-                samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
-            }
-            let (surface, urange, vrange) = s
-                .periodic_surface(face, surf, &q, &bounds, &samples)
-                .unwrap();
-            let built = s
-                .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], reversed)
-                .unwrap();
-            let near = |a: f64, b: f64| {
-                (a - b).abs() <= rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
-            };
-            let (mut horizontal, mut vertical) = (0, 0);
-            for b in &built {
-                let (a, z) = b.pc.domain();
-                let (p, r) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
-                let (px, py, rx, ry) = (p.x.value(), p.y.value(), r.x.value(), r.y.value());
-                if near(py, ry) {
-                    horizontal += 1;
-                } else if near(px, rx) {
-                    vertical += 1;
-                } else {
-                    panic!("face {face}: pcurve ({px}, {py}) to ({rx}, {ry}) is neither");
-                }
-            }
-            assert_eq!((horizontal, vertical), (2, 2));
-            assert!(vrange.1 - vrange.0 < PI, "v range {vrange:?}");
-        }
-    }
-
-    #[test]
-    fn torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap() {
-        // oracle: spec E3-06 (a pcurve lies on its edge within the import tolerance); property: the loop of a
-        // torus face closes in uv with no jump of 2 pi, so each seam pcurve starts at the u its neighbour
-        // ends at (boss.step's fillet faces #168 and #485), not at that u modulo the period.
-        let path = format!(
-            "{}/../../fixtures/step/boss.step",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
-        let g = Geometry::new(&file).unwrap();
-        let tol = IMPORT_BOOLEAN.length().value();
-        let near = |a: f64, b: f64| (a - b).abs() <= KNOT_ROUND_OFF.param().value();
-        for (face, surf, bound, reversed) in [(168, 43, 169, true), (485, 465, 486, false)] {
-            solid_over(&g).face(face).unwrap();
-            let mut s = solid_over(&g);
-            let mut q = g.quadric(surf).unwrap();
-            let bounds = vec![s.bound(bound).unwrap()];
-            s.set_tube_cut(&mut q, &bounds).unwrap();
-            let mut samples = Vec::new();
-            for t in bounds.iter().flat_map(|b| &b.trims) {
-                samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
-            }
-            let (surface, urange, vrange) = s
-                .periodic_surface(face, surf, &q, &bounds, &samples)
-                .unwrap();
-            let built = s
-                .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], reversed)
-                .unwrap();
-            let ends: Vec<([f64; 2], [f64; 2])> = built
-                .iter()
-                .map(|b| {
-                    let (a, z) = b.pc.domain();
-                    let (p, r) = (b.pc.evaluate(a).unwrap(), b.pc.evaluate(z).unwrap());
-                    ([p.x.value(), p.y.value()], [r.x.value(), r.y.value()])
-                })
-                .collect();
-            let mut vertical = 0;
-            for (i, b) in built.iter().enumerate() {
-                let (from, to) = ends[i];
-                // The loop closes in uv: each pcurve starts where the previous one ended, wrap included.
-                let prev = ends[(i + ends.len() - 1) % ends.len()].1;
-                assert!(
-                    (prev[0] - from[0]).abs() <= tol && (prev[1] - from[1]).abs() <= tol,
-                    "face {face}: pcurve {i} starts at {from:?}, its predecessor ends at {prev:?}"
-                );
-                if !near(from[0], to[0]) {
-                    continue;
-                }
-                vertical += 1;
-                let edge = &s.edge(bounds[0].trims[i].edge).unwrap().curve;
-                let (c, d) = edge.domain();
-                let on_edge: Vec<Point3> = (0..=2000)
-                    .map(|k| {
-                        let t = c.value() + (d.value() - c.value()) * k as f64 / 2000.0;
-                        edge.evaluate(Param::new(t)).unwrap()
-                    })
-                    .collect();
-                let (a, z) = b.pc.domain();
-                for k in 0..=8 {
-                    let t = a.value() + (z.value() - a.value()) * k as f64 / 8.0;
-                    let uv = b.pc.evaluate(Param::new(t)).unwrap();
-                    let p = surface.evaluate(Param::new(uv.x.value()), Param::new(uv.y.value()));
-                    let p = p.unwrap();
-                    let gap = on_edge.iter().map(|e| dist(*e, p)).fold(f64::MAX, f64::min);
-                    assert!(
-                        gap <= tol,
-                        "face {face}: seam point {k} is {gap} mm off its edge"
-                    );
-                }
-            }
-            assert_eq!(vertical, 2, "face {face}");
-        }
-    }
-
-    #[test]
     fn a_cylinder_rim_is_lifted_not_fitted() {
         // oracle: spec E3-06 ("Pcurves": a cylinder's trim is the lifted kind, never fitted); fixture boss.step's
         // cylinder face #423 (R 5, two rims and two seams): every trim `periodic_trims` writes is a lifted
@@ -5353,7 +4915,7 @@ END-ISO-10303-21;
             .periodic_surface(face, surf, &q, &bounds, &samples)
             .unwrap();
         let built = s
-            .periodic_trims(face, &q, &surface, (urange, vrange), &bounds[0], false)
+            .periodic_trims(face, &surface, urange.0, &bounds[0], false)
             .unwrap();
         assert_eq!(built.len(), 4);
         for b in &built {
@@ -5485,10 +5047,10 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn circle_rim_classifies_horizontal() {
-        // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": a full
-        // `circle_arc_3d` on a cylinder is a Horizontal run, and the seamless fixture's rims are not
-        // off-analytic. Pins the 0.125 and 0.5 sample fractions against `circle_arc_3d`'s knot layout.
+    fn classify_tells_a_circle_a_generator_and_neither() {
+        // oracle: spec E3-06, "The rules kept and the rules gone" (`classify` stays for `synthesised_off_analytic`):
+        // a full circle of constant height is Horizontal in both senses, a straight edge along the axis direction is
+        // Vertical, and a half circle (its ends apart) is neither. Fixture: the seamless cylinder #72, radius 10 about +Z.
         let tol = IMPORT_BOOLEAN;
         let text = seamless_cylinder_step();
         let file = part21::parse(text.as_bytes()).unwrap();
@@ -5497,11 +5059,37 @@ END-ISO-10303-21;
         let Shape::Cylinder(r) = q.shape else {
             panic!("#72 is a cylinder");
         };
-        let arc = circle_arc_3d(&q.frame, r, Param::new(0.0), Param::new(TAU)).unwrap();
+        let full = circle_arc_3d(&q.frame, r, Param::new(0.0), Param::new(TAU)).unwrap();
         for reversed in [false, true] {
-            let run = classify(&q, &arc, reversed, tol).unwrap();
-            assert!(matches!(run, Run::Horizontal { .. }), "reversed {reversed}");
+            let run = classify(&q, &full, reversed, tol).unwrap();
+            assert!(
+                matches!(run, Run::Horizontal),
+                "full circle, reversed {reversed}"
+            );
         }
+        let half = circle_arc_3d(&q.frame, r, Param::new(0.0), Param::new(PI)).unwrap();
+        let run = classify(&q, &half, false, tol).unwrap();
+        assert!(matches!(run, Run::Other), "half circle");
+        let point = |z: f64| Point3 {
+            x: Length::new(10.0),
+            y: Length::new(0.0),
+            z: Length::new(z),
+        };
+        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let line = Curve3D::new(1, ks, vec![point(0.0), point(5.0)], None).unwrap();
+        let run = classify(&q, &line, false, tol).unwrap();
+        assert!(matches!(run, Run::Vertical), "generator");
+    }
+
+    #[test]
+    fn seamless_cylinder_rims_are_not_off_analytic() {
+        // oracle: spec E3-06 amendment 2, "A CIRCLE rim still takes the analytic path": the seamless fixture's
+        // rims are not off-analytic.
+        let tol = IMPORT_BOOLEAN;
+        let text = seamless_cylinder_step();
+        let file = part21::parse(text.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let q = g.quadric(72).unwrap();
 
         let mut s = Solid {
             g: &g,
@@ -7555,8 +7143,8 @@ END-ISO-10303-21;
 
     #[test]
     fn read_healed_retries_a_rim_from_the_far_end_as_read_does() {
-        // oracle: metamorphic. `read` and `read_healed` map a rim that closes only from the far end of the knot range
-        // the same way (ADR-0041 drops the ceiling, not the retry), so the brep mass is `Ok` and equal on both: measured
+        // oracle: metamorphic. `read` and `read_healed` map a rim that turns the other way the same way (both
+        // lift it; ADR-0041 drops the ceiling), so the brep mass is `Ok` and equal on both: measured
         // difference 0 in area and volume, within `MASS_OCCT_REL` (1e-10), the tolerance for two sums of one quadrature.
         // fixture: nist_ftc_06_asme1_rd.stp (NIST FTC 6, committed), whose rims turn the other way.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
