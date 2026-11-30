@@ -273,3 +273,63 @@ fn improve_ignores_the_exception() {
         assert_eq!(m.nodes[v], before.mesh.nodes[v], "boundary node {v} moved");
     }
 }
+
+#[test]
+fn scaling_the_hex_prism_by_2_scales_the_nodes_by_2() {
+    // oracle: metamorphic spec E4-09 (a uniform scaling of the input by 2 scales the outputs' nodes by 2: the hex
+    // prism's sized surface at 5 mm, and the same surface scaled to 10 mm)
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("hex_prism reads");
+    let params = Params {
+        sizing: Some(Sizing {
+            max_edge: Length::new(5.0),
+            min_angle: Angle::new(20f64.to_radians()),
+        }),
+        ..Params::default()
+    };
+    let brep = &model.solids[0].brep;
+    let small = mesh(brep, brep.solid_ids().next().unwrap(), &params).expect("surface meshes");
+    // A scale by 2 is exact in f64.
+    let mut big = small.clone();
+    for p in &mut big.nodes {
+        *p = Point3 {
+            x: Length::new(p.x.value() * 2.0),
+            y: Length::new(p.y.value() * 2.0),
+            z: Length::new(p.z.value() * 2.0),
+        };
+    }
+
+    let same_doubled = |stage: &str, ma: &rumi_mesh::VolumeMesh, mb: &rumi_mesh::VolumeMesh| {
+        assert_eq!(
+            ma.nodes.len(),
+            mb.nodes.len(),
+            "{stage}: the node counts differ"
+        );
+        for (i, (p, q)) in ma.nodes.iter().zip(&mb.nodes).enumerate() {
+            let doubled = [p.x, p.y, p.z].map(|c| c.value() * 2.0);
+            assert_eq!(
+                [q.x.value(), q.y.value(), q.z.value()].map(f64::to_bits),
+                doubled.map(f64::to_bits),
+                "{stage}: node {i} is not the doubled node"
+            );
+        }
+        assert_eq!(ma.tets, mb.tets, "{stage}: the tets differ");
+        assert_eq!(ma.boundary, mb.boundary, "{stage}: the boundary differs");
+    };
+    let run = |s: &rumi_mesh::SurfaceMesh| {
+        let recovered = recover(s, &[]).expect("recovers");
+        refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, NODE_CAP).expect("refines frozen")
+    };
+    let (a, b) = (run(&small), run(&big));
+    same_doubled("refine_frozen", &a.refined.mesh, &b.refined.mesh);
+    let ia = improve(&a.refined, NODE_CAP).expect("improves");
+    let ib = improve(&b.refined, NODE_CAP).expect("improves");
+    same_doubled("improve", &ia.refined.mesh, &ib.refined.mesh);
+    // `Ops` has no `PartialEq` (src is outside this item's files): its fields are counts, so `Debug` compares them.
+    assert_eq!(
+        format!("{:?}", ia.ops),
+        format!("{:?}", ib.ops),
+        "the improve op counts differ"
+    );
+}
