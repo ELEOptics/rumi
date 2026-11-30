@@ -9,7 +9,7 @@ use rumi_core::tolerance::DistTol;
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
-use rumi_mesh::{VolumeMesh, write_vtk};
+use rumi_mesh::{SurfaceMesh, VolumeMesh, write_vtk};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
 use rumi_step::StepModel;
@@ -39,13 +39,82 @@ fn tet_error(e: TetError) -> Error {
     }
 }
 
+/// The sized surface mesh of `solid` (`spec.max_edge`, minimum angle 20 degrees).
+fn sized_surface(solid: &rumi_step::StepSolid, spec: &Spec) -> Result<SurfaceMesh, Error> {
+    let id = solid.brep.solid_ids().next().ok_or(Error::Failed {
+        what: "inhouse",
+        detail: "the solid has no shell".into(),
+    })?;
+    let params = Params {
+        sizing: Some(Sizing {
+            max_edge: spec.max_edge,
+            min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
+        }),
+        ..Params::default()
+    };
+    rumi_mesh_surf::mesh(&solid.brep, id, &params)
+}
+
+/// The bits of a node's coordinates, to compare nodes exactly.
+fn node_bits(p: &rumi_core::units::Point3) -> [u64; 3] {
+    [
+        p.x.value().to_bits(),
+        p.y.value().to_bits(),
+        p.z.value().to_bits(),
+    ]
+}
+
+/// A triangle's corners rotated to start at the smallest id, so the winding is kept and the rotation is not.
+fn canonical(t: [usize; 3]) -> [usize; 3] {
+    let k = (0..3).min_by_key(|&i| t[i]).unwrap_or(0);
+    [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
+}
+
+/// Refuses a volume mesh whose boundary is not the surface mesh: its first `surface.nodes.len()` nodes are the
+/// surface's, bit for bit (so a later merge by node id holds), and every face tag has the same triangles, with
+/// the same winding. Steiner points and boundary flips of `recover` show up here.
+fn check_boundary(surface: &SurfaceMesh, mesh: &VolumeMesh) -> Result<(), Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "boundary",
+        detail,
+    };
+    let n = surface.nodes.len();
+    if mesh.nodes.len() < n
+        || surface
+            .nodes
+            .iter()
+            .zip(&mesh.nodes)
+            .any(|(a, b)| node_bits(a) != node_bits(b))
+    {
+        return Err(fail(
+            "the volume mesh's first nodes are not the surface mesh's".into(),
+        ));
+    }
+    let sorted = |m: &std::collections::BTreeMap<String, Vec<[usize; 3]>>| {
+        m.iter()
+            .map(|(tag, ts)| {
+                let mut ts: Vec<[usize; 3]> = ts.iter().map(|&t| canonical(t)).collect();
+                ts.sort_unstable();
+                (tag.clone(), ts)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    if sorted(&surface.boundary) != sorted(&mesh.boundary) {
+        return Err(fail(
+            "the volume mesh's boundary triangles are not the surface mesh's".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Meshes the one solid of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
 /// `recover`, `refine_frozen`, `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags are the surface mesh's (`brep:<i>`, ADR-0032).
 ///
 /// # Errors
 /// `Error::NotImplemented` for more than one solid; `Error::Failed` for no solid, a failing stage (`what`
-/// `mesh-surf` stages as they come, `mesh-tet`), or a mesh that fails a check (`invalid mesh`).
+/// `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the surface mesh (`boundary`: other
+/// nodes first, or other triangles per tag), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solid = match model.solids.as_slice() {
         [one] => one,
@@ -61,24 +130,14 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
             });
         }
     };
-    let id = solid.brep.solid_ids().next().ok_or(Error::Failed {
-        what: "inhouse",
-        detail: "the solid has no shell".into(),
-    })?;
-    let params = Params {
-        sizing: Some(Sizing {
-            max_edge: spec.max_edge,
-            min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
-        }),
-        ..Params::default()
-    };
-    let surface = rumi_mesh_surf::mesh(&solid.brep, id, &params)?;
+    let surface = sized_surface(solid, spec)?;
     let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let recovered = recover(&surface, &[]).map_err(tet_error)?;
     let frozen = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, max_nodes).map_err(tet_error)?;
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![solid.product.clone(); mesh.tets.len()];
+    check_boundary(&surface, &mesh)?;
     let report = mesh.validate();
     if !report.is_pass() || !Check::ALL.iter().all(|c| report.ran().contains(c)) {
         return Err(Error::Failed {
@@ -229,5 +288,49 @@ mod tests {
                 other => panic!("expected sidecar, got {other:?}"),
             }
         }
+    }
+
+    /// Given the hex prism's surface and its volume mesh; when the boundary is compared; then the mesh passes, and
+    /// a moved node (one bit), a node added first, a triangle of another tag or a reversed winding is `Failed`.
+    /// oracle: metamorphic a boundary edited from the passing one differs from the surface
+    #[test]
+    fn a_boundary_that_is_not_the_surface_is_failed() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
+        let mesh = mesh_solids(&model, &hex_spec()).unwrap();
+        check_boundary(&surface, &mesh).expect("the hex prism's boundary is its surface");
+
+        let failed = |m: &VolumeMesh| match check_boundary(&surface, m) {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        };
+        let mut moved = mesh.clone();
+        let x = moved.nodes[0].x.value();
+        moved.nodes[0].x = rumi_core::Length::new(f64::from_bits(x.to_bits() ^ 1));
+        failed(&moved);
+
+        let mut shifted = mesh.clone();
+        shifted.nodes.remove(0);
+        failed(&shifted);
+
+        let mut retagged = mesh.clone();
+        let mut tags = retagged.boundary.keys().cloned();
+        let (a, b) = (tags.next().unwrap(), tags.next().unwrap());
+        let t = retagged.boundary.get_mut(&a).unwrap().pop().unwrap();
+        retagged.boundary.get_mut(&b).unwrap().push(t);
+        failed(&retagged);
+
+        let mut reversed = mesh.clone();
+        let t = &mut reversed.boundary.values_mut().next().unwrap()[0];
+        t.swap(1, 2);
+        failed(&reversed);
     }
 }
