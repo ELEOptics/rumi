@@ -832,6 +832,16 @@ fn carved(d: &Driver) -> Result<VolumeMesh, TetError> {
     })
 }
 
+/// The debug `rumi-validate` hook, run once per public call on the mesh it returns.
+#[cfg(debug_assertions)]
+fn debug_check(mesh: &VolumeMesh) {
+    use rumi_validate::Validate;
+    let report = mesh.validate();
+    assert!(report.is_pass(), "refined mesh check: {report}");
+    let delaunay = rumi_validate::constrained_delaunay(mesh);
+    assert!(delaunay.is_pass(), "refined mesh not Delaunay: {delaunay}");
+}
+
 /// What `refine_frozen` returns (spec E4-09): the refined mesh, the boundary the driver received and what it counted.
 #[derive(Debug, Clone)]
 pub struct Frozen {
@@ -894,6 +904,8 @@ pub fn refine_frozen(
         .map(|(i, _)| i)
         .collect();
     let (refused, coincident) = (alive(&d.refused), alive(&d.coincident));
+    #[cfg(debug_assertions)]
+    debug_check(&mesh);
     Ok(Frozen {
         refined: Refined {
             steiner: d.steiner.clone(),
@@ -949,13 +961,7 @@ pub fn refine(
         .map(|(i, _)| i)
         .collect();
     #[cfg(debug_assertions)]
-    {
-        use rumi_validate::Validate;
-        let report = mesh.validate();
-        assert!(report.is_pass(), "refined mesh check: {report}");
-        let delaunay = rumi_validate::constrained_delaunay(&mesh);
-        assert!(delaunay.is_pass(), "refined mesh not Delaunay: {delaunay}");
-    }
+    debug_check(&mesh);
     Ok(Refined {
         mesh,
         steiner: d.steiner,
@@ -1040,6 +1046,28 @@ mod tests {
     /// The box `x` by `y` by `z` mm at the origin, a tag to each face: every dihedral is 90 degrees.
     fn box_of(x: f64, y: f64, z: f64) -> SurfaceMesh {
         prism_of(&[(0., 0.), (x, 0.), (x, y), (0., y)], z)
+    }
+
+    // oracle: rumi-validate the debug hook accepts the refined box, which `refine` returns checked, and panics with
+    // "refined mesh check" once one tet's orientation is inverted
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_check_accepts_a_valid_mesh_and_rejects_an_inverted_tet() {
+        let r = recover(&box_of(10., 10., 10.), &[]).expect("the box recovers");
+        let mesh = refine(&r, DEFAULT_RADIUS_EDGE, None, 10_000)
+            .expect("it refines")
+            .mesh;
+        debug_check(&mesh);
+        let mut bad = mesh;
+        bad.tets[0].swap(0, 1);
+        let caught = std::panic::catch_unwind(|| debug_check(&bad));
+        let msg = caught.expect_err("an inverted tet must panic");
+        let text = msg
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| msg.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(text.contains("refined mesh check"), "panic was: {text}");
     }
 
     // oracle: closed-form every dihedral of a box is 90 degrees, which is not below the spec's 90 degrees, so no segment
