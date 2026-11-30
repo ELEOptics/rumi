@@ -806,7 +806,6 @@ mod tests {
         for flat in [[a, b, c], [a, b, b], [a, a, a]] {
             let mut one = grid_face(1, 0.0);
             one.tris = vec![flat];
-            one.plane = flat;
             for prune in [false, true] {
                 let grid = grid_face(4, 0.0);
                 assert!(!overlaps_counting(&one, &grid, x, prune, &mut 0));
