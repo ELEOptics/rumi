@@ -265,7 +265,7 @@ For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, 
    which need not be within `COINCIDENT` of each other: `A`, `B`, `C` at `z = 0`, `0.8·COINCIDENT`, `1.6·COINCIDENT`, with
    `B` overlapping both) is still two partners for `B`, so `NotImplemented`, and nothing is projected: the rule never
    picks which neighbour `B` joins. A pair whose faces' interiors do not overlap (the loops disjoint and neither inside the other) is not a bond;
-   membership of one loop in the other face is by winding of its loops (exact, `orient3d` against `x`).
+   overlap is decided by separating edges of triangle pairs (exact, `orient3d` against `x`).
 
 ### 4. The overlay: copy or overlay
 
