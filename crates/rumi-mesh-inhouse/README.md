@@ -4,19 +4,28 @@ STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470, spec E4-09); it
 (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
 which the Delaunay core `rumi-mesh-tet` must not depend on.
 
-One solid per model. More than one solid is `Error::NotImplemented` until the M2 assembly item.
+One or several solids per model. Several solids become one bonded mesh (below).
 
 ## Key types
 
 - `Spec { max_edge, import_tolerance }`: what to mesh.
-- `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the one solid: the sized surface
+- `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
   (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen`, `improve`, then every `Check::ALL`. The region
-  is the product name, face tags are `brep:<i>`. Two or more solids is `Error::NotImplemented`. Before the checks it
+  is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
   surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
   each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
   E4-09); else `Error::Failed { what: "boundary", .. }`.
+- Several solids (`mesh_solids`): `interface::overlay` of the sized surfaces, each solid frozen-meshed on its overlaid
+  surface, nodes merged through the overlay's shared node ids (never by coordinates, ADR-0007; the lower mesh's copy
+  of a node's coordinates is kept), the shared triangles dropped from the boundary, regions named by product (two
+  solids of one product are `Error::NotImplemented`), tags `brep:<k>:<i>` for solid `k` (index in `StepModel::solids`)
+  and face `i` (ADR-0052); a wholly bonded face has no tag. What bonds: only exactly coplanar planar faces of
+  opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
+  curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
+  the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh.
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
