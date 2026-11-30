@@ -3,7 +3,8 @@
 - Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK); the overlay's
   coplanarity amended by CR [#2529] (the user's `continue` on [#2527], 2026-11-29): axis-aligned faces within `COINCIDENT`
   are coplanar (part 3 step 1); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
-  boundary only, not the exception (part 2, Outputs)
+  boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
+  [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -31,7 +32,7 @@
 
 Turn `recover`'s conforming mesh of one solid (E4-07) into a mesh whose tets are good in the dihedral sense (R6: every
 minimum dihedral above 15°) **without ever changing the surface**: the surface mesh the volume step receives is the surface
-it returns, node for node and triangle for triangle. Spec E4-08's `refine` splits boundary triangles and subsegments to get
+it returns, node for node and, but for the other diagonal a wall quad of two triangles may carry (Outputs, `Frozen`), triangle for triangle. Spec E4-08's `refine` splits boundary triangles and subsegments to get
 a radius-edge bound and needs a size bound to terminate near small angles; plan [#2319]'s spike showed that a driver that
 never splits the boundary, with no size bound (rule v2), followed by an improvement pass on the interior, meets R6 on four
 solids (hex prism, triplet barrel, triplet lens 1, Cooke Lens 1; Facts). This spec fixes that driver (`refine_frozen`), the
@@ -99,8 +100,13 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 - `refined.mesh`: a `VolumeMesh`, Tet4, each tet positively oriented (`orient3d`), region `"solid"`, passing `Check::ALL`.
   `nodes` are the input's at their indices, then each inserted interior point in insertion order. **`boundary` equals
   `received`** (the patches the driver started from, per tag; after `recover` and the restoring step of E4-08 step 1, whose
-  flips, `restore_flips`, only swap interior faces) **and, with no Steiner point from `recover`, equals `recovered`'s**: no
-  boundary triangle, node or tag is added, moved or removed. `refined.steiner` is empty.
+  flips, `restore_flips`, swap interior faces and, by the wall swap (`swap_diagonal`, E4-08 step 1), may change the diagonal of a
+  wall quad) **and, with no Steiner point from `recover`, has per tag `recovered`'s nodes and the surface's triangles, except
+  that a quad of two triangles may carry its other diagonal** (same tag, same four nodes, same outline edges; `recover` may
+  represent a two-triangle patch by its other diagonal, and the wall swap changes one, doc 14, [#2605]): no node is added, moved
+  or removed, and no tag changes. `refined.steiner` is empty. `mesh_solids`' boundary check accepts exactly that difference
+  and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
+  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
   edge length is promised (rule v2); the improvement pass is what lifts the dihedral.
@@ -419,3 +425,7 @@ edges.
 [#2527]: https://github.com/ELEOptics/rumi/issues/2527
 [#2529]: https://github.com/ELEOptics/rumi/issues/2529
 [#2553]: https://github.com/ELEOptics/rumi/issues/2553
+[#2614]: https://github.com/ELEOptics/rumi/issues/2614
+[#2615]: https://github.com/ELEOptics/rumi/issues/2615
+[#2617]: https://github.com/ELEOptics/rumi/issues/2617
+[#2605]: https://github.com/ELEOptics/rumi/issues/2605
