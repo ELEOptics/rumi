@@ -698,7 +698,10 @@ fn apply(input: &[SurfaceMesh], plans: &[Plan]) -> Result<Overlaid, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::{Point3, tolerance::OVERLAY_MIN_ANGLE};
+    use rumi_core::{
+        Point3,
+        tolerance::{OVERLAY_MIN_ANGLE, OVERLAY_TEST_AREA_ABS},
+    };
     use rumi_validate::{Check, Validate};
 
     fn pt(x: f64, y: f64, z: f64) -> Point3 {
@@ -875,7 +878,7 @@ mod tests {
             );
             total += area(ma, *ta);
         }
-        assert!((total - 100.0).abs() < 1e-9, "{total}");
+        assert!((total - 100.0).abs() < OVERLAY_TEST_AREA_ABS, "{total}");
         for m in &out.meshes {
             let r = m.validate();
             assert!(r.is_pass(), "{r}");
@@ -897,14 +900,14 @@ mod tests {
         assert_eq!(out.bonds.len(), 1);
         let bond = &out.bonds[0];
         assert_eq!((bond.a.0, bond.b.0), (0, 1));
-        assert!((face_area(&out.meshes[0], &bond.a.1) - 128.0).abs() < 1e-9);
-        assert!((face_area(&out.meshes[1], &bond.b.1) - 60.0).abs() < 1e-9);
+        assert!((face_area(&out.meshes[0], &bond.a.1) - 128.0).abs() < OVERLAY_TEST_AREA_ABS);
+        assert!((face_area(&out.meshes[1], &bond.b.1) - 60.0).abs() < OVERLAY_TEST_AREA_ABS);
         let shared: f64 = bond
             .shared
             .iter()
             .map(|(t, _)| area(&out.meshes[0], *t))
             .sum();
-        assert!((shared - 48.0).abs() < 1e-9, "{shared}");
+        assert!((shared - 48.0).abs() < OVERLAY_TEST_AREA_ABS, "{shared}");
         for (m, tag) in [(0, &bond.a.1), (1, &bond.b.1)] {
             for t in &out.meshes[m].boundary[tag] {
                 let ang = min_angle(&out.meshes[m], *t);

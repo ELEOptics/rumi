@@ -408,6 +408,18 @@ pub const OVERLAY_AREA_FACTOR: RelTol = RelTol(Ratio::new(1.5));
 /// hundreds); a choice, not a measurement; running out is `Failed`.
 pub const OVERLAY_POINT_BUDGET: usize = 10_000;
 
+/// The absolute bound of the overlay tests' closed-form area checks (a total of 100 mm^2, face areas of 128 and 60,
+/// a shared area of 48). 1e-9 mm^2 (area), a plain `f64` because `rumi-core::units` has no area here. A derivation,
+/// not a measurement: one ulp of a sum near 100 mm^2 is 1.4e-14, and some hundreds of additions plus the cross-product
+/// rounding of each triangle's area can accumulate to about 1e-11 at the worst, so the bound has about two decades of
+/// margin over that. The literal the tests carried (ADR-0051), neither loosened nor tightened.
+pub const OVERLAY_TEST_AREA_ABS: f64 = 1e-9;
+
+/// The bound of `volume_mesher_constants_have_their_unit_and_range`'s comparison of an angle constant with its
+/// degree form. 1e-12 rad (angle): a few ulps of a 0.3 to 0.5 rad value times the degree conversion (about 1e-16),
+/// four decades above rounding. The literal the test carried (ADR-0051), neither loosened nor tightened.
+pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,7 +568,7 @@ mod tests {
     fn volume_mesher_constants_have_their_unit_and_range() {
         // oracle: spec E4-09, "The constants" table (values as measured in #2458)
         let deg = std::f64::consts::PI / 180.0;
-        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let close = |a: f64, b: f64| (a - b).abs() < CONSTANT_ANGLE_CLOSE.radians();
         // angles, rad
         assert_eq!(IMPROVE_MIN_GAIN.radians(), 1e-6);
         assert_eq!(IMPROVE_ROUND_GAIN.radians(), 1e-4);
@@ -588,5 +600,12 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn overlay_test_bounds_keep_their_literals() {
+        // oracle: user ADR-0051 (the literals the tests carried, #2571)
+        assert_eq!(OVERLAY_TEST_AREA_ABS, 1e-9);
+        assert_eq!(CONSTANT_ANGLE_CLOSE.radians(), 1e-12);
     }
 }
