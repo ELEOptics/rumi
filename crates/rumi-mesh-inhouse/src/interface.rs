@@ -2,10 +2,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rumi_core::tolerance::{OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET};
+use rumi_core::tolerance::{
+    COINCIDENT, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+};
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
 use rumi_predicates::{Orientation, orient3d};
+use rumi_validate::{Check, Validate};
 use spade::handles::{DirectedEdgeHandle, FixedVertexHandle};
 use spade::{
     AngleLimit, ConstrainedDelaunayTriangulation, Point2, RefinementParameters, Triangulation,
@@ -368,15 +371,155 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
     Ok(out)
 }
 
-/// Finds the planar faces of different meshes that are exactly coplanar with opposite normals and overlap, and
+/// A face of one mesh that is axis-aligned within `COINCIDENT` on one axis (spec E4-09 part 3 step 1).
+struct Flat {
+    mesh: usize,
+    axis: usize,
+    /// The nodes of the face, ascending.
+    nodes: Vec<usize>,
+    lo: [f64; 3],
+    hi: [f64; 3],
+    /// Which side of its plane the face's outward triangle faces along `axis` (`orient3d`).
+    up: i8,
+}
+
+fn flats_of(meshes: &[SurfaceMesh]) -> Vec<Flat> {
+    let eps = COINCIDENT.length().value();
+    let mut out = Vec::new();
+    for (mi, m) in meshes.iter().enumerate() {
+        for tris in m.boundary.values() {
+            let nodes: BTreeSet<usize> = tris.iter().flatten().copied().collect();
+            if nodes.is_empty() {
+                continue;
+            }
+            let mut lo = [f64::MAX; 3];
+            let mut hi = [f64::MIN; 3];
+            for &i in &nodes {
+                for (k, c) in coords(m.nodes[i]).into_iter().enumerate() {
+                    lo[k] = lo[k].min(c);
+                    hi[k] = hi[k].max(c);
+                }
+            }
+            let flat: Vec<usize> = (0..3).filter(|&k| hi[k] - lo[k] <= eps).collect();
+            let [axis] = flat[..] else { continue };
+            // The side of the plane the largest triangle (a float choice of reference) faces, by `orient3d`
+            // against the corner lifted one unit along the axis: well clear of the `COINCIDENT` band.
+            let area2 = |t: &[usize; 3]| {
+                let [p, q, r] = t.map(|i| coords(m.nodes[i]));
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                ((q[u] - p[u]) * (r[v] - p[v]) - (q[v] - p[v]) * (r[u] - p[u])).abs()
+            };
+            let Some(best) = tris.iter().max_by(|x, y| area2(x).total_cmp(&area2(y))) else {
+                continue;
+            };
+            let t = best.map(|i| m.nodes[i]);
+            let mut above = coords(t[0]);
+            above[axis] += 1.0;
+            let up = match orient3d(t[0], t[1], t[2], point(above)) {
+                Orientation::Positive => 1,
+                Orientation::Negative => -1,
+                Orientation::Zero => continue,
+            };
+            out.push(Flat {
+                mesh: mi,
+                axis,
+                nodes: nodes.into_iter().collect(),
+                lo,
+                hi,
+                up,
+            });
+        }
+    }
+    out
+}
+
+/// Step 1, the axis-aligned route: faces of two meshes that are axis-aligned on one axis, within `COINCIDENT` of one
+/// coordinate `c` (the lower mesh's first node) and of opposite normals have that coordinate set to `c`. All pairs are
+/// decided on the stored coordinates before any node moves. Returns the meshes (unchanged when nothing moves).
+fn project(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
+    let eps = COINCIDENT.length().value();
+    let flats = flats_of(meshes);
+    // (mesh, node, axis) -> the coordinate it is set to.
+    let mut target: HashMap<(usize, usize, usize), f64> = HashMap::new();
+    for (ia, fa) in flats.iter().enumerate() {
+        for fb in &flats[ia + 1..] {
+            let k = fa.axis;
+            if fa.mesh == fb.mesh
+                || fb.axis != k
+                || fa.up == fb.up
+                || (0..3).any(|d| fa.hi[d] + eps < fb.lo[d] || fb.hi[d] + eps < fa.lo[d])
+            {
+                continue;
+            }
+            let (lower, upper) = if fa.mesh < fb.mesh {
+                (fa, fb)
+            } else {
+                (fb, fa)
+            };
+            let c = coords(meshes[lower.mesh].nodes[lower.nodes[0]])[k] + 0.0;
+            let within = |f: &Flat| {
+                f.nodes
+                    .iter()
+                    .all(|&i| (coords(meshes[f.mesh].nodes[i])[k] - c).abs() <= eps)
+            };
+            if !(within(lower) && within(upper)) {
+                continue;
+            }
+            for f in [lower, upper] {
+                for &i in &f.nodes {
+                    if let Some(old) = target.insert((f.mesh, i, k), c)
+                        && old.to_bits() != c.to_bits()
+                    {
+                        return Err(not_impl(
+                            "mesh-inhouse overlay: a face meets more than one face",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = meshes.to_vec();
+    let mut moved = false;
+    for ((m, i, k), c) in target {
+        let p = coords(out[m].nodes[i]);
+        if p[k].to_bits() != c.to_bits() {
+            let mut q = p;
+            q[k] = c;
+            out[m].nodes[i] = point(q);
+            moved = true;
+        }
+    }
+    if moved {
+        // A mesh the projection broke: it passed before and does not now (an open input never passed).
+        let passes = |m: &SurfaceMesh| {
+            let r = m.validate();
+            r.is_pass() && Check::SURFACE.iter().all(|c| r.ran().contains(c))
+        };
+        for (i, (before, after)) in meshes.iter().zip(&out).enumerate() {
+            if passes(before) && !passes(after) {
+                return Err(failed(format!(
+                    "mesh {i} fails Check::SURFACE after the projection: {}",
+                    after.validate()
+                )));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Finds the planar faces of different meshes that are coplanar (axis-aligned faces within `COINCIDENT` are first
+/// projected onto one coordinate, nodes moving by at most `COINCIDENT`) with opposite normals and overlap, and
 /// replaces each bonded face's triangles so the two faces share triangles (spec E4-09, steps 3 and 4). `max_edge` is
 /// the `h` of the surface meshes.
 ///
 /// # Errors
 /// `Error::NotImplemented` for a shared edge with different nodes, crossing boundaries, a face that meets more than
-/// one face, a nested overlay on a plane that is not axis-aligned; `Error::Failed` (`what` `"mesh-inhouse overlay"`)
-/// for an overlaid triangle under 20 degrees or the point budget run out, naming the faces.
-pub fn overlay(meshes: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
+/// one face (or a node two pairs project to different coordinates), a nested overlay on a plane that is not
+/// axis-aligned; `Error::Failed` (`what` `"mesh-inhouse overlay"`) for an overlaid triangle under 20 degrees, the
+/// point budget run out, or a projection that breaks `Check::SURFACE` on a mesh that passed it, naming the faces.
+pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
+    let projected = project(input)?;
+    let meshes = &projected[..];
     let faces = faces_of(meshes);
     let mut plans: Vec<Plan> = Vec::new();
     for (ia, fa) in faces.iter().enumerate() {
@@ -772,5 +915,275 @@ mod tests {
             matches!(err, Error::NotImplemented { what } if what.contains("crossing")),
             "{err:?}"
         );
+    }
+
+    use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN};
+
+    /// The longest side of a test face, mm: the area bound is COINCIDENT times it.
+    const SIDE_MM: f64 = 12.0;
+
+    fn coincident() -> f64 {
+        COINCIDENT.length().value()
+    }
+
+    fn surf_meshes(file: &str, max_edge: f64) -> (Vec<String>, Vec<SurfaceMesh>) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(file);
+        let bytes = std::fs::read(path).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            rumi_core::tolerance::DistTol::new(IMPORT_BOOLEAN.length()),
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let params = rumi_mesh_surf::Params {
+            sizing: Some(rumi_mesh_surf::Sizing {
+                max_edge: h(max_edge),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..rumi_mesh_surf::Params::default()
+        };
+        let names = model.solids.iter().map(|s| s.product.clone()).collect();
+        let meshes = model
+            .solids
+            .iter()
+            .map(|s| {
+                rumi_mesh_surf::mesh(&s.brep, s.brep.solid_ids().next().unwrap(), &params).unwrap()
+            })
+            .collect();
+        (names, meshes)
+    }
+
+    /// `m` with every node whose z is exactly `from` moved to `to`.
+    fn moved_z(m: &SurfaceMesh, from: f64, to: f64) -> SurfaceMesh {
+        let mut out = m.clone();
+        for p in &mut out.nodes {
+            if p.z.value() == from {
+                p.z = Length::new(to);
+            }
+        }
+        out
+    }
+
+    fn two_slab(dz0: f64, dz1: f64) -> Vec<SurfaceMesh> {
+        let (_, m) = surf_meshes("two_slab.step", 5.0);
+        vec![
+            moved_z(&m[0], 30.0, 30.0 + dz0),
+            moved_z(&m[1], 30.0, 30.0 + dz1),
+        ]
+    }
+
+    fn checked(ms: &[SurfaceMesh]) {
+        for m in ms {
+            let r = m.validate();
+            assert!(r.is_pass(), "{r}");
+            for c in Check::SURFACE {
+                assert!(r.ran().contains(&c), "{c}");
+            }
+        }
+    }
+
+    /// Given the two_slab z = 30 faces an ulp, then a fraction of COINCIDENT apart, and a pair 2 x COINCIDENT apart;
+    /// when overlaid; then the first two bond, the third is unchanged and unbonded, `Check::SURFACE` passes on both
+    /// meshes and no node moves by more than COINCIDENT.
+    /// oracle: spec E4-09 part 3 step 1 (CR 2529)
+    #[test]
+    fn near_coplanar_faces_bond() {
+        let e = coincident();
+        let ulp = 30f64.next_up() - 30.0;
+        for (dz, bonds) in [(ulp, 1), (0.5 * e, 1), (2.0 * e, 0)] {
+            let input = two_slab(0.0, dz);
+            let out = overlay(&input, h(5.0)).expect("overlay");
+            assert_eq!(out.bonds.len(), bonds, "{dz}");
+            checked(&out.meshes);
+            if bonds == 0 {
+                assert_eq!(out.meshes, input, "{dz}");
+            }
+            near_input(&input, &out.meshes);
+        }
+    }
+
+    /// Every output node has an input node (of either mesh) at the same x and y, at most COINCIDENT away in z.
+    fn near_input(input: &[SurfaceMesh], out: &[SurfaceMesh]) {
+        let e = coincident();
+        for q in out.iter().flat_map(|m| &m.nodes) {
+            assert!(
+                input
+                    .iter()
+                    .flat_map(|m| &m.nodes)
+                    .any(|p| (p.x, p.y) == (q.x, q.y) && (p.z.value() - q.z.value()).abs() <= e),
+                "{q:?} moved"
+            );
+        }
+    }
+
+    /// Given the z = 30 faces half a COINCIDENT apart; when overlaid; then the bond is identical loops, only z of
+    /// the moved nodes differs from the input and by at most COINCIDENT, and the neighbours' triangles follow.
+    /// oracle: spec E4-09 part 3 step 1
+    #[test]
+    fn faces_within_coincident_share_triangles() {
+        let e = coincident();
+        let input = two_slab(0.0, 0.5 * e);
+        let before = input.clone();
+        let out = overlay(&input, h(5.0)).expect("overlay");
+        assert_eq!(input, before);
+        assert_eq!(out.bonds.len(), 1);
+        checked(&out.meshes);
+        let mut near = 0;
+        near_input(&input, &out.meshes);
+        for (i, m) in out.meshes.iter().enumerate() {
+            let bond_tag = if i == 0 {
+                &out.bonds[0].a.1
+            } else {
+                &out.bonds[0].b.1
+            };
+            for (tag, tris) in &m.boundary {
+                if tag == bond_tag {
+                    continue;
+                }
+                for &n in tris.iter().flatten() {
+                    let z = m.nodes[n].z.value();
+                    if (z - 30.0).abs() <= e {
+                        near += 1;
+                        assert_eq!(z, 30.0, "a neighbour's node did not follow");
+                    }
+                }
+            }
+        }
+        assert!(near > 0);
+    }
+
+    /// Given the faces a quarter COINCIDENT either side of 30, in both orders; when overlaid; then every bonded node
+    /// is at mesh 0's z.
+    /// oracle: spec E4-09 part 3 step 1 (c is the lower mesh's node)
+    #[test]
+    fn c_is_the_lower_meshs_node() {
+        let q = 0.25 * coincident();
+        for (d0, d1) in [(q, -q), (-q, q)] {
+            let out = overlay(&two_slab(d0, d1), h(5.0)).expect("overlay");
+            assert_eq!(out.bonds.len(), 1);
+            let b = &out.bonds[0];
+            for (ta, tb) in &b.shared {
+                for &n in ta {
+                    assert_eq!(out.meshes[0].nodes[n].z.value(), 30.0 + d0);
+                }
+                for &n in tb {
+                    assert_eq!(out.meshes[1].nodes[n].z.value(), 30.0 + d0);
+                }
+            }
+        }
+    }
+
+    /// Given the nested annuli with the second at half a COINCIDENT above; when overlaid; then the same areas.
+    /// oracle: closed-form areas 128, 60, 48
+    #[test]
+    fn nested_annuli_within_coincident_bond() {
+        let tol = coincident() * SIDE_MM;
+        let a = annulus(0.0, 12.0, 4.0, 8.0, true);
+        let b = moved_z(
+            &annulus(2.0, 10.0, 5.0, 7.0, false),
+            0.0,
+            0.5 * coincident(),
+        );
+        let out = overlay(&[a, b], h(1.0)).expect("overlay");
+        assert_eq!(out.bonds.len(), 1);
+        let bond = &out.bonds[0];
+        assert!((face_area(&out.meshes[0], &bond.a.1) - 128.0).abs() < tol);
+        assert!((face_area(&out.meshes[1], &bond.b.1) - 60.0).abs() < tol);
+        let shared: f64 = bond
+            .shared
+            .iter()
+            .map(|(t, _)| area(&out.meshes[0], *t))
+            .sum();
+        assert!((shared - 48.0).abs() < tol, "{shared}");
+    }
+
+    /// Given the annuli 2 x COINCIDENT apart; when overlaid; then no bond and no node moved.
+    /// oracle: spec E4-09 part 3 step 1
+    #[test]
+    fn a_pair_beyond_coincident_is_not_a_bond() {
+        let a = annulus(0.0, 12.0, 4.0, 8.0, true);
+        let b = moved_z(
+            &annulus(2.0, 10.0, 5.0, 7.0, false),
+            0.0,
+            2.0 * coincident(),
+        );
+        let out = overlay(&[a.clone(), b.clone()], h(1.0)).expect("overlay");
+        assert!(out.bonds.is_empty());
+        assert_eq!(out.meshes, vec![a, b]);
+    }
+
+    /// Given two squares on a tilted plane (not axis-aligned) half a COINCIDENT apart; when overlaid; then no bond
+    /// and no node moved.
+    /// oracle: spec E4-09 part 3 step 1 (a tilted near-coplanar pair is not a pair)
+    #[test]
+    fn a_tilted_near_coplanar_pair_is_not_a_bond() {
+        let tilt = |mut m: SurfaceMesh, dz: f64| {
+            for p in m.nodes.iter_mut().take(4) {
+                p.z = Length::new(1e-3 * p.x.value() + dz);
+            }
+            m
+        };
+        let a = tilt(square(0.0, 10.0, 0.0, true), 0.0);
+        let b = tilt(square(0.0, 10.0, 0.0, false), 0.5 * coincident());
+        let out = overlay(&[a.clone(), b.clone()], h(5.0)).expect("overlay");
+        assert!(out.bonds.is_empty());
+        assert_eq!(out.meshes, vec![a, b]);
+    }
+
+    /// Given three faces at z = 0, 0.8 and 1.6 COINCIDENT, the middle overlapping both; when overlaid; then
+    /// `NotImplemented`.
+    /// oracle: spec E4-09 part 3 step 4 (a chain)
+    #[test]
+    fn a_chain_is_not_implemented() {
+        let e = coincident();
+        let ms = [
+            square(0.0, 10.0, 0.0, true),
+            square(0.0, 10.0, 0.8 * e, false),
+            square(0.0, 10.0, 1.6 * e, true),
+        ];
+        let err = overlay(&ms, h(5.0)).unwrap_err();
+        assert_eq!(
+            err,
+            Error::NotImplemented {
+                what: "mesh-inhouse overlay: a face meets more than one face"
+            }
+        );
+    }
+
+    /// Given the same plane at z = 0.0 and z = -0.0; when overlaid; then one bond.
+    /// oracle: spec E4-09 part 3 step 1 (c compared as a coordinate, not by bits)
+    #[test]
+    fn a_plane_at_zero_and_negative_zero_bonds() {
+        let out = overlay(
+            &[square(0.0, 10.0, 0.0, true), square(0.0, 10.0, -0.0, false)],
+            h(5.0),
+        )
+        .expect("overlay");
+        assert_eq!(out.bonds.len(), 1);
+    }
+
+    /// Given the triplet meshed at 1 mm, solid by solid; when overlaid; then three bonds, each lens with the barrel.
+    /// oracle: ADR-0022 (each lens seats on the barrel), spec E4-09
+    #[test]
+    fn triplet_lenses_bond_the_barrel() {
+        let (names, meshes) = surf_meshes("triplet.step", 1.0);
+        let barrel = names.iter().position(|n| n == "barrel").expect("barrel");
+        let out = overlay(&meshes, h(1.0)).expect("overlay");
+        assert_eq!(out.bonds.len(), 3);
+        let mut lenses: Vec<usize> = out
+            .bonds
+            .iter()
+            .map(|b| {
+                assert!(b.a.0 == barrel || b.b.0 == barrel, "{b:?}");
+                assert!(!b.shared.is_empty());
+                b.a.0 + b.b.0 - barrel
+            })
+            .collect();
+        lenses.sort_unstable();
+        lenses.dedup();
+        assert_eq!(lenses.len(), 3);
+        checked(&out.meshes);
     }
 }
