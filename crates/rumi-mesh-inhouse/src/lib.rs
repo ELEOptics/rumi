@@ -507,4 +507,35 @@ mod tests {
         };
         mesh_solids(&model, &spec).expect("Cooke Lens 2 meshes");
     }
+
+    /// Given literal triangle lists; when `same_but_swapped_quads` pairs the lost with the gained triangles; then a
+    /// pentagon and a hexagon re-fan and the unpaired cases are false, and two edge-sharing swapped quads are true.
+    /// oracle: spec E4-09 (the pairing rule), checked by hand on literal lists
+    #[test]
+    fn the_quad_pairing_is_unique() {
+        // A pentagon fan re-fanned from node 1 is no set of swapped quads, nor is the matching hexagon.
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 2], [0, 2, 3], [0, 3, 4]],
+            &[[1, 2, 3], [1, 3, 4], [1, 4, 0]]
+        ));
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+            &[[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 0]]
+        ));
+        // Two quads sharing an edge, both on their other diagonal.
+        assert!(same_but_swapped_quads(
+            &[[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]],
+            &[[0, 1, 3], [1, 4, 3], [1, 2, 4], [2, 5, 4]]
+        ));
+        // One lost triangle with two partners, each completing a gained pair: not unique.
+        assert!(!same_but_swapped_quads(
+            &[[2, 0, 3], [3, 0, 4], [2, 3, 4], [4, 0, 2], [1, 2, 0]],
+            &[[1, 2, 4], [4, 0, 1], [2, 4, 3], [3, 0, 2], [0, 4, 2]]
+        ));
+        // Every lost triangle has one partner, but a gained triangle is left out of the pairs.
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 4], [0, 2, 4], [0, 3, 1], [0, 3, 2]],
+            &[[0, 1, 2], [0, 3, 4], [1, 4, 3], [2, 4, 3]]
+        ));
+    }
 }
