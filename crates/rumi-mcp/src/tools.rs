@@ -486,6 +486,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
+    let spec = req.mesh.spec()?;
     if req.mesh.mesher == MesherDto::Inhouse {
         if let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:")) {
             return Err(err(
@@ -501,7 +502,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             "thermal_steady meshes with gmsh only; the in-house mesher is not wired to it yet",
         ));
     }
-    let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -741,6 +741,23 @@ mod tests {
         assert_eq!(e.kind, "invalid_request");
         assert!(e.detail.contains("gmsh:1"), "{}", e.detail);
         assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` with `boolean_tolerance_mm`, or with `size_mm` -5; when called; then
+    /// `invalid_request` from the mesh fields, not the `not_implemented` of the thermal path.
+    /// oracle: spec E8-01 `invalid_request` first
+    #[test]
+    fn inhouse_thermal_checks_mesh_fields_first() {
+        for mesh in [
+            r#"{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}"#,
+            r#"{"step_path": "a.step", "size_mm": -5.0, "mesher": "inhouse"}"#,
+        ] {
+            let req = format!(
+                r#"{{"mesh": {mesh}, "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
+        }
     }
 
     fn gmsh_failed(stderr: &str) -> rumi_mesh_gmsh::Error {
