@@ -58,7 +58,7 @@ Three parts. Each can be taken alone (Options).
    it holds its edge, and its `(u, v)` at `s` is the closed-form inversion of the edge's point, plus a whole number of
    periods fixed once per trim by continuity around its loop. On a plane it is the edge's exact image, a NURBS of the
    edge's own degree and knots. A loop of the file on a periodic surface closes by an integer test, not a distance:
-   its lifted shifts sum to -1, 0 or +1 turns, and the fractional remainder is the closing joint, widened as ADR-0045
+   its lifted shifts sum to -1, 0 or +1 turns, and the fractional remainder is the open joints' arcs, widened as ADR-0045
    says. Trims on a NURBS surface keep inversion and fit. The exception, which this part promised to remove and does
    not: `closed_seam_trims` still fits a cone, sphere or torus face with a loop of two whole rims, at least one of
    them off-circle, and synthesised seams.
@@ -162,9 +162,15 @@ the seam-free face (row AI).
   that start it where the last ended. The shifts are summed per closed direction and rounded; only a rounded sum
   outside -1, 0, +1 is `LoopNotClosed { face, gap }`, `gap` the arc of the missing turns, `r * tau * ceil(|turns| / 2)`
   so that a loop two turns round still reports one full turn as the existing test pins. The fractional remainder comes
-  back as the loop's closing joint and is widened as ADR-0045 says, never an error, so `read_healed` never raises
-  `LoopNotClosed` for it. As the Verdict's caveat 2 foretold, the test is not defined at a pole: the whole turns are
-  taken at the first pole, from the `Singular` trim's change in `u`, and the remainder there is the pole's own. The
+  back as the sum of the loop's open joints' arcs, each joint's step at its own radius (the previous trim's end),
+  per closed direction and the larger direction's, and is widened as ADR-0045 says, never an error, so `read_healed` never raises
+  `LoopNotClosed` for it. With or without a pole the whole turns are the
+  rounded sum of the edge trims' own changes in `u` (and `v` on a torus); the joints' steps are not in it, and the
+  `Singular` trim, inserted afterwards by `insert_pole_trims`, is not one of them. A pole's joint adds nothing to the
+  remainder (the `Singular` trim of zero length closes it). Placing the trims: when a loop has a pole joint before its
+  closing joint, the whole turns by which the lifted loop ends away from its start are taken back at the first pole
+  (the trims after it are lifted again, a half-turn tie decided by the loop's direction), and the `Singular` trim
+  runs across the step. The
   built loop, with its synthesised seam, closes at 0 turns under `rumi-validate`'s `LoopClosure`, which wraps no period.
   A loop of -1 or +1 is the one a seam rule cuts. The order of errors is the integer test, then the edge-use
   `BadParameter`, then the widening; two tests of the flipped `ORIENTED_EDGE` copy changed their expected error under it
@@ -192,7 +198,7 @@ the seam-free face (row AI).
   `concave_fillet_face_reads_across_the_tube_cut`, `torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap`,
   `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge`), under ADR-0047 and the `tests-changed-approved` label.
 - **Read, at row AH's end.** Row AH's end-of-row scoreboard on the 33 fetched NIST files (roadmap Facts, head
-  `7fd00442`, 2026-11-30, Gmsh 4.15.2): OCCT refused 1 (outside the denominator); of the 32 it reads, 32 matched, 0
+  `474ee730`, 2026-11-30, Gmsh 4.15.2): OCCT refused 1 (outside the denominator); of the 32 it reads, 32 matched, 0
   mismatched, 0 refused, as at row AG. Over `MESH_CHORD` 7 of 32 against AG's 8 of 32; `ftc_06_ap242-e2` now widens
   3.41e-3 mm, was 2.546e-1. No loop closes to a count other than -1, 0 or +1.
 
@@ -218,10 +224,10 @@ the seam-free face (row AI).
   issue #2567, 21 of 32 files read over `MESH_CHORD`, against 8 at the base; a loop through a pole widened an edge by the
   pole's own angle. The end-of-row print read it, a bisection named #2293 (CR #2566), and #2567 fixed it: 7 of 32.
 - **The integer test is weaker than "an integer test, not a distance".** A loop closed in 3D unwraps to a whole number
-  of turns by construction (Decision, above), so it catches a wrong turn count only; at a pole it is fractional and
-  takes its whole turns from the first pole; and the closing joint is a distance, widened, not refused. The alarm for a
+  of turns by construction (Decision, above), so it catches a wrong turn count only; the sum is rounded, with or without a pole,
+  so a fractional sum at a pole (the Verdict's caveat 2) is read as its nearest whole turns; and an open joint is a distance, widened, not refused. The alarm for a
   wrong mapping that the Decision moved to the mesher's chord gate and the OCCT comparison is not part of this row.
-- **The plan ran long, as every reader row has.** 69 work-item rows in the plan's three milestones (34, 23 and 12; the rows
+- **The plan ran long, as every reader row has.** 74 work-item rows in the plan's three milestones (34, 23 and 17; the rows
   starting `| #` or `| [#`, reuse rows included) against 21 planned, under the four times (84) the roadmap's kill check allows; row AG ran 37 against 16 (above).
 
 ## The spike
