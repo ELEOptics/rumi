@@ -2,7 +2,8 @@
 
 - Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK); the overlay's
   coplanarity amended by CR [#2529] (the user's `continue` on [#2527], 2026-11-29): axis-aligned faces within `COINCIDENT`
-  are coplanar (part 3 step 1)
+  are coplanar (part 3 step 1); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
+  boundary only, not the exception (part 2, Outputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -34,7 +35,7 @@ it returns, node for node and triangle for triangle. Spec E4-08's `refine` split
 a radius-edge bound and needs a size bound to terminate near small angles; plan [#2319]'s spike showed that a driver that
 never splits the boundary, with no size bound (rule v2), followed by an improvement pass on the interior, meets R6 on four
 solids (hex prism, triplet barrel, triplet lens 1, Cooke Lens 1; Facts). This spec fixes that driver (`refine_frozen`), the
-pass (`improve`), the exception both leave alone, every constant by name ([#2341]), and the overlay that makes two solids'
+pass (`improve`, which locks the boundary and nothing else; the driver's exception is the driver's alone), every constant by name ([#2341]), and the overlay that makes two solids'
 surface meshes agree on the coplanar faces where they touch, so that two solids can be meshed as one conforming mesh (plan
 [#2470], M2). It does not change `refine`, `split` or `recover`.
 
@@ -46,8 +47,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   **no size bound**. The spike's signature took one, validated it and ignored it; this spec removes the parameter.
 - `max_nodes`: the cap on the node count, input nodes included, no default (E4-08). `refine_frozen` and `improve` return
   `NodeCap` at once for an input already over it.
-- `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is read as given (`improve` does
-  not recompute it). Its boundary may be any, the pass never reads a patch.
+- `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is accepted and ignored (`improve`
+  locks no tet for it, CR [#2535]). Its boundary may be any, the pass never reads a patch.
 - `meshes` (for `overlay`): one `SurfaceMesh` per solid, as `rumi_mesh_surf::mesh` returns it (outward triangles, tags
   `brep:<i>`, E4-05's postconditions, `Check::SURFACE` passing), each solid meshed alone. `max_edge` is the `h` of the
   surface meshes, the area bound of step 4 below.
@@ -69,7 +70,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | Name | Value | Unit, kind | What it decides | Justification |
 | -- | -- | -- | -- | -- |
 | `IMPROVE_MIN_GAIN` | 1e-6 | rad, angle | an operation is applied only if it raises the worst dihedral of what it touches by more than this (spike `EPS`) | 6e-5 degrees, far above the `f64` noise of a dihedral (about 1e-15 rad) and far below a gain worth a round; keeps equal-quality moves from cycling |
-| `IMPROVE_ROUND_GAIN` | 1e-4 | rad, angle | a round counts as progress if the worst tet outside the exception gained more than this (spike `GAIN`) | 0.006 degrees; with `IMPROVE_PATIENCE` it ends a pass that crawls |
+| `IMPROVE_ROUND_GAIN` | 1e-4 | rad, angle | a round counts as progress if the worst tet of the mesh gained more than this (spike `GAIN`) | 0.006 degrees; with `IMPROVE_PATIENCE` it ends a pass that crawls |
 | `IMPROVE_SMOOTH_BELOW` | 30° | rad, angle | only a vertex whose star has a dihedral below this is smoothed | the measured design ([#2458]); 15° (the bar) plus a margin so smoothing one vertex does not leave a neighbour just under the bar |
 | `IMPROVE_TOPO_BELOW` | 30° | rad, angle | edge removal and 2-3 flips are tried on tets below this | as above |
 | `IMPROVE_INSERT_BELOW` | 25° | rad, angle | interior insertion is tried on tets below this, when nothing else helped | as above; insertion adds nodes, so it is the last resort and starts lower |
@@ -115,11 +116,11 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 
 - `refined.mesh`: the improved mesh, Tet4, positively oriented, passing `Check::ALL`. Its `boundary` is the input's and
   **every boundary node is at its input coordinates, bit for bit**; `steiner` is empty.
-- The exception is untouched: each exception tet keeps its four nodes at their coordinates and is not removed; the indices
-  in `refined.exception` are renumbered to the compacted tet list (live tets in id order, exception tets in their order).
-- The worst dihedral over the tets outside the exception never decreases: an operation is applied only when the worst
-  dihedral of the tets it replaces rises by more than `IMPROVE_MIN_GAIN` (an undone insertion changes nothing).
-- Nodes are only ever added (insertion) or moved (smoothing, interior nodes of non-exception tets only); none is removed,
+- `refined.exception` is empty: `improve` holds nothing back (CR [#2535]). The input's exception tets and nodes are not
+  locked; they are improved like any other (`refine_frozen`'s exception is unchanged, and is the input here).
+- The worst dihedral over every tet never decreases: an operation is applied only when the worst dihedral of the tets it
+  replaces rises by more than `IMPROVE_MIN_GAIN` (an undone insertion changes nothing).
+- Nodes are only ever added (insertion) or moved (smoothing, interior nodes only); none is removed,
   so indices below the input's count are stable.
 - `ops.capped` is true when an insertion was refused by `max_nodes`; that is not an error. Errors: `NodeCap` for an input
   already over the cap.
@@ -185,38 +186,40 @@ circumsphere is undefined (`circumsphere` is `None`) is skipped as not bad. Term
 
 ### 2. `improve`
 
-Rounds of operations on the mesh's tets, boundary nodes and exception tets locked (a boundary node is any node of a
-`boundary` triangle or of an exception tet; a locked tet is an exception tet). The structure is a tet list with `alive`, a
+Rounds of operations on the mesh's tets, **the boundary locked and nothing else** (CR [#2535]): a boundary node is any
+node of a `boundary` triangle, and it never moves; a boundary triangle is never removed. No tet is locked, and the input's
+`exception` is not read. A tet with all four nodes on the boundary is not locked: a flip or an edge removal may replace it
+(the measured case, [#2531]: rule B, the old lock on exception tets, alone held two solids under 15 degrees). The structure is a tet list with `alive`, a
 star (the tets at each node) and a face table; a tet's quality `q` is its smallest dihedral, computed in `f64`. Orientation
 decisions are `orient3d` (a new tet must be positive, exactly).
 
 Each round, in order:
 
-1. **Smoothing** (sweep over all unlocked nodes whose star has a tet with `q` below `IMPROVE_SMOOTH_BELOW`): move the
+1. **Smoothing** (sweep over all interior nodes whose star has a tet with `q` below `IMPROVE_SMOOTH_BELOW`): move the
    node to the best of the 26 directions at each of `SMOOTH_STEPS` (times the shortest edge of its link) and the
    `SMOOTH_PULLS` fractions toward its link's centroid, accepting a position only if every tet of the star stays positive
    (`orient3d`) and the star's worst `q` rises by more than `IMPROVE_MIN_GAIN`; repeat up to `SMOOTH_ITERATIONS`.
-2. **Topology pass** over the unlocked tets with `q` below `IMPROVE_TOPO_BELOW`, worst first; each tet takes the best of its
+2. **Topology pass** over the tets with `q` below `IMPROVE_TOPO_BELOW`, worst first; each tet takes the best of its
    candidates (the largest new worst `q`) if any beats the old worst by `IMPROVE_MIN_GAIN`:
    - **Edge removal** of each of its six edges whose ring (the tets around it) is closed, has 3 to
-     `IMPROVE_MAX_RING_REMOVE` tets and holds no locked tet: the ring's polygon is triangulated by dynamic programming over
+     `IMPROVE_MAX_RING_REMOVE` tets: the ring's polygon is triangulated by dynamic programming over
      sub-polygons maximising the worst `q` of the 2 tets each triangle makes with the edge's ends (every one positive by
      `orient3d`), replacing the ring's `n` tets by `2(n - 2)`. A ring of 3 is the 3-2 flip.
-   - **2-3 flip** of each of its four faces shared by exactly two unlocked tets, when the three new tets around the line of
+   - **2-3 flip** of each of its four faces shared by exactly two tets, when the three new tets around the line of
      the two apexes are all positive.
 3. **Smoothing** again.
-4. **Insertion** over the unlocked tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
+4. **Insertion** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
    `max_nodes` (else `ops.capped`, stop): for a tet, try in order the point where the plane bisecting the tet's largest
    dihedral meets the opposite edge (kept if inside `SPLIT_WINDOW`, and refused when its direction sum is under
    `BISECTOR_DIR_FLOOR` or the denominator is under `BISECTOR_DEN_FLOOR`), then the midpoints of its six edges, shortest
-   `q` first. A try splits the edge (a closed ring of at most `IMPROVE_MAX_RING_SPLIT` unlocked tets, each ring tet becoming
+   `q` first. A try splits the edge (a closed ring of at most `IMPROVE_MAX_RING_SPLIT` tets, each ring tet becoming
    two), smooths the new node, and **keeps it only if the star's worst `q` rises by more than `IMPROVE_MIN_GAIN`**.
    **An undone try restores the ring's tets under their old ids** (`alive` set again, `star` and `face` re-indexed, the node
    dropped), so the pass's list of bad tets stays valid (\[#2342\]: the spike gave the ring new ids and skipped its other bad
    tets for the rest of the round).
 
-The pass ends when a round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst `q` outside the
-exception by `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. It then compacts the live tets and returns.
+The pass ends when a round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst `q` over every tet
+by `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. It then compacts the live tets and returns.
 
 ### 3. The overlay: which faces
 
@@ -317,10 +320,16 @@ Measured, [#2458] (release, rumi's sized surface, boundary frozen), the design t
 | triplet lens 1 (1 mm) | 2369 (1.21×) | 0 of 9281 | 25.0° | 25.0° | 13.5° | 25.1 s |
 | Cooke Lens 1 (1 mm) | 1702 (1.28×) | 0 of 7010 | 25.0° | 25.0° | 12.8° | 65.3 s |
 
+The table is the pass with the exception locked. Measured for CR [#2535], doc 14 "Does rule B or the 90 degree limit cause
+the exception's low minima?" ([#2531], 2026-11-29): with the exception unlocked and the boundary locked (its V1), all seven
+solids (the triplet's four, three of the Cooke export) pass 15° over the whole mesh, worst 22.7° (locked: triplet lens 2 0.8°,
+Cooke Barrel 1.9°), with the boundary triangles, tags and node coordinates bit for bit unchanged, and neither rounds nor wall rose (rounds 8 to 7 on the triplet barrel, 10 to 8 on Cooke Barrel; Cooke Barrel's wall 68.3 s to 64.1 s). **Not measured:** any `h` but 1 mm, any other STEP, the debug profile, a tet with four boundary nodes whose
+dihedral no flip lifts (none remained there), and the node count's change beyond the table.
+
 The frozen driver is the walled insertion's cost (E4-08: a linear scan for the tet to take, `take_tet`'s position search,
 which is why the barrel takes 84 s); `improve` is linear per round in the tets under `IMPROVE_TOPO_BELOW`. Budget: no new
 asymptotic cost over the spike; the dev profile is opt-level 2 ([#2438]) and `rumi-validate`'s debug hook runs once per
-public call. **The barrel's whole-mesh minimum is 17.9° and its exception is 4.6%, the one record near R6's 15°;** the
+public call. **The barrel's whole-mesh minimum is 17.9° and its exception is 4.6%, the one record near R6's 15° (with the exception unlocked, [#2531]: 22.9°);** the
 overlay and triplet lenses 2 and 3 are unmeasured, M1's record ([#2481]) is their first measurement. The overlay is
 `O(E_i · E_j)` per face pair for the crossing test and one CDT per bond; on the triplet's three annuli that is hundreds of
 edges.
@@ -329,7 +338,10 @@ edges.
 
 - Unit: `frozen.rs::hex_prism_refines_frozen` (boundary unchanged, every tet outside the exception at or below the bound);
   `frozen.rs::improve_lifts_the_hex_prism` (minimum dihedral rises, the boundary nodes bit-identical, the exception tets
-  untouched, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
+  untouched, `Check::ALL`; unchanged: the hex prism's exception is empty, so the exception assertion holds vacuously), and,
+  for CR [#2535], `frozen.rs::improve_ignores_the_exception` (a frozen mesh whose `exception` is set to every tet: the
+  minimum dihedral over the whole mesh rises, the returned exception is empty, the boundary and its nodes are bit for bit
+  the input's, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
   `alive` as before); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
   are `a`'s reversed, `Check::SURFACE`), `::nested_annuli_cover_each_face_once` (two concentric annuli: each face's area, the
   shared triangles' area and the exposed triangles' area sum as the closed-form areas, every triangle at or above
@@ -344,7 +356,7 @@ edges.
   `tolerance.rs`: each constant's unit and range.
 - Property (named generators from `rumi-validate::gen`): `Check::ALL` on every `Frozen` and `Improved` mesh; boundary
   triangle sets equal before and after; every tet positively oriented by `orient3d`.
-- Metamorphic: the improved mesh's worst dihedral outside the exception is at least the frozen mesh's; a uniform scaling of
+- Metamorphic: the improved mesh's worst dihedral over every tet is at least the frozen mesh's; a uniform scaling of
   the input by 2 scales the outputs' nodes by 2 (the constants are relative except `BISECTOR_DEN_FLOOR`, which is why this
   holds only for parts of mm scale: asserted on the hex prism at 5 mm and 10 mm).
 - Oracle (tagged in the tests): `reference` doc 14's [#2458] table for the four solids (the pipeline test's floor is R6's
@@ -361,7 +373,7 @@ edges.
   exactly coplanar planar faces (a rim on a bore, tilted near-coplanar exports, crossing boundaries: `NotImplemented` or
   meshed unbonded; nothing is moved except the projection of part 3 step 1, and no in-plane coordinate ever is); bonded faces on
   a plane that is not axis-aligned, other than identical loops; a chain of faces within `COINCIDENT` (`NotImplemented`).
-- The exception (a separate CR, from [#2527]'s spike).
+- Locking the exception in `improve` (removed by CR [#2535]: nothing is held back now); changing `refine_frozen`'s exception or E4-08's acute limit (a separate decision, [#2531]'s V2).
 - Merging the bonded solids into one `VolumeMesh`, regions by product and assembly tags (plan [#2470], M2, [#2485] and its
   ADR).
 - The probe (`fb_probe.rs`, `NODES`, `PATCH_AREAS`, the watcher): not ported ([#2343], [#2335]).
@@ -401,5 +413,8 @@ edges.
 [#2481]: https://github.com/ELEOptics/rumi/issues/2481
 [#2485]: https://github.com/ELEOptics/rumi/issues/2485
 [#2494]: https://github.com/ELEOptics/rumi/issues/2494
+[#2531]: https://github.com/ELEOptics/rumi/issues/2531
+[#2536]: https://github.com/ELEOptics/rumi/issues/2536
+[#2535]: https://github.com/ELEOptics/rumi/issues/2535
 [#2527]: https://github.com/ELEOptics/rumi/issues/2527
 [#2529]: https://github.com/ELEOptics/rumi/issues/2529
