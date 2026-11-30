@@ -5,8 +5,12 @@
 //! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"]
 //! ```
 //!
-//! Each line: `<product>: Ok, nodes N, exception E of T, min dihedral D (outside the exception D', annuli A),
-//! annulus min angle G, size share S, wall W s` (an error prints `<product>: <error>`). Degrees; `S` is the share of
+//! Each line: `<product>: Ok, nodes N, tets M, exception E of T, min dihedral D (outside the exception D', annuli A),
+//! under 15 deg U, boundary B, annulus min angle G, size share S, wall W s` (an error prints `<product>: <error>`).
+//! `M` is the improved mesh's tet count. `E` is the number of tets of `refine_frozen`'s exception (`improve` leaves
+//! none) and `T` the frozen mesh's tet count; `D'` is the minimum over the improved tets with no vertex among that exception's vertices (node ids are
+//! kept by `improve`); `U` is the number of improved tets under 15 degrees; `B` is `same` when the improved mesh's
+//! boundary triangles and their nodes equal the frozen mesh's bit for bit, else `differs`. Degrees; `S` is the share of
 //! the tets' edges within 1/sqrt(2) to sqrt(2) of `h`; `A` is the minimum dihedral of the tets with a vertex on an
 //! overlay annulus and `G` the minimum triangle angle of the overlaid triangles, both `-` for a solid that bonds nothing.
 //! A STEP whose file name starts with `Cooke` is meshed one solid at a time with no overlay (its assembly is
@@ -177,14 +181,15 @@ fn main() {
 
         let start = Instant::now();
         let max_nodes = surface.nodes.len().saturating_mul(100);
-        let run = || -> Result<rumi_mesh_tet::Improved, String> {
+        let run = || -> Result<(rumi_mesh_tet::Frozen, rumi_mesh_tet::Improved), String> {
             let r = recover(surface, &[]).map_err(|e| format!("recover: {e}"))?;
             let f = refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes)
                 .map_err(|e| format!("refine_frozen: {e}"))?;
-            improve(&f.refined, max_nodes).map_err(|e| format!("improve: {e}"))
+            let i = improve(&f.refined, max_nodes).map_err(|e| format!("improve: {e}"))?;
+            Ok((f, i))
         };
-        let improved = match run() {
-            Ok(i) => i,
+        let (frozen, improved) = match run() {
+            Ok(x) => x,
             Err(e) => {
                 println!("{name}: {e}, wall {:.1} s", start.elapsed().as_secs_f64());
                 continue;
@@ -194,16 +199,30 @@ fn main() {
         let mesh = &improved.refined.mesh;
         let report = mesh.validate();
         let ok = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
-        let exception: BTreeSet<usize> = improved.refined.exception.iter().copied().collect();
+        let fmesh = &frozen.refined.mesh;
+        let exc_nodes: BTreeSet<usize> = frozen
+            .refined
+            .exception
+            .iter()
+            .flat_map(|&i| fmesh.tets[i])
+            .collect();
+        let same_boundary = mesh.boundary == fmesh.boundary
+            && mesh.boundary.values().flatten().flatten().all(|&j| {
+                v(mesh.nodes[j]).map(f64::to_bits) == v(fmesh.nodes[j]).map(f64::to_bits)
+            });
+        let mut under15 = 0usize;
 
         let (mut all, mut outside, mut annuli) = (f64::INFINITY, f64::INFINITY, None::<f64>);
         let (mut near, mut edges) = (0usize, 0usize);
-        for (i, t) in mesh.tets.iter().enumerate() {
+        for t in &mesh.tets {
             let p = t.map(|j| v(mesh.nodes[j]));
             let d = dihedrals(p).into_iter().fold(f64::INFINITY, f64::min);
             all = all.min(d);
-            if !exception.contains(&i) {
+            if !t.iter().any(|j| exc_nodes.contains(j)) {
                 outside = outside.min(d);
+            }
+            if d < 15.0 {
+                under15 += 1;
             }
             if t.iter().any(|j| annulus_nodes.contains(j)) {
                 annuli = Some(annuli.map_or(d, |m| m.min(d)));
@@ -220,11 +239,13 @@ fn main() {
         }
         let state = if ok { "Ok" } else { "Ok but fails a check" };
         println!(
-            "{name}: {state}, nodes {}, exception {} of {}, min dihedral {all:.1} (outside the exception {outside:.1}, annuli {}), annulus min angle {}, size share {:.2}, wall {wall:.1} s",
+            "{name}: {state}, nodes {}, tets {}, exception {} of {}, min dihedral {all:.1} (outside the exception {outside:.1}, annuli {}), under 15 deg {under15}, boundary {}, annulus min angle {}, size share {:.2}, wall {wall:.1} s",
             mesh.nodes.len(),
-            exception.len(),
             mesh.tets.len(),
+            frozen.refined.exception.len(),
+            fmesh.tets.len(),
             show(annuli),
+            if same_boundary { "same" } else { "differs" },
             show(annulus_angle),
             near as f64 / edges as f64,
         );

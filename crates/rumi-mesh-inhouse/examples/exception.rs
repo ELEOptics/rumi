@@ -5,7 +5,8 @@
 //! cargo run --release -p rumi-mesh-inhouse --example exception -- fixtures/step/triplet.step 1.0 --only lens2
 //! ```
 //!
-//! The pipeline is `solids.rs`'s (`recover`, `refine_frozen`, `improve`, 20 degree surface minimum angle, no overlay,
+//! The pipeline is `solids.rs`'s up to `refine_frozen` (`recover`, `refine_frozen`; `improve` leaves no exception, so
+//! its exception and "under 15 deg" counts are `refine_frozen`'s mesh, before `improve`), 20 degree surface minimum angle, no overlay,
 //! a STEP whose file name starts with `Cooke` read with `IMPORT_COOKE`). `input_exception` of
 //! `rumi-mesh-tet/src/refine.rs` is private, so `flagged` below mirrors its rule from `Recovered`'s public fields
 //! (`mesh.nodes`, `patches`); read it against that function if the rule changes. Per flagged group (the sorted pair of
@@ -21,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh_surf::{Params, Sizing};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Recovered, improve, recover, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Recovered, recover, refine_frozen};
 use rumi_validate::BrepChecks;
 
 type V3 = [f64; 3];
@@ -217,14 +218,13 @@ fn main() {
             }
         };
         let max_nodes = surface.nodes.len().saturating_mul(100);
-        let run = || -> Result<(Recovered, rumi_mesh_tet::Improved), String> {
+        let run = || -> Result<(Recovered, rumi_mesh_tet::Frozen), String> {
             let r = recover(&surface, &[]).map_err(|e| format!("recover: {e}"))?;
             let f = refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes)
                 .map_err(|e| format!("refine_frozen: {e}"))?;
-            let i = improve(&f.refined, max_nodes).map_err(|e| format!("improve: {e}"))?;
-            Ok((r, i))
+            Ok((r, f))
         };
-        let (r, improved) = match run() {
+        let (r, frozen) = match run() {
             Ok(x) => x,
             Err(e) => {
                 println!("{name}: {e}");
@@ -233,8 +233,8 @@ fn main() {
         };
         let (all_segs, vertices) = flagged(&r);
         let segs: Vec<&Seg> = all_segs.iter().filter(|s| s.flagged).collect();
-        let mesh = &improved.refined.mesh;
-        let exception: BTreeSet<usize> = improved.refined.exception.iter().copied().collect();
+        let mesh = &frozen.refined.mesh;
+        let exception: BTreeSet<usize> = frozen.refined.exception.iter().copied().collect();
         let pts: Vec<V3> = mesh.nodes.iter().map(v).collect();
         let low: Vec<usize> = exception
             .iter()
