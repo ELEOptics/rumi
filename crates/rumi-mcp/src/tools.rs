@@ -488,17 +488,31 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
-    let spec = req.mesh.spec()?;
-    if req.mesh.mesher == MesherDto::Inhouse {
-        if let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:")) {
+    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`, in-house not wired).
+    for c in &req.convection {
+        if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
             return Err(err(
                 "invalid_request",
                 format!(
-                    "convection face {}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag",
-                    c.face
+                    "convection h_w_per_m2_k must be >= 0, got {}",
+                    c.h_w_per_m2_k
                 ),
             ));
         }
+    }
+    if req.mesh.mesher == MesherDto::Inhouse
+        && let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:"))
+    {
+        return Err(err(
+            "invalid_request",
+            format!(
+                "convection face {}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag",
+                c.face
+            ),
+        ));
+    }
+    let spec = req.mesh.spec()?;
+    if req.mesh.mesher == MesherDto::Inhouse {
         return Err(err(
             "not_implemented",
             "thermal_steady meshes with gmsh only; the in-house mesher is not wired to it yet",
@@ -516,15 +530,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let mut convection = Vec::new();
     for c in req.convection {
-        if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
-            return Err(err(
-                "invalid_request",
-                format!(
-                    "convection h_w_per_m2_k must be >= 0, got {}",
-                    c.h_w_per_m2_k
-                ),
-            ));
-        }
         convection.push(Convection {
             face: c.face,
             h: HeatTransferCoeff::new(c.h_w_per_m2_k),
@@ -773,6 +778,25 @@ mod tests {
             );
             let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
             assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
+        }
+    }
+
+    /// Given an in-house `thermal_steady` with `order: quadratic` and convection face `gmsh:1`, and one with
+    /// face `brep:0` and `h_w_per_m2_k` -1; when called; then both are `invalid_request`, not `not_implemented`.
+    /// oracle: spec E8-01 `invalid_request` first
+    #[test]
+    fn inhouse_thermal_checks_convection_before_not_implemented() {
+        for (extra, face, h) in [
+            (r#", "order": "quadratic""#, "gmsh:1", "1.0"),
+            ("", "brep:0", "-1.0"),
+        ] {
+            let req = format!(
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"{extra}}},
+                "fixed": [], "convection": [{{"face": "{face}", "h_w_per_m2_k": {h}, "ambient_k": 293.0}}],
+                "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{face} {h}: {}", e.detail);
         }
     }
 
