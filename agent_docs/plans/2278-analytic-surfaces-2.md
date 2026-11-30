@@ -348,3 +348,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 #2613 (user): go
 - 2026-11-30 M3 accepted as built (user, #2613): go; ADR-0042 stays `proposed` (row AI accepts it). The two stale lines #2613 names stay. Next: Plan end, the catch-up with main first.
 - 2026-11-30 headless: Plan end's catch-up with main (72bad9fe): conflicts in four documentation files resolved, the merge red on `cooke_solids_recover_under_the_policy` (Cooke solid 4) and on `no_mass_residual_rises` (no figure for main's new `hex_prism`), so the merge is undone and not pushed; CR #2616 (a spike on `recover`) to the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 #2619 (user): accept
