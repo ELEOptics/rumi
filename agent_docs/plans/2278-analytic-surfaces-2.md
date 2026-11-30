@@ -345,3 +345,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: backlog #2611 into M3, `lift_loop`'s `dirs` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: #2611 taken out of M3, a plain issue: the pre-commit test check refuses the refactor without a test, and an existing test already covers the branch, so a new one would serve only the hook (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 headless: review M3 round 4 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 #2613 (user): go
+- 2026-11-30 M3 accepted as built (user, #2613): go; ADR-0042 stays `proposed` (row AI accepts it). The two stale lines #2613 names stay. Next: Plan end, the catch-up with main first.
