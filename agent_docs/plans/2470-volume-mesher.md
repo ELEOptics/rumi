@@ -267,6 +267,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 #2602 (user): Trace
 - 2026-11-30 CR [#2587] (user, [#2601]): accept, as work item [#2604]
 - 2026-11-30 headless: [#2602]'s `trace` as the spike [#2605] in M1, before review round 3; its record comes back as a CR, which is the user's, and [#2588] is decided with it (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 #2615 (user): accept
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
