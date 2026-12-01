@@ -218,6 +218,7 @@ in one mesh, bonded on the annuli; the new tag ADR gets its verdict. Proves: O3,
 | [#2649] | O3 and O4 print each region's nodes, tets and minimum dihedral and the shared triangles, and O4 writes `target/inhouse/triplet.vtk`, as the Demo says | in the tests because the Demo names that command; considered an example (a second triplet mesh build) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mesh-inhouse/README.md` | none (printing); the Demo command | [#2486] |
 | [#2655] | The agent guide and spec E8-01 say `inhouse` meshes several solids (CR [#2653]) | forced (what [#2485] built; the plan's Decisions list E8-01's `mesher` field) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) | [#2649] |
 | [#2656] | Tests of the assembly tags against literals (CR [#2654]) | an added test because editing an assertion needs an ADR; considered editing `two_solids_merge` | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs::tests::assembly_tags_are_solid_then_face`, `::two_slabs_tags_are_solid_then_face` | [#2649] |
+| [#2657] | The oracle line of `two_slabs_tags_are_solid_then_face` names the fixture | forced (the ADR holds the rule, not the list) | `crates/rumi-mesh-inhouse/src/lib.rs` | none (a comment) | [#2656] |
 
 ### M3: Gmsh compared, thermal on the in-house mesh, ADR-0005's verdict GitHub: `P2470 M3: Gmsh comparison, thermal, ADR-0005`
 
@@ -298,6 +299,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 noted: plan #2278's branch also has an ADR-0052; whichever branch merges second renumbers its own (precedent [#1751])
 - 2026-11-30 headless: [#2649] into M2: the Demo's printed table and VTK were in no item (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: review M2 round 1 CRs [#2653] and [#2654] accepted, as work items [#2655] and [#2656] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 headless: backlog [#2657] into M2 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -433,3 +435,4 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2654]: https://github.com/ELEOptics/rumi/issues/2654
 [#2655]: https://github.com/ELEOptics/rumi/issues/2655
 [#2656]: https://github.com/ELEOptics/rumi/issues/2656
+[#2657]: https://github.com/ELEOptics/rumi/issues/2657
