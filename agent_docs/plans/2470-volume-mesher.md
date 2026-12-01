@@ -220,7 +220,7 @@ in one mesh, bonded on the annuli; the new tag ADR gets its verdict. Proves: O3,
 | [#2656] | Tests of the assembly tags against literals (CR [#2654]) | an added test because editing an assertion needs an ADR; considered editing `two_solids_merge` | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs::tests::assembly_tags_are_solid_then_face`, `::two_slabs_tags_are_solid_then_face` | [#2649] |
 | [#2657] | The oracle line of `two_slabs_tags_are_solid_then_face` names the fixture | forced (the ADR holds the rule, not the list) | `crates/rumi-mesh-inhouse/src/lib.rs` | none (a comment) | [#2656] |
 
-### M3: Gmsh compared, thermal on the in-house mesh, ADR-0005's verdict GitHub: `P2470 M3: Gmsh comparison, thermal, ADR-0005`
+### M3: Gmsh compared, thermal on the in-house mesh, ADR-0005's verdict ✅ done 2026-12-01 GitHub: `P2470 M3: Gmsh comparison, thermal, ADR-0005`
 
 Demo: `cargo test -p rumi-mesh-inhouse --test r6 inhouse_against_gmsh -- --nocapture` prints the per-region table (min
 dihedral, volume, exact volume, both meshers); `rumi thermal_steady` with `"mesh": {…, "mesher": "inhouse"}` on the hex prism
@@ -331,6 +331,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 headless: backlog [#2711] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2712] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2713] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 review M3 round 4 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked. Backlog from M3's reviews left as a plain issue: #2696.
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
