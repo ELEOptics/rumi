@@ -202,7 +202,7 @@ each alone, with the dev-profile wall times. Proves: O1, O2, O6
 | [#2629] | The quad pairing's last check is one condition (review round 4, finding 2) | `used.len()` kept because it needs a set only; considered keeping the counts | `crates/rumi-mesh-inhouse/src/lib.rs` | `lib.rs::tests::the_quad_pairing_ignores_order`; the existing pairing tests unchanged | [#2624] |
 | [#2631] | `a_flat_triangle_overlaps_nothing` sets no unread plane (review round 5, finding 1) | forced (nothing reads it) | `crates/rumi-mesh-inhouse/src/interface.rs` | none (a deleted setup line) | [#2628] |
 
-### M2: The triplet as one bonded mesh GitHub: `P2470 M2: The triplet as one bonded mesh`
+### M2: The triplet as one bonded mesh ✅ done 2026-11-30 GitHub: `P2470 M2: The triplet as one bonded mesh`
 
 Demo: `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each region's nodes, tets and
 minimum dihedral and the shared triangles per lens; `target/inhouse/triplet.vtk` (cell data `region`) shows the four solids
@@ -300,6 +300,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: [#2649] into M2: the Demo's printed table and VTK were in no item (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: review M2 round 1 CRs [#2653] and [#2654] accepted, as work items [#2655] and [#2656] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2657] into M2 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-11-30 review M2 round 3 (code-reviewer): 0 blocking, nothing pulled in; M2 ticked. Backlog from M2's reviews left as plain issues: #2651, #2652.
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
