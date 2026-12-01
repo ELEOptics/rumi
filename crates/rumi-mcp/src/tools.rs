@@ -412,9 +412,8 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
     let mesh_run = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
-    let id = mesh_run.id.as_str().to_string();
     let worst = req.worst;
-    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
+    let mesh = rumi_mesh_gmsh::open_mesh(&mesh_run.dir).map_err(|e| {
         let kind = gmsh_error_kind(&e);
         err(kind, e.to_string())
     })?;

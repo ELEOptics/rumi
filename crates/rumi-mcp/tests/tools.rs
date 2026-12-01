@@ -692,4 +692,5 @@ fn structural_on_a_missing_mesh_run_is_run_not_found() {
         call("structural_static", &request.to_string(), &runs).expect_err("the mesh run is gone");
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+    assert!(err.detail.contains("no run"), "{}", err.detail);
 }
