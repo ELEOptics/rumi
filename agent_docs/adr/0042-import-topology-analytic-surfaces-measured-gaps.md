@@ -53,10 +53,15 @@ Three parts. Each can be taken alone (Options).
    form in its own parameters (angle in radians, the other parameter a length or an angle), over a box. Poles and
    the cone's apex are known rows, not found by sampling. A NURBS is the other kind. The sphere is a kind, but
    `read` gives it its patch until row AH.
-2. **A trim on an analytic surface carries no fitted curve.** Its `(u, v)` at an edge parameter is the closed-form
-   inversion of the edge's point, plus a whole number of periods fixed once per trim by continuity around its loop.
-   A loop on a periodic surface closes when its periods sum to zero or to one turn: an integer test, not a distance.
-   Trims on a NURBS surface keep inversion and fit.
+2. **A trim on an analytic surface carries no fitted curve, with one exception.** Built (plan #2278, row AH;
+   "Part 2 as built" below). On a cylinder, cone, sphere or torus a trim is the lifted kind of `rumi_nurbs::Curve2D`:
+   it holds its edge, and its `(u, v)` at `s` is the closed-form inversion of the edge's point, plus a whole number of
+   periods fixed once per trim by continuity around its loop. On a plane it is the edge's exact image, a NURBS of the
+   edge's own degree and knots. A loop of the file on a periodic surface closes by an integer test, not a distance:
+   its lifted shifts sum to -1, 0 or +1 turns, and the fractional remainder is the open joints' arcs, widened as ADR-0045
+   says. Trims on a NURBS surface keep inversion and fit. The exception, which this part promised to remove and does
+   not: `closed_seam_trims` still fits a cone, sphere or torus face with a loop of two whole rims, at least one of
+   them off-circle, and synthesised seams.
 3. **Gaps are measured, not gated.** `read` takes vertex and edge identity from the file (shared `VERTEX_POINT` and
    `EDGE_CURVE` instances) and does not refuse on the size of a geometric gap. Every entity's edge-to-surface,
    vertex-to-edge and loop-closure distance goes into the report ADR-0041 built, and the tolerance argument becomes
@@ -125,6 +130,109 @@ part 2 nor part 3.
   head `c67d5cd` after #2185: OCCT refused 1 (outside the denominator); of the 32 it reads, 32 matched, 0 mismatched,
   0 refused; over `MESH_CHORD` 8 of 32, as at AE. The kill check did not fire.
 - **Not built.** The sphere as a kind in `read`; a trim with no fitted curve (part 2); the seam-free face (question 3).
+
+## Part 2 as built
+
+Plan #2278 (row AH), on the user's `go` of 2026-11-16 (#2071; Question 3 below), milestones M1 to M3; spec E3-06
+as amended ("Pcurves", "The integer test", "Poles, seams, the whole sphere", "The rules kept and the rules gone") and
+spec E1-06's `Curve2D` row, the spec approved by the user on #2313 (#2280); the spike is the comment of
+issue #2279. This ADR stays `proposed` (row AI accepts it). Plan #2278 builds neither part 3 (row AE did, ADR-0045) nor
+the seam-free face (row AI).
+
+- **The lifted kind.** A `Curve2D` is a B-spline, or the lifted kind: `Curve2D::new_lifted`
+  (`crates/rumi-nurbs/src/lifted.rs`) holds the edge's `Curve3D`, the sub-domain of it the trim covers, the sense, the
+  surface's `Analytic` kind (never a box), a whole-period count per closed direction, at least 33 unwrap anchors (the
+  `(u, v)` at `s = k/N`, `N >= 32`) and a pole radius; `Curve2D::lifted()` returns the parts, `None` for a B-spline.
+  `evaluate(s)` is the closed-form inversion of `edge(t(s))`, unwrapped against the nearest anchor, so it is continuous
+  across the angle's cut. It exists on a cylinder, cone, sphere and torus; `new_lifted` refuses a plane. It needed
+  read-only `Curve3D` accessors in `rumi-nurbs` (CR #2317; phos-core does not use `rumi_nurbs`). It sits inside
+  `Curve2D` as part 1's kinds sit inside `Surface`.
+- **What the consumers see.** `degree()` is 1, `spans()` the edge's knot spans inside the sub-domain, `is_rational()`
+  false. The spike tried nine pairs (degree 1, 2 and 3 against the whole domain, the edge's spans and the anchors): any
+  degree above 1 turned `sphere.step` B-spline class and failed `corpus.rs:601`, and one span under-integrates in
+  `mass.rs`, which cuts on `spans()`; degree 1 with the edge's spans kept every class, so [#2189]'s `test` option
+  (changing that test's sphere row) was not needed. In the spike no `Curve2D` consumer file (`mass.rs`, `query.rs`,
+  `rumi-validate`'s `brep/*`, `rumi-mesh-surf`'s `face.rs`, `edges.rs`, `refine.rs`) needed a change.
+- **The plane's exact image.** A plane trim is a NURBS of its edge's degree, knots and weights: a segment, a conic's
+  exact rational image, a B-spline edge's control points projected by the plane's affine inverse. It is not lifted,
+  because a non-polynomial curve under `mass`'s Gauss rule and `query.rs`'s polygon gains nothing there. The spike
+  found the image lowers `ctc_04_ap242-e1`'s residual from 2.36e-7 to 1.81e-7.
+- **The period and the integer test.** `pcurve::lift_loop` lifts one loop of the file, before any seam is synthesised:
+  the first trim takes the whole periods that put its start nearest the anchor `u0` (kept), each later trim the periods
+  that start it where the last ended. The shifts are summed per closed direction and rounded; only a rounded sum
+  outside -1, 0, +1 is `LoopNotClosed { face, gap }`, `gap` the arc of the missing turns, `r * tau * ceil(|turns| / 2)`
+  so that a loop two turns round still reports one full turn as the existing test pins. The fractional remainder comes
+  back as the sum of the loop's open joints' arcs, each joint's step at its own radius (the previous trim's end),
+  per closed direction and the larger direction's, and is widened as ADR-0045 says, never an error, so `read_healed` never raises
+  `LoopNotClosed` for it. With or without a pole the whole turns are the
+  rounded sum of the edge trims' own changes in `u` (and `v` on a torus); the joints' steps are not in it, and the
+  `Singular` trim, inserted afterwards by `insert_pole_trims`, is not one of them. A pole's joint adds nothing to the
+  remainder (the `Singular` trim of zero length closes it). Placing the trims: when a loop has a pole joint before its
+  closing joint, the whole turns by which the lifted loop ends away from its start are taken back at the first pole
+  (the trims after it are lifted again, a half-turn tie decided by the loop's direction), and the `Singular` trim
+  runs across the step. The
+  built loop, with its synthesised seam, closes at 0 turns under `rumi-validate`'s `LoopClosure`, which wraps no period.
+  A loop of -1 or +1 is the one a seam rule cuts. The order of errors is the integer test, then the edge-use
+  `BadParameter`, then the widening; two tests of the flipped `ORIENTED_EDGE` copy changed their expected error under it
+  (ADR-0047).
+- **Poles.** Not removed, replaced, as caveat 2 said. `insert_pole_trims` takes `Surface::poles()`' known rows, tested at
+  the vertex's own tolerance, and the sphere is now `Surface::sphere` in `read`; `snap_to_poles` puts a rebuilt box
+  end on the row. One constant was added where the plan listed none, `rumi-core::tolerance::POLE_TIE` (1e-6 rad, how near a half turn the `u` change across a pole row counts as a tie that continuity cannot settle; CR #2447, kept by the user on #2493).
+- **The face box.** A periodic face's box is set from its lifted loops, so `add_surface` runs after them; without it
+  `mass` refused `ctc_02_rc`, and 48 faces left their `v` box (spike). A face that goes through `closed_seam_trims`
+  keeps its patch box from the edges' samples.
+- **The surface swap (O4).** `surface_swap.step` was already refused at the base, as `Unsupported` naming surface `#72`,
+  out of seam synthesis. It now names the face: `Unsupported { entity: "ADVANCED_FACE", id: 115 }`
+  (`curve_free.rs::a_surface_swapped_face_is_caught_naming_it`). A swap onto a torus or a plane is still not refused:
+  it is flagged by how far its edges widen (12.58 mm against 0.01 mm declared in the spike).
+- **The rules kept.** The pole-row trims, the period cut's anchor `u0`, the seam rules (`set_tube_cut`,
+  `synthesise_seam`, `synthesise_closed_seam`, `plan_split`, `apex_rim_split`, `band_seam`, `closed_seam_trims`,
+  `synthesised_off_analytic`), `plane_trims`, and `classify` as `synthesised_off_analytic` reaches it; `fit_from`,
+  `invert_samples`, `interpolate`, `snap_into`, `unwrap_near` and `grid_guess_off_poles` for B-spline faces, seams and
+  plane trims. Every read reaches the seam machinery; the seam rules and the seamless cylinder and torus go with row AI.
+  `set_tube_cut` places the torus box: without it `read` refused `boss` and 16 NIST files (spike).
+- **The rules gone** (spec E3-06's list; #2295): the fitted branch of `periodic_trims` with its far-end retry, its
+  analytic-runs branch, the apex end rule, the partial-turn generator rule, `classify`'s call from `periodic_trims`, the
+  torus fillet's tube-cut rule as a rule on trims, case A's pole sampling on an analytic face, and the sphere's fitted
+  seam in `whole_sphere`. Four inline tests went with them (`circle_rim_classifies_horizontal`,
+  `concave_fillet_face_reads_across_the_tube_cut`, `torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap`,
+  `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge`), under ADR-0047 and the `tests-changed-approved` label.
+- **Read, at row AH's end.** Row AH's end-of-row scoreboard on the 33 fetched NIST files (roadmap Facts, head
+  `35ab5cec`, the merge of main `b3fa1250` then #2637, 2026-11-30, Gmsh 4.15.2): OCCT refused 1 (outside the
+  denominator); of the 32 it reads, 32 matched, 0 mismatched, 0 refused, as at row AG. Over `MESH_CHORD` 7 of 32 against
+  AG's 8 of 32; `ftc_06_ap242-e2` now widens 3.41e-3 mm, was 2.546e-1; the same 7 files as at `2c113ff5`, before the
+  merge. No loop closes to a count other than -1, 0 or +1. Cooke solid 4 is out of the recovery test under ADR-0052, in
+  its own ignored test: its recovery on the merged surface is unproven until [#2635] lands. `hex_prism#0`'s base mass
+  figure is `3.101e-13`, also under ADR-0052; neither touches the reader.
+
+**What did not go as this part promised.**
+
+- **A fitted exception remains.** "A trim on an analytic surface carries no fitted curve" holds except in
+  `closed_seam_trims`, which fits the rims of a cone, sphere or torus face whose loop is two whole rims, at least one of
+  them off-circle (`synthesised_off_analytic`), and its synthesised seams. A cylinder's such loop is lifted. Spec
+  E3-06 keeps the branch, and CR #2568, accepted, corrected `crates/rumi-step/README.md`, which had said M3 removes
+  it. `fit_from` therefore runs on these faces as well as on B-spline faces, seams and plane trims.
+- **The rules gone are fewer than "the analytic case rules".** The Decision named the torus fillet, apex cone, seamless
+  cylinder and torus, and cases A and B. The seam rules, the seamless cylinder and torus among them, are kept for row
+  AI, because the seam edge stays here (AF's `parts 1 and 2 with seams`), and the pole rules were replaced, not
+  removed. The Verdict's caveats 2 (poles) and 6 (the seam rules wait on the seam-free face) held.
+- **The mass kill criterion's literal wording was exceeded.** The kill criterion read "a mass residual gets worse". Three
+  base figures in `curve_free.rs` were re-recorded upward, each because lifting removed a fit error that happened to sit
+  nearer OCCT's `.mass.json`, not because a lifted loop closes worse (ADR-0047): `nist_ftc_07_asme1_rd#0` 1.603e-6 to
+  1.605e-6 (CR #2369, accepted on #2370), `Cooke Triplet Barrel Demo#3` 1.234e-4 to 1.277e-4 (CR #2374, #2375;
+  under AF's 3.562e-4) and `nist_ftc_10_asme1_rb#0` 3.089e-6 to 3.092e-6 (CR #2381, #2382). The user restated the
+  outcome on #2493: each residual at most ADR-0047's figure, floored at `MASS_OCCT_REL`. The row's kill check did
+  not fire on that reading, and the Facts say the literal wording was exceeded and accepted.
+- **#2293 widened the pole loops, and the end-of-row scoreboard found it.** From #2293 (`60b3114f`) until
+  issue #2567, 21 of 32 files read over `MESH_CHORD`, against 8 at the base; a loop through a pole widened an edge by the
+  pole's own angle. The end-of-row print read it, a bisection named #2293 (CR #2566), and #2567 fixed it: 7 of 32.
+- **The integer test is weaker than "an integer test, not a distance".** A loop closed in 3D unwraps to a whole number
+  of turns by construction (Decision, above), so it catches a wrong turn count only; the sum is rounded, with or without a pole,
+  so a fractional sum at a pole (the Verdict's caveat 2) is read as its nearest whole turns; and an open joint is a distance, widened, not refused. The alarm for a
+  wrong mapping that the Decision moved to the mesher's chord gate and the OCCT comparison is not part of this row.
+- **The plan ran long, as every reader row has.** 83 work-item rows in the plan's three milestones (34, 23 and 26; the
+  rows starting `| #` or `| [#`, reuse rows included) against 21 planned, under the four times (84) the roadmap's kill
+  check allows, 1 below it; row AG ran 37 against 16 (above).
 
 ## The spike
 
@@ -556,6 +664,7 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [#2204]: https://github.com/ELEOptics/rumi/issues/2204
 [#2216]: https://github.com/ELEOptics/rumi/issues/2216
 [#2223]: https://github.com/ELEOptics/rumi/issues/2223
+[#2635]: https://github.com/ELEOptics/rumi/issues/2635
 [baseline]: https://github.com/ELEOptics/rumi/issues/1995#issuecomment-6831455913
 [q1 table]: https://github.com/ELEOptics/rumi/issues/2019#issuecomment-6836849555
 [q1 re-run]: https://github.com/ELEOptics/rumi/issues/2023#issuecomment-6837936220

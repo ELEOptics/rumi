@@ -327,6 +327,11 @@ pub const MASS_OCCT_BSPLINE_REL: RelTol = RelTol(Ratio::new(1e-2));
 /// `MASS_OCCT_BSPLINE_REL` (ADR-0030).
 pub const MASS_ONSHAPE_REL: RelTol = RelTol(Ratio::new(1e-10));
 
+/// How near a half turn the `u` change across a pole row counts as a tie, one that continuity cannot
+/// settle (CR #2447). 1e-6 rad (angle). On a meridian 1 mm from the axis it is `COINCIDENT` (1e-6 mm),
+/// and a STEP file's angle is good to about 1e-7, a decade under it.
+pub const POLE_TIE: AngTol = AngTol(1e-6);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +398,11 @@ mod tests {
         assert!(INVERT_POINT < COINCIDENT);
         assert!(INVERT_COSINE.ratio().value() > 0.0);
         assert!(INVERT_COSINE.ratio().value() < 1.0);
+    }
+
+    #[test]
+    fn pole_tie_is_a_micro_radian() {
+        assert_eq!(POLE_TIE.radians(), 1e-6);
     }
 
     #[test]

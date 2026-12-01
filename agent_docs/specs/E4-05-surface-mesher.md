@@ -1,6 +1,7 @@
 # E4-05 ([#1081]): Surface mesher
 
 - Status: approved 2026-10-24 ([#1106])
+- Amended: plan [#2278] ([#2280]): step 3 reads a lifted pcurve as any other, and the analytic box; the user approves it on [#2280] (ADR-0012)
 - Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
@@ -124,6 +125,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      unwrapped `(u, v)` plane, which may leave the knot range (the O1 sector). A hole loop is shifted by whole periods
      to the copy whose first point is nearest the outer loop's `(u, v)` bounding-box centre. The surface and its normal
      are always evaluated at `wrap_period(uv)`.
+   - **A lifted pcurve** (E1-06's `Curve2D` row, plan [#2278]) is evaluated at `s` like any other: `evaluate` is the closed-form inversion of the edge at that parameter, so its `uv` is the one the edge's own point has on the surface, plus the whole periods of its loop. The mesher reads no part of it (no anchor, no period count) and its `spans()` and `degree()` play no role here. The check above passes by construction on an edge on its surface; the `invert` fallback is for a widened edge only.
+   - **The analytic box.** An analytic surface is stored over a box that the reader sets from the face's lifted loops (E3-06 "Surface extent"), and `evaluate` refuses a parameter outside it. The unwrapped loop may leave the box by whole periods (the O1 sector), and the surface and its normal are evaluated at `wrap_period(uv)` as above, which brings an angle back into the box; a coordinate that is not periodic (a cylinder's height, a cone's, a sphere's latitude) is inside the box by the reader's construction, and one outside it by more than `KNOT_ROUND_OFF` is `Failed`, never clamped.
    - **Seam.** The seam edge appears in two trims of one loop (`TrimKind::Seam`), at both ends of the period. Its samples
      are one list; each use has its own `(u, v)` point, and both points map to the same node id.
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
@@ -460,4 +463,6 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#1106]: https://github.com/ELEOptics/rumi/issues/1106
 [#2051]: https://github.com/ELEOptics/rumi/issues/2051
 [#2054]: https://github.com/ELEOptics/rumi/issues/2054
+[#2278]: https://github.com/ELEOptics/rumi/issues/2278
+[#2280]: https://github.com/ELEOptics/rumi/issues/2280
 [#2449]: https://github.com/ELEOptics/rumi/issues/2449

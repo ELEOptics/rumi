@@ -9,6 +9,8 @@
 - Amended: plan [#1752] ([#1850]): the B-spline edge clip to its vertices ([#1839], [#1844]); the user approved it on [#1849] (`accept` of CR [#1842]; ADR-0012)
 - Amended: plan [#1914] ([#1915]): case F (a collapsed row looked for at all four ends of the domain; a `Singular` trim at a B-spline's collapsed row; the `u`-pole sample) and case G (the band rule for a closed B-spline band whose rims' vertices are off the closed direction's end); [#1795]'s sentence; the user approved it on [#1928] (`decision: approve`, 2026-11-10; ADR-0012)
 - Amended: plan [#2051] ([#2054]): the gap rule, from refusal to report: `read` refuses on no gap size, the tolerance is the flag threshold, a fitted loop that does not close widens an edge (ADR-0045); the user approves it on [#2054] (ADR-0012)
+- Amended: plan [#2278] ([#2280]): "Pcurves" (no fitted curve on an analytic face: the lifted kind on a periodic one, the exact image on a plane; the period by continuity and the integer test), the `SPHERICAL_SURFACE` row (`Surface::sphere`), "Poles, seams, the whole sphere" (the rules that stay, the rules gone, the `Pole` rule at the vertex's tolerance, [#1933]), the error order, the surface swap's refusal and [#2201]'s rows (spike [#2279]); the user approves it on [#2280] (ADR-0012)
+- Amended: the review of PR [#2298]: "Pcurves" (a torus's first tube period, by `tube_cut`; a loop with a pole at its closing joint too takes its side from the face's winding) and "Surface extent" (the box reaches each peak of a lifted trim between its samples); the user approved it in the review session, 2026-12-01 (ADR-0012)
 - Amended: plan [#2171] ([#2173]): the plane, cylinder, cone and torus rows build `Surface` analytic kinds in their own parameters; `SPHERICAL_SURFACE` stays on `sphere_patch` until row AH ([#2189]); "Poles, seams, the whole sphere" takes known rows for an analytic surface's poles and "Pcurves" fits an analytic surface's segment trims (spike [#2172]); the user approves it on [#2173] (ADR-0012)
 - Amended: plan [#2051] ([#2158]): the fitted-closure paragraph (every joint measured, the largest gap's edge widened; AD's flipped `ORIENTED_EDGE` is refused), "Edge-use repair" and the `BadParameter` row (a same-sense edge use no loop reversal fixes is refused), as M2 built them (CR [#2147]; ADR-0045); the user approves it on [#2158] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
@@ -45,8 +47,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
     with no edge ceiling, as `read_healed` does, and an edge or a vertex keeps the identity the file gave it whatever its
     distance from the surface. `max(tolerance, u)` is the threshold above which an entity is flagged: every edge or
     vertex past it is listed in `StepSolid::widened`, and `mesh` refuses a face whose largest gap exceeds its chord
-    (E4-05). What still refuses is not a gap size: `PcurveFit` past 64 spans (step 5), the circle-cursor
-    `LoopNotClosed` (a whole turn), the same-sense edge use no loop reversal fixes (`BadParameter`, "Edge-use repair"),
+    (E4-05). What still refuses is not a gap size: `PcurveFit` past 64 spans ("A B-spline surface keeps the fit"), `LoopNotClosed` (the circle cursor's whole turn, and
+    `lift_loop`'s integer test), the same-sense edge use no loop reversal fixes (`BadParameter`, "Edge-use repair"),
     `closed_seam_trims`'s `Unsupported`, and every unsupported entity (ADR-0045, plan [#2051]).
   - `read_healed` builds with no edge ceiling: a file read past its declared value is a healed read by construction.
     Its `HealReport` keeps every edge `build()` widened (`Widened { entity, id, from, to }`).
@@ -55,8 +57,8 @@ Onshape) and nothing else. An entity it does not cover is an error, never a skip
 - `checker: impl BrepChecker + Clone + 'static`: passed to every `BrepBuilder::new` (ADR-0026). `rumi-step` is a data
   crate and never depends on `rumi-validate` outside `[dev-dependencies]`.
 - Tolerances used by name: `IMPORT_BOOLEAN` (default; also the bound for every "same vertex" and "edge lies on its
-  surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (vertex-on-pole test,
-  degenerate-edge length),
+  surface" comparison of "Poles, seams, the whole sphere", amendment 1 of [#943]), `COINCIDENT` (degenerate-edge
+  length only; the vertex-on-pole test is the vertex's own tolerance, "Poles, seams, the whole sphere"),
   `INVERT_POINT` and `INVERT_COSINE` (inversion, `Surface::invert`), `KNOT_ROUND_OFF`, `ORACLE_BBOX`,
   `ORACLE_BBOX_REL` (#1638) and the new `ORACLE_BBOX_TESS` ("Summary and the oracle comparison"). No inline epsilon.
 
@@ -94,7 +96,7 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `BadParameter { id, entity, detail }` | a parameter outside its domain (zero direction, non-positive radius, knot count not matching); an edge used the same way twice that no loop reversal fixes, naming its `EDGE_CURVE` ("Edge-use repair"; plan [#2051], ADR-0045) |
 | `Units { id, detail }` | a length or angle unit outside "Units and placements", or solid-holding contexts whose units disagree |
 | `OuterBound { face }` | zero or several candidate outer loops ("Topology") |
-| `LoopNotClosed { face, gap }` | a circle-cursor loop closes a whole turn short; a fitted periodic loop that does not close is an edge widening, not this (ADR-0045) |
+| `LoopNotClosed { face, gap }` | a circle-cursor loop closes a whole turn short, or `lift_loop`'s rounded turn sum falls outside -1, 0, +1; a fitted periodic loop that does not close is an edge widening, not this (ADR-0045) |
 | `PcurveFit { face, edge, gap, spans }` | the fit exceeded 64 spans, missed the edge tolerance against the samples' projections (an edge off its surface is a widening, not this: ADR-0045) |
 | `Genus { shell, v, e, f, r }` | `V - E + F - R` is odd or above 2 |
 | `Brep(BrepError)` | `build()` refused (`ToleranceAboveCeiling` for a programmatic builder's ceiling, ADR-0027; `read` sets none) |
@@ -122,10 +124,10 @@ StepModel::summary(&self) -> Result<Summary, Error>                  // "Summary
 | `CIRCLE` | triplet 49, Cooke 16 | `circle_arc_3d` over the sweep between the edge's vertices in the circle's sense; a closed edge sweeps 2 pi; the edge's curve domain is the full knot range |
 | `B_SPLINE_CURVE_WITH_KNOTS` | Cooke 6 | `Curve3D::new`, knots expanded from (values, multiplicities); weights absent (non-rational) as a simple instance, a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row; `B_SPLINE_CURVE_FORM` ignored; an edge's curve is cut to its vertices by knot insertion, degree kept, when they lie inside it (a closed edge, or an end vertex within `COINCIDENT`, keeps the whole curve); an edge across a closed curve's closing point is its piece, the two pieces joined at a C0 knot, and an open curve with the end vertex not after the start is `Unsupported` ([#1842]) |
 | `PLANE` | all but sphere | `Surface::plane` (plan [#2171]: analytic, in the plane's own length parameters; it answers `degrees` `(1, 1)` and not rational, as the bilinear patch did) over the face's uv box ("Surface extent") |
-| `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1) | triplet, Cooke | plan [#2171]: `Surface::cylinder`, `Surface::cone` (radius at the placement, `semi_angle`): one analytic surface in ISO 10303-42's own parameters, `u` the angle in radians about the axis over the full revolution, `v` the height along the axis, over the range that covers the face. An apex cone (plan [#1569]) is the exception: see "Poles, seams, the whole sphere" |
-| `SPHERICAL_SURFACE` | sphere, Cooke | `sphere_patch`: one full-revolution rational patch whose v range covers the face, as before plan [#2171]. The reader does not build `Surface::sphere` (a `rumi-nurbs` surface, tested there) until row AH, whose trims carry no fitted curve and so make the whole sphere's seam fit moot (spike [#2172]: fitting the sphere's segment trims turns `fixtures.rs::analytic_fixtures_match_the_oracle` red on `sphere.step`; the user's `keep` on [#2189]) |
+| `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` (Cooke 1) | triplet, Cooke | plan [#2171] (the cylinder in M1, the cone in M2 of plan [#2278]; before them `cylinder_patch` and `cone_patch` read the cone, [#2201]): `Surface::cylinder`, `Surface::cone` (radius at the placement, `semi_angle`): one analytic surface in ISO 10303-42's own parameters, `u` the angle in radians about the axis over the full revolution, `v` the height along the axis, over the range that covers the face. An apex cone (plan [#1569]) is the exception: see "Poles, seams, the whole sphere" |
+| `SPHERICAL_SURFACE` | sphere, Cooke | plan [#2278]: `Surface::sphere` (placement, radius): `u` the angle about the axis, `v` the latitude in `[-pi/2, pi/2]`, its box snapped to the poles, one analytic surface over the face's parameter range as the cylinder's row says; the whole sphere's seam is a lifted pcurve ("Poles, seams, the whole sphere"). Built in M2 of plan [#2278]; until then the face stays on `sphere_patch` (spike [#2172]'s fit made `fixtures.rs::analytic_fixtures_match_the_oracle` red on `sphere.step`, which the lifted kind answers with degree 1: spike [#2279], `sphere.step`'s residual 8.6e-16) |
 | `B_SPLINE_SURFACE_WITH_KNOTS` | Cooke 8 | `Surface::new`, non-rational as a simple instance (a rational complex instance reads by the `RATIONAL_B_SPLINE_*` row), knots expanded |
-| `TOROIDAL_SURFACE` | `boss.step` (plan [#1366] O1) | `Surface::torus` (plan [#2171]; placement, major, minor): `u` the angle about the axis, `v` the tube angle as ISO 10303-42 parameterises it (0 at the outer equator, increasing toward the axis direction). The `v` cut is per face, opposite its seam's tube angle, so the face's `v` values unwrap into one interval of length 2 pi and the tube seam is never crossed. A seamless face (no edge used twice) that spans a partial turn in `v`, such as a concave fillet along an arc whose rim lies on the default cut, puts the cut opposite the circular mean of the samples' tube angles, so the face's `v` values unwrap into one interval without a seam (plan [#1569], [#1404]). A face closed in `v` too (a whole torus), or a major radius not above the minor, is `Unsupported { entity: "TOROIDAL_SURFACE", id }` naming the surface |
+| `TOROIDAL_SURFACE` | `boss.step` (plan [#1366] O1) | `Surface::torus` (plan [#2171], read from M2 of plan [#2278], [#2201];  placement, major, minor): `u` the angle about the axis, `v` the tube angle as ISO 10303-42 parameterises it (0 at the outer equator, increasing toward the axis direction). The `v` cut is per face, opposite its seam's tube angle, so the face's `v` values unwrap into one interval of length 2 pi and the tube seam is never crossed. A seamless face (no edge used twice) that spans a partial turn in `v`, such as a concave fillet along an arc whose rim lies on the default cut, puts the cut opposite the circular mean of the samples' tube angles, so the face's `v` values unwrap into one interval without a seam (plan [#1569], [#1404]). A face closed in `v` too (a whole torus), or a major radius not above the minor, is `Unsupported { entity: "TOROIDAL_SURFACE", id }` naming the surface |
 | `RATIONAL_B_SPLINE_CURVE`, `RATIONAL_B_SPLINE_SURFACE` (complex instances: `B_SPLINE_*`, `*_WITH_KNOTS` and `RATIONAL_B_SPLINE_*` parts) | `rational.step` (plan [#1366] O3) | `Curve3D::new`, `Surface::new` with one weight per control point; degree and points from the `B_SPLINE_*` part, multiplicities and knots from the `*_WITH_KNOTS` part, weights from the `RATIONAL_B_SPLINE_*` part. A weight list whose shape differs from the control net, or a weight <= 0, is `BadParameter` (checked before the constructor) |
 | `SURFACE_CURVE`, `SEAM_CURVE` | OCCT files | only `curve_3d` is read (a `LINE`, `CIRCLE`); `associated_geometry` and `master_representation` are read past |
 | `VERTEX_POINT`, `EDGE_CURVE`, `ORIENTED_EDGE`, `EDGE_LOOP`, `FACE_BOUND`, `FACE_OUTER_BOUND`, `ADVANCED_FACE`, `CLOSED_SHELL`, `MANIFOLD_SOLID_BREP` | all | "Topology". `FACE_OUTER_BOUND` is read as a `FACE_BOUND`: no fixture has one |
@@ -228,9 +230,9 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
 - Pole. A surface collapses along a boundary iso-curve when it is one of its known rows, or, for a patch, when its five
   samples (ends, middle, quarters) are all within `COINCIDENT` of one another: the sphere's two v-ends, the cone's apex
   end, a B-spline with a collapsed control row. An analytic surface takes `Surface::poles()` (plan [#2171]: the sphere's
-  `v = +-pi/2`, the cone's apex row, exact rows in the box, no sampling); a patch, a `SPHERICAL_SURFACE` face among them
-  until row AH, and a B-spline keep the sampled test. If, in a loop, the end vertex of trim `i` and the start vertex of trim `i+1` are one vertex lying at
-  such a pole (within the vertex's tolerance), and the two pcurve ends differ in the surface's parameter, the reader
+  `v = +-pi/2`, the cone's apex row, exact rows in the box, no sampling); only a patch and a B-spline keep the
+  sampled test (a `SPHERICAL_SURFACE` face is analytic and takes `Surface::poles()`, [#2292]). If, in a loop, the end vertex of trim `i` and the start vertex of trim `i+1` are one vertex lying at
+  such a pole (within the vertex's own tolerance of the known row, in `PoleRows::at` and `pcurve::Face::pole_at` alike; [#1933]: not `COINCIDENT`, and the one comparison serves both sites), and the two pcurve ends differ in the surface's parameter, the reader
   inserts a `Singular` trim between them: no edge, both `vertices` the pole vertex, a degree-1 `Curve2D` along the
   collapsed iso-curve from the end of trim `i` to the start of trim `i+1` (a spherical cap holding the pole has seam,
   pole, seam reversed).
@@ -242,12 +244,12 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   `BrepBuilder::build()`'s loop-closure widening would cover the gap (the two surface points coincide on a collapsed
   row), so the loop's trims, and the `Singular` count, match the oracle's topology and not only its closure.
 - A pole vertex on a partial-turn patch (case A, plan [#1752]). A `SPHERICAL_SURFACE` face whose loop is not a
-  `VERTEX_LOOP` and has a vertex at a pole (`v = +-pi/2` on the placement, within the vertex's tolerance) is a patch
+  `VERTEX_LOOP` and has a vertex at a pole (`v = +-pi/2` on the placement, within the vertex's own tolerance) is a patch
   of the sphere, for instance a vertex blend's three-edge corner: two edges leave the pole and a partial-turn arc
   closes the loop opposite. The pole rule above applies to it unchanged: where the end of trim `i` and the start of
   trim `i+1` are the pole vertex and their pcurve ends differ in `u`, the reader inserts a `Singular` trim along
   the constant-`v` iso-curve, from the `u` of the first to the `u` of the second. The pole's `u` is whichever
-  the neighbouring trims give (the pole-sample rule of "Pcurves" step 2), so each edge is fitted on the sphere
+  the neighbouring trims give (the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind"), so each edge is lifted on the sphere ([#2293])
   and the loop closes through the `Singular` trim, not through a gap of the arc's turn. The pole is a vertex of the
   patch only; no seam edge is invented, and the face is not the whole sphere.
 - The apex cone (plan [#1569]). A `CONICAL_SURFACE` face reaches the apex row `h = -r / tan(semi_angle)` (`h` the
@@ -261,7 +263,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
   rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
   bound, is `Unsupported`. A partial-turn face bounded by two generators that meet at the apex vertex (CTC 2 e2, face
-  #2513) reads through the pole-sample rule of "Pcurves" step 2: each generator's apex sample takes the apex `v` and
+  #2513) reads through the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind": each generator's apex sample takes the apex `v` and
   the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
 - A loop across the knot range's end (case B, plan [#1752]). A partial-turn face on a periodic surface whose
   vertices lie on both sides of `u = 0` (a cylinder fillet split at its seam: its vertices run from `-22.5` to
@@ -275,7 +277,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
   increases v XOR `face.reversed`, else `u_first` (the CCW rule above).
 - The whole sphere. A `FACE_BOUND` whose loop is a `VERTEX_LOOP` on a `SPHERICAL_SURFACE` with the vertex at a pole is
-  the whole sphere, on `sphere_patch` (its straight seam segment rests on the patch's shared knots; row AH). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
+  the whole sphere, on `Surface::sphere`, its seam a lifted pcurve of the meridian (the sphere's segment fit is gone, [#2189]). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
   the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
   `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
   F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
@@ -284,8 +286,9 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
   surface at the circles' common vertex angle, between the two circles' vertices, and one loop of four trims in place
   of the two bounds: the first circle, the seam, the second circle reversed, the seam back. The seam's angle gives
-  `u_first`. It counts once. Circles that lie at one height, or any other seamless face (one closed circle, or a bound
-  of several edges with no seam other than the band below) is `Unsupported` with the `id` of the surface, not the face.
+  `u_first`. It counts once. Circles that lie at one height are `Unsupported` with the `id` of the `ADVANCED_FACE`, not the surface
+  ("The surface swap"), and any other seamless face (one closed circle, or a bound of several edges with no seam
+  other than the band below) is `Unsupported` with the `id` of the surface.
   Two closed circles at differing angles (plan [#1569]: CTC 3 rc, FTC 11 rb; their vertices 90 or 180 degrees apart),
   on any face periodic in `u` (a cylinder, a cone, a torus's `u`), are the same face: the seam is synthesised at the
   first circle's vertex angle, from that vertex to the point of the second circle at the same angle, which splits
@@ -313,21 +316,23 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   rim b's parts reversed, the seam back, as for circles. The refusal stays where the fit does not reach the import
   tolerance, or where rim b does not cross the iso-line: `Unsupported` with the `id` of the surface. The quadric
   caller (the Cooke's rims) keeps its rule: rims starting at an end of the closed direction and a line or arc seam.
-- Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and the analytic
-  path's `classify` (which decides whether a trim on a cylinder or sphere runs round a constant v, along a meridian
-  or neither) compare vertices and an edge's distance from its surface against the import tolerance `tolerance`
+- Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and `classify` (which
+  `synthesised_off_analytic` calls, on a cylinder, cone, sphere or torus alike, to decide whether a rim of a loop of
+  two whole rims and two synthesised seams is a plain circle of constant height) compare vertices and an edge's
+  distance from its surface against the import tolerance `tolerance`
   (default `IMPORT_BOOLEAN`), not `COINCIDENT`. A CAD kernel's edges lie off their surfaces by its own healing
   tolerance, not by 1e-6 mm: the Cooke's edges lie up to 0.7 um off their cylinders, and Lens 2's circle vertices
   (#121, #122) are 5e-6 mm of arc apart, which `COINCIDENT` (1e-6 mm) refuses as `Unsupported`. `COINCIDENT` stays
-  the pole test and the degenerate-edge length, where the question is a collapse and not a CAD gap.
+  the degenerate-edge length, where the question is a collapse and not a CAD gap; the pole test is the vertex's own tolerance ("Poles, seams, the whole sphere", [#1933]).
 - Periodic B-spline rims (amendment 2 of [#943]). A rim of a cylinder or cone face that is a periodic
-  `B_SPLINE_CURVE_WITH_KNOTS` (the Cooke's curves #141 and #142, edges #99 and #100) is non-uniform in angle, so the
-  analytic constant-v pcurve is wrong by 2.49e-3 mm, above the 1e-3 mm tolerance. Such a rim takes the fitted-pcurve
-  path of "Pcurves" (the same path as the closed B-spline face's rims), never the analytic constant-v pcurve.
-  A `CIRCLE` rim still takes the analytic path.
+  `B_SPLINE_CURVE_WITH_KNOTS` (the Cooke's curves #141 and #142, edges #99 and #100) is non-uniform in angle, so a
+  constant-v pcurve would be wrong by 2.49e-3 mm, above the 1e-3 mm tolerance. A loop of two whole rims and
+  synthesised seams whose rims are all plain circles of constant height is lifted. A loop with an off-circle rim is
+  lifted on a cylinder and, on a cone, sphere or torus, fitted whole by `closed_seam_trims` (both rims, the circle
+  one included, and the seams; "Pcurves"). No rim takes a constant-v pcurve.
 - Rim direction and closed ends (amendment 3 of [#943]). A full-circle rim starts and ends at one point, so which way
-  it runs cannot be read from its ends (`end_u > start_u` is noise there); the reader reads its direction a quarter
-  of the way along it. When fitting pcurves on a closed surface (closed in u without being periodic), u = lo and
+  it runs cannot be read from its ends (`end_u > start_u` is noise there); `closed_seam_trims` reads its direction a
+  quarter of the way along it. When it fits pcurves on a closed surface (closed in u without being periodic), u = lo and
   u = hi are two ends of the knot range and are not treated as one place when unwrapping a trim to its predecessor
   (the Cooke's face #242 does not refit without it).
 - The closed B-spline face. A `B_SPLINE_SURFACE_WITH_KNOTS` face closed in u or in v (u checked first; its surface at
@@ -343,55 +348,126 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
 
 STEP pcurves are not read: OCCT writes them in the angle parametrisation of its analytic surfaces, which is not the
 knot parametrisation of the `rumi-nurbs` patches (a rational quadratic arc is not uniform in angle), and the Cooke
-has none. An analytic surface (plan [#2171]) is in the angle parameter itself, but the edge's rational arc is not
-uniform in angle, so a rim or seam that was a straight segment on a patch (exact only because the arc and the patch
-share knots) is no longer exact between knots: on an analytic surface the reader fits every trim, the `Horizontal`
-circles and `Vertical` seams of a periodic face included, by step 3's interpolation, as it already does for the
-torus and the synthesised sphere seam. A patch keeps its segments (spike [#2172]: with the fits, every analytic
-fixture's mass residual stays below 4e-13 and the fetched tier reads 32 of 32). One path serves every file. For each non-singular trim:
+has none. Plan [#2278] (spike [#2279]) takes the fit off an analytic face: a trim is computed from its edge, never
+fitted to samples of it, with one exception: on a cone, sphere or torus face, a loop of two whole rims, at least one
+off-circle (`synthesised_off_analytic`), and synthesised seams is fitted by `closed_seam_trims`, both rims and the
+seams, as ADR-0042's part 2 and `crates/rumi-step/README.md` say; a cylinder's such loop is lifted. Three paths, by
+the face's surface:
 
-1. Take `N0 = 8` parameters `s_k = k / N0` and the edge points `p_k = edge(e(s_k))`, `e(s)` the E1-06 trim-to-edge map
-   (reversed accounted for), so the pcurve is parametrised linearly in `s` over `trim.domain`.
-2. Invert each `p_k` onto the face's surface with `Surface::invert` (Piegl and Tiller §6.1). First guess: the best of a
-   4-per-span grid of the surface; later guesses: the previous inverted point. A periodic direction is
-   unwrapped as above. A sample within the edge tolerance of a pole is not inverted (the Jacobian is singular there, so
-   `u` is undefined): it takes the pole's `v` and the `u` of its neighbouring sample on the edge, the previous one
-   (the nearest earlier sample not at a pole), else the next. A sample at a `u` pole (a collapsed `u` row, case F) is
-   the same with the roles swapped: it takes the pole's `u` and the `v` of its neighbouring sample. An edge all of
-   whose samples are at a pole has no neighbour and is refused naming the pole.
-3. Fit a `Curve2D` through the inverted points: degree 1 when the surface is a plane (a line stays a line; a circle on
-   a plane is `circle_arc_2d`; a rational quadratic edge on a plane is its exact rational quadratic image; any other
-   trim is fitted), else global interpolation (A9.2, degree 3, uniform `s` parameters).
-4. Accept when `dist(surface(pcurve(t)), q(t)) <= edge.tolerance` at 65 samples `s = k/64` (E1-06's
-   `PcurveOnEdge` samples and their midpoints among them), where `q(t)` is the projection of the edge's
-   point at `t` onto the surface (the inverted point of step 2, mapped back through the surface: `S(invert(p))`), so
-   the fit is measured against points the surface can reach. Otherwise double `N0` (refit, reinvert) until it does.
-   The edge's own distance from the surface is a separate quantity, the largest `|p_k - S(invert(p_k))|`: when it
-   exceeds `edge.tolerance` the edge is widened to it, whatever the distance (ADR-0045); the widening is
-   `BrepBuilder::build()`'s edge-to-face widening (ADR-0027), the reader adding no tolerance of its own, and the
-   edge is listed in `StepSolid::widened` where it passes the flag threshold of "Inputs and preconditions".
-   The fitted closure (case C, plan [#1752]). After unwrapping, a loop of fitted pcurves closes when the end of the
-   last trim is within the sum of the two edges' tolerances of the start of the first: the gap is a sum of the edges'
-   own off-surface distances, which the edge-to-face widening of step 4 has already raised, and `widen_loop_closure`
-   (`rumi-brep`) covers it. Where a fitted periodic loop still does not close, the reader measures every joint (each
-   trim's end to the next trim's start, the last back to the first) and records the largest gap over the closure limit
-   on the edge at that joint (`BrepBuilder::widen_edge`, E1-06), kept by `build()` and listed in `widened`, instead of
-   `LoopNotClosed` (ADR-0045; plan [#2051] M2, [#2143]). Its example is a mid-loop or unclosable loop, not AD's flipped
-   `ORIENTED_EDGE` (two turns apart in the unwrapped parameters while its 3D points coincide), which "Edge-use repair"
-   refuses. The circle-cursor `LoopNotClosed`, a whole turn, stays.
-5. More than 64 knot spans is `PcurveFit` (the fit is not converging; this is a CR, not a loosened tolerance).
+**A cylinder, cone, sphere or torus: the lifted kind** (E1-06's `Curve2D` row). A non-`Singular` trim is
+`Curve2D::new_lifted` over its edge, the surface's `Analytic` kind, its sense, a whole-period count per closed direction
+and the unwrap anchors. Its `(u, v)` at `s` is the closed-form inversion of the edge's point at `e(s)` (the E1-06
+trim-to-edge map, reversed accounted for) plus the whole periods; no sample is inverted by Newton, no curve is
+interpolated, and the 65-sample acceptance of the previous text is gone with the fit (the lifted kind agrees with the
+edge at every `s` by construction; the edge's own distance from the surface is still the largest `|p - S(invert(p))|`
+over the trim's anchors and the 65 samples `s = k/64`, and when it exceeds `edge.tolerance` the edge is widened to it
+as ADR-0045 says, through `BrepBuilder::build()`'s edge-to-face widening, listed in `StepSolid::widened` where it
+passes the flag threshold). A pole sample (a point within the vertex's tolerance of a known row) is not inverted: it
+takes the pole's row and the angle of the trim's interior neighbour, as the previous rule did.
 
-Expected, not required: a circle edge built by `circle_arc_3d` on a cylinder patch built from the same frame and start
-angle has the same knot parametrisation, so its pcurve is a degree-1 segment; on `Surface::cylinder` the same edge is
-fitted and the segment is not claimed. The test for it is the pcurve item's.
+1. **The period by continuity.** Each trim of a loop takes the whole periods that make it start where the previous
+   trim ends (within the two trims' `ParamTol`); the first trim of a loop takes the periods that put its start nearest
+   the loop's anchor `u0` (the period cut's anchor, kept). On a torus the first trim's tube angle `v` likewise takes
+   the period nearest `tube_cut - pi`, the middle of the face's tube range `(tube_cut - 2 pi, tube_cut]`, so every
+   bound of a face (an inner loop too) lands in one tube period and the box stays under a tube turn (PR [#2298]). The
+   count changes only where the raw inversion crosses the cut. A hole loop takes the copy nearest the outer loop's `(u, v)` bounding-box centre, as before.
+2. **The integer test.** The loop of a file (the bounds as the file gives them, before any seam is synthesised) is
+   summed per closed direction: the sum of its trims' lifted shifts, in whole periods. A closed loop sums to an
+   integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is the one a seam rule cuts, row AI's; the spike measured
+   0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). With or without a pole the sum is
+   rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is `LoopNotClosed { face, gap }`, with `gap`
+   the length of the arc of the missing turns (`r * tau * ceil(|turns| / 2)`, so that a loop two turns round still reports
+   one full turn as the circle-cursor test does). The fractional remainder is, per closed direction, the sum over the
+   joints that are not a pole's of the joint's own step (the next start minus the previous end, the closing joint to
+   the nearest period) times that joint's radius (the previous trim's end, [#2597]); the remainder is the larger
+   direction's sum. A pole's joint adds nothing to it: the `Singular` trim of zero length closes it ([#2567], [#2576]).
+   Placement is separate from the test: where a loop has a pole joint before its closing joint, `u` stays continuous
+   across the pole, so the lifted loop ends whole turns from where it started. Those turns (the last trim's end
+   minus the first trim's start, rounded) are taken back at the first pole: the trims after it are lifted again that
+   many turns back, from where the first of them started. A meridian a half turn (within `POLE_TIE`) from the one
+   before the pole is a tie for continuity, and the side that runs the loop counter-clockwise in `(u, v)` (clockwise
+   for a reversed face) is taken. That side is taken too, whatever the angle between the two meridians, when the
+   loop's closing joint is a pole's as well (a lune between two meridians, which is wider than a half turn as often
+   as not): only the poles join its two sides, so continuity says nothing and the rounded turns are the nearer side
+   only (PR [#2298]). `insert_pole_trims` then puts the `Singular` trim across the step; it is inserted
+   after and is no part of the summed changes.
+   The remainder is widened as the fitted closure is (Error order (c), ADR-0045), so `read_healed` never raises
+   `LoopNotClosed` for it. The built loop (after seam
+   synthesis) closes at 0 turns under `rumi-validate`'s `LoopClosure`, which wraps no period.
+3. **Error order.** One read has one first error, in this order: (a) the integer test, as each face's loops are built;
+   (b) the edge-use `BadParameter` ("Edge-use repair"), after the shell's faces are built; (c) the widening of an edge
+   off its surface or at an unclosed joint (ADR-0045), at `build()`, which is a report, never an error. The integer test
+   precedes the edge-use test because the loop is the narrower fact. Spike [#2279] found two existing tests that
+   expect (b) where (a) fires first, `rumi-mesh-surf`'s `gap.rs::a_flipped_oriented_edge_is_refused_by_the_gap_gate` and
+   `rumi-step`'s `gap.rs::a_flipped_oriented_edge_is_flagged_by_its_loop_closure`, on a flipped `ORIENTED_EDGE`
+   whose loop sums to two turns: they are among the test changes the ADR of plan [#2278] M1 decides (ADR-0011), or the
+   order of (a) and (b) is swapped for a loop whose edge use is also refused, which the user chooses on [#2280].
+
+**A plane: the edge's exact image.** A trim is a NURBS of the edge's own degree, knots and weights: a line is a
+degree-1 segment, a circle on a plane `circle_arc_2d`, a rational quadratic edge its exact rational quadratic image,
+and a B-spline edge its exact affine image, the control points projected to the plane's `(u, v)` with the same knots
+and weights. No fit, no inversion: the plane's inverse is affine, so the image is exact (spike [#2279]: the image
+also lowers `ctc_04_ap242-e1`'s residual from 2.36e-7 to 1.81e-7, and raises four solids' by at most 6% under their
+bound, which `no_mass_residual_rises` allows by name).
+
+**A B-spline surface** keeps the fit of the previous text: inversion of 8 samples, global interpolation (A9.2,
+degree 3), doubling `N0` until the 65-sample check passes, and `PcurveFit` past 64 spans. A `Singular` trim is a
+degree-1 segment along its collapsed row on every surface.
+
+**The surface swap.** A face whose surface is not the one its edges lie on (plan [#1994]'s `surface_swap.step`:
+`nist_ftc_11_asme1_rb`'s plane face #115 given its neighbour's cylinder #72) is **refused**. Spike [#2279] found
+`read` already refuses it at `746581c` and with lifted trims, as `Unsupported { entity: "CYLINDRICAL_SURFACE", id: 72 }`
+out of `seam_point` ("circles at one height"), before any trim is built; so the refusal needs no new mechanism, but
+the error names the surface and not the face. The refusal now names the `ADVANCED_FACE`: `Unsupported { entity:
+"ADVANCED_FACE", id: 115 }` where a seam rule refuses a face because its bounds fit none, replacing the surface's id
+in that one place (circles at one height only; "The seamless periodic face" says `id` of the surface for every other seamless face; this item changes the one, and an existing test
+that asserts the surface's `id` there is a stop and a CR, ADR-0011). A swap onto a torus or a plane is not refused:
+`read` flags it by how far its edges widen (spike: 12.58 mm against 0.01 mm declared), as ADR-0045 says. Flag, not
+refuse, is the whole mechanism there, and it is not claimed to catch every swap.
+
+## The rules kept and the rules gone
+
+Kept (the spike's call counts: every read still reaches them): the pole-row trims (`insert_pole_trims`, now from
+`Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, `synthesise_seam`,
+`synthesise_closed_seam`, `plan_split`, `apex_rim_split`, `band_seam`, `closed_seam_trims`,
+`synthesised_off_analytic`), `plane_trims`, and `classify` as `synthesised_off_analytic` reaches it. `fit_from`,
+`invert_samples`, `interpolate`, `snap_into`, `unwrap_near` and `grid_guess_off_poles` stay for B-spline faces, seams
+and plane trims that need them.
+
+Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 790; 449; 1,111 reached through
+`periodic_trims` after it; all 0 once the four kinds are lifted), from `topology.rs` and `pcurve.rs`:
+- the fitted branch of `periodic_trims`, with its far-end retry;
+- the analytic-runs branch of `periodic_trims` (the `fit_from` runs on an analytic face);
+- the apex end rule and the partial-turn generator rule (the apex cone's and the generator's special pcurves);
+- `classify`'s call from `periodic_trims` (the function stays for `synthesised_off_analytic`);
+- the torus fillet's tube-cut rule as a rule on trims (the lift's continuity replaces it; `set_tube_cut`'s placing of
+  the box stays: without it `read` refuses `boss` and 16 NIST files; it also gives each bound its first tube period,
+  "Pcurves" 1);
+- case A's pole sampling on an analytic face (the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind" is the lifted kind's own);
+- the sphere's seam fit (`whole_sphere`'s fitted seam, [#2189]);
+- their inline tests: `topology::tests::{circle_rim_classifies_horizontal, concave_fillet_face_reads_across_the_tube_cut,
+  torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap, a_cylinder_rim_on_an_angle_surface_lies_on_its_edge}`, and
+  `tests/analytic.rs` lines 170 and 227, which assert the sphere face is a patch. The `pcurve.rs` tests call code that
+  stays. These are the ADR's to approve, under the `tests-changed-approved` label (ADR-0011). Built: the cone,
+  torus and sphere are lifted (#2293) and every listed rule is gone (#2295).
+
+Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
+loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
+carries a round-off floor and names the solids whose residual rises under its bound by the plane image or the
+lifted trim (`stc_07` +6%, `ftc_07_ap242-e2` +2%, `ctc_05_ap203` +2%, `ftc_10_ap242-e2` +0.2%, Cooke 3 +3%, spike
+[#2279]), never a general allowance.
 
 ## Surface extent
 
 A surface is built once per `SURFACE` instance and shared by its faces (one `SurfaceId`). The analytic constructors and `Surface::{plane, cylinder, cone, sphere, torus}`
-take the full revolution for the periodic direction; the other range is the smallest that contains every sample of
-every pcurve fitted on it (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
+take the full revolution for the periodic direction; the other range is the smallest that contains every point of
+every pcurve on it (a lifted trim's anchors, its 65 samples and each peak of its `v` between two samples, found by golden-section search (PR [#2298]: an oblique rim's top is at no sample), set once the face's loops are built) (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
 length so a pcurve never sits on the patch edge by accident; cylinder and cone: the height range of the samples;
 sphere: `[-pi/2, pi/2]`). The extent is a modelling choice with no effect on the model's geometry: trims bound the face.
+
+On a cylinder (and every periodic kind) the box in the periodic direction stays the fixed turn `(u0, u0 + tau)`; only
+the other direction grows to cover the lifted loops. A lifted pcurve may lie outside `[u0, u0 + tau]` (boss.step face
+#423 runs from `u0` down to `-2 pi`); evaluation wraps it, and `Surface::cylinder` refuses a sweep over `2 pi`.
 
 ## Genus
 
@@ -481,8 +557,8 @@ record 34.095, tessellation 31.5):
 records on an analytic solid (the sphere, 5.95e-3), and above the Cooke's measured rim gap (3e-3). If a B-spline lens
 exceeds it, that item stops with a CR; the constant is not widened to pass.
 
-The risk is step 2: it is the highest-risk piece of this spec. It is needed for the whole sphere (the equator is
-interior, on no edge) and the Cooke lenses (the apex of a B-spline cap is interior); planar solids need step 1 only,
+The risk is the pole sample and the fit: it is the highest-risk piece of this spec. It is needed for the whole sphere (the equator is
+interior, on no edge) and the Cooke lenses (the apex of a B-spline cap is interior); planar solids need neither,
 which is what the planar fixtures use.
 
 ## Algorithm
@@ -500,8 +576,7 @@ which is what the planar fixtures use.
 6. Collect the free-curve sets. Return the model.
 
 Degenerate cases: zero-length edge (a vertex coincident with its edge's other end, not closed): `BadParameter`;
-a circle with start = end vertex is a full circle; a circle-cursor loop a whole turn short: `LoopNotClosed` (the only
-place it is built); a fitted loop's unmet joint widens its edge as step 4 describes, not an error (ADR-0045, plan
+a circle with start = end vertex is a full circle; a circle-cursor loop a whole turn short: `LoopNotClosed` (built by the circle cursor and by `lift_loop`'s integer test, and nowhere else); a fitted loop's unmet joint widens its edge as "A B-spline surface keeps the fit" describes, not an error (ADR-0045, plan
 [#2051]); an `ORIENTED_EDGE` whose edge is missing: `Dangling`.
 
 ## Conventions touched
@@ -602,3 +677,15 @@ Gmsh path to `rumi-step`.
 [#2172]: https://github.com/ELEOptics/rumi/issues/2172
 [#2173]: https://github.com/ELEOptics/rumi/issues/2173
 [#2189]: https://github.com/ELEOptics/rumi/issues/2189
+[#2278]: https://github.com/ELEOptics/rumi/issues/2278
+[#2279]: https://github.com/ELEOptics/rumi/issues/2279
+[#2597]: https://github.com/ELEOptics/rumi/issues/2597
+[#2576]: https://github.com/ELEOptics/rumi/issues/2576
+[#2567]: https://github.com/ELEOptics/rumi/issues/2567
+[#2293]: https://github.com/ELEOptics/rumi/issues/2293
+[#2292]: https://github.com/ELEOptics/rumi/issues/2292
+[#2280]: https://github.com/ELEOptics/rumi/issues/2280
+[#2298]: https://github.com/ELEOptics/rumi/pull/2298
+[#1933]: https://github.com/ELEOptics/rumi/issues/1933
+[#2201]: https://github.com/ELEOptics/rumi/issues/2201
+[#1994]: https://github.com/ELEOptics/rumi/issues/1994
