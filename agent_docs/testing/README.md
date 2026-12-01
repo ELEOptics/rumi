@@ -58,8 +58,8 @@ Two tiers of NIST MBE PMI STEP files (ADR-0034). CI is off, so the fetched tier 
   `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/fetched/nist`, then
   `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test -p rumi-step --test corpus -- --nocapture`, from the repo
   root: the path must be absolute because `cargo test` runs the test from `crates/rumi-step`.
-  Under `RUMI_CORPUS` the two committed-tier tests (`committed_tier_scores`, `scoreboard_is_the_committed_tier`)
-  fail; the printed scoreboard is the measurement.
+  Under `RUMI_CORPUS` only `scoreboard_is_the_committed_tier` fails, because it asserts the committed tier's file
+  list; `committed_tier_scores` fails only when a fetched file is mismatched. The printed scoreboard is the measurement.
   See `tools/corpus/README.md`.
 
 ## Fixture layout
