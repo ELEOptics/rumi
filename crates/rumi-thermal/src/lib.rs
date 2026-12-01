@@ -814,6 +814,8 @@ mod tests {
     #[test]
     fn on_mesh_is_the_meshed_run() {
         // The post-mesh half of `run_steady_meshed`, public: the same run id on the same mesh.
+        // oracle: property: the run id is the ADR-0010 hash of the inputs, and the manifest's upstream is
+        // the mesh run it was made on.
         let root = fresh_dir("rumi-thermal-onmesh");
         let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
         let fixed = [(
@@ -831,6 +833,8 @@ mod tests {
         let inner = steady_run_with(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
             .expect("thermal run");
         assert_eq!(on_mesh, inner);
+        let m = Run::open(&root, &on_mesh).unwrap().manifest;
+        assert_eq!(m.upstream, vec![mesh_run.id]);
     }
 
     #[test]
