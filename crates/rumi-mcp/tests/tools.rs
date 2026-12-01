@@ -626,3 +626,36 @@ fn inhouse_thermal_of_the_hex_prism() {
     let manifest = read(dir.join("manifest.json"));
     assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
 }
+
+/// Given an in-house hex prism `thermal_steady` run; when `structural_static` runs on it; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` and names the `inhouse` mesher, not `internal` (review M3 round 1).
+/// oracle: spec E8-01 Error kinds (a run of another tool)
+#[test]
+fn structural_on_an_inhouse_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let thermal = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let t = call("thermal_steady", &thermal.to_string(), &runs).expect("in-house thermal call");
+    let request = serde_json::json!({
+        "thermal_run_id": t.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"hex_prism": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err = call("structural_static", &request.to_string(), &runs)
+        .expect_err("in-house mesh run is not a gmsh run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+    assert!(err.detail.contains("inhouse"), "{}", err.detail);
+}

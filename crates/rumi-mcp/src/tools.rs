@@ -618,6 +618,17 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         &req.thermal_run_id,
         runs_root,
     )?;
+    // The thermal run's mesh must be a Gmsh run, as `inspect` requires; a malformed upstream is left to the core.
+    let thermal = Run::open(runs_root, &thermal_run)
+        .map_err(|e| err("io", format!("thermal_run_id: manifest.json: {e}")))?;
+    if let [mesh_run] = thermal.manifest.upstream.as_slice() {
+        existing_run(
+            "thermal_run_id: mesh run",
+            "gmsh",
+            mesh_run.as_str(),
+            runs_root,
+        )?;
+    }
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
