@@ -289,6 +289,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 review M1 round 6 (code-reviewer): 0 blocking, nothing pulled in; M1 ticked. Backlog from M1's reviews left as a plain issue: #2626.
 - 2026-11-30 headless: M1's record re-measured on 2db21486 (`examples/solids.rs`, release, each solid alone at 1 mm) for the course check: overlay annuli tets' minimum 22.9° (barrel), 25.3°, 22.7°, 25.7° (lens1 to lens3), annulus triangles' minimum 27.9°, 36.3°, 27.9°, 37.6°; whole-mesh minimum 22.7° to 25.2° on the triplet and 25.0° to 25.1° on Cooke Barrel and Lens 1 to 3; Cooke Image Plane, which `heal.json` drops, 5.3° (14560 tets under 15°); no file of `rumi-mesh-surf` differs from `main` (row: not listed; a measurement)
 - 2026-11-30 course check M1 planned (user, #2634): continue
+- 2026-11-30 #2640 (user): accept
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
