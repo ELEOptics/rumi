@@ -233,6 +233,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2489] | `thermal_steady` with `mesher: inhouse`: meshes with `rumi_mesh_inhouse::mesh_step`, solves through `run_steady_on_mesh`. `rumi thermal_steady t.json` with `"mesh": {"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}` prints the thermal run id, its upstream the in-house mesh run | forced (the row: `mesher` behind `mesh` and `thermal_steady`; M1's `not_implemented` placeholder) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | O7's acceptance test | [#2488], [#2480] |
 | [#2490] | ADR-0005: `accepted`, Decision rewritten to what was built (`rumi-mesh-inhouse` behind `mesher`, Gmsh the default and fallback, no `Mesher` trait), Verdict from O4's and O5's measured lines; `README.md`'s architecture text names both paths and the in-house tags | forced (`workflow.md`, Plans: the ADR the plan rests on gets its verdict; R6 names it) | `agent_docs/adr/0005-meshing-strategy.md`, `README.md` | none (ADR); reads `r6.rs` run with `--ignored` | [#2487] |
 | [#2491] | Unskip O5, O7 | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs` | the two tests | [#2487], [#2488], [#2489], [#2490] |
+| [#2661] | Spec E8-01: `thermal_steady` takes `mesher: inhouse` (CR [#2660]) | forced (the spec describes the placeholder [#2489] replaced) | `agent_docs/specs/E8-01-mcp-tools.md` | none (spec) | [#2489] |
 
 ## Risks and spikes
 
@@ -304,6 +305,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 [#2658] (user): go
 - 2026-12-01 M2 accepted as built and ADR-0052 accepted (user, [#2658])
 - 2026-12-01 headless: CR [#2659] accepted, [#2487]'s Files gain `crates/rumi-mesh-inhouse/Cargo.toml` (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: CR [#2660] accepted, as work item [#2661] (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -442,3 +444,5 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2657]: https://github.com/ELEOptics/rumi/issues/2657
 [#2658]: https://github.com/ELEOptics/rumi/issues/2658
 [#2659]: https://github.com/ELEOptics/rumi/issues/2659
+[#2660]: https://github.com/ELEOptics/rumi/issues/2660
+[#2661]: https://github.com/ELEOptics/rumi/issues/2661
