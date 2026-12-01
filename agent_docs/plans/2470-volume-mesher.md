@@ -246,6 +246,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2710] | `structural_static` opens the thermal run once (CR [#2708]) | `existing_run` returning the `Run` because it already opens it; considered keeping the tuple and a second open | `crates/rumi-mcp/src/tools.rs` | none (no behaviour change); the `rumi-mcp` tests green |  |
 | [#2711] | A missing mesh run has a test (review round 2, finding 4) | an added test because the guard has one untested path; considered leaving it | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `tools.rs::structural_on_a_missing_mesh_run_is_run_not_found` | [#2710] |
 | [#2712] | The schema text of `inspect` and `structural_static` says Gmsh runs (review round 2, finding 5) | forced (an MCP agent reads only the schema) | `crates/rumi-mcp/src/tools.rs` | none (doc comments) | [#2711] |
+| [#2713] | The missing-mesh-run test pins its branch, and `inspect` uses the opened run's `dir` (review round 3, findings 1 and 2) | one item because the hook wants a test beside the code; considered two | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mcp/src/tools.rs` | the added assertion |  |
 
 ## Risks and spikes
 
@@ -329,6 +330,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 headless: review M3 round 2 CRs [#2706], [#2707] and [#2708] accepted, as work items [#2709] and [#2710] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2711] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2712] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2713] into M3 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -488,3 +490,4 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2710]: https://github.com/ELEOptics/rumi/issues/2710
 [#2711]: https://github.com/ELEOptics/rumi/issues/2711
 [#2712]: https://github.com/ELEOptics/rumi/issues/2712
+[#2713]: https://github.com/ELEOptics/rumi/issues/2713
