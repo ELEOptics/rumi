@@ -1,7 +1,7 @@
 # Plan #2664: Seam-free faces
 
 Status: approved 2026-12-01
-Branch: `plan/2664-seam-free-faces` PR: #<pr> Depends on: plan #2278 (done) Roadmap: `agent_docs/roadmap.md`, row AI
+Branch: `plan/2664-seam-free-faces` PR: #2692 Depends on: plan #2278 (done) Roadmap: `agent_docs/roadmap.md`, row AI
 Course check: M1 — M1 takes the cylinder with no seam edge, and a hole across its cut, through every consumer (builder, checker, mass, query, default and sized mesher) and the reader; M2 repeats it at the poles and on the cone and torus. Switch signal: #2665's table finds a committed or fetched file whose counts break AF's count rule beyond Cooke solid 3's known +1; or `mass` returns `Failed` on a face of a committed or fetched file; or, after one CR on the cut, a full-turn cylinder of O3 fails `Check::SURFACE`; or M1 runs more than 64 items (four times its 16)
 
 ## Problem
