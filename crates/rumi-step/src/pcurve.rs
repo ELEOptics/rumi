@@ -361,6 +361,13 @@ fn lift_anchors(trim: &Trim, frame: &rumi_nurbs::Frame) -> Result<Vec<[f64; 2]>,
         let v = match kind {
             Some(Analytic::Sphere { .. }) => h.atan2(radial),
             Some(Analytic::Torus { major, .. }) => h.atan2(radial - major.value()),
+            // The foot on the generator, as `Curve2D::new_lifted` evaluates it: the height for an edge on the cone.
+            Some(Analytic::Cone {
+                radius, half_angle, ..
+            }) => {
+                let t = half_angle.value().tan();
+                ((radial - radius.value()) * t + h) / (1.0 + t * t)
+            }
             _ => h,
         };
         raw.push((angle, v));
@@ -421,7 +428,8 @@ fn joint_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 
 /// The lifted curves of one file loop on a cylinder, cone, sphere or torus, in loop order (spec E3-06,
 /// "Pcurves": the period by continuity and the integer test). The first trim starts at the whole period of `u`
-/// nearest `u0` (and of a torus's `v` nearest 0), each later one where the previous ended. The loop's turns,
+/// nearest `u0` (and of a torus's `v` nearest `v0`, the middle of the face's tube range, so every bound of a face
+/// lands in one period), each later one where the previous ended. The loop's turns,
 /// the sum of its trims' own changes in a closed direction in periods (the joints' steps are not in it), are
 /// rounded to the nearest integer per closed direction (`u`, and a torus's `v`), and only a rounded sum outside
 /// -1, 0, +1 is [`Error::LoopNotClosed`], with the gap of the arc of the missing turns at the last trim's end
@@ -438,10 +446,15 @@ fn joint_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// remainder is the larger direction's sum. A sphere's joint is scaled by the radius times `cos(v)` at the joint
 /// (see `joint_radii`), a cone's and a torus's by theirs; `LoopNotClosed`'s `gap` keeps `gap_radii`, the cosine
 /// applying to the joints only.
-pub(crate) fn lift_loop(trims: &[Trim], u0: Param, poles: &[bool]) -> Result<LiftedLoop, Error> {
+pub(crate) fn lift_loop(
+    trims: &[Trim],
+    u0: Param,
+    v0: Param,
+    poles: &[bool],
+) -> Result<LiftedLoop, Error> {
     let tau = std::f64::consts::TAU;
     let mut curves = Vec::with_capacity(trims.len());
-    let mut at = [u0.value(), 0.0];
+    let mut at = [u0.value(), v0.value()];
     let mut turned = [0.0; 2];
     let mut radius = [0.0; 2];
     let mut joints = [0.0; 2];
@@ -1079,7 +1092,7 @@ mod tests {
                 _ => false,
             });
         }
-        super::lift_loop(trims, u0, &poles)
+        super::lift_loop(trims, u0, Param::new(0.0), &poles)
     }
 
     /// Whether the end of `trim` (`s` = 1) or its start (`s` = 0) is on the frame's axis within the trim's tolerance.

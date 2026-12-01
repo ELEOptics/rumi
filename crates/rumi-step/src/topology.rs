@@ -98,6 +98,11 @@ const BOX_MARGIN: f64 = 1.0;
 const EDGE_SAMPLES: usize = 16;
 /// Samples along a lifted pcurve when the face's box is set to cover it (E1-06's 64 steps of `PcurveOnEdge`).
 const LIFT_BOX_SAMPLES: usize = 64;
+/// Golden-section steps that find a peak of a lifted pcurve's `v` between two samples: the bracket of two sample
+/// steps shrinks by `GOLDEN` a step, to under 1e-9 of it.
+const LIFT_BOX_REFINE: usize = 40;
+/// The golden ratio's inverse, `(sqrt(5) - 1) / 2`.
+const GOLDEN: f64 = 0.618_033_988_749_894_9;
 /// Read a STEP file into one `Brep` per solid (spec E3-06). `tolerance` is every vertex's and edge's
 /// tolerance and the threshold above which an edge or vertex is listed in `StepSolid::widened`; `read`
 /// refuses on no gap size (no builder ceiling, ADR-0045). `StepSolid::declared` keeps the length uncertainty
@@ -787,7 +792,7 @@ type Range = (f64, f64);
 
 /// The `(u, v)` box of a face on a periodic kind: the full turn from `u0` in `u` (a surface takes one revolution at
 /// most), and in `v` `vrange` (a torus's is empty: the samples' range sweeps past 2 pi) grown to cover every lifted
-/// pcurve at 65 samples (spec E3-06, "Surface extent").
+/// pcurve at 65 samples and at each peak of `v` between them (spec E3-06, "Surface extent").
 fn lifted_box(
     urange: (f64, f64),
     vrange: (f64, f64),
@@ -796,14 +801,45 @@ fn lifted_box(
     let mut v = vrange;
     for c in curves {
         let (a, z) = c.domain();
-        for k in 0..=LIFT_BOX_SAMPLES {
-            let f = k as f64 / LIFT_BOX_SAMPLES as f64;
-            let y = c
-                .evaluate(Param::new(a.value() + f * (z.value() - a.value())))
-                .map_err(nurbs)?
-                .y
-                .value();
+        let at = |f: f64| -> Result<f64, Error> {
+            Ok(
+                c.evaluate(Param::new(a.value() + f * (z.value() - a.value())))
+                    .map_err(nurbs)?
+                    .y
+                    .value(),
+            )
+        };
+        let step = 1.0 / LIFT_BOX_SAMPLES as f64;
+        let ys = (0..=LIFT_BOX_SAMPLES)
+            .map(|k| at(k as f64 * step))
+            .collect::<Result<Vec<f64>, Error>>()?;
+        for (k, &y) in ys.iter().enumerate() {
             (v.0, v.1) = (v.0.min(y), v.1.max(y));
+            // A sample no lower (`sign` 1; no higher, -1) than both neighbours brackets a peak of `v` between the
+            // samples beside it: the peak is found by golden-section search, so the box reaches it. A sample
+            // within round-off of both neighbours (a circle of constant height) has no peak to find.
+            let (before, after) = (ys[k.saturating_sub(1)], ys[(k + 1).min(LIFT_BOX_SAMPLES)]);
+            let flat = KNOT_ROUND_OFF.param().value() * y.abs().max(1.0);
+            for sign in [1.0, -1.0] {
+                let (rise_a, rise_b) = (sign * (y - before), sign * (y - after));
+                if rise_a < 0.0 || rise_b < 0.0 || rise_a.max(rise_b) <= flat {
+                    continue;
+                }
+                let (mut lo, mut hi) = (
+                    (k as f64 - 1.0).max(0.0) * step,
+                    (k as f64 + 1.0).min(LIFT_BOX_SAMPLES as f64) * step,
+                );
+                for _ in 0..LIFT_BOX_REFINE {
+                    let (p, q) = (hi - (hi - lo) * GOLDEN, lo + (hi - lo) * GOLDEN);
+                    if sign * at(p)? >= sign * at(q)? {
+                        hi = q;
+                    } else {
+                        lo = p;
+                    }
+                }
+                let peak = at(0.5 * (lo + hi))?;
+                (v.0, v.1) = (v.0.min(peak), v.1.max(peak));
+            }
         }
     }
     Ok((urange, v))
@@ -1248,6 +1284,9 @@ impl Solid<'_> {
         // `closed_seam_trims` keeps the patch from the edges' samples.
         let cylinder = matches!(quadric.shape, Shape::Cylinder(_));
         let mut rebuilt = quadric.shape != Shape::Plane;
+        // Every bound starts at the period nearest the range's start in `u` and, on a torus, nearest the middle
+        // of the tube range `(tube_cut - 2 pi, tube_cut]`, so an inner loop lands in the outer loop's period.
+        let start = [urange.0, quadric.tube_cut - PI];
 
         let mut loops = Vec::new();
         let mut all: Vec<Curve2D> = Vec::new();
@@ -1259,7 +1298,7 @@ impl Solid<'_> {
                 // lifted, whatever their curve, and rims that do not meet on the seam are refused naming the
                 // surface; any other kind's are fitted as the closed B-spline annulus's are.
                 if cylinder {
-                    self.lifted_trims(id, &surface, urange.0, bound, !same_sense)
+                    self.lifted_trims(id, &surface, start, bound, !same_sense)
                         .map_err(|e| match e {
                             Error::LoopNotClosed { .. } => Error::Unsupported {
                                 entity: name_of(self.ix, sid)
@@ -1274,7 +1313,7 @@ impl Solid<'_> {
                     self.closed_seam_trims(id, sid, &surface, bound, false)?
                 }
             } else {
-                self.periodic_trims(id, &surface, urange.0, bound, !same_sense)?
+                self.periodic_trims(id, &surface, start, bound, !same_sense)?
             };
             if rebuilt {
                 // `commit` takes the trims; the box is read from their pcurves first.
@@ -2765,13 +2804,13 @@ impl Solid<'_> {
     }
 
     /// Trims of a loop on a cylinder, cone, sphere or torus: the lifted kind over each edge, the first at the period nearest `u0`
-    /// (spec E3-06, "Pcurves"). A loop that closes only within the remainder `pcurve::lift_loop` returns widens
-    /// the edge of its last trim (ADR-0045).
+    /// (and, on a torus, the tube period nearest `v0`; spec E3-06, "Pcurves"). A loop that closes only within the
+    /// remainder `pcurve::lift_loop` returns widens the edge of its last trim (ADR-0045).
     fn lifted_trims(
         &mut self,
         face: u64,
         surface: &Surface,
-        u0: f64,
+        [u0, v0]: [f64; 2],
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
@@ -2802,11 +2841,13 @@ impl Solid<'_> {
                     a.1[1] == b.1[0] && rows.at(a.3[1], self.tol.length().value()).is_some()
                 })
                 .collect();
-            let mut lifted = pcurve::lift_loop(&trims, Param::new(u0), &joints)?;
+            let mut lifted = pcurve::lift_loop(&trims, Param::new(u0), Param::new(v0), &joints)?;
             // `lift_loop` keeps `u` continuous across a pole, so a loop round it ends a whole turn from where it
             // started: the trims after the first pole are lifted again a turn back, and `insert_pole_trims` adds
             // the `Singular` trim across the step. A meridian a half turn from the one before the pole is a tie
-            // for continuity (a hemisphere): the side that runs the loop the way the face wants is taken.
+            // for continuity (a hemisphere): the side that runs the loop the way the face wants is taken. So it is
+            // when the closing joint is a pole's too (a lune between two meridians): nothing but the poles joins
+            // the two sides, so continuity says nothing and `turns` is the nearer side only.
             let pole = (0..n.saturating_sub(1)).find(|&i| joints[i]);
             if let Some(i) = pole {
                 let turns = ((uv_end(&lifted.curves[n - 1], true)?
@@ -2817,12 +2858,15 @@ impl Solid<'_> {
                 let first = uv_end(&lifted.curves[i + 1], false)?;
                 let relift = |shift: f64| -> Result<Vec<Curve2D>, Error> {
                     let at = first + shift * TAU;
-                    Ok(pcurve::lift_loop(&trims[i + 1..], Param::new(at), &[])?.curves)
+                    Ok(
+                        pcurve::lift_loop(&trims[i + 1..], Param::new(at), Param::new(v0), &[])?
+                            .curves,
+                    )
                 };
                 let mut curves = lifted.curves[..=i].to_vec();
                 let mut back = relift(-turns)?;
                 let d = uv_end(&back[0], false)? - uv_end(&curves[i], true)?;
-                if (d.abs() - PI).abs() <= POLE_TIE.radians() {
+                if joints[n - 1] || (d.abs() - PI).abs() <= POLE_TIE.radians() {
                     let mut all = curves.clone();
                     all.extend(back.iter().cloned());
                     // The loops of a face that is not reversed run counter-clockwise in `(u, v)`.
@@ -2860,11 +2904,11 @@ impl Solid<'_> {
         &mut self,
         face: u64,
         surface: &Surface,
-        lo: f64,
+        start: [f64; 2],
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
-        let lifted = self.lifted_trims(face, surface, lo, bound, face_reversed)?;
+        let lifted = self.lifted_trims(face, surface, start, bound, face_reversed)?;
         insert_pole_trims(
             &PoleRows::Surface(pcurve::poles(surface)?),
             lifted,
@@ -4973,7 +5017,7 @@ END-ISO-10303-21;
             .periodic_surface(face, surf, &q, &bounds, &samples)
             .unwrap();
         let built = s
-            .periodic_trims(face, &surface, urange.0, &bounds[0], false)
+            .periodic_trims(face, &surface, [urange.0, 0.0], &bounds[0], false)
             .unwrap();
         assert_eq!(built.len(), 4);
         for b in &built {

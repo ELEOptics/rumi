@@ -216,12 +216,16 @@ impl Lifted {
         let (ex, ey, ez) = (dot(e, x), dot(e, y), dot(e, z));
         let rho = lx.hypot(ly);
         // On the axis the angle is undefined: it holds constant within `pole_radius` (as `uv` holds it
-        // at the anchor's), so `du` is 0 there. Only the axis itself has no derivative.
-        if rho <= rumi_core::tolerance::COINCIDENT.length().value() {
-            return Err(bad("derivative of a lifted pcurve at the axis").into());
-        }
-        let drho = (lx * ex + ly * ey) / rho;
-        let du = if rho <= self.pole_radius.value() {
+        // at the anchor's), so `du` is 0 there. On the axis itself (within `COINCIDENT`) the radial direction is
+        // undefined too, and the distance from the axis changes at the edge's speed across it, one-sided: away
+        // from the axis in the first half of the trim (it leaves a pole at its start), toward it in the second.
+        let on_axis = rho <= rumi_core::tolerance::COINCIDENT.length().value();
+        let drho = if on_axis {
+            ex.hypot(ey) * if s < 0.5 { 1.0 } else { -1.0 }
+        } else {
+            (lx * ex + ly * ey) / rho
+        };
+        let du = if on_axis || rho <= self.pole_radius.value() {
             0.0
         } else {
             (lx * ey - ly * ex) / (rho * rho)
@@ -338,9 +342,9 @@ mod tests {
         (a - b).abs() <= tol * b.abs().max(1.0)
     }
 
-    #[test]
-    fn a_sample_inside_the_pole_radius_has_no_u_rate() {
-        // A meridian of a sphere of radius 3, latitude 0.5 rad up to 1e-4 mm short of the pole.
+    /// The meridian of a sphere of radius 3 about +Z in the plane y = 0, from latitude 0.5 rad to `b`, and its lifted
+    /// pcurve (`u` = 0), with the radius and the first latitude.
+    fn meridian(b: f64, reversed: bool, pole_radius: Length) -> (Curve3D, Curve2D, f64, f64) {
         let v = |x: f64, y: f64, z: f64| Vector3 {
             x: Length::new(x),
             y: Length::new(y),
@@ -363,27 +367,63 @@ mod tests {
             z_axis: v(0.0, 0.0, 1.0),
         };
         let (r, a) = (3.0, 0.5);
-        let b = std::f64::consts::FRAC_PI_2 - 1e-4 / r;
         let edge = circle_arc_3d(&mer, Length::new(r), Param::new(a), Param::new(b)).unwrap();
         let anchors = (0..=32)
             .map(|k| {
-                let lat = a + f64::from(k) / 32.0 * (b - a);
+                let f = f64::from(k) / 32.0;
+                let lat = if reversed {
+                    b - f * (b - a)
+                } else {
+                    a + f * (b - a)
+                };
                 (Param::new(0.0), Param::new(lat))
             })
             .collect();
         let c = Curve2D::new_lifted(
             edge.clone(),
             (Param::new(a), Param::new(b)),
-            false,
+            reversed,
             Analytic::Sphere {
                 frame: sphere,
                 radius: Length::new(r),
             },
             (0, 0),
             anchors,
-            Length::new(1e-3),
+            pole_radius,
         )
         .unwrap();
+        (edge, c, r, a)
+    }
+
+    #[test]
+    fn a_trim_end_on_the_pole_has_derivatives() {
+        // closed-form: a meridian that ends on the pole is a great circle to its end, so the latitude rate there
+        // is the edge's speed over the radius, toward the pole at the trim's end and away from it at its start,
+        // and the longitude does not move.
+        let b = std::f64::consts::FRAC_PI_2;
+        for reversed in [false, true] {
+            let (edge, c, r, a) = meridian(b, reversed, rumi_core::tolerance::COINCIDENT.length());
+            let s = if reversed { 0.0 } else { 1.0 };
+            let d = c.derivatives(Param::new(s), 2).unwrap();
+            assert_eq!(d[1].x.value(), 0.0, "du, reversed {reversed}");
+            let e = edge.derivatives(Param::new(b), 1).unwrap()[1];
+            let speed = (e.x.value().powi(2) + e.y.value().powi(2) + e.z.value().powi(2)).sqrt();
+            let want = speed * (b - a) / r * if reversed { -1.0 } else { 1.0 };
+            assert!(
+                near(d[1].y.value(), want, NURBS_ORACLE.ratio().value()),
+                "dv {} vs {want}, reversed {reversed}",
+                d[1].y.value()
+            );
+        }
+    }
+
+    #[test]
+    fn a_sample_inside_the_pole_radius_has_no_u_rate() {
+        // A meridian of a sphere of radius 3, latitude 0.5 rad up to 1e-4 mm short of the pole.
+        // The pole radius is the import tolerance, as the reader passes it; the arc stops a tenth of it short.
+        let pole_radius = rumi_core::tolerance::IMPORT_BOOLEAN.length();
+        let b = std::f64::consts::FRAC_PI_2 - pole_radius.value() / 10.0 / 3.0;
+        let (edge, c, r, a) = meridian(b, false, pole_radius);
         let d = c.derivatives(Param::new(1.0), 1).unwrap();
         assert_eq!(d[1].x.value(), 0.0, "du");
         // A meridian is a great circle: the latitude rate is the edge's speed over the radius.
@@ -497,7 +537,11 @@ mod tests {
             for k in 1..=200 {
                 let s = f64::from(k) / 200.0;
                 let u = c.evaluate(Param::new(s)).unwrap().x.value();
-                assert!((u - last).abs() < 0.02, "jump at {s}: {last} -> {u}");
+                // A jump is a whole period: a step short of half of one is none.
+                assert!(
+                    (u - last).abs() < std::f64::consts::PI,
+                    "jump at {s}: {last} -> {u}"
+                );
                 last = u;
             }
             let want = if reversed { 5.5 } else { 7.0 };
