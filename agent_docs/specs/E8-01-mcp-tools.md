@@ -48,7 +48,7 @@ Long calls (each server has all four, over its own tools):
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one solid, Tet4). Any other value is `invalid_request`. `thermal_steady` with `inhouse` is `not_implemented`; `inspect` and `structural_static` read Gmsh runs only.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` with `inhouse` is `not_implemented`; `inspect` and `structural_static` read Gmsh runs only.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh run under the runs root.
