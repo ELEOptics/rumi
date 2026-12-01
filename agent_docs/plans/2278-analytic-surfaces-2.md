@@ -357,3 +357,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: spike #2630 done: the merge's cone has main's rim nodes bit for bit and interior nodes on the cone to 8.2e-15 mm, so the trims misplace no point; `recover` runs away on a valid surface (131 points added), and none of four trial fixes works. What to do goes to the user as a CR in M3 (row: Split, CR triage, commit order, wave dispatch). The course check `due` prints is left to M3's end: every item is done, so this was M3's last wave.
 - 2026-11-30 #2633 (user): accept
 - 2026-11-30 CR #2632 (user, #2633): accept; its items are #2636 (ADR-0052 and the test), #2637 (`hex_prism`'s figure, after the merge with main) and #2638 (the re-count) in M3; `recover`'s run-away is #2635, a plain issue that puts solid 4 back. The merge with main is made between #2636 and #2637, inside M3, because #2637's test needs main's fixture; it is pushed only once green (row: Split, CR triage, commit order, wave dispatch).
+- 2026-11-30 #2641 (user): continue
+- 2026-11-30 course check M3 triggered (user, #2641): continue
+- 2026-11-30 headless: course check M3 continue applied mid-milestone, accepting nothing: M3 goes on with the merge with main, then #2637 and #2638; no note (row: Change a plan's course at its course check).
