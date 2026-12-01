@@ -240,7 +240,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2701] | Spec E8-01: [#2661]'s reformatting reverted (review round 1, finding 6) | forced (CR [#2660] accepted one line of an approved spec) | `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) | [#2699] |
 | [#2702] | `structural_static` on an in-house run is `run_not_found` (review round 1, finding 3) | `inspect`'s tool check reused because it already gives the refusal the Non-goals state; considered a reader for the in-house run (a Non-goal) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `tools.rs::structural_on_an_inhouse_run_is_run_not_found` |  |
 | [#2703] | A test reaches `thermal_steady`'s in-house arm (review round 1, finding 4) | an added test because the existing one is immutable; considered editing its input | `crates/rumi-mcp/src/tools.rs` | `tools.rs::inhouse_thermal_of_a_non_step_is_invalid_request` | [#2702] |
-| [#2704] | `mesh`'s tool description no longer says "with Gmsh" (review round 1, finding 8) | forced (the schema beside it takes `inhouse`) | `crates/rumi-mcp/src/lib.rs` | none (a description); `contract.rs` and `stdio.rs` green | [#2703] |
+| [#2704] | `mesh`'s tool description no longer says "with Gmsh" (review round 1, finding 8) | forced (the schema beside it takes `inhouse`) | `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/tests/contract.rs` | `contract.rs::the_mesh_description_names_both_meshers` | [#2703] |
 | [#2705] | `on_mesh_is_the_meshed_run` has its oracle line and asserts the upstream (review round 1, finding 5) | an added assertion because the existing ones stay; considered a new test (a second solve for one line) | `crates/rumi-thermal/src/lib.rs` | the added assertion |  |
 
 ## Risks and spikes
