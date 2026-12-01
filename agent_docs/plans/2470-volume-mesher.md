@@ -332,6 +332,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 headless: backlog [#2712] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2713] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 review M3 round 4 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked. Backlog from M3's reviews left as a plain issue: #2696.
+- 2026-12-01 course check M3 triggered (user, #2714): continue
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
