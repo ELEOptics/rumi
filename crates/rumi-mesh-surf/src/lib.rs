@@ -1,5 +1,6 @@
 //! The surface mesher of a `rumi-brep` solid (spec E4-05).
 
+mod chart;
 pub mod edges;
 pub mod face;
 mod refine;
@@ -7,6 +8,7 @@ mod refine;
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
 use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
+use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +16,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
 /// above, so a face over it is mis-sampled or degenerate, not large.
 pub const DEFAULT_FACE_BUDGET: usize = 100_000;
+
+/// The size the caller wants on top of `chord` and `angle` (spec E4-05, `Params::sizing`). Both fields are
+/// required and have no default: they are the caller's size and floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sizing {
+    /// `h`: no edge piece is longer than this, as a chord.
+    pub max_edge: Length,
+    /// The smallest triangle angle step 6 aims for. At most 30 degrees.
+    pub min_angle: Angle,
+}
+
+/// The largest `Sizing::min_angle`, 30 degrees, in rad (spec E4-05, Inputs).
+const MAX_MIN_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
 
 /// What the mesh must meet, and the insertion budget of one face.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,18 +40,26 @@ pub struct Params {
     pub angle: AngTol,
     /// The most points inserted into one face before it is reported as over budget.
     pub max_points_per_face: usize,
+    /// When `Some`, every edge is cut into equal pieces of at most `max_edge`; `None` bisects (spec E4-05, step 2).
+    pub sizing: Option<Sizing>,
 }
 
 impl Default for Params {
-    /// `MESH_CHORD`, `MESH_ANGLE` and `DEFAULT_FACE_BUDGET`.
+    /// `MESH_CHORD`, `MESH_ANGLE`, `DEFAULT_FACE_BUDGET` and no sizing.
     fn default() -> Self {
         Self {
             chord: MESH_CHORD,
             angle: MESH_ANGLE,
             max_points_per_face: DEFAULT_FACE_BUDGET,
+            sizing: None,
         }
     }
 }
+
+/// The most rounds of boundary-piece splitting before a face still asking is `Failed` (spec E4-05, step 6,
+/// "Termination"; a count, not a tolerance). 60: #2377's worst was 31 rounds and 250 splits (barrel at 30 degrees, none
+/// under 20), so a mesh that reaches it is not settling.
+pub const SPLIT_ROUND_CAP: usize = 60;
 
 const SLIT: Error = Error::NotImplemented {
     what: "rumi_mesh_surf::mesh: slit loop or trim",
@@ -49,11 +72,53 @@ const SLIT: Error = Error::NotImplemented {
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, a face has an edge or
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face has an edge or
 /// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
+    mesh_with_report(brep, solid, params).map(|(m, _)| m)
+}
+
+/// What a sized mesh's boundary-piece splits did (spec E4-05, step 6).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SplitReport {
+    /// The rounds of faces triangulated: 1 when no face asked for a split.
+    pub rounds: usize,
+    /// Each piece split: its two end nodes (smaller first) and the node at its midpoint, as numbered in the returned mesh.
+    pub pieces: Vec<SplitPiece>,
+    /// The pieces too short to split (`MESH_MIN_PIECE`): counted here, never an error.
+    pub refused: usize,
+}
+
+/// One boundary piece step 6 split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitPiece {
+    /// The piece's end nodes, the smaller first.
+    pub ends: [usize; 2],
+    /// The node at its arc-length midpoint: shared by both faces of a mated edge, or in the one face of a seam edge (ADR-0050).
+    pub node: usize,
+}
+
+/// As [`mesh`], and the [`SplitReport`] of the boundary-piece splits.
+///
+/// # Errors
+/// As [`mesh`].
+pub fn mesh_with_report(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    mesh_capped(brep, solid, params, SPLIT_ROUND_CAP)
+}
+
+/// [`mesh_with_report`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
+pub(crate) fn mesh_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    cap: usize,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
     let chord = params.chord.length().value();
     let angle = params.angle.radians();
     if !(chord.is_finite() && chord > 0.0 && angle.is_finite() && angle > 0.0) {
@@ -63,6 +128,17 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
                 "chord {chord} mm and angle {angle} rad must both be finite and above zero"
             ),
         });
+    }
+    if let Some(sz) = params.sizing {
+        let (h, a) = (sz.max_edge.value(), sz.min_angle.value());
+        if !(h.is_finite() && h > 0.0 && a.is_finite() && a > 0.0 && a <= MAX_MIN_ANGLE) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "sizing: max_edge {h} mm must be finite and above zero, and min_angle {a} rad finite, above zero and at most {MAX_MIN_ANGLE} rad (30 degrees)"
+                ),
+            });
+        }
     }
     let solid_shells = &brep.solid(solid).shells;
     let faces: Vec<FaceId> = solid_shells
@@ -149,11 +225,105 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
             });
         }
     }
+    // Spec E4-05, step 6, "Boundary-piece split": a face whose step 6 asks for a boundary piece to be split is abandoned
+    // for the round (its triangles discarded); the asks of the round are applied together after its last face, and the
+    // faces that asked and the faces of each split edge are triangulated again, until no face asks.
+    let mut edge_faces: BTreeMap<rumi_brep::EdgeId, Vec<FaceId>> = BTreeMap::new();
+    for &f in &faces {
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                if let Some(e) = brep.trim(t).edge {
+                    let v = edge_faces.entry(e).or_default();
+                    if !v.contains(&f) {
+                        v.push(f);
+                    }
+                }
+            }
+        }
+    }
+    let mut results: BTreeMap<FaceId, Vec<[usize; 3]>> = BTreeMap::new();
+    let mut todo: Vec<FaceId> = faces.clone();
+    let mut splits: Vec<([usize; 2], usize)> = Vec::new();
+    let mut rounds = 0usize;
+    loop {
+        rounds += 1;
+        let mut want: BTreeSet<[usize; 2]> = BTreeSet::new();
+        let mut asking: Vec<FaceId> = Vec::new();
+        for &f in &todo {
+            let tris = face::triangulate(brep, f, &mut cache, params)?;
+            let asks = cache.take_asks();
+            if asks.is_empty() {
+                results.insert(f, tris);
+            } else {
+                results.remove(&f);
+                asking.push(f);
+                want.extend(asks);
+            }
+        }
+        let Some(&first) = asking.first() else {
+            break;
+        };
+        if rounds >= cap {
+            return Err(Error::Failed {
+                what: "mesh-surf face",
+                detail: format!(
+                    "face {} still asks to split a boundary piece after the round cap of {cap}",
+                    first.index()
+                ),
+            });
+        }
+        let mut again: BTreeSet<FaceId> = asking.into_iter().collect();
+        for piece in want {
+            for (edge, node) in cache.split_piece(piece)? {
+                splits.push((piece, node));
+                for &g in edge_faces.get(&edge).into_iter().flatten() {
+                    results.remove(&g);
+                    again.insert(g);
+                }
+            }
+        }
+        todo = faces
+            .iter()
+            .copied()
+            .filter(|f| again.contains(f))
+            .collect();
+    }
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for &f in &faces {
-        let tris = face::triangulate(brep, f, &mut cache, params)?;
-        boundary.entry(tag_of(f)).or_default().extend(tris);
+        boundary
+            .entry(tag_of(f))
+            .or_default()
+            .extend(results.remove(&f).unwrap_or_default());
     }
+    // A triangulation abandoned for a split took node ids no triangle uses: number the used nodes again, in order.
+    let mut positions = cache.positions().to_vec();
+    let mut renumber: Option<Vec<usize>> = None;
+    if rounds > 1 {
+        let used: BTreeSet<usize> = boundary.values().flatten().flatten().copied().collect();
+        let mut map = vec![usize::MAX; positions.len()];
+        let mut kept_positions = Vec::with_capacity(used.len());
+        for &u in &used {
+            map[u] = kept_positions.len();
+            kept_positions.push(positions[u]);
+        }
+        for t in boundary.values_mut().flatten() {
+            *t = t.map(|i| map[i]);
+        }
+        positions = kept_positions;
+        renumber = Some(map);
+    }
+    let renumbered = |i: usize| renumber.as_ref().map_or(i, |m| m[i]);
+    let report = SplitReport {
+        rounds,
+        pieces: splits
+            .into_iter()
+            .map(|(ends, node)| SplitPiece {
+                ends: ends.map(renumbered),
+                node: renumbered(node),
+            })
+            .collect(),
+        refused: cache.refused(),
+    };
     let shells = solid_shells
         .iter()
         .map(|&s| {
@@ -168,7 +338,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
         })
         .collect();
     let m = SurfaceMesh {
-        nodes: cache.positions().to_vec(),
+        nodes: positions,
         boundary,
         shells,
         genus: solid_shells.iter().map(|&s| brep.shell(s).genus).collect(),
@@ -184,7 +354,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
             });
         }
     }
-    Ok(m)
+    Ok((m, report))
 }
 
 /// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
@@ -340,6 +510,41 @@ mod tests {
             ),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn a_sizing_out_of_range_is_failed() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        let ok = Angle::new(20f64.to_radians());
+        let h = Length::new(1.0);
+        let bad = [
+            (Length::new(0.0), ok),
+            (Length::new(f64::NAN), ok),
+            (Length::new(f64::INFINITY), ok),
+            (h, Angle::new(0.0)),
+            (h, Angle::new(f64::NAN)),
+            (h, Angle::new(31f64.to_radians())),
+        ];
+        for (max_edge, min_angle) in bad {
+            let params = Params {
+                sizing: Some(Sizing {
+                    max_edge,
+                    min_angle,
+                }),
+                ..Params::default()
+            };
+            let err = refused(&brep, solid, &params);
+            assert!(
+                matches!(
+                    err,
+                    Error::Failed {
+                        what: "mesh-surf params",
+                        ..
+                    }
+                ),
+                "{max_edge:?} {min_angle:?}: {err:?}"
+            );
+        }
     }
 
     #[test]

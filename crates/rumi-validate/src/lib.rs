@@ -11,9 +11,11 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 
 /// The [`rumi_brep::BrepChecker`] that runs `Check::BREP` (ADR-0026); pass it to `BrepBuilder::new`.
 pub use brep::BrepChecks;
+pub use delaunay::constrained_delaunay;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 
 mod brep;
+mod delaunay;
 mod inspect;
 mod mesh;
 mod quality;
@@ -60,6 +62,9 @@ pub enum Check {
     /// Surface mesh: per shell, V - E + F = 2(1 - genus), counted in integers; the genus is from
     /// `SurfaceMesh::genus` (0 when absent).
     SurfaceEuler,
+    /// Volume mesh: every face of two tets that is not a boundary face is locally Delaunay (`insphere`, E4-02).
+    /// Not in [`Check::ALL`] (ADR-0021): Gmsh's meshes need not be Delaunay. Run by [`constrained_delaunay`].
+    ConstrainedDelaunay,
 }
 
 impl Check {
@@ -113,6 +118,7 @@ impl fmt::Display for Check {
             Check::SurfaceOrientation => "surface-orientation",
             Check::SurfaceCoincident => "surface-coincident",
             Check::SurfaceEuler => "surface-euler",
+            Check::ConstrainedDelaunay => "constrained-delaunay",
         })
     }
 }

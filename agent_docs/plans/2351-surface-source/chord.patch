@@ -1,0 +1,90 @@
+diff --git a/crates/rumi-mesh-surf/src/face.rs b/crates/rumi-mesh-surf/src/face.rs
+index 6fafe5a..0969306 100644
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -364,7 +364,20 @@ pub fn triangulate(
+                 fixed.insert((x.min(y), x.max(y)));
+             }
+         }
+-        let n = flip_delaunay(&mut tris, cache.positions(), &fixed);
++        let chord = params.chord.length().value();
++        let limit = if std::env::var("SZ_FLIPCHORD").is_ok() { chord } else { f64::INFINITY };
++        let pos = cache.positions().to_vec();
++        let sag = |t: &[usize; 3]| {
++            let g = [0, 1, 2].map(|k| t.iter().map(|&i| [pos[i].x.value(), pos[i].y.value(), pos[i].z.value()][k]).sum::<f64>() / 3.0);
++            let gp = rumi_core::units::Point3 {
++                x: rumi_core::units::Length::new(g[0]),
++                y: rumi_core::units::Length::new(g[1]),
++                z: rumi_core::units::Length::new(g[2]),
++            };
++            closest_point(brep, face, gp).map_or(f64::INFINITY, |c| c.distance.value())
++        };
++        eprintln!("  FLIPFACE {}", face.index());
++        let n = flip_delaunay(&mut tris, cache.positions(), &fixed, &sag, limit);
+         crate::FLIPS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+     }
+     if std::env::var("SZ_OWN").is_ok() {
+@@ -412,6 +425,12 @@ pub fn triangulate(
+             max = max.max(miss);
+             own_n += 1;
+             if miss > chord {
++                if std::env::var("SZ_FLIPTRACE").is_ok() {
++                    eprintln!(
++                        "  OWN over: face {} triangle {t:?} uv-centroid read {miss:.4} mm, uv centroid ({:.4}, {:.4}), surface {}",
++                        face.index(), c[0], c[1], format!("{surface:?}").chars().take_while(|ch| ch.is_alphanumeric()).collect::<String>()
++                    );
++                }
+                 own_over += 1;
+             }
+         }
+@@ -427,6 +446,8 @@ fn flip_delaunay(
+     tris: &mut [[usize; 3]],
+     pos: &[rumi_core::units::Point3],
+     fixed: &std::collections::BTreeSet<(usize, usize)>,
++    sag: &dyn Fn(&[usize; 3]) -> f64,
++    limit: f64,
+ ) -> usize {
+     let p = |i: usize| [pos[i].x.value(), pos[i].y.value(), pos[i].z.value()];
+     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+@@ -467,6 +488,19 @@ fn flip_delaunay(
+             if dot(m1, old) <= 0.0 || dot(m2, old) <= 0.0 {
+                 continue;
+             }
++            // Scratch (plan #2351 item 8, #2380): with `SZ_FLIPCHORD` (limit = the chord), a flip is made only when both new
++            // triangles' centroids are within the limit of the surface. `SZ_FLIPTRACE` prints each candidate's sags.
++            let (so, sn) = ([sag(&tris[t1]), sag(&tris[t2])], [sag(&n1), sag(&n2)]);
++            let accept = sn[0] <= limit && sn[1] <= limit;
++            if std::env::var("SZ_FLIPTRACE").is_ok() {
++                eprintln!(
++                    "  FLIP {} edge ({a},{b}) old {:?} {:?} sag {:.4} {:.4} -> new {:?} {:?} sag {:.4} {:.4}",
++                    if accept { "made" } else { "refused" }, tris[t1], tris[t2], so[0], so[1], n1, n2, sn[0], sn[1]
++                );
++            }
++            if !accept {
++                continue;
++            }
+             for &t in &[t1, t2] {
+                 let q = tris[t];
+                 for j in 0..3 {
+@@ -809,7 +843,20 @@ fn chart(
+             .keys()
+             .map(|&(a, b)| (pnode[a].min(pnode[b]), pnode[a].max(pnode[b])))
+             .collect();
+-        let n = flip_delaunay(&mut tris, cache.positions(), &fixed);
++        let chord = params.chord.length().value();
++        let limit = if std::env::var("SZ_FLIPCHORD").is_ok() { chord } else { f64::INFINITY };
++        let pos = cache.positions().to_vec();
++        let sag = |t: &[usize; 3]| {
++            let g = [0, 1, 2].map(|k| t.iter().map(|&i| [pos[i].x.value(), pos[i].y.value(), pos[i].z.value()][k]).sum::<f64>() / 3.0);
++            let gp = rumi_core::units::Point3 {
++                x: rumi_core::units::Length::new(g[0]),
++                y: rumi_core::units::Length::new(g[1]),
++                z: rumi_core::units::Length::new(g[2]),
++            };
++            closest_point(brep, face, gp).map_or(f64::INFINITY, |c| c.distance.value())
++        };
++        eprintln!("  FLIPFACE {} (chart)", face.index());
++        let n = flip_delaunay(&mut tris, cache.positions(), &fixed, &sag, limit);
+         crate::FLIPS.fetch_add(n, Relaxed);
+     }
+     // Scratch: the chord and angle step 6 would test, read on the chart's mesh (the pole's normal is skipped).

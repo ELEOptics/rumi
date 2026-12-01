@@ -1,0 +1,650 @@
+diff --git a/crates/rumi-mesh-tet/tests/ss_probe.rs b/crates/rumi-mesh-tet/tests/ss_probe.rs
+index 944d28a..d063dcd 100644
+--- a/crates/rumi-mesh-tet/tests/ss_probe.rs
++++ b/crates/rumi-mesh-tet/tests/ss_probe.rs
+@@ -1102,3 +1102,645 @@ fn split() {
+         dihedral(vm.validate().min_dihedral()),
+     ));
+ }
++
++// ---- Plan #2351 item #2445 (spike): trace barrel's refused tets, the 12.6 degree tet and the input-derived exception ----
++
++fn sc(a: V3, k: f64) -> V3 {
++    [a[0] * k, a[1] * k, a[2] * k]
++}
++fn add3(a: V3, b: V3) -> V3 {
++    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
++}
++fn deg(c: f64) -> f64 {
++    c.clamp(-1., 1.).acos().to_degrees()
++}
++
++/// Closest point of triangle (a, b, c) to p (Ericson, Real-Time Collision Detection 5.1.5).
++fn closest_on_tri(p: V3, a: V3, b: V3, c: V3) -> V3 {
++    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
++    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
++    if d1 <= 0. && d2 <= 0. {
++        return a;
++    }
++    let bp = sub(p, b);
++    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
++    if d3 >= 0. && d4 <= d3 {
++        return b;
++    }
++    let vc = d1 * d4 - d3 * d2;
++    if vc <= 0. && d1 >= 0. && d3 <= 0. {
++        return add3(a, sc(ab, d1 / (d1 - d3)));
++    }
++    let cp = sub(p, c);
++    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
++    if d6 >= 0. && d5 <= d6 {
++        return c;
++    }
++    let vb = d5 * d2 - d1 * d6;
++    if vb <= 0. && d2 >= 0. && d6 <= 0. {
++        return add3(a, sc(ac, d2 / (d2 - d6)));
++    }
++    let va = d3 * d6 - d5 * d4;
++    if va <= 0. && (d4 - d3) >= 0. && (d5 - d6) >= 0. {
++        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
++        return add3(b, sc(sub(c, b), w));
++    }
++    let den = 1. / (va + vb + vc);
++    add3(a, add3(sc(ab, vb * den), sc(ac, vc * den)))
++}
++
++fn circum(q: [V3; 4]) -> (V3, f64) {
++    // centre c: 2 (qi - q0) . c = |qi|^2 - |q0|^2, relative to q0
++    let r: Vec<V3> = (1..4).map(|i| sub(q[i], q[0])).collect();
++    let b: Vec<f64> = r.iter().map(|v| dot(*v, *v) / 2.).collect();
++    let det = dot(r[0], cross(r[1], r[2]));
++    let x = add3(add3(sc(cross(r[1], r[2]), b[0]), sc(cross(r[2], r[0]), b[1])), sc(cross(r[0], r[1]), b[2]));
++    let c = sc(x, 1. / det);
++    (add3(q[0], c), norm(c))
++}
++
++fn tri_angles(p: [V3; 3]) -> f64 {
++    let mut m = 180.0_f64;
++    for i in 0..3 {
++        let (u, w) = (sub(p[(i + 1) % 3], p[i]), sub(p[(i + 2) % 3], p[i]));
++        m = m.min(deg(dot(u, w) / (norm(u) * norm(w))));
++    }
++    m
++}
++
++struct Surf<'a> {
++    nodes: &'a [Point3],
++    tris: Vec<(String, [usize; 3])>,
++    /// undirected edge -> indices into tris
++    edges: BTreeMap<[usize; 2], Vec<usize>>,
++}
++
++impl<'a> Surf<'a> {
++    fn new(nodes: &'a [Point3], b: &BTreeMap<String, Vec<[usize; 3]>>) -> Self {
++        let mut tris = Vec::new();
++        let mut edges: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
++        for (tag, ts) in b {
++            for &t in ts {
++                let i = tris.len();
++                tris.push((tag.clone(), t));
++                for (a, c) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
++                    edges.entry([a.min(c), a.max(c)]).or_default().push(i);
++                }
++            }
++        }
++        Surf { nodes, tris, edges }
++    }
++    fn p(&self, v: usize) -> V3 {
++        xyz(&self.nodes[v])
++    }
++    fn corners(&self, i: usize) -> [V3; 3] {
++        self.tris[i].1.map(|v| self.p(v))
++    }
++    fn normal(&self, i: usize) -> V3 {
++        let [a, b, c] = self.corners(i);
++        cross(sub(b, a), sub(c, a))
++    }
++    /// Interior dihedral at edge `e` (angle between the inward in-face vectors, as `exception_nodes` reads it), degrees.
++    fn interior_dihedral(&self, e: [usize; 2]) -> Option<f64> {
++        let inc = self.edges.get(&e)?;
++        if inc.len() != 2 {
++            return None;
++        }
++        let (pa, pb) = (self.p(e[0]), self.p(e[1]));
++        let ax = sub(pb, pa);
++        let inw = |i: usize| {
++            let c = self.tris[i].1.iter().copied().find(|v| !e.contains(v)).unwrap();
++            let d = sub(self.p(c), pa);
++            let k = dot(d, ax) / dot(ax, ax);
++            sub(d, sc(ax, k))
++        };
++        let (u, w) = (inw(inc[0]), inw(inc[1]));
++        Some(deg(dot(u, w) / (norm(u) * norm(w))))
++    }
++    fn is_feature(&self, e: [usize; 2]) -> bool {
++        let Some(inc) = self.edges.get(&e) else { return false };
++        if inc.len() != 2 {
++            return true;
++        }
++        if self.tris[inc[0]].0 != self.tris[inc[1]].0 {
++            return true;
++        }
++        let (n1, n2) = (self.normal(inc[0]), self.normal(inc[1]));
++        deg(dot(n1, n2) / (norm(n1) * norm(n2))).to_radians() > MESH_ANGLE.radians()
++    }
++    /// Local stats near `c` within `rad`: (n tris, min/median/max edge, min tri angle, max normal turn across an edge).
++    fn local(&self, c: V3, rad: f64) -> String {
++        let mut lens = Vec::new();
++        let (mut n, mut ang) = (0, 180.0_f64);
++        let mut tags = BTreeSet::new();
++        for i in 0..self.tris.len() {
++            let q = self.corners(i);
++            let g = sc(add3(add3(q[0], q[1]), q[2]), 1. / 3.);
++            if norm(sub(g, c)) <= rad {
++                n += 1;
++                tags.insert(self.tris[i].0.clone());
++                ang = ang.min(tri_angles(q));
++                for k in 0..3 {
++                    lens.push(norm(sub(q[k], q[(k + 1) % 3])));
++                }
++            }
++        }
++        lens.sort_by(f64::total_cmp);
++        if lens.is_empty() {
++            return "no triangles".into();
++        }
++        format!(
++            "{n} tris, edge {:.2}/{:.2}/{:.2} mm (min/median/max), min tri angle {ang:.1} deg, tags {tags:?}",
++            lens[0],
++            lens[lens.len() / 2],
++            lens[lens.len() - 1]
++        )
++    }
++    /// Nearest triangles to `c`: (distance, signed distance along the outward normal, index), nearest `k`.
++    fn nearest(&self, c: V3, k: usize) -> Vec<(f64, f64, usize)> {
++        let mut v: Vec<(f64, f64, usize)> = (0..self.tris.len())
++            .map(|i| {
++                let [a, b, d] = self.corners(i);
++                let q = closest_on_tri(c, a, b, d);
++                let n = self.normal(i);
++                (norm(sub(c, q)), dot(sub(c, q), n) / norm(n), i)
++            })
++            .collect();
++        v.sort_by(|x, y| x.0.total_cmp(&y.0));
++        v.truncate(k);
++        v
++    }
++}
++
++/// The report of one tet of `mesh`: where it is and what surface it touches, then the same place on Gmsh's surface.
++fn report_tet(label: &str, mesh: &VolumeMesh, t: [usize; 4], s: &Surf, g: &Surf, h: f64) {
++    let q = t.map(|v| xyz(&mesh.nodes[v]));
++    let centroid = sc(add3(add3(q[0], q[1]), add3(q[2], q[3])), 0.25);
++    let bn: HashSet<usize> = s.tris.iter().flat_map(|(_, t)| t.iter().copied()).collect();
++    println!("--- {label}: tet {t:?}");
++    for (k, v) in t.iter().enumerate() {
++        println!("  v{k} node {v} at ({:.3}, {:.3}, {:.3}) boundary {}", q[k][0], q[k][1], q[k][2], bn.contains(v));
++    }
++    let mut el = Vec::new();
++    for a in 0..4 {
++        for b in a + 1..4 {
++            let be = s.edges.contains_key(&[t[a].min(t[b]), t[a].max(t[b])]);
++            el.push(format!("{a}-{b} {:.2}{}", norm(sub(q[a], q[b])), if be { "*" } else { "" }));
++        }
++    }
++    println!("  edges (mm, * boundary edge, h = {h}): {}", el.join(", "));
++    {
++        let n: Vec<V3> = (0..4)
++            .map(|k| {
++                let f: Vec<V3> = (0..4).filter(|&j| j != k).map(|j| q[j]).collect();
++                let mut v = cross(sub(f[1], f[0]), sub(f[2], f[0]));
++                if dot(v, sub(q[k], f[0])) > 0.0 {
++                    v = [-v[0], -v[1], -v[2]];
++                }
++                sc(v, 1. / norm(v))
++            })
++            .collect();
++        let mut d = Vec::new();
++        for a in 0..4 {
++            for b in a + 1..4 {
++                let others: Vec<usize> = (0..4).filter(|&j| j != a && j != b).collect();
++                d.push(format!("edge {}-{}: {:.1}", others[0], others[1], 180.0 - deg(dot(n[a], n[b]))));
++            }
++        }
++        println!("  dihedral at each edge (deg): {}", d.join(", "));
++    }
++    let (c, r) = circum(q);
++    let short = (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| norm(sub(q[a], q[b]))).fold(f64::INFINITY, f64::min);
++    println!("  radius-edge {:.2}, circumradius {r:.2} mm, centre ({:.3}, {:.3}, {:.3})", r / short, c[0], c[1], c[2]);
++    // faces of the tet that are boundary triangles, and the boundary triangles at its vertices
++    let mut sorted_faces = BTreeSet::new();
++    for (i, (tag, tr)) in s.tris.iter().enumerate() {
++        let mut k = *tr;
++        k.sort_unstable();
++        if k.iter().all(|v| t.contains(v)) {
++            sorted_faces.insert(i);
++            println!("  boundary face {tr:?} tag {tag}: edges {:.2} {:.2} {:.2}, min angle {:.1}", norm(sub(s.p(tr[0]), s.p(tr[1]))), norm(sub(s.p(tr[1]), s.p(tr[2]))), norm(sub(s.p(tr[2]), s.p(tr[0]))), tri_angles(s.corners(i)));
++        }
++    }
++    for a in 0..4 {
++        for b in a + 1..4 {
++            let e = [t[a].min(t[b]), t[a].max(t[b])];
++            if let Some(inc) = s.edges.get(&e) {
++                let tags: Vec<&str> = inc.iter().map(|&i| s.tris[i].0.as_str()).collect();
++                println!(
++                    "  boundary edge {e:?}: length {:.2}, tags {tags:?}, feature {}, interior dihedral {}",
++                    norm(sub(s.p(e[0]), s.p(e[1]))),
++                    s.is_feature(e),
++                    s.interior_dihedral(e).map_or("n/a".into(), |d| format!("{d:.1} deg"))
++                );
++            }
++        }
++    }
++    for &v in &t {
++        if bn.contains(&v) {
++            let inc: Vec<usize> = (0..s.tris.len()).filter(|&i| s.tris[i].1.contains(&v)).collect();
++            let tags: BTreeSet<&str> = inc.iter().map(|&i| s.tris[i].0.as_str()).collect();
++            let mut ls: Vec<f64> = inc.iter().flat_map(|&i| { let tr = s.tris[i].1; (0..3).map(move |k| (tr[k], tr[(k + 1) % 3])).filter(move |&(a, b)| a == v || b == v) }).map(|(a, b)| norm(sub(s.p(a), s.p(b)))).collect();
++            ls.sort_by(f64::total_cmp);
++            println!("  node {v}: {} boundary tris, tags {tags:?}, incident edge {:.2} to {:.2} mm", inc.len(), ls[0], ls[ls.len() - 1]);
++        }
++    }
++    println!("  circumcentre vs rumi surface (distance, signed along outward normal; positive = outside):");
++    for (d, sd, i) in s.nearest(c, 3) {
++        println!("    tri {:?} tag {} dist {d:.3} signed {sd:+.3}", s.tris[i].1, s.tris[i].0);
++    }
++    println!("  rumi surface within 1.5 mm of the tet: {}", s.local(centroid, 1.5));
++    println!("  gmsh surface within 1.5 mm of the tet: {}", g.local(centroid, 1.5));
++    for (d, sd, i) in g.nearest(c, 2) {
++        println!("    gmsh tri tag {} dist from the circumcentre {d:.3} signed {sd:+.3}", g.tris[i].0);
++    }
++    // acute feature edges of each surface within 3 mm
++    for (name, x) in [("rumi", s), ("gmsh", g)] {
++        let mut near: Vec<(f64, String)> = Vec::new();
++        for (&e, inc) in &x.edges {
++            let m = sc(add3(x.p(e[0]), x.p(e[1])), 0.5);
++            if norm(sub(m, centroid)) <= 3.0 && x.is_feature(e) {
++                let tags: BTreeSet<&str> = inc.iter().map(|&i| x.tris[i].0.as_str()).collect();
++                near.push((norm(sub(m, centroid)), format!("{tags:?} len {:.2} dihedral {}", norm(sub(x.p(e[0]), x.p(e[1]))), x.interior_dihedral(e).map_or("n/a".into(), |d| format!("{d:.1}")))));
++            }
++        }
++        near.sort_by(|a, b| a.0.total_cmp(&b.0));
++        println!("  {name} feature edges within 3 mm: {}", near.len());
++        for (d, s) in near.iter().take(6) {
++            println!("    at {d:.2} mm: {s}");
++        }
++    }
++}
++
++/// Why each node of `r`'s input-derived exception is in it (a copy of `exception_nodes` with the cause kept).
++fn exception_causes(name: &str, r: &Recovered, mesh: &VolumeMesh, h: f64) {
++    let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
++    let s = Surf::new(&r.mesh.nodes, &{
++        let mut m: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
++        for pt in &r.patches {
++            m.entry(pt.tag.clone()).or_default().extend(pt.triangles.iter().copied());
++        }
++        m
++    });
++    let _ = &p;
++    let mut edge_nodes: HashSet<usize> = HashSet::new();
++    let mut vertex_nodes: HashSet<usize> = HashSet::new();
++    // patch-outline edges, as exception_nodes: an edge on the outline of a patch (one triangle of that patch)
++    let mut at_edge: BTreeMap<[usize; 2], Vec<(usize, [usize; 3])>> = BTreeMap::new();
++    for (i, patch) in r.patches.iter().enumerate() {
++        for &t in &patch.triangles {
++            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
++                at_edge.entry([a.min(b), a.max(b)]).or_default().push((i, t));
++            }
++        }
++    }
++    let mut leaving: BTreeMap<usize, Vec<V3>> = BTreeMap::new();
++    // per tag pair: (acute edges, total length, min length, histogram of interior dihedral by 10 deg)
++    let mut pairs: BTreeMap<String, (usize, f64, f64, [usize; 10])> = BTreeMap::new();
++    let mut node_pair: BTreeMap<usize, String> = BTreeMap::new();
++    let mut convexity: BTreeMap<String, (usize, usize)> = BTreeMap::new();
++    let mut node_convex: HashMap<usize, Vec<bool>> = HashMap::new();
++    let mut feature_edges = 0;
++    let mut feature_len = 0.0;
++    for (e, inc) in &at_edge {
++        let outline = inc.iter().any(|&(i, _)| inc.iter().filter(|&&(j, _)| j == i).count() == 1);
++        if !outline {
++            continue;
++        }
++        let [pa, pb] = e.map(|v| p[v]);
++        let normal = |t: [usize; 3]| cross(sub(p[t[1]], p[t[0]]), sub(p[t[2]], p[t[0]]));
++        let feature = inc.len() != 2 || r.patches[inc[0].0].tag != r.patches[inc[1].0].tag || {
++            let (n1, n2) = (normal(inc[0].1), normal(inc[1].1));
++            (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1., 1.).acos() > MESH_ANGLE.radians()
++        };
++        if !feature {
++            continue;
++        }
++        feature_edges += 1;
++        feature_len += norm(sub(pb, pa));
++        leaving.entry(e[0]).or_default().push(sub(pb, pa));
++        leaving.entry(e[1]).or_default().push(sub(pa, pb));
++        if inc.len() == 2 {
++            let ax = sub(pb, pa);
++            let inward = |t: [usize; 3]| {
++                let c = t.iter().copied().find(|v| !e.contains(v)).unwrap();
++                let d = sub(p[c], pa);
++                let k = dot(d, ax) / dot(ax, ax);
++                [0, 1, 2].map(|i| d[i] - ax[i] * k)
++            };
++            let (u, w) = (inward(inc[0].1), inward(inc[1].1));
++            if acute(u, w) {
++                edge_nodes.extend(*e);
++                {
++                    // convex (the solid's wedge is under 180): the third vertex of one triangle is behind the other's plane
++                    let n1 = normal(inc[0].1);
++                    let c2 = inc[1].1.iter().copied().find(|v| !e.contains(v)).unwrap();
++                    let convex = dot(sub(p[c2], pa), n1) < 0.0;
++                    let k = format!("{} | {}", r.patches[inc[0].0].tag, r.patches[inc[1].0].tag);
++                    let c = convexity.entry(k).or_insert((0, 0));
++                    if convex { c.0 += 1 } else { c.1 += 1 }
++                    for v in e { node_convex.entry(*v).or_default().push(convex); }
++                }
++                let th0 = format!("{} | {}", r.patches[inc[0].0].tag, r.patches[inc[1].0].tag);
++                node_pair.entry(e[0]).or_insert(th0.clone());
++                node_pair.entry(e[1]).or_insert(th0);
++                let th = deg(dot(u, w) / (norm(u) * norm(w)));
++                let key = format!("{} | {}", r.patches[inc[0].0].tag, r.patches[inc[1].0].tag);
++                let en = pairs.entry(key).or_insert((0, 0.0, f64::INFINITY, [0; 10]));
++                let l = norm(ax);
++                en.0 += 1;
++                en.1 += l;
++                en.2 = en.2.min(l);
++                en.3[((th / 10.0) as usize).min(9)] += 1;
++            }
++        }
++    }
++    let mut vleg: BTreeMap<String, usize> = BTreeMap::new();
++    for (v, vs) in leaving {
++        let mut worst = 180.0_f64;
++        let mut hit = false;
++        for (i, &u) in vs.iter().enumerate() {
++            for &w in &vs[i + 1..] {
++                if acute(u, w) {
++                    hit = true;
++                    worst = worst.min(deg(dot(u, w) / (norm(u) * norm(w))));
++                }
++            }
++        }
++        if hit {
++            vertex_nodes.insert(v);
++            let tags: BTreeSet<&str> = s.tris.iter().filter(|(_, t)| t.contains(&v)).map(|(g, _)| g.as_str()).collect();
++            *vleg.entry(format!("{tags:?} worst leaving-edge angle {:.0} deg", (worst / 10.0).floor() * 10.0)).or_default() += 1;
++        }
++    }
++    let all: HashSet<usize> = edge_nodes.union(&vertex_nodes).copied().collect();
++    let tets_with = |set: &HashSet<usize>| mesh.tets.iter().filter(|t| t.iter().any(|v| set.contains(v))).count();
++    let only_vertex: HashSet<usize> = vertex_nodes.difference(&edge_nodes).copied().collect();
++    println!("=== {name}: input-derived exception ===");
++    println!(
++        "  feature edges {feature_edges} (length {feature_len:.0} mm, mean {:.2} mm = {:.2} h); exception nodes {} = {} by an acute edge + {} only by acute leaving edges at a vertex; tets touching: all {}, edge nodes {}, vertex-only nodes {}",
++        feature_len / feature_edges as f64,
++        feature_len / feature_edges as f64 / h,
++        all.len(),
++        edge_nodes.len(),
++        only_vertex.len(),
++        tets_with(&all),
++        tets_with(&edge_nodes),
++        tets_with(&only_vertex)
++    );
++    let mut star: HashMap<usize, usize> = HashMap::new();
++    for t in &mesh.tets {
++        for v in t {
++            *star.entry(*v).or_default() += 1;
++        }
++    }
++    let mut per_pair: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
++    for v in &edge_nodes {
++        let e = per_pair.entry(node_pair[v].as_str()).or_insert((0, 0, 0));
++        e.0 += 1;
++        e.1 += star[v];
++        e.2 = e.2.max(star[v]);
++    }
++    let tot_star: usize = edge_nodes.iter().map(|v| star[v]).sum();
++    println!("  tets per exception node (star size): mean {:.1} (sum of stars {tot_star} for {} nodes; tets touching {})", tot_star as f64 / edge_nodes.len() as f64, edge_nodes.len(), tets_with(&edge_nodes));
++    for (k, (n, sum, mx)) in &per_pair {
++        println!("    {k}: {n} nodes, mean star {:.1}, max star {mx}", *sum as f64 / *n as f64);
++    }
++    for (k, (cv, cc)) in &convexity {
++        println!("    {k}: {cv} convex acute edges, {cc} concave acute edges");
++    }
++    let concave_only: HashSet<usize> = edge_nodes.iter().copied().filter(|v| node_convex[v].iter().all(|&c| !c)).collect();
++    let convex_any: HashSet<usize> = edge_nodes.iter().copied().filter(|v| node_convex[v].iter().any(|&c| c)).collect();
++    println!(
++        "  nodes with only concave acute edges: {} (tets touching {}, mean star {:.1}); nodes with a convex acute edge: {} (tets touching {}, mean star {:.1})",
++        concave_only.len(),
++        tets_with(&concave_only),
++        concave_only.iter().map(|v| star[v]).sum::<usize>() as f64 / concave_only.len().max(1) as f64,
++        convex_any.len(),
++        tets_with(&convex_any),
++        convex_any.iter().map(|v| star[v]).sum::<usize>() as f64 / convex_any.len().max(1) as f64
++    );
++    println!("  acute edges per tag pair (edges, total mm, min mm, histogram of interior dihedral by 10 deg 0-10 .. 90+):");
++    for (k, (n, l, m, hst)) in &pairs {
++        println!("    {k}: {n} edges, {l:.1} mm, mean {:.2} mm, min {m:.2} mm, {hst:?}", l / *n as f64);
++    }
++    for (k, n) in &vleg {
++        println!("    vertex-only rule: {n} nodes at {k}");
++    }
++}
++
++// oracle: property only (a reading, no assertion): the tets, triangles and edges of the two surfaces
++#[test]
++fn trace() {
++    let input = std::env::var("FB_INPUT").expect("FB_INPUT");
++    let size = SIZES.iter().find(|(n, _)| *n == input).expect("a known input").1;
++    let gs = rumi_surface(&input);
++    let (gm, _) = gmsh_surface(&input);
++    let recovered = recover(&gs, &[]).expect("recover rumi");
++    let gmsh_recovered = recover(&gm, &[]).expect("recover gmsh");
++    let cap = 4 * GMSH_SOLID.iter().find(|(n, _, _)| *n == input).unwrap().1;
++    let fz = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap).expect("frozen");
++    let imp = improve_frozen(&fz, cap);
++    let mesh = &imp.refined.mesh;
++    if std::env::var("TRACE_ONLY").as_deref() == Ok("exception") {
++        exception_causes("rumi", &recovered, mesh, size);
++        let gfz = refine_frozen(&gmsh_recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap).expect("frozen gmsh");
++        let gimp = improve_frozen(&gfz, cap);
++        exception_causes("gmsh", &gmsh_recovered, &gimp.refined.mesh, size);
++        return;
++    }
++    let exception: HashSet<usize> = imp.refined.exception.iter().copied().collect();
++    let s = Surf::new(&mesh.nodes, &mesh.boundary);
++    let g = Surf::new(&gm.nodes, &gm.boundary);
++    println!("trace {input}: {} nodes, {} tets, exception {}, refused {}", mesh.nodes.len(), mesh.tets.len(), exception.len(), fz.refused.len());
++    let key = |t: [usize; 4]| {
++        let mut k = t;
++        k.sort_unstable();
++        k
++    };
++    let refused: HashSet<[usize; 4]> = fz.refused.iter().copied().collect();
++    for (n, t) in mesh.tets.iter().enumerate().filter(|(_, t)| refused.contains(&key(**t))) {
++        report_tet(&format!("refused tet #{n} (dihedral {:.1} deg)", tet_dihedral(mesh, n)), mesh, *t, &s, &g, size);
++    }
++    let mut low: Vec<(f64, usize)> = (0..mesh.tets.len()).filter(|i| !exception.contains(i)).map(|i| (tet_dihedral(mesh, i), i)).filter(|x| x.0 < 15.0).collect();
++    low.sort_by(|a, b| a.0.total_cmp(&b.0));
++    println!("tets outside the exception under 15 deg: {}", low.len());
++    for (d, i) in low {
++        let t = mesh.tets[i];
++        // which pair of faces makes the minimum dihedral
++        report_tet(&format!("tet outside the exception, min dihedral {d:.2} deg"), mesh, t, &s, &g, size);
++    }
++    exception_causes("rumi", &recovered, mesh, size);
++    // gmsh: same driver's mesh is not rebuilt here; count tets by the gmsh recovered mesh's own tets
++    let gfz = refine_frozen(&gmsh_recovered, DEFAULT_RADIUS_EDGE, Some(Length::new(size)), cap).expect("frozen gmsh");
++    let gimp = improve_frozen(&gfz, cap);
++    println!("gmsh: {} nodes, {} tets, exception {}, refused {}", gimp.refined.mesh.nodes.len(), gimp.refined.mesh.tets.len(), gimp.refined.exception.len(), gfz.refused.len());
++    exception_causes("gmsh", &gmsh_recovered, &gimp.refined.mesh, size);
++}
++
++/// The surfaces alone (no refinement): per face the nodes, edge lengths, and the short edges' places.
++#[test]
++fn survey() {
++    let input = std::env::var("FB_INPUT").expect("FB_INPUT");
++    let gs = rumi_surface(&input);
++    let (gm, _) = gmsh_surface(&input);
++    for (name, m) in [("rumi", &gs), ("gmsh", &gm)] {
++        let s = Surf::new(&m.nodes, &m.boundary);
++        println!("=== {name}: per face ===");
++        let mut by_tag: BTreeMap<String, (usize, f64, Vec<f64>, BTreeSet<usize>)> = BTreeMap::new();
++        for (i, (tag, t)) in s.tris.iter().enumerate() {
++            let e = by_tag.entry(tag.clone()).or_insert((0, 0.0, Vec::new(), BTreeSet::new()));
++            e.0 += 1;
++            e.1 += 0.5 * norm(s.normal(i));
++            e.3.extend(t.iter().copied());
++        }
++        let mut seen: BTreeSet<[usize; 2]> = BTreeSet::new();
++        for (&ed, inc) in &s.edges {
++            if seen.insert(ed) {
++                let l = norm(sub(s.p(ed[0]), s.p(ed[1])));
++                for &i in inc {
++                    by_tag.get_mut(&s.tris[i].0).unwrap().2.push(l);
++                }
++            }
++        }
++        for (tag, (n, area, mut ls, nodes)) in by_tag {
++            ls.sort_by(f64::total_cmp);
++            let q = |f: f64| ls[((ls.len() - 1) as f64 * f) as usize];
++            let (rmin, rmax, zmin, zmax) = nodes.iter().fold((f64::INFINITY, 0.0_f64, f64::INFINITY, f64::NEG_INFINITY), |a, &v| {
++                let p = s.p(v);
++                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
++                (a.0.min(r), a.1.max(r), a.2.min(p[2]), a.3.max(p[2]))
++            });
++            println!(
++                "  {tag}: {n} tris, {} nodes, area {area:.1}, edge min {:.2} p5 {:.2} median {:.2} max {:.2}, under 0.4: {}, r {rmin:.2}..{rmax:.2}, z {zmin:.3}..{zmax:.3}",
++                nodes.len(),
++                ls[0],
++                q(0.05),
++                q(0.5),
++                ls[ls.len() - 1],
++                ls.iter().filter(|&&l| l < 0.4).count()
++            );
++        }
++    }
++    // short edges of the rumi surface and where they sit relative to the boundary pieces of their face
++    let s = Surf::new(&gs.nodes, &gs.boundary);
++    let mut shortlist: Vec<(String, f64, V3, bool)> = Vec::new();
++    for (&e, inc) in &s.edges {
++        let l = norm(sub(s.p(e[0]), s.p(e[1])));
++        if l < 0.4 {
++            let m = sc(add3(s.p(e[0]), s.p(e[1])), 0.5);
++            shortlist.push((format!("{}|{}", s.tris[inc[0]].0, s.tris[inc[1]].0), l, m, s.is_feature(e)));
++        }
++    }
++    println!("rumi edges under 0.4 mm: {} ({} feature)", shortlist.len(), shortlist.iter().filter(|x| x.3).count());
++    let mut by: BTreeMap<String, Vec<f64>> = BTreeMap::new();
++    for (k, l, _, _) in &shortlist {
++        by.entry(k.clone()).or_default().push(*l);
++    }
++    for (k, v) in &by {
++        println!("  {k}: {} edges, min {:.2}", v.len(), v.iter().cloned().fold(f64::INFINITY, f64::min));
++    }
++    // brep:9's nodes by z level
++    let mut z: BTreeMap<i64, usize> = BTreeMap::new();
++    for (tag, t) in &s.tris {
++        if tag == "brep:9" {
++            for &v in t {
++                *z.entry((s.p(v)[2] * 100.0).round() as i64).or_default() += 1;
++            }
++        }
++    }
++    println!("brep:9 node-incidences by z (0.01 mm bins): {z:?}");
++    let mut seen_n: BTreeSet<usize> = BTreeSet::new();
++    let mut zn: BTreeMap<i64, usize> = BTreeMap::new();
++    for (tag, t) in &s.tris {
++        if tag == "brep:9" {
++            for &v in t {
++                if seen_n.insert(v) {
++                    *zn.entry((s.p(v)[2] * 100.0).round() as i64).or_default() += 1;
++                }
++            }
++        }
++    }
++    println!("brep:9 nodes by z (0.01 mm bins): {zn:?}");
++}
++
++/// Unrolled triangles of the cylinder `tag` (r about 6) of rumi's and Gmsh's surface, to `$T/rumi-fb-out/unroll-<name>.txt`:
++/// one line per triangle `s1 z1 s2 z2 s3 z3 id1 id2 id3` (s = r atan2(y, x)); triangles across the seam are skipped.
++#[test]
++fn unroll() {
++    let input = std::env::var("FB_INPUT").expect("FB_INPUT");
++    let gs = rumi_surface(&input);
++    let (gm, _) = gmsh_surface(&input);
++    for (name, m, tag) in [("rumi-brep9", &gs, "brep:9"), ("gmsh-10", &gm, "gmsh:10"), ("rumi-brep7", &gs, "brep:7"), ("gmsh-8", &gm, "gmsh:8"), ("rumi-brep13", &gs, "brep:13"), ("gmsh-14", &gm, "gmsh:14")] {
++        let mut out = String::new();
++        for t in &m.boundary[tag] {
++            let q = t.map(|v| xyz(&m.nodes[v]));
++            let s = q.map(|p| (p[0] * p[0] + p[1] * p[1]).sqrt() * p[1].atan2(p[0]));
++            if (s[0] - s[1]).abs() > 10.0 || (s[1] - s[2]).abs() > 10.0 || (s[0] - s[2]).abs() > 10.0 {
++                continue;
++            }
++            out += &format!("{} {} {} {} {} {} {} {} {}\n", s[0], q[0][2], s[1], q[1][2], s[2], q[2][2], t[0], t[1], t[2]);
++        }
++        let dir = out_dir();
++        std::fs::create_dir_all(&dir).expect("out dir");
++        std::fs::write(format!("{dir}/unroll-{name}.txt"), out).expect("unroll");
++    }
++}
++
++/// The flagged (acute by the exception rule) edges of the surfaces alone, convex or concave, with the cosine of the angle between
++/// the two inward in-face vectors and the shape of the two triangles; concave ones listed.
++#[test]
++fn flagged() {
++    let input = std::env::var("FB_INPUT").expect("FB_INPUT");
++    let gs = rumi_surface(&input);
++    let (gm, _) = gmsh_surface(&input);
++    for (name, m) in [("rumi", &gs), ("gmsh", &gm)] {
++        let s = Surf::new(&m.nodes, &m.boundary);
++        let (mut convex, mut concave, mut cos_convex, mut cos_concave) = (0, 0, Vec::new(), Vec::new());
++        println!("=== {name} ===");
++        for (&e, inc) in &s.edges {
++            if inc.len() != 2 || !s.is_feature(e) {
++                continue;
++            }
++            let (pa, pb) = (s.p(e[0]), s.p(e[1]));
++            let ax = sub(pb, pa);
++            let inward = |i: usize| {
++                let c = s.tris[i].1.iter().copied().find(|v| !e.contains(v)).unwrap();
++                let d = sub(s.p(c), pa);
++                let k = dot(d, ax) / dot(ax, ax);
++                sub(d, sc(ax, k))
++            };
++            let (u, w) = (inward(inc[0]), inward(inc[1]));
++            let cosv = dot(u, w) / (norm(u) * norm(w));
++            let flagged = acute(u, w);
++            let n1 = s.normal(inc[0]);
++            let c2 = s.tris[inc[1]].1.iter().copied().find(|v| !e.contains(v)).unwrap();
++            let is_convex = dot(sub(s.p(c2), pa), n1) < 0.0;
++            if is_convex {
++                cos_convex.push(cosv);
++                convex += flagged as usize;
++            } else {
++                cos_concave.push(cosv);
++                concave += flagged as usize;
++                if flagged {
++                    let pr = |i: usize| {
++                        let q = s.corners(i);
++                        format!("edges {:.2}/{:.2}/{:.2} min angle {:.1} inward-length {:.2}", norm(sub(q[0], q[1])), norm(sub(q[1], q[2])), norm(sub(q[2], q[0])), tri_angles(q), norm(inward(i)))
++                    };
++                    println!(
++                        "  concave flagged: tags {}|{} at ({:.2}, {:.2}, {:.2}) len {:.2} cos {cosv:.4}; tri A {}; tri B {}",
++                        s.tris[inc[0]].0, s.tris[inc[1]].0, pa[0], pa[1], pa[2], norm(ax), pr(inc[0]), pr(inc[1])
++                    );
++                }
++            }
++        }
++        let st = |v: &Vec<f64>| {
++            let mut v = v.clone();
++            v.sort_by(f64::total_cmp);
++            if v.is_empty() { "none".to_string() } else { format!("n {} min {:.4} median {:.4} max {:.4}", v.len(), v[0], v[v.len() / 2], v[v.len() - 1]) }
++        };
++        println!("  PLANAR_SNAP-scaled threshold: dot > {:.1e} * max(|u|,|w|)", PLANAR_SNAP.length().value());
++        println!("  convex feature edges: {} flagged; cos of inward angle: {}", convex, st(&cos_convex));
++        println!("  concave feature edges: {} flagged; cos of inward angle: {}", concave, st(&cos_concave));
++    }
++}

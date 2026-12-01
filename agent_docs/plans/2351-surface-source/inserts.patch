@@ -1,0 +1,104 @@
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index e7f1aae..e289ea2 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -375,6 +375,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+         what: "mesh-surf face",
+         detail: format!("face {}: {detail}", face.index()),
+     };
++    eprintln!("START face {}", face.index());
+     let f = brep.face(face);
+     let surface = brep.surface(f.surface);
+     let ((u0, u1), (v0, v1)) = surface.domains();
+@@ -393,6 +394,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+         let tris = kept(cdt);
+         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+         let mut bad: Vec<[f64; 2]> = Vec::new();
++        let mut bad_src: Vec<[f64; 3]> = Vec::new();
+         // The triangles bad by angle only whose circumcentre has a CDT position, and how many are bad.
+         let mut angle_only: Vec<AngleBad> = Vec::new();
+         let mut under = 0usize;
+@@ -404,6 +406,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+             let miss = plane.miss(brep, face, &uv, g)?;
+             if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
+                 bad.push(plane.centroid(cdt, *t, &uv));
++                bad_src.push(edge_lengths(corners));
+                 if plane.tiny(cdt, *t, min_edge) {
+                     let c = [
+                         (uv[0][0] + uv[1][0] + uv[2][0]) / 3.0,
+@@ -442,12 +445,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+         }
+         // The circumcentres to insert; a triangle that asks for a piece, or whose piece is refused, has none.
+         let mut circumcentres: Vec<[f64; 2]> = Vec::new();
++        let mut circ_src: Vec<[f64; 3]> = Vec::new();
+         let mut asked = false;
+         for a in &angle_only {
+             let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
+             match choose_piece(&sides, a.centre, outside) {
+-                None => circumcentres.push(a.at),
++                None => {
++                    circumcentres.push(a.at);
++                    circ_src.push(edge_lengths(a.corners));
++                }
+                 Some(piece) => {
+                     let pos = cache.positions();
+                     let chord = (0..3)
+@@ -471,10 +478,19 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+         }
+         let before = cdt.num_vertices();
+         let chord_bad = !bad.is_empty();
+-        for [x, y] in bad.into_iter().chain(circumcentres) {
++        let nodes_before = node_of.len();
++        let (n_bad, n_circ) = (bad.len(), circumcentres.len());
++        let mut inserted_src: Vec<(&str, [f64; 3])> = Vec::new();
++        let src: Vec<(&str, [f64; 3])> = bad_src
++            .iter()
++            .map(|e| ("centroid", *e))
++            .chain(circ_src.iter().map(|e| ("circumcentre", *e)))
++            .collect();
++        for (k, [x, y]) in bad.into_iter().chain(circumcentres).enumerate() {
+             if !in_live_face(cdt, Point2::new(x, y), &live) {
+                 continue;
+             }
++            inserted_src.push(src[k]);
+             let expected = cdt.num_vertices();
+             let v = insert_uv(cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
+             if v.index() != expected {
+@@ -498,9 +514,36 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+             return Ok(());
+         }
+         plane.lift_new(brep, face, cdt, node_of, cache)?;
++        {
++            let pos = cache.positions();
++            let (mut near, mut tot) = (0usize, 0usize);
++            for (i, k) in (nodes_before..node_of.len()).enumerate() {
++                let p = xyz(pos[node_of[k]]);
++                let m = (0..node_of.len())
++                    .filter(|&j| j != k)
++                    .map(|j| {
++                        let q = xyz(pos[node_of[j]]);
++                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
++                    })
++                    .fold(f64::INFINITY, f64::min);
++                tot += 1;
++                if m < 0.4 {
++                    near += 1;
++                    if let Some((kind, e)) = inserted_src.get(i) {
++                        eprintln!("NEAR face {} {kind} nearest {m:.3} source triangle edges {:.2} {:.2} {:.2} at {:.3} {:.3} {:.3}", face.index(), e[0], e[1], e[2], p[0], p[1], p[2]);
++                    }
++                }
++            }
++            eprintln!("INS face {} chord/normal-bad {n_bad} angle-bad {n_circ} inserted {tot} of which nearest node under 0.4 mm {near}", face.index());
++        }
+     }
+ }
+ 
++fn edge_lengths(c: [[f64; 3]; 3]) -> [f64; 3] {
++    let d = |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
++    [d(c[0], c[1]), d(c[1], c[2]), d(c[2], c[0])]
++}
++
+ /// spade's step 5 when sized: refines `cdt` until every kept triangle has at most the area of 1.5 equilateral
+ /// triangles on `h` (`1.5 * (sqrt(3) / 4) * h^2`, in the plane, about mm^2), with spade's angle limit off,
+ /// and lifts each vertex it added to a node ([`Plane::lift_new`]): a new node id from `node_of.len()` on.

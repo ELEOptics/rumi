@@ -1,17 +1,23 @@
 //! The Delaunay tetrahedralization of a finite point set (`tetrahedralize`, E4-06, plan #1220), and the
-//! conforming tetrahedralization of one solid's surface (`recover`, E4-07, plan #1310).
+//! conforming tetrahedralization of one solid's surface (`recover`, E4-07, plan #1310) and its Delaunay
+//! refinement (`refine`, E4-08, plan #1772).
 
 #[allow(dead_code)] // the store's counts and closure check are used by its tests only
 mod triangulation;
 
 mod cavity;
+mod constrained;
 mod flip;
 mod locate;
 mod patch;
 mod recover;
+mod refine;
+mod restore;
 mod segment;
+mod subdivide;
 
 pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
+pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
 
 use std::collections::HashMap;
 
@@ -27,7 +33,7 @@ const HULL_TAG: &str = "hull";
 /// The region of every tet.
 const REGION: &str = "delaunay";
 
-/// Why a point set or surface was not tetrahedralized (`tetrahedralize`, and `recover` for E4-07).
+/// Why a point set or surface was not tetrahedralized (`tetrahedralize`, `recover` for E4-07, `refine` for E4-08).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TetError {
@@ -89,7 +95,31 @@ pub enum TetError {
         /// The least tag of the edge.
         tag: String,
     },
-    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent.
+    /// `refine`'s bound is not finite or not above 2, or its size bound is not finite and positive (spec E4-08).
+    #[error("invalid bound: {detail}")]
+    InvalidBound {
+        /// What was wrong.
+        detail: String,
+    },
+    /// `refine` would exceed its cap: the next point would make the mesh `nodes` nodes, over `max_nodes` (or the
+    /// input is over it already). No partial mesh is returned.
+    #[error("node cap: {nodes} nodes would exceed the cap of {max_nodes}")]
+    NodeCap {
+        /// The node count the next point would make (the input's count when it is over the cap already).
+        nodes: usize,
+        /// The cap the caller passed.
+        max_nodes: usize,
+    },
+    /// `refine`'s input has interior faces that are not locally Delaunay and that the restoring step (spec E4-08
+    /// step 1: 2-3 and 3-2 flips, and the in-plane diagonal flips of `flatten`) cannot flip away, so the walled
+    /// flood would run on a cavity that is not Delaunay.
+    #[error("{faces} interior faces are not locally Delaunay")]
+    NotDelaunay {
+        /// How many interior faces still fail the constrained Delaunay check after the restoring step.
+        faces: usize,
+    },
+    /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent;
+    /// `refine` returns it when an interior tet is still bad once the queue is empty.
     #[error("invalid surface: {detail}")]
     InvalidSurface {
         /// What was wrong.
