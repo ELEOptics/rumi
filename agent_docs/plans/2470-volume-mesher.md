@@ -228,7 +228,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| [#2487] | O5, O7 acceptance tests, skipped | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs` | the two tests, ignored citing this issue | [#2486] |
+| [#2487] | O5, O7 acceptance tests, skipped | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mesh-inhouse/Cargo.toml`, `Cargo.lock` | the two tests, ignored citing this issue | [#2486] |
 | [#2488] | `rumi_thermal::run_steady_on_mesh(&VolumeMesh, &RunId, fixed, convection, k, q, runs_root)`: the post-mesh half made public | the existing `steady_run_with` exposed because `rumi-thermal` then needs no mesher choice; considered a `mesher` in `MeshSpec` (a `rumi-mesh-gmsh` type, so `rumi-thermal` would depend on both meshers and dispatch as the tool does) | `crates/rumi-thermal/src/lib.rs`, `crates/rumi-thermal/README.md` | `lib.rs::tests::on_mesh_is_the_meshed_run` (same run id as `run_steady_meshed`'s second half) |  |
 | [#2489] | `thermal_steady` with `mesher: inhouse`: meshes with `rumi_mesh_inhouse::mesh_step`, solves through `run_steady_on_mesh`. `rumi thermal_steady t.json` with `"mesh": {"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher": "inhouse"}` prints the thermal run id, its upstream the in-house mesh run | forced (the row: `mesher` behind `mesh` and `thermal_steady`; M1's `not_implemented` placeholder) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` | O7's acceptance test | [#2488], [#2480] |
 | [#2490] | ADR-0005: `accepted`, Decision rewritten to what was built (`rumi-mesh-inhouse` behind `mesher`, Gmsh the default and fallback, no `Mesher` trait), Verdict from O4's and O5's measured lines; `README.md`'s architecture text names both paths and the in-house tags | forced (`workflow.md`, Plans: the ADR the plan rests on gets its verdict; R6 names it) | `agent_docs/adr/0005-meshing-strategy.md`, `README.md` | none (ADR); reads `r6.rs` run with `--ignored` | [#2487] |
@@ -303,6 +303,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 review M2 round 3 (code-reviewer): 0 blocking, nothing pulled in; M2 ticked. Backlog from M2's reviews left as plain issues: #2651, #2652.
 - 2026-12-01 [#2658] (user): go
 - 2026-12-01 M2 accepted as built and ADR-0052 accepted (user, [#2658])
+- 2026-12-01 headless: CR [#2659] accepted, [#2487]'s Files gain `crates/rumi-mesh-inhouse/Cargo.toml` (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -440,3 +441,4 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2656]: https://github.com/ELEOptics/rumi/issues/2656
 [#2657]: https://github.com/ELEOptics/rumi/issues/2657
 [#2658]: https://github.com/ELEOptics/rumi/issues/2658
+[#2659]: https://github.com/ELEOptics/rumi/issues/2659
