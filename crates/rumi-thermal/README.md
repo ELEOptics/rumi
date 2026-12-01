@@ -19,6 +19,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   `run_steady_from_step` and `run_steady_with_convection` call it with `Linear`. `Quadratic` meshes a
   Tet10 mesh with Gmsh; conduction solves on the corner nodes and each mid-edge node takes the mean of its
   edge's two corner temperatures (ADR-0024).
+- `run_steady_on_mesh(&VolumeMesh, &RunId, fixed, convection, k, q, runs_root)`: the post-mesh half of
+  `run_steady_meshed` (select, solve, write the run) on a mesh any mesher made; `&RunId` is the mesh's run, the
+  thermal run's upstream.
 - `run_steady_with_convection(step, mesh_size, fixed, convection, k, q, runs_root)`: the same run with
   convection `h (T − T∞)` on each boundary tag a `Convection { face, h, ambient }` names
   (`rumi_fem::solve_conduction_with`); a name no tag has, a tag also fixed (or whose every node other tags
