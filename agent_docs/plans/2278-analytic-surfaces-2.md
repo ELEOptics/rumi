@@ -1,6 +1,6 @@
 # Plan #2278: Analytic surfaces 2
 
-Status: approved 2026-11-19
+Status: done 2026-11-30
 Branch: `plan/2278-analytic-surfaces-2` PR: #2298 Depends on: plan #2171 (done) Roadmap: `agent_docs/roadmap.md`, row AH
 Course check: M1 — the spike runs all five kinds and M1 builds the curve-free trim on the cylinder (567 of the committed tier's 1247 analytic faces) through every consumer of `Curve2D`; M2 and M3 reuse it at the poles and delete code. Switch signal: the spike finds no `degree()` and `spans()` answer for the lifted kind that keeps both `bspline_class_follows_each_solid` and `sphere.step`'s `MASS_OCCT_REL` green; or, after one CR on the lifted kind, M1's suites or `no_mass_residual_rises` are still red; or the lifted kind needs code changes in more than two of the `Curve2D` consumers (`mass.rs`, `query.rs`, `rumi-validate`'s `brep/tolerance.rs` and `brep/trims.rs`, `rumi-mesh-surf`'s `face.rs`, `edges.rs` and `refine.rs`)
 
@@ -368,3 +368,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-11-30 headless: review M3 round 6 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked again after the merge with main. O7's oracle is `user` and M3 changed since the `go` on #2613, so the demo is asked again (row: Split, CR triage, commit order, wave dispatch).
 - 2026-11-30 #2650 (user): go
 - 2026-11-30 M3 accepted as built, with main merged (user, #2650): go; ADR-0042 stays `proposed` (row AI accepts it). Cooke solid 4's tet mesh is left to #2635. Next: Plan end.
+- 2026-11-30 plan end: CLAUDE.md commands re-verified: run here, `scripts/check.sh` in full (green at bac89df9), the Gmsh venv `PATH`, `rumi tools`; `scripts/push.sh` with this commit; present but not run, `scripts/setup.sh`, `tools/oracle-onshape/mass.py`, the MCP servers. `origin/main` (72bad9fe) is already an ancestor of the head, so no catch-up merge. Status done; roadmap row AH done.
+- 2026-11-30 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
