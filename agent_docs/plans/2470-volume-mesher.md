@@ -247,6 +247,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2711] | A missing mesh run has a test (review round 2, finding 4) | an added test because the guard has one untested path; considered leaving it | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `tools.rs::structural_on_a_missing_mesh_run_is_run_not_found` | [#2710] |
 | [#2712] | The schema text of `inspect` and `structural_static` says Gmsh runs (review round 2, finding 5) | forced (an MCP agent reads only the schema) | `crates/rumi-mcp/src/tools.rs` | none (doc comments) | [#2711] |
 | [#2713] | The missing-mesh-run test pins its branch, and `inspect` uses the opened run's `dir` (review round 3, findings 1 and 2) | one item because the hook wants a test beside the code; considered two | `crates/rumi-mcp/tests/tools.rs`, `crates/rumi-mcp/src/tools.rs` | the added assertion |  |
+| [#2716] | This plan's ADR-0052 becomes ADR-0054 ([#2715], user: renumber): its file, `dev_docs/adr/` link, `zensical.toml` nav line and every citation outside the Change log. Its Files list the roadmap for the catch-up merge's resolution | forced (the user's answer on [#2715]; 0054 is the next free number, 0051 and 0053 are this plan's) | `agent_docs/adr/0052-assembly-face-tags.md`, `agent_docs/adr/0054-assembly-face-tags.md`, `dev_docs/adr/0052-assembly-face-tags.md`, `dev_docs/adr/0054-assembly-face-tags.md`, `zensical.toml`, `CONVENTIONS.md`, `agent_docs/adr/0005-meshing-strategy.md`, `crates/rumi-mesh-inhouse/README.md`, `crates/rumi-mesh-inhouse/src/lib.rs`, `agent_docs/roadmap.md` | none (a renumbering); the docs site build and rustdoc |  |
 
 ## Risks and spikes
 
@@ -334,6 +335,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 review M3 round 4 (code-reviewer): 0 blocking, nothing pulled in; M3 ticked. Backlog from M3's reviews left as a plain issue: #2696.
 - 2026-12-01 course check M3 triggered (user, #2714): continue
 - 2026-12-01 #2715 (user): renumber
+- 2026-12-01 headless: [#2715]'s `renumber` as [#2716] in M3, a review round after; this plan's ADR-0052 is ADR-0054 from here on, and lines above this one keep the old number (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -494,3 +496,5 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2711]: https://github.com/ELEOptics/rumi/issues/2711
 [#2712]: https://github.com/ELEOptics/rumi/issues/2712
 [#2713]: https://github.com/ELEOptics/rumi/issues/2713
+[#2715]: https://github.com/ELEOptics/rumi/issues/2715
+[#2716]: https://github.com/ELEOptics/rumi/issues/2716
