@@ -324,17 +324,36 @@ fn triplet_assembly_meets_r6() {
             match m.boundary.get(&tag) {
                 None => assert_eq!(exposed_solo, 0, "{tag}: exposed but untagged"),
                 Some(got) => {
-                    // Every exposed triangle of the tag lies on this solo face.
-                    for t in got {
-                        let c = centroid(&corners(t));
-                        assert!(lies_on(c, &own), "{tag}: triangle {t:?} is not on the face");
-                    }
-                    // An untouched face keeps its triangles: same count.
+                    // An untouched face keeps its solo triangles, node for node and winding for winding,
+                    // except quads that carry their other diagonal (spec E4-09, ADR-0053).
                     if bonded.iter().all(|b| {
                         !own.iter()
                             .any(|o| distance_to_triangle(centroid(b), o) <= tol)
                     }) {
-                        assert_eq!(got.len(), tris.len(), "{tag}: triangle count changed");
+                        let ids = solo_face_nodes(tris);
+                        let mapped: Vec<[usize; 3]> = got
+                            .iter()
+                            .map(|t| {
+                                corners(t).map(|p| {
+                                    let near: Vec<usize> = ids
+                                        .iter()
+                                        .copied()
+                                        .filter(|&i| point_distance(p, solo.nodes[i]) <= tol)
+                                        .collect();
+                                    assert_eq!(near.len(), 1, "{tag}: node {p:?} matches {near:?}");
+                                    near[0]
+                                })
+                            })
+                            .collect();
+                        if let Err(why) = only_swapped_quads(tris, &mapped) {
+                            panic!("{tag}: {why}");
+                        }
+                    } else {
+                        // Every exposed triangle of the tag lies on this solo face.
+                        for t in got {
+                            let c = centroid(&corners(t));
+                            assert!(lies_on(c, &own), "{tag}: triangle {t:?} is not on the face");
+                        }
                     }
                 }
             }
@@ -420,4 +439,170 @@ fn distance_to_triangle(p: Point3, t: &[Point3; 3]) -> f64 {
     };
     let d = sub(p, closest);
     dot(d, d).sqrt()
+}
+
+/// The solo node ids a face's triangles use.
+fn solo_face_nodes(tris: &[[usize; 3]]) -> Vec<usize> {
+    let set: BTreeSet<usize> = tris.iter().flatten().copied().collect();
+    set.into_iter().collect()
+}
+
+fn point_distance(a: Point3, b: Point3) -> f64 {
+    let d = |p: fn(&Point3) -> f64| p(&a) - p(&b);
+    (d(|p| p.x.value()).powi(2) + d(|p| p.y.value()).powi(2) + d(|p| p.z.value()).powi(2)).sqrt()
+}
+
+/// A triangle as its cyclic rotation that starts at the smallest node: same nodes and winding, same value.
+fn rotated(t: &[usize; 3]) -> [usize; 3] {
+    let s = (0..3).min_by_key(|&i| t[i]).unwrap();
+    [t[s], t[(s + 1) % 3], t[(s + 2) % 3]]
+}
+
+/// A quad as (its four nodes, its directed outline edges).
+type Quad = (Vec<usize>, Vec<(usize, usize)>);
+
+/// A quad's two triangles as (its four nodes, its directed outline edges), or `None` when the two do not
+/// share exactly one edge (traversed in opposite directions) and so have no four-node outline.
+fn quad_of(a: &[usize; 3], b: &[usize; 3]) -> Option<Quad> {
+    let edges = |t: &[usize; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+    let (ea, eb) = (edges(a), edges(b));
+    let shared: Vec<_> = ea
+        .iter()
+        .filter(|&&(u, v)| eb.contains(&(v, u)))
+        .copied()
+        .collect();
+    if shared.len() != 1 {
+        return None;
+    }
+    let (u, v) = shared[0];
+    let mut outline: Vec<(usize, usize)> = ea
+        .iter()
+        .chain(eb.iter())
+        .filter(|&&e| e != (u, v) && e != (v, u))
+        .copied()
+        .collect();
+    outline.sort_unstable();
+    let nodes: BTreeSet<usize> = a.iter().chain(b.iter()).copied().collect();
+    (nodes.len() == 4).then(|| (nodes.into_iter().collect(), outline))
+}
+
+/// Every way to split `tris` into quads: each a sorted list of the quads it makes.
+fn quad_partitions(tris: &[[usize; 3]]) -> BTreeSet<Vec<Quad>> {
+    let Some((first, rest)) = tris.split_first() else {
+        return BTreeSet::from([Vec::new()]);
+    };
+    let mut out = BTreeSet::new();
+    for (j, other) in rest.iter().enumerate() {
+        let Some(q) = quad_of(first, other) else {
+            continue;
+        };
+        let mut left = rest.to_vec();
+        left.remove(j);
+        for mut p in quad_partitions(&left) {
+            p.push(q.clone());
+            p.sort();
+            out.insert(p);
+        }
+    }
+    out
+}
+
+/// `got` is `solo` (node for node, winding for winding) except quads that carry their other diagonal: the
+/// triangles lost and gained pair off two for two, each pair the same four nodes and directed outline edges,
+/// every triangle in exactly one pair. Written here, apart from `lib.rs`'s `same_but_swapped_quads`.
+fn only_swapped_quads(solo: &[[usize; 3]], got: &[[usize; 3]]) -> Result<(), String> {
+    let mut gained: Vec<[usize; 3]> = got.iter().map(rotated).collect();
+    let mut lost = Vec::new();
+    for t in solo.iter().map(rotated) {
+        match gained.iter().position(|g| *g == t) {
+            Some(i) => {
+                gained.swap_remove(i);
+            }
+            None => lost.push(t),
+        }
+    }
+    if lost.is_empty() && gained.is_empty() {
+        return Ok(());
+    }
+    if lost.len() != gained.len() || lost.len() % 2 != 0 {
+        return Err(format!("lost {lost:?}, gained {gained:?}"));
+    }
+    if quad_partitions(&lost).is_disjoint(&quad_partitions(&gained)) {
+        return Err(format!(
+            "lost {lost:?} and gained {gained:?} are not swapped quads"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod swapped_quads {
+    use super::only_swapped_quads;
+
+    /// oracle: spec E4-09 (the other diagonal of a quad), literal lists
+    #[test]
+    fn the_untouched_face_check_allows_only_swapped_quads() {
+        // Unit squares on nodes 0..=5: quad A = 0 1 2 3, quad B = 1 4 5 2 shares edge 1-2 with A.
+        let a = [[0, 1, 2], [0, 2, 3]];
+        let a_swapped = [[0, 1, 3], [1, 2, 3]];
+        let b = [[1, 4, 5], [1, 5, 2]];
+        let b_swapped = [[1, 4, 2], [4, 5, 2]];
+        let list = |parts: &[&[[usize; 3]]]| -> Vec<[usize; 3]> {
+            parts.iter().flat_map(|p| p.iter().copied()).collect()
+        };
+        let solo = list(&[&a, &b, &[[6, 7, 8]]]);
+        assert!(only_swapped_quads(&solo, &solo).is_ok(), "identical");
+        // Same triangle, other starting corner: the same winding.
+        let rot = list(&[&a, &b, &[[7, 8, 6]]]);
+        assert!(only_swapped_quads(&solo, &rot).is_ok(), "rotation");
+        let one = list(&[&a_swapped, &b, &[[6, 7, 8]]]);
+        assert!(only_swapped_quads(&solo, &one).is_ok(), "one swapped quad");
+        let two = list(&[&a_swapped, &b_swapped, &[[6, 7, 8]]]);
+        assert!(
+            only_swapped_quads(&solo, &two).is_ok(),
+            "two adjacent swapped quads"
+        );
+        let missing = list(&[&a, &b]);
+        assert!(
+            only_swapped_quads(&solo, &missing).is_err(),
+            "missing triangle"
+        );
+        let other = list(&[&a, &b, &[[6, 7, 9]]]);
+        assert!(only_swapped_quads(&solo, &other).is_err(), "another node");
+        let flipped = list(&[&a, &b, &[[6, 8, 7]]]);
+        assert!(
+            only_swapped_quads(&solo, &flipped).is_err(),
+            "flipped winding"
+        );
+        // A pentagon 0 1 2 3 4 fanned from 0 re-fanned from 1: three triangles each, not a quad.
+        let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4]];
+        let refan = [[1, 2, 3], [1, 3, 4], [1, 4, 0]];
+        assert!(
+            only_swapped_quads(&fan, &refan).is_err(),
+            "re-fanned pentagon"
+        );
+        // A quad whose other diagonal is wound the other way is not the same outline.
+        let wound = list(&[&[[0, 3, 1], [1, 3, 2]], &b, &[[6, 7, 8]]]);
+        assert!(
+            only_swapped_quads(&solo, &wound).is_err(),
+            "swapped with flipped winding"
+        );
+        // Seventeen disjoint swapped quads: spec E4-09 sets no limit on how many.
+        let many = |swapped: bool| -> Vec<[usize; 3]> {
+            (0..17)
+                .flat_map(|k| {
+                    let n = 4 * k;
+                    if swapped {
+                        [[n, n + 1, n + 3], [n + 1, n + 2, n + 3]]
+                    } else {
+                        [[n, n + 1, n + 2], [n, n + 2, n + 3]]
+                    }
+                })
+                .collect()
+        };
+        assert!(
+            only_swapped_quads(&many(false), &many(true)).is_ok(),
+            "seventeen swapped quads"
+        );
+    }
 }
