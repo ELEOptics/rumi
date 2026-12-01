@@ -4,9 +4,10 @@
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 5, with `rumi-validate`'s checkers
 //! fixture fixtures/step/bar.step
 //!
-//! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy: every `opt:` tag
-//! protected; a Steiner point goes on an unprotected edge first, and a protected tag is the last resort
-//! (ADR-0038), so each reported point is a node of a boundary triangle of its tag. The replay applies
+//! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy (Cooke solid 4
+//! excepted until #2635, ADR-0052): every `opt:` tag protected; a Steiner point goes on an unprotected edge first,
+//! and a protected tag is the last resort (ADR-0038),
+//! so each reported point is a node of a boundary triangle of its tag. The replay applies
 //! `Recovered`'s pre-flips to the input surface (ADR-0039, only edges inside a protected tag), checking each (surface edge of two triangles of
 //! its tag, the quad's other diagonal, the hull's side by `orient3d`), then replays the Steiner points per patch
 //! (ADR-0040, spec E4-07 step 6; `surface::replay_patches`) and compares the patches of `r.mesh.boundary` by tag,

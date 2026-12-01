@@ -230,9 +230,9 @@ the seam-free face (row AI).
   of turns by construction (Decision, above), so it catches a wrong turn count only; the sum is rounded, with or without a pole,
   so a fractional sum at a pole (the Verdict's caveat 2) is read as its nearest whole turns; and an open joint is a distance, widened, not refused. The alarm for a
   wrong mapping that the Decision moved to the mesher's chord gate and the OCCT comparison is not part of this row.
-- **The plan ran long, as every reader row has.** 82 work-item rows in the plan's three milestones (34, 23 and 25; the
+- **The plan ran long, as every reader row has.** 83 work-item rows in the plan's three milestones (34, 23 and 26; the
   rows starting `| #` or `| [#`, reuse rows included) against 21 planned, under the four times (84) the roadmap's kill
-  check allows, 2 below it; row AG ran 37 against 16 (above).
+  check allows, 1 below it; row AG ran 37 against 16 (above).
 
 ## The spike
 
