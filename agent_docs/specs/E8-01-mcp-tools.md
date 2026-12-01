@@ -26,7 +26,7 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` | `run_id` of the gmsh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`) | `run_id` of the mesh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over `open_mesh` | `run_id` of an inspect run (upstream: the mesh run); `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` | `run_id` of the structural run (upstream: the thermal run) |
@@ -95,7 +95,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | -- | -- | -- |
 | `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection face | the DTO parse; `Error::Failed` `step`, `sidecar` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run) | `Run::open` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run), or the thermal run's mesh run is missing or is not a Gmsh run (`mesher: inhouse`) | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error) | `Error::GmshFailed`, `Error::FaceMap` |
 | `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house) |
