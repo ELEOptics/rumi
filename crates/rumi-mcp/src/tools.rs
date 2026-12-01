@@ -821,6 +821,20 @@ mod tests {
         assert_eq!(thermal.kind, meshed.kind, "{}", thermal.detail);
     }
 
+    /// Given an in-house `thermal_steady` of an existing file that is not a STEP (the crate's README); when called;
+    /// then `invalid_request`, from the in-house arm and not from Gmsh.
+    /// oracle: spec E8-01 each core error maps to exactly one kind, whichever tool meets it
+    #[test]
+    fn inhouse_thermal_of_a_non_step_is_invalid_request() {
+        let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/README.md");
+        let req = format!(
+            r#"{{"mesh": {{"step_path": "{readme}", "size_mm": 5.0, "mesher": "inhouse"}},
+            "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+        );
+        let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+    }
+
     /// Given an in-house `thermal_steady` with `order: quadratic` and convection face `gmsh:1`, and one with
     /// face `brep:0` and `h_w_per_m2_k` -1; when called; then both are `invalid_request`, not `not_implemented`.
     /// oracle: spec E8-01 `invalid_request` first
