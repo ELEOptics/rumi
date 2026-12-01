@@ -782,6 +782,40 @@ mod tests {
         assert!(m.validate().is_pass());
     }
 
+    /// Given tags; when assembled for solid 2; then a generated `brep:<i>` becomes `brep:<k>:<i>` and others are kept.
+    /// oracle: ADR-0052 (assembly tags are solid then face)
+    #[test]
+    fn assembly_tags_are_solid_then_face() {
+        assert_eq!(assembly_tag(2, "brep:7"), "brep:2:7");
+        assert_eq!(assembly_tag(2, "mount"), "mount");
+        assert_eq!(assembly_tag(2, "brep:"), "brep:");
+        assert_eq!(assembly_tag(2, "brep:x"), "brep:x");
+        assert_eq!(assembly_tag(2, "brep:1:2"), "brep:1:2");
+    }
+
+    /// Given `two_slab.step`; when meshed; then the boundary tags are each solid's faces as `brep:<k>:<i>` but the
+    /// bonded one of each.
+    /// oracle: ADR-0052 (literal tag list)
+    #[test]
+    fn two_slabs_tags_are_solid_then_face() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/two_slab.step");
+        let bytes = std::fs::read(path).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        let m = mesh_solids(&model, &hex_spec()).expect("two slabs mesh");
+        let got: Vec<&str> = m.boundary.keys().map(String::as_str).collect();
+        let want: Vec<&str> = vec![
+            "brep:0:0", "brep:0:1", "brep:0:2", "brep:0:3", "brep:0:4", "brep:1:0", "brep:1:1",
+            "brep:1:2", "brep:1:3", "brep:1:5",
+        ];
+        assert_eq!(got, want);
+    }
+
     /// Given a model of two solids of one product; when meshed; then it is `NotImplemented`.
     /// oracle: ADR-0052 (a duplicate product is refused)
     #[test]
