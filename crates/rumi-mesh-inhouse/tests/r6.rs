@@ -164,7 +164,6 @@ fn passes_every_check(m: &VolumeMesh) {
 /// are faces of one tet of each region over the same node ids, and every `Check::ALL` passes.
 /// oracle: property shared triangle sets equal; `rumi-validate` `Conformity`
 #[test]
-#[ignore = "#2483: unskipped by #2486 once mesh_solids meshes more than one solid"]
 fn two_slabs_share_their_face() {
     let model = read("two_slab", IMPORT_BOOLEAN);
     let spec = Spec {
@@ -253,7 +252,6 @@ fn triplet_mesh() -> &'static VolumeMesh {
 /// `brep:<k>:<i>` tag whose solid `k` is the region of the tet behind it.
 /// oracle: user R6 as written, kept on #2471 (2026-11-26); property `rumi-validate`; fixture ADR-0022 (bonded on the annuli)
 #[test]
-#[ignore = "#2483: unskipped by #2486 once mesh_solids meshes more than one solid"]
 fn triplet_assembly_meets_r6() {
     let model = read("triplet", IMPORT_BOOLEAN);
     let m = triplet_mesh();
