@@ -242,6 +242,10 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2703] | A test reaches `thermal_steady`'s in-house arm (review round 1, finding 4) | an added test because the existing one is immutable; considered editing its input | `crates/rumi-mcp/src/tools.rs` | `tools.rs::inhouse_thermal_of_a_non_step_is_invalid_request` | [#2702] |
 | [#2704] | `mesh`'s tool description no longer says "with Gmsh" (review round 1, finding 8) | forced (the schema beside it takes `inhouse`) | `crates/rumi-mcp/src/lib.rs`, `crates/rumi-mcp/tests/contract.rs` | `contract.rs::the_mesh_description_names_both_meshers` | [#2703] |
 | [#2705] | `on_mesh_is_the_meshed_run` has its oracle line and asserts the upstream (review round 1, finding 5) | an added assertion because the existing ones stay; considered a new test (a second solve for one line) | `crates/rumi-thermal/src/lib.rs` | the added assertion |  |
+| [#2709] | The guide and spec E8-01 describe the in-house error rows (CRs [#2706] and [#2707]) | forced (the rows are false since [#2489] and [#2702]) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) |  |
+| [#2710] | `structural_static` opens the thermal run once (CR [#2708]) | `existing_run` returning the `Run` because it already opens it; considered keeping the tuple and a second open | `crates/rumi-mcp/src/tools.rs` | none (no behaviour change); the `rumi-mcp` tests green |  |
+| [#2711] | A missing mesh run has a test (review round 2, finding 4) | an added test because the guard has one untested path; considered leaving it | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `tools.rs::structural_on_a_missing_mesh_run_is_run_not_found` | [#2710] |
+| [#2712] | The schema text of `inspect` and `structural_static` says Gmsh runs (review round 2, finding 5) | forced (an MCP agent reads only the schema) | `crates/rumi-mcp/src/tools.rs` | none (doc comments) | [#2711] |
 
 ## Risks and spikes
 
@@ -322,6 +326,9 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 headless: backlog [#2703] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2704] into M3 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: backlog [#2705] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: review M3 round 2 CRs [#2706], [#2707] and [#2708] accepted, as work items [#2709] and [#2710] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2711] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2712] into M3 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -474,3 +481,10 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2703]: https://github.com/ELEOptics/rumi/issues/2703
 [#2704]: https://github.com/ELEOptics/rumi/issues/2704
 [#2705]: https://github.com/ELEOptics/rumi/issues/2705
+[#2706]: https://github.com/ELEOptics/rumi/issues/2706
+[#2707]: https://github.com/ELEOptics/rumi/issues/2707
+[#2708]: https://github.com/ELEOptics/rumi/issues/2708
+[#2709]: https://github.com/ELEOptics/rumi/issues/2709
+[#2710]: https://github.com/ELEOptics/rumi/issues/2710
+[#2711]: https://github.com/ELEOptics/rumi/issues/2711
+[#2712]: https://github.com/ELEOptics/rumi/issues/2712
