@@ -1357,6 +1357,7 @@ dependencies = [
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-mesh-gmsh",
  "rumi-mesh-surf",
  "rumi-mesh-tet",
  "rumi-predicates",

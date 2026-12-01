@@ -576,3 +576,54 @@ fn inhouse_refuses_gmsh_only_inputs() {
 
     assert!(!runs.exists(), "no run was written");
 }
+
+/// Nodal temperature error of the O7 prism, in K. A Tet4 Galerkin solve reproduces a linear field exactly, so only
+/// the direct solve's roundoff remains (about 1e-16 x cond(K) x 400 K, with cond(K) under 1e6 for a 5 mm mesh of a
+/// 10 mm prism: under 1e-7 K); the bound 1e-6 K sits clear of that, is the same value as `rumi-thermal`'s
+/// `TEMPERATURE_K` (not reachable from this crate) and is far below the 10 K/mm gradient, which a wrong face or
+/// unit misses by far more.
+const PRISM_TEMPERATURE_K: f64 = 1e-6;
+
+/// Given `hex_prism.step` (5 mm), `mesher: inhouse`, 300 K on z = 0 and 400 K on z = 10, no source; when
+/// `thermal_steady` runs; then every node's temperature is 300 + 10 z (K, z in mm), and the thermal run's
+/// upstream is the in-house mesh run.
+/// oracle: closed-form 1D conduction (a linear field is exact on Tet4)
+#[test]
+#[ignore = "#2491: unskip once thermal_steady is wired to the in-house mesher (#2489)"]
+fn inhouse_thermal_of_the_hex_prism() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_thermal_of_the_hex_prism");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let out = call("thermal_steady", &request.to_string(), &runs).expect("in-house thermal call");
+    let meshed = call("mesh", &mesh.to_string(), &runs).expect("in-house mesh call");
+
+    let dir = runs.join(&out.run_id);
+    let read = |path: PathBuf| -> serde_json::Value {
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let nodal = read(dir.join("nodal.json"));
+    let nodes = nodal.as_array().expect("nodal.json is an array");
+    assert!(!nodes.is_empty(), "no nodes");
+    for n in nodes {
+        let z = n["xyz_mm"][2].as_f64().unwrap();
+        let t = n["T_K"].as_f64().unwrap();
+        assert!(
+            (t - (300.0 + 10.0 * z)).abs() <= PRISM_TEMPERATURE_K,
+            "node {}: T {t} at z {z}",
+            n["id"]
+        );
+    }
+    let manifest = read(dir.join("manifest.json"));
+    assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
+}

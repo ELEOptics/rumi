@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE};
+use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE, MESH_CHORD};
 use rumi_core::units::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh::vtk::write_vtk_cells;
+use rumi_mesh_gmsh::mesh_step as gmsh_mesh_step;
 use rumi_mesh_inhouse::{Spec, mesh_solids};
 use rumi_mesh_surf::{Params, Sizing, mesh};
 use rumi_step::StepModel;
@@ -17,6 +18,9 @@ use rumi_validate::{BrepChecks, Check, Validate};
 
 /// R6's bar: the smallest dihedral of every tet, in degrees, must be above this.
 const R6_MIN_DIHEDRAL_DEG: f64 = 15.0;
+/// Gmsh 4.15.2's minimum dihedral on Cooke Lens 1 (1 mm), in degrees: `agent_docs/knowledge/14-refinement-planar-walls-study.md`,
+/// the `cooke1` row's 12.8 degrees.
+const GMSH_COOKE_LENS1_MIN_DIHEDRAL_DEG: f64 = 12.8;
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
 const SURFACE_MIN_ANGLE_DEG: f64 = 20.0;
 
@@ -660,4 +664,148 @@ mod swapped_quads {
             "seventeen swapped quads"
         );
     }
+}
+
+/// The tets of `region` of `m` alone, as a mesh over the same nodes.
+fn region_mesh(m: &VolumeMesh, region: &str) -> VolumeMesh {
+    let tets: Vec<[usize; 4]> = m
+        .tets
+        .iter()
+        .zip(&m.regions)
+        .filter(|(_, r)| *r == region)
+        .map(|(t, _)| *t)
+        .collect();
+    VolumeMesh {
+        nodes: m.nodes.clone(),
+        regions: vec![region.to_string(); tets.len()],
+        tets,
+        ..VolumeMesh::default()
+    }
+}
+
+/// The smallest tet dihedral of `m`, in degrees.
+fn min_dihedral_deg(m: &VolumeMesh) -> f64 {
+    m.validate()
+        .min_dihedral()
+        .expect("a dihedral range")
+        .radians()
+        .to_degrees()
+}
+
+/// The volume of the tets of `m`, in mm3 (each tet's absolute scalar triple product over six).
+fn volume_mm3(m: &VolumeMesh) -> f64 {
+    m.tets
+        .iter()
+        .map(|t| {
+            let p = t.map(|i| {
+                let n = m.nodes[i];
+                [n.x.value(), n.y.value(), n.z.value()]
+            });
+            let d = |a: usize| [0, 1, 2].map(|k| p[a][k] - p[0][k]);
+            let (a, b, c) = (d(1), d(2), d(3));
+            let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+            det.abs() / 6.0
+        })
+        .sum()
+}
+
+/// The exact (area, volume) of OCCT's volume `tag` in `<stem>.mass.json`.
+fn exact_mass(stem: &str, tag: u64) -> (f64, f64) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step")
+        .join(format!("{stem}.mass.json"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let json: serde_json::Value = serde_json::from_str(&text).expect("mass.json");
+    let v = json["volumes"]
+        .as_array()
+        .expect("volumes")
+        .iter()
+        .find(|v| v["tag"] == tag)
+        .unwrap_or_else(|| panic!("{stem}: no volume {tag}"));
+    (v["area"].as_f64().unwrap(), v["volume"].as_f64().unwrap())
+}
+
+/// Given the hex prism (5 mm) and the triplet (1 mm) meshed live by both meshers, and Cooke Lens 1 (1 mm) with
+/// Gmsh's recorded minimum; when both are measured per region; then a table prints the minimum dihedral and the
+/// volume side by side; the in-house minimum is at or above Gmsh's for every region, and the in-house volume is
+/// within (area x `MESH_CHORD`) of the exact volume (Gmsh's volume is printed, not bounded: its surface breaks
+/// the sag bound, #2445).
+/// oracle: reference Gmsh 4.15.2 (live, and doc 14's 12.8 degrees for Cooke Lens 1); fixture `mass.json` (OCCT)
+#[test]
+#[ignore = "#2491: unskip once ADR-0005's verdict is written"]
+fn inhouse_against_gmsh() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_against_gmsh");
+    let _ = std::fs::remove_dir_all(&root);
+    let step = |stem: &str| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(format!("{stem}.step"))
+    };
+    println!(
+        "mesh         region     min dihedral in-house / gmsh (deg)   volume in-house / gmsh / exact (mm3)"
+    );
+    let row = |mesh: &str, region: &str, inh: &VolumeMesh, gm: &VolumeMesh, exact: (f64, f64)| {
+        let (a, g) = (min_dihedral_deg(inh), min_dihedral_deg(gm));
+        let (vi, vg) = (volume_mm3(inh), volume_mm3(gm));
+        println!(
+            "{mesh:12} {region:10} {a:8.2} / {g:8.2}   {vi:12.3} / {vg:12.3} / {:12.3}",
+            exact.1
+        );
+        assert!(
+            a >= g,
+            "{mesh} {region}: in-house minimum {a} below Gmsh's {g}"
+        );
+        let bound = exact.0 * MESH_CHORD.length().value();
+        assert!(
+            (vi - exact.1).abs() <= bound,
+            "{mesh} {region}: in-house volume {vi} is {} from exact {}, bound {bound}",
+            (vi - exact.1).abs(),
+            exact.1
+        );
+    };
+
+    // The hex prism, 5 mm: one region each (Gmsh names an unnamed volume `gmsh:1`).
+    let hex = read("hex_prism", IMPORT_BOOLEAN);
+    let spec = Spec {
+        max_edge: Length::new(5.0),
+        import_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    let inh = mesh_solids(&hex, &spec).expect("the hex prism mesh");
+    let (_, gm) = gmsh_mesh_step(&step("hex_prism"), Length::new(5.0), &root.join("hex"))
+        .expect("Gmsh's hex prism mesh");
+    let gm_region = gm.regions[0].clone();
+    row(
+        "hex_prism",
+        "hex_prism",
+        &region_mesh(&inh, "hex_prism"),
+        &region_mesh(&gm, &gm_region),
+        exact_mass("hex_prism", 1),
+    );
+
+    // The triplet, 1 mm: the in-house mesh is O4's.
+    let inh = triplet_mesh();
+    let (_, gm) = gmsh_mesh_step(&step("triplet"), Length::new(1.0), &root.join("triplet"))
+        .expect("Gmsh's triplet mesh");
+    for (tag, region) in [(1, "barrel"), (2, "lens1"), (3, "lens2"), (4, "lens3")] {
+        row(
+            "triplet",
+            region,
+            &region_mesh(inh, region),
+            &region_mesh(&gm, region),
+            exact_mass("triplet", tag),
+        );
+    }
+
+    // Cooke Lens 1 alone, 1 mm: Gmsh's recorded minimum.
+    let mut cooke = read("Cooke Triplet Barrel Demo", IMPORT_COOKE);
+    cooke.solids.retain(|s| s.product == "Lens 1");
+    let spec = Spec {
+        max_edge: Length::new(1.0),
+        import_tolerance: IMPORT_COOKE.length(),
+    };
+    let m = mesh_solids(&cooke, &spec).expect("Cooke Lens 1");
+    let a = min_dihedral_deg(&m);
+    println!("cooke_lens1  Lens 1     {a:8.2} / {GMSH_COOKE_LENS1_MIN_DIHEDRAL_DEG:8.2}");
+    assert!(a >= GMSH_COOKE_LENS1_MIN_DIHEDRAL_DEG, "Cooke Lens 1: {a}");
 }

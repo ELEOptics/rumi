@@ -19,3 +19,6 @@ rumi-step = { path = "../rumi-step" }
 rumi-validate = { path = "../rumi-validate" }
 serde_json = { workspace = true }
 spade = { workspace = true }
+
+[dev-dependencies]
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
