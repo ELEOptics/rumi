@@ -301,6 +301,8 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-11-30 headless: review M2 round 1 CRs [#2653] and [#2654] accepted, as work items [#2655] and [#2656] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 headless: backlog [#2657] into M2 (row: Split, CR triage, commit order, wave dispatch)
 - 2026-11-30 review M2 round 3 (code-reviewer): 0 blocking, nothing pulled in; M2 ticked. Backlog from M2's reviews left as plain issues: #2651, #2652.
+- 2026-12-01 [#2658] (user): go
+- 2026-12-01 M2 accepted as built and ADR-0052 accepted (user, [#2658])
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -437,3 +439,4 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2655]: https://github.com/ELEOptics/rumi/issues/2655
 [#2656]: https://github.com/ELEOptics/rumi/issues/2656
 [#2657]: https://github.com/ELEOptics/rumi/issues/2657
+[#2658]: https://github.com/ELEOptics/rumi/issues/2658

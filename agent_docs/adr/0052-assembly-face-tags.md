@@ -1,6 +1,6 @@
 # ADR-0052: In an assembly an untagged face is `brep:<k>:<i>`
 
-Status: proposed (verdict at M2's demo of plan #2470)
+Status: accepted
 Date: 2026-11-30
 
 Plan: [#2470] (volume mesher), milestone M2, work item [#2484]. Extends ADR-0032; does not supersede it.
@@ -29,5 +29,14 @@ Like ADR-0032's, the tag is stable for one read of one file; a consumer must not
 - `CONVENTIONS.md`, Meshes, gains the line.
 - Revisit when the B-rep gains stable face ids, or when STEP face names (E3-09 v2) replace the generated tags.
 
+## Verdict
+
+M2 of plan [#2470] tested the decision on `two_slab.step` and the triplet (barrel and three lenses), both meshed as one
+bonded mesh: the tags do not collide, and the slab tags match the STEP file's own face order
+(`crates/rumi-mesh-inhouse/src/lib.rs`, unit tests; `tests/r6.rs`). Go (user, [#2658]).
+
+Decision as built: unchanged.
+
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
 [#2484]: https://github.com/ELEOptics/rumi/issues/2484
+[#2658]: https://github.com/ELEOptics/rumi/issues/2658
