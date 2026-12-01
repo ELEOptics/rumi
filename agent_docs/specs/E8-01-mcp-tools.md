@@ -21,7 +21,7 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
   missing. Not a request field, so one request file gives one run id wherever it is run.
-- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh`, `thermal_steady` (it meshes) and nothing else.
+- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh` and `thermal_steady` (it meshes) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
 
 ### Tools
 
@@ -31,7 +31,7 @@ Disciplines (each synchronous: it returns when the run is written):
 | -- | -- | -- | -- |
 | `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` | `run_id` of the gmsh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over `open_mesh` | `run_id` of an inspect run (upstream: the mesh run); `report` text |
-| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` | `run_id` of the thermal run (upstream: its mesh run) |
+| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` | `run_id` of the structural run (upstream: the thermal run) |
 
 Long calls (each server has all four, over its own tools):
@@ -69,7 +69,7 @@ Long calls (each server has all four, over its own tools):
 - `convection`: array of `{"face": "<name>", "h_w_per_m2_k": n, "ambient_k": n}` (default `[]`). `face` is a
   face name from the face map or `gmsh:<id>`; with `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag, and `gmsh:<id>` is `invalid_request`.
 - `conductivity_w_per_m_k`: object, region name to number, one entry per region (`gmsh:<tag>` for an
-  unnamed solid, else the solid's name).
+  unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
 - `heat_generation_w_per_m3`: number (default 0).
 
 `structural_static`:

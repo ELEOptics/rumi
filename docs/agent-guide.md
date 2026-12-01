@@ -10,11 +10,11 @@ to check after each step. The tool names and error kinds below are held to the c
 Run the tools in this order; each takes the run id of the one before it.
 
 1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
-2. `inspect` that mesh run. Check: the first report line says `no violation`, and the worst tets
+2. `inspect` that mesh run (a Gmsh run only: an in-house mesh run is not read by `inspect`). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. It meshes again, so its upstream is the mesh run
    of step 1 (same request, same id).
-4. `structural_static` with `thermal_run_id` set to step 3's id. Check: a run id, and `nodal.json` in its run
+4. `structural_static` with `thermal_run_id` set to step 3's id (a Gmsh run only: not one whose mesh is in-house). Check: a run id, and `nodal.json` in its run
    directory holds `u_mm` at every node; compare it with a closed form when you have one.
 
 Rules for every call:
@@ -28,7 +28,7 @@ Rules for every call:
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
   and exits 2. Over MCP it is a tool result with `isError: true` and `{"kind", "detail"}`. Fix the request and
   call again; nothing is cached or half-written for you to clean up.
-- Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` only.
+- Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` with `mesher: gmsh` (the default) only; `mesher: inhouse` needs no Gmsh.
 
 ## Tools
 
