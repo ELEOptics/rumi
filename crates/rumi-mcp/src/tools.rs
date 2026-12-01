@@ -614,7 +614,8 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         &req.thermal_run_id,
         runs_root,
     )?;
-    // The thermal run's mesh must be a Gmsh run, as `inspect` requires; a malformed upstream is left to the core.
+    // The thermal run's mesh must be a Gmsh run, as `inspect` requires, and it must exist (`run_not_found` otherwise);
+    // an upstream that is not exactly one run is left to the core.
     if let [mesh_run] = thermal.manifest.upstream.as_slice() {
         existing_run(
             "thermal_run_id: mesh run",
