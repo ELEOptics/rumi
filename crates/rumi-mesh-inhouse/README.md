@@ -1,7 +1,7 @@
 # rumi-mesh-inhouse
 
-STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470, spec E4-09); it replaces `rumi-mesh-gmsh`
-(ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
+STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470, spec E4-09); it sits beside `rumi-mesh-gmsh`, the default
+and fallback (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
 which the Delaunay core `rumi-mesh-tet` must not depend on.
 
 One or several solids per model. Several solids become one bonded mesh (below).
