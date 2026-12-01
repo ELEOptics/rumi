@@ -21,7 +21,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   surface, nodes merged through the overlay's shared node ids (never by coordinates, ADR-0007; the lower mesh's copy
   of a node's coordinates is kept), the shared triangles dropped from the boundary, regions named by product (two
   solids of one product are `Error::NotImplemented`), tags `brep:<k>:<i>` for solid `k` (index in `StepModel::solids`)
-  and face `i` (ADR-0052); a wholly bonded face has no tag. What bonds: only exactly coplanar planar faces of
+  and face `i` (ADR-0054); a wholly bonded face has no tag. What bonds: only exactly coplanar planar faces of
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is

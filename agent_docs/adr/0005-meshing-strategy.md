@@ -16,7 +16,7 @@ What was built. `rumi-mesh-surf` (parametric-space CDT per face, edge first for 
 exact predicates) are the two meshers. `rumi-mesh-inhouse` takes a STEP file to a Tet4 mesh by calling them (surface
 per face, then `recover`, `refine_frozen`, `improve`); its own part is the assembly overlay (`src/interface.rs`), which
 bonds coplanar faces of several solids into one mesh. Its face tags are the surface's: `brep:<i>` for one solid
-(ADR-0032) and `brep:<k>:<i>` for an assembly (ADR-0052). It names no `opt:<n>` tag and refuses a `.faces.json` or
+(ADR-0032) and `brep:<k>:<i>` for an assembly (ADR-0054). It names no `opt:<n>` tag and refuses a `.faces.json` or
 `.heal.json` beside the STEP (`crates/rumi-mesh-inhouse/src/lib.rs:346-354`). A face bonded over its whole area has no
 tag, because an empty tag is not kept (`lib.rs:306-313`). `MeshRequest.mesher` (`gmsh` or `inhouse`) chooses the backend
 in `rumi-mcp` and `rumi`; Gmsh stays the default and the fallback, a subprocess in `rumi-mesh-gmsh` (file exchange only,

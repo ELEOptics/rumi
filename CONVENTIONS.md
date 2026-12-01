@@ -58,7 +58,7 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
 - Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the phos-core surface id. rumi treats tags as opaque strings.
 - A surface-mesh face whose `rumi-brep` face has no tag is tagged `brep:<face index>` (`FaceId::index()` in the meshed `Brep`; stable for that `Brep` only, never stored; ADR-0032).
-- In a mesh of more than one solid, an untagged face `i` of solid `k` (its index in `StepModel::solids`) is `brep:<k>:<i>`; a wholly bonded face has no tag and the indices keep their gaps (ADR-0052).
+- In a mesh of more than one solid, an untagged face `i` of solid `k` (its index in `StepModel::solids`) is `brep:<k>:<i>`; a wholly bonded face has no tag and the indices keep their gaps (ADR-0054).
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike

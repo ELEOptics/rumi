@@ -1,4 +1,4 @@
-# ADR-0052: In an assembly an untagged face is `brep:<k>:<i>`
+# ADR-0054: In an assembly an untagged face is `brep:<k>:<i>`
 
 Status: accepted
 Date: 2026-11-30

@@ -220,7 +220,7 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-/// The assembly tag of the generated tag `brep:<i>` of solid `k` (ADR-0052); a given tag is kept.
+/// The assembly tag of the generated tag `brep:<i>` of solid `k` (ADR-0054); a given tag is kept.
 fn assembly_tag(k: usize, tag: &str) -> String {
     match tag.strip_prefix("brep:") {
         Some(i) if !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()) => {
@@ -232,7 +232,7 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
-/// from the boundary, tags by ADR-0052.
+/// from the boundary, tags by ADR-0054.
 fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let mut products = BTreeSet::new();
     if !model.solids.iter().all(|s| products.insert(&s.product)) {
@@ -320,7 +320,7 @@ fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
 /// `recover`, `refine_frozen`, `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
-/// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0052).
+/// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
 ///
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
@@ -725,7 +725,7 @@ mod tests {
     /// Given `two_slab.step`; when meshed; then one mesh of regions `metal` and `glass` with no boundary triangle
     /// that is a face of two tets, the tags exactly `brep:<k>:<i>` of each solid's faces but the bonded one, and every
     /// check passes.
-    /// oracle: property `rumi-validate`; ADR-0052
+    /// oracle: property `rumi-validate`; ADR-0054
     #[test]
     fn two_solids_merge() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -783,7 +783,7 @@ mod tests {
     }
 
     /// Given tags; when assembled for solid 2; then a generated `brep:<i>` becomes `brep:<k>:<i>` and others are kept.
-    /// oracle: ADR-0052 (assembly tags are solid then face)
+    /// oracle: ADR-0054 (assembly tags are solid then face)
     #[test]
     fn assembly_tags_are_solid_then_face() {
         assert_eq!(assembly_tag(2, "brep:7"), "brep:2:7");
@@ -795,7 +795,7 @@ mod tests {
 
     /// Given `two_slab.step`; when meshed; then the boundary tags are each solid's faces as `brep:<k>:<i>` but the
     /// bonded one of each.
-    /// oracle: ADR-0052 (the tag rule); fixture `two_slab.step` (faces on z = 30: face 5 of solid 0, face 4 of solid 1, by shell order)
+    /// oracle: ADR-0054 (the tag rule); fixture `two_slab.step` (faces on z = 30: face 5 of solid 0, face 4 of solid 1, by shell order)
     #[test]
     fn two_slabs_tags_are_solid_then_face() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -817,7 +817,7 @@ mod tests {
     }
 
     /// Given a model of two solids of one product; when meshed; then it is `NotImplemented`.
-    /// oracle: ADR-0052 (a duplicate product is refused)
+    /// oracle: ADR-0054 (a duplicate product is refused)
     #[test]
     fn a_duplicate_product_is_not_implemented() {
         let bytes = std::fs::read(hex_step()).unwrap();
