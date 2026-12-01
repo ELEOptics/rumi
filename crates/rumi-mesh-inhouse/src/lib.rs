@@ -795,7 +795,7 @@ mod tests {
 
     /// Given `two_slab.step`; when meshed; then the boundary tags are each solid's faces as `brep:<k>:<i>` but the
     /// bonded one of each.
-    /// oracle: ADR-0052 (literal tag list)
+    /// oracle: ADR-0052 (the tag rule); fixture `two_slab.step` (faces on z = 30: face 5 of solid 0, face 4 of solid 1, by shell order)
     #[test]
     fn two_slabs_tags_are_solid_then_face() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
