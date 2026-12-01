@@ -659,3 +659,37 @@ fn structural_on_an_inhouse_run_is_run_not_found() {
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
     assert!(err.detail.contains("inhouse"), "{}", err.detail);
 }
+
+/// Given a thermal run whose mesh run directory was deleted; when `structural_static` runs on it; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` (review M3 round 2).
+/// oracle: spec E8-01 Error kinds (a run that does not exist)
+#[test]
+fn structural_on_a_missing_mesh_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_missing_mesh_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let thermal = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let t = call("thermal_steady", &thermal.to_string(), &runs).expect("thermal call");
+    let meshed = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
+    std::fs::remove_dir_all(runs.join(&meshed.run_id)).expect("delete the mesh run");
+    let request = serde_json::json!({
+        "thermal_run_id": t.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"hex_prism": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err =
+        call("structural_static", &request.to_string(), &runs).expect_err("the mesh run is gone");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+}

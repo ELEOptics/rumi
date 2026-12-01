@@ -411,7 +411,8 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
 pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
-    let (id, mesh_run) = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
+    let mesh_run = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
+    let id = mesh_run.id.as_str().to_string();
     let worst = req.worst;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
         let kind = gmsh_error_kind(&e);
@@ -473,7 +474,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
         "rumi-inspect",
         env!("CARGO_PKG_VERSION"),
         &[("worst", worst_text.as_bytes())],
-        &[mesh_run],
+        &[mesh_run.id],
     )
     .map_err(io)?;
     std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
@@ -572,15 +573,10 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     })
 }
 
-/// The run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
+/// The opened run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
 /// `field` is the request field `id` came from; the errors name it. The manifest's tool must be `tool`
 /// (`run_not_found` otherwise); a manifest that does not parse is `io`.
-fn existing_run(
-    field: &str,
-    tool: &str,
-    id: &str,
-    runs_root: &Path,
-) -> Result<(String, RunId), ToolError> {
+fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
     if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
@@ -606,21 +602,19 @@ fn existing_run(
             ),
         ));
     }
-    Ok((id.to_string(), run))
+    Ok(opened)
 }
 
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
-    let (_, thermal_run) = existing_run(
+    let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
         &req.thermal_run_id,
         runs_root,
     )?;
     // The thermal run's mesh must be a Gmsh run, as `inspect` requires; a malformed upstream is left to the core.
-    let thermal = Run::open(runs_root, &thermal_run)
-        .map_err(|e| err("io", format!("thermal_run_id: manifest.json: {e}")))?;
     if let [mesh_run] = thermal.manifest.upstream.as_slice() {
         existing_run(
             "thermal_run_id: mesh run",
@@ -674,7 +668,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         });
     }
     let run = rumi_structural::run_static_with(
-        &thermal_run,
+        &thermal.id,
         &StaticInput {
             t_ref,
             materials: &materials,
