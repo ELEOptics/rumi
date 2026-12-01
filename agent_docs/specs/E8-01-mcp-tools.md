@@ -1,18 +1,16 @@
-# E8-01 ([#574]): MCP tools, requests, errors, jobs and CLI
+# E8-01 (#574): MCP tools, requests, errors, jobs and CLI
 
-- Status: approved 2026-10-13 ([#589])
+- Status: approved 2026-10-13 (#589)
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
 ## Purpose
-
 Fix the contract an agent or a human sees: eight tool names, one JSON request per tool with units in field
 names, a fixed set of error kinds, the job lifecycle for long calls, and the `rumi` command line that takes
 the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_steady_meshed`,
 `run_static_with`, `inspect_mesh`) and add no numerics. Every result is a `rumi-jobs` run (ADR-0010).
 
 ## Inputs and preconditions
-
 - Request: one JSON object per tool, parsed with `serde` into a DTO in `rumi-mcp` that converts to the core
   types (no core type gains a derive). Unknown fields are an error (`deny_unknown_fields`). All numbers are
   finite `f64`; the unit is the field-name suffix (`_mm`, `_k`, `_pa`, `_w_per_m_k`, `_w_per_m2_k`,
@@ -24,7 +22,6 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
 - `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh` and `thermal_steady` (it meshes) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
 
 ### Tools
-
 Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
@@ -46,9 +43,7 @@ Long calls (each server has all four, over its own tools):
 `rumi tools` (CLI only) prints every tool of the table (name, description, JSON schema).
 
 ### Request fields
-
 `mesh` (also nested as `mesh` in `thermal_steady`):
-
 - `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
@@ -56,12 +51,10 @@ Long calls (each server has all four, over its own tools):
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` and `structural_static` read Gmsh runs only.
 
 `inspect`:
-
 - `mesh_run_id`: 64-hex id of a gmsh run under the runs root.
 - `worst`: integer, how many worst elements to list (default 10).
 
 `thermal_steady`:
-
 - `mesh`: the `mesh` object above. The thermal run's upstream is the mesh run a `mesh` call with the same
   object gives (ADR-0010), so its id is the same.
 - `fixed`: array of `{"axis": "x"|"y"|"z", "at_mm": n, "t_k": n}`: every boundary face lying in the plane
@@ -73,7 +66,6 @@ Long calls (each server has all four, over its own tools):
 - `heat_generation_w_per_m3`: number (default 0).
 
 `structural_static`:
-
 - `thermal_run_id`: 64-hex id of a thermal run.
 - `t_ref_k`: number, the stress-free temperature.
 - `materials`: object, region name to `{"e_pa": n, "nu": n, "alpha_per_k": n}`, one entry per region.
@@ -86,7 +78,6 @@ Long calls (each server has all four, over its own tools):
 - At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
 
 ## Outputs and postconditions
-
 - A tool result is a JSON object. Over MCP it is the `structuredContent` of the call result and is also
   printed as text content. On the CLI a discipline tool prints the 64-hex `run_id` and a newline on stdout
   and nothing else; exit 0. The run directory is `<runs>/<run_id>`, written by the core function.
@@ -98,7 +89,6 @@ Long calls (each server has all four, over its own tools):
   `error: <kind>: <detail>` on stderr and exit 1; a bad command line is `error: usage: ...` and exit 2.
 
 ### Error kinds
-
 Each core error maps to exactly one kind; a kind is stable, `detail` is free text.
 
 | Kind | When | Core source |
@@ -126,7 +116,6 @@ Ordering when several apply: `invalid_request` first, then the run and file look
 failures an agent meets first; the contract test runs one request for each.
 
 ## Job lifecycle
-
 A job is an in-process entry in a table in `rumi-jobs`, keyed by a `job_id` (a counter and a random
 suffix, not a run id: the run id exists only once the core call hashes its inputs).
 
@@ -146,12 +135,10 @@ submit --> running --> done        (run_id set)
   `result` and `cancel` are MCP only.
 
 ## CLI invocation
-
 ```
 rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
-
 - `<tool>` is `mesh`, `inspect`, `thermal_steady` or `structural_static`. `<request.json>` is the request
   object above; `-` reads stdin. `--runs` defaults to `runs`.
 - Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
@@ -163,27 +150,23 @@ rumi tools
 Worked request (`mesh.json`): `{"step_path": "fixtures/step/bar.step", "size_mm": 5.0, "order": "linear"}`.
 
 ## Algorithm
-
 1. Parse the request into its DTO (`invalid_request` on failure).
 2. Convert to core types; check the `size_mm > 0` and finite-number preconditions.
 3. Call the core function with the runs root.
 4. Map the result or error through the table above; return the `run_id`.
-   Degenerate cases: an empty `fixed`, `conductivity_w_per_m_k` or `materials` is not rejected here; the core
-   function reports `unknown_region` or `unknown_face`. Floats round-trip through `serde_json` unchanged, so
-   the same JSON gives the same inputs bytes and the same run id.
+Degenerate cases: an empty `fixed`, `conductivity_w_per_m_k` or `materials` is not rejected here; the core
+function reports `unknown_region` or `unknown_face`. Floats round-trip through `serde_json` unchanged, so
+the same JSON gives the same inputs bytes and the same run id.
 
 ## Conventions touched
-
 `CONVENTIONS.md` units (mm, K, Pa; units in field names, ADR-0009), tagged faces (names and `gmsh:<id>` are
 `rumi-brep`-style face tags, never renumbered), right-handed axes `x|y|z`. No new convention.
 
 ## Complexity and performance budget
-
 The tool layer is O(request size). Time is the core call's: `bar.step` at 5 mm meshes, solves and
 re-solves in seconds. `status` and `cancel` are O(1).
 
 ## Test plan
-
 - Unit: DTO parse and convert for each tool; every error row maps from its core error (`rumi-mcp/tests/tools.rs`).
 - Property: same request JSON gives the same run id (ADR-0010).
 - Metamorphic: a request through `submit`, `status`, `result` gives the run id of the direct call.
@@ -193,9 +176,5 @@ re-solves in seconds. `status` and `cancel` are O(1).
 - Contract: `guide_matches_tools` reads this spec's tool names and the guide's tables (O4).
 
 ## Out of scope
-
 Geometry tools (`rumi-mcp-geom`), cache hits, HTTP or SSE transport, a CLI job queue, cancelling a solve
 mid-way, optics and STOP tools (phos-core, ADR-0014).
-
-[#574]: https://github.com/ELEOptics/rumi/issues/574
-[#589]: https://github.com/ELEOptics/rumi/issues/589
