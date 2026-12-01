@@ -498,7 +498,8 @@ fn pole_trims_stay_on_known_rows() {
 /// the file's `.mass.json`. `<stem>#<k>` is the file's `k`th solid. `nist_ftc_07_asme1_rd#0`,
 /// `Cooke Triplet Barrel Demo#3` and `nist_ftc_10_asme1_rb#0` alone were re-measured after the lift removed the old
 /// fitted rim pcurves' fit error (ADR-0047): 1.6045e-6 (#2287), 1.2760e-4 (#2365) and 3.0916e-6 (#2287), rounded up.
-const BASE_RESIDUAL: [(&str, f64); 39] = [
+/// `hex_prism#0`, a fixture main added after `746581c`, was measured at main `72bad9fe` (ADR-0052).
+const BASE_RESIDUAL: [(&str, f64); 40] = [
     ("Cooke Triplet Barrel Demo#0", 4.199e-3),
     ("Cooke Triplet Barrel Demo#1", 3.615e-3),
     ("Cooke Triplet Barrel Demo#2", 7.974e-14),
@@ -516,6 +517,7 @@ const BASE_RESIDUAL: [(&str, f64); 39] = [
     ("cutters#1", 3.553e-16),
     ("cutters#2", 1.913e-15),
     ("gap#0", 3.334e-5),
+    ("hex_prism#0", 3.101e-13),
     ("octant#0", 3.359e-13),
     ("overlap3#0", 3.790e-16),
     ("overlap3#1", 3.790e-16),
@@ -582,7 +584,7 @@ fn residuals() -> Vec<(String, f64)> {
 /// O3: no solid's mass residual rises above its figure at the base head (a figure below `MASS_OCCT_REL`, the
 /// analytic solids' bound, is held to that bound), and Cooke solid 3's stays at most 3.562e-4.
 ///
-/// oracle: reference OCCT `.mass.json` (`record_oracle`); measurement each solid's residual at `746581c`
+/// oracle: reference OCCT `.mass.json` (`record_oracle`); measurement each solid's residual at `746581c`, `hex_prism#0`'s at main `72bad9fe` (ADR-0052)
 #[test]
 fn no_mass_residual_rises() {
     let base: BTreeMap<&str, f64> = BASE_RESIDUAL.into_iter().collect();
