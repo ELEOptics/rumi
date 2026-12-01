@@ -198,9 +198,12 @@ the seam-free face (row AI).
   `concave_fillet_face_reads_across_the_tube_cut`, `torus_seam_pcurve_lies_on_its_edge_and_keeps_the_wrap`,
   `a_cylinder_rim_on_an_angle_surface_lies_on_its_edge`), under ADR-0047 and the `tests-changed-approved` label.
 - **Read, at row AH's end.** Row AH's end-of-row scoreboard on the 33 fetched NIST files (roadmap Facts, head
-  `2c113ff5`, 2026-11-30, Gmsh 4.15.2): OCCT refused 1 (outside the denominator); of the 32 it reads, 32 matched, 0
-  mismatched, 0 refused, as at row AG. Over `MESH_CHORD` 7 of 32 against AG's 8 of 32; `ftc_06_ap242-e2` now widens
-  3.41e-3 mm, was 2.546e-1. No loop closes to a count other than -1, 0 or +1.
+  `35ab5cec`, the merge of main `b3fa1250` then #2637, 2026-11-30, Gmsh 4.15.2): OCCT refused 1 (outside the
+  denominator); of the 32 it reads, 32 matched, 0 mismatched, 0 refused, as at row AG. Over `MESH_CHORD` 7 of 32 against
+  AG's 8 of 32; `ftc_06_ap242-e2` now widens 3.41e-3 mm, was 2.546e-1; the same 7 files as at `2c113ff5`, before the
+  merge. No loop closes to a count other than -1, 0 or +1. Cooke solid 4 is out of the recovery test under ADR-0052, in
+  its own ignored test: its recovery on the merged surface is unproven until [#2635] lands. `hex_prism#0`'s base mass
+  figure is `3.101e-13`, also under ADR-0052; neither touches the reader.
 
 **What did not go as this part promised.**
 
@@ -227,8 +230,9 @@ the seam-free face (row AI).
   of turns by construction (Decision, above), so it catches a wrong turn count only; the sum is rounded, with or without a pole,
   so a fractional sum at a pole (the Verdict's caveat 2) is read as its nearest whole turns; and an open joint is a distance, widened, not refused. The alarm for a
   wrong mapping that the Decision moved to the mesher's chord gate and the OCCT comparison is not part of this row.
-- **The plan ran long, as every reader row has.** 77 work-item rows in the plan's three milestones (34, 23 and 20; the rows
-  starting `| #` or `| [#`, reuse rows included) against 21 planned, under the four times (84) the roadmap's kill check allows; row AG ran 37 against 16 (above).
+- **The plan ran long, as every reader row has.** 82 work-item rows in the plan's three milestones (34, 23 and 25; the
+  rows starting `| #` or `| [#`, reuse rows included) against 21 planned, under the four times (84) the roadmap's kill
+  check allows, 2 below it; row AG ran 37 against 16 (above).
 
 ## The spike
 
@@ -660,6 +664,7 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [#2204]: https://github.com/ELEOptics/rumi/issues/2204
 [#2216]: https://github.com/ELEOptics/rumi/issues/2216
 [#2223]: https://github.com/ELEOptics/rumi/issues/2223
+[#2635]: https://github.com/ELEOptics/rumi/issues/2635
 [baseline]: https://github.com/ELEOptics/rumi/issues/1995#issuecomment-6831455913
 [q1 table]: https://github.com/ELEOptics/rumi/issues/2019#issuecomment-6836849555
 [q1 re-run]: https://github.com/ELEOptics/rumi/issues/2023#issuecomment-6837936220
