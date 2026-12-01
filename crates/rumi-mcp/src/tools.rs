@@ -160,7 +160,7 @@ impl MeshRequest {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct InspectRequest {
-    /// 64-hex id of a `mesh` run under the runs root.
+    /// 64-hex id of a `mesh` run of mesher gmsh under the runs root.
     mesh_run_id: String,
     /// How many worst elements the report lists (default 10).
     #[serde(default = "default_worst")]
@@ -280,7 +280,7 @@ struct MaterialDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StructuralRequest {
-    /// 64-hex id of a thermal run.
+    /// 64-hex id of a thermal run whose mesh is a Gmsh run.
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
