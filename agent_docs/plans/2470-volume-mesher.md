@@ -235,6 +235,13 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 | [#2491] | Unskip O5, O7 | forced (`workflow.md`, TDD) | `crates/rumi-mesh-inhouse/tests/r6.rs`, `crates/rumi-mcp/tests/tools.rs` | the two tests | [#2487], [#2488], [#2489], [#2490] |
 | [#2661] | Spec E8-01: `thermal_steady` takes `mesher: inhouse` (CR [#2660]) | forced (the spec describes the placeholder [#2489] replaced) | `agent_docs/specs/E8-01-mcp-tools.md` | none (spec) | [#2489] |
 | [#2693] | `README.md`'s swappable-backends rule in the user's wording ([#2663]) | forced (the user's answer on [#2663], CR [#2662] rejected with that wording; the rule named traits no crate has) | `README.md` | none (docs) | [#2490] |
+| [#2699] | The guide and spec E8-01 say what `thermal_steady` does with `mesher: inhouse` (CR [#2697]) | forced (the text is false since [#2489]) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) |  |
+| [#2700] | The crate texts agree with ADR-0005 as accepted (CR [#2698]) | forced (the READMEs contradict the accepted ADR) | `crates/rumi-mesh-tet/README.md`, `crates/rumi-mesh-gmsh/README.md`, `crates/rumi-mesh-inhouse/README.md`, `crates/rumi-mesh-inhouse/Cargo.toml` | none (docs) |  |
+| [#2701] | Spec E8-01: [#2661]'s reformatting reverted (review round 1, finding 6) | forced (CR [#2660] accepted one line of an approved spec) | `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) | [#2699] |
+| [#2702] | `structural_static` on an in-house run is `run_not_found` (review round 1, finding 3) | `inspect`'s tool check reused because it already gives the refusal the Non-goals state; considered a reader for the in-house run (a Non-goal) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-mcp/tests/tools.rs` | `tools.rs::structural_on_an_inhouse_run_is_run_not_found` |  |
+| [#2703] | A test reaches `thermal_steady`'s in-house arm (review round 1, finding 4) | an added test because the existing one is immutable; considered editing its input | `crates/rumi-mcp/src/tools.rs` | `tools.rs::inhouse_thermal_of_a_non_step_is_invalid_request` | [#2702] |
+| [#2704] | `mesh`'s tool description no longer says "with Gmsh" (review round 1, finding 8) | forced (the schema beside it takes `inhouse`) | `crates/rumi-mcp/src/lib.rs` | none (a description); `contract.rs` and `stdio.rs` green | [#2703] |
+| [#2705] | `on_mesh_is_the_meshed_run` has its oracle line and asserts the upstream (review round 1, finding 5) | an added assertion because the existing ones stay; considered a new test (a second solve for one line) | `crates/rumi-thermal/src/lib.rs` | the added assertion |  |
 
 ## Risks and spikes
 
@@ -309,6 +316,12 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 headless: CR [#2660] accepted, as work item [#2661] (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 #2663 (user): reject Backends are swappable at the mesh. every mesher returns a rumi-mesh VolumeMesh and a run id, and a solver depends on those, never on which mesher made them. MeshRequest.mesher picks the mesher (ADR-0005). Not yet met: structural_static and inspect read Gmsh runs only. A trait is added when a caller needs one.
 - 2026-12-01 CR [#2662] (user, [#2663]): reject, the rule in the user's wording, as work item [#2693]
+- 2026-12-01 headless: review M3 round 1 CRs [#2697] and [#2698] accepted, as work items [#2699] and [#2700] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2701] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2702] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2703] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2704] into M3 (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 headless: backlog [#2705] into M3 (row: Split, CR triage, commit order, wave dispatch)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
@@ -452,3 +465,12 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 [#2662]: https://github.com/ELEOptics/rumi/issues/2662
 [#2663]: https://github.com/ELEOptics/rumi/issues/2663
 [#2693]: https://github.com/ELEOptics/rumi/issues/2693
+[#2697]: https://github.com/ELEOptics/rumi/issues/2697
+[#2698]: https://github.com/ELEOptics/rumi/issues/2698
+[#2699]: https://github.com/ELEOptics/rumi/issues/2699
+[#2700]: https://github.com/ELEOptics/rumi/issues/2700
+[#2701]: https://github.com/ELEOptics/rumi/issues/2701
+[#2702]: https://github.com/ELEOptics/rumi/issues/2702
+[#2703]: https://github.com/ELEOptics/rumi/issues/2703
+[#2704]: https://github.com/ELEOptics/rumi/issues/2704
+[#2705]: https://github.com/ELEOptics/rumi/issues/2705
