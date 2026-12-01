@@ -1,0 +1,143 @@
+# Plan #2664: Seam-free faces
+
+Status: approved 2026-12-01
+Branch: `plan/2664-seam-free-faces` PR: #<pr> Depends on: plan #2278 (done) Roadmap: `agent_docs/roadmap.md`, row AI
+Course check: M1 — M1 takes the cylinder with no seam edge, and a hole across its cut, through every consumer (builder, checker, mass, query, default and sized mesher) and the reader; M2 repeats it at the poles and on the cone and torus. Switch signal: #2665's table finds a committed or fetched file whose counts break AF's count rule beyond Cooke solid 3's known +1; or `mass` returns `Failed` on a face of a committed or fetched file; or, after one CR on the cut, a full-turn cylinder of O3 fails `Check::SURFACE`; or M1 runs more than 64 items (four times its 16)
+
+## Problem
+
+A cylinder, cone, sphere or torus that goes all the way round has no edge where it closes, yet every such face carries a
+seam edge, read from the file or invented by `topology.rs`. The seam rules of rows Y to AA are case by case, they refuse
+valid parts (a hole across the invented seam, #1733; a torus band past half the tube, #1648), and `boss.step` does not mesh
+(#2064). Row AF showed on a scratch copy that the mesher can cut the face itself and the B-rep needs no seam; the user said
+`go` (ADR-0042 question 3, 2026-11-16). Row AH, which it waited for, merged on 2026-11-30.
+
+## Ground truth (found while planning, at cc6a3c00)
+
+- A turning loop is known without any seam rule: `pcurve::lift_loop` already sums each file loop's turns and throws them away. A loop of ±1 is a rim.
+- Dropping a file's seam trims and splitting each bound "when it is back at its first vertex" (AF's `without_seams`) is wrong in two cases: a bound that starts mid-rim (#2080), and a hole across the seam, whose edges OCCT splits at the seam and puts in the outer bound as two open runs. Relinking the remaining trims end vertex to start vertex handles both.
+- That second case has two seam edges on one closed direction, so "edges plus one per closed direction" undercounts OCCT there. AF's three files have none; the committed tier is unmeasured.
+- `plan_split` calls `apex_rim_split`, `split_holes`, `two_circles`, `band_beside_circle` and `seam_point`, so keeping it keeps all five. It adds the split OCCT makes in a rim at the other rim's seam angle, and AF kept it. Deleting it may break the count rule, and keeping it leaves a seam rule. #2665 measures, the user decides on the spec item.
+- Cap and apex faces (one rim, one pole) are full-turn faces too: triplet's lens caps have a file seam. AF kept their seam. Seam-free they are a rim loop and a one-trim `Singular` loop, the whole sphere's form.
+- `builder.rs::widen_loop_closure` skips a gap of half a period or more (CR #1728), so a turning loop's closing joint gets no widening; `rumi-validate`'s `LoopClosure` refuses it; `query.rs`'s `Region` would close its polygon with a chord; `mass` has no cut; each must accept a turning loop before the reader emits one.
+- The sized mesher (row Surface-source) post-dates AF: it splits boundary pieces through `EdgeCache`, keyed by `EdgeId`. A cut is a constraint with no `EdgeId`, so AF's `cut.patch` is not enough there.
+- The surface swap's refusal (`the_swapped_plane_face_is_caught`) comes out of `seam_point`, which goes; it needs a new home.
+- AK's branch (`plan/2470-volume-mesher`) adds ADR-0051 to 0053: AI's ADR takes the next free number at write time, not before. It shares no source file with AI.
+
+## Outcomes
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | A full-turn analytic face reads with no seam edge | given `sphere.step`, `boss.step`, the Cooke, `triplet` and the committed NIST tier; when `read` runs; then no trim of a face with `Surface::analytic()` is `TrimKind::Seam`, every such face's turning loops are none, or two that turn opposite ways in one direction, and each `Brep` passes the full check | `property` the topology of a closed band; `reference` the file's own bounds | `crates/rumi-step/tests/seam_free.rs::cylinders_read_with_no_seam_edge` (M1), `::analytic_faces_read_with_no_seam_edge` (M2) |
+| O2 | Counts follow AF's rule | given the same files; when `summary` runs; then faces equal OCCT's and edges plus one per closed direction of each full-turn face equal OCCT's edges less its degenerate ones; Cooke solid 3's known +1 excepted; `cut_hole`'s solids (two seam pieces on one closed direction) match as spec E3-06 fixes it from the user's answer on #2667 | `reference` OCCT through Gmsh (`<stem>.oracle.json`, ADR-0004) | `seam_free.rs::counts_follow_the_rule` and the changed assertions of `fixtures.rs`, `coverage.rs`, `corpus.rs` |
+| O3 | Each full-turn face meshes watertight, `boss.step` included | given the same files, default `Params`; when `mesh` runs; then every solid passes `Check::SURFACE` and each full-turn face's area is within the chord bound of the row's base (today's mesh where it meshes, else closed form) | `reference` areas recorded at cc6a3c00, with the head; `closed-form` `sphere` 400π, `boss` 6π²−2π, 80π, 4π²+2π (AF's table); `property` `Check::SURFACE` | `crates/rumi-mesh-surf/tests/seam_free.rs::seam_free_faces_mesh_watertight` (M1 cylinders, M2 all), `::boss_meshes` (M2, #2064) |
+| O4 | Mass holds | given every solid `curve_free.rs` records; when `mass::properties` runs; then each residual is at most its ADR-0047 figure floored at `MASS_OCCT_REL`, Cooke solid 3's at most 3.562e-4; and a builder-made face with one or three turning loops, or two turning the same way, is `Failed` | `reference` OCCT `.mass.json` (`no_mass_residual_rises`); `closed-form` the cylinder and sphere | `curve_free.rs::no_mass_residual_rises` (existing; one row per `cut_hole` solid added, no figure raised), `rumi_brep::mass::tests::turning_loops_that_do_not_pair_are_failed` |
+| O5 | Queries answer on a seam-free face | given a builder-made seam-free cylinder and sphere; when `bbox`, `closest_point` and `point_on_face` run on points round the turn, on the closing line, inside a hole across that line and past a rim; then they give the closed form | `closed-form` cylinder and sphere | `rumi_brep::query::tests::{seam_free_cylinder_answers, seam_free_sphere_answers}` |
+| O6 | A hole across the closing line is meshed, or refused with a typed error | given `fixtures/step/cut_hole.step`, a cylinder with a radial hole over the file's seam angle and the same hole clear of it; when `read`, `mass` and `mesh` run; then both read and both mesh watertight with volumes within the bound of OCCT's, the line moved off the hole (a typed `Failed` only when every start crosses one, on a builder-made face; M1) | `reference` OCCT (`cut_hole.oracle.json`, `cut_hole.mass.json`) | `crates/rumi-mesh-surf/tests/seam_free.rs::a_hole_across_the_cut_is_meshed` |
+| O7 | The seam rules are gone from `topology.rs` and ADR-0042 is accepted | given spec E3-06 as amended, listing literally the functions gone and those kept for B-spline faces; when the demo greps `topology.rs`; then none of the gone list remains, the suites are green, ADR-0042 is accepted with question 3 rewritten to what was built, and the fetched scoreboard stands in Facts at 32 of 32 | `spec` E3-06's list; `user` the approvals; `reference` OCCT for the scoreboard | the grep, the approval comments and the scoreboard print (measurements; printed at M1's demo too) |
+
+## Non-goals
+
+- Deleting what `plan_split` calls, if the user answers `keep-splits` on #2667.
+- B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split` and `closed_seam_trims`' B-spline path stay (ADR-0042 leaves them alone).
+- A torus closed in both directions: stays `Unsupported`, typed (no fixture has one).
+- `#2635` (recovery on Cooke solid 4's cone): its own row candidate. A seam-free cone changes that mesh; the ignored test stays ignored unless it passes unchanged.
+- Sized meshing of a face with two poles or a wide cap: stays `NotImplemented` (spec E4-05 step 4).
+- E4-10, the CLI, phos-core: no consumer outside rumi names the seam.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #2064 | absorb | M2: #2681's `boss_meshes` |
+| #2080, #2081 | absorb | M1's relinking; the one `turns` helper used by builder, checker, mass and mesher |
+| #1733, #1648 | absorb | M1: the hole across the closing line; M2: the torus side from the rims' direction |
+| #1745 | absorb | M2: an apex rim is a turning loop, whatever its shape |
+| #2503 | absorb | M2: `whole_sphere` builds no seam |
+| #2421, #2469 | absorb | M1's spec item, E4-05's loop-end wording |
+| #2082 | supersede | the patch is replaced by production code |
+| #2391, #2611 | supersede | already on main (048de28e; `dirs` is bound once in `lift_loop`); closed as Fixed elsewhere with the evidence |
+| #1973, #1975 | related | the B-spline band path, which stays |
+| #1734, #1804, #885, #886, #2092, #1790, #1746, #1196, #1122, #2392, #2575 | related | code or specs this plan does not change; #1734's partial-turn mean stays |
+| #2635, #2647 | related | the row candidate after AK |
+
+## Constraints and assumptions
+
+- Row base: `main` at `cc6a3c00`; R5 at 32 of 32.
+- The gate is green at every commit: consumers accept a turning loop first (no reader emits one), then the reader switches kind by kind.
+- The cut's 3D position starts at the first rim's first vertex, where today's seam runs, so the Cooke's default mesh is expected unchanged (AF: equal counts).
+- Assumptions #2665 and #2666 test: AF's count rule on the committed and fetched tiers, two-piece seams and rim splits; AF's results on lifted trims, `triplet`, caps and apexes; the Cooke's default mesh bit for bit (ADR-0052: `recover` ran away on 8e-15 differences, so equal counts prove nothing).
+- Rows of this shape run four times their planned items; AI / R5's kill signal is four times this plan's 27 items, 108. A count break found by #2665 is that kill row's escalation, with its own three options, never a spec option.
+- AK merges beside this plan: whoever merges second re-runs the gate, `r6.rs` included.
+
+## Decisions
+
+- ADR-0042: M1's demo gives question 3 its verdict; accepted, with "as built", at M2's end. ADR-0011: a new ADR (`proposed`, next free number at write time) names each test changed or removed and each `rumi-mesh-tet` figure that moves; the user decides it, and the label is on the PR before #2676. The label passes every later hit, so each milestone's last item compares `scripts/check-immutable.sh`'s hits with the ADR, and a hit the ADR does not name is a CR.
+- ADR-0012: the spec amendment is approved before the code that rests on it.
+
+Core changes, approved with this plan: specs E1-06 (`LoopClosure`, `widen_loop_closure`), E3-05 (contours, the cut term), E3-06, E4-05; `CONVENTIONS.md` (the outer loop of a face with turning loops); ADR-0042; the new ADR; `SolidSummary` gains `turns` (public API, additive apart from struct literals, phos-core constructs none); `rumi_brep::query::turns` (new).
+
+## Milestones
+
+Docs exemption, as plan #2278's: a crate README, `11-quirks.md` or a test file ADR-listed by #2668 beside an item's source file does not count against its two files.
+
+### M1: a full-turn cylinder, a hole across its cut included, reads, weighs and meshes with no seam GitHub: `P2664 M1: Seam-free cylinders`
+
+Demo: `cargo test -p rumi-step --test seam_free -- --nocapture` prints, per file, 0 seam trims on cylinders, the turns and
+`edges + turns = OCCT`; `cargo test -p rumi-mesh-surf --test seam_free -- --nocapture` prints each cylinder's area beside its
+reference, and `cut_hole` watertight; renders of the Cooke barrel and `cut_hole`; the fetched scoreboard (#2690's command), 32 of 32;
+`check-immutable.sh`'s hits beside the ADR's list; ADR-0042's question 3 verdict. Proves: O1 to O5 for the cylinder, O6.
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2665 | Spike (an hour): a read-only probe in a scratch copy of today's tree prints, per full-turn face of the committed and fetched tiers, its distinct `TrimKind::Seam` edges, its `plan_split` halves, and the count rule with and without the halves; also `cut_hole.step` generated there | today's tree suffices because the tests hold `edges` equal to OCCT's, so AF's rule holds exactly when a full-turn face has one distinct seam edge per closed direction; considered counting on a rebased seam-free reader, which answers later | none (an issue comment) | the table (a measurement) |  |
+| #2666 | Spike, one session: AF's `seam.patch`, `cut.patch` and `mass.patch` rebased on lifted trims in a `git archive` copy, caps and apexes seam-free as new code, default mesher; report each mass residual, every red of the workspace's suites (`recovery.rs` included), whether the Cooke's mesh is bit for bit today's, whether the chart takes a cap with no seam unchanged, and each existing test that names a seam | rebased because AF ran on `fff63b8e`, before AG and AH rewrote the reader; considered trusting AF's tables, which exclude caps, `triplet` and the tier | none (an issue comment) | the table (a measurement) | #2665 |
+| #2667 | Amend specs E1-06, E3-05, E3-06 and E4-05 and `CONVENTIONS.md`: turning loops, which rim is `Outer`, the pairing rule, the cut, the count of a two-piece seam, and #2421 and #2469's wording; the issue asks `keep-splits` or `drop-splits` with the literal list of functions gone under each | forced (ADR-0012; Core); one issue because one approval is asked | the four specs, `CONVENTIONS.md` | the user's approval on the issue | #2666 |
+| #2668 | ADR, `proposed`: the tests AI changes or removes, from #2666's list, with its site link | forced (ADR-0011; `workflow.md`, Docs: the symlink and nav line) | `agent_docs/adr/<next>-ai-test-changes.md`, `dev_docs/adr/`, `zensical.toml` | the user's decision on its escalation and the label on the PR | #2666 |
+| #2669 | `rumi_brep::query::turns(&Brep, LoopId)`: the whole periods a loop's pcurves travel in each closed direction | one helper beside `surface_periods` because the builder, checker, mass, query and mesher need one answer (#2081 was two); considered a flag stored on `Loop`, a second source of truth | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::turns_counts_whole_periods` | #2667 |
+| #2670 | `widen_loop_closure` measures a turning loop's closing joint modulo its period | in the builder because a rim of several arcs may close by a period and a remainder, which the half-period skip (CR #1728) leaves unwidened; considered leaving it, which fails such a rim in `LoopClosure` (a single-edge rim needs nothing) | `crates/rumi-brep/src/builder.rs` | `builder::tests::a_turning_loops_remainder_widens_its_trims` | #2669 |
+| #2671 | `LoopClosure` accepts a period at the closing joint of a loop that turns by it, within the trims' `ParamTol` | at the closing joint only because `lift_loop` always puts the step there; considered AF's period at any one joint, which accepts a pcurve on the wrong branch mid-loop | `crates/rumi-validate/src/brep/trims.rs`, `crates/rumi-validate/README.md` | `trims::tests::{a_turning_loop_closes, a_period_gap_in_a_loop_that_does_not_turn_fails, a_loop_that_turns_twice_fails}` | #2669 |
+| #2672 | `mass` joins two opposite turning loops by a there-and-back segment; any other count is `Failed` | AF's term because it is independent of the path, so holes need nothing and it reproduced today's seam trims; considered virtual trims, which every reader of `Loop::trims` would see | `crates/rumi-brep/src/mass.rs`, `crates/rumi-brep/README.md` | `mass::tests::{a_seam_free_cylinder_matches_closed_form, turning_loops_that_do_not_pair_are_failed}` | #2669 |
+| #2673 | `Region` joins the two turning loops into one closed polygon; holes keep the every-period test | a joined polygon because `contains` already tiles it by periods; considered a ray count against the rims, a second predicate | `crates/rumi-brep/src/query.rs`, `crates/rumi-brep/README.md` | `query::tests::{seam_free_cylinder_answers, seam_free_sphere_answers, a_hole_across_the_closing_line_is_outside}` | #2669 |
+| #2674 | `EdgeCache` holds a face's cut: keyed by `FaceId`, its end nodes and `(u, v)` fixed on first use and never recomputed, sampled (default and sized) and split like a seam edge, its splits in `SplitReport` | in the cache because step 6's rounds find and split a piece there and ADR-0050's seam piece is the same case; considered splitting inside the face with no cache change, which makes a second split rule mid-refinement | `crates/rumi-mesh-surf/src/edges.rs`, `crates/rumi-mesh-surf/src/lib.rs` | `edges::tests::{a_cut_is_sampled_once_and_shared, a_cut_piece_splits_at_its_midpoint, a_cut_survives_a_rim_split}`, `tests::a_cut_split_is_reported_and_its_face_redone` | #2667 |
+| #2675 | The mesher cuts a face with two turning loops, from the first rim's first point to the nearest point of the second; the uv box, scale and hole seeds come from the joined ring; a line that crosses a hole (at its period in the strip, `orient2d` through `rumi-predicates`) moves to the next start, and none left is `Failed` | from the first rim's first point because today's seam runs there; considered the shortest line over all pairs, which moves every mesh. `orient2d` before any node is made because `can_add_constraint` answers after the cut is in the CDT | `crates/rumi-mesh-surf/src/face.rs`, `crates/rumi-mesh-surf/README.md` | `face::tests::{a_seam_free_cylinder_meshes, a_sized_seam_free_cylinder_meshes, the_cut_moves_off_a_hole, a_face_with_no_free_cut_is_failed}` | #2673, #2674 |
+| #2676 | `SolidSummary::turns`; the count assertions of `fixtures.rs`, `coverage.rs` and `corpus.rs`' scorer become `edges + turns` (0 until the reader switches) | a field because the Summary is the spec's comparison rule and each assertion then shows the change; considered a test-only helper, which leaves the scorer and `Summary` disagreeing | `crates/rumi-step/src/summary.rs`, `crates/rumi-step/README.md` (+ #2668's tests) | `summary::tests::turns_counts_a_seam_free_face` | #2668, #2669 |
+| #2677 | O1 to O4 (cylinders) and O6 acceptance tests, skipped; areas recorded at `cc6a3c00` | forced (`workflow.md`, TDD) | `crates/rumi-step/tests/seam_free.rs`, `crates/rumi-mesh-surf/tests/seam_free.rs` | the tests (ignored) | #2676 |
+| #2678 | `read` gives a cylinder face no seam: an edge used twice in the face in opposite senses is dropped, the rest relinked end vertex to start vertex, `lift_loop` returns its turns, the rims pair or the surface is `Unsupported`; rims at one height still name the `ADVANCED_FACE` (the swap) | by the turn sum because it decides what `two_circles`, `band_beside_circle`, `about_axis` and `full_turn` guess from samples; considered dropping the seam after `synthesise_seam`, which keeps the rules the row removes | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/src/pcurve.rs`, `crates/rumi-step/README.md` (+ #2668's tests) | `topology::tests::{a_seamed_bound_relinks_into_its_rims, a_bound_that_starts_mid_rim_relinks, unpaired_rims_are_unsupported}` | #2670, #2671, #2672, #2675, #2677 |
+| #2679 | `fixtures/step/cut_hole.py` writes `cut_hole.step` (a radial hole over the seam, and the same hole clear of it) with its oracle and mass records; one `BASE_RESIDUAL` row per solid | a Gmsh `occ` script as the other fixtures because OCCT then splits the seam and the hole's edges itself; considered hand-written STEP, which has no OCCT record. After the reader because the read-all tests pick the file up | `fixtures/step/cut_hole.*`, `fixtures/README.md`, `crates/rumi-step/tests/curve_free.rs` | `no_mass_residual_rises`, `a_hole_across_the_cut_is_meshed` (run ignored) | #2678 |
+| #2680 | Unskip M1's acceptance tests; `check-immutable.sh`'s hits compared with the ADR | forced (`workflow.md`, TDD) | the two `seam_free.rs` | all green | all above |
+
+### M2: cones, tori and poles; the seam rules gone GitHub: `P2664 M2: Seam-free cones, tori and poles`
+
+Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every analytic face and `boss_meshes ... ok`; a render of
+`boss.step`; `awk` over `topology.rs` for E3-06's gone list, printing nothing; the scoreboard, 32 of 32; ADR-0042. Proves: O1 to O5, O7.
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| #2681 | M2's acceptance tests, skipped (`boss_meshes` and #2064 included) | forced (`workflow.md`, TDD) | the two `seam_free.rs` | the tests (ignored) | #2680 |
+| #2682 | The mesher takes a loop of one `Singular` trim: its vertex gets a node and the cut runs rim to pole or pole to pole | a node per pole vertex in `mesh` because no edge reaches it now; considered a degenerate edge, which the counts would see | `crates/rumi-mesh-surf/src/lib.rs`, `crates/rumi-mesh-surf/src/face.rs` | `face::tests::a_pole_loop_meshes` | #2681 |
+| #2683 | The sized chart takes a rim and a one-trim pole loop with no seam (test-only unless #2666 found a red) | a test first because the chart draws no cut and one pole point adds no constraint (`chart.rs:306`); considered cutting in the chart, a constraint it does not need | `crates/rumi-mesh-surf/src/chart.rs` | `chart::tests::a_cap_with_no_seam_meshes_in_the_chart` | #2682 |
+| #2684 | `read` gives a cone band no seam, off-circle rims lifted; what it orphans goes, with #2668's tests | the cylinder's path because a cone's rims turn alike; considered the fitted branch for an off-circle rim, the exception ADR-0042 promised to remove | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::an_off_circle_cone_rim_is_lifted` | #2681 |
+| #2685 | `read` gives a torus band no seam, its tube range from the rim that turns with the face to the one against it (#1648); what it orphans goes, with #2668's tests | from the rims' direction because it says which side the face is past half the tube too; considered the circular mean, which flips for two rims (#1734) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::a_torus_band_past_half_the_tube_reads` | #2684 |
+| #2686 | `read` gives the whole sphere two one-trim pole loops and no meridian (#2503) | AF's form because the checkers accept it; considered one loop of two poles, which no contour closes | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::the_whole_sphere_has_no_edge` | #2683 |
+| #2687 | `read` gives a cap or apex face no seam: a turning rim of any shape and a one-trim pole loop (#1745); what it orphans goes, with #2668's tests | by the rim's turn because it says the pole is inside; considered `about_axis`, which refuses an oblique rim | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | `topology::tests::{an_oblique_apex_rim_reads, a_cap_has_a_rim_and_a_pole_loop}` | #2685, #2686 |
+| #2688 | `plan_split` and what it calls kept or deleted, as the user answered on #2667 | forced (the answer on #2667; O7's list) | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md` | the suites, and one genuine new test of kept code if it deletes (papercut 2026-11-29) | #2687 |
+| #2689 | `11-quirks.md` gets what the row learned; ADR-0042's question 3 rewritten as built, accepted on the user's answer | forced (the row's exit: ADR-0042 accepted) | `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md`, `agent_docs/knowledge/11-quirks.md` | the user's decision (a measurement) | #2688 |
+| #2690 | The end-of-row scoreboard in Facts: `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-step --test corpus -- --nocapture` prints 32 of 32 `Matched`, 1 OCCT-refused, under `edges + turns` | forced (the row's exit; R5's command) | `agent_docs/roadmap.md` | the print (a measurement) | #2688 |
+| #2691 | Unskip M2's acceptance tests; `check-immutable.sh`'s hits compared with the ADR | forced (`workflow.md`, TDD) | the two `seam_free.rs` | all green | all above |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| A file's counts break AF's rule (two-piece seams, rim splits) | the row's kill signal | #2665 measures first; a break is the kill row's escalation before any code |
+| The cut moves when a neighbour splits a rim | the sized mesher runs to its round cap | #2674 fixes the cut on first use |
+| A `rumi-mesh-tet` figure moves | an ADR-0011 change beside AK | #2666 runs `recovery.rs`; #2668 names it; `r6.rs` re-run by whoever merges second |
+
+## Change log
+
+- 2026-12-01 headless: scope is row AI's exit, in two milestones and 27 items; every kind of face but the B-spline and the both-ways torus (row: Choose, add or reorder rows).
+- 2026-12-01 headless: cap and apex faces are full-turn faces and go seam-free too, where AF kept their seam (row: Choose, add or reorder rows; the exit says each full-turn face).
+- 2026-12-01 headless: the conflict between the exit's count rule and "the seam rules gone" (`plan_split`) is put to the user on the spec item, not decided here (row: deviating from this roadmap, user).
+- 2026-12-01 headless: the critic (fable) applied: the count probe before the rebase, a count break as the kill row's escalation, the hole across the cut in M1, deletions with the kind that orphans them, the cut fixed on first use, the joined ring's box, `lib.rs`, READMEs, `CONVENTIONS.md` and `curve_free.rs` in Files, the scoreboard at M1 too, M3 folded into M2 (row: Choose, add or reorder rows).
+- 2026-12-01 headless: contested Approach cells decided for the draft's shape: the cut in `EdgeCache` (critic: split inside its own face; kept because step 6 has one split rule and ADR-0050's seam piece is the same case), the crossing test by `orient2d` (critic: `can_add_constraint`; kept because it answers before nodes exist), `SolidSummary::turns` (critic: a test helper; kept because the scorer and `Summary` must agree) (row: Choose, add or reorder rows).
