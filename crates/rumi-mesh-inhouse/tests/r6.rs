@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE};
-use rumi_core::units::{Length, Point3};
+use rumi_core::units::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
+use rumi_mesh::vtk::write_vtk_cells;
 use rumi_mesh_inhouse::{Spec, mesh_solids};
 use rumi_mesh_surf::{Params, Sizing, mesh};
 use rumi_step::StepModel;
@@ -159,6 +160,36 @@ fn passes_every_check(m: &VolumeMesh) {
     assert!(min > R6_MIN_DIHEDRAL_DEG, "minimum dihedral {min} degrees");
 }
 
+/// Prints, for each region of `m`, its node count, tet count and minimum dihedral (degrees): the demo table.
+fn print_regions(label: &str, m: &VolumeMesh) {
+    let regions: BTreeSet<&str> = m.regions.iter().map(String::as_str).collect();
+    for region in regions {
+        let tets: Vec<[usize; 4]> = m
+            .tets
+            .iter()
+            .zip(&m.regions)
+            .filter(|(_, r)| *r == region)
+            .map(|(t, _)| *t)
+            .collect();
+        let nodes: BTreeSet<usize> = tets.iter().flatten().copied().collect();
+        let only = VolumeMesh {
+            nodes: m.nodes.clone(),
+            regions: vec![region.to_string(); tets.len()],
+            tets,
+            ..VolumeMesh::default()
+        };
+        let min = only
+            .validate()
+            .min_dihedral()
+            .map_or(f64::NAN, |d| d.radians().to_degrees());
+        println!(
+            "{label} region {region}: {} nodes, {} tets, min dihedral {min:.2} deg",
+            nodes.len(),
+            only.tets.len()
+        );
+    }
+}
+
 /// Given `two_slab.step` (metal under glass, touching on z = 30 mm) at 5 mm; when meshed in-house; then one mesh
 /// with regions `metal` and `glass`, the z = 30 face is interior (no boundary triangle on it), its triangles
 /// are faces of one tet of each region over the same node ids, and every `Check::ALL` passes.
@@ -231,6 +262,8 @@ fn two_slabs_share_their_face() {
     };
     assert_eq!(of("metal"), of("glass"));
     passes_every_check(&m);
+    print_regions("two_slabs", &m);
+    println!("two_slabs shared triangles metal/glass: {}", shared.len());
 }
 
 /// The in-house mesh of the triplet (1 mm), built once and shared by O4 and O5.
@@ -244,6 +277,27 @@ fn triplet_mesh() -> &'static VolumeMesh {
         };
         mesh_solids(&model, &spec).expect("the triplet mesh")
     })
+}
+
+/// Writes `target/inhouse/triplet.vtk` (the workspace target directory) with cell data `region`, the index of
+/// the tet's region among the sorted regions.
+fn write_triplet_vtk(m: &VolumeMesh) {
+    let sorted: BTreeSet<&str> = m.regions.iter().map(String::as_str).collect();
+    let index: BTreeMap<&str, usize> = sorted
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| (r, i))
+        .collect();
+    let region: Vec<Ratio> = m
+        .regions
+        .iter()
+        .map(|r| Ratio::new(index[r.as_str()] as f64))
+        .collect();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/inhouse");
+    std::fs::create_dir_all(&dir).expect("target/inhouse");
+    let path = dir.join("triplet.vtk");
+    std::fs::write(&path, write_vtk_cells(m, &[("region", &region)])).expect("triplet.vtk");
+    println!("triplet wrote {}", path.display());
 }
 
 /// Given `triplet.step` (1 mm); when meshed in-house; then one mesh with regions `barrel`, `lens1`, `lens2`,
@@ -261,9 +315,11 @@ fn triplet_assembly_meets_r6() {
         BTreeSet::from(["barrel", "lens1", "lens2", "lens3"])
     );
     passes_every_check(m);
+    print_regions("triplet", m);
 
     let boundary = boundary_faces(m);
     let by_face = face_regions(m);
+    write_triplet_vtk(m);
     for lens in ["lens1", "lens2", "lens3"] {
         let bonded: Vec<_> = by_face
             .iter()
@@ -271,6 +327,7 @@ fn triplet_assembly_meets_r6() {
             .map(|(f, _)| f)
             .collect();
         assert!(!bonded.is_empty(), "{lens} shares no triangle with barrel");
+        println!("triplet shared triangles {lens}/barrel: {}", bonded.len());
         for f in bonded {
             assert!(
                 !boundary.contains(f),

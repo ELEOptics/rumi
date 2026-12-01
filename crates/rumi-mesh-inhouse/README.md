@@ -47,3 +47,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 ## Test
 
 `cargo test -p rumi-mesh-inhouse`
+
+Demo (plan 2470, M2): `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each
+region's nodes, tets and minimum dihedral and the shared triangles, and writes `target/inhouse/triplet.vtk`
+(cell data `region`).
