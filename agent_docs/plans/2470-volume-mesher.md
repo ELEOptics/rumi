@@ -306,6 +306,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 M2 accepted as built and ADR-0052 accepted (user, [#2658])
 - 2026-12-01 headless: CR [#2659] accepted, [#2487]'s Files gain `crates/rumi-mesh-inhouse/Cargo.toml` (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 headless: CR [#2660] accepted, as work item [#2661] (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 #2663 (user): reject Backends are swappable at the mesh. every mesher returns a rumi-mesh VolumeMesh and a run id, and a solver depends on those, never on which mesher made them. MeshRequest.mesher picks the mesher (ADR-0005). Not yet met: structural_static and inspect read Gmsh runs only. A trait is added when a caller needs one.
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
