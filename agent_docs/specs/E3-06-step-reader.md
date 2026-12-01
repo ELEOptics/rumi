@@ -10,6 +10,7 @@
 - Amended: plan [#1914] ([#1915]): case F (a collapsed row looked for at all four ends of the domain; a `Singular` trim at a B-spline's collapsed row; the `u`-pole sample) and case G (the band rule for a closed B-spline band whose rims' vertices are off the closed direction's end); [#1795]'s sentence; the user approved it on [#1928] (`decision: approve`, 2026-11-10; ADR-0012)
 - Amended: plan [#2051] ([#2054]): the gap rule, from refusal to report: `read` refuses on no gap size, the tolerance is the flag threshold, a fitted loop that does not close widens an edge (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Amended: plan [#2278] ([#2280]): "Pcurves" (no fitted curve on an analytic face: the lifted kind on a periodic one, the exact image on a plane; the period by continuity and the integer test), the `SPHERICAL_SURFACE` row (`Surface::sphere`), "Poles, seams, the whole sphere" (the rules that stay, the rules gone, the `Pole` rule at the vertex's tolerance, [#1933]), the error order, the surface swap's refusal and [#2201]'s rows (spike [#2279]); the user approves it on [#2280] (ADR-0012)
+- Amended: the review of PR [#2298]: "Pcurves" (a torus's first tube period, by `tube_cut`; a loop with a pole at its closing joint too takes its side from the face's winding) and "Surface extent" (the box reaches each peak of a lifted trim between its samples); the user approved it in the review session, 2026-12-01 (ADR-0012)
 - Amended: plan [#2171] ([#2173]): the plane, cylinder, cone and torus rows build `Surface` analytic kinds in their own parameters; `SPHERICAL_SURFACE` stays on `sphere_patch` until row AH ([#2189]); "Poles, seams, the whole sphere" takes known rows for an analytic surface's poles and "Pcurves" fits an analytic surface's segment trims (spike [#2172]); the user approves it on [#2173] (ADR-0012)
 - Amended: plan [#2051] ([#2158]): the fitted-closure paragraph (every joint measured, the largest gap's edge widened; AD's flipped `ORIENTED_EDGE` is refused), "Edge-use repair" and the `BadParameter` row (a same-sense edge use no loop reversal fixes is refused), as M2 built them (CR [#2147]; ADR-0045); the user approves it on [#2158] (ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
@@ -366,8 +367,10 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
 
 1. **The period by continuity.** Each trim of a loop takes the whole periods that make it start where the previous
    trim ends (within the two trims' `ParamTol`); the first trim of a loop takes the periods that put its start nearest
-   the loop's anchor `u0` (the period cut's anchor, kept). The count changes only where the raw inversion crosses the
-   cut. A hole loop takes the copy nearest the outer loop's `(u, v)` bounding-box centre, as before.
+   the loop's anchor `u0` (the period cut's anchor, kept). On a torus the first trim's tube angle `v` likewise takes
+   the period nearest `tube_cut - pi`, the middle of the face's tube range `(tube_cut - 2 pi, tube_cut]`, so every
+   bound of a face (an inner loop too) lands in one tube period and the box stays under a tube turn (PR [#2298]). The
+   count changes only where the raw inversion crosses the cut. A hole loop takes the copy nearest the outer loop's `(u, v)` bounding-box centre, as before.
 2. **The integer test.** The loop of a file (the bounds as the file gives them, before any seam is synthesised) is
    summed per closed direction: the sum of its trims' lifted shifts, in whole periods. A closed loop sums to an
    integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is the one a seam rule cuts, row AI's; the spike measured
@@ -383,7 +386,10 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
    minus the first trim's start, rounded) are taken back at the first pole: the trims after it are lifted again that
    many turns back, from where the first of them started. A meridian a half turn (within `POLE_TIE`) from the one
    before the pole is a tie for continuity, and the side that runs the loop counter-clockwise in `(u, v)` (clockwise
-   for a reversed face) is taken. `insert_pole_trims` then puts the `Singular` trim across the step; it is inserted
+   for a reversed face) is taken. That side is taken too, whatever the angle between the two meridians, when the
+   loop's closing joint is a pole's as well (a lune between two meridians, which is wider than a half turn as often
+   as not): only the poles join its two sides, so continuity says nothing and the rounded turns are the nearer side
+   only (PR [#2298]). `insert_pole_trims` then puts the `Singular` trim across the step; it is inserted
    after and is no part of the summed changes.
    The remainder is widened as the fitted closure is (Error order (c), ADR-0045), so `read_healed` never raises
    `LoopNotClosed` for it. The built loop (after seam
@@ -435,7 +441,8 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
 - the apex end rule and the partial-turn generator rule (the apex cone's and the generator's special pcurves);
 - `classify`'s call from `periodic_trims` (the function stays for `synthesised_off_analytic`);
 - the torus fillet's tube-cut rule as a rule on trims (the lift's continuity replaces it; `set_tube_cut`'s placing of
-  the box stays: without it `read` refuses `boss` and 16 NIST files);
+  the box stays: without it `read` refuses `boss` and 16 NIST files; it also gives each bound its first tube period,
+  "Pcurves" 1);
 - case A's pole sampling on an analytic face (the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind" is the lifted kind's own);
 - the sphere's seam fit (`whole_sphere`'s fitted seam, [#2189]);
 - their inline tests: `topology::tests::{circle_rim_classifies_horizontal, concave_fillet_face_reads_across_the_tube_cut,
@@ -454,7 +461,7 @@ lifted trim (`stc_07` +6%, `ftc_07_ap242-e2` +2%, `ctc_05_ap203` +2%, `ftc_10_ap
 
 A surface is built once per `SURFACE` instance and shared by its faces (one `SurfaceId`). The analytic constructors and `Surface::{plane, cylinder, cone, sphere, torus}`
 take the full revolution for the periodic direction; the other range is the smallest that contains every point of
-every pcurve on it (a lifted trim's anchors and its 65 samples, set once the face's loops are built) (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
+every pcurve on it (a lifted trim's anchors, its 65 samples and each peak of its `v` between two samples, found by golden-section search (PR [#2298]: an oblique rim's top is at no sample), set once the face's loops are built) (plane: the bounding box of the loop vertices and edge samples, enlarged by 1 unit of
 length so a pcurve never sits on the patch edge by accident; cylinder and cone: the height range of the samples;
 sphere: `[-pi/2, pi/2]`). The extent is a modelling choice with no effect on the model's geometry: trims bound the face.
 
@@ -678,6 +685,7 @@ Gmsh path to `rumi-step`.
 [#2293]: https://github.com/ELEOptics/rumi/issues/2293
 [#2292]: https://github.com/ELEOptics/rumi/issues/2292
 [#2280]: https://github.com/ELEOptics/rumi/issues/2280
+[#2298]: https://github.com/ELEOptics/rumi/pull/2298
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
 [#2201]: https://github.com/ELEOptics/rumi/issues/2201
 [#1994]: https://github.com/ELEOptics/rumi/issues/1994
