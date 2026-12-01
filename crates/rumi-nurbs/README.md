@@ -9,11 +9,16 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 ## Key types
 - `Curve2D`, `Curve3D`, `Surface`: built only through `new`, which checks degree, knots, control points and
   weights (`CONVENTIONS.md`, NURBS and surfaces). A value that exists passes every check.
+- `Curve3D::{knots, control_points, weights}`: read-only, as `Curve3D::new` takes them, so `new` rebuilds an equal curve.
 - `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
 - `Curve2D::{evaluate, derivatives}`, same for `Curve3D`: point and derivatives `0..=order`, order at most 2, above that
   `NotImplemented` (A3.2, A4.2), one routine in `src/curve.rs` for 2D, 3D, rational or not. A parameter outside the domain is an error.
 - `Surface::{evaluate, partials}`: the point and `[S, S_u, S_v, S_uu, S_uv, S_vv]` (prefix for order 0, 1, 2; above that
   `NotImplemented`), one routine in `src/surface.rs` for rational or not (A3.6, A4.4). A parameter outside the domain is an error.
+- `Curve2D::new_lifted(edge, sub_domain, reversed, analytic, periods, anchors, pole_radius)` (`src/lifted.rs`, spec E1-06 Pcurve row): a pcurve that is the
+  closed-form inversion of a 3D edge onto a cylinder, cone, sphere or torus, unwrapped against its anchors (`N >= 32`) plus whole
+  periods, a sample within `pole_radius` of the axis keeping its anchor's angle; `s` is linear in the edge parameter over `sub_domain`, `degree` 1, `spans` the edge's spans inside it, `derivatives` by the
+  chain rule (order 2 by difference). `Curve2D::lifted()` returns the parts (`Lifted`), `None` for a B-spline.
 - `Curve2D::spans`, `Curve3D::spans`, `Surface::spans` (per direction): the distinct knots of the domain, ends included, as `Param`;
   span `i` is `spans[i]..spans[i + 1]`. The box, the inside test and the quadrature sample per span.
 - `Frame`, `circle_arc_3d`, `ellipse_arc_3d` (eccentric angle, two radii), `circle_arc_2d`, `cylinder_patch`, `cone_patch` (radius 0 allowed while the range stays short of the apex), `apex_cone_patch` (apex on one row), `sphere_patch`, `torus_patch` (`src/analytic.rs`): exact rational

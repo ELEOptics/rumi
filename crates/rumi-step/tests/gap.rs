@@ -95,14 +95,7 @@ fn a_flipped_oriented_edge_is_flagged_by_its_loop_closure() {
         .err()
         .unwrap_or_else(|| panic!("the flipped copy must be refused"));
     assert!(
-        matches!(
-            &e,
-            rumi_step::Error::BadParameter {
-                id: 80,
-                entity: "EDGE_CURVE",
-                ..
-            }
-        ),
+        matches!(&e, rumi_step::Error::LoopNotClosed { .. }),
         "{e:?}"
     );
 }

@@ -769,7 +769,9 @@ impl<'a> FaceIntegrator<'a> {
         let c = self.brep.curve2d(t.curve);
         let (a, z) = (t.domain.0.value(), t.domain.1.value());
         let (p, q) = self.degrees;
-        let rule = rule_for((c.degree() * (3 * p + 3 * q)).div_ceil(2) + EXTRA_POINTS);
+        // A lifted pcurve answers its placeholder's degree 1: its rule is sized by the edge it inverts.
+        let degree = c.lifted().map_or(c.degree(), |l| l.edge.degree());
+        let rule = rule_for((degree * (3 * p + 3 * q)).div_ceil(2) + EXTRA_POINTS);
         let slack = t.tolerance.map(|tol| tol.param().value());
         let mut acc = [0.0; COMPONENTS];
         for w in self.cuts(c, a, z, shift)?.windows(2) {

@@ -200,12 +200,45 @@ The hexagonal prism of `surf.py`'s `build_hex` (plan #2351, M1, O1): the hexagon
 Committed `hex_prism.step`: SHA-256 `bbf7f485df331f65c36f39bf19f334ea4eb6093d09cdb66b27b5e82469817d22`.
 `hex_prism.oracle.json` and `hex_prism.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
+### `step/defects/`
+
+Files with one seeded defect, in a subdirectory so that the globs over `fixtures/step/*.step` do not read them.
+
+`surface_swap.step`, from `fixtures/step/defects/`:
+
+```sh
+python3 surface_swap.py
+```
+
+`nist/nist_ftc_11_asme1_rb.stp` with the plane face #115's surface reference set to the cylinder #72, its neighbour across edge #80 (plan #2278, O4; the first defect of plan #1994's `seed.py`). The face keeps its loops and every edge keeps its curve and vertices, so the 3D gap is zero. The script reads the NIST file and replaces one line, so a regenerated file is identical byte for byte. No Gmsh needed.
+Committed `surface_swap.step`: SHA-256 `7051e4d712874b9b2e9e38a581fee91b784e9b924feec7a17ce7c2081037c915`.
+
+### `step/review-2298/`
+
+Four valid solids for `crates/rumi-step/tests/review_2298.rs` (the review of PR #2298), in a subdirectory so that the
+globs over `fixtures/step/*.step` do not read them; they have no `.oracle.json` or `.mass.json`, the tests compare
+against closed forms. All four, from `fixtures/step/review-2298/`, the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python make.py
+```
+
+- `wedge.step`: a sphere of radius 5 mm with a 90 degree wedge removed, so its spherical face is a 270 degree lune
+  between two meridians that meet at both poles. SHA-256 `6c53b3e4855eb6b1777f02179871f2b60981c8d6d79609e02f3d10e1dd7217d2`.
+- `groove_above.step`, `groove_below.step`: a cylinder of radius 10 mm with a ring groove (a torus of major radius
+  10.5 mm, minor 1 mm) and a radial hole of radius 0.25 mm drilled into the groove 0.5 mm above or below its bottom,
+  so the groove is one torus face across tube angle pi with an inner loop. SHA-256
+  `727533905e53b96d069a0fa04cfe4b969153145a1081ad818cf1c15541986457` and
+  `aec1d5c2978562f56e86e31c9fb18c2489db306845bcb0d6c2df3d0cf5e1a2b5`.
+- `oblique.step`: a cylinder of radius 10 mm cut by a 45 degree plane whose normal's azimuth is 0.3 rad, so the wall's
+  upper rim is an ellipse whose top is off the seam. SHA-256 `3cc086ee20693275032a23ae85d0bc353c76f2e1cf44e48758d5318aaca4b3e7`.
+
+The FILE_NAME timestamp is pinned, so the files regenerate byte for byte.
+
 ### `step/nist/`
 
 Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each with `<stem>.oracle.json` and
-`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example
-record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203
-geometry only/` directory.
+`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203 geometry only/` directory.
 
 | File | What | Source | Terms |
 | -- | -- | -- | -- |

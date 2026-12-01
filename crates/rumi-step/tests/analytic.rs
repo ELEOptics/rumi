@@ -1,6 +1,6 @@
 // oracle: spec ISO 10303-42 entity names (each face's surface read by reference from the file); fixture ADR-0042's census table
 //! Plan #2171 M1 acceptance test (O3): plane and cylinder faces read to their own surfaces; sphere faces
-//! stay on today's patch until row AH (#2189).
+//! read to `Surface::sphere` from plan #2278 M2 (ADR-0047).
 //!
 //! The expected counts come from the file, not from the reader: the `ADVANCED_FACE`s reachable from each
 //! `MANIFOLD_SOLID_BREP` the reader returned, each classified by the entity its `face_geometry` references. The
@@ -137,8 +137,7 @@ fn split(c: &Census) -> (usize, usize, usize) {
 }
 
 /// O3 (plane, cylinder): per file, the faces on `Surface::plane` and `Surface::cylinder` equal the file's
-/// `PLANE` and `CYLINDRICAL_SURFACE` faces, and no `SPHERICAL_SURFACE` face is on `Surface::sphere` (it stays on
-/// its patch). The NIST files' totals (1277 faces reachable from their solids, 1247 analytic, 30 B-spline; the file has
+/// `PLANE` and `CYLINDRICAL_SURFACE` faces, and every `SPHERICAL_SURFACE` face is on `Surface::sphere`. The NIST files' totals (1277 faces reachable from their solids, 1247 analytic, 30 B-spline; the file has
 /// 1278 `ADVANCED_FACE`s, one of `nist_ctc_05_asme1_rd.stp`'s in no solid) and the Cooke's (26, 18, 8) are the
 /// census at the plan's base head.
 ///
@@ -169,8 +168,8 @@ fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
             );
             assert_eq!(
                 n(&got, "sphere"),
-                0,
-                "{stem}: a sphere face stays on its patch until row AH"
+                n(&want, "SPHERICAL_SURFACE"),
+                "{stem}: sphere faces"
             );
             assert_eq!(
                 want.values().sum::<usize>(),
@@ -189,8 +188,8 @@ fn plane_and_cylinder_faces_read_to_their_own_surfaces() {
 }
 
 /// O3 (all five): per file, the faces on `Surface::plane`, `cylinder`, `cone` and `torus` equal the file's
-/// `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` and `TOROIDAL_SURFACE` faces, no sphere face is on
-/// `Surface::sphere`, and every other face (the sphere faces and the B-spline surfaces) is on a patch. Totals as
+/// `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE` and `TOROIDAL_SURFACE` faces, the sphere faces are on
+/// `Surface::sphere`, and every other face (the B-spline surfaces) is on a patch. Totals as
 /// in the plane and cylinder test.
 ///
 /// oracle: spec ISO 10303-42 entity names read by reference from each file; fixture ADR-0042's census table
@@ -226,10 +225,11 @@ fn every_analytic_face_reads_to_its_own_surface() {
             }
             assert_eq!(
                 n(&got, "sphere"),
-                0,
-                "{stem}: a sphere face stays on its patch until row AH"
+                n(&want, "SPHERICAL_SURFACE"),
+                "{stem}: sphere faces"
             );
-            let on_own: usize = kinds.iter().map(|(_, e)| n(&want, e)).sum();
+            let on_own: usize = kinds.iter().map(|(_, e)| n(&want, e)).sum::<usize>()
+                + n(&want, "SPHERICAL_SURFACE");
             assert_eq!(
                 n(&got, "patch"),
                 want.values().sum::<usize>() - on_own,
