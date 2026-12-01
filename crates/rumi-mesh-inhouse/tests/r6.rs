@@ -733,7 +733,6 @@ fn exact_mass(stem: &str, tag: u64) -> (f64, f64) {
 /// the sag bound, #2445).
 /// oracle: reference Gmsh 4.15.2 (live, and doc 14's 12.8 degrees for Cooke Lens 1); fixture `mass.json` (OCCT)
 #[test]
-#[ignore = "#2491: unskip once ADR-0005's verdict is written"]
 fn inhouse_against_gmsh() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_against_gmsh");
     let _ = std::fs::remove_dir_all(&root);

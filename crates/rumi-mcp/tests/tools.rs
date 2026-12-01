@@ -589,7 +589,6 @@ const PRISM_TEMPERATURE_K: f64 = 1e-6;
 /// upstream is the in-house mesh run.
 /// oracle: closed-form 1D conduction (a linear field is exact on Tet4)
 #[test]
-#[ignore = "#2491: unskip once thermal_steady is wired to the in-house mesher (#2489)"]
 fn inhouse_thermal_of_the_hex_prism() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_thermal_of_the_hex_prism");
     let _ = std::fs::remove_dir_all(&runs);
