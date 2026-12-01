@@ -28,7 +28,7 @@ subprocesses exchanging files.
  rumi-thermal     rumi-structural            solvers; fields out on tagged faces/elements
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
- rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, temporary)   rumi-mesh-inhouse (STEP to Tet4, replaces it)
+ rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, default and fallback)   rumi-mesh-inhouse (STEP to Tet4, `mesher: inhouse`)
  rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
@@ -57,6 +57,8 @@ STEP + materials + loads + BCs
   → rumi-step → rumi-brep model, faces tagged
   → rumi-mesh-surf → watertight surface mesh, face tags preserved
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
+    (the in-house path, `rumi-mesh-inhouse`, calls these two crates and adds the assembly overlay; its untagged faces
+    are `brep:<i>`, or `brep:<k>:<i>` in an assembly, and it names no `opt:` tag; Gmsh is the default and the fallback)
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
                      and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json)
