@@ -94,7 +94,7 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
-    /// `gmsh` (default) or `inhouse`. `thermal_steady` supports `gmsh` only.
+    /// `gmsh` (default) or `inhouse`.
     #[serde(default)]
     mesher: MesherDto,
 }
@@ -488,7 +488,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
-    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`, in-house not wired).
+    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
     for c in &req.convection {
         if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
             return Err(err(
@@ -512,12 +512,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         ));
     }
     let spec = req.mesh.spec()?;
-    if req.mesh.mesher == MesherDto::Inhouse {
-        return Err(err(
-            "not_implemented",
-            "thermal_steady meshes with gmsh only; the in-house mesher is not wired to it yet",
-        ));
-    }
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -542,15 +536,34 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let q = req.heat_generation_w_per_m3;
     let step = req.mesh.step()?;
-    let id = rumi_thermal::run_steady_meshed(
-        step,
-        &spec,
-        &fixed,
-        &convection,
-        &k,
-        HeatGeneration::new(q),
-        runs_root,
-    )
+    let id = match req.mesh.mesher {
+        MesherDto::Gmsh => rumi_thermal::run_steady_meshed(
+            step,
+            &spec,
+            &fixed,
+            &convection,
+            &k,
+            HeatGeneration::new(q),
+            runs_root,
+        ),
+        MesherDto::Inhouse => {
+            let inhouse = rumi_mesh_inhouse::Spec {
+                max_edge: spec.size,
+                import_tolerance: spec.boolean_tolerance,
+            };
+            let (mesh_run, mesh) = rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root)
+                .map_err(|e| core_error(&e))?;
+            rumi_thermal::run_steady_on_mesh(
+                &mesh,
+                &mesh_run.id,
+                &fixed,
+                &convection,
+                &k,
+                HeatGeneration::new(q),
+                runs_root,
+            )
+        }
+    }
     .map_err(|e| core_error(&e))?;
     let run_id = id.as_str().to_string();
     Ok(ToolOutput {
@@ -751,7 +764,7 @@ mod tests {
     }
 
     /// Given an in-house `thermal_steady` whose convection names `gmsh:1`; when called; then `invalid_request`
-    /// naming it and the accepted forms, before the `not_implemented` of the thermal path.
+    /// naming it and the accepted forms, before any mesh is made.
     /// oracle: property typed errors (roadmap `### AK`, finding 10)
     #[test]
     fn inhouse_thermal_refuses_gmsh_face() {
@@ -765,7 +778,7 @@ mod tests {
     }
 
     /// Given an in-house `thermal_steady` with `boolean_tolerance_mm`, or with `size_mm` -5; when called; then
-    /// `invalid_request` from the mesh fields, not the `not_implemented` of the thermal path.
+    /// `invalid_request` from the mesh fields, before any mesh is made.
     /// oracle: spec E8-01 `invalid_request` first
     #[test]
     fn inhouse_thermal_checks_mesh_fields_first() {
@@ -779,6 +792,22 @@ mod tests {
             let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
             assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
         }
+    }
+
+    /// Given an in-house `thermal_steady` and an in-house `mesh` of the same STEP path, which does not exist; when
+    /// both are called; then both fail with the same error kind, and it is not `not_implemented`.
+    /// oracle: spec E8-01 each core error maps to exactly one kind, whichever tool meets it
+    #[test]
+    fn inhouse_thermal_of_a_missing_step_fails_like_inhouse_mesh() {
+        let mesh = r#"{"step_path": "/nonexistent/a.step", "size_mm": 5.0, "mesher": "inhouse"}"#;
+        let root = Path::new("/nonexistent-runs");
+        let meshed = super::mesh(mesh, root).unwrap_err();
+        let req = format!(
+            r#"{{"mesh": {mesh}, "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+        );
+        let thermal = thermal_steady(&req, root).unwrap_err();
+        assert_ne!(thermal.kind, "not_implemented", "{}", thermal.detail);
+        assert_eq!(thermal.kind, meshed.kind, "{}", thermal.detail);
     }
 
     /// Given an in-house `thermal_steady` with `order: quadratic` and convection face `gmsh:1`, and one with
