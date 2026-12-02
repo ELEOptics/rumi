@@ -1,7 +1,7 @@
-# Plan #2746: Boundary recovery 2
+# Plan [#2746]: Boundary recovery 2
 
 Status: approved 2026-12-02
-Branch: `plan/2746-boundary-recovery-2` PR: #2754 Depends on: none Roadmap: `agent_docs/roadmap.md`, row Boundary-recovery-2
+Branch: `plan/2746-boundary-recovery-2` PR: [#2754] Depends on: none Roadmap: `agent_docs/roadmap.md`, row Boundary-recovery-2
 Course check: none — one milestone; the membership item's stop condition (O1 3 of 3, O3 11 of 11) is the first test of production code against the spike. Switch signals: O1 or O3 below 3 of 3 or 11 of 11 with all three parts in; any other `rumi-mesh-tet` test or `r6.rs` red; O3 passes on main with the fix off (kill clause 2); the fix passes fewer of the 11 rotated-STEP settings than main (the spike)
 
 ## Problem
@@ -104,6 +104,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 round 2 (user): the spike gives a verdict, the plan ships the solid 4 fix regardless, a tilted fix joins only by a CR; the spike measures both the rotated surfaces and a rotated STEP.
 - 2026-12-02 critique (general-purpose, fable): 1 to 8, 10 to 16 accepted; 9 rejected in part: the exact-point half stays (the user chose it, round 1), the rotated-STEP half gains a stop rule. Finding 5 (the ADR-0007 exception) goes to the approval.
 - 2026-12-02 approved (user), the ADR-0007 exception of Decisions included.
+- 2026-12-02 spike [#2748] stop (user): go on with MSW. Its stop rule fired: on 6 rotated STEPs at the 11 settings MSW passes 41 of 66, main 42 (rot4 4 to 0, rot6 9 to 5); unrotated solid 4 main 8, MSW 11; exact Steiner points 27 of 66 on tilted input, so no CR for them. Record on [#2635]; the regression kept as backlog [#2766].
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
@@ -119,3 +120,13 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 [#2647]: https://github.com/ELEOptics/rumi/issues/2647
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2696]: https://github.com/ELEOptics/rumi/issues/2696
+[#2746]: https://github.com/ELEOptics/rumi/issues/2746
+[#2747]: https://github.com/ELEOptics/rumi/issues/2747
+[#2748]: https://github.com/ELEOptics/rumi/issues/2748
+[#2749]: https://github.com/ELEOptics/rumi/issues/2749
+[#2750]: https://github.com/ELEOptics/rumi/issues/2750
+[#2751]: https://github.com/ELEOptics/rumi/issues/2751
+[#2752]: https://github.com/ELEOptics/rumi/issues/2752
+[#2753]: https://github.com/ELEOptics/rumi/issues/2753
+[#2754]: https://github.com/ELEOptics/rumi/issues/2754
+[#2766]: https://github.com/ELEOptics/rumi/issues/2766
