@@ -128,7 +128,6 @@ fn bar_session() {
 /// `structural_static` run in turn; then each prints a run id, the inspect report's first line ends `no violation`, the
 /// thermal upstream is the mesh run, and `nodal.json` has u = αΔT·x at every node (closed form, R1).
 #[test]
-#[ignore = "#2725: structural_static refuses an in-house thermal run until #2727"]
 fn bar_session_inhouse() {
     let bar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar-inhouse");
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
