@@ -21,8 +21,10 @@ mod surface;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rumi_core::tolerance::DistTol;
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::SurfaceMesh;
+use rumi_mesh_surf::{Params, mesh};
 use rumi_mesh_tet::{Steiner, recover};
 use rumi_validate::Validate;
 
@@ -176,6 +178,61 @@ fn cooke_solids_recover_under_the_policy() {
 #[ignore = "#2635: recover runs away on this surface once plan #2278 is merged with main"]
 fn cooke_solid_4_recovers_under_the_policy() {
     recovers_solids("Cooke Triplet Barrel Demo", |k| k == 4);
+}
+
+/// Plan #2746 O1: `recover` on `s` with every `opt:` tag protected returns `Ok`, `validate` passes, the patch
+/// replay (`replay_patches`) accepts it, and a second call returns the same mesh.
+fn recovers_checked(name: &str, s: &SurfaceMesh) {
+    let protected: Vec<&str> = s
+        .boundary
+        .keys()
+        .map(String::as_str)
+        .filter(|t| t.starts_with("opt:"))
+        .collect();
+    let r = recover(s, &protected).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let report = r.mesh.validate();
+    assert!(report.is_pass(), "{name}: {:?}", report.violations());
+    let planar = SurfaceMesh {
+        nodes: r.mesh.nodes[..s.nodes.len()].to_vec(),
+        ..s.clone()
+    };
+    let (flipped, _) = apply_flips(&planar, &r.flips);
+    replay_patches(&planar, &flipped, &r.steiner, &r.mesh.boundary);
+    let again = recover(s, &protected).unwrap_or_else(|e| panic!("{name}, second call: {e}"));
+    assert_eq!(r.mesh, again.mesh, "{name}: a second call differs");
+    assert_eq!(
+        format!("{:?}", (&r.flips, &r.steiner)),
+        format!("{:?}", (&again.flips, &again.steiner)),
+        "{name}: a second call differs"
+    );
+    println!("{name}: {} Steiner points", r.steiner.len());
+}
+
+#[test]
+#[ignore = "#2753: recover ends in NoProgress on these three surfaces until plan #2746's fix (#1720) lands"]
+fn frozen_cooke_4_surfaces_recover() {
+    for chord in ["0.01", "0.0105", "0.011"] {
+        let name = format!("cooke4-{chord}");
+        recovers_checked(&name, &surface::read_dump(&name));
+    }
+}
+
+#[test]
+#[ignore = "#2753: recover ends in NoProgress at chord 0.01, 0.0105 and 0.011 until plan #2746's fix (#1720) lands"]
+fn cooke_solid_4_recovers_at_eleven_chords() {
+    let model = surface::read_model("Cooke Triplet Barrel Demo");
+    let brep = &model.solids[4].brep;
+    let solid = brep.solid_ids().next().unwrap();
+    for chord in [
+        0.005, 0.0075, 0.009, 0.0095, 0.01, 0.0105, 0.011, 0.0125, 0.015, 0.02, 0.03,
+    ] {
+        let params = Params {
+            chord: DistTol::new(Length::new(chord)),
+            ..Params::default()
+        };
+        let s = mesh(brep, solid, &params).unwrap_or_else(|e| panic!("chord {chord}: {e}"));
+        recovers_checked(&format!("chord {chord}"), &s);
+    }
 }
 
 fn pt(x: f64, y: f64, z: f64) -> Point3 {
