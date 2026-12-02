@@ -503,6 +503,29 @@ fn structural_on_a_mesh_run_is_run_not_found() {
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
 
+/// Given the hex prism's in-house run with `tags.json` overwritten by a file whose counts disagree with `mesh.vtk`;
+/// when `inspect` runs on it; then it is `io` (a damaged run is a file error), and the detail names `tags.json`
+/// (review M1 round 1, CR #2738).
+/// oracle: spec E8-01, the `io` row, "any other file error"
+#[test]
+fn inspect_of_an_inhouse_run_with_mismatched_tags_is_io() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_inhouse_mismatched_tags");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    std::fs::write(
+        runs.join(&meshed.run_id).join("tags.json"),
+        r#"{"regions":["x"],"boundary":{}}"#,
+    )
+    .expect("overwrite tags.json");
+
+    let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let err = call("inspect", &inspect.to_string(), &runs).expect_err("damaged run");
+    assert_eq!(err.kind, "io", "{}", err.detail);
+    assert!(err.detail.contains("tags.json"), "{}", err.detail);
+}
+
 /// Given the hex prism's in-house `mesh` run (5 mm); when `inspect` runs on its id; then the report's first line
 /// says `no violation`, the inspect run's upstream is the mesh run, and `quality.vtk` holds one `min_dihedral_rad`
 /// and one `aspect_ratio` per tet of the run's mesh (plan #2718 O2).

@@ -365,7 +365,7 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
                 "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
-                "io" => "io",
+                "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
                 "step" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
