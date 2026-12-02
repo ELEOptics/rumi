@@ -118,7 +118,7 @@ inspect run id, then a report whose first line says `no violation`; the mesh run
 | [#2723] | ADR-0055, `proposed`: the test this row changes (`structural_on_an_inhouse_run_is_run_not_found`, removed; its case held by O3 and `structural_on_an_inhouse_run_solves`), with its `dev_docs/adr/` symlink and `zensical.toml` nav line; its escalation asks for the decision and the `tests-changed-approved` label on the PR together | forced (ADR-0011; `workflow.md`, Docs: the symlink and nav line) | `agent_docs/adr/0055-al-test-change.md`, `dev_docs/adr/0055-al-test-change.md`, `zensical.toml` | the user's decision on its escalation and the label on the PR |  |
 | [#2724] | Unskip O1 and O2 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-mesh-inhouse/tests/run.rs`, `crates/rumi-mcp/tests/tools.rs` | O1, O2 green | all above |
 
-### M2: `structural_static` on an in-house run GitHub: `P2718 M2: Structural on the in-house mesh`
+### M2: `structural_static` on an in-house run ✅ done 2026-12-02 GitHub: `P2718 M2: Structural on the in-house mesh`
 
 Demo: `cargo test -p rumi-cli --test session bar_session_inhouse`: the guide's four steps on `bar.step` in-house with
 an empty `PATH`, `nodal.json`'s u = αΔT·x at every node. By hand: `rumi thermal_steady t.json --runs runs` with
@@ -174,6 +174,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-02 headless: backlog [#2760] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: backlog [#2761] fixed in the plan file: [#2726]'s oracle names the two-slab mesh its test uses (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: CR [#2764] accepted: [#2759]'s Files add `export.schema.json`, whose `faces` description `committed_schema_matches_type` ties to the doc comment; description only, the format unchanged, so no phos-core follow-up (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-02 headless: review M2 round 2: 0 blocking, nothing pulled in; its backlog finding (ADR-0018's `faces` row) filed as [#2765], left to the user because an ADR is theirs (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-02 headless: M2 accepted: O3's oracle is `closed-form` (u = αΔT·x), machine-checked by `bar_session_inhouse`, and M2 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
 
 [#226]: https://github.com/ELEOptics/rumi/issues/226
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
@@ -225,3 +227,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#2762]: https://github.com/ELEOptics/rumi/issues/2762
 [#2763]: https://github.com/ELEOptics/rumi/issues/2763
 [#2764]: https://github.com/ELEOptics/rumi/issues/2764
+[#2765]: https://github.com/ELEOptics/rumi/issues/2765
