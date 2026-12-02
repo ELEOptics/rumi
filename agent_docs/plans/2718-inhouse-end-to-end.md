@@ -162,6 +162,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-01 headless: review M1 round 2: CR [#2743] (spec E8-01's `io` row omits `Failed` `run`) accepted as [#2744], under the spec change the plan approves, as for [#2732] and [#2733] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 [#2745] (user): go
 - 2026-12-02 course check M1 planned (user, [#2745]): go. M1 accepted as built, with ADR-0055 (Verdict added); M2 starts as planned.
+- 2026-12-02 [#2755] (user): labelled
 
 [#226]: https://github.com/ELEOptics/rumi/issues/226
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
@@ -198,6 +199,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#2743]: https://github.com/ELEOptics/rumi/issues/2743
 [#2744]: https://github.com/ELEOptics/rumi/issues/2744
 [#2745]: https://github.com/ELEOptics/rumi/issues/2745
+[#2755]: https://github.com/ELEOptics/rumi/issues/2755
 [#563]: https://github.com/ELEOptics/rumi/issues/563
 [#645]: https://github.com/ELEOptics/rumi/issues/645
 [#646]: https://github.com/ELEOptics/rumi/issues/646
