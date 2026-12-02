@@ -5,9 +5,9 @@
 //! [`write_vtk`] writes point data: scalar `T_K` and vector `u_mm`, each when given. [`write_vtk_cells`]
 //! writes the same geometry with `CELL_DATA`: named per-tet scalars, each a `SCALARS <name> double 1` block.
 
-use rumi_core::{Length, Ratio, Temperature};
+use rumi_core::{Length, Point3, Ratio, Temperature};
 
-use crate::{SurfaceMesh, VolumeMesh};
+use crate::{Error, SurfaceMesh, VolumeMesh};
 
 /// Legacy VTK text of `mesh` with nodal `temperature` (`T_K`) and `displacement` (`u_mm`), each written
 /// when `Some`. Panics when a field's length is not the node count.
@@ -101,6 +101,101 @@ pub fn write_vtk_surface(mesh: &SurfaceMesh) -> String {
     s
 }
 
+/// The Tet4 geometry [`write_vtk`] wrote, back: POINTS (`str::parse::<f64>`, exact for what `{}` wrote),
+/// CELLS and CELL_TYPES. `regions`, `boundary` and the mid-edge tables are empty: the file has none. A cell
+/// type other than 10, a count that disagrees, a node index past the points, or a `POINT_DATA` or
+/// `CELL_DATA` block is [`Error::Parse`].
+pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
+    let bad = |what: String| Error::Parse { what };
+    let mut lines = text.lines();
+    let mut next = |want: &str| {
+        lines
+            .next()
+            .ok_or_else(|| bad(format!("vtk: missing {want}")))
+    };
+    let header = next("header")?;
+    if !header.starts_with("# vtk DataFile Version") {
+        return Err(bad(format!("vtk: header {header:?}")));
+    }
+    next("title")?;
+    if next("format")?.trim() != "ASCII" {
+        return Err(bad("vtk: not ASCII".into()));
+    }
+    if next("DATASET")?.trim() != "DATASET UNSTRUCTURED_GRID" {
+        return Err(bad("vtk: DATASET is not UNSTRUCTURED_GRID".into()));
+    }
+    let count = |line: &str, key: &str, tail: Option<&str>| -> Result<usize, Error> {
+        let mut w = line.split_whitespace();
+        let ok = w.next() == Some(key);
+        let n = w.next().and_then(|n| n.parse::<usize>().ok());
+        let t = w.next();
+        match (ok, n) {
+            (true, Some(n)) if tail.is_none() || t == tail => Ok(n),
+            _ => Err(bad(format!("vtk: expected {key} <count>, got {line:?}"))),
+        }
+    };
+    let n = count(next("POINTS")?, "POINTS", Some("double"))?;
+    let mut nodes = Vec::new();
+    for i in 0..n {
+        let line = next("a point")?;
+        let c: Vec<f64> = line
+            .split_whitespace()
+            .map(str::parse::<f64>)
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad(format!("vtk: point {i} {line:?}")))?;
+        let [x, y, z] = c[..] else {
+            return Err(bad(format!("vtk: point {i} has {} coordinates", c.len())));
+        };
+        nodes.push(Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        });
+    }
+    let line = next("CELLS")?;
+    let cells = count(line, "CELLS", None)?;
+    let size = line
+        .split_whitespace()
+        .nth(2)
+        .and_then(|s| s.parse::<usize>().ok());
+    if size != Some(5 * cells) {
+        return Err(bad(format!("vtk: CELLS size is not 5 per cell: {line:?}")));
+    }
+    let mut tets = Vec::new();
+    for i in 0..cells {
+        let line = next("a cell")?;
+        let c: Vec<usize> = line
+            .split_whitespace()
+            .map(str::parse::<usize>)
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad(format!("vtk: cell {i} {line:?}")))?;
+        let [4, a, b, c, d] = c[..] else {
+            return Err(bad(format!("vtk: cell {i} is not 4 nodes: {line:?}")));
+        };
+        if [a, b, c, d].iter().any(|&k| k >= n) {
+            return Err(bad(format!("vtk: cell {i} indexes past {n} points")));
+        }
+        tets.push([a, b, c, d]);
+    }
+    if count(next("CELL_TYPES")?, "CELL_TYPES", None)? != cells {
+        return Err(bad("vtk: CELL_TYPES count disagrees with CELLS".into()));
+    }
+    for i in 0..cells {
+        let line = next("a cell type")?;
+        if line.trim() != "10" {
+            return Err(bad(format!("vtk: cell {i} type {line:?}, want 10")));
+        }
+    }
+    if let Some(extra) = lines.find(|l| !l.trim().is_empty()) {
+        return Err(bad(format!("vtk: unexpected {extra:?} (no field data)")));
+    }
+    Ok(VolumeMesh {
+        nodes,
+        tets,
+        ..Default::default()
+    })
+}
+
 /// The header, points, cells and cell types shared by both writers.
 fn geometry(mesh: &VolumeMesh) -> String {
     use std::fmt::Write;
@@ -127,7 +222,59 @@ fn geometry(mesh: &VolumeMesh) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::Point3;
+
+    fn sample() -> VolumeMesh {
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        VolumeMesh {
+            nodes: vec![
+                p(0.1, 0.0, -0.0),
+                p(1.0 / 3.0, 0.0, 1e-300),
+                p(0.0, 2.0f64.sqrt(), 0.0),
+                p(0.0, 0.0, 1.5e17),
+                p(1.0, 1.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_mesh_round_trips_through_vtk() {
+        // oracle: metamorphic write then read is the identity, bit for bit
+        let mesh = sample();
+        let back = read_vtk(&write_vtk(&mesh, None, None)).unwrap();
+        assert_eq!(back, mesh);
+        for (a, b) in back.nodes.iter().zip(&mesh.nodes) {
+            assert_eq!(a.x.value().to_bits(), b.x.value().to_bits());
+            assert_eq!(a.z.value().to_bits(), b.z.value().to_bits());
+        }
+    }
+
+    #[test]
+    fn a_non_tet_cell_is_refused() {
+        let text = write_vtk(&sample(), None, None).replacen("\n10\n", "\n12\n", 1);
+        let Err(Error::Parse { what }) = read_vtk(&text) else {
+            panic!("a type 12 cell must be Parse");
+        };
+        assert!(what.contains("type"), "{what}");
+    }
+
+    #[test]
+    fn field_data_is_refused() {
+        let mesh = sample();
+        let t = vec![Temperature::new(300.0); mesh.nodes.len()];
+        let point = write_vtk(&mesh, Some(&t), None);
+        assert!(matches!(read_vtk(&point), Err(Error::Parse { .. })));
+        let r = vec![Ratio::new(1.0); mesh.tets.len()];
+        let cell = write_vtk_cells(&mesh, &[("q", &r)]);
+        assert!(matches!(read_vtk(&cell), Err(Error::Parse { .. })));
+        let short = write_vtk(&mesh, None, None).replace("CELL_TYPES 2", "CELL_TYPES 3");
+        assert!(matches!(read_vtk(&short), Err(Error::Parse { .. })));
+    }
 
     #[test]
     fn one_tet_with_t_and_u() {

@@ -1,0 +1,8 @@
+{
+  "mesh": {"step_path": "../../fixtures/step/bar.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"},
+  "fixed": [
+    {"axis": "z", "at_mm": 0.0, "t_k": 393.15},
+    {"axis": "z", "at_mm": 100.0, "t_k": 393.15}
+  ],
+  "conductivity_w_per_m_k": {"Open CASCADE STEP translator 7.8 1": 1.0}
+}

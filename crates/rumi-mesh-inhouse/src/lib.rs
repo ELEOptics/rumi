@@ -2,6 +2,9 @@
 //! sized surface, `recover`, `refine_frozen` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod interface;
+mod run;
+
+pub use run::{open_mesh, read_run};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -10,7 +13,7 @@ use rumi_core::tolerance::DistTol;
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
-use rumi_mesh::{SurfaceMesh, VolumeMesh, write_vtk};
+use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
 use rumi_step::StepModel;
@@ -342,7 +345,7 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
 }
 
 /// Meshes the STEP file `step` into a new run under `runs_root` (tool `inhouse`) that keeps `input.step`,
-/// `params.json` and `mesh.vtk`. The STEP is read with `spec.import_tolerance`. A missing or unreadable file is
+/// `params.json`, `tags.json` and `mesh.vtk`. The STEP is read with `spec.import_tolerance`. A missing or unreadable file is
 /// `Error::Failed` with `what` `"io"`, naming the path; a `<stem>.faces.json` or `<stem>.heal.json` beside it is
 /// `Error::Failed` with `what` `"sidecar"`, naming the file (this mesher reads neither); the rest is [`mesh_solids`].
 pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, VolumeMesh), Error> {
@@ -384,8 +387,7 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
         let path = run.dir.join(name);
         std::fs::write(&path, content).map_err(|e| io(&path, e))?;
     }
-    let path = run.dir.join("mesh.vtk");
-    std::fs::write(&path, write_vtk(&mesh, None, None)).map_err(|e| io(&path, e))?;
+    run::write_mesh_files(&run.dir, &mesh)?;
     Ok((run, mesh))
 }
 

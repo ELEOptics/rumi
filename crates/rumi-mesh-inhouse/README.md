@@ -29,7 +29,17 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
-  `input.step`, `params.json` and `mesh.vtk` into a `rumi-jobs` run (tool `inhouse`).
+  `input.step`, `params.json`, `tags.json` and `mesh.vtk` into a `rumi-jobs` run (tool `inhouse`). `mesh.vtk` is the
+  Tet4 geometry (`rumi_mesh::write_vtk`, no fields); `tags.json` is `{"regions": [<each tet's region, in tet order>],
+  "boundary": {"<tag>": [[a, b, c], ...]}}`, integers and strings only (coordinates stay out of JSON: serde_json's
+  default float parse is not guaranteed exact). `tags.json` is written before `mesh.vtk`; a run needs both.
+- `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
+  regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
+  `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh
+  again); text that is not the format, regions that are not one per tet, or a node index past the nodes is
+  `Error::Failed { what: "run", .. }` naming the file.
+- `open_mesh(run_dir)`: `read_run` then every `Check::ALL` ran and passed, else `Error::Failed { what: "invalid mesh", .. }`;
+  for the solvers.
 - `interface::overlay(&[SurfaceMesh], max_edge) -> Result<Overlaid, rumi_core::Error>`: for planar faces of two
   meshes that are coplanar with opposite normals (axis-aligned faces within `COINCIDENT` are first projected onto one
   coordinate, the lower mesh's, each node moving on that axis only and by at most `COINCIDENT`; other planes must be

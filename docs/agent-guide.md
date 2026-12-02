@@ -10,11 +10,11 @@ to check after each step. The tool names and error kinds below are held to the c
 Run the tools in this order; each takes the run id of the one before it.
 
 1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
-2. `inspect` that mesh run (a Gmsh run only: an in-house mesh run is not read by `inspect`). Check: the first report line says `no violation`, and the worst tets
+2. `inspect` that mesh run (a Gmsh or an in-house mesh run). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. It meshes again, so its upstream is the mesh run
    of step 1 (same request, same id).
-4. `structural_static` with `thermal_run_id` set to step 3's id (a Gmsh run only: not one whose mesh is in-house). Check: a run id, and `nodal.json` in its run
+4. `structural_static` with `thermal_run_id` set to step 3's id (its mesh run may be a Gmsh or an in-house run). Check: a run id, and `nodal.json` in its run
    directory holds `u_mm` at every node; compare it with a closed form when you have one.
 
 Rules for every call:
@@ -44,7 +44,7 @@ reads the request from stdin.
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
-`conductivity_w_per_m_k` and `materials` need one entry per region.
+`conductivity_w_per_m_k` and `materials` need one entry per region. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
 
 ## Long calls
 
@@ -58,7 +58,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | -- | -- | -- |
 | `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is not a Gmsh run (`mesher: inhouse`; `structural_static` needs a Gmsh one) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned; for an in-house thermal run, run `thermal_steady` with `mesher: gmsh` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is of another tool | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned; for a missing mesh run, run `mesh` and `thermal_steady` again |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
 | `invalid_mesh` | the mesh fails a validation check | change `size_mm` or the geometry |
