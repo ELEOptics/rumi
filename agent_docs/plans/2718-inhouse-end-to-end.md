@@ -133,7 +133,7 @@ an empty `PATH`, `nodal.json`'s u = αΔT·x at every node. By hand: `rumi therm
 | [#2762] | The mount face docs name the in-house `brep:` forms (CR [#2756], review M2 round 1): `FaceMountDto.face` takes the convection DTO's two-mesher wording (a `gmsh:<id>` mount in-house is `unknown_face`); `Mount::Face`'s doc and the `rumi-structural` README add `brep:<i>`, `brep:<k>:<i>` or a face's own tag; `thermal_run_id`'s doc names the three `brep:` forms | the convection DTO's wording because it already states both meshers' faces in the same file; considered a shared doc constant (rustdoc and schemars take literals) | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/README.md` | none (docs); `contract.rs` green unchanged |  |
 | [#2763] | Spec E8-01's `structural_static` Wraps cell names the in-house path (CR [#2757], review M2 round 1) | forced ([#2727]; the spec's in-house lines are approved with the plan, as for [#2743]) | `agent_docs/specs/E8-01-mcp-tools.md` | none (docs) |  |
 | [#2758] | One mesher list in `rumi-mcp` (review M2 round 1, finding 3): `enum Mesher` and `mesher_of(run, field)`, matched by `read_mesh_run` and `structural_static`; kinds and detail prefixes unchanged | one enum from the manifest's tool because [#2722] chose one match for both tools; considered a validate flag on `read_mesh_run` (mixes `inspect`'s unvalidated read with the solver's validated one) | `crates/rumi-mcp/src/tools.rs` | `tools::tests::mesher_of_refuses_another_tool`; `read_mesh_run_refuses_another_tool` green unchanged | [#2762] |
-| [#2759] | `ExportFile.faces`' doc names the in-house `brep:` tags (review M2 round 1, finding 4) | forced (in-house runs write `brep:` tags to `export.json`) | `crates/rumi-mesh/src/export.rs` | none (docs) |  |
+| [#2759] | `ExportFile.faces`' doc names the in-house `brep:` tags (review M2 round 1, finding 4) | forced (in-house runs write `brep:` tags to `export.json`) | `crates/rumi-mesh/src/export.rs`, `crates/rumi-mesh/schema/export.schema.json` (its `faces` description, CR [#2764]) | none (docs); `committed_schema_matches_type` green |  |
 | [#2760] | `session.rs` has one `rumi` command builder with an optional `PATH` (review M2 round 1, finding 5); no assertion changes | one builder because the closure differs from the helpers only by `PATH`; considered keeping the closure (27 lines repeating the helpers) | `crates/rumi-cli/tests/session.rs` | `bar_session`, `bar_session_inhouse` green unchanged |  |
 | [#2729] | Unskip O3 | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-cli/tests/session.rs` | O3 green with an empty `PATH` | all above |
 
@@ -173,6 +173,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-02 headless: backlog [#2759] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: backlog [#2760] into M2 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: backlog [#2761] fixed in the plan file: [#2726]'s oracle names the two-slab mesh its test uses (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-02 headless: CR [#2764] accepted: [#2759]'s Files add `export.schema.json`, whose `faces` description `committed_schema_matches_type` ties to the doc comment; description only, the format unchanged, so no phos-core follow-up (row: Split, CR triage, commit order, wave dispatch).
 
 [#226]: https://github.com/ELEOptics/rumi/issues/226
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
@@ -223,3 +224,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#2761]: https://github.com/ELEOptics/rumi/issues/2761
 [#2762]: https://github.com/ELEOptics/rumi/issues/2762
 [#2763]: https://github.com/ELEOptics/rumi/issues/2763
+[#2764]: https://github.com/ELEOptics/rumi/issues/2764
