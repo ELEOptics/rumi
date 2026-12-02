@@ -407,21 +407,37 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     })
 }
 
-/// The unvalidated mesh of the mesh run `run` (field `mesh_run_id`), read by its manifest's tool: `gmsh` with
-/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`; any other tool is `run_not_found`.
-fn read_mesh_run(run: &Run) -> Result<rumi_mesh::VolumeMesh, ToolError> {
+/// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mesher {
+    Gmsh,
+    Inhouse,
+}
+
+/// The mesher of `run`, by its manifest's tool (`gmsh` or `inhouse`); any other tool is `run_not_found`, its
+/// detail starting with the request `field`.
+fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
     match run.manifest.tool.as_str() {
-        "gmsh" => {
-            rumi_mesh_gmsh::read_run(&run.dir).map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
-        }
-        "inhouse" => rumi_mesh_inhouse::read_run(&run.dir).map_err(|e| core_error(&e)),
+        "gmsh" => Ok(Mesher::Gmsh),
+        "inhouse" => Ok(Mesher::Inhouse),
         other => Err(err(
             "run_not_found",
             format!(
-                "mesh_run_id: run {} is a {other} run, not a gmsh or inhouse mesh run",
+                "{field}: run {} is a {other} run, not a gmsh or inhouse mesh run",
                 run.id.as_str()
             ),
         )),
+    }
+}
+
+/// The unvalidated mesh of the mesh run `run` (field `mesh_run_id`), read by its mesher: `gmsh` with
+/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`; any other tool is `run_not_found`.
+fn read_mesh_run(run: &Run) -> Result<rumi_mesh::VolumeMesh, ToolError> {
+    match mesher_of(run, "mesh_run_id")? {
+        Mesher::Gmsh => {
+            rumi_mesh_gmsh::read_run(&run.dir).map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
+        }
+        Mesher::Inhouse => rumi_mesh_inhouse::read_run(&run.dir).map_err(|e| core_error(&e)),
     }
 }
 
@@ -643,25 +659,16 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     )?;
     // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
     // upstream that is not exactly one run is left to the core.
-    let mesh_tool = match thermal.manifest.upstream.as_slice() {
-        [mesh_run] => Some(
-            open_run("thermal_run_id: mesh run", mesh_run.as_str(), runs_root)?
-                .manifest
-                .tool,
-        ),
+    let mesher = match thermal.manifest.upstream.as_slice() {
+        [mesh_run] => {
+            let field = "thermal_run_id: mesh run";
+            Some(mesher_of(
+                &open_run(field, mesh_run.as_str(), runs_root)?,
+                field,
+            )?)
+        }
         _ => None,
     };
-    if let Some(tool) = &mesh_tool
-        && !matches!(tool.as_str(), "gmsh" | "inhouse")
-    {
-        return Err(err(
-            "run_not_found",
-            format!(
-                "thermal_run_id: mesh run {} is a {tool} run, not a gmsh or inhouse mesh run",
-                thermal.manifest.upstream[0].as_str()
-            ),
-        ));
-    }
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
@@ -714,7 +721,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         mounts: &mounts,
         nodal_stress: req.nodal_stress,
     };
-    let run = if mesh_tool.as_deref() == Some("inhouse") {
+    let run = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
         let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
         rumi_structural::run_static_on_mesh(&mesh, &thermal.id, &input, runs_root)
@@ -909,6 +916,29 @@ mod tests {
         let e = read_mesh_run(&run).unwrap_err();
         assert_eq!(e.kind, "run_not_found", "{}", e.detail);
         assert!(e.detail.starts_with("mesh_run_id"), "{}", e.detail);
+        assert!(
+            e.detail.contains("gmsh") && e.detail.contains("inhouse"),
+            "{}",
+            e.detail
+        );
+    }
+
+    /// Given a thermal run, not a mesh run; when `mesher_of` reads it under a field; then it is `run_not_found`,
+    /// the detail starts with the field and names `gmsh` and `inhouse`.
+    /// oracle: property the field prefix is the caller's, so each tool's errors name their own request field
+    #[test]
+    fn mesher_of_refuses_another_tool() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("mesher_of_refuses_another_tool");
+        let _ = std::fs::remove_dir_all(&root);
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e = mesher_of(&run, "thermal_run_id: mesh run").unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
+        assert!(
+            e.detail.starts_with("thermal_run_id: mesh run"),
+            "{}",
+            e.detail
+        );
         assert!(
             e.detail.contains("gmsh") && e.detail.contains("inhouse"),
             "{}",
