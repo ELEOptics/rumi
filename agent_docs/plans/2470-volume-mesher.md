@@ -1,6 +1,6 @@
 # Plan [#2470]: Volume mesher
 
-Status: approved 2026-11-26
+Status: done 2026-12-01
 Branch: `plan/2470-volume-mesher` PR: [#2492] Depends on: plan [#2351] (done) Roadmap: `agent_docs/roadmap.md`, row AK
 Course check: M1 — M1 holds the riskiest part, the coplanar overlay that bonds two solids (no run has tried it), and its record meshes every triplet solid on its overlaid surface before the merge and tag work. Switch signal: M1's record has a tet under 15° with a vertex on an overlay annulus, or an overlaid annulus with a triangle under 20°, or the overlay needs a change inside `rumi-mesh-surf` (a CR into plan [#2278]'s files)
 
@@ -337,6 +337,10 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 #2715 (user): renumber
 - 2026-12-01 headless: [#2715]'s `renumber` as [#2716] in M3, a review round after; this plan's ADR-0052 is ADR-0054 from here on, and lines above this one keep the old number (row: Split, CR triage, commit order, wave dispatch)
 - 2026-12-01 #2717 (user): handmerge
+- 2026-12-01 headless: review M3 round 6 on the hand merge of `main` (41a60e1a): 0 blocking, nothing pulled in
+- 2026-12-01 headless: `CLAUDE.md` commands re-verified on 4f50bac4: `scripts/setup.sh` (all ok), `scripts/check.sh` (green), `scripts/check.sh --fast` (nothing changed, exit 0), `rumi tools` (lists `mesh`, `inspect`, `thermal_steady`, `structural_static`), `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural` binaries present
+- 2026-12-01 headless: Status done; roadmap row AK done (row: not listed; Plan end)
+- 2026-12-01 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
