@@ -46,7 +46,7 @@ subprocesses exchanging files.
 Rules (Core: changing them needs a change request):
 - phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
 - Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
-- Backends are swappable at the mesh: every mesher returns a `rumi-mesh` `VolumeMesh` and a run id, and a solver depends on those, never on which mesher made them. `MeshRequest.mesher` picks the mesher (ADR-0005). Not yet met: `structural_static` and `inspect` read Gmsh runs only. A trait is added when a caller needs one.
+- Backends are swappable at the mesh: every mesher returns a `rumi-mesh` `VolumeMesh` and a run id, and a solver depends on those, never on which mesher made them. `MeshRequest.mesher` picks the mesher (ADR-0005). A trait is added when a caller needs one.
 - Subprocess backends (`rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
 - The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
 
