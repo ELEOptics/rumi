@@ -1,0 +1,87 @@
+//! #2726: `run_static_on_mesh` is `run_static_with` after the mesh is opened.
+//!
+//! oracle: metamorphic the two-slab Gmsh mesh through either entry gives the same run id and byte-equal `nodal.json`
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
+use rumi_structural::{
+    Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static_on_mesh, run_static_with,
+};
+
+use common::upstream_of;
+
+#[test]
+fn run_static_on_mesh_is_run_static_with() {
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("on_mesh");
+    let t = Temperature::new(300.0);
+    let plane = |at: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(at),
+    };
+    let k: BTreeMap<String, Conductivity> = [
+        ("metal".to_string(), Conductivity::new(1.0)),
+        ("glass".to_string(), Conductivity::new(1.0)),
+    ]
+    .into();
+    let thermal = rumi_thermal::run_steady_from_step(
+        &step,
+        Length::new(5.0),
+        &[(plane(0.0), t), (plane(50.0), t)],
+        &k,
+        HeatGeneration::default(),
+        &runs_root,
+    )
+    .expect("thermal run");
+
+    let material = |e: f64| ElasticMaterial {
+        e: Stress::new(e),
+        nu: Ratio::new(0.0),
+        alpha: Cte::new(23e-6),
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = [
+        ("metal".to_string(), material(70e9)),
+        ("glass".to_string(), material(80e9)),
+    ]
+    .into();
+    let zero = Some(Length::new(0.0));
+    let mounts = [
+        Mount::Face {
+            name: "metal:bottom".to_string(),
+            u: [zero, zero, zero],
+        },
+        Mount::Face {
+            name: "glass:top".to_string(),
+            u: [None, None, Some(Length::new(-0.01))],
+        },
+    ];
+    let input = StaticInput {
+        t_ref: t,
+        materials: &materials,
+        body_force: [BodyForce::default(); 3],
+        rollers: &[],
+        mounts: &mounts,
+        nodal_stress: true,
+    };
+
+    let via_with = run_static_with(&thermal, &input, &runs_root).expect("run_static_with");
+    // Read, then delete, the first run's file: `rumi-jobs` does not short-circuit an existing run
+    // (it rewrites the same directory), so the second call must write it afresh to match.
+    let nodal_path = |r: &rumi_jobs::RunId| runs_root.join(r.as_str()).join("nodal.json");
+    let with_bytes = std::fs::read(nodal_path(&via_with)).expect("nodal.json");
+    std::fs::remove_file(nodal_path(&via_with)).expect("remove nodal.json");
+
+    let thermal_manifest =
+        common::read_json(&runs_root.join(thermal.as_str()).join("manifest.json"));
+    let mesh_run = upstream_of(&thermal_manifest);
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run)).expect("open mesh");
+    let via_mesh = run_static_on_mesh(&mesh, &thermal, &input, &runs_root).expect("on_mesh");
+
+    assert_eq!(via_with, via_mesh, "same run id");
+    let mesh_bytes = std::fs::read(nodal_path(&via_mesh)).expect("nodal.json rewritten");
+    assert_eq!(with_bytes, mesh_bytes, "byte-equal nodal.json");
+}

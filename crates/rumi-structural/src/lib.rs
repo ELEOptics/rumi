@@ -143,6 +143,36 @@ pub fn run_static_with(
     input: &StaticInput,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let mesh_run = mesh_run_of(&Run::open(runs_root, thermal_run)?)?;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+        .map_err(|e| failed("mesh run", e.to_string()))?;
+    run_static_on_mesh(&mesh, thermal_run, input, runs_root)
+}
+
+fn failed(what: &'static str, detail: String) -> Error {
+    Error::Failed { what, detail }
+}
+
+/// The one mesh run upstream of a thermal run, or `Error::Failed` (`thermal run`).
+fn mesh_run_of(thermal: &Run) -> Result<RunId, Error> {
+    match thermal.manifest.upstream.as_slice() {
+        [mesh_run] => Ok(mesh_run.clone()),
+        other => Err(failed(
+            "thermal run",
+            format!("want one upstream mesh run, got {other:?}"),
+        )),
+    }
+}
+
+/// [`run_static_with`] on a mesh the caller has opened by its mesher: `mesh` is the mesh of
+/// `thermal_run`'s one upstream mesh run (the caller's contract; it is not compared). Every run,
+/// refusal and file is [`run_static_with`]'s, which calls this after it opens the mesh.
+pub fn run_static_on_mesh(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let &StaticInput {
         t_ref,
         materials,
@@ -151,22 +181,12 @@ pub fn run_static_with(
         mounts,
         nodal_stress,
     } = input;
-    let failed = |what, detail: String| Error::Failed { what, detail };
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
-    // The mesh, through the thermal run's upstream.
     let thermal = Run::open(runs_root, thermal_run)?;
-    let [mesh_run] = thermal.manifest.upstream.as_slice() else {
-        let detail = format!(
-            "want one upstream mesh run, got {:?}",
-            thermal.manifest.upstream
-        );
-        return Err(failed("thermal run", detail));
-    };
-    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
-        .map_err(|e| failed("mesh run", e.to_string()))?;
+    let mesh_run = mesh_run_of(&thermal)?;
 
-    let material_tet = rumi_mesh::per_region(&mesh, materials, "elastic material")?;
+    let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
 
     // Nodal temperatures, by node id.
     let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
@@ -186,24 +206,24 @@ pub fn run_static_with(
         .map(|(n, t)| t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}"))))
         .collect::<Result<_, _>>()?;
 
-    let fixed = constraints(&mesh, rollers, mounts)?;
-    let tag_nodes = tag_nodes(&mesh);
+    let fixed = constraints(mesh, rollers, mounts)?;
+    let tag_nodes = tag_nodes(mesh);
 
     let loads = rumi_fem::Loads {
         temperature: &temperature,
         t_ref,
         body_force: &vec![body_force; mesh.nodes.len()],
     };
-    let u = rumi_fem::solve_elastic(&mesh, &material_tet, &loads, &fixed)
+    let u = rumi_fem::solve_elastic(mesh, &material_tet, &loads, &fixed)
         .map_err(|e| failed("elastic solve", e.to_string()))?;
     finite_displacement(&u)?;
     // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
     // the stress at the tet's centroid (ADR-0024).
-    let sigma = rumi_fem::element_stress(&mesh, &material_tet, &loads, &u)
+    let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
         .map_err(|e| failed("element stress", e.to_string()))?;
     let stress = stress_entries(&sigma, &mesh.regions)?;
     let stress_nodal = if nodal_stress {
-        let nodal = rumi_fem::nodal_stress(&mesh, &sigma)
+        let nodal = rumi_fem::nodal_stress(mesh, &sigma)
             .map_err(|e| failed("nodal stress", e.to_string()))?;
         Some(nodal_stress_entries(&nodal)?)
     } else {
@@ -284,14 +304,14 @@ pub fn run_static_with(
         std::fs::write(run.dir.join(name), text)?;
     }
     let export = rumi_mesh::write_export(
-        &mesh,
+        mesh,
         run.id.as_str(),
         &[thermal_run.as_str(), mesh_run.as_str()],
         None,
         Some(&u),
     );
     std::fs::write(run.dir.join("export.json"), export)?;
-    let vtk = rumi_mesh::write_vtk(&mesh, Some(&temperature), Some(&u));
+    let vtk = rumi_mesh::write_vtk(mesh, Some(&temperature), Some(&u));
     std::fs::write(run.dir.join("result.vtk"), vtk)?;
     Ok(run.id)
 }
