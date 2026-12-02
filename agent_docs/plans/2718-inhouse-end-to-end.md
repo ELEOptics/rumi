@@ -98,7 +98,7 @@ oracle: O3 is R1's (history, Done outcomes), O1 the read-back identity `rumi-mes
 
 ## Milestones
 
-### M1: an in-house run reads back, and `inspect` reads it GitHub: `P2718 M1: In-house run read back and inspected`
+### M1: an in-house run reads back, and `inspect` reads it ✅ done 2026-12-01 GitHub: `P2718 M1: In-house run read back and inspected`
 
 Demo: `rumi mesh hex.json --runs runs` with `{"step_path": "fixtures/step/hex_prism.step", "size_mm": 5.0, "mesher":
 "inhouse"}` prints a 64-hex id; `rumi inspect i.json --runs runs` with `{"mesh_run_id": "<that id>"}` prints the
