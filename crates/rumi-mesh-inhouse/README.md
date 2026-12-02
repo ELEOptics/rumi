@@ -1,0 +1,53 @@
+# rumi-mesh-inhouse
+
+STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470, spec E4-09); it sits beside `rumi-mesh-gmsh`, the default
+and fallback (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
+which the Delaunay core `rumi-mesh-tet` must not depend on.
+
+One or several solids per model. Several solids become one bonded mesh (below).
+
+## Key types
+
+- `Spec { max_edge, import_tolerance }`: what to mesh.
+- `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
+  (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen`, `improve`, then every `Check::ALL`. The region
+  is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
+  compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
+  from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
+  surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
+  each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
+  E4-09); else `Error::Failed { what: "boundary", .. }`.
+- Several solids (`mesh_solids`): `interface::overlay` of the sized surfaces, each solid frozen-meshed on its overlaid
+  surface, nodes merged through the overlay's shared node ids (never by coordinates, ADR-0007; the lower mesh's copy
+  of a node's coordinates is kept), the shared triangles dropped from the boundary, regions named by product (two
+  solids of one product are `Error::NotImplemented`), tags `brep:<k>:<i>` for solid `k` (index in `StepModel::solids`)
+  and face `i` (ADR-0054); a wholly bonded face has no tag. What bonds: only exactly coplanar planar faces of
+  opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
+  curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
+  the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh.
+- `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
+  import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
+  `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
+  `input.step`, `params.json` and `mesh.vtk` into a `rumi-jobs` run (tool `inhouse`).
+- `interface::overlay(&[SurfaceMesh], max_edge) -> Result<Overlaid, rumi_core::Error>`: for planar faces of two
+  meshes that are coplanar with opposite normals (axis-aligned faces within `COINCIDENT` are first projected onto one
+  coordinate, the lower mesh's, each node moving on that axis only and by at most `COINCIDENT`; other planes must be
+  exactly coplanar by `orient3d`, a tilted near pair is unbonded), identical loops give the second face the first's
+  triangles reversed; nested loops get one spade CDT of both faces' boundary edges (20 degree limit, the h area bound),
+  split back by region on an axis-aligned plane. `Overlaid { meshes, bonds }`, `Bond { a, b, shared }`. A shared edge
+  with different nodes, crossing boundaries, a face meeting two faces (or a node projected to two coordinates) or a nested plane off the axes is
+  `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
+  A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
+  (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
+  A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
+  identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
+  A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
+
+## Test
+
+`cargo test -p rumi-mesh-inhouse`
+
+Demo (plan 2470, M2): `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each
+region's nodes, tets and minimum dihedral and the shared triangles, and writes `target/inhouse/triplet.vtk`
+(cell data `region`).

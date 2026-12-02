@@ -10,11 +10,11 @@ to check after each step. The tool names and error kinds below are held to the c
 Run the tools in this order; each takes the run id of the one before it.
 
 1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
-2. `inspect` that mesh run. Check: the first report line says `no violation`, and the worst tets
+2. `inspect` that mesh run (a Gmsh run only: an in-house mesh run is not read by `inspect`). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. It meshes again, so its upstream is the mesh run
    of step 1 (same request, same id).
-4. `structural_static` with `thermal_run_id` set to step 3's id. Check: a run id, and `nodal.json` in its run
+4. `structural_static` with `thermal_run_id` set to step 3's id (a Gmsh run only: not one whose mesh is in-house). Check: a run id, and `nodal.json` in its run
    directory holds `u_mm` at every node; compare it with a closed form when you have one.
 
 Rules for every call:
@@ -22,13 +22,13 @@ Rules for every call:
 - Units are in the field names: mm, K, Pa, W. Axes are `x`, `y`, `z`.
 - A run id is a hash of the request and its upstream runs: the same request gives the same id, anywhere.
 - Paths in a request (`step_path`) are relative to the working directory. A `<stem>.faces.json` beside the
-  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`.
+  STEP names its faces, and a `<stem>.heal.json` drops or cuts solids before meshing (`agent_docs/oracles/gmsh.md`); a region or face without a name is `gmsh:<id>`. These are the `gmsh` mesher's: `mesher: inhouse` reads neither file and refuses a STEP that has one, so a STEP with a face map beside it meshes in-house from a copy without it; its faces are `brep:<i>` (`brep:<k>:<i>` with several solids) or a face's own tag, never `gmsh:<id>`.
 - Runs are written to `<runs>/<run id>/` (`--runs`, default `runs`). Every run holds `manifest.json`
   with its `upstream` run ids.
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
   and exits 2. Over MCP it is a tool result with `isError: true` and `{"kind", "detail"}`. Fix the request and
   call again; nothing is cached or half-written for you to clean up.
-- Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` only.
+- Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` with `mesher: gmsh` (the default) only; `mesher: inhouse` needs no Gmsh.
 
 ## Tools
 
@@ -37,7 +37,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance) | the run id |
+| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
@@ -56,18 +56,18 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call) | read the schema in `rumi tools` |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is not a Gmsh run (`mesher: inhouse`; `structural_static` needs a Gmsh one) | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned; for an in-house thermal run, run `thermal_steady` with `mesher: gmsh` |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
 | `invalid_mesh` | the mesh fails a validation check | change `size_mm` or the geometry |
-| `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>` |
+| `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag |
 | `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet | do not retry; choose another path |
+| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

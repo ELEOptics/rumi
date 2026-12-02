@@ -8,6 +8,7 @@ mod triangulation;
 mod cavity;
 mod constrained;
 mod flip;
+mod improve;
 mod locate;
 mod patch;
 mod recover;
@@ -16,8 +17,10 @@ mod restore;
 mod segment;
 mod subdivide;
 
+pub use improve::{Improved, Ops, improve};
 pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
+pub use refine::{Frozen, refine_frozen};
 
 use std::collections::HashMap;
 

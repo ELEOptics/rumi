@@ -461,3 +461,236 @@ fn structural_on_a_mesh_run_is_run_not_found() {
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
+
+/// Given `fixtures/step/hex_prism.step` at 5 mm; when `mesh` runs with `"mesher": "inhouse"`; then it returns a
+/// run id written through `rumi-jobs` (tool `inhouse`), the mesh passes every `Check::ALL`, region `hex_prism`,
+/// faces `brep:0` to `brep:7`; with no `mesher` the request gives the Gmsh run it gave before (same run id).
+/// `Check::ALL` is enforced by the pipeline (`mesh_step` validates and errors on a failed check, #2477) and
+/// asserted on the hex prism directly by `r6.rs::single_solids_meet_r6`; `inspect` of an in-house run is a Non-goal.
+/// oracle: property `rumi-validate` checkers; fixture hex_prism.py (eight planar faces)
+#[test]
+fn inhouse_mesh_of_the_hex_prism() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_mesh_of_the_hex_prism");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let out = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    assert_eq!(out.result["regions"], serde_json::json!(["hex_prism"]));
+    let faces: Vec<String> = (0..8).map(|i| format!("brep:{i}")).collect();
+    assert_eq!(out.result["faces"], serde_json::json!(faces));
+    let dir = runs.join(&out.run_id);
+    let manifest = std::fs::read_to_string(dir.join("manifest.json")).expect("manifest.json");
+    assert!(manifest.contains("\"inhouse\""), "{manifest}");
+    assert!(out.result["nodes"].as_u64().unwrap() > 0);
+    assert!(out.result["tets"].as_u64().unwrap() > 0);
+    assert!(dir.join("mesh.vtk").is_file(), "mesh.vtk in the run");
+
+    let plain = serde_json::json!({"step_path": step, "size_mm": 5.0});
+    let gmsh = call("mesh", &plain.to_string(), &runs).expect("gmsh mesh call");
+    let explicit = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "gmsh"});
+    let again = call("mesh", &explicit.to_string(), &runs).expect("explicit gmsh");
+    assert_eq!(gmsh.run_id, again.run_id);
+}
+
+/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or `order: quadratic`, or the STEP has a
+/// `<stem>.faces.json` or `<stem>.heal.json` beside it, or a `thermal_steady` convection names a `gmsh:<id>` face;
+/// then the tool returns `invalid_request` naming the field or file (`quadratic`: `not_implemented`), and no run
+/// is written.
+/// oracle: property typed errors (roadmap `### AK`, finding 10)
+#[test]
+fn inhouse_refuses_gmsh_only_inputs() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_refuses_gmsh_only_inputs");
+    let _ = std::fs::remove_dir_all(&runs);
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
+    let hex = fixtures.join("hex_prism.step");
+    let base = |extra: serde_json::Value| {
+        let mut r = serde_json::json!({"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"});
+        r.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        r
+    };
+
+    let err = call(
+        "mesh",
+        &base(serde_json::json!({"boolean_tolerance_mm": 0.002})).to_string(),
+        &runs,
+    )
+    .expect_err("boolean_tolerance_mm");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(
+        err.detail.contains("boolean_tolerance_mm"),
+        "{}",
+        err.detail
+    );
+
+    let err = call(
+        "mesh",
+        &base(serde_json::json!({"order": "quadratic"})).to_string(),
+        &runs,
+    )
+    .expect_err("quadratic");
+    assert_eq!(err.kind, "not_implemented");
+
+    // A face map beside the STEP: the sphere fixture has a `sphere.faces.json`.
+    let sphere = serde_json::json!({
+        "step_path": fixtures.join("sphere.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &sphere.to_string(), &runs).expect_err("faces.json beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("faces.json"), "{}", err.detail);
+
+    // A heal map beside the STEP, alone: a copy of the hex prism with a `<stem>.heal.json`.
+    let beside = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_refuses_heal_beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    std::fs::copy(&hex, beside.join("hex.step")).unwrap();
+    std::fs::write(beside.join("hex.heal.json"), r#"{"drop": [], "cut": []}"#).unwrap();
+    let healed = serde_json::json!({
+        "step_path": beside.join("hex.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &healed.to_string(), &runs).expect_err("heal.json beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("heal.json"), "{}", err.detail);
+
+    // The Cooke export has both files; the detail names one of them.
+    let cooke = serde_json::json!({
+        "step_path": fixtures.join("Cooke Triplet Barrel Demo.step"), "size_mm": 5.0, "mesher": "inhouse"
+    });
+    let err = call("mesh", &cooke.to_string(), &runs).expect_err("both beside");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(
+        err.detail.contains("faces.json") || err.detail.contains("heal.json"),
+        "{}",
+        err.detail
+    );
+
+    let thermal = serde_json::json!({
+        "mesh": {"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"},
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 300.0}],
+        "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 10.0, "ambient_k": 293.15}],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let err = call("thermal_steady", &thermal.to_string(), &runs).expect_err("gmsh face");
+    assert_eq!(err.kind, "invalid_request");
+    assert!(err.detail.contains("gmsh:1"), "{}", err.detail);
+
+    assert!(!runs.exists(), "no run was written");
+}
+
+/// Nodal temperature error of the O7 prism, in K. A Tet4 Galerkin solve reproduces a linear field exactly, so only
+/// the direct solve's roundoff remains (about 1e-16 x cond(K) x 400 K, with cond(K) under 1e6 for a 5 mm mesh of a
+/// 10 mm prism: under 1e-7 K); the bound 1e-6 K sits clear of that, is the same value as `rumi-thermal`'s
+/// `TEMPERATURE_K` (not reachable from this crate) and is far below the 10 K/mm gradient, which a wrong face or
+/// unit misses by far more.
+const PRISM_TEMPERATURE_K: f64 = 1e-6;
+
+/// Given `hex_prism.step` (5 mm), `mesher: inhouse`, 300 K on z = 0 and 400 K on z = 10, no source; when
+/// `thermal_steady` runs; then every node's temperature is 300 + 10 z (K, z in mm), and the thermal run's
+/// upstream is the in-house mesh run.
+/// oracle: closed-form 1D conduction (a linear field is exact on Tet4)
+#[test]
+fn inhouse_thermal_of_the_hex_prism() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_thermal_of_the_hex_prism");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let out = call("thermal_steady", &request.to_string(), &runs).expect("in-house thermal call");
+    let meshed = call("mesh", &mesh.to_string(), &runs).expect("in-house mesh call");
+
+    let dir = runs.join(&out.run_id);
+    let read = |path: PathBuf| -> serde_json::Value {
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let nodal = read(dir.join("nodal.json"));
+    let nodes = nodal.as_array().expect("nodal.json is an array");
+    assert!(!nodes.is_empty(), "no nodes");
+    for n in nodes {
+        let z = n["xyz_mm"][2].as_f64().unwrap();
+        let t = n["T_K"].as_f64().unwrap();
+        assert!(
+            (t - (300.0 + 10.0 * z)).abs() <= PRISM_TEMPERATURE_K,
+            "node {}: T {t} at z {z}",
+            n["id"]
+        );
+    }
+    let manifest = read(dir.join("manifest.json"));
+    assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
+}
+
+/// Given an in-house hex prism `thermal_steady` run; when `structural_static` runs on it; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` and names the `inhouse` mesher, not `internal` (review M3 round 1).
+/// oracle: spec E8-01 Error kinds (a run of another tool)
+#[test]
+fn structural_on_an_inhouse_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let thermal = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let t = call("thermal_steady", &thermal.to_string(), &runs).expect("in-house thermal call");
+    let request = serde_json::json!({
+        "thermal_run_id": t.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"hex_prism": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err = call("structural_static", &request.to_string(), &runs)
+        .expect_err("in-house mesh run is not a gmsh run");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+    assert!(err.detail.contains("inhouse"), "{}", err.detail);
+}
+
+/// Given a thermal run whose mesh run directory was deleted; when `structural_static` runs on it; then it is
+/// `run_not_found` and its detail starts with `thermal_run_id` (review M3 round 2).
+/// oracle: spec E8-01 Error kinds (a run that does not exist)
+#[test]
+fn structural_on_a_missing_mesh_run_is_run_not_found() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_missing_mesh_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let thermal = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [
+            {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
+            {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
+        ],
+        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+    });
+    let t = call("thermal_steady", &thermal.to_string(), &runs).expect("thermal call");
+    let meshed = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
+    std::fs::remove_dir_all(runs.join(&meshed.run_id)).expect("delete the mesh run");
+    let request = serde_json::json!({
+        "thermal_run_id": t.run_id,
+        "t_ref_k": 293.15,
+        "materials": {"hex_prism": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "body_force_n_per_m3": [0.0, 0.0, 0.0],
+        "rollers": [],
+        "mounts": []
+    });
+    let err =
+        call("structural_static", &request.to_string(), &runs).expect_err("the mesh run is gone");
+    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
+    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
+    assert!(err.detail.contains("no run"), "{}", err.detail);
+}

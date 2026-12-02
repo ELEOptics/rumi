@@ -1318,6 +1318,7 @@ dependencies = [
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
  "rumi-structural",
  "rumi-thermal",
  "rumi-validate",
@@ -1347,6 +1348,23 @@ dependencies = [
  "rumi-validate",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rumi-mesh-inhouse"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-mesh-surf",
+ "rumi-mesh-tet",
+ "rumi-predicates",
+ "rumi-step",
+ "rumi-validate",
+ "serde_json",
+ "spade",
 ]
 
 [[package]]

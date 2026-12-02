@@ -1,6 +1,6 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), and `refine`, its Delaunay refinement (spec E4-08; plan #1772).
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), `refine`, its Delaunay refinement (spec E4-08; plan #1772), and `refine_frozen` (spec E4-09; plan #2470).
 
 Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
@@ -35,11 +35,21 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
 
+- `refine_frozen(&Recovered, RadiusEdge, max_nodes) -> Result<Frozen, TetError>`: `refine` under rule v2 (spec E4-09; plan #2470): the boundary is frozen (no subsegment or subfacet is queued or split, so `steiner` is empty), no size bound applies, a bad tet's circumcentre goes in by the walled insertion, and a tet whose circumcentre does not go in joins the exception. `Frozen { refined, received, restore_flips, inserted, refused, coincident }`: `refined` is the result (its boundary is `received`'s), `received` the triangles per tag of the patches the driver started from (after the restoring step), `restore_flips` that step's flips, `inserted` the interior points put in, `refused` the refused tets still in the mesh (sorted vertices; each is in the exception), `coincident` those whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`). `NodeCap` counts the input's nodes too; `NotDelaunay` as for `refine`; `InvalidSurface` when a tet outside the exception is still bad once the queue is empty.
+
+- `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
+  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
+  (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
+  (the constants are `rumi-core::tolerance`'s `IMPROVE_*`, `SMOOTH_*`, `SPLIT_WINDOW`, `BISECTOR_*`). Only the boundary and its nodes are locked, and they are the input's bit for bit; the
+  input's exception is ignored (its tets are improved like any other) and the result's is empty; `NodeCap` for an input over `max_nodes`, and an insertion refused by the cap sets `ops.capped`. An undone
+  insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
+  `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`.
+
 Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
 Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).
 `triplet_barrel` (1 mm, cap 34688): did not end; 15940 nodes at the last record against Gmsh's 8672, stuck in `locate` at about 960 s, killed (#2219); a 900 s run in #2220 got to 13000 nodes at 787 s.
 The exact hex prism (5 mm, cap 2000): `NodeCap`, 2001 nodes against 2000; the study does not record its seconds for the base run.
-The kill fired for boundary-splitting refinement on rumi-mesh-surf's current surface (#2230): ADR-0005 stays proposed, and Gmsh stays the mesher for these solids. `fixture_solids_refine` stays ignored for #2233.
+The kill fired for boundary-splitting refinement on rumi-mesh-surf's current surface (#2230): Gmsh stayed the mesher for these solids (ADR-0005's Verdict). `fixture_solids_refine` stays ignored for #2233.
 
 ## Throughput and the Gmsh comparison
 

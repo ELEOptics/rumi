@@ -41,7 +41,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "mesh",
-            description: "Mesh a STEP file with Gmsh into a run; returns its run id, counts, regions and face tags.",
+            description: "Mesh a STEP file into a run (mesher gmsh, the default, or inhouse); returns its run id, counts, regions and face tags.",
             input_schema: tools::schema::<tools::MeshRequest>(),
         },
         Tool {

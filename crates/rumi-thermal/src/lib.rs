@@ -96,7 +96,22 @@ pub fn run_steady_meshed(
             what: "gmsh",
             detail: e.to_string(),
         })?;
-    steady_run_with(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
+    run_steady_on_mesh(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
+}
+
+/// The post-mesh half of [`run_steady_meshed`]: select, solve and write the run on a mesh already made by any
+/// mesher. `mesh_run` is the mesh's run id, recorded as the thermal run's upstream; the same mesh, run id and
+/// inputs give the run `run_steady_meshed` writes.
+pub fn run_steady_on_mesh(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_with(mesh, mesh_run, fixed, convection, k, q, runs_root)
 }
 
 /// Everything after meshing, with no convection.
@@ -794,6 +809,32 @@ mod tests {
         );
         let m = Run::open(&root, &plain).unwrap().manifest;
         assert!(!m.inputs.contains_key("convection"));
+    }
+
+    #[test]
+    fn on_mesh_is_the_meshed_run() {
+        // The post-mesh half of `run_steady_meshed`, public: the same run id on the same mesh.
+        // oracle: property: the run id is the ADR-0010 hash of the inputs, and the manifest's upstream is
+        // the mesh run it was made on.
+        let root = fresh_dir("rumi-thermal-onmesh");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let conv = [convect("t:z0a"), convect("t:z0b")];
+        let q0 = HeatGeneration::default();
+        let on_mesh =
+            run_steady_on_mesh(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
+                .expect("thermal run");
+        let inner = steady_run_with(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
+            .expect("thermal run");
+        assert_eq!(on_mesh, inner);
+        let m = Run::open(&root, &on_mesh).unwrap().manifest;
+        assert_eq!(m.upstream, vec![mesh_run.id]);
     }
 
     #[test]

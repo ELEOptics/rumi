@@ -19,16 +19,16 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
   missing. Not a request field, so one request file gives one run id wherever it is run.
-- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh`, `thermal_steady` (it meshes) and nothing else.
+- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh` and `thermal_steady` (it meshes) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
 
 ### Tools
 Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` | `run_id` of the gmsh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`) | `run_id` of the mesh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over `open_mesh` | `run_id` of an inspect run (upstream: the mesh run); `report` text |
-| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` | `run_id` of the thermal run (upstream: its mesh run) |
+| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` | `run_id` of the structural run (upstream: the thermal run) |
 
 Long calls (each server has all four, over its own tools):
@@ -44,10 +44,11 @@ Long calls (each server has all four, over its own tools):
 
 ### Request fields
 `mesh` (also nested as `mesh` in `thermal_steady`):
-- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`).
+- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10).
-- `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id.
+- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
+- `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` and `structural_static` read Gmsh runs only.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh run under the runs root.
@@ -59,9 +60,9 @@ Long calls (each server has all four, over its own tools):
 - `fixed`: array of `{"axis": "x"|"y"|"z", "at_mm": n, "t_k": n}`: every boundary face lying in the plane
   `axis = at_mm` is held at `t_k`.
 - `convection`: array of `{"face": "<name>", "h_w_per_m2_k": n, "ambient_k": n}` (default `[]`). `face` is a
-  face name from the face map or `gmsh:<id>`.
+  face name from the face map or `gmsh:<id>`; with `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag, and `gmsh:<id>` is `invalid_request`.
 - `conductivity_w_per_m_k`: object, region name to number, one entry per region (`gmsh:<tag>` for an
-  unnamed solid, else the solid's name).
+  unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
 - `heat_generation_w_per_m3`: number (default 0).
 
 `structural_static`:
@@ -92,12 +93,12 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`) | the DTO parse |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection face | the DTO parse; `Error::Failed` `step`, `sidecar` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run) | `Run::open` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run), or the thermal run's mesh run is missing or is not a Gmsh run (`mesher: inhouse`) | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error) | `Error::GmshFailed`, `Error::FaceMap` |
-| `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh` |
+| `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house) |
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material or conductivity, or a material for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
