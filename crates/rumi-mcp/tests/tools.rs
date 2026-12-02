@@ -732,37 +732,111 @@ fn inhouse_thermal_of_the_hex_prism() {
     assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
 }
 
-/// Given an in-house hex prism `thermal_steady` run; when `structural_static` runs on it; then it is
-/// `run_not_found` and its detail starts with `thermal_run_id` and names the `inhouse` mesher, not `internal` (review M3 round 1).
-/// oracle: spec E8-01 Error kinds (a run of another tool)
-#[test]
-fn structural_on_an_inhouse_run_is_run_not_found() {
-    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run");
-    let _ = std::fs::remove_dir_all(&runs);
+/// The hex prism's in-house `mesh` and `thermal_steady` runs under `runs`: the thermal run's id, the mesh run's id
+/// and the mesh call's region names.
+fn inhouse_prism_thermal(runs: &std::path::Path) -> (String, String, Vec<String>) {
+    let _ = std::fs::remove_dir_all(runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
     let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &mesh.to_string(), runs).expect("in-house mesh call");
+    let regions: Vec<String> = meshed.result["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .map(|r| r.as_str().expect("region name").to_string())
+        .collect();
+    let conductivity: serde_json::Map<String, serde_json::Value> = regions
+        .iter()
+        .map(|r| (r.clone(), serde_json::json!(1.0)))
+        .collect();
     let thermal = serde_json::json!({
         "mesh": mesh,
         "fixed": [
             {"axis": "z", "at_mm": 0.0, "t_k": 300.0},
             {"axis": "z", "at_mm": 10.0, "t_k": 400.0}
         ],
-        "conductivity_w_per_m_k": {"hex_prism": 1.0}
+        "conductivity_w_per_m_k": conductivity
     });
-    let t = call("thermal_steady", &thermal.to_string(), &runs).expect("in-house thermal call");
-    let request = serde_json::json!({
-        "thermal_run_id": t.run_id,
+    let t = call("thermal_steady", &thermal.to_string(), runs).expect("in-house thermal call");
+    (t.run_id, meshed.run_id, regions)
+}
+
+/// A `structural_static` request on thermal run `thermal` with the steel-like material on every region.
+fn inhouse_structural_request(
+    thermal: &str,
+    regions: &[String],
+    mounts: serde_json::Value,
+) -> String {
+    let materials: serde_json::Map<String, serde_json::Value> = regions
+        .iter()
+        .map(|r| {
+            (
+                r.clone(),
+                serde_json::json!({"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "thermal_run_id": thermal,
         "t_ref_k": 293.15,
-        "materials": {"hex_prism": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "materials": materials,
         "body_force_n_per_m3": [0.0, 0.0, 0.0],
         "rollers": [],
-        "mounts": []
-    });
-    let err = call("structural_static", &request.to_string(), &runs)
-        .expect_err("in-house mesh run is not a gmsh run");
-    assert_eq!(err.kind, "run_not_found", "{}", err.detail);
-    assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
-    assert!(err.detail.contains("inhouse"), "{}", err.detail);
+        "mounts": mounts
+    })
+    .to_string()
+}
+
+/// Given an in-house hex prism `thermal_steady` run, materials keyed from the `mesh` call's regions and a `brep:0`
+/// face mount; when `structural_static` runs on it; then it returns a run id whose `nodal.json` has one entry per
+/// node of the mesh, and whose upstream is the thermal run.
+/// oracle: spec E8-01 `structural_static` (plan #2718 O3); node count from the mesh run
+#[test]
+fn structural_on_an_inhouse_run_solves() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run_solves");
+    let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
+    let mounts = serde_json::json!([{"face": "brep:0", "u_mm": [0.0, 0.0, 0.0]}]);
+    let request = inhouse_structural_request(&thermal, &regions, mounts);
+    let out = call("structural_static", &request, &runs).expect("in-house structural call");
+    let dir = runs.join(&out.run_id);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["upstream"], serde_json::json!([thermal]));
+    let nodal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("nodal.json")).expect("nodal.json"))
+            .unwrap();
+    let mesh = rumi_mesh_inhouse::open_mesh(&runs.join(mesh_run)).expect("open mesh");
+    assert_eq!(nodal.as_array().expect("array").len(), mesh.nodes.len());
+}
+
+/// Given an in-house thermal run; when `structural_static` mounts the face `gmsh:1`; then it is `unknown_face` and
+/// the detail lists the `brep:` tags.
+/// oracle: spec E8-01 Error kinds, `unknown_face`
+#[test]
+fn inhouse_structural_gmsh_face_is_unknown_face() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_structural_gmsh_face");
+    let (thermal, _, regions) = inhouse_prism_thermal(&runs);
+    let mounts = serde_json::json!([{"face": "gmsh:1", "u_mm": [0.0, 0.0, 0.0]}]);
+    let request = inhouse_structural_request(&thermal, &regions, mounts);
+    let err = call("structural_static", &request, &runs).expect_err("no gmsh face in-house");
+    assert_eq!(err.kind, "unknown_face", "{}", err.detail);
+    assert!(err.detail.contains("brep:0"), "{}", err.detail);
+}
+
+/// Given an in-house thermal run whose mesh run's `mesh.vtk` has one tet's nodes swapped; when `structural_static`
+/// runs on it; then it is `invalid_mesh`, as `inspect` of the run is.
+/// oracle: property a swapped tet has negative orientation, so `rumi-validate` refuses it
+#[test]
+fn structural_on_an_invalid_inhouse_run_is_invalid_mesh() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_invalid_inhouse");
+    let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
+    let dir = runs.join(&mesh_run);
+    let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
+    m.tets[0].swap(0, 1);
+    std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
+    let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
+    let err = call("structural_static", &request, &runs).expect_err("invalid mesh");
+    assert_eq!(err.kind, "invalid_mesh", "{}", err.detail);
 }
 
 /// Given a thermal run whose mesh run directory was deleted; when `structural_static` runs on it; then it is

@@ -48,7 +48,7 @@ Long calls (each server has all four, over its own tools):
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads Gmsh runs only.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh` for the latter).
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
@@ -66,7 +66,7 @@ Long calls (each server has all four, over its own tools):
 - `heat_generation_w_per_m3`: number (default 0).
 
 `structural_static`:
-- `thermal_run_id`: 64-hex id of a thermal run.
+- `thermal_run_id`: 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run.
 - `t_ref_k`: number, the stress-free temperature.
 - `materials`: object, region name to `{"e_pa": n, "nu": n, "alpha_per_k": n}`, one entry per region.
 - `body_force_n_per_m3`: `[x, y, z]` (default `[0, 0, 0]`).
@@ -95,7 +95,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | -- | -- | -- |
 | `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection face | the DTO parse; `Error::Failed` `step`, `sidecar` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is not a Gmsh run (`mesher: inhouse`) | `Run::open` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error) | `Error::GmshFailed`, `Error::FaceMap` |
 | `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house) |

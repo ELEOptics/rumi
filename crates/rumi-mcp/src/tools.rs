@@ -280,7 +280,7 @@ struct MaterialDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StructuralRequest {
-    /// 64-hex id of a thermal run whose mesh is a Gmsh run.
+    /// 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run (`mesher` `gmsh` or `inhouse`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>` tags and STEP product names (the `mesh` result's `regions`).
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
@@ -641,15 +641,26 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         &req.thermal_run_id,
         runs_root,
     )?;
-    // The thermal run's mesh must be a Gmsh run, and it must exist (`run_not_found` otherwise);
-    // an upstream that is not exactly one run is left to the core.
-    if let [mesh_run] = thermal.manifest.upstream.as_slice() {
-        existing_run(
-            "thermal_run_id: mesh run",
-            "gmsh",
-            mesh_run.as_str(),
-            runs_root,
-        )?;
+    // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
+    // upstream that is not exactly one run is left to the core.
+    let mesh_tool = match thermal.manifest.upstream.as_slice() {
+        [mesh_run] => Some(
+            open_run("thermal_run_id: mesh run", mesh_run.as_str(), runs_root)?
+                .manifest
+                .tool,
+        ),
+        _ => None,
+    };
+    if let Some(tool) = &mesh_tool
+        && !matches!(tool.as_str(), "gmsh" | "inhouse")
+    {
+        return Err(err(
+            "run_not_found",
+            format!(
+                "thermal_run_id: mesh run {} is a {tool} run, not a gmsh or inhouse mesh run",
+                thermal.manifest.upstream[0].as_str()
+            ),
+        ));
     }
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
@@ -695,18 +706,21 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             },
         });
     }
-    let run = rumi_structural::run_static_with(
-        &thermal.id,
-        &StaticInput {
-            t_ref,
-            materials: &materials,
-            body_force,
-            rollers: &rollers,
-            mounts: &mounts,
-            nodal_stress: req.nodal_stress,
-        },
-        runs_root,
-    )
+    let input = StaticInput {
+        t_ref,
+        materials: &materials,
+        body_force,
+        rollers: &rollers,
+        mounts: &mounts,
+        nodal_stress: req.nodal_stress,
+    };
+    let run = if mesh_tool.as_deref() == Some("inhouse") {
+        let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
+        let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
+        rumi_structural::run_static_on_mesh(&mesh, &thermal.id, &input, runs_root)
+    } else {
+        rumi_structural::run_static_with(&thermal.id, &input, runs_root)
+    }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
     Ok(ToolOutput {
