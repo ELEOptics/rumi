@@ -110,6 +110,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 spec E4-07 amendment ([#2750], e9767805) approved (user) on its issue.
 - 2026-12-02 CR [#2767] (user): Drop it here. E4-07's stale "verdict on ADR-0005 stays with row Volume mesher" goes, as work item [#2768].
 - 2026-12-02 CR [#2769] (user): Spec it now. Step 6.3 names `represent`'s nearest-facet choice and its tie-break (dfce9639), as [SPEC] work item [#2770].
+- 2026-12-02 course check M1 triggered (user): continue. The reviewer (two passes) recommended continue: the rotated-STEP signal fired at the spike and was answered; O1 and O3 are tested at [#1720]; the two CRs are spec wording.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
