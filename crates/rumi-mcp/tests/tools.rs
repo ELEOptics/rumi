@@ -523,7 +523,8 @@ fn inspect_of_an_inhouse_run() {
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
     let report = std::fs::read_to_string(dir.join("report.txt")).expect("report.txt");
-    assert!(report.starts_with("no violation"), "{report}");
+    let first = report.lines().next().unwrap_or("");
+    assert!(first.ends_with("no violation"), "{report}");
 
     let mesh = rumi_mesh_inhouse::open_mesh(&runs.join(&meshed.run_id)).expect("open mesh");
     let vtk = std::fs::read_to_string(dir.join("quality.vtk")).expect("quality.vtk");
