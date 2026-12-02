@@ -1,6 +1,6 @@
 # ADR-0055: `structural_static` on an in-house run solves, so the test that pins its refusal is removed
 
-Status: proposed. Removing an existing test changes an existing assertion, so PR [#2730] needs the human's `tests-changed-approved` label (ADR-0011; `scripts/check-immutable.sh` passes only with it). The decision and the label are asked for together.
+Status: accepted. Removing an existing test changes an existing assertion, so PR [#2730] needs the human's `tests-changed-approved` label (ADR-0011; `scripts/check-immutable.sh` passes only with it). The decision and the label were asked for together, in M1's course check ([#2745]).
 Date: 2026-12-01
 
 Plan: [#2718] (in-house path end to end), milestone M1, work item [#2723]. Removes one test,
@@ -36,8 +36,15 @@ The `run_not_found` kinds that remain are held unchanged: `structural_on_a_missi
   old name, and the old name and doc comment would say the opposite of what it checks.
 - Revisit if a third mesher is added: the refusal then needs a case of its own.
 
+## Verdict
+
+M1 of plan [#2718] built the in-house run's `tags.json` and the manifest-chosen reader the decision rests on; O1 and O2 are green. Go (user, [#2745]).
+
+Decision as built: unchanged. The removal itself lands in M2 with [#2727].
+
 [#2718]: https://github.com/ELEOptics/rumi/issues/2718
 [#2722]: https://github.com/ELEOptics/rumi/issues/2722
 [#2723]: https://github.com/ELEOptics/rumi/issues/2723
 [#2727]: https://github.com/ELEOptics/rumi/issues/2727
 [#2730]: https://github.com/ELEOptics/rumi/pull/2730
+[#2745]: https://github.com/ELEOptics/rumi/issues/2745
