@@ -156,3 +156,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-01 headless: no contested Approach cell left: finding 14's `to_bits` file is ruled out by the viewer's `mesh.vtk` and finding 10 taken; finding 15 taken (row: Choose, add or reorder rows).
 - 2026-12-01 headless: stale-doc CRs from #646 accepted: #2731 becomes work item #2734 (`rumi-mesh-gmsh` README); #2732 and #2733 (spec E8-01's `inspect` row and its Checkers line) folded into #2722, under the spec change the plan already approves (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-01 headless: ADR-0055 written (#2723); its decision and the `tests-changed-approved` label are asked at M1's end, in the milestone-end escalation (M1 exercised a `proposed` ADR), not in an escalation of their own now, which would block the plan and M1's other items; #2727 still waits on the label (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-01 #2736 (user): accept
