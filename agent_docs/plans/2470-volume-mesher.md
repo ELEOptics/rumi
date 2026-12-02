@@ -336,6 +336,7 @@ gives 300 K to 400 K linear in z; ADR-0005 reads `accepted` with its Verdict. Pr
 - 2026-12-01 course check M3 triggered (user, #2714): continue
 - 2026-12-01 #2715 (user): renumber
 - 2026-12-01 headless: [#2715]'s `renumber` as [#2716] in M3, a review round after; this plan's ADR-0052 is ADR-0054 from here on, and lines above this one keep the old number (row: Split, CR triage, commit order, wave dispatch)
+- 2026-12-01 #2717 (user): handmerge
 
 [#1290]: https://github.com/ELEOptics/rumi/issues/1290
 [#1294]: https://github.com/ELEOptics/rumi/issues/1294
