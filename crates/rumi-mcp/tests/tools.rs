@@ -262,6 +262,47 @@ fn unreadable_step_is_step_not_found() {
     assert_eq!(err.kind, "step_not_found", "{}", err.detail);
 }
 
+/// Given the `mesh` run of `bar.step` whose `mesh.msh` then holds one tet twice; when `inspect` runs on it;
+/// then it is `invalid_mesh`, as `open_mesh` refuses it (#646: `inspect` reads with `read_run` and judges
+/// the report of its own single validation).
+/// oracle: property a face shared by three tets is not conforming, so `rumi-validate` refuses the copy
+#[test]
+fn inspect_of_an_invalid_run_is_invalid_mesh() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_invalid_run");
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+    let path = runs.join(&meshed.run_id).join("mesh.msh");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let at = lines.iter().position(|l| l == "$Elements").unwrap();
+    // The first block of tets (`3 <tag> 4 <count>`) takes a copy of its last tet, under a new id.
+    let head = (at + 2..lines.len())
+        .find(|&i| {
+            let w: Vec<&str> = lines[i].split_whitespace().collect();
+            w.len() == 4 && w[0] == "3" && w[2] == "4"
+        })
+        .expect("a tet block");
+    let mut w: Vec<String> = lines[head].split_whitespace().map(String::from).collect();
+    let count: usize = w[3].parse().unwrap();
+    w[3] = (count + 1).to_string();
+    lines[head] = w.join(" ");
+    let mut copy: Vec<String> = lines[head + count]
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    copy[0] = "999999".into();
+    lines.insert(head + count + 1, copy.join(" "));
+    let mut totals: Vec<String> = lines[at + 1].split_whitespace().map(String::from).collect();
+    totals[1] = (totals[1].parse::<usize>().unwrap() + 1).to_string();
+    totals[3] = "999999".into();
+    lines[at + 1] = totals.join(" ");
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let err = call("inspect", &request.to_string(), &runs).expect_err("an invalid mesh");
+    assert_eq!(err.kind, "invalid_mesh", "{}", err.detail);
+}
+
 /// Given the `mesh` run of `bar.step`; when `inspect` runs on its id; then the run's upstream is the mesh run,
 /// `report.txt` holds the returned report text, and `quality.vtk` has one `min_dihedral_rad` and one
 /// `aspect_ratio` per tet, equal to `rumi_validate::inspect` on the same mesh; a missing mesh run is

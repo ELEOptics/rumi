@@ -13,7 +13,7 @@ use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
 use rumi_thermal::{Axis, Convection, FacePlane};
-use rumi_validate::{WORST, inspect as inspect_mesh};
+use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -413,11 +413,18 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     let req: InspectRequest = parse(req)?;
     let mesh_run = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
-    let mesh = rumi_mesh_gmsh::open_mesh(&mesh_run.dir).map_err(|e| {
+    // `read_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
+    // `open_mesh` judges its own (#646).
+    let mesh = rumi_mesh_gmsh::read_run(&mesh_run.dir).map_err(|e| {
         let kind = gmsh_error_kind(&e);
         err(kind, e.to_string())
     })?;
     let got = inspect_mesh(&mesh);
+    let ran = got.report().ran();
+    if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
+        let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
+        return Err(err(gmsh_error_kind(&e), e.to_string()));
+    }
     // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
     let mut ranked = got.tets().to_vec();
     ranked.sort_by(|x, y| {
