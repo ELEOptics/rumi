@@ -103,7 +103,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `unknown_region` | a region with no material or conductivity, or a material for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
 | `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky` |
-| `io` | any other file error | `Error::Io`, `Error::Failed` `io` |
+| `io` | any other file error | `Error::Io`, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
 | `unknown_tool` | `submit` names a tool this server does not have | job table |
 | `unknown_job` | a `job_id` this server did not issue | job table |
