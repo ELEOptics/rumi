@@ -17,16 +17,31 @@ const DISPLACEMENT_MM: f64 = 1e-8;
 const DT_K: f64 = 100.0;
 const ALPHA_PER_K: f64 = 2.3e-5;
 
+/// The one `rumi` command builder; `path` overrides the child's `PATH` when set.
+fn command(path: Option<&Path>) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rumi"));
+    if let Some(p) = path {
+        cmd.env("PATH", p);
+    }
+    cmd
+}
+
+fn rumi_with(path: Option<&Path>, args: &[&str]) -> std::process::Output {
+    command(path).args(args).output().expect("spawn rumi")
+}
+
 fn rumi(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rumi"))
-        .args(args)
-        .output()
-        .expect("spawn rumi")
+    rumi_with(None, args)
 }
 
 /// `rumi <tool> -` with `request` on stdin: the structural request carries the thermal run id the CLI printed.
-fn rumi_stdin(tool: &str, request: &str, runs: &Path) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rumi"))
+fn rumi_stdin_with(
+    path: Option<&Path>,
+    tool: &str,
+    request: &str,
+    runs: &Path,
+) -> std::process::Output {
+    let mut child = command(path)
         .args([tool, "-", "--runs", runs.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -40,6 +55,10 @@ fn rumi_stdin(tool: &str, request: &str, runs: &Path) -> std::process::Output {
         .write_all(request.as_bytes())
         .expect("write stdin");
     child.wait_with_output().expect("wait rumi")
+}
+
+fn rumi_stdin(tool: &str, request: &str, runs: &Path) -> std::process::Output {
+    rumi_stdin_with(None, tool, request, runs)
 }
 
 fn read_json(path: &Path) -> serde_json::Value {
@@ -135,32 +154,17 @@ fn bar_session_inhouse() {
     let empty_path = tmp.join("bar_session_inhouse_empty_path");
     let _ = std::fs::remove_dir_all(&empty_path);
     std::fs::create_dir_all(&empty_path).expect("empty PATH dir");
-    let run_with = |tool: &str, body: Option<&str>, file: Option<&Path>| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rumi"));
-        cmd.env("PATH", &empty_path);
-        let runs_s = runs.to_str().unwrap();
-        match (body, file) {
-            (Some(b), _) => {
-                let mut child = cmd
-                    .args([tool, "-", "--runs", runs_s])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .expect("spawn rumi");
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(b.as_bytes())
-                    .expect("write stdin");
-                child.wait_with_output().expect("wait rumi")
-            }
-            (None, f) => cmd
-                .args([tool, f.unwrap().to_str().unwrap(), "--runs", runs_s])
-                .output()
-                .expect("spawn rumi"),
-        }
+    let run_with = |tool: &str, body: Option<&str>, file: Option<&Path>| match (body, file) {
+        (Some(b), _) => rumi_stdin_with(Some(&empty_path), tool, b, &runs),
+        (None, f) => rumi_with(
+            Some(&empty_path),
+            &[
+                tool,
+                f.unwrap().to_str().unwrap(),
+                "--runs",
+                runs.to_str().unwrap(),
+            ],
+        ),
     };
     let first_id = |tool: &str, out: &std::process::Output| -> String {
         assert!(
