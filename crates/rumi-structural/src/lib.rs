@@ -21,7 +21,7 @@ mod mount;
 /// `Point`s.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mount {
-    /// Every node of the boundary face tag `name` (`names.json`'s name, or `gmsh:<id>`).
+    /// Every node of the boundary face tag `name` (Gmsh: `names.json`'s name, or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag).
     Face {
         name: String,
         u: [Option<Length>; 3],

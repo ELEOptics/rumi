@@ -245,7 +245,7 @@ enum MountDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct FaceMountDto {
-    /// A face name from the face map, or `gmsh:<id>`.
+    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; a `gmsh:<id>` mount on an in-house mesh is `unknown_face`.
     face: String,
     /// `[x, y, z]` displacement in mm, each a number or `null`.
     u_mm: [Option<f64>; 3],
@@ -280,7 +280,7 @@ struct MaterialDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StructuralRequest {
-    /// 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run (`mesher` `gmsh` or `inhouse`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>` tags and STEP product names (the `mesh` result's `regions`).
+    /// 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run (`mesher` `gmsh` or `inhouse`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>`, `brep:<k>:<i>` or a face's own tag and STEP product names (the `mesh` result's `regions`).
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
