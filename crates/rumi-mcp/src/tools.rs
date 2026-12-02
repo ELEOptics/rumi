@@ -160,7 +160,7 @@ impl MeshRequest {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct InspectRequest {
-    /// 64-hex id of a `mesh` run of mesher gmsh under the runs root.
+    /// 64-hex id of a `mesh` run (mesher gmsh or inhouse) under the runs root.
     mesh_run_id: String,
     /// How many worst elements the report lists (default 10).
     #[serde(default = "default_worst")]
@@ -407,18 +407,33 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     })
 }
 
+/// The unvalidated mesh of the mesh run `run` (field `mesh_run_id`), read by its manifest's tool: `gmsh` with
+/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`; any other tool is `run_not_found`.
+fn read_mesh_run(run: &Run) -> Result<rumi_mesh::VolumeMesh, ToolError> {
+    match run.manifest.tool.as_str() {
+        "gmsh" => {
+            rumi_mesh_gmsh::read_run(&run.dir).map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
+        }
+        "inhouse" => rumi_mesh_inhouse::read_run(&run.dir).map_err(|e| core_error(&e)),
+        other => Err(err(
+            "run_not_found",
+            format!(
+                "mesh_run_id: run {} is a {other} run, not a gmsh or inhouse mesh run",
+                run.id.as_str()
+            ),
+        )),
+    }
+}
+
 /// `inspect`.
 pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
-    let mesh_run = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
+    let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
-    // `read_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
+    // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
     // `open_mesh` judges its own (#646).
-    let mesh = rumi_mesh_gmsh::read_run(&mesh_run.dir).map_err(|e| {
-        let kind = gmsh_error_kind(&e);
-        err(kind, e.to_string())
-    })?;
+    let mesh = read_mesh_run(&mesh_run)?;
     let got = inspect_mesh(&mesh);
     let ran = got.report().ran();
     if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
@@ -583,6 +598,22 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
 /// `field` is the request field `id` came from; the errors name it. The manifest's tool must be `tool`
 /// (`run_not_found` otherwise); a manifest that does not parse is `io`.
 fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
+    let opened = open_run(field, id, runs_root)?;
+    if opened.manifest.tool != tool {
+        return Err(err(
+            "run_not_found",
+            format!(
+                "{field}: run {id} is a {} run, not a {tool} run",
+                opened.manifest.tool
+            ),
+        ));
+    }
+    Ok(opened)
+}
+
+/// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a
+/// manifest (`run_not_found` otherwise); a manifest that does not parse is `io`.
+fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
     if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
@@ -597,18 +628,8 @@ fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<R
             format!("{field}: no run {id} under {}", runs_root.display()),
         ));
     }
-    let opened = Run::open(runs_root, &run)
-        .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))?;
-    if opened.manifest.tool != tool {
-        return Err(err(
-            "run_not_found",
-            format!(
-                "{field}: run {id} is a {} run, not a {tool} run",
-                opened.manifest.tool
-            ),
-        ));
-    }
-    Ok(opened)
+    Run::open(runs_root, &run)
+        .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))
 }
 
 /// `structural_static`.
@@ -860,6 +881,48 @@ mod tests {
             status: std::process::ExitStatus::from_raw(1 << 8),
             stderr: stderr.to_string(),
         }
+    }
+
+    /// Given a run whose manifest tool is `rumi-thermal`; when `read_mesh_run` reads it; then it is `run_not_found`,
+    /// its detail starts with `mesh_run_id` and names both `gmsh` and `inhouse`.
+    /// oracle: spec E8-01 Error kinds: a run of another tool is `run_not_found`
+    #[test]
+    fn read_mesh_run_refuses_another_tool() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("read_mesh_run_refuses_another_tool");
+        let _ = std::fs::remove_dir_all(&root);
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e = read_mesh_run(&run).unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
+        assert!(e.detail.starts_with("mesh_run_id"), "{}", e.detail);
+        assert!(
+            e.detail.contains("gmsh") && e.detail.contains("inhouse"),
+            "{}",
+            e.detail
+        );
+    }
+
+    /// Given the in-house mesh run of the hex prism whose mesh then holds one tet twice; when `inspect` runs on it;
+    /// then it is `invalid_mesh`, as for a Gmsh run (#646).
+    /// oracle: property a face shared by three tets is not conforming, so `rumi-validate` refuses the copy
+    #[test]
+    fn inspect_of_an_invalid_inhouse_run_is_invalid_mesh() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("inspect_of_an_invalid_inhouse_run_is_invalid_mesh");
+        let _ = std::fs::remove_dir_all(&root);
+        let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+        let req = json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+        let meshed = mesh(&req.to_string(), &root).unwrap();
+        let dir = root.join(&meshed.run_id);
+        let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
+        m.tets.push(m.tets[m.tets.len() - 1]);
+        let last = m.regions[m.regions.len() - 1].clone();
+        m.regions.push(last);
+        std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
+        let tags = json!({"regions": m.regions, "boundary": m.boundary});
+        std::fs::write(dir.join("tags.json"), tags.to_string()).unwrap();
+        let e = inspect(&json!({"mesh_run_id": meshed.run_id}).to_string(), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_mesh", "{}", e.detail);
     }
 
     /// Given a `rumi_mesh_gmsh::Error::Mesh`; when `thermal_steady` sees its flattened Display text; then

@@ -549,7 +549,7 @@ fn inspect_of_an_inhouse_run() {
 /// run id written through `rumi-jobs` (tool `inhouse`), the mesh passes every `Check::ALL`, region `hex_prism`,
 /// faces `brep:0` to `brep:7`; with no `mesher` the request gives the Gmsh run it gave before (same run id).
 /// `Check::ALL` is enforced by the pipeline (`mesh_step` validates and errors on a failed check, #2477) and
-/// asserted on the hex prism directly by `r6.rs::single_solids_meet_r6`; `inspect` of an in-house run is a Non-goal.
+/// asserted on the hex prism directly by `r6.rs::single_solids_meet_r6`; `inspect` of an in-house run is `inspect_of_an_inhouse_run`.
 /// oracle: property `rumi-validate` checkers; fixture hex_prism.py (eight planar faces)
 #[test]
 fn inhouse_mesh_of_the_hex_prism() {

@@ -20,7 +20,7 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 
 `mesh` takes `mesher` `gmsh` (default) or `inhouse`. Under `inhouse`, `MeshRequest::spec` and the convection parse refuse before any run is created what only Gmsh reads: `boolean_tolerance_mm`, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP (from `rumi_mesh_inhouse::mesh_step`, mapped to `invalid_request`) and a `gmsh:<id>` convection face are `invalid_request`; `order: quadratic` is `not_implemented`. Each message names the accepted face forms (`brep:<i>`, `brep:<k>:<i>`, a face's own tag).
 
-`inspect` takes `mesh_run_id` and `worst` (how many worst tets the report lists, default 10). It opens the mesh run, calls
+`inspect` takes `mesh_run_id` and `worst` (how many worst tets the report lists, default 10). `read_mesh_run` reads the mesh run by its manifest's tool (`gmsh` or `inhouse`; another tool is `run_not_found`), then it calls
 `rumi_validate::inspect`, and writes an inspect run (upstream the mesh run) with `report.txt` and `quality.vtk`
 (`min_dihedral_rad` and `aspect_ratio` cell data, via `rumi_mesh::vtk::write_vtk_cells`). It returns the run id and the report text.
 

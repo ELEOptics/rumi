@@ -10,7 +10,7 @@ to check after each step. The tool names and error kinds below are held to the c
 Run the tools in this order; each takes the run id of the one before it.
 
 1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
-2. `inspect` that mesh run (a Gmsh run only: an in-house mesh run is not read by `inspect`). Check: the first report line says `no violation`, and the worst tets
+2. `inspect` that mesh run (a Gmsh or an in-house mesh run). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. It meshes again, so its upstream is the mesh run
    of step 1 (same request, same id).
