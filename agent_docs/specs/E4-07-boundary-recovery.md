@@ -46,7 +46,7 @@ surface triangle is a facet of the mesh, tagged as in the surface, and the tets 
 middle of the in-house volume mesher (ADR-0005): E4-06 gives the Delaunay tetrahedralization of the surface
 nodes, which fills the convex hull and may miss surface edges and triangles; this item recovers them by flips and, where
 the caller's policy allows, by Steiner points, then removes the tets outside. It does no refinement, sizing or quality
-control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
+control (E4-08 onward).
 
 ## Inputs and preconditions
 
