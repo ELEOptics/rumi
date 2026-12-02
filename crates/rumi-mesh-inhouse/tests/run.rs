@@ -21,7 +21,6 @@ fn scratch(name: &str) -> PathBuf {
 /// slabs the regions are `metal` and `glass` and the tags are `brep:<k>:<i>`.
 /// oracle: metamorphic write then read is the identity
 #[test]
-#[ignore = "#2719: open_mesh is NotImplemented until the run reader lands (plan #2718 M1)"]
 fn an_inhouse_run_reads_back_as_written() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let spec = Spec {

@@ -508,7 +508,6 @@ fn structural_on_a_mesh_run_is_run_not_found() {
 /// and one `aspect_ratio` per tet of the run's mesh (plan #2718 O2).
 /// oracle: spec E8-01, the `inspect` row (as `inspect_writes_report_and_cells`)
 #[test]
-#[ignore = "#2719: inspect has no in-house arm until open_mesh lands (plan #2718 M1)"]
 fn inspect_of_an_inhouse_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_inhouse_run");
     let _ = std::fs::remove_dir_all(&runs);
