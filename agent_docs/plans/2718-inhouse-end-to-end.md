@@ -1,6 +1,6 @@
 # Plan [#2718]: In-house path end to end
 
-Status: approved 2026-12-01
+Status: done 2026-12-02
 Branch: `plan/2718-inhouse-end-to-end` PR: #<pr> Depends on: plan [#2470] (AK, merged) Roadmap: `agent_docs/roadmap.md`, row AL
 Course check: M1 — M1 tests the row's riskiest assumption, that an in-house run can be written so it reads back bit for bit with its regions and `brep:` tags; M2 wires a solver to that reader. Switch signals: O1's read-back test (`opened == mesh`) needs more than one CR to hold, or M1's review finds the run format in more than 2 blocking findings (the kill row's first signal); in M2, O3's bound would need a tolerance change or `run_static_with`'s signature a change (the kill row's second)
 
@@ -176,6 +176,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-02 headless: CR [#2764] accepted: [#2759]'s Files add `export.schema.json`, whose `faces` description `committed_schema_matches_type` ties to the doc comment; description only, the format unchanged, so no phos-core follow-up (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: review M2 round 2: 0 blocking, nothing pulled in; its backlog finding (ADR-0018's `faces` row) filed as [#2765], left to the user because an ADR is theirs (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-02 headless: M2 accepted: O3's oracle is `closed-form` (u = αΔT·x), machine-checked by `bar_session_inhouse`, and M2 exercised no `proposed` ADR (row: Choose, add or reorder rows, milestone acceptance within the plan).
+- 2026-12-02 headless: `CLAUDE.md` commands re-verified on 6e3fa3a8: `scripts/setup.sh` (all ok), `scripts/check.sh` (green, through `scripts/push.sh`), `scripts/check.sh --fast` (green), `rumi tools` (lists `mesh`, `inspect`, `thermal_steady`, `structural_static`), `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural` binaries present
+- 2026-12-02 headless: Status done; roadmap row AL done (row: not listed; Plan end)
+- 2026-12-02 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#226]: https://github.com/ELEOptics/rumi/issues/226
 [#2470]: https://github.com/ELEOptics/rumi/issues/2470
