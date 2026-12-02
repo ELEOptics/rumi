@@ -1,7 +1,7 @@
 # Plan #2746: Boundary recovery 2
 
 Status: approved 2026-12-02
-Branch: `plan/2746-boundary-recovery-2` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row Boundary-recovery-2
+Branch: `plan/2746-boundary-recovery-2` PR: #2754 Depends on: none Roadmap: `agent_docs/roadmap.md`, row Boundary-recovery-2
 Course check: none — one milestone; the membership item's stop condition (O1 3 of 3, O3 11 of 11) is the first test of production code against the spike. Switch signals: O1 or O3 below 3 of 3 or 11 of 11 with all three parts in; any other `rumi-mesh-tet` test or `r6.rs` red; O3 passes on main with the fix off (kill clause 2); the fix passes fewer of the 11 rotated-STEP settings than main (the spike)
 
 ## Problem
