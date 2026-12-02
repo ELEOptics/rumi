@@ -462,6 +462,47 @@ fn structural_on_a_mesh_run_is_run_not_found() {
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
 }
 
+/// Given the hex prism's in-house `mesh` run (5 mm); when `inspect` runs on its id; then the report's first line
+/// says `no violation`, the inspect run's upstream is the mesh run, and `quality.vtk` holds one `min_dihedral_rad`
+/// and one `aspect_ratio` per tet of the run's mesh (plan #2718 O2).
+/// oracle: spec E8-01, the `inspect` row (as `inspect_writes_report_and_cells`)
+#[test]
+#[ignore = "#2719: inspect has no in-house arm until open_mesh lands (plan #2718 M1)"]
+fn inspect_of_an_inhouse_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_inhouse_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+
+    let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let out = call("inspect", &inspect.to_string(), &runs).expect("inspect call");
+    let dir = runs.join(&out.run_id);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["upstream"], serde_json::json!([meshed.run_id]));
+    let report = std::fs::read_to_string(dir.join("report.txt")).expect("report.txt");
+    assert!(report.starts_with("no violation"), "{report}");
+
+    let mesh = rumi_mesh_inhouse::open_mesh(&runs.join(&meshed.run_id)).expect("open mesh");
+    let vtk = std::fs::read_to_string(dir.join("quality.vtk")).expect("quality.vtk");
+    let tets = mesh.tets.len();
+    assert!(
+        vtk.contains(&format!("CELL_DATA {tets}")),
+        "cell data block"
+    );
+    for name in ["min_dihedral_rad", "aspect_ratio"] {
+        let head = format!("SCALARS {name} double 1\nLOOKUP_TABLE default\n");
+        let start = vtk.find(&head).unwrap_or_else(|| panic!("{name} block")) + head.len();
+        let n = vtk[start..]
+            .lines()
+            .take(tets)
+            .filter(|l| l.parse::<f64>().is_ok())
+            .count();
+        assert_eq!(n, tets, "{name}");
+    }
+}
+
 /// Given `fixtures/step/hex_prism.step` at 5 mm; when `mesh` runs with `"mesher": "inhouse"`; then it returns a
 /// run id written through `rumi-jobs` (tool `inhouse`), the mesh passes every `Check::ALL`, region `hex_prism`,
 /// faces `brep:0` to `brep:7`; with no `mesher` the request gives the Gmsh run it gave before (same run id).

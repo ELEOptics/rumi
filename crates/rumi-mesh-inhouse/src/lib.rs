@@ -121,6 +121,14 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
     used.len() == gained.len()
 }
 
+/// The mesh of an in-house run directory, validated: the inverse of what [`mesh_step`] writes (plan #2718).
+///
+/// Declared by #2719; not implemented yet, so it is `Error::NotImplemented` (no fake numbers).
+pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
+    let _ = run_dir;
+    Err(Error::NotImplemented { what: "open_mesh" })
+}
+
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
