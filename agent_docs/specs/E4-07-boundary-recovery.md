@@ -290,7 +290,15 @@ control (E4-08 onward).
    would be noise; ADR-0056). A patch of one triangle is its input triangle. For a
    patch of several, the outline, the plane (the carried plane of 6.0), the tag and the area (the sum of triangle
    areas, equal within `COINCIDENT` squared) are exact; the triangulation inside is the algorithm's, not the input's
-   (ADR-0040). The
+   (ADR-0040). *Which facets* (`represent`, `pick`): when every input triangle is a facet of the store, those are the
+   triangles. Otherwise the candidates are the store's facets whose three vertices are among the patch's. On an
+   outline edge, the facet taken is, of the candidates on the edge on the input triangle's side, the one whose third
+   vertex is angularly nearest the input triangle's third vertex around the edge, told by `orient3d` (no angle is
+   computed); across an interior edge, the nearest candidate on the far side, from the facet being flooded from,
+   taken once (a far-side facet already taken ends the flood there). A tie between candidates on opposite sweeps
+   around the edge goes to the lesser node id. For an exactly coplanar patch there is one candidate per side of an
+   edge, so the rule is a no-op there; it chooses only where a fold (a patch vertex off the plane) puts several
+   facets on one side. The
    working surface of step 8 replaces each patch by those triangles. A Steiner point lies on a segment; its two halves
    carry the segment's tags.
 7. **Carve.** All triangles of the working surface (step 6.3's, each patch replaced by its triangles) are now facets
