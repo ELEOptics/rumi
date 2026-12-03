@@ -160,3 +160,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 headless: ADR-0057 accepted on #2783, with `tests-changed-approved` on #2692; #2668 done (row: milestone scope within the plan, from the user's answer).
 - 2026-12-03 headless: CR #2787 (#2779's red test) rejected as drafted and re-scoped: the test triangulates the committed `nist_ftc_07_asme1_rd` face 71, Files unchanged (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-03 headless: stale-doc CR #2788 accepted as #2790 in M1 (the crate README); CR #2789 (spec E4-05, Core) put to the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-03 #2792 (user): accept
