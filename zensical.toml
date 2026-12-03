@@ -32,5 +32,6 @@ nav = [
     { "ADR-0042 Import topology, analytic surfaces, measured gaps" = "adr/0042-import-topology-analytic-surfaces-measured-gaps.md" },
     { "ADR-0045 Read measures gaps instead of refusing" = "adr/0045-read-measures-gaps.md" },
     { "ADR-0048 Step 4 scaling and the test values it moves" = "adr/0048-step-4-scaling-test-changes.md" },
+    { "ADR-0057 Row AI test changes" = "adr/0057-ai-test-changes.md" },
   ] },
 ]
