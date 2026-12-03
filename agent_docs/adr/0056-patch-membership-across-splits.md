@@ -54,8 +54,14 @@ exactly coplanar when computed, and stays one patch after rounded splits.
 
 ## Verdict
 
-Filled in by the M1 demo of plan [#2746] (work item [#2753]): go or no-go, what the skeleton measured, and what changed in
-the Decision because of it. Status flips to accepted after the user's go.
+Measured at M1 ([#2753]); the status stays proposed until the user's demo, which sets go or no-go.
+
+- Cooke solid 4's frozen surfaces at chord 0.01, 0.0105 and 0.011 recover (`frozen_cooke_4_surfaces_recover`, 3 of 3).
+- Cooke solid 4 recovers at all 11 chord settings (`cooke_solid_4_recovers_at_eleven_chords`, 11 of 11), and
+  `cooke_solid_4_recovers_under_the_policy` is unignored.
+- No assertion of an existing test changed; `cooke_solids_recover_under_the_policy` keeps its solid 4 filter.
+- Rotated STEP, 6 rotations by 11 settings: 41 of 66 against main's 42 (spike [#2748]; backlog [#2766]).
+- The Decision is unchanged by these measurements.
 
 [#2635]: https://github.com/ELEOptics/rumi/issues/2635
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746

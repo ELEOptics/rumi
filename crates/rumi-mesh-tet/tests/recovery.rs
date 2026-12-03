@@ -5,7 +5,7 @@
 //! fixture fixtures/step/bar.step
 //!
 //! Plan #1310 O3: each solid of the triplet and the Cooke recovers under the Steiner policy (Cooke solid 4
-//! excepted until #2635, ADR-0052): every `opt:` tag protected; a Steiner point goes on an unprotected edge first,
+//! is its own test, ADR-0052; its ignore is gone since plan #2746, ADR-0056): every `opt:` tag protected; a Steiner point goes on an unprotected edge first,
 //! and a protected tag is the last resort (ADR-0038),
 //! so each reported point is a node of a boundary triangle of its tag. The replay applies
 //! `Recovered`'s pre-flips to the input surface (ADR-0039, only edges inside a protected tag), checking each (surface edge of two triangles of
@@ -175,7 +175,6 @@ fn cooke_solids_recover_under_the_policy() {
 }
 
 #[test]
-#[ignore = "#2635: recover runs away on this surface once plan #2278 is merged with main"]
 fn cooke_solid_4_recovers_under_the_policy() {
     recovers_solids("Cooke Triplet Barrel Demo", |k| k == 4);
 }
@@ -209,7 +208,6 @@ fn recovers_checked(name: &str, s: &SurfaceMesh) {
 }
 
 #[test]
-#[ignore = "#2753: recover ends in NoProgress on these three surfaces until plan #2746's fix (#1720) lands"]
 fn frozen_cooke_4_surfaces_recover() {
     for chord in ["0.01", "0.0105", "0.011"] {
         let name = format!("cooke4-{chord}");
@@ -218,7 +216,6 @@ fn frozen_cooke_4_surfaces_recover() {
 }
 
 #[test]
-#[ignore = "#2753: recover ends in NoProgress at chord 0.01, 0.0105 and 0.011 until plan #2746's fix (#1720) lands"]
 fn cooke_solid_4_recovers_at_eleven_chords() {
     let model = surface::read_model("Cooke Triplet Barrel Demo");
     let brep = &model.solids[4].brep;
