@@ -180,7 +180,9 @@ pub fn triangulate(
                         Some(prev.unwrap_or(guess)),
                     );
                     let d = miss(u, v)?;
-                    if d > tol {
+                    // `COINCIDENT` of slack: an edge's tolerance is the maximum over its own samples, so the mesher's
+                    // sample may be a round-off farther (#2776 cause 3).
+                    if d > tol + rumi_core::tolerance::COINCIDENT.length().value() {
                         return Err(fail(format!(
                             "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
                             eid.index()
@@ -622,5 +624,40 @@ mod tests {
         let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
         assert!(cache.has_asks(), "the face asked for nothing");
         assert!(tris.is_empty(), "{} triangles", tris.len());
+    }
+
+    #[test]
+    fn an_edge_sample_a_round_off_past_its_tolerance_triangulates() {
+        // oracle: `rumi-core::tolerance::COINCIDENT`, the distance below which two points are one: `nist_ftc_07_asme1_rd`
+        // face 71 has an edge (194) whose builder tolerance is the maximum over its own samples, and the mesher's
+        // sample is 3e-14 mm farther (#2776 cause 3).
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/nist/nist_ftc_07_asme1_rd.stp");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let f = brep
+            .solid(solid)
+            .shells
+            .iter()
+            .flat_map(|&s| brep.shell(s).faces.iter().copied())
+            .find(|f| f.index() == 71)
+            .unwrap();
+        let mut vertices = Vec::new();
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                if let Some(e) = brep.trim(t).edge {
+                    vertices.extend(brep.edge(e).vertices);
+                }
+            }
+        }
+        let mut cache = EdgeCache::new(brep, vertices, &Params::default());
+        let tris = triangulate(brep, f, &mut cache, &Params::default()).unwrap();
+        assert!(!tris.is_empty());
     }
 }
