@@ -591,7 +591,7 @@ impl BrepBuilder {
     }
 
     /// Move each vertex whose edges' ends lie within `heal` of each other, but not within the vertex's tolerance
-    /// of its point, to the centroid of those ends (spec E3-10). Tolerances, curves, pcurves and surfaces are
+    /// of its point, to the midpoint of the farthest pair of those ends (spec E3-10). Tolerances, curves, pcurves and surfaces are
     /// untouched; call it before `build()`, which widens what is left.
     pub fn heal(&mut self, heal: DistTol) -> Result<HealReport, BrepError> {
         if heal < BREP_FLOOR {
@@ -622,17 +622,25 @@ impl BrepBuilder {
             if pts.iter().all(|p| dist(v.point, *p) <= tol) {
                 continue;
             }
-            let n = pts.len() as f64;
-            let mean = |f: fn(&Point3) -> f64| pts.iter().map(f).sum::<f64>() / n;
+            // the farthest pair of ends sets the gap; their midpoint minimises the larger distance to both
+            let mut pair = (pts[0], pts[0], 0.0);
+            for p in pts {
+                for q in pts {
+                    let d = dist(*p, *q);
+                    if d > pair.2 {
+                        pair = (*p, *q, d);
+                    }
+                }
+            }
+            let (p, q, gap) = pair;
+            let mid = |f: fn(&Point3) -> f64| (f(&p) + f(&q)) / 2.0;
             let after = Point3 {
-                x: Length::new(mean(|p| p.x.value())),
-                y: Length::new(mean(|p| p.y.value())),
-                z: Length::new(mean(|p| p.z.value())),
+                x: Length::new(mid(|p| p.x.value())),
+                y: Length::new(mid(|p| p.y.value())),
+                z: Length::new(mid(|p| p.z.value())),
             };
-            let apart = pts.iter().any(|p| pts.iter().any(|q| dist(*p, *q) > h));
-            let far = pts
-                .iter()
-                .any(|p| dist(*p, v.point) > h || dist(*p, after) > tol);
+            let apart = gap > h;
+            let far = pts.iter().any(|p| dist(*p, v.point) > h);
             if !apart && !far {
                 moves.push((i, after));
             }
@@ -1432,6 +1440,24 @@ mod tests {
         );
         let r = b.heal(DistTol::new(Length::new(2e-2))).expect("runs");
         assert!(r.moved.is_empty());
+    }
+
+    #[test]
+    fn heal_moves_a_vertex_to_the_midpoint_of_its_farthest_ends() {
+        // oracle: closed-form (ends at x = 1, 1, 1 + 1.2e-2: the farthest pair is 1 and 1 + 1.2e-2, whose
+        // midpoint is 1 + 6e-3; the centroid 1 + 4e-3 is 2e-3 past the 1e-3 mm vertex tolerance from the outlier)
+        let tol = DistTol::new(Length::new(1e-3));
+        let end = p3(1., 0., 0.);
+        let (mut b, v) = corner(
+            p3(1. + 1e-2, 0., 0.),
+            [end, end, p3(1. + 1.2e-2, 0., 0.)],
+            tol,
+        );
+        let r = b.heal(DistTol::new(Length::new(2e-2))).expect("heals");
+        assert_eq!(r.moved.len(), 1);
+        let m = r.moved[0];
+        assert_eq!(m.vertex, v.0);
+        assert!(dist(m.after, p3(1. + 6e-3, 0., 0.)) <= BREP_DEFAULT.length().value());
     }
 
     #[test]
