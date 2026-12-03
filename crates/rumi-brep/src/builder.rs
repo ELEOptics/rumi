@@ -451,7 +451,8 @@ fn all_widenings(b: &Brep, recorded: &[(EdgeId, DistTol)]) -> Result<Vec<Widened
 /// trims meet it is far below the parameter gap two pcurves within tolerance of one vertex can have. A gap whose
 /// surface points are farther apart than that is no fit's rounding (a period off, a wrong pcurve): it stays for
 /// the checker to refuse. So does a gap of half a period or more in a closed direction (CR #1728): a whole period
-/// maps to the same 3D point and passes the reach test.
+/// maps to the same 3D point and passes the reach test. The closing joint of a loop that turns in a direction is
+/// measured modulo that period instead: its remainder is the gap.
 fn widen_loop_closure(brep: &mut Brep) {
     for li in 0..brep.loops.len() {
         let ids = brep.loops[li].trims.clone();
@@ -460,6 +461,9 @@ fn widen_loop_closure(brep: &mut Brep) {
         let period = crate::query::surface_periods(brep, face, "brep build")
             .map_or([None; 2], |p| p.map(|p| p.map(Param::value)));
         let n = ids.len();
+        // The directions a loop turns in (`query::turns`): its closing joint is a whole period and a remainder,
+        // and the remainder is the gap to widen to. A loop that does not turn, or does not measure, has none.
+        let turning = crate::query::turns(brep, LoopId(li as u32)).unwrap_or([0; 2]);
         for k in 0..n {
             let (ti, tj) = (ids[k].index(), ids[(k + 1) % n].index());
             let (i, j) = (&brep.trims[ti], &brep.trims[tj]);
@@ -495,10 +499,15 @@ fn widen_loop_closure(brep: &mut Brep) {
             if dist(pa, pz) > reach {
                 continue;
             }
-            let gap = [
+            let mut gap = [
                 (a.x.value() - z.x.value()).abs(),
                 (a.y.value() - z.y.value()).abs(),
             ];
+            for (d, g) in gap.iter_mut().enumerate() {
+                if let Some(p) = period[d].filter(|_| k + 1 == n && turning[d] != 0) {
+                    *g = (*g - (*g / p).round() * p).abs();
+                }
+            }
             for (d, &g) in gap.iter().enumerate() {
                 // A gap of half a period or more in a closed direction is a pcurve on the wrong branch (CR #1728):
                 // it maps to the same 3D point, so the reach test passes it; the checker must see it.
@@ -1759,6 +1768,72 @@ mod tests {
         assert!(
             have >= 0.999 * 4e-3,
             "u ParamTol widened to the gap: {have}"
+        );
+    }
+
+    #[test]
+    fn a_turning_loops_remainder_widens_its_trims() {
+        // oracle: closed form, a square prism closed in u (period 4), S(u, v) = (u, 0, v) along its first side. A
+        // loop of two arcs, u 0 to 2 and 2 to 4.004, travels one period and 4e-3 more: its closing joint is a
+        // period and a remainder of 4e-3 mm, within the edges' summed 2 x 3e-3 mm. The remainder widens the
+        // trims; the half-period skip alone would leave the gap of 4.004.
+        let ku = vec![0., 0., 1., 2., 3., 4., 4.]
+            .into_iter()
+            .map(Param::new)
+            .collect();
+        let kv = vec![0., 0., 1., 1.].into_iter().map(Param::new).collect();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        let tol = DistTol::new(Length::new(3e-3));
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(tol);
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || {
+            vec![0., 0., 1., 2., 2.]
+                .into_iter()
+                .map(Param::new)
+                .collect::<Vec<_>>()
+        };
+        let dom = (Param::new(0.0), Param::new(2.0));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |u0: f64, du: f64| {
+            let pts = (0..3).map(|i| p2(u0 + du * i as f64, 0.)).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[0], c[1], c[2]]));
+        let c_b = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let (p_a, p_b) = (
+            b.add_curve2d(line2(0., 1.)),
+            b.add_curve2d(line2(2., 1.002)),
+        );
+        let (v0, v1) = (
+            b.add_vertex_tol(p3(0., 0., 0.), tol),
+            b.add_vertex_tol(p3(1., 1., 0.), tol),
+        );
+        let e_a = b.add_edge_tol(c_a, dom, [v0, v1], tol);
+        let e_b = b.add_edge_tol(c_b, dom, [v1, v0], tol);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        let brep = b.build().expect("builds");
+        let have = brep.trim(t_b).tolerance[0].param().value();
+        assert!(
+            have >= 0.999 * 4e-3,
+            "u ParamTol widened to the remainder: {have}"
         );
     }
 
