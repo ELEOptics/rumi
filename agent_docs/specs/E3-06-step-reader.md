@@ -391,11 +391,17 @@ round has no edge where it closes; the reader gives it none. The seam of a B-spl
    - **`keep-splits`.** OCCT splits a rim at the other rim's angle (288 edges in 23 solids, 7 committed and 16 fetched, 4 of them on
      B-spline or bounded surfaces; spike [#2665]); `plan_split` still plans those splits so the edge count equals OCCT's, and so a
      seam-angle rule stays in the reader. The reader reads exactly as today for the files it reads today.
-   - **`drop-splits`.** No rim is split. The count rule below takes the splits as `SolidSummary.turns`'s second term: a full-turn
-     face's rim whose first vertex's angle differs from `u0` by more than the import tolerance adds one to `turns`, the edge OCCT adds
-     there, so `edges + turns` still equals OCCT's. The seam angle is read, not acted on. (A split on a B-spline or bounded face stays
-     `plan_band_split`'s.) Spike [#2665]: today's reader refuses all 23 solids when `plan_split` is skipped; with the seam
-     gone the refusal came from the seam, so this is measured only at the item that deletes it.
+   - **`drop-splits`.** No rim is split by the seam rules; a hemisphere's pole split stays (it is a pole rule, not a seam rule: a
+     hemisphere's rim is one closed edge through both poles, and without `hemisphere_split` `nist_ftc_06_asme1_rd` is `Unsupported {
+     entity: "SPHERICAL_SURFACE", id: 112 }`, spike [#2785]). The count rule below takes the splits as `SolidSummary.turns`'s second
+     and third terms, both read from the seam angle, not acted on: (X) a full-turn face's second rim whose first vertex's angle differs
+     from `u0` by more than the import tolerance adds one (the edge `two_circles` and `band_beside_circle` split); (X2) a cap or apex
+     rim whose first vertex's angle differs from the surface's `u = 0` adds one (the edge `apex_rim_split` splits). X alone leaves
+     9 of the 21 solids that read short of OCCT's edges by 2 to 74; X and X2 hold on all 21 (spike [#2785]). `split_holes`,
+     `two_circles` and `band_beside_circle` stay: the seam-free builder calls them. (A split on a B-spline or bounded face stays
+     `plan_band_split`'s.) Spike [#2785], on the seam-free reader: 21 of the 23 solids read with their splits skipped, the 55 others are
+     unchanged to the hash, and `Check::SURFACE` passes on the same 45 of 78; no new red beyond `nist_ftc_06_asme1_rd`'s eight,
+     which this form avoids by keeping `hemisphere_split`. The form is supported by the measurements but unbuilt.
 
 ## Pcurves
 
@@ -512,9 +518,12 @@ Kept for B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split
 
 - **`keep-splits`:** nothing more is gone. `plan_split` stays and with it `hemisphere_split`, `apex_rim_split`, `split_holes`,
   `two_circles`, `band_beside_circle` and `seam_point` (each is reached from `plan_split`); `seam_point` no longer refuses (item 8).
-- **`drop-splits`:** also gone, literally: `plan_split`, `hemisphere_split`, `apex_rim_split`, `split_holes` (the rims are the loops that turn),
-  `two_circles`, `band_beside_circle`, `seam_point`, with their inline tests (`apex_rim_split_leaves_a_rim_of_two_vertices_whole`
-  and those that call `band_beside_circle`). The call `s.plan_split(*f)` in the face pre-pass goes with them.
+- **`drop-splits`:** also gone, literally: `plan_split` (its call `s.plan_split(*f)` in the face pre-pass goes with it; the pre-pass
+  calls `hemisphere_split` directly), `apex_rim_split`, `seam_point` and `turned`, with their inline tests
+  (`apex_rim_split_leaves_a_rim_of_two_vertices_whole`), about 180 lines (spike [#2785]: 215 with `hemisphere_split`'s 32). Kept, because the seam-free
+  reader calls them or a hemisphere needs them: `hemisphere_split`, `split_holes`, `two_circles`, `band_beside_circle`. The earlier
+  draft's seven functions, `hemisphere_split`, `split_holes`, `two_circles` and `band_beside_circle` among them, would refuse
+  `nist_ftc_06_asme1_rd` and keep 8 reds that ADR-0011 does not name.
 
 Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
 loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
@@ -766,4 +775,5 @@ Gmsh path to `rumi-step`.
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2665]: https://github.com/ELEOptics/rumi/issues/2665
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
+[#2785]: https://github.com/ELEOptics/rumi/issues/2785
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
