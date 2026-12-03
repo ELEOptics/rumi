@@ -1,6 +1,6 @@
 # ADR-0057: The existing tests row AI removes or changes
 
-Status: proposed (awaiting the user's decision on [#2668] and the `tests-changed-approved` label on PR [#2692])
+Status: accepted 2026-12-03 (the user's `accept` on [#2783]; `tests-changed-approved` on PR [#2692])
 Date: 2026-12-03
 
 Plan: [#2664] (Seam-free faces), row AI, milestone M1, issue [#2668]; spike [#2666]; specs E1-06, E3-05, E3-06 and E4-05 as amended ([#2667]).
@@ -170,3 +170,4 @@ merges second beside plan [#2746] (AK).
 [#2687]: https://github.com/ELEOptics/rumi/issues/2687
 [#2692]: https://github.com/ELEOptics/rumi/pull/2692
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746
+[#2783]: https://github.com/ELEOptics/rumi/issues/2783
