@@ -87,6 +87,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 | [#2751] | `represent` winds from the outline | each triangle wound from its outline edge's direction in the input, and the seeding witness taken outside the patch, because the witness vertex comes in `HashMap` order and with off-plane members both signs are noisy ([#2635]: MS nondeterministic); considered a `BTreeMap` with the first outside witness (the spike's `R`: still a geometric sign near flat) | `crates/rumi-mesh-tet/src/recover.rs` | unit, red on main every run: a hand-built two-triangle patch with a fold, in a store whose witness sees the two facets from opposite sides, each output triangle runs its outline edge in the input's direction; and a store with a tet of four patch vertices, facet count equal to the patch's triangle count | spec |
 | [#2752] | A patch's own vertices are on its plane in the cavity step | `side` returns `Zero` for the patch's vertices, against the carried plane, because with membership carried they are the plane by the ADR; considered snapping them (moves nodes, out of scope in E4-07) | `crates/rumi-mesh-tet/src/cavity.rs` | unit: a patch with one vertex one ulp (`f64::from_bits`) off its plane recovers as one facet | spec |
 | [#1720] reuse | Patch membership carried across a split | `Patches::split(a, b, m)` updates the triangles, outline and segments in place (each half joins its parent's patch, as `replay_patches` does), replacing the per-round `patches(work)` of `segment.rs:208` and `recover.rs:131`; forced three files (a `patch.rs`-only half is dead code under clippy `-D warnings`); considered recomputing with a tolerance (ADR-0040 is exact) | `crates/rumi-mesh-tet/src/patch.rs`, `src/segment.rs`, `src/recover.rs` | unit: [#1720]'s plane 3x+5y+7z=105 fan quad stays one patch over 199 splits; stop condition: O1 3 of 3 and O3 11 of 11 with `--include-ignored`, fewer is a CR | the two above |
+| [#2772] | Patch keeps its seed's plane across splits (CR [#2771]) | `Patch` carries `plane` (the seed's three input nodes), set in `patches()`, kept by `split`; `cavity.rs` builds `Plane.tri` from it instead of `triangles[0]`; forced by spec E4-07 step 6.0 | `crates/rumi-mesh-tet/src/patch.rs`, `src/cavity.rs`, `src/recover.rs` (test literal) | unit: the plane survives a split of the seed; O1 and O3 still pass with `--include-ignored` | [#1720] |
 | [#2753] | Unskip O1 to O3, unignore solid 4; README, quirk, ADR verdict text | forced (`workflow.md`, TDD: the last item unskips them); the ADR's Verdict section gets the measurements, the status waits for the demo | `crates/rumi-mesh-tet/tests/recovery.rs` (with its header and `:176` comments naming ADR-0052), `crates/rumi-mesh-tet/README.md`, `agent_docs/knowledge/11-quirks.md`, the ADR | O1 to O3 green, full gate | all above |
 
 ## Risks and spikes
@@ -111,6 +112,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 CR [#2767] (user): Drop it here. E4-07's stale "verdict on ADR-0005 stays with row Volume mesher" goes, as work item [#2768].
 - 2026-12-02 CR [#2769] (user): Spec it now. Step 6.3 names `represent`'s nearest-facet choice and its tie-break (dfce9639), as [SPEC] work item [#2770].
 - 2026-12-02 course check M1 triggered (user): continue. The reviewer (two passes) recommended continue: the rotated-STEP signal fired at the spike and was answered; O1 and O3 are tested at [#1720]; the two CRs are spec wording.
+- 2026-12-02 CR [#2771] (orchestrator): accepted. The cavity plane was `triangles[0]`, which a split of the seed moves onto a rounded Steiner node; spec E4-07 step 6.0 says the seed's input nodes. Work item [#2772], before [#2753].
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
@@ -140,3 +142,5 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 [#2768]: https://github.com/ELEOptics/rumi/issues/2768
 [#2769]: https://github.com/ELEOptics/rumi/issues/2769
 [#2770]: https://github.com/ELEOptics/rumi/issues/2770
+[#2771]: https://github.com/ELEOptics/rumi/issues/2771
+[#2772]: https://github.com/ELEOptics/rumi/issues/2772
