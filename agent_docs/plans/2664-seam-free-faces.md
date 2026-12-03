@@ -168,3 +168,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 #2796 (user): keep-splits
 - 2026-12-03 headless: #2676 counts one `turns` per turning direction; spec E3-06 counts each seam piece the file gave, so #2819 is added in M1 after #2678 and before #2679 (row: milestone scope within the plan).
 - 2026-12-03 headless: stale-doc CR #2818 (spec E3-05's cut term, Core) put to the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-03 #2820 (user): accept
