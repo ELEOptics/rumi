@@ -14,6 +14,9 @@ pub(crate) struct Patch {
     pub tag: String,
     /// The triangles, as wound in the surface, in the order they were added.
     pub triangles: Vec<[usize; 3]>,
+    /// The plane (spec E4-07 step 6.0, ADR-0056): the three input nodes of the seed triangle. Set once and never
+    /// changed by `split`, which may replace the seed in `triangles` by a half through a rounded Steiner node.
+    pub plane: [usize; 3],
     /// The outline: sorted node pairs of the edges used by exactly one triangle of the patch, in order.
     /// An annulus has both its loops here.
     pub outline: Vec<[usize; 2]>,
@@ -114,6 +117,7 @@ pub(crate) fn patches(surface: &SurfaceMesh) -> Patches {
         out.push(Patch {
             tag: tag.to_string(),
             triangles: members.iter().map(|&m| tris[m].1).collect(),
+            plane: seed,
             outline: uses
                 .into_iter()
                 .filter(|&(_, n)| n == 1)
@@ -309,5 +313,33 @@ mod tests {
             broke,
             "the rounded points never left the plane: the scratch test's premise"
         );
+    }
+
+    // oracle: spec E4-07 step 6.0 (ADR-0056): the plane is the seed triangle's three input nodes, and a split of
+    // the seed's edge at a rounded Steiner node leaves it so (CR #2771).
+    #[test]
+    fn a_split_of_the_seed_keeps_the_patch_plane() {
+        let nodes = vec![
+            p(0., 0., 15.),
+            p(7., 0., 12.),
+            p(7., 7., 7.),
+            p(0., 7., 10.),
+            p(3.5, 3.5, 11.),
+        ];
+        let mut s = mesh(
+            nodes,
+            vec![("f", vec![[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0]])],
+        );
+        let mut found = patches(&s);
+        assert_eq!(found.patches[0].plane, [4, 0, 1]);
+        let m = s.nodes.len();
+        s.nodes.push(p(3.5, 0.1, 13.7));
+        found.split(0, 1, m);
+        assert_ne!(
+            found.patches[0].triangles[0],
+            [4, 0, 1],
+            "setup: the seed moved"
+        );
+        assert_eq!(found.patches[0].plane, [4, 0, 1]);
     }
 }

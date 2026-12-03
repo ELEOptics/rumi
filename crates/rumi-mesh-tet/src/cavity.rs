@@ -69,7 +69,7 @@ pub(crate) fn recover_facet(tri: &mut Triangulation, patch: &Patch) -> Result<()
 
 fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
     let plane = Plane {
-        tri: patch.triangles[0].map(|n| n as u32),
+        tri: patch.plane.map(|n| n as u32),
         own: patch
             .triangles
             .iter()
@@ -526,6 +526,7 @@ mod tests {
         let patch = Patch {
             tag: "quad".into(),
             triangles: diagonal.to_vec(),
+            plane: diagonal[0],
             outline: vec![[0, 1], [0, 3], [1, 2], [2, 3]],
         };
         (t, patch)
@@ -587,6 +588,7 @@ mod tests {
         let patch = Patch {
             tag: "quad".into(),
             triangles: vec![[0, 1, 2], [0, 2, 3]],
+            plane: [0, 1, 2],
             outline: vec![[0, 1], [0, 3], [1, 2], [2, 3]],
         };
         assert!(

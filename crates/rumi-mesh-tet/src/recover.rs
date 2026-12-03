@@ -1119,6 +1119,7 @@ mod tests {
         let patch = Patch {
             tag: "t".into(),
             triangles: triangles.to_vec(),
+            plane: triangles[0],
             outline,
         };
         (tri, patch)
