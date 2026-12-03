@@ -115,6 +115,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The identity of the source this crate was built from, baked by `build.rs`: HEAD's hash, plus
+/// `-dirty-<12 hex>` of the uncommitted source's tree when it differs from HEAD's. `None` when git
+/// could not tell at build time.
+pub fn build() -> Option<&'static str> {
+    option_env!("RUMI_BUILD").filter(|b| !b.is_empty())
+}
+
 /// The commit of the rumi checkout this crate was built from, if git can tell.
 fn git_commit() -> Option<String> {
     let out = std::process::Command::new("git")
@@ -136,6 +143,54 @@ mod tests {
             .join(format!("rumi-jobs-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn git(index: Option<&Path>, args: &[&str]) -> String {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(args).current_dir(env!("CARGO_MANIFEST_DIR"));
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    #[test]
+    fn the_build_names_head_and_marks_a_dirty_tree() {
+        let head = git(None, &["rev-parse", "HEAD"]);
+        let head_tree = git(None, &["rev-parse", "HEAD^{tree}"]);
+        let index = root("build-index");
+        let top = git(None, &["rev-parse", "--show-toplevel"]);
+        let index_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&top)
+                .env("GIT_INDEX_FILE", &index)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        index_git(&["read-tree", "HEAD"]);
+        index_git(&[
+            "add",
+            "-A",
+            "--",
+            "crates",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+        ]);
+        let tree = index_git(&["write-tree"]);
+        let _ = std::fs::remove_file(&index);
+        let want = if tree == head_tree {
+            head
+        } else {
+            format!("{head}-dirty-{}", &tree[..12])
+        };
+        assert_eq!(build(), Some(want.as_str()));
     }
 
     #[test]
