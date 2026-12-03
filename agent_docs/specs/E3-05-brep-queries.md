@@ -166,13 +166,15 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    `Failed`, except that a pcurve may overshoot the domain by the trim's own parameter tolerance
    (`Trim::tolerance`, its edge tolerance over the surface's speed: `rumi-step`'s fitted pcurves on the Cooke lenses
    overshoot by up to `5.5e-6`); its parameter is then clamped onto the domain.
-   **The cut term (plan [#2664]).** A face whose loops turn has no seam trim, so no trim contributes zero at `u0`. Its two turning
-   loops, `+1` and `-1`, are joined by the cut, a there-and-back segment at one `u`: the segment is traversed twice with opposite
-   sense, so its `F dv` terms cancel and it is added to neither loop. The integral is the sum over the two loops' own trims, each loop
-   integrated where it lies with `F` extended by whole periods (step 2) across its turn, `F(u + kP, v) = F(u, v) + k F(u1, v)`: a
-   loop at constant `v` adds nothing (`dv = 0`), a slanted rim adds its `dv` weighted by the period term, and the result equals the
-   seamed face's. Holes need nothing: they are loops that do not turn. Turning loops that do not pair as above are `Failed`, naming
-   the face. The seam rule above stays for a face with seam trims.
+   **The cut term (plan [#2664]).** A face whose loops turn has no seam trim, so no trim contributes zero at `u0`. Only a loop
+   turning `[1, 0]` (once in `u`) paired with a loop turning `[-1, 0]`, on a surface not closed in `v`, is accepted; any other
+   turning loops are `Failed`, naming the face. The two loops are joined by the cut, a there-and-back segment at one `u`, and each
+   loop is integrated where it lies with `F` extended by whole periods (step 2) across its turn,
+   `F(u + kP, v) = F(u, v) + k F(u1, v)`. The two passes of the segment sit a period apart in that extension, so they do not
+   cancel: together they add `integral F(u1, v) dv` from the `+1` loop's `v` to the `-1` loop's `v` (signed by their order),
+   the same whatever the path, and the result equals the seamed face's (this is the seamed face's closing side). A loop at constant
+   `v` adds nothing of its own (`dv = 0`), a slanted rim adds its `dv` weighted by the period term. Holes need nothing: they are
+   loops that do not turn. The seam rule above stays for a face with seam trims.
 2. **Inner integral** `F(u, v)`: Gauss-Legendre on each surface `u` knot span (`Surface::spans()`) from `u0` up to `u`,
    the last span cut at `u`. In a closed `u` direction of period `P` with `u1` the end of the domain, `F` is extended
    by whole periods, `F(u + kP, v) = F(u, v) + k F(u1, v)`, with the surface evaluated at `u mod P` (`u0` plus the
