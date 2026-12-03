@@ -159,8 +159,8 @@ fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
     }
 }
 
-/// The patch plane: the plane of its first triangle, and the patch's own vertices, which are on it by
-/// definition (ADR-0056), however far `orient3d` puts them.
+/// The patch plane: its seed triangle's three input nodes (`Patch.plane`, spec E4-07 step 6.0), and the
+/// patch's own vertices, which are on it by definition (ADR-0056), however far `orient3d` puts them.
 struct Plane {
     tri: Tri,
     own: BTreeSet<u32>,

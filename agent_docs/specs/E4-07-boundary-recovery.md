@@ -16,7 +16,7 @@
   patch as one facet, Steiner points on segments only by Si's reference-point rule, facets by cavity
   retetrahedralization with no Steiner point; the concentric shells go
   ([ADR-0040](../adr/0040-coplanar-patches-as-one-facet.md), CR [#1685], accepted by the user on [#1688]; ADR item
-  [#1691], spec item [#1692], code items [#1694] to [#1696]). Amended 2026-12-02 (proposed, awaiting the user's approval
+  [#1691], spec item [#1692], code items [#1694] to [#1696]). Amended 2026-12-02 (approved by the user
   on [#2750], ADR-0012): step 6 computes the patches once and carries each patch's membership across splits, with the
   seed's plane; a patch's own vertices are on that plane in step 6.2; step 6.3 winds from the outline; Cooke solid 4
   is no exception to O3
