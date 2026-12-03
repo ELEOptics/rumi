@@ -84,6 +84,8 @@ phos-core's NURBS code (`phos_tools`, formerly `aurora_tools`: `geometry/nurbs` 
 uses phos-core's `bvh`, `error` and `sample`) moves into `rumi-nurbs` (OQ-1). `ELEOptics/ro-nurbs` (public)
 wraps openNURBS, a possible oracle for the ON_Brep port (ADR-0003). phos-core is private (OQ-3).
 
+Row AM's determinism measurement (plan #2794, #2799, 2026-12-03 on MacMini2; Gmsh 4.15.2, the pinned venv; head e77cacfc, release `rumi`; `rumi mesh` twice per case, each in its own empty runs root, `cmp` on every file of the run directory): `mesher: inhouse` on `bar.step` (`size_mm` 5) and on `triplet.step` (`size_mm` 1, a copy without its `.faces.json`, which in-house refuses), and `mesher: gmsh` on `bar.step` (`size_mm` 5): the run id is equal in both roots and every file is byte-identical (`mesh.vtk`, `tags.json`, `params.json`, `input.step`; Gmsh's `mesh.msh`, `mesh.py`, `names.json`) except `manifest.json`, whose only difference is `timestamp_unix_s` (the two calls fell in different seconds; the in-house bar pair happened to share one). No nondeterminism in either mesher, so no issue is filed. Not part of the measurement: `triplet.step` at `size_mm` 5 fails in-house with `internal: mesh-tet: 4 interior faces are not locally Delaunay`.
+
 ADR-0028 (row P, 2026-10-16) decided E1-03: rumi's own Part 21 reader in `rumi-step`, no `ruststep` (its AP242 gap was the
 reason, ADR-0016's flag; #903). From PR #850: Onshape's AP242 assembly chain (SR → SRR → ABSR, placements reached through
 several SDRs) was missing from the E3-06 spec (CR #881) and took M4 four review rounds (CRs #947, #958), so a row that reads
