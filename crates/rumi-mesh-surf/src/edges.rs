@@ -227,8 +227,6 @@ impl<'a> EdgeCache<'a> {
     ///
     /// # Errors
     /// `Error::Failed` when the surface cannot be evaluated along the line, or a piece needs more than 24 bisections.
-    // Nothing but the tests calls it until the mesher cuts a face with two turning loops (#2675).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
             let path = cut_path(self.brep, face, ends)?;
