@@ -15,7 +15,7 @@ use rumi_predicates::{Orientation, orient3d};
 use crate::TetError;
 use crate::cavity::recover_facet;
 use crate::flip::facet;
-use crate::patch::{Patch, patches};
+use crate::patch::Patch;
 use crate::segment::recover_segments;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
@@ -125,10 +125,9 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     let mut steiner: Vec<Steiner> = Vec::new();
     let mut st = EdgeState::default();
     // Steps 4 to 6.1: every segment of step 6.0 an edge of the store, by flips and then segment points.
-    recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
+    let found = recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
     // Step 5: a patch of one triangle by flips, the segments kept; step 6.2: every patch not yet a union of
     // faces of the store, as one facet, with no point.
-    let found = patches(&work);
     let segments: Vec<[u32; 2]> = found.segments.iter().map(|e| e.map(|i| i as u32)).collect();
     let singles: Vec<[u32; 3]> = found
         .patches

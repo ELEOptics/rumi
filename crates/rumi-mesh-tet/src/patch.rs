@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use rumi_mesh::SurfaceMesh;
 use rumi_predicates::{Orientation, orient3d};
 
+use crate::recover::split_triangle;
+
 /// A maximal set of same-tag, edge-connected triangles whose vertices are all exactly coplanar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Patch {
@@ -31,6 +33,36 @@ fn key(a: usize, b: usize) -> [usize; 2] {
 
 fn edges_of(t: [usize; 3]) -> [[usize; 2]; 3] {
     [key(t[0], t[1]), key(t[1], t[2]), key(t[2], t[0])]
+}
+
+impl Patches {
+    /// Spec E4-07 step 6.0 (ADR-0056): the edge `a`-`b` was split at the new node `m`. Each triangle holding the edge
+    /// becomes its two halves, in place, so each half joins its parent's patch; an outline edge `a`-`b` becomes
+    /// `a`-`m` and `m`-`b`, and an interior one stays interior (its new edge to `m` is used twice). Patch order and
+    /// the triangle order within a patch are those of the working surface after the same split. The segments follow
+    /// the outlines. Nothing is recomputed, so a rounded `m` off the plane never splits a patch.
+    pub(crate) fn split(&mut self, a: usize, b: usize, m: usize) {
+        let ab = key(a, b);
+        for patch in &mut self.patches {
+            patch.triangles = patch
+                .triangles
+                .iter()
+                .flat_map(|&t| split_triangle(t, a, b, m))
+                .collect();
+            if let Some(i) = patch.outline.iter().position(|&e| e == ab) {
+                patch.outline.remove(i);
+                patch.outline.push(key(a, m));
+                patch.outline.push(key(b, m));
+                patch.outline.sort_unstable();
+            }
+        }
+        let segments: BTreeSet<[usize; 2]> = self
+            .patches
+            .iter()
+            .flat_map(|p| p.outline.iter().copied())
+            .collect();
+        self.segments = segments.into_iter().collect();
+    }
 }
 
 /// Compute step 6.0 on `surface` (the working surface: planarized and pre-flipped).
@@ -223,5 +255,59 @@ mod tests {
         assert_eq!(r.patches.len(), 1);
         assert_eq!(r.patches[0].outline.len(), 8);
         assert_eq!(r.segments.len(), 8);
+    }
+
+    // oracle: spec E4-07 step 6.0 (ADR-0056) and issue #1720's scratch test: a rounded Steiner point on the outline
+    // of a tilted patch, plane 3x+5y+7z=105 (a fan quad, integer corners exactly on it), joins the patch of the edge
+    // it splits, 199 times over; the patch stays one and its interior edges 1-4 and 2-4 are never segments.
+    #[test]
+    fn a_tilted_fan_quad_stays_one_patch_over_199_splits() {
+        let nodes = vec![
+            p(0., 0., 15.),
+            p(7., 0., 12.),
+            p(7., 7., 7.),
+            p(0., 7., 10.),
+            p(3.5, 3.5, 11.),
+        ];
+        let tris = vec![[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0]];
+        let mut s = mesh(nodes, vec![("f", tris)]);
+        let mut found = patches(&s);
+        assert_eq!(found.patches.len(), 1);
+        let mut edge = [1, 2];
+        let mut broke = false;
+        for k in 0..199 {
+            let [a, b] = edge;
+            let (pa, pb) = (s.nodes[a], s.nodes[b]);
+            let t = 0.37 + 0.001 * k as f64;
+            let at = |u: rumi_core::Length, v: rumi_core::Length| {
+                Length::new(u.value() + t * (v.value() - u.value()))
+            };
+            let m = s.nodes.len();
+            s.nodes.push(Point3 {
+                x: at(pa.x, pb.x),
+                y: at(pa.y, pb.y),
+                z: at(pa.z, pb.z),
+            });
+            for ts in s.boundary.values_mut() {
+                *ts = ts
+                    .iter()
+                    .flat_map(|&t| crate::recover::split_triangle(t, a, b, m))
+                    .collect();
+            }
+            found.split(a, b, m);
+            // The premise: recomputing from the rounded nodes would break the patch.
+            broke |= patches(&s).patches.len() > 1;
+            edge = [m, b];
+            assert_eq!(found.patches.len(), 1, "split {k}");
+            assert_eq!(found.patches[0].triangles.len(), 4 + k + 1, "split {k}");
+            assert_eq!(found.segments.len(), 4 + k + 1, "split {k}");
+            for inner in [[1, 4], [2, 4]] {
+                assert!(!found.segments.contains(&inner), "split {k}: {inner:?}");
+            }
+        }
+        assert!(
+            broke,
+            "the rounded points never left the plane: the scratch test's premise"
+        );
     }
 }
