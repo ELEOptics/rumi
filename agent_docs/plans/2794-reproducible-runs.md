@@ -110,3 +110,4 @@ One bullet per entry (bare lines render as one paragraph).
 
 - 2026-12-03 headless: plan on row AM; spec E2-04 chosen over an ADR-0010 amendment (the row leaves it to the planner); #740 and #867 absorbed, #623 and #630 related; `hit` only on the `mesh` and `inspect` results (row: Choose, add or reorder rows).
 - 2026-12-03 headless: escalated the dirty-tree rule. The row says "a dirty tree is never a hit", but every worker and the per-item `check.sh --fast` run on an uncommitted tree, so O1's and O2's hit tests could never pass there (only the pushed head's gate would see a hit). Recommended: a dirty build is HEAD plus the hash of its diff, hitting only runs of the same uncommitted source.
+- 2026-12-03 #2795 (user): diff
