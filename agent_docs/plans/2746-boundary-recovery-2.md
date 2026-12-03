@@ -71,7 +71,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: Cooke solid 4 recovers GitHub: `P2746 M1: Cooke solid 4 recovers`
+### M1: Cooke solid 4 recovers ✅ done 2026-12-03 GitHub: `P2746 M1: Cooke solid 4 recovers`
 
 Demo: `cargo test -p rumi-mesh-tet` and `cargo test -p rumi-mesh-inhouse --test r6`: the frozen surfaces, the 11
 settings and solid 4 pass, none ignored, everything else unchanged; `scripts/check-immutable.sh` clean. Proves: O1, O2, O3, O4
@@ -115,6 +115,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 course check M1 triggered (user): continue. The reviewer (two passes) recommended continue: the rotated-STEP signal fired at the spike and was answered; O1 and O3 are tested at [#1720]; the two CRs are spec wording.
 - 2026-12-02 CR [#2771] (orchestrator): accepted. The cavity plane was `triangles[0]`, which a split of the seed moves onto a rounded Steiner node; spec E4-07 step 6.0 says the seed's input nodes. Work item [#2772], before [#2753].
 - 2026-12-02 review M1 round 1: 2 blocking, both stale text. CR [#2773] (user): Accept (spec E4-07 header). CR [#2774] (orchestrator): accepted (`cavity.rs` `Plane` doc). One item [#2775].
+- 2026-12-03 review M1 round 2: 0 blocking, all five CRs resolved. M1 demo (user): go; ADR-0056 accepted.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340

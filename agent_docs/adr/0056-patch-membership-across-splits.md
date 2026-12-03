@@ -1,6 +1,6 @@
 # ADR-0056: A patch is computed once and its membership is carried across splits
 
-Status: proposed
+Status: accepted 2026-12-03 (decided by the user at plan #2746's M1 demo)
 Date: 2026-12-02
 
 Plan: [#2746] (Boundary recovery 2), milestone M1, work item [#2749]. Spike [#2635]; tilted spike [#2748]. Amends the
@@ -54,7 +54,9 @@ exactly coplanar when computed, and stays one patch after rounded splits.
 
 ## Verdict
 
-Measured at M1 ([#2753]); the status stays proposed until the user's demo, which sets go or no-go.
+Go (the user, 2026-12-03, at the M1 demo of plan [#2746]). The Decision stands as built: `Patches::split` (point 1), `Patch.plane`
+(point 2, CR [#2771]), the cavity step's own-vertex rule (point 3) and step 6.3's winding from the outline (point 4).
+Measured at M1 ([#2753]):
 
 - Cooke solid 4's frozen surfaces at chord 0.01, 0.0105 and 0.011 recover (`frozen_cooke_4_surfaces_recover`, 3 of 3).
 - Cooke solid 4 recovers at all 11 chord settings (`cooke_solid_4_recovers_at_eleven_chords`, 11 of 11), and
@@ -68,3 +70,4 @@ Measured at M1 ([#2753]); the status stays proposed until the user's demo, which
 [#2748]: https://github.com/ELEOptics/rumi/issues/2748
 [#2749]: https://github.com/ELEOptics/rumi/issues/2749
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
+[#2771]: https://github.com/ELEOptics/rumi/issues/2771

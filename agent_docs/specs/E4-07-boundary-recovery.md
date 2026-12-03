@@ -20,7 +20,7 @@
   on [#2750], ADR-0012): step 6 computes the patches once and carries each patch's membership across splits, with the
   seed's plane; a patch's own vertices are on that plane in step 6.2; step 6.3 winds from the outline; Cooke solid 4
   is no exception to O3
-  ([ADR-0056](../adr/0056-patch-membership-across-splits.md), proposed; plan [#2746], spec item [#2750]; also closes
+  ([ADR-0056](../adr/0056-patch-membership-across-splits.md), accepted by the user at the M1 demo; plan [#2746], spec item [#2750]; also closes
   [#2647] and [#2696]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
