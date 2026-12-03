@@ -39,7 +39,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   `closed-integral F dv` over the face's pcurves, `F` the integrand integrated along `u` over the surface's knot spans,
   on the exact surface with no tessellation. Gauss-Legendre rules are tabulated in `mass.rs` (A&S 25.4, orders 2 to 10,
   12, 16, 20, 24, 32, 40, 48, 64) at the polynomial order plus 8 points; pcurves are cut at their own knots and at every
-  crossing of a surface knot line. `closure` is `|sum of vector areas| / area` (zero for a closed shell; reported, not
+  crossing of a surface knot line. A face with turning loops (`query::turns`) has no seam trim: its `+1` and `-1` loops (one period in `u`, opposite senses; any other count or sense is `Failed`) are joined by a there-and-back segment, whose term is `integral F(u1, v) dv` from the `+1` loop's `v` to the `-1` loop's (a surface not closed in `v`). `closure` is `|sum of vector areas| / area` (zero for a closed shell; reported, not
   enforced). `Failed { what: "brep mass" }` when a face's loops enclose no positive `(u, v)` area (loops counter-clockwise
   on a face that is not reversed, clockwise on a reversed one, as `CONVENTIONS.md`), a loop leaves the domain of an
   open surface direction by more than its trim's parameter tolerance (a closed direction is extended by whole periods,
