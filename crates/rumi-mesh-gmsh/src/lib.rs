@@ -306,6 +306,18 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// The client-side `gmsh:<id>` checks are defence in depth for a run directory this `mesh.py` did not
 /// write (#145).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
+    let mesh = read_run(run_dir)?;
+    let report = mesh.validate();
+    if !report.is_pass() {
+        return Err(Error::InvalidMesh(report));
+    }
+    Ok(mesh)
+}
+
+/// [`open_mesh`] without its validation: the same read, face-map and region-name errors, and the named
+/// mesh returned whatever `rumi-validate` thinks of it. For a caller that validates itself (the `inspect`
+/// tool, through `rumi_validate::inspect`), so the mesh is checked once.
+pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let msh = read_named(&run_dir.join("mesh.msh"), |p| std::fs::read_to_string(p))?;
     let mut mesh = rumi_mesh::read_msh(&msh).map_err(Error::Mesh)?;
     let names: Vec<EntityName> =
@@ -362,10 +374,6 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
         if let Some(mids) = mesh.boundary_mids.remove(&own) {
             mesh.boundary_mids.insert(face.name.clone(), mids);
         }
-    }
-    let report = mesh.validate();
-    if !report.is_pass() {
-        return Err(Error::InvalidMesh(report));
     }
     Ok(mesh)
 }
@@ -657,6 +665,48 @@ mod tests {
         for tag in ["glass:top", "metal:bottom"] {
             assert!(opened.boundary.contains_key(tag), "boundary lacks {tag}");
         }
+    }
+
+    /// #646: `read_run` is `open_mesh` without its `validate`: a run whose `mesh.msh` holds one tet twice
+    /// (every face of it then borders three tets) is `InvalidMesh` from `open_mesh` and Ok from `read_run`.
+    /// oracle: property a face shared by three tets is not conforming, so `rumi-validate` refuses the copy
+    #[test]
+    fn read_run_skips_validation() {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root = fresh_dir("rumi-mesh-gmsh-read-run");
+        let (run, _) = mesh_step(&step, Length::new(5.0), &root).unwrap_or_else(|e| panic!("{e}"));
+        let path = run.dir.join("mesh.msh");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        let at = lines.iter().position(|l| l == "$Elements").unwrap();
+        // The first block of tets (`3 <tag> 4 <count>`) takes a copy of its last tet, under a new id.
+        let head = (at + 2..lines.len())
+            .find(|&i| {
+                let w: Vec<&str> = lines[i].split_whitespace().collect();
+                w.len() == 4 && w[0] == "3" && w[2] == "4"
+            })
+            .expect("a tet block");
+        let mut w: Vec<String> = lines[head].split_whitespace().map(String::from).collect();
+        let count: usize = w[3].parse().unwrap();
+        w[3] = (count + 1).to_string();
+        lines[head] = w.join(" ");
+        let last: Vec<String> = lines[head + count]
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut copy = last.clone();
+        copy[0] = "999999".into();
+        lines.insert(head + count + 1, copy.join(" "));
+        let mut totals: Vec<String> = lines[at + 1].split_whitespace().map(String::from).collect();
+        totals[1] = (totals[1].parse::<usize>().unwrap() + 1).to_string();
+        totals[3] = "999999".into();
+        lines[at + 1] = totals.join(" ");
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+        let refused = open_mesh(&run.dir).unwrap_err();
+        assert!(matches!(refused, Error::InvalidMesh(_)), "{refused:?}");
+        read_run(&run.dir).unwrap_or_else(|e| panic!("read_run: {e}"));
     }
 
     #[test]

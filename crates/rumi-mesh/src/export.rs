@@ -26,7 +26,7 @@ pub struct FieldExport {
     pub upstream: Vec<String>,
     /// The frame of `xyz_mm` and `u_mm`: `step`, the root frame of the STEP file the run meshed (`G` for an assembly).
     pub frame: String,
-    /// Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`) to its fields.
+    /// Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`; or, from an in-house mesh, `brep:<i>`, `brep:<k>:<i>` or a face's own tag) to its fields.
     pub faces: BTreeMap<String, FaceField>,
 }
 
