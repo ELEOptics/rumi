@@ -89,6 +89,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 | [#1720] reuse | Patch membership carried across a split | `Patches::split(a, b, m)` updates the triangles, outline and segments in place (each half joins its parent's patch, as `replay_patches` does), replacing the per-round `patches(work)` of `segment.rs:208` and `recover.rs:131`; forced three files (a `patch.rs`-only half is dead code under clippy `-D warnings`); considered recomputing with a tolerance (ADR-0040 is exact) | `crates/rumi-mesh-tet/src/patch.rs`, `src/segment.rs`, `src/recover.rs` | unit: [#1720]'s plane 3x+5y+7z=105 fan quad stays one patch over 199 splits; stop condition: O1 3 of 3 and O3 11 of 11 with `--include-ignored`, fewer is a CR | the two above |
 | [#2772] | Patch keeps its seed's plane across splits (CR [#2771]) | `Patch` carries `plane` (the seed's three input nodes), set in `patches()`, kept by `split`; `cavity.rs` builds `Plane.tri` from it instead of `triangles[0]`; forced by spec E4-07 step 6.0 | `crates/rumi-mesh-tet/src/patch.rs`, `src/cavity.rs`, `src/recover.rs` (test literal) | unit: the plane survives a split of the seed; O1 and O3 still pass with `--include-ignored` | [#1720] |
 | [#2753] | Unskip O1 to O3, unignore solid 4; README, quirk, ADR verdict text | forced (`workflow.md`, TDD: the last item unskips them); the ADR's Verdict section gets the measurements, the status waits for the demo | `crates/rumi-mesh-tet/tests/recovery.rs` (with its header and `:176` comments naming ADR-0052), `crates/rumi-mesh-tet/README.md`, `agent_docs/knowledge/11-quirks.md`, the ADR | O1 to O3 green, full gate | all above |
+| [#2775] | Stale text from review M1 round 1 (CRs [#2773], [#2774]) | forced: the spec header says the approved amendment is approved; `Plane`'s doc names `Patch.plane` | `agent_docs/specs/E4-07-boundary-recovery.md`, `crates/rumi-mesh-tet/src/cavity.rs` | text only; greps empty, fast gate | [#2753] |
 
 ## Risks and spikes
 
@@ -113,6 +114,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 CR [#2769] (user): Spec it now. Step 6.3 names `represent`'s nearest-facet choice and its tie-break (dfce9639), as [SPEC] work item [#2770].
 - 2026-12-02 course check M1 triggered (user): continue. The reviewer (two passes) recommended continue: the rotated-STEP signal fired at the spike and was answered; O1 and O3 are tested at [#1720]; the two CRs are spec wording.
 - 2026-12-02 CR [#2771] (orchestrator): accepted. The cavity plane was `triangles[0]`, which a split of the seed moves onto a rounded Steiner node; spec E4-07 step 6.0 says the seed's input nodes. Work item [#2772], before [#2753].
+- 2026-12-02 review M1 round 1: 2 blocking, both stale text. CR [#2773] (user): Accept (spec E4-07 header). CR [#2774] (orchestrator): accepted (`cavity.rs` `Plane` doc). One item [#2775].
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
@@ -144,3 +146,6 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 [#2770]: https://github.com/ELEOptics/rumi/issues/2770
 [#2771]: https://github.com/ELEOptics/rumi/issues/2771
 [#2772]: https://github.com/ELEOptics/rumi/issues/2772
+[#2773]: https://github.com/ELEOptics/rumi/issues/2773
+[#2774]: https://github.com/ELEOptics/rumi/issues/2774
+[#2775]: https://github.com/ELEOptics/rumi/issues/2775
