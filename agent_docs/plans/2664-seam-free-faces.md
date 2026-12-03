@@ -164,3 +164,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 #2792 (user): accept
 - 2026-12-03 CR #2789 (user, #2792): accept
 - 2026-12-03 headless: CR #2789 accepted on #2792 becomes #2793 in M1 (spec E4-05's bad-triangle rule), after #2790 (row: milestone scope within the plan, from the user's answer).
+- 2026-12-03 #2796 (user): keep-splits
