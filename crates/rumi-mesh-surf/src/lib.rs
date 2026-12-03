@@ -273,14 +273,11 @@ pub(crate) fn mesh_capped(
             });
         }
         let mut again: BTreeSet<FaceId> = asking.into_iter().collect();
-        for piece in want {
-            for (edge, node) in cache.split_piece(piece)? {
-                splits.push((piece, node));
-                for &g in edge_faces.get(&edge).into_iter().flatten() {
-                    results.remove(&g);
-                    again.insert(g);
-                }
-            }
+        let (done, redo) = split_wanted(&mut cache, want, &edge_faces)?;
+        splits.extend(done);
+        for g in redo {
+            results.remove(&g);
+            again.insert(g);
         }
         todo = faces
             .iter()
@@ -355,6 +352,32 @@ pub(crate) fn mesh_capped(
         }
     }
     Ok((m, report))
+}
+
+/// The pieces split (each with its new node) and the faces to triangulate again.
+type Splits = (Vec<([usize; 2], usize)>, BTreeSet<FaceId>);
+
+/// Splits each piece in `want`: returns each as (piece, new node) and the faces to triangulate again, those of a
+/// split edge (`edge_faces`) and the face of a split cut.
+fn split_wanted(
+    cache: &mut edges::EdgeCache<'_>,
+    want: BTreeSet<[usize; 2]>,
+    edge_faces: &BTreeMap<rumi_brep::EdgeId, Vec<FaceId>>,
+) -> Result<Splits, Error> {
+    let mut done = Vec::new();
+    let mut redo = BTreeSet::new();
+    for piece in want {
+        for (what, node) in cache.split_piece(piece)? {
+            done.push((piece, node));
+            match what {
+                edges::Split::Edge(e) => redo.extend(edge_faces.get(&e).into_iter().flatten()),
+                edges::Split::Cut(f) => {
+                    redo.insert(f);
+                }
+            }
+        }
+    }
+    Ok((done, redo))
 }
 
 /// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
@@ -681,5 +704,23 @@ mod tests {
     fn the_advised_chord_rounds_up_to_two_digits() {
         assert_eq!(advised_chord(7.500000000000284e-3), "7.6e-3");
         assert_eq!(advised_chord(0.05), "5.0e-2");
+    }
+
+    #[test]
+    fn a_cut_split_is_reported_and_its_face_redone() {
+        let (brep, _) = triangle(LoopKind::Outer, None);
+        let face = brep.loops()[0].face;
+        let vs: Vec<_> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = edges::EdgeCache::new(&brep, vs, &Params::default());
+        let end = |node: usize, uv: [f64; 2]| edges::CutEnd { node, uv };
+        let cut = cache
+            .cut(face, [end(0, [0.0, 0.0]), end(2, [0.0, 1.0])])
+            .unwrap()
+            .clone();
+        let key = edges::piece_key(cut.nodes[0], cut.nodes[1]);
+        let (done, redo) =
+            split_wanted(&mut cache, BTreeSet::from([key]), &BTreeMap::new()).unwrap();
+        assert_eq!(done, vec![(key, cache.positions().len() - 1)]);
+        assert_eq!(redo, BTreeSet::from([face]));
     }
 }
