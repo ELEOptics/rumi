@@ -1,6 +1,6 @@
 # E2-04 (#2797): Run reuse, build identity and the upstream check
 
-- Status: draft (plan #2794; approved by the user on #2797, ADR-0012)
+- Status: approved 2026-12-03 (plan #2794; by the user on #2817, ADR-0012)
 - Source: ADR-0010 ("cache hits skip recomputation"); the roadmap's row AM; no paper. The dirty-tree rule is the
   user's answer on #2795 (`diff`), stated here as the plan's change log words it.
 - Crate: `rumi-jobs`. Public entry points (additive; `Run::create` keeps its signature and behaviour):

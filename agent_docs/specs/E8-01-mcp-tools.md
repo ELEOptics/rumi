@@ -1,6 +1,6 @@
 # E8-01 (#574): MCP tools, requests, errors, jobs and CLI
 
-- Status: approved 2026-10-13 (#589). Amended by plan #2794 (#2797; draft until the user approves it on that issue): the `hit`
+- Status: approved 2026-10-13 (#589). Amended by plan #2794 (#2797; approved 2026-12-03 by the user on #2817): the `hit`
   field of the `mesh` and `inspect` results, the `stale_run` kind, `RegionName` and `Names` in the kind table (#740),
   `Summary` (#867), and the run-reuse sentences of Outputs and Out of scope; spec E2-04 holds the rule.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
