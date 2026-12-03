@@ -18,7 +18,7 @@
 
 Tetrahedralize a finite 3D point set into its Delaunay tetrahedralization, exactly: every topological decision is an
 exact predicate (ADR-0007), so no tolerance decides a tet. It is the point-set half of the in-house volume mesher
-(ADR-0005, proposed): boundary recovery and refinement (R6, row "Volume mesher") build on it. This item adds no
+(ADR-0005): boundary recovery and refinement (R6, row "Volume mesher") build on it. This item adds no
 boundary recovery, no sizing and no quality control.
 
 ## Inputs and preconditions

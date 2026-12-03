@@ -19,9 +19,9 @@ use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
 use rumi_validate::BrepChecks;
 
-/// The model read from `fixtures/step/<stem>.step` and the `SurfaceMesh` of each of its solids, in order.
+/// The model read from `fixtures/step/<stem>.step`.
 /// The Cooke alone reads at `IMPORT_COOKE` (its export lies up to 1.253 um off its faces, #1152).
-pub fn read(stem: &str) -> (StepModel, Vec<SurfaceMesh>) {
+pub fn read_model(stem: &str) -> StepModel {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/step")
         .join(format!("{stem}.step"));
@@ -31,8 +31,12 @@ pub fn read(stem: &str) -> (StepModel, Vec<SurfaceMesh>) {
     } else {
         IMPORT_BOOLEAN
     };
-    let model =
-        rumi_step::read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"));
+    rumi_step::read(&bytes, import, BrepChecks).unwrap_or_else(|e| panic!("{stem}: {e}"))
+}
+
+/// The model read from `fixtures/step/<stem>.step` and the `SurfaceMesh` of each of its solids, in order.
+pub fn read(stem: &str) -> (StepModel, Vec<SurfaceMesh>) {
+    let model = read_model(stem);
     let params = Params::default();
     let surfaces = model
         .solids
@@ -642,4 +646,45 @@ pub fn boundary_refines(
             "{tag}: area {got} refined, {want} in the input"
         );
     }
+}
+
+/// The surface in `fixtures/repro/<name>.txt` (`fixtures/README.md`, `repro/`): `n` lines of three `f64` bit
+/// patterns in hex, `t <tag> <a> <b> <c>` triangles, `s <genus> <tag>...` shells.
+///
+/// oracle: fixture fixtures/repro/cooke4-0.01.txt, cooke4-0.0105.txt, cooke4-0.011.txt (sha1 in `fixtures/README.md`)
+pub fn read_dump(name: &str) -> SurfaceMesh {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/repro")
+        .join(format!("{name}.txt"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut s = SurfaceMesh::default();
+    for line in text.lines() {
+        let w: Vec<&str> = line.split(' ').collect();
+        let bits = |i: usize| {
+            Length::new(f64::from_bits(
+                u64::from_str_radix(w[i], 16).unwrap_or_else(|e| panic!("{name}: {line}: {e}")),
+            ))
+        };
+        let index = |i: usize| -> usize { w[i].parse().unwrap() };
+        match w[0] {
+            "n" => s.nodes.push(Point3 {
+                x: bits(1),
+                y: bits(2),
+                z: bits(3),
+            }),
+            "t" => {
+                s.boundary
+                    .entry(w[1].to_string())
+                    .or_default()
+                    .push([index(2), index(3), index(4)])
+            }
+            "s" => {
+                s.genus.push(w[1].parse().unwrap());
+                s.shells
+                    .push(w[2..].iter().map(|t| t.to_string()).collect());
+            }
+            other => panic!("{name}: unknown line kind {other:?}"),
+        }
+    }
+    s
 }

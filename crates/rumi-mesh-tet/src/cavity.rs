@@ -68,7 +68,16 @@ pub(crate) fn recover_facet(tri: &mut Triangulation, patch: &Patch) -> Result<()
 }
 
 fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
-    let plane: Tri = patch.triangles[0].map(|n| n as u32);
+    let plane = Plane {
+        tri: patch.plane.map(|n| n as u32),
+        own: patch
+            .triangles
+            .iter()
+            .flatten()
+            .map(|&n| n as u32)
+            .collect(),
+    };
+    let plane = &plane;
     let unrecoverable = || TetError::UnrecoverableFacet {
         nodes: patch
             .triangles
@@ -150,15 +159,25 @@ fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
     }
 }
 
-fn side(tri: &Triangulation, plane: Tri, n: u32) -> Orientation {
-    let [a, b, c] = plane.map(|i| tri.points[i as usize]);
+/// The patch plane: its seed triangle's three input nodes (`Patch.plane`, spec E4-07 step 6.0), and the
+/// patch's own vertices, which are on it by definition (ADR-0056), however far `orient3d` puts them.
+struct Plane {
+    tri: Tri,
+    own: BTreeSet<u32>,
+}
+
+fn side(tri: &Triangulation, plane: &Plane, n: u32) -> Orientation {
+    if plane.own.contains(&n) {
+        return Orientation::Zero;
+    }
+    let [a, b, c] = plane.tri.map(|i| tri.points[i as usize]);
     orient3d(a, b, c, tri.points[n as usize])
 }
 
 /// The finite tets with vertices strictly on both sides of the patch plane whose crossing edge pierces the
 /// patch. Every outline edge is a store edge, so no section of a tet straddles the outline: one crossing point
 /// (never on a store edge) decides the whole section.
-fn crossed(tri: &Triangulation, patch: &Patch, plane: Tri) -> Vec<TetId> {
+fn crossed(tri: &Triangulation, patch: &Patch, plane: &Plane) -> Vec<TetId> {
     let p = |n: u32| tri.points[n as usize];
     let mut out = Vec::new();
     for (id, t) in tri.tets.iter().enumerate() {
@@ -190,7 +209,7 @@ fn crossed(tri: &Triangulation, patch: &Patch, plane: Tri) -> Vec<TetId> {
 }
 
 /// Whether the tet `n` may join the cavity: finite, on one side of the plane, with no facet in the plane.
-fn expandable(tri: &Triangulation, n: TetId, plane: Tri) -> bool {
+fn expandable(tri: &Triangulation, n: TetId, plane: &Plane) -> bool {
     let t = tri.tets[n as usize];
     if t.is_ghost() {
         return false;
@@ -206,7 +225,7 @@ fn expandable(tri: &Triangulation, n: TetId, plane: Tri) -> bool {
 fn halves(
     tri: &Triangulation,
     cavity: &[TetId],
-    plane: Tri,
+    plane: &Plane,
     cut: &[Tri],
 ) -> Option<(Half, Half, HashMap<Tri, TetId>)> {
     let inside: HashSet<TetId> = cavity.iter().copied().collect();
@@ -507,6 +526,7 @@ mod tests {
         let patch = Patch {
             tag: "quad".into(),
             triangles: diagonal.to_vec(),
+            plane: diagonal[0],
             outline: vec![[0, 1], [0, 3], [1, 2], [2, 3]],
         };
         (t, patch)
@@ -548,6 +568,35 @@ mod tests {
         assert_eq!(t.points.len(), points, "no Steiner point");
         assert!(has_facet(&t, [0, 1, 2]) && has_facet(&t, [0, 2, 3]));
         assert_eq!(t.live_count(), tets, "the quad's four tets become four");
+        assert_valid(&t);
+    }
+
+    // oracle: spec E4-07 step 6.2 and ADR-0056: a patch's own vertices are on its plane by definition, so a
+    // vertex one ulp off the plane of the first triangle still recovers as one facet.
+    #[test]
+    fn a_vertex_one_ulp_off_the_plane_is_still_on_it() {
+        let ulp = f64::from_bits(0.0f64.to_bits() + 1);
+        let mut pts: Vec<Point3> = [(0., 0., 0.), (2., 0., 0.), (2., 2., 0.), (0., 2.5, ulp)]
+            .iter()
+            .map(|&(x, y, z)| p(x, y, z))
+            .collect();
+        pts.push(p(1., 1., 0.5));
+        pts.push(p(1., 1., -0.5));
+        let mut t = Triangulation::from_seed(&pts, [0, 1, 2, 4]).expect("not flat");
+        t.insert_at(3);
+        t.insert_at(5);
+        let patch = Patch {
+            tag: "quad".into(),
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            plane: [0, 1, 2],
+            outline: vec![[0, 1], [0, 3], [1, 2], [2, 3]],
+        };
+        assert!(
+            t.find_edge(4, 5).is_some(),
+            "setup: the apex edge crosses the quad"
+        );
+        assert_eq!(recover(&mut t, &patch), Ok(Path::Delaunay));
+        assert!(has_facet(&t, [0, 1, 2]) && has_facet(&t, [0, 2, 3]));
         assert_valid(&t);
     }
 

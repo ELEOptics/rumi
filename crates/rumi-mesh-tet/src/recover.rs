@@ -15,7 +15,7 @@ use rumi_predicates::{Orientation, orient3d};
 use crate::TetError;
 use crate::cavity::recover_facet;
 use crate::flip::facet;
-use crate::patch::{Patch, patches};
+use crate::patch::Patch;
 use crate::segment::recover_segments;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
@@ -125,10 +125,9 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     let mut steiner: Vec<Steiner> = Vec::new();
     let mut st = EdgeState::default();
     // Steps 4 to 6.1: every segment of step 6.0 an edge of the store, by flips and then segment points.
-    recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
+    let found = recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
     // Step 5: a patch of one triangle by flips, the segments kept; step 6.2: every patch not yet a union of
     // faces of the store, as one facet, with no point.
-    let found = patches(&work);
     let segments: Vec<[u32; 2]> = found.segments.iter().map(|e| e.map(|i| i as u32)).collect();
     let singles: Vec<[u32; 3]> = found
         .patches
@@ -331,18 +330,22 @@ fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
 }
 
 /// Spec E4-07 step 6.3: the triangles that represent `patch` in `tri`, wound as its input triangles were: the
-/// input's when each is a facet of the store, else the store's own facets in the patch plane inside its outline
-/// (a patch the store covers with another triangulation of the same polygon, which no tet crosses).
+/// input's when each is a facet of the store, else the store's own facets among the patch's vertices inside its
+/// outline (a patch the store covers with another triangulation of the same polygon, which no tet crosses).
+///
+/// Nothing here depends on a hash order or on the sign of a point against an off-plane patch vertex (ADR-0056):
+/// the seed side of an outline edge is told by a witness vertex that is not a patch vertex, the least id among
+/// the tets of the facet, and each triangle is wound from the outline edge direction of the input.
 fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
     let sorted = |mut f: [u32; 3]| {
         f.sort_unstable();
         f
     };
-    // Each facet of a finite tet, with the vertex of one tet opposite it (off the facet's plane).
-    let mut stored: HashMap<[u32; 3], u32> = HashMap::new();
+    // Each facet of a finite tet, with the vertices opposite it.
+    let mut stored: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
     for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
         for i in 0..4 {
-            stored.entry(facet(t.v, i)).or_insert(t.v[i]);
+            stored.entry(facet(t.v, i)).or_default().insert(t.v[i]);
         }
     }
     let input: Vec<[u32; 3]> = patch
@@ -354,25 +357,97 @@ fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
         return patch.triangles.clone();
     }
     let verts: BTreeSet<u32> = input.iter().flatten().copied().collect();
-    let plane: HashMap<[u32; 3], u32> = stored
+    let plane: BTreeMap<[u32; 3], &BTreeSet<u32>> = stored
         .iter()
         .filter(|(f, _)| f.iter().all(|v| verts.contains(v)))
-        .map(|(&f, &w)| (f, w))
+        .map(|(&f, w)| (f, w))
         .collect();
     let key = |a: u32, b: u32| [a.min(b), a.max(b)];
-    let outline: HashSet<[u32; 2]> = patch
+    let outline: BTreeSet<[u32; 2]> = patch
         .outline
         .iter()
         .map(|e| key(e[0] as u32, e[1] as u32))
         .collect();
-    let mut by_edge: HashMap<[u32; 2], Vec<[u32; 3]>> = HashMap::new();
+    let mut by_edge: BTreeMap<[u32; 2], Vec<[u32; 3]>> = BTreeMap::new();
     for &f in plane.keys() {
         for (i, j) in [(0, 1), (1, 2), (2, 0)] {
             by_edge.entry(key(f[i], f[j])).or_default().push(f);
         }
     }
+    // `f` wound so that it runs `a` to `b`.
+    let wound = |f: [u32; 3], a: u32, b: u32| -> [u32; 3] {
+        let i = f.iter().position(|&v| v == a).expect("a is in f");
+        if f[(i + 1) % 3] == b {
+            [f[i], f[(i + 1) % 3], f[(i + 2) % 3]]
+        } else {
+            [f[i], f[(i + 2) % 3], f[(i + 1) % 3]]
+        }
+    };
+    // The witness of `f`: the least vertex off the patch among its tets (the least one when there is none).
+    let witness = |f: &[u32; 3]| -> u32 {
+        plane[f]
+            .iter()
+            .copied()
+            .find(|v| !verts.contains(v))
+            .or_else(|| plane[f].iter().next().copied())
+            .expect("a facet has a tet")
+    };
+    let third = |f: [u32; 3], a: u32, b: u32| -> u32 {
+        f.into_iter()
+            .find(|&v| v != a && v != b)
+            .expect("a third vertex")
+    };
+    // Of the plane facets on the edge `a`-`b` that lie on the side of `x` (`same`) or the other side, the one
+    // whose third vertex is angularly nearest to `x` (`same`) or to the far side of the edge, around the axis
+    // `a`-`b` by `orient3d`; a tie goes to the least facet. A far-side facet already in `seen` gives `None`. With a fold, several facets of tets of patch
+    // vertices lie on one side of the edge; the nearest is the patch's.
+    let pick = |seen: &BTreeMap<[u32; 3], [u32; 3]>,
+                a: u32,
+                b: u32,
+                x: u32,
+                same: bool|
+     -> Option<[u32; 3]> {
+        let mut best: Option<([u32; 3], u32)> = None;
+        for &f in by_edge.get(&key(a, b))? {
+            let d = third(f, a, b);
+            // The facet whose third vertex is `x` is the input's own triangle (seeds) or the one flooded from.
+            if d == x && !same {
+                continue;
+            }
+            let w = witness(&f);
+            let alike = d == x || tri.orientation([a, b, w, x]) == tri.orientation([a, b, w, d]);
+            if alike != same {
+                continue;
+            }
+            // The far side of an edge is covered once: a facet there already taken ends the flood on it.
+            if !same && seen.contains_key(&f) {
+                return None;
+            }
+            let nearer = |d1: u32, d2: u32| {
+                if d1 == x || d2 == x {
+                    return d1 == x;
+                }
+                // Around the axis, from `x`: positive and negative sweeps are told by orient3d.
+                let (s1, s2) = (
+                    tri.orientation([a, b, x, d1]),
+                    tri.orientation([a, b, x, d2]),
+                );
+                let order = tri.orientation([a, b, d1, d2]);
+                if s1 != s2 {
+                    return d1 < d2;
+                }
+                // Same sweep from `x`: `same` wants the least angle, the far side the greatest below a half turn.
+                let positive = s1 == Orientation::Positive;
+                (order == Orientation::Positive) == (positive == same)
+            };
+            if best.is_none_or(|(_, bd)| nearer(d, bd)) {
+                best = Some((f, d));
+            }
+        }
+        best.map(|(f, _)| f)
+    };
     // Seeds: across each outline edge, the plane facet on the same side as the input triangle that uses it.
-    let mut seen: HashSet<[u32; 3]> = HashSet::new();
+    let mut seen: BTreeMap<[u32; 3], [u32; 3]> = BTreeMap::new();
     let mut stack: Vec<[u32; 3]> = Vec::new();
     for t in &input {
         for (i, j, k) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
@@ -380,49 +455,31 @@ fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
             if !outline.contains(&key(a, b)) {
                 continue;
             }
-            for &f in by_edge
-                .get(&key(a, b))
-                .map(Vec::as_slice)
-                .unwrap_or_default()
+            if let Some(f) = pick(&seen, a, b, c, true)
+                && let std::collections::btree_map::Entry::Vacant(e) = seen.entry(f)
             {
-                let d = f
-                    .into_iter()
-                    .find(|&v| v != a && v != b)
-                    .expect("a third vertex");
-                let w = plane[&f];
-                if tri.orientation([a, b, w, c]) == tri.orientation([a, b, w, d]) && seen.insert(f)
-                {
-                    stack.push(f);
-                }
+                e.insert(wound(f, a, b));
+                stack.push(f);
             }
         }
     }
     while let Some(f) = stack.pop() {
-        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-            let e = key(f[i], f[j]);
-            if outline.contains(&e) {
+        let at = seen[&f];
+        for (i, j, k) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
+            let (a, b) = (at[i], at[j]);
+            if outline.contains(&key(a, b)) {
                 continue;
             }
-            for &n in &by_edge[&e] {
-                if seen.insert(n) {
-                    stack.push(n);
-                }
+            // A neighbour runs the shared edge the other way.
+            if let Some(n) = pick(&seen, a, b, at[k], false)
+                && let std::collections::btree_map::Entry::Vacant(e) = seen.entry(n)
+            {
+                e.insert(wound(n, b, a));
+                stack.push(n);
             }
         }
     }
-    // Winding: against one vertex off the plane, as the input's first triangle is.
-    let off = plane.values().next().copied().expect("a patch has a facet");
-    let want = tri.orientation([input[0][0], input[0][1], input[0][2], off]);
-    let mut out: Vec<[usize; 3]> = seen
-        .into_iter()
-        .map(|f| {
-            if tri.orientation([f[0], f[1], f[2], off]) == want {
-                f.map(|i| i as usize)
-            } else {
-                [f[0], f[2], f[1]].map(|i| i as usize)
-            }
-        })
-        .collect();
+    let mut out: Vec<[usize; 3]> = seen.into_values().map(|f| f.map(|i| i as usize)).collect();
     out.sort_unstable();
     out
 }
@@ -1046,6 +1103,92 @@ mod tests {
             boundary,
             genus: vec![0],
         }
+    }
+
+    /// A store of `pts` (the patch vertices `0..n`, then witnesses) and the patch of `triangles` over them with
+    /// its outline `0 -> 1 -> .. -> n - 1 -> 0`.
+    fn patch_in_store(
+        pts: &[Point3],
+        n: usize,
+        triangles: &[[usize; 3]],
+    ) -> (Triangulation, Patch) {
+        let tri = crate::delaunay(pts).expect("a store");
+        let outline = (0..n)
+            .map(|k| [k.min((k + 1) % n), k.max((k + 1) % n)])
+            .collect();
+        let patch = Patch {
+            tag: "t".into(),
+            triangles: triangles.to_vec(),
+            plane: triangles[0],
+            outline,
+        };
+        (tri, patch)
+    }
+
+    /// Whether `tri` has a finite tet of four vertices of `0..n`.
+    fn has_tet_within(tri: &Triangulation, n: u32) -> bool {
+        tri.tets
+            .iter()
+            .any(|t| !t.is_ghost() && t.v.iter().all(|&v| v < n))
+    }
+
+    // oracle: the input's own winding (spec E4-07 step 6.3, ADR-0056). A patch with a fold, in a store whose two
+    // witnesses (the points above and below) see its facets from opposite sides: each output triangle runs its
+    // outline edge as the input triangle that owned the edge ran it.
+    #[test]
+    fn a_folded_patchs_triangles_run_their_outline_edges_as_the_input_does() {
+        // A valley along b-d with walls a and c, and one witness w: the store has the quad's diagonal b-d, the
+        // input the diagonal a-c, and w sees the two stored triangles from opposite sides of their windings, so
+        // the sign against w winds one of them backwards.
+        let pts = [
+            p(-1., 0., 1.),
+            p(0., -1., 0.),
+            p(1., 0., 1.),
+            p(0., 1., 0.),
+            p(0., 0.25, 1.25),
+        ];
+        let (tri, patch) = patch_in_store(&pts, 4, &[[0, 1, 2], [0, 2, 3]]);
+        assert!(
+            tri.has_facet([0, 1, 3]) && tri.has_facet([1, 2, 3]),
+            "the store has diagonal b-d"
+        );
+        assert!(!tri.has_facet([0, 1, 2]), "and no input triangle");
+        let got = represent(&tri, &patch);
+        assert_eq!(got.len(), patch.triangles.len());
+        let directed = |t: &[usize; 3]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
+        let mut input: BTreeMap<[usize; 2], [usize; 2]> = BTreeMap::new();
+        for t in &patch.triangles {
+            for e in directed(t) {
+                input.insert([e[0].min(e[1]), e[0].max(e[1])], e);
+            }
+        }
+        for t in &got {
+            for e in directed(t) {
+                let k = [e[0].min(e[1]), e[0].max(e[1])];
+                if patch.outline.contains(&k) {
+                    assert_eq!(input[&k], e, "{t:?} runs outline edge {k:?} backwards");
+                }
+            }
+        }
+    }
+
+    // oracle: ADR-0056. A store with a tet of four patch vertices has facets in the patch's plane that no input
+    // triangle owns (the tet's other faces); the output is the patch's triangles only, so as many as the input.
+    #[test]
+    fn a_tet_of_four_patch_vertices_adds_no_facet_to_the_patch() {
+        let pent = [
+            p(0., 0., 0.),
+            p(2., 0., 0.3),
+            p(3., 1.5, 0.),
+            p(1., 3., 0.3),
+            p(-1., 1.5, 0.),
+            p(-0.5, 1., -1.2),
+        ];
+        let (tri, patch) = patch_in_store(&pent, 5, &[[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+        assert!(has_tet_within(&tri, 5), "a tet of four patch vertices");
+        assert!((0..3).any(|k| !tri.has_facet(patch.triangles[k].map(|i| i as u32))));
+        let got = represent(&tri, &patch);
+        assert_eq!(got.len(), patch.triangles.len(), "{got:?}");
     }
 
     // oracle: study section 2.3 and 5 (disc-fan-N16 fails today at the point cap after 19.84 s). A fan-triangulated
