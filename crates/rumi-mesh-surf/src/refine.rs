@@ -409,7 +409,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let corners = t.map(|i| xyz(pos[node_of[i]]));
             let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
             let miss = plane.miss(brep, face, &uv, g)?;
-            if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
+            // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its normal test
+            // is skipped, as a cone's normal depends on u only and the apex fan would be bad at any size (#2776).
+            let longest = (0..3)
+                .map(|k| {
+                    let (a, b) = (corners[k], corners[(k + 1) % 3]);
+                    (0..3).map(|d| (a[d] - b[d]).powi(2)).sum::<f64>().sqrt()
+                })
+                .fold(0.0, f64::max);
+            let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
+            if miss > chord || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle)) {
                 bad.push(plane.centroid(cdt, *t, &uv));
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
                 if floor.is_some()
@@ -2481,5 +2490,27 @@ mod tests {
         let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
         assert!(tris.len() > 10, "{} triangles", tris.len());
         assert_eq!(PERIODS_READS.with(|n| n.get()), 2);
+    }
+
+    #[test]
+    fn a_full_turn_cone_apex_has_no_two_nodes_within_coincident() {
+        // oracle: property spec E4-05 step 6 and `Check::SURFACE`: the committed `apex` solid (a full-turn cone with a
+        // `Singular` trim at its apex) meshes with no two nodes within `COINCIDENT` (#2776 cause 1: a cone's normal
+        // depends on u only, so the apex fan was bad by normal at any size and nodes piled up toward the apex).
+        use rumi_validate::{Check, Validate};
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/apex.step");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let m = crate::mesh(brep, solid, &Params::default()).unwrap();
+        let report = m.validate();
+        assert!(report.is_pass(), "{report}");
+        assert_eq!(report.ran(), Check::SURFACE);
     }
 }
