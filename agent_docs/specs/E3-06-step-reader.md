@@ -3,7 +3,7 @@
 - Status: approved 2026-10-16 ([#868])
 - Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
-- Amended: plan [#2664] ([#2667]): "Seam-free analytic faces" (a full-turn cylinder, cone, sphere or torus face reads with no seam edge; turning loops, the pairing rule, which rim is `Outer`, the cut anchor), the counting rule (`SolidSummary.turns`, the count of a two-piece seam), the rules gone and kept, and the surface swap's refusal; the user approves it on [#2667], with `keep-splits` or `drop-splits` for the rim splits (ADR-0012)
+- Amended: plan [#2664] ([#2667]): "Seam-free analytic faces" (a full-turn cylinder, cone, sphere or torus face reads with no seam edge; turning loops, the pairing rule, which rim is `Outer`, the cut anchor), the counting rule (`SolidSummary.turns`, the count of a two-piece seam), the rules gone and kept, and the surface swap's refusal; the user approves it on [#2667]; the rim splits stay (`keep-splits`, the user on [#2796], 2026-12-03; ADR-0012)
 - Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
@@ -387,21 +387,10 @@ round has no edge where it closes; the reader gives it none. The seam of a B-spl
 8. **The surface swap.** The refusal of a face whose surface is not the one its edges lie on now comes out of the pairing rule's
    "two rims at one position" (item 3), not out of `seam_point` ("The surface swap" below): `Unsupported { entity: "ADVANCED_FACE", id }`
    exactly as written there, for the plane face #115 of `surface_swap.step`.
-9. **Rim splits.** *This item has two forms; the user chooses on [#2667] and the first item after the answer deletes the other.*
-   - **`keep-splits`.** OCCT splits a rim at the other rim's angle (288 edges in 23 solids, 7 committed and 16 fetched, 4 of them on
-     B-spline or bounded surfaces; spike [#2665]); `plan_split` still plans those splits so the edge count equals OCCT's, and so a
-     seam-angle rule stays in the reader. The reader reads exactly as today for the files it reads today.
-   - **`drop-splits`.** No rim is split by the seam rules; a hemisphere's pole split stays (it is a pole rule, not a seam rule: a
-     hemisphere's rim is one closed edge through both poles, and without `hemisphere_split` `nist_ftc_06_asme1_rd` is `Unsupported {
-     entity: "SPHERICAL_SURFACE", id: 112 }`, spike [#2785]). The count rule below takes the splits as `SolidSummary.turns`'s second
-     and third terms, both read from the seam angle, not acted on: (X) a full-turn face's second rim whose first vertex's angle differs
-     from `u0` by more than the import tolerance adds one (the edge `two_circles` and `band_beside_circle` split); (X2) a cap or apex
-     rim whose first vertex's angle differs from the surface's `u = 0` adds one (the edge `apex_rim_split` splits). X alone leaves
-     9 of the 21 solids that read short of OCCT's edges by 2 to 74; X and X2 hold on all 21 (spike [#2785]). `split_holes`,
-     `two_circles` and `band_beside_circle` stay: the seam-free builder calls them. (A split on a B-spline or bounded face stays
-     `plan_band_split`'s.) Spike [#2785], on the seam-free reader: 21 of the 23 solids read with their splits skipped, the 55 others are
-     unchanged to the hash, and `Check::SURFACE` passes on the same 45 of 78; no new red beyond `nist_ftc_06_asme1_rd`'s eight,
-     which this form avoids by keeping `hemisphere_split`. The form is supported by the measurements but unbuilt.
+9. **Rim splits stay.** OCCT splits a rim at the other rim's angle (288 edges in 23 solids, 7 committed and 16 fetched, 4 of them on
+   B-spline or bounded surfaces; spike [#2665]); `plan_split` still plans those splits so the edge count equals OCCT's, and so a
+   seam-angle rule stays in the reader. The reader reads exactly as today for the files it reads today. The count rule below has one
+   term (`SolidSummary.turns`, seam pieces) and no second: the splits are acted on, not counted from the seam angle (user on [#2796], 2026-12-03).
 
 ## Pcurves
 
@@ -510,20 +499,13 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
   stays. These are the ADR's to approve, under the `tests-changed-approved` label (ADR-0011). Built: the cone,
   torus and sphere are lifted (#2293) and every listed rule is gone (#2295).
 
-**Plan [#2664]: gone and kept in `topology.rs`.** Gone in both forms of item 9, with their inline tests: `synthesise_seam`,
+**Plan [#2664]: gone and kept in `topology.rs`.** Gone, with their inline tests: `synthesise_seam`,
 `synthesised_off_analytic`, `classify` (its one caller is `synthesised_off_analytic`) and the analytic path of `closed_seam_trims` (the
 call under `synthesised_off_analytic`; its B-spline call, `synthesise_closed_seam`'s, stays). `whole_sphere` stays and builds no seam.
 Kept for B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split`, `closed_seam_trims`' B-spline path, `set_tube_cut`
 (box placement), `insert_pole_trims`, `plane_trims`, `split_at` and `expand_splits` (the B-spline split's).
-
-- **`keep-splits`:** nothing more is gone. `plan_split` stays and with it `hemisphere_split`, `apex_rim_split`, `split_holes`,
-  `two_circles`, `band_beside_circle` and `seam_point` (each is reached from `plan_split`); `seam_point` no longer refuses (item 8).
-- **`drop-splits`:** also gone, literally: `plan_split` (its call `s.plan_split(*f)` in the face pre-pass goes with it; the pre-pass
-  calls `hemisphere_split` directly), `apex_rim_split`, `seam_point` and `turned`, with their inline tests
-  (`apex_rim_split_leaves_a_rim_of_two_vertices_whole`), about 180 lines (spike [#2785]: 215 with `hemisphere_split`'s 32). Kept, because the seam-free
-  reader calls them or a hemisphere needs them: `hemisphere_split`, `split_holes`, `two_circles`, `band_beside_circle`. The earlier
-  draft's seven functions, `hemisphere_split`, `split_holes`, `two_circles` and `band_beside_circle` among them, would refuse
-  `nist_ftc_06_asme1_rd` and keep 8 reds that ADR-0011 does not name.
+Nothing more is gone: `plan_split` stays and with it `hemisphere_split`, `apex_rim_split`, `split_holes`, `two_circles`,
+`band_beside_circle` and `seam_point` (each is reached from `plan_split`); `seam_point` no longer refuses (item 8).
 
 Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
 loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
@@ -777,3 +759,4 @@ Gmsh path to `rumi-step`.
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
 [#2785]: https://github.com/ELEOptics/rumi/issues/2785
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

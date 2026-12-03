@@ -3,7 +3,7 @@
 - Status: approved 2026-10-24 ([#1106])
 - Amended: plan [#2278] ([#2280]): step 3 reads a lifted pcurve as any other, and the analytic box; the user approves it on [#2280] (ADR-0012)
 - Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
-- Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (ADR-0012)
+- Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
@@ -483,3 +483,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

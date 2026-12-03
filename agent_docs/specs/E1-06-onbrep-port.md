@@ -5,7 +5,7 @@
   (ADR-0045), approved by the user on [#2054] (ADR-0012)
 - Amended: plan [#2278] ([#2280]): the `Curve2D` row, the lifted kind (spike [#2279]); the user approves it on [#2280] (ADR-0012)
 - Amended: plan [#2171] ([#2173]): the Surface row, the analytic kinds inside `Surface` in their own parameters (spike [#2172], [#2189]); the user approves it on [#2173] (ADR-0012)
-- Amended: plan [#2664] ([#2667]): turning loops (a full-turn analytic face has no seam trim), which turning loop is `Outer`, `LoopClosure` and `widen_loop_closure` at a turning loop's closing joint, the seam-free cylinder fixture; the user approves it on [#2667] (ADR-0012)
+- Amended: plan [#2664] ([#2667]): turning loops (a full-turn analytic face has no seam trim), which turning loop is `Outer`, `LoopClosure` and `widen_loop_closure` at a turning loop's closing joint, the seam-free cylinder fixture; the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and
@@ -294,3 +294,4 @@ to `rumi-brep`; curve-curve distance minimisation.
 [#2280]: https://github.com/ELEOptics/rumi/issues/2280
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
