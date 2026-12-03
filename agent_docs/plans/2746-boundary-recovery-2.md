@@ -1,6 +1,6 @@
 # Plan [#2746]: Boundary recovery 2
 
-Status: approved 2026-12-02
+Status: done 2026-12-03
 Branch: `plan/2746-boundary-recovery-2` PR: [#2754] Depends on: none Roadmap: `agent_docs/roadmap.md`, row Boundary-recovery-2
 Course check: none — one milestone; the membership item's stop condition (O1 3 of 3, O3 11 of 11) is the first test of production code against the spike. Switch signals: O1 or O3 below 3 of 3 or 11 of 11 with all three parts in; any other `rumi-mesh-tet` test or `r6.rs` red; O3 passes on main with the fix off (kill clause 2); the fix passes fewer of the 11 rotated-STEP settings than main (the spike)
 
@@ -116,6 +116,7 @@ settings and solid 4 pass, none ignored, everything else unchanged; `scripts/che
 - 2026-12-02 CR [#2771] (orchestrator): accepted. The cavity plane was `triangles[0]`, which a split of the seed moves onto a rounded Steiner node; spec E4-07 step 6.0 says the seed's input nodes. Work item [#2772], before [#2753].
 - 2026-12-02 review M1 round 1: 2 blocking, both stale text. CR [#2773] (user): Accept (spec E4-07 header). CR [#2774] (orchestrator): accepted (`cavity.rs` `Plane` doc). One item [#2775].
 - 2026-12-03 review M1 round 2: 0 blocking, all five CRs resolved. M1 demo (user): go; ADR-0056 accepted.
+- 2026-12-03 catch-up merge of main (5e2227f8; quirks and `zensical.toml` both-sides appends, roadmap by rule); review M1 round 3: 0 blocking. `CLAUDE.md` commands re-verified (every script and path it names exists). Plan done.
 
 [#1310]: https://github.com/ELEOptics/rumi/issues/1310
 [#1340]: https://github.com/ELEOptics/rumi/issues/1340
