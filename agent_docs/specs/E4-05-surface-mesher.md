@@ -212,7 +212,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    a. classify (step 5);
    b. for each kept triangle, let `G` be the mean of its three lifted corners and `c` the mean of its three `uv`
    corners; the triangle is *bad* when its sag (the Chord read below) exceeds `chord`, or the largest angle between the unit normals at
-   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`;
+   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE` is never bad by
+   normal angle, and the chord test still applies to it;
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
