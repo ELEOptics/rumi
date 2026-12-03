@@ -150,3 +150,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 headless: the answer on #2695 becomes spike #2776 in M1 (root causes of the five), its fix items filed from its table, and #2677 after them; O3 and the row's exit unchanged (row: milestone scope within the plan, from the user's answer).
 - 2026-12-03 headless: spike #2776's table gives three fix items in M1, #2777 (apex guard), #2778 (boundary-piece split for an uninsertable bad triangle) and #2779 (round-off slack), each before #2677; `ctc_05`'s gate is CR #2780, a Core heal change (E3-10) or O3 excluding the file, put to the user (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-03 #2782 (user): reject run a spike on drop-splits so we know its impact prior to choosing the path
+- 2026-12-03 #2783 (user): accept
