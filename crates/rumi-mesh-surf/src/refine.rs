@@ -354,7 +354,8 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// in `cache` ([`EdgeCache::ask`]), nothing is inserted and `refine` returns with the face abandoned for the round; the
 /// caller (`mesh`) splits the asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
-/// centroid.
+/// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
+/// boundary side of each bad triangle instead, and returns the same way.
 ///
 /// The CDT is in `plane`'s coordinates; `uv` here is the surface's.
 ///
@@ -364,7 +365,7 @@ pub(crate) fn run<P: Plane + ?Sized>(
 ///
 /// # Errors
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
-/// #1077), when a bad triangle cannot be split, or when a surface or the CDT fails.
+/// #1077), when a bad triangle cannot be split and has no boundary piece to ask for, or when a surface or the CDT fails.
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
 pub(crate) fn refine<P: Plane + ?Sized>(
     brep: &Brep,
@@ -399,6 +400,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
         // Each chord- or normal-bad triangle's centroid, and (sized) its circumcentre with a CDT position.
         let mut bad: Vec<[f64; 2]> = Vec::new();
+        // The same triangles, with their corners, for the boundary-piece split when none takes a node.
+        let mut bad_tris: Vec<([usize; 3], [[f64; 3]; 3])> = Vec::new();
         let mut chord_cc: Vec<(usize, AngleBad)> = Vec::new();
         // The triangles bad by angle only whose circumcentre has a CDT position, and how many are bad.
         let mut angle_only: Vec<AngleBad> = Vec::new();
@@ -420,6 +423,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
             if miss > chord || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle)) {
                 bad.push(plane.centroid(cdt, *t, &uv));
+                bad_tris.push((*t, corners));
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
                 if floor.is_some()
                     && let Some((_, centre)) = triangle_angle_and_circumcentre(corners)
@@ -546,6 +550,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         }
         if cdt.num_vertices() == before {
             if chord_bad {
+                // No bad triangle can take a node (a sliver of three nearly collinear boundary samples, its centroid
+                // on a constraint edge): ask the longest boundary side of each, and the caller redoes the face
+                // (spec E4-05, step 6).
+                for (t, corners) in &bad_tris {
+                    let mut sides = piece_sides(cdt, *t, corners, node_of);
+                    let len = |s: &Side| (0..3).map(|k| (s.p[k] - s.q[k]).powi(2)).sum::<f64>();
+                    sides.sort_by(|a, b| len(b).total_cmp(&len(a)));
+                    for side in &sides {
+                        if ask_piece(cache, side.piece, &mut asked) {
+                            break;
+                        }
+                    }
+                }
+                if asked {
+                    return Ok(());
+                }
                 return Err(fail(format!(
                     "no bad triangle can be split; over its insertion budget of {}",
                     params.max_points_per_face
@@ -2255,6 +2275,88 @@ mod tests {
         assert_eq!(choose_piece(&sides, [1., -3., 0.], false), None);
         // A triangle with no boundary side asks for nothing.
         assert_eq!(choose_piece(&[], [1., 0., 0.], true), None);
+    }
+
+    #[test]
+    fn a_sliver_of_three_collinear_boundary_samples_splits_its_piece() {
+        // oracle: closed form (spec E4-05, step 6). A sphere triangle with a corner 0.0175 rad from the pole is, in
+        // the CDT, a sliver of three nearly collinear boundary samples: its centroid lies on the constraint edge
+        // joining the outer two, so it cannot take a node. Stood in by a flat plane `z = 0`: the nodes (0,0), (10,
+        // 0.001), (20,0) mm, all three sides constraints, every triangle missing the chord, a centroid on the long
+        // side (10, 0) and no circumcentre. Nothing can be inserted, so the longest side, the piece [0, 2], is asked
+        // for and `refine` returns Ok (it was `Failed`, "no bad triangle can be split").
+        let (brep, f) = cylinder_face();
+        let p = params(0.05, 100_000);
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let q = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [q.x, q.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], _: &[[f64; 2]; 3]) -> [f64; 2] {
+                [10.0, 0.0]
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(1.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                None
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                _: &Cdt,
+                _: &mut Vec<usize>,
+                _: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = [[0., 0.], [10., 0.001], [20., 0.]]
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..3 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 3]);
+        }
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            3,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert_eq!(cdt.num_vertices(), 3, "a vertex was inserted");
+        assert!(
+            cache.take_asks().contains(&[0, 2]),
+            "the long side was not asked for"
+        );
     }
 
     #[test]
