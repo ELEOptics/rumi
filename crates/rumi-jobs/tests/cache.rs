@@ -1,0 +1,183 @@
+//! E2-04 run reuse: `Run::start` (hit or rebuild) and `Run::finish`.
+//! oracle: spec E2-04 (the hit rule)
+
+use std::path::{Path, PathBuf};
+
+use rumi_jobs::{Run, build};
+
+fn root(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cache_{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+fn built(root: &Path) -> Run {
+    let run = Run::start(root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!run.hit);
+    std::fs::write(run.dir.join("out.txt"), b"data").unwrap();
+    std::fs::create_dir(run.dir.join("sub")).unwrap();
+    std::fs::write(run.dir.join("sub/b.bin"), b"more").unwrap();
+    run.finish().unwrap()
+}
+
+/// `(relative path, mtime, bytes)` of every file under `dir`, in path order.
+fn snapshot(dir: &Path) -> Vec<(String, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                let m = std::fs::metadata(&p).unwrap().modified().unwrap();
+                out.push((rel, m, std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn set_build(run: &Run, value: &str) {
+    let path = run.dir.join("manifest.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["build"] = value.into();
+    std::fs::write(path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+}
+
+/// Given a finished run of this build; when `start` is called again with the same inputs; then it is a
+/// hit on the same id and directory, and no file's bytes or mtime changed.
+#[test]
+fn a_finished_run_of_this_build_is_a_hit_and_unchanged() {
+    assert!(build().is_some(), "the tests run inside a git checkout");
+    let root = root("hit");
+    let first = built(&root);
+    assert_eq!(first.dir, root.join(first.id.as_str()));
+    assert_eq!(first.manifest.build.as_deref(), build());
+    let listed: Vec<&str> = first.manifest.outputs.keys().map(String::as_str).collect();
+    assert_eq!(listed, ["out.txt", "sub/b.bin"]);
+    let before = snapshot(&first.dir);
+
+    let again = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(again.hit);
+    assert_eq!(again.id, first.id);
+    assert_eq!(again.dir, first.dir);
+    assert_eq!(again.manifest, first.manifest);
+    assert_eq!(snapshot(&first.dir), before);
+}
+
+/// Given a finished run whose manifest names another build; when `start` is called; then it is a miss
+/// and the finished rebuild records this build.
+#[test]
+fn a_run_of_another_build_is_rebuilt() {
+    let root = root("other_build");
+    let first = built(&root);
+    set_build(&first, "someone-elses-build");
+
+    let again = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!again.hit);
+    assert_eq!(again.id, first.id);
+    assert_ne!(
+        again.dir, first.dir,
+        "a miss builds beside, not in, the old run"
+    );
+    std::fs::write(again.dir.join("out.txt"), b"new").unwrap();
+    let done = again.finish().unwrap();
+    assert_eq!(done.dir, first.dir);
+    assert_eq!(done.manifest.build.as_deref(), build());
+    assert_eq!(std::fs::read(done.dir.join("out.txt")).unwrap(), b"new");
+    assert!(
+        !done.dir.join("sub").exists(),
+        "the old run's files are replaced"
+    );
+    assert!(
+        Run::start(&root, "t", "1", &[("a", b"1")], &[])
+            .unwrap()
+            .hit
+    );
+}
+
+/// Given a run made by `Run::create`, which lists no outputs; when `start` is called; then it is a miss.
+#[test]
+fn a_run_with_no_outputs_is_rebuilt() {
+    let root = root("no_outputs");
+    let made = Run::create(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!made.hit);
+    assert!(made.manifest.outputs.is_empty());
+
+    let again = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!again.hit);
+    std::fs::write(again.dir.join("out.txt"), b"x").unwrap();
+    let done = again.finish().unwrap();
+    assert_eq!(done.manifest.outputs.len(), 1);
+    assert!(
+        Run::start(&root, "t", "1", &[("a", b"1")], &[])
+            .unwrap()
+            .hit
+    );
+}
+
+/// Given a finished run one of whose files changed, or went missing; when `start` is called; then it is
+/// a miss.
+#[test]
+fn a_hit_whose_file_changed_is_rebuilt() {
+    let root = root("changed");
+    let first = built(&root);
+    std::fs::write(first.dir.join("out.txt"), b"tampered").unwrap();
+    assert!(
+        !Run::start(&root, "t", "1", &[("a", b"1")], &[])
+            .unwrap()
+            .hit
+    );
+
+    let first = built(&root);
+    assert!(
+        Run::start(&root, "t", "1", &[("a", b"1")], &[])
+            .unwrap()
+            .hit
+    );
+    std::fs::remove_file(first.dir.join("sub/b.bin")).unwrap();
+    assert!(
+        !Run::start(&root, "t", "1", &[("a", b"1")], &[])
+            .unwrap()
+            .hit
+    );
+}
+
+/// Given a miss whose files are written but not finished; when the run is looked up; then `<root>/<id>`
+/// does not exist, and `start` is a miss again.
+#[test]
+fn an_unfinished_run_is_not_visible() {
+    let root = root("unfinished");
+    let run = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    std::fs::write(run.dir.join("out.txt"), b"half").unwrap();
+    assert!(!root.join(run.id.as_str()).exists());
+    assert!(Run::open(&root, &run.id).is_err());
+    let again = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!again.hit);
+    assert_ne!(
+        again.dir, run.dir,
+        "each miss has its own temporary directory"
+    );
+}
+
+/// Given two misses of one id started before either finishes; when both finish; then the first
+/// publishes, the second returns the first's run, its temporary directory is gone, and neither errors.
+#[test]
+fn the_first_of_two_concurrent_finishes_wins() {
+    let root = root("race");
+    let a = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    let b = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    std::fs::write(a.dir.join("out.txt"), b"first").unwrap();
+    std::fs::write(b.dir.join("out.txt"), b"second").unwrap();
+    let b_tmp = b.dir.clone();
+    let a = a.finish().unwrap();
+    let b = b.finish().unwrap();
+    assert_eq!(b.dir, a.dir);
+    assert_eq!(b.manifest, a.manifest);
+    assert!(!b_tmp.exists());
+    assert_eq!(std::fs::read(a.dir.join("out.txt")).unwrap(), b"first");
+}
