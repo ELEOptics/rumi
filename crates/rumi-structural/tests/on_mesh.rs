@@ -86,3 +86,81 @@ fn run_static_on_mesh_is_run_static_with() {
     let mesh_bytes = std::fs::read(nodal_path(&via_mesh)).expect("nodal.json rewritten");
     assert_eq!(with_bytes, mesh_bytes, "byte-equal nodal.json");
 }
+
+#[test]
+fn a_rewritten_mesh_under_a_thermal_run_is_stale() {
+    // oracle: property: the thermal run recorded its mesh run's file hashes; a mesh rewritten since is
+    // refused as "stale run" by both entries, before the mesh is opened (spec E2-04).
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("on_mesh_stale");
+    let _ = std::fs::remove_dir_all(&runs_root);
+    let t = Temperature::new(300.0);
+    let plane = |at: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(at),
+    };
+    let k: BTreeMap<String, Conductivity> = [
+        ("metal".to_string(), Conductivity::new(1.0)),
+        ("glass".to_string(), Conductivity::new(1.0)),
+    ]
+    .into();
+    let thermal = rumi_thermal::run_steady_from_step(
+        &step,
+        Length::new(5.0),
+        &[(plane(0.0), t), (plane(50.0), t)],
+        &k,
+        HeatGeneration::default(),
+        &runs_root,
+    )
+    .expect("thermal run");
+    let material = ElasticMaterial {
+        e: Stress::new(70e9),
+        nu: Ratio::new(0.0),
+        alpha: Cte::new(23e-6),
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = [
+        ("metal".to_string(), material),
+        ("glass".to_string(), material),
+    ]
+    .into();
+    let zero = Some(Length::new(0.0));
+    let mounts = [Mount::Face {
+        name: "metal:bottom".to_string(),
+        u: [zero, zero, zero],
+    }];
+    let input = StaticInput {
+        t_ref: t,
+        materials: &materials,
+        body_force: [BodyForce::default(); 3],
+        rollers: &[],
+        mounts: &mounts,
+        nodal_stress: false,
+    };
+    let thermal_manifest =
+        common::read_json(&runs_root.join(thermal.as_str()).join("manifest.json"));
+    let mesh_dir = runs_root.join(upstream_of(&thermal_manifest));
+    let mesh = rumi_mesh_gmsh::open_mesh(&mesh_dir).expect("open mesh");
+
+    let msh = mesh_dir.join("mesh.msh");
+    let mut bytes = std::fs::read(&msh).expect("mesh.msh");
+    bytes.extend_from_slice(b"\n");
+    std::fs::write(&msh, bytes).expect("rewrite mesh.msh");
+
+    let is_stale = |r: Result<rumi_jobs::RunId, rumi_core::Error>| {
+        matches!(
+            r,
+            Err(rumi_core::Error::Failed {
+                what: "stale run",
+                ..
+            })
+        )
+    };
+    assert!(
+        is_stale(run_static_with(&thermal, &input, &runs_root)),
+        "with"
+    );
+    assert!(
+        is_stale(run_static_on_mesh(&mesh, &thermal, &input, &runs_root)),
+        "on_mesh"
+    );
+}
