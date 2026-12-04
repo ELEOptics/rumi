@@ -198,3 +198,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 headless: CR #2833 accepted on #2834 becomes #2841 in M1 (ADR-0057 section A names the two `fixtures.rs` hits) (row: milestone scope within the plan, from the user's answer).
 - 2026-12-03 headless: Review M1 round 1 (8 blocking, 7 backlog): CRs #2847, #2848, #2849, #2853 and #2854 accepted as #2855 to #2859 (docs, a test comment, O5's missing tests, a duplicated counter); CRs #2850 (the cut against spec E4-05), #2851 (four NIST areas against O3's closed form) and #2852 (`turns` against spec E1-06) put to the user on #2867, #2868 and #2869 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-03 headless: backlog #2860, #2861, #2862 and #2863 into M1 (row: milestone acceptance within the plan); #2864, #2865 and #2866 left as plain issues (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-03 #2867 (user): accept
