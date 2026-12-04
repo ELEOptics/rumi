@@ -39,7 +39,7 @@ subprocesses exchanging files.
  rumi-predicates  exact orient/insphere/incircle (+ interval filter)
  rumi-validate    invariant checkers for every structure above
  rumi-materials   cited records of non-optical (mount) materials, by name within a validity range (ADR-0020)
- rumi-jobs        run dirs, manifests, content-hash cache, provenance DAG
+ rumi-jobs        run dirs, manifests, reuse of a same-build run, provenance DAG
  rumi-core        units, frames, tolerances, error types, ids
 ```
 
