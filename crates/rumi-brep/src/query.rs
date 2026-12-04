@@ -1360,6 +1360,89 @@ mod tests {
         }
     }
 
+    /// The sphere band over `v` in `[-0.5, 0.5]` and the latitude of its rims. The patch's `v` is a rational
+    /// parameter, not the latitude angle, so the rims lie at the latitude of the surface point there.
+    fn sphere_band() -> (Brep, f64) {
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = sphere_patch(
+            &frame,
+            Length::new(10.),
+            (Param::new(0.), Param::new(TAU)),
+            (Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2)),
+        )
+        .unwrap();
+        let top = surf.evaluate(Param::new(0.), Param::new(0.5)).unwrap();
+        let rim = top.z.value().atan2(top.x.value());
+        (seam_free_band(surf, (-0.5, 0.5), None), rim)
+    }
+
+    #[test]
+    fn seam_free_sphere_closest_point_and_bbox() {
+        // oracle: closed-form the nearest point of the sphere of radius 10 to a point at radius 15 and latitude
+        // t, t within the band's +-0.5, is the radial one at distance 5; above the top rim (t = 1.0) it is the rim
+        // point at the rim latitude m, at sqrt(15^2 + 10^2 - 2 * 15 * 10 * cos(1 - m)); the box is [-10, 10] in x and y
+        // (the equator is inside the band) and +-10 sin m in z
+        let (b, rim) = sphere_band();
+        let id = b.shells()[0].faces[0];
+        let tol = ORACLE_BBOX.length().value();
+        for (angle, lat, want_lat) in [
+            (0.0, 0.2, 0.2),
+            (3.0, 0.2, 0.2),
+            (0.0, 1.0, rim),
+            (3.0, 1.0, rim),
+        ] {
+            let q = pt3(
+                15. * f64::cos(lat) * f64::cos(angle),
+                15. * f64::cos(lat) * f64::sin(angle),
+                15. * f64::sin(lat),
+            );
+            let c = closest_point(&b, id, q).unwrap();
+            let want = polar(10. * f64::cos(want_lat), angle, 10. * f64::sin(want_lat));
+            for (g, w) in [
+                (c.point.x, want.x),
+                (c.point.y, want.y),
+                (c.point.z, want.z),
+            ] {
+                assert!((g.value() - w.value()).abs() <= tol, "{angle} {lat}: {c:?}");
+            }
+            let d = (225.0_f64 + 100. - 300. * f64::cos(lat - want_lat)).sqrt();
+            assert!(
+                (c.distance.value() - d).abs() <= tol,
+                "{angle} {lat}: {c:?}"
+            );
+        }
+        let (lo, hi) = bbox(&b, b.solid_ids().next().unwrap()).unwrap();
+        let h = 10. * rim.sin();
+        for (g, w) in [
+            (lo.x, -10.),
+            (lo.y, -10.),
+            (lo.z, -h),
+            (hi.x, 10.),
+            (hi.y, 10.),
+            (hi.z, h),
+        ] {
+            assert!((g.value() - w).abs() <= tol, "box {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn seam_free_sphere_closing_line() {
+        // oracle: closed-form a point of the sphere of radius 10 at angle 0 (the closing line), or at 2 pi, is on
+        // the face between the latitudes +-0.5; one at latitude 1.0 is not
+        let (b, _) = sphere_band();
+        let id = b.shells()[0].faces[0];
+        for angle in [0.0, TAU] {
+            let on = |lat: f64| polar(10. * lat.cos(), angle, 10. * lat.sin());
+            assert!(point_on_face(&b, id, on(0.2)).unwrap(), "{angle}");
+            assert!(point_on_face(&b, id, on(-0.2)).unwrap(), "{angle}");
+            assert!(!point_on_face(&b, id, on(1.0)).unwrap(), "{angle}");
+        }
+    }
+
     #[test]
     fn a_hole_across_the_closing_line_is_outside() {
         // oracle: closed-form a hole over u in [-0.3, 0.3], z in [5, 7] of a cylinder of radius 10 holds the
