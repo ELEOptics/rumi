@@ -983,28 +983,11 @@ fn rewrite_listed_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str
                 .get_mut("upstream_outputs")
                 .and_then(|u| u.get_mut(mesh_run))
         };
-        if let Some(entry) = listed.and_then(|o| o.get_mut("mesh.vtk")) {
-            *entry = serde_json::json!(hash);
-            std::fs::write(path, manifest.to_string()).unwrap();
-        }
+        *listed
+            .and_then(|o| o.get_mut("mesh.vtk"))
+            .expect("the manifest lists mesh.vtk") = serde_json::json!(hash);
+        std::fs::write(path, manifest.to_string()).unwrap();
     }
-}
-
-/// Records `mesh.vtk` of the in-house mesh run `mesh_run`, as it is now, in the thermal run's `upstream_outputs`:
-/// what a thermal run built from a mesh run that lists its outputs holds.
-fn record_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str) {
-    let out = std::process::Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(runs.join(mesh_run).join("mesh.vtk"))
-        .output()
-        .expect("shasum");
-    let text = String::from_utf8(out.stdout).unwrap();
-    let hash = text.split_whitespace().next().unwrap();
-    let path = runs.join(thermal).join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    manifest["upstream_outputs"][mesh_run] = serde_json::json!({"mesh.vtk": hash});
-    std::fs::write(path, manifest.to_string()).unwrap();
 }
 
 /// Given an in-house thermal run whose mesh run's `mesh.vtk` gained a trailing newline after the thermal run read it
@@ -1016,7 +999,6 @@ fn stale_upstream_is_stale_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stale_upstream_is_stale_run");
     let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
-    record_mesh_vtk(&runs, &thermal, &mesh_run);
     let path = runs.join(&mesh_run).join("mesh.vtk");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.push(b'\n');
@@ -1047,7 +1029,6 @@ fn stale_inhouse_mesh_is_stale_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stale_inhouse_mesh_is_stale_run");
     let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
-    record_mesh_vtk(&runs, &thermal, &mesh_run);
     std::fs::write(runs.join(&mesh_run).join("mesh.vtk"), "not a vtk file").unwrap();
     let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
     let err = call("structural_static", &request, &runs).expect_err("stale mesh run");
