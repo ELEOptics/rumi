@@ -84,7 +84,7 @@ Demo: on an empty runs root, `rumi mesh mesh.json --runs r/` twice prints the sa
 | #2839 | `Run::start` makes a fresh temporary directory; a failed `Run::finish` removes it (review M1 round 1, findings 5 and 6) | both inside `rumi-jobs`, because it owns the temporary directory and every caller then gets them; considered cleaning up in each caller, which every M2 writer would repeat | `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/tests/cache.rs` | `rumi-jobs` `tests/cache.rs::a_leftover_temporary_directory_is_not_reused`, `::a_failed_finish_leaves_no_temporary_directory` (oracle: spec E2-04 Algorithm step 4) |  |
 | #2846 | `rumi-jobs` start/finish simplified; doc and README say what they do (CR #2842, CR #2843; review M1 round 2, findings 3 and 5) | the reviewer's sketches, because each is strictly smaller and behaves the same; considered leaving the duplicated `format!` and the always-true guard | `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/README.md`, `crates/rumi-jobs/tests/cache.rs` | `rumi-jobs` `tests/cache.rs::two_misses_of_one_id_get_their_own_temporary_directories` (oracle: spec E2-04 step 4); `::a_leftover_temporary_directory_is_not_reused`, `::a_failed_finish_leaves_no_temporary_directory` stay green |  |
 
-### M2: the pipeline meshes once and refuses a stale upstream GitHub: `P2794 M2: the pipeline meshes once and refuses a stale upstream`
+### M2: the pipeline meshes once and refuses a stale upstream ✅ done 2026-12-04 GitHub: `P2794 M2: the pipeline meshes once and refuses a stale upstream`
 
 Demo: the guide's worked session on an empty root, Gmsh and `mesher: inhouse`: after step 3, the mesh run's files are untouched (`stat` and `shasum` as in M1) and the thermal manifest's `upstream_outputs` lists `mesh.msh`'s SHA-256. Append a byte to `r/<mesh id>/mesh.msh`, then run step 4: `error: stale_run: ...` naming the mesh run and `mesh.msh`. Proves: O2, O4
 
@@ -166,3 +166,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-04 headless: backlog #2909, #2910 and #2911 into M2 (row: milestone acceptance within the plan).
 - 2026-12-04 headless: review M2 round 3 (0 blocking, 1 backlog), carried CRs resolved. #2910 gained a characterisation test because `check-tests-touched` refuses a source refactor without one; finding 1 (that test's `oracle:` line cites spec E8-01:115, which gives no such value) is pulled into M2 as #2912. Breaker counts: 3+1, 0+3, 0+1 (row: milestone acceptance within the plan).
 - 2026-12-04 headless: backlog #2912 into M2 (row: milestone acceptance within the plan).
+- 2026-12-04 headless: review M2 round 4: 0 blocking, nothing pulled in, all nine carried CRs resolved; M2 ticked.
+- 2026-12-04 headless: M2 accepted, every acceptance test has a machine oracle (O2: spec E2-04 and spec E8-01's kind table; O4: spec E8-01) and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
