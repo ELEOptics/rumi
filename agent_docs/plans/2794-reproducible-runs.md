@@ -129,3 +129,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-03 headless: backlog into M1 through #2846 (findings 3 and 5) (row: milestone acceptance within the plan).
 - 2026-12-03 review M1 round 3: 0 blocking, nothing pulled in, all five CRs resolved. Finding 1 (#2846's row missed its new test) is fixed in this commit.
 - 2026-12-03 headless: M1 accepted, every acceptance test has a machine oracle (O1: spec E2-04 and a property; O3: measurement) and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-12-03 course check M1 planned (user, #2870): continue
