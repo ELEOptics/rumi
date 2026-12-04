@@ -136,21 +136,17 @@ impl Run {
                 hit: true,
             });
         }
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
         std::fs::create_dir_all(root)?;
         // `create_dir` fails on a leftover of a killed process whose pid came round again: take the next.
-        let mut tmp = tmp;
-        loop {
+        let tmp = loop {
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
             match std::fs::create_dir(&tmp) {
-                Ok(()) => break,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
-                }
+                Ok(()) => break tmp,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
             }
-        }
+        };
         Ok(Run {
             id,
             dir: tmp,
@@ -163,15 +159,12 @@ impl Run {
     /// `root/<id>`. A run of another build, or an incomplete one, there is replaced by renaming, never
     /// deleted in place; a complete run of this build already there wins and this copy is dropped.
     ///
-    /// On any error the temporary directory is removed, so a failed `finish` leaves nothing behind.
+    /// On any error the temporary directory is removed (a failed second rename can still leave an
+    /// `<id>.old-` directory: #2844).
     pub fn finish(self) -> io::Result<Run> {
         let tmp = self.dir.clone();
-        let target = tmp
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join(self.id.as_str());
         let result = self.publish();
-        if result.is_err() && tmp != target {
+        if result.is_err() {
             let _ = std::fs::remove_dir_all(&tmp);
         }
         result

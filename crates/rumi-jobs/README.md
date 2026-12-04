@@ -9,9 +9,10 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
 - `Run::start(root, tool, tool_version, inputs, upstream)`: a hit (`hit` true) is a complete run of this
   build whose `outputs` still hash as listed, returned untouched. A miss has `dir` a temporary
   `<id>.tmp-<pid>-<n>` beside `root/<id>`; write the files there, then call `Run::finish`.
+  It never reuses an existing temporary directory.
 - `Run::finish(self)`: hashes every file into `outputs`, writes `manifest.json` last, then renames the
   directory to `root/<id>` (a run of another build is renamed aside and removed; a complete run of this
-  build already there wins and this copy is dropped). An unfinished run is never visible.
+  build already there wins and this copy is dropped). An unfinished run is never visible. A failed `finish` removes its temporary directory.
 - `build()`: the build identity baked by `build.rs`; `None` means no run is ever a hit.
 - `Run::open(root, id)`: reads a run back.
 - `Manifest`: `tool`, `version`, `git_commit`, `inputs` (name to SHA-256), `upstream` (run ids),

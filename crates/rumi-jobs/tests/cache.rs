@@ -227,3 +227,20 @@ fn a_failed_finish_leaves_no_temporary_directory() {
         .collect();
     assert!(left.is_empty(), "left behind: {left:?}");
 }
+
+/// Given two misses of one id, neither finished; when each `start` returns; then they hold two distinct
+/// directories, both existing and empty.
+/// oracle: spec E2-04 (concurrent jobs: each miss computes in its own temporary directory)
+#[test]
+fn two_misses_of_one_id_get_their_own_temporary_directories() {
+    let root = root("two_misses");
+    let a = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    let b = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    assert!(!a.hit && !b.hit);
+    assert_eq!(a.id, b.id);
+    assert_ne!(a.dir, b.dir);
+    for dir in [&a.dir, &b.dir] {
+        assert!(dir.is_dir());
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+}
