@@ -1,4 +1,4 @@
-// oracle: reference cylinder-face areas of today's mesh, recorded (spike table of plan #2664, base cc6a3c00; the five NIST files that did not mesh there are recorded at the head of #2786); reference OCCT `cut_hole.mass.json` (ADR-0004); property `Check::SURFACE`
+// oracle: reference cylinder-face areas of today's mesh, recorded (spike table of plan #2664, base cc6a3c00; the five NIST files that did not mesh there are recorded at 5f0dcc85, the head of #2786, a comment only); closed form 2 pi r h for the four of them that did not mesh at cc6a3c00; reference OCCT `cut_hole.mass.json` (ADR-0004); property `Check::SURFACE`
 //! Plan #2664 M1 acceptance tests (O3 for cylinders, O6), skipped until #2678 makes `read` give a full-turn
 //! cylinder face no seam edge and #2679 adds `fixtures/step/cut_hole.step`. M2 adds every other full-turn face and
 //! `boss_meshes` (#2064): `boss.step`'s band is left out of the table until then.
@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use rumi_brep::{Brep, FaceId, query};
 use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL, MESH_OCCT_REL};
+use rumi_core::units::Param;
 use rumi_mesh_surf::{Params, mesh};
 use rumi_nurbs::Analytic;
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -72,7 +73,10 @@ fn bands(b: &Brep, solid: rumi_brep::SolidId) -> Vec<FaceId> {
 }
 
 /// Each full-turn cylinder face's area on the default mesh of today's seam mesher, sorted, per file and solid
-/// (rounded to 1e-6 mm^2), recorded by `cargo test` at the base. `boss` (M2) is not in it.
+/// (rounded to 1e-6 mm^2), recorded by `cargo test` at `5f0dcc85` (a comment only). `nist_ctc_01`, `ftc_06`,
+/// `ftc_07` and `ftc_10` did not mesh at the base `cc6a3c00`: `nist_cylinder_areas_match_closed_form` checks them
+/// against closed form.
+/// `boss` (M2) is not in it.
 const AREAS: &[(&str, usize, &[f64])] = &[
     ("Cooke Triplet Barrel Demo", 2, &[11.417064]),
     ("Cooke Triplet Barrel Demo", 3, &[68.939169]),
@@ -374,5 +378,101 @@ fn a_hole_across_the_cut_is_meshed() {
         };
         println!("cut_hole / solid {k}: volume {volume} OCCT {}", free[at]);
         free.remove(at);
+    }
+}
+
+/// O3's oracle for a file that did not mesh at `cc6a3c00`: each full-turn cylinder face of `nist_ctc_01`,
+/// `nist_ftc_06`, `nist_ftc_07` and `nist_ftc_10` meshes to an area within `MESH_OCCT_REL` (the chord bound) of
+/// closed form, `2 pi r h`, `h` the axial distance between its two rims. A face with another loop (a hole of a
+/// non-circular boundary: a circle on a cylinder wall is a rim) or a rim that is not a circle square to the axis
+/// has no closed form this test states: it is skipped with its reason, printed, and counted.
+///
+/// oracle: closed form 2 pi r h (O3)
+#[test]
+fn nist_cylinder_areas_match_closed_form() {
+    let rel = MESH_OCCT_REL.ratio().value();
+    let square = IMPORT_BOOLEAN.length().value();
+    for stem in [
+        "nist_ctc_01_asme1_rd",
+        "nist_ftc_06_asme1_rd",
+        "nist_ftc_07_asme1_rd",
+        "nist_ftc_10_asme1_rb",
+    ] {
+        let bytes = std::fs::read(fixtures().join("nist").join(format!("{stem}.stp"))).unwrap();
+        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks)
+            .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        let (mut checked, mut skipped) = (0, 0);
+        for (k, s) in model.solids.iter().enumerate() {
+            let b = &s.brep;
+            let solid = b.solid_ids().next().unwrap();
+            let m =
+                mesh(b, solid, &Params::default()).unwrap_or_else(|e| panic!("{stem} {k}: {e}"));
+            for f in bands(b, solid) {
+                let face = b.face(f);
+                let Some(Analytic::Cylinder { frame, radius }) = b.surface(face.surface).analytic()
+                else {
+                    unreachable!("bands are cylinders")
+                };
+                let z = [
+                    frame.z_axis.x.value(),
+                    frame.z_axis.y.value(),
+                    frame.z_axis.z.value(),
+                ];
+                let o = [
+                    frame.origin.x.value(),
+                    frame.origin.y.value(),
+                    frame.origin.z.value(),
+                ];
+                // The axial height of each of the face's turning loops, `Err` with the reason when its
+                // curves do not all lie at one height.
+                let mut rims = Vec::new();
+                let mut reason = None;
+                for &l in &face.loops {
+                    if query::turns(b, l).is_ok_and(|t| t[0] == 0) {
+                        reason = Some("a hole of a non-circular boundary");
+                        continue;
+                    }
+                    let mut heights = Vec::new();
+                    for &t in &b.loop_(l).trims {
+                        let e = b.edge(b.trim(t).edge.unwrap());
+                        let (a, c) = (e.domain.0.value(), e.domain.1.value());
+                        for i in 0..=8 {
+                            let u = a + (c - a) * f64::from(i) / 8.0;
+                            let p = b.curve3d(e.curve).evaluate(Param::new(u)).unwrap();
+                            heights.push(
+                                (p.x.value() - o[0]) * z[0]
+                                    + (p.y.value() - o[1]) * z[1]
+                                    + (p.z.value() - o[2]) * z[2],
+                            );
+                        }
+                    }
+                    let lo = heights.iter().copied().fold(f64::INFINITY, f64::min);
+                    let hi = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    if hi - lo > square {
+                        reason = Some("a rim not square to the axis");
+                    }
+                    rims.push(lo);
+                }
+                let tag = face
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", f.index()));
+                if let Some(why) = reason {
+                    println!("{stem} / solid {k} / {tag}: skipped, {why}");
+                    skipped += 1;
+                    continue;
+                }
+                assert_eq!(rims.len(), 2, "{stem} {k} {tag}");
+                let want = std::f64::consts::TAU * radius.value() * (rims[0] - rims[1]).abs();
+                let got = area(&m, m.boundary.get(&tag).map_or(&[][..], Vec::as_slice));
+                assert!(
+                    (got - want).abs() <= rel * want,
+                    "{stem} {k} {tag}: area {got} vs closed form {want}"
+                );
+                checked += 1;
+            }
+        }
+        println!("{stem}: {checked} checked against closed form, {skipped} skipped");
+        assert!(checked > 0, "{stem}: no face was checked");
     }
 }
