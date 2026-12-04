@@ -81,7 +81,7 @@ Core changes, approved with this plan: specs E1-06 (`LoopClosure`, `widen_loop_c
 
 Docs exemption, as plan #2278's: a crate README, `11-quirks.md` or a test file ADR-listed by #2668 beside an item's source file does not count against its two files.
 
-### M1: a full-turn cylinder, a hole across its cut included, reads, weighs and meshes with no seam GitHub: `P2664 M1: Seam-free cylinders`
+### M1: a full-turn cylinder, a hole across its cut included, reads, weighs and meshes with no seam ✅ done 2026-12-04 GitHub: `P2664 M1: Seam-free cylinders`
 
 Demo: `cargo test -p rumi-step --test seam_free -- --nocapture` prints, per file, 0 seam trims on cylinders, the turns and
 `edges + turns = OCCT`; `cargo test -p rumi-mesh-surf --test seam_free -- --nocapture` prints each cylinder's area beside its
@@ -213,3 +213,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-04 headless: CR #2887 (#2861 needs a `pub(crate)` `held_cut` accessor in `edges.rs` to take the cached cut first) accepted and #2861 widened to `crates/rumi-mesh-surf/src/edges.rs`, as CR #2822 widened #2675 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-04 headless: Review M1 round 2 (1 blocking, 3 backlog): CR #2889 (the mesher README and `triangulate`'s `# Errors` describe the old cut) accepted as #2890 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-04 headless: backlog #2891 into M1 (row: milestone acceptance within the plan); #2892 (sphere O5 tests, M2) and #2893 (spec E4-05, Core) left as plain issues (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-04 headless: review M1 round 3 (code-reviewer): 0 blocking, nothing pulled in; no CI checks on the head; M1 ticked (row: Split, CR triage, commit order, wave dispatch).
