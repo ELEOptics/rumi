@@ -306,22 +306,7 @@ fn inspect_of_an_invalid_run_is_invalid_mesh() {
     lines[at + 1] = totals.join(" ");
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
     // The run's manifest records the edited file's new hash, so the mesh run matches its own files.
-    let sha = std::process::Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&path)
-        .output()
-        .expect("shasum");
-    let hash = String::from_utf8(sha.stdout).unwrap();
-    let hash = hash.split_whitespace().next().expect("a digest");
-    let manifest_path = runs.join(&meshed.run_id).join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
-    manifest["outputs"]["mesh.msh"] = hash.into();
-    std::fs::write(
-        &manifest_path,
-        serde_json::to_vec_pretty(&manifest).unwrap(),
-    )
-    .unwrap();
+    rehash_output(&runs, &meshed.run_id, "mesh.msh");
 
     let request = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &request.to_string(), &runs).expect_err("an invalid mesh");
@@ -601,22 +586,7 @@ fn inspect_of_an_inhouse_run_with_mismatched_tags_is_io() {
     let tags = runs.join(&meshed.run_id).join("tags.json");
     std::fs::write(&tags, r#"{"regions":["x"],"boundary":{}}"#).expect("overwrite tags.json");
     // The run's manifest records the edited file's new hash, so the run matches its own files (CR #2905).
-    let sha = std::process::Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&tags)
-        .output()
-        .expect("shasum");
-    let hash = String::from_utf8(sha.stdout).unwrap();
-    let hash = hash.split_whitespace().next().expect("a digest");
-    let manifest_path = runs.join(&meshed.run_id).join("manifest.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
-    manifest["outputs"]["tags.json"] = hash.into();
-    std::fs::write(
-        &manifest_path,
-        serde_json::to_vec_pretty(&manifest).unwrap(),
-    )
-    .unwrap();
+    rehash_output(&runs, &meshed.run_id, "tags.json");
 
     let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &inspect.to_string(), &runs).expect_err("damaged run");
@@ -999,32 +969,41 @@ fn structural_on_a_missing_mesh_run_is_run_not_found() {
     assert!(err.detail.contains("no run"), "{}", err.detail);
 }
 
-/// Writes the SHA-256 of the mesh run's current `mesh.vtk` wherever the mesh run's `outputs` and the thermal run's
-/// `upstream_outputs` list it, so both manifests match the file on disk (CR #2885).
-fn rewrite_listed_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str) {
+/// Writes the SHA-256 of the run's current `file` into that run's `manifest.json` `outputs`, so the run matches its
+/// own files, and returns the digest. The manifest must already list `file`: a missing key is a setup error, never
+/// inserted.
+fn rehash_output(runs: &std::path::Path, run_id: &str, file: &str) -> String {
     let out = std::process::Command::new("shasum")
         .args(["-a", "256"])
-        .arg(runs.join(mesh_run).join("mesh.vtk"))
+        .arg(runs.join(run_id).join(file))
         .output()
         .expect("shasum");
     let text = String::from_utf8(out.stdout).unwrap();
-    let hash = text.split_whitespace().next().unwrap();
-    for (run, key) in [(mesh_run, "outputs"), (thermal, "upstream_outputs")] {
-        let path = runs.join(run).join("manifest.json");
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let listed = if key == "outputs" {
-            manifest.get_mut("outputs")
-        } else {
-            manifest
-                .get_mut("upstream_outputs")
-                .and_then(|u| u.get_mut(mesh_run))
-        };
-        *listed
-            .and_then(|o| o.get_mut("mesh.vtk"))
-            .expect("the manifest lists mesh.vtk") = serde_json::json!(hash);
-        std::fs::write(path, manifest.to_string()).unwrap();
-    }
+    let hash = text.split_whitespace().next().expect("a digest");
+    let path = runs.join(run_id).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    *manifest
+        .get_mut("outputs")
+        .and_then(|o| o.get_mut(file))
+        .unwrap_or_else(|| panic!("{file} listed")) = serde_json::json!(hash);
+    std::fs::write(path, manifest.to_string()).unwrap();
+    hash.to_string()
+}
+
+/// Writes the SHA-256 of the mesh run's current `mesh.vtk` wherever the mesh run's `outputs` and the thermal run's
+/// `upstream_outputs` list it, so both manifests match the file on disk (CR #2885).
+fn rewrite_listed_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str) {
+    let hash = rehash_output(runs, mesh_run, "mesh.vtk");
+    let path = runs.join(thermal).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    *manifest
+        .get_mut("upstream_outputs")
+        .and_then(|u| u.get_mut(mesh_run))
+        .and_then(|o| o.get_mut("mesh.vtk"))
+        .expect("the manifest lists mesh.vtk") = serde_json::json!(hash);
+    std::fs::write(path, manifest.to_string()).unwrap();
 }
 
 /// Given an in-house thermal run whose mesh run's `mesh.vtk` gained a trailing newline after the thermal run read it
