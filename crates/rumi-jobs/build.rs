@@ -51,9 +51,13 @@ fn main() {
     for path in PATH_SET {
         println!("cargo:rerun-if-changed={}", top.join(path).display());
     }
-    for name in ["HEAD", "logs/HEAD", "packed-refs"] {
+    // Cargo reruns on a missing watched path, so only paths that exist are named.
+    for name in ["HEAD", "logs/HEAD", "packed-refs", "reftable"] {
         if let Some(p) = git(&top, None, &["rev-parse", "--git-path", name]) {
-            println!("cargo:rerun-if-changed={}", top.join(p).display());
+            let p = top.join(p);
+            if p.exists() {
+                println!("cargo:rerun-if-changed={}", p.display());
+            }
         }
     }
     println!(
