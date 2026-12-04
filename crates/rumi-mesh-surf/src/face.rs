@@ -219,6 +219,14 @@ pub fn triangulate(
             _ => None,
         }
     });
+    // As `mass::cut_term`: loops that turn are exactly one `+1` and one `-1`, or the face is failed.
+    let turners = turning.iter().filter(|t| **t != [0; 2]).count();
+    if turners > 0 && (turners != 2 || pair.is_none()) {
+        return Err(fail(format!(
+            "its turning loops {:?} are not two that turn once in one direction, in opposite senses",
+            turning.iter().filter(|t| **t != [0; 2]).collect::<Vec<_>>()
+        )));
+    }
     let mut rings: Vec<Vec<Pt>> = Vec::new();
     // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
     let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
@@ -820,6 +828,11 @@ mod tests {
     /// top rim (`v = 12`) turns `-1` from `u = pi/2 + 2 pi`; with `hole`, a clockwise rectangle over `u` in the
     /// first pair (multiples of pi/2) and `v` in the second, each edge one trim, its arcs quarter turns.
     fn seam_free_cylinder(hole: Option<([f64; 2], [f64; 2])>) -> (Brep, FaceId) {
+        seam_free_cylinder_with(hole, false)
+    }
+
+    /// `seam_free_cylinder`, and with `third` a further `+1` rim loop at `v = 6`, a third turning loop.
+    fn seam_free_cylinder_with(hole: Option<([f64; 2], [f64; 2])>, third: bool) -> (Brep, FaceId) {
         use rumi_core::units::Vector3;
         use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
         let (r, h) = (10.0, 12.0);
@@ -869,7 +882,11 @@ mod tests {
             domain: (p(0.), p(1.)),
         };
         let mut loops = Vec::new();
-        for (u, v, down) in [(0.0, 0.0, false), (FRAC_PI_2 + TAU, h, true)] {
+        let mut rims = vec![(0.0, 0.0, false), (FRAC_PI_2 + TAU, h, true)];
+        if third {
+            rims.push((0.0, 0.5 * h, false));
+        }
+        for (u, v, down) in rims {
             let c3 = arc(&mut b, u, TAU, v);
             let vx = b.add_vertex(at(u, v));
             let e = b.add_edge(c3, (p(0.), p(TAU)), [vx, vx]);
@@ -1046,6 +1063,20 @@ mod tests {
         let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
         assert!(
             matches!(&err, Error::Failed { detail, .. } if detail.contains("no free cut")),
+            "{err:?}"
+        );
+    }
+
+    /// oracle: `mass::cut_term`'s rule. Three loops that turn (`+1`, `-1`, `+1`) do not pair, so the face is failed as
+    /// `mass` fails it, not meshed with the third as a hole.
+    #[test]
+    fn three_turning_loops_are_failed() {
+        let (brep, f) = seam_free_cylinder_with(None, true);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("turning loops")),
             "{err:?}"
         );
     }
