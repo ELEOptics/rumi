@@ -57,9 +57,9 @@ rejects a stored kind that disagrees with the edge's trim count.
 
 **Turning loops** (plan [#2664]). A loop *turns* in a closed direction when its pcurves, followed from the first trim's
 start round to the last trim's end and the closing joint, travel a whole number of periods there: `rumi_brep::query::turns(&Brep,
-LoopId) -> Result<[i32; 2], Error>` is that number per direction `(u, v)`, the sum of each trim's travel and the closing
-joint's step to the nearest period, divided by the period and rounded (`Failed` when the sum is more than a
-`ParamTol` from an integer). A loop that turns in no direction is an ordinary closed loop. A *full-turn* face of a
+LoopId) -> Result<[i32; 2], Error>` is that number per direction `(u, v)`, minus the sum over every joint of the loop of the gap divided by the period and rounded
+(each trim's travel and each joint's gap cancel round the loop, so the whole periods are the ones the joints hold; the only
+`Failed` is the surface's, a pcurve it cannot evaluate). A loop that turns in no direction is an ordinary closed loop. A *full-turn* face of a
 periodic analytic surface (a cylinder, cone, sphere or torus that goes all the way round) has **no seam trim and no seam
 edge**: its boundary is turning loops, and `TrimKind::Seam` stays for a face that has a seam (a B-spline face's, a
 builder-made one). Its loops are

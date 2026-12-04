@@ -714,11 +714,10 @@ pub fn surface_periods(
     Ok(periods_f64(brep, f, what)?.map(|p| p.map(Param::new)))
 }
 
-/// The whole periods the pcurves of loop `lp` travel in `u` and in `v`: each trim's travel (its pcurve's end
-/// minus start) plus, at every joint, the closing one included, the joint's step to the nearest period (the
-/// gap less its whole periods), divided by the surface's period and rounded; 0 in a direction the surface
-/// does not close. A whole-period gap at a joint is a branch change and adds nothing. `Failed` when the sum is more than the trim's `ParamTol` from a
-/// whole number of periods (a partial arc is not a loop that turns).
+/// The whole periods the pcurves of loop `lp` travel in `u` and in `v`, as the telescoped sum: each trim's travel
+/// and each joint's gap add to zero round the loop, so the loop's travel is minus the whole periods the joints
+/// hold, `-sum(round(gap / period))` over every joint, the closing one included; 0 in a direction the surface
+/// does not close. Exact by construction: the only `Failed` is a pcurve the surface cannot evaluate.
 pub fn turns(brep: &Brep, lp: LoopId) -> Result<[i32; 2], Error> {
     let fail = |detail: String| Error::Failed {
         what: "brep turns",
@@ -737,26 +736,16 @@ pub fn turns(brep: &Brep, lp: LoopId) -> Result<[i32; 2], Error> {
                     .map(|q| [q.x.value(), q.y.value()])
                     .map_err(|e| fail(format!("pcurve: {e}")))
             };
-            Ok((at(t.domain.0)?, at(t.domain.1)?, t.tolerance))
+            Ok((at(t.domain.0)?, at(t.domain.1)?))
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let mut out = [0; 2];
     for k in 0..2 {
         let Some(p) = period[k] else { continue };
-        let mut sum = 0.0;
-        for (i, (a, z, _)) in ends.iter().enumerate() {
-            sum += z[k] - a[k];
+        let mut n = 0.0;
+        for (i, (_, z)) in ends.iter().enumerate() {
             let next = &ends[(i + 1) % ends.len()].0;
-            let gap = next[k] - z[k];
-            sum += gap - (gap / p).round() * p;
-        }
-        let tol = ends.first().map_or(0.0, |e| e.2[k].param().value());
-        let n = (sum / p).round();
-        if (sum - n * p).abs() > tol {
-            return Err(fail(format!(
-                "loop travels {} periods in direction {k}, not a whole number",
-                sum / p
-            )));
+            n -= ((next[k] - z[k]) / p).round();
         }
         out[k] = n as i32;
     }
@@ -1141,6 +1130,19 @@ mod tests {
         assert_eq!(turns(&b, l).unwrap(), [1, 0]);
         let (b, _) = whole_sphere(10.0, 0.3, 0.0);
         let l = b.faces()[0].loops[0];
+        assert_eq!(turns(&b, l).unwrap(), [0, 0]);
+    }
+
+    #[test]
+    fn turns_is_minus_the_whole_periods_the_joints_hold() {
+        // oracle: closed-form a loop's pcurve travel and its joint gaps sum to zero round the loop, so the turns are minus
+        // the joints' whole periods: a rim in two arcs whose second starts a period back has that period at the
+        // mid-loop joint (+1), a rim of one period back has it at the closing joint (-1), an arc of no jump none
+        let (b, l) = two_arc_rim();
+        assert_eq!(turns(&b, l).unwrap(), [1, 0]);
+        let (b, l) = rim_loop(-TAU);
+        assert_eq!(turns(&b, l).unwrap(), [-1, 0]);
+        let (b, l) = rim_loop(TAU / 3.0);
         assert_eq!(turns(&b, l).unwrap(), [0, 0]);
     }
 

@@ -27,7 +27,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   called by the builder, `mass::properties`, `rumi-validate`'s `PcurveOnEdge` and `LoopClosure`, and `rumi-mesh-surf`'s
   chart, face, edges and refine; `wrap_period` by the builder and `rumi-mesh-surf`'s chart, face,
   edges and refine.
-- `query::turns(&Brep, LoopId) -> Result<[i32; 2], Error>` (spec E3-05, plan #2664): the whole periods a loop's pcurves travel in `u` and `v` (each trim's end minus start, plus, at every joint, the closing one included, the joint's step to the nearest period, over the surface's period; 0 where the surface does not close). `Failed` when the sum is more than the first trim's `ParamTol` from a whole number. The one answer for the builder, checker, mass, queries and mesher.
+- `query::turns(&Brep, LoopId) -> Result<[i32; 2], Error>` (spec E3-05, plan #2664): the whole periods a loop's pcurves travel in `u` and `v`: minus the sum over every joint, the closing one included, of the joint's gap over the surface's period, rounded (0 where the surface does not close). `Failed` only when a pcurve cannot be evaluated. The one answer for the builder, checker, mass, queries and mesher.
 - `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
   knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
   none) and the same loop winding test as `bbox`; a point on a loop is on the face.
