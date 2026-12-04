@@ -2984,21 +2984,8 @@ impl Solid<'_> {
     /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
     /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
     /// `u` and `v` ranges.
-    #[allow(clippy::type_complexity)]
-    #[cfg(test)]
-    fn periodic_surface(
-        &mut self,
-        id: u64,
-        surface: u64,
-        q: &Quadric,
-        bounds: &[Bound],
-        samples: &[Point3],
-    ) -> Result<(Surface, (f64, f64), (f64, f64)), Error> {
-        self.periodic_surface_at(id, surface, q, bounds, samples, None)
-    }
-
-    /// [`Self::periodic_surface`] cut at `anchor` when the loops give one (a cylinder's rims, spec E3-06,
-    /// "Seam-free analytic faces"), at the seam's angle otherwise.
+    /// Cut at `anchor` when the loops give one (a cylinder's rims, spec E3-06, "Seam-free analytic faces"),
+    /// at the seam's angle otherwise.
     #[allow(clippy::type_complexity)]
     fn periodic_surface_at(
         &mut self,
@@ -5299,6 +5286,49 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn periodic_surface_at_starts_at_the_seam_or_the_anchor() {
+        // oracle: spec E3-06 ("Seam-free analytic faces"), closed form: boss.step's cylinder face #423 has its
+        // seam along the axis, so with no anchor the patch's u range is the full turn from that seam line's
+        // angle, and with an anchor it is the full turn from the anchor itself.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let (face, surf, bound) = (423, 211, 424);
+        let mut s = solid_over(&g);
+        let q = g.quadric(surf).unwrap();
+        let bounds = vec![s.bound(bound).unwrap()];
+        let mut samples = Vec::new();
+        let mut seen = HashSet::new();
+        let mut seam = None;
+        for t in &bounds[0].trims {
+            if !seen.insert(t.edge) {
+                seam = Some(t.edge);
+            }
+            samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
+        }
+        let seam_angle = q.angle(s.edge(seam.unwrap()).unwrap().points[0]);
+        let tol = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        let (_, u, _) = s
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, None)
+            .unwrap();
+        assert!(
+            (u.0 - seam_angle).abs() <= tol,
+            "{} vs seam {seam_angle}",
+            u.0
+        );
+        assert!((u.1 - u.0 - TAU).abs() <= tol);
+        let anchor = seam_angle + 1.0;
+        let (_, u, _) = s
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, Some(anchor))
+            .unwrap();
+        assert!((u.0 - anchor).abs() <= tol, "{} vs anchor {anchor}", u.0);
+        assert!((u.1 - u.0 - TAU).abs() <= tol);
+    }
+
+    #[test]
     fn a_cylinder_rim_is_lifted_not_fitted() {
         // oracle: spec E3-06 ("Pcurves": a cylinder's trim is the lifted kind, never fitted); fixture boss.step's
         // cylinder face #423 (R 5, two rims and two seams): every trim `periodic_trims` writes is a lifted
@@ -5319,7 +5349,7 @@ END-ISO-10303-21;
             samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
         }
         let (surface, urange, vrange) = s
-            .periodic_surface(face, surf, &q, &bounds, &samples)
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, None)
             .unwrap();
         let built = s
             .periodic_trims(face, &surface, [urange.0, 0.0], &bounds[0], false)
