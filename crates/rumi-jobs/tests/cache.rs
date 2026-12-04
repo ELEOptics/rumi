@@ -181,3 +181,49 @@ fn the_first_of_two_concurrent_finishes_wins() {
     assert!(!b_tmp.exists());
     assert_eq!(std::fs::read(a.dir.join("out.txt")).unwrap(), b"first");
 }
+
+/// Given leftover `<id>.tmp-<pid>-<n>` directories holding a stray file (a killed process whose pid came
+/// round again); when the same id starts; then its temporary directory is fresh and empty.
+#[test]
+fn a_leftover_temporary_directory_is_not_reused() {
+    let root = root("leftover");
+    let probe = Run::start(&root, "t", "leftover", &[("a", b"1")], &[]).unwrap();
+    let tmp = probe.dir.file_name().unwrap().to_string_lossy().to_string();
+    let (prefix, _) = tmp.rsplit_once('-').unwrap();
+    let prefix = format!("{prefix}-");
+    assert!(tmp.starts_with(probe.id.as_str()));
+    // The counter is shared by this process's tests, so cover every `n` it can reach here.
+    for n in 0..256 {
+        let dir = root.join(format!("{prefix}{n}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("stray.txt"), b"old").unwrap();
+    }
+    let run = Run::start(&root, "t", "leftover", &[("a", b"1")], &[]).unwrap();
+    assert_eq!(std::fs::read_dir(&run.dir).unwrap().count(), 0);
+    std::fs::write(run.dir.join("out.txt"), b"new").unwrap();
+    let run = run.finish().unwrap();
+    assert!(!run.manifest.outputs.contains_key("stray.txt"));
+}
+
+/// Given a miss holding a file that cannot be read; when `finish` fails hashing it; then no
+/// `.tmp-` directory is left under the root.
+#[cfg(unix)]
+#[test]
+fn a_failed_finish_leaves_no_temporary_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = root("failed");
+    let run = Run::start(&root, "t", "failed", &[("a", b"1")], &[]).unwrap();
+    let secret = run.dir.join("secret.bin");
+    std::fs::write(&secret, b"x").unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&secret).is_ok() {
+        return; // running as root: permissions do not stop the read
+    }
+    assert!(run.finish().is_err());
+    let left: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n.contains(".tmp-"))
+        .collect();
+    assert!(left.is_empty(), "left behind: {left:?}");
+}
