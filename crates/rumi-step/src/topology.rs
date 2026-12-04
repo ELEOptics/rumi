@@ -84,6 +84,9 @@ pub struct StepSolid {
     pub declared: Option<DistTol>,
     /// The tolerances `build()` widened (`BrepBuilder::widened`), largest `to` first.
     pub widened: Vec<Widened>,
+    /// Per full-turn cylinder face the reader gave no seam edge, the distinct seam edges the file gave there per
+    /// closed direction (`[u, v]`; zero when it gave none): what `SolidSummary::turns` counts (spec E3-06).
+    pub seam_pieces: Vec<(rumi_brep::FaceId, [usize; 2])>,
 }
 
 type Ix<'a> = &'a HashMap<u64, &'a Instance>;
@@ -299,7 +302,7 @@ fn read_with(
                 // Neither route has an edge ceiling (ADR-0041, ADR-0045); `bounded` is the loop-closure limit.
                 let bounded = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let (brep, report, reversed_loops, widened) = match tr {
+                    let (brep, report, reversed_loops, widened, seam_pieces) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
@@ -316,6 +319,7 @@ fn read_with(
                         reversed_loops,
                         declared,
                         widened,
+                        seam_pieces,
                     });
                     Ok(())
                 };
@@ -891,6 +895,8 @@ struct Solid<'a> {
     inner_loops: usize,
     /// Per face read with turning loops, one: the seam edge its closing would have had (the genus count, spec E3-06).
     seams: usize,
+    /// Per cylinder face read with turning loops, the seam edges the file gave it, per closed direction.
+    seam_pieces: Vec<(rumi_brep::FaceId, [usize; 2])>,
     /// `FACE_BOUND`s whose loops the edge-use repair reverses.
     reversed: HashSet<u64>,
     /// Per closed `EDGE_CURVE` that a seamless periodic face splits (spec E3-06): the point it splits at. Every
@@ -901,6 +907,15 @@ struct Solid<'a> {
     halves: HashMap<u64, [u64; 2]>,
 }
 
+/// What `solid` returns: the brep, the heal report, the reversed loops, the widened tolerances, the seam pieces.
+type SolidParts = (
+    Brep,
+    HealReport,
+    Vec<u64>,
+    Vec<Widened>,
+    Vec<(rumi_brep::FaceId, [usize; 2])>,
+);
+
 fn solid(
     g: &Geometry,
     id: u64,
@@ -908,7 +923,7 @@ fn solid(
     bounded: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<(Brep, HealReport, Vec<u64>, Vec<Widened>), Error> {
+) -> Result<SolidParts, Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -926,6 +941,7 @@ fn solid(
         used_edges: HashSet::new(),
         inner_loops: 0,
         seams: 0,
+        seam_pieces: Vec::new(),
         reversed: HashSet::new(),
         split_at: HashMap::new(),
         halves: HashMap::new(),
@@ -974,7 +990,8 @@ fn solid(
     if heal.is_some() {
         report.widened = widened.clone();
     }
-    Ok((s.b.build()?, report, reversed_loops, widened))
+    let seam_pieces = std::mem::take(&mut s.seam_pieces);
+    Ok((s.b.build()?, report, reversed_loops, widened, seam_pieces))
 }
 
 /// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
@@ -1236,9 +1253,9 @@ impl Solid<'_> {
         }
         // A cylinder face has no seam: its bounds relink into loops and the rims pair (spec E3-06, "Seam-free analytic faces").
         let cylinder_face = apex.is_none() && matches!(quadric.shape, Shape::Cylinder(_));
-        let mut seamed = false;
+        let mut dropped = 0;
         if cylinder_face {
-            (bounds, seamed) = self.relink(id, bounds)?;
+            (bounds, dropped) = self.relink(id, bounds)?;
         } else {
             let holes;
             (bounds, holes) = self.split_holes(&quadric, bounds)?;
@@ -1310,7 +1327,7 @@ impl Solid<'_> {
                         &provisional,
                         &mut bounds,
                         !same_sense,
-                        seamed,
+                        dropped > 0,
                     )?;
                 }
                 self.periodic_surface_at(
@@ -1392,6 +1409,7 @@ impl Solid<'_> {
             // The second rim is a loop of the face, not a hole: the genus counts the seam it replaces instead.
             self.inner_loops -= 1;
             self.seams += 1;
+            self.seam_pieces.push((face, [dropped, 0]));
         }
         Ok(face)
     }
@@ -1400,23 +1418,25 @@ impl Solid<'_> {
     /// opposite senses is a seam and is dropped, whatever its place in its bound, and the oriented edges that
     /// remain of the bounds that held one are relinked end vertex to start vertex, in the order the vertices
     /// give, so a bound that starts mid-rim (#2080) and a hole across the seam, written as two open runs
-    /// (#1733), both come out as loops. The other bounds are loops already. Also whether a seam was dropped.
-    fn relink(&mut self, face: u64, bounds: Vec<Bound>) -> Result<(Vec<Bound>, bool), Error> {
+    /// (#1733), both come out as loops. The other bounds are loops already. Also how many distinct seam edges were dropped.
+    fn relink(&mut self, face: u64, bounds: Vec<Bound>) -> Result<(Vec<Bound>, usize), Error> {
         let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
         for t in bounds.iter().flat_map(|b| &b.trims) {
             uses.entry(t.edge).or_default().push(t.forward);
         }
         let seam = |t: &RawTrim| matches!(uses[&t.edge].as_slice(), [a, b] if a != b);
         if !bounds.iter().flat_map(|b| &b.trims).any(seam) {
-            return Ok((bounds, false));
+            return Ok((bounds, 0));
         }
         let (mut pool, mut kept) = (Vec::new(), Vec::new());
+        let mut dropped = HashSet::new();
         let mut at = None;
         for (i, b) in bounds.into_iter().enumerate() {
             if b.trims.iter().any(seam) {
                 at.get_or_insert(i);
                 for t in b.trims {
                     if seam(&t) {
+                        dropped.insert(t.edge);
                         // A seam that meets no rim leaves its vertices on no edge: the genus count refuses it.
                         const E: &str = "EDGE_CURVE";
                         let ps = entity(self.ix, t.edge, E)?;
@@ -1480,7 +1500,7 @@ impl Solid<'_> {
             out.push(b);
         }
         out.extend(loops.into_iter().flatten());
-        Ok((out, true))
+        Ok((out, dropped.len()))
     }
 
     /// The pairing rule of a cylinder face's loops (spec E3-06, "Seam-free analytic faces", 2 to 4 and 8): each loop
@@ -5162,6 +5182,7 @@ END-ISO-10303-21;
             used_edges: HashSet::new(),
             inner_loops: 0,
             seams: 0,
+            seam_pieces: Vec::new(),
             reversed: HashSet::new(),
             split_at: HashMap::new(),
             halves: HashMap::new(),
@@ -5479,6 +5500,7 @@ END-ISO-10303-21;
             used_edges: HashSet::new(),
             inner_loops: 0,
             seams: 0,
+            seam_pieces: Vec::new(),
             reversed: HashSet::new(),
             split_at: HashMap::new(),
             halves: HashMap::new(),

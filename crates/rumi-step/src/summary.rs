@@ -16,7 +16,7 @@ pub struct SolidSummary {
     /// Distinct edges referenced by non-singular trims.
     pub edges: usize,
     /// Seam pieces of the full-turn faces that read with no seam edge: one per closed direction a face's
-    /// loops turn in (plan #2664); `edges + turns` is what the oracle counts less its degenerate edges.
+    /// loops turn in, or the seam edges the file gave there when more (plan #2664); `edges + turns` is what the oracle counts less its degenerate edges.
     pub turns: usize,
     /// Axis-aligned box: (min, max) corners.
     pub bbox: (Point3, Point3),
@@ -55,7 +55,7 @@ impl StepModel {
                     detail: err.to_string(),
                 })?;
                 let mut turns = 0;
-                for f in b.faces() {
+                for (i, f) in b.faces().iter().enumerate() {
                     let mut dir = [false; 2];
                     for &l in &f.loops {
                         let t =
@@ -67,7 +67,16 @@ impl StepModel {
                         dir[0] |= t[0] != 0;
                         dir[1] |= t[1] != 0;
                     }
-                    turns += dir.into_iter().filter(|d| *d).count();
+                    let given = s
+                        .seam_pieces
+                        .iter()
+                        .find(|(g, _)| g.index() == i)
+                        .map_or([0; 2], |p| p.1);
+                    for k in 0..2 {
+                        if dir[k] {
+                            turns += given[k].max(1);
+                        }
+                    }
                 }
                 Ok(SolidSummary {
                     faces: b.faces().len(),
@@ -199,6 +208,7 @@ mod tests {
                 reversed_loops: Vec::new(),
                 declared: None,
                 widened: Vec::new(),
+                seam_pieces: Vec::new(),
             }],
             free_curves: Vec::new(),
         }
@@ -289,6 +299,7 @@ mod tests {
                 reversed_loops: Vec::new(),
                 declared: None,
                 widened: Vec::new(),
+                seam_pieces: Vec::new(),
             }],
             free_curves: Vec::new(),
         }
@@ -301,5 +312,16 @@ mod tests {
         let s = &seam_free_cylinder().summary().unwrap().solids[0];
         assert_eq!((s.faces, s.edges, s.turns), (1, 2, 1));
         assert_eq!(whole_sphere(10.0).summary().unwrap().solids[0].turns, 0);
+    }
+
+    #[test]
+    fn turns_counts_each_seam_piece() {
+        // oracle: spec E3-06 "turns": a face whose file seam came in two pieces (cut_hole.step) counts both
+        let mut m = seam_free_cylinder();
+        let b = &m.solids[0].brep;
+        let sh = b.solid(b.solid_ids().next().unwrap()).shells[0];
+        let face = b.shell(sh).faces[0];
+        m.solids[0].seam_pieces = vec![(face, [2, 0])];
+        assert_eq!(m.summary().unwrap().solids[0].turns, 2);
     }
 }
