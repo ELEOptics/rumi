@@ -155,3 +155,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-04 course check M2 triggered (user, #2894): continue (mid-milestone: M2 stays open, the loop goes on with its next wave)
 - 2026-12-04 headless: review M2 round 1 (3 blocking, 4 backlog). CR #2896 (`inspect` maps a stale upstream to `io`), CR #2897 (crate READMEs; docs, not Core) and CR #2898 (`record_mesh_vtk` scaffolding from this plan's #2812, no assertion changes) were accepted by the orchestrator and are fixed by #2899, #2900 and #2901. Findings 4 and 6 are pulled into M2 as #2902. Finding 5 goes to backlog #2903 (unmeasured, no behaviour test), and finding 7 to backlog #2904 (a new public `rumi-jobs` function, Core) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-04 headless: backlog #2902 into M2 (row: milestone acceptance within the plan).
+- 2026-12-04 #2906 (user): accept
