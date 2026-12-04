@@ -200,3 +200,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 headless: backlog #2860, #2861, #2862 and #2863 into M1 (row: milestone acceptance within the plan); #2864, #2865 and #2866 left as plain issues (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-03 #2867 (user): accept
 - 2026-12-03 #2869 (user): accept
+- 2026-12-04 #2868 (user): accept
