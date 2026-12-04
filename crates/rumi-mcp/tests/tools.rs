@@ -617,6 +617,34 @@ fn inspect_of_a_rewritten_mesh_is_stale_run() {
     assert_eq!(err.kind, "stale_run", "{}", err.detail);
 }
 
+/// Given an in-house `mesh` run whose `mesh.vtk` had a byte appended; when `inspect` runs on its id; then the
+/// `stale_run` detail starts `inspect: inhouse run ` (the mesh tool without its `rumi-` prefix) and names `mesh.vtk`.
+/// oracle: spec E8-01:115, the `stale_run` row (detail format of `check_upstream`)
+#[test]
+fn inspect_stale_detail_names_the_mesh_tool() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_stale_detail");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(runs.join(&meshed.run_id).join("mesh.vtk"))
+        .expect("open mesh.vtk");
+    std::io::Write::write_all(&mut file, b"\n").expect("append a byte");
+    drop(file);
+
+    let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let err = call("inspect", &inspect.to_string(), &runs).expect_err("rewritten run");
+    assert_eq!(err.kind, "stale_run", "{}", err.detail);
+    assert!(
+        err.detail.starts_with("inspect: inhouse run "),
+        "{}",
+        err.detail
+    );
+    assert!(err.detail.contains("mesh.vtk"), "{}", err.detail);
+}
+
 /// Given the hex prism's in-house `mesh` run (5 mm); when `inspect` runs on its id; then the report's first line
 /// says `no violation`, the inspect run's upstream is the mesh run, and `quality.vtk` holds one `min_dihedral_rad`
 /// and one `aspect_ratio` per tet of the run's mesh (plan #2718 O2).

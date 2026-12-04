@@ -461,10 +461,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     )
     .map_err(|e| match e {
         rumi_jobs::StartError::Stale(stale) => {
-            let upstream_tool = mesh_run.manifest.tool.clone();
-            let label = upstream_tool
-                .strip_prefix("rumi-")
-                .unwrap_or(&upstream_tool);
+            let label = tool_label(&mesh_run.manifest.tool);
             err("stale_run", format!("inspect: {label} {stale}"))
         }
         e @ rumi_jobs::StartError::Io(_) => err("io", format!("inspect run directory: {e}")),
@@ -684,6 +681,11 @@ fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
         .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))
 }
 
+/// A tool name without its `rumi-` prefix.
+fn tool_label(tool: &str) -> &str {
+    tool.strip_prefix("rumi-").unwrap_or(tool)
+}
+
 /// Refuses `run` as `stale_run` when a file an upstream run wrote has changed since `run` read it, before any
 /// of those files is opened. The detail is `<run's tool> run <id>: <upstream's tool> run <id>: <file> changed
 /// since it was read`, each tool from its manifest without the `rumi-` prefix.
@@ -691,15 +693,14 @@ fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
     let Err(stale) = rumi_jobs::check_upstream(runs_root, run) else {
         return Ok(());
     };
-    let label = |tool: &str| tool.strip_prefix("rumi-").unwrap_or(tool).to_string();
     let upstream_tool = Run::open(runs_root, &stale.upstream)
-        .map(|u| label(&u.manifest.tool))
+        .map(|u| tool_label(&u.manifest.tool).to_string())
         .unwrap_or_else(|_| "upstream".to_string());
     Err(err(
         "stale_run",
         format!(
             "{} run {}: {upstream_tool} {stale}",
-            label(&run.manifest.tool),
+            tool_label(&run.manifest.tool),
             run.id.as_str()
         ),
     ))
@@ -1027,15 +1028,17 @@ mod tests {
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         for name in ["mesh.vtk", "tags.json"] {
-            if manifest["outputs"].get(name).is_some() {
-                let out = std::process::Command::new("shasum")
-                    .args(["-a", "256"])
-                    .arg(dir.join(name))
-                    .output()
-                    .unwrap();
-                let text = String::from_utf8(out.stdout).unwrap();
-                manifest["outputs"][name] = json!(text.split_whitespace().next().unwrap());
-            }
+            assert!(
+                manifest["outputs"].get(name).is_some(),
+                "{name} is not listed in the manifest"
+            );
+            let out = std::process::Command::new("shasum")
+                .args(["-a", "256"])
+                .arg(dir.join(name))
+                .output()
+                .unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            manifest["outputs"][name] = json!(text.split_whitespace().next().unwrap());
         }
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         let e = inspect(&json!({"mesh_run_id": meshed.run_id}).to_string(), &root).unwrap_err();
