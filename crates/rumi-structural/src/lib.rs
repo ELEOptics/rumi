@@ -198,24 +198,6 @@ pub fn run_static_on_mesh(
 
     let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
 
-    // Nodal temperatures, by node id.
-    let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
-        .map_err(json_err)?;
-    let mut temperature = vec![None; mesh.nodes.len()];
-    for n in nodal_t.as_array().into_iter().flatten() {
-        let (Some(id), Some(t)) = (n["id"].as_u64(), n["T_K"].as_f64()) else {
-            return Err(failed("thermal nodal.json", format!("bad entry {n}")));
-        };
-        if let Some(slot) = temperature.get_mut(id as usize) {
-            *slot = Some(Temperature::new(t));
-        }
-    }
-    let temperature: Vec<Temperature> = temperature
-        .into_iter()
-        .enumerate()
-        .map(|(n, t)| t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}"))))
-        .collect::<Result<_, _>>()?;
-
     let fixed = constraints(mesh, rollers, mounts)?;
     let tag_nodes = tag_nodes(mesh);
 
@@ -271,6 +253,28 @@ pub fn run_static_on_mesh(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
+        // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
+        // run's files, so a hit and a stale run never open them (spec E8-01).
+        let nodal_t: Value =
+            serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
+                .map_err(json_err)?;
+        let mut temperature = vec![None; mesh.nodes.len()];
+        for n in nodal_t.as_array().into_iter().flatten() {
+            let (Some(id), Some(t)) = (n["id"].as_u64(), n["T_K"].as_f64()) else {
+                return Err(failed("thermal nodal.json", format!("bad entry {n}")));
+            };
+            if let Some(slot) = temperature.get_mut(id as usize) {
+                *slot = Some(Temperature::new(t));
+            }
+        }
+        let temperature: Vec<Temperature> = temperature
+            .into_iter()
+            .enumerate()
+            .map(|(n, t)| {
+                t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}")))
+            })
+            .collect::<Result<_, _>>()?;
+
         let loads = rumi_fem::Loads {
             temperature: &temperature,
             t_ref,
