@@ -138,3 +138,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-04 CR #2873 (user, #2874): accept; work item #2876 rewrites the edited `mesh.msh`'s hash in the test run's manifest, assertion unchanged; #2808 runs after it and is re-dispatched (dfcda49e reapplies).
 - 2026-12-04 #2875 (user): accept
 - 2026-12-04 CR #2872 (user, #2875): accept; work item #2877 amends spec E2-04's `Stale` Display (no tool; the caller prefixes it); #2812 runs after it and reads the upstream tool from that run's manifest.
+- 2026-12-04 #2878 (user): continue
+- 2026-12-04 course check M2 triggered (user, #2878): continue (mid-milestone: M2 stays open, the loop goes on with its next wave)
