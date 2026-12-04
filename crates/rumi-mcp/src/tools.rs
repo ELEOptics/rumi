@@ -459,7 +459,16 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
         &[("worst", worst_text.as_bytes())],
         std::slice::from_ref(&mesh_run.id),
     )
-    .map_err(|e| err("io", format!("inspect run directory: {e}")))?;
+    .map_err(|e| match e {
+        rumi_jobs::StartError::Stale(stale) => {
+            let upstream_tool = mesh_run.manifest.tool.clone();
+            let label = upstream_tool
+                .strip_prefix("rumi-")
+                .unwrap_or(&upstream_tool);
+            err("stale_run", format!("inspect: {label} {stale}"))
+        }
+        e @ rumi_jobs::StartError::Io(_) => err("io", format!("inspect run directory: {e}")),
+    })?;
     if run.hit {
         let report = std::fs::read_to_string(run.dir.join("report.txt")).map_err(io)?;
         let run_id = run.id.as_str().to_string();
