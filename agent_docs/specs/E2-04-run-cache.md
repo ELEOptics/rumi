@@ -71,8 +71,9 @@ mtimes are the same before and after. Any other state is a miss.
   `check_upstream(root, &run)` re-hashes the files each `run.manifest.upstream_outputs` entry records and returns
   `Stale` on the first that differs or is missing (the upstream's own listing is not consulted, so a downstream is
   stale even when its upstream was rebuilt consistently with other bytes). An entry with no files passes.
-  Display: `<upstream tool> run <id>: <file> changed since it was read`, where a caller prefixes the run it was
-  opening (`thermal run <id>: mesh run <id>: mesh.msh changed since it was read`; spec E8-01).
+  Display: `run <id>: <file> changed since it was read` (`<id>` the upstream's), since `Stale` carries no tool. A
+  caller prefixes the run it was opening and the upstream's tool, which it reads from the upstream run's manifest
+  (`thermal run <id>: mesh run <id>: mesh.msh changed since it was read`; spec E8-01).
 
 ## Algorithm
 1. Compute the id as `Run::create` does (unchanged).
