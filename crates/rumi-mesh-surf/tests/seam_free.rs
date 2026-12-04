@@ -476,3 +476,62 @@ fn nist_cylinder_areas_match_closed_form() {
         assert!(checked > 0, "{stem}: no face was checked");
     }
 }
+
+/// #2064: `boss.step` meshes at default `Params` with `Check::SURFACE` passing, and its three full-turn faces
+/// have the closed-form areas of `boss.py` (R = 5 boss of 10 mm over a 5 mm plate, 1 mm fillets), within
+/// `MESH_OCCT_REL` (the chord bound). The file names no face's figure, so each is matched by kind and dimensions
+/// of the face's own surface: the cylinder of radius 5, `80 pi` (`2 pi 5 8`); the torus of major radius 4 (the
+/// convex fillet), `4 pi^2 + 2 pi`; the torus of major radius 6 (the concave one), `6 pi^2 - 2 pi`. It meshed at
+/// `5f0dcc85` already, so this one cannot be red before M2.
+///
+/// oracle: closed form (O3, AF's table); property `Check::SURFACE`
+#[test]
+#[ignore = "#2691: M2's acceptance test, skipped until the whole milestone's seam-free faces are in"]
+fn boss_meshes() {
+    use std::f64::consts::PI;
+    let rel = MESH_OCCT_REL.ratio().value();
+    let tol = IMPORT_BOOLEAN.length().value();
+    let bytes = std::fs::read(fixtures().join("boss.step")).unwrap();
+    let model =
+        rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!model.solids.is_empty());
+    let mut checked = 0;
+    for (k, s) in model.solids.iter().enumerate() {
+        let b = &s.brep;
+        let solid = b.solid_ids().next().unwrap();
+        let m = mesh(b, solid, &Params::default()).unwrap_or_else(|e| panic!("{k}: {e}"));
+        let report = m.validate();
+        assert!(report.is_pass(), "{k}: {report}");
+        assert_eq!(report.ran(), Check::SURFACE, "{k}");
+        for &sh in &b.solid(solid).shells {
+            for &f in &b.shell(sh).faces {
+                let face = b.face(f);
+                let want = match b.surface(face.surface).analytic() {
+                    Some(Analytic::Cylinder { radius, .. })
+                        if (radius.value() - 5.0).abs() < tol =>
+                    {
+                        80.0 * PI
+                    }
+                    Some(Analytic::Torus { major, .. }) if (major.value() - 4.0).abs() < tol => {
+                        4.0 * PI * PI + 2.0 * PI
+                    }
+                    Some(Analytic::Torus { major, .. }) if (major.value() - 6.0).abs() < tol => {
+                        6.0 * PI * PI - 2.0 * PI
+                    }
+                    _ => continue,
+                };
+                let tag = face
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", f.index()));
+                let got = area(&m, m.boundary.get(&tag).map_or(&[][..], Vec::as_slice));
+                assert!(
+                    (got - want).abs() <= rel * want,
+                    "{tag}: area {got} vs closed form {want}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 3, "the cylinder and the two fillets");
+}

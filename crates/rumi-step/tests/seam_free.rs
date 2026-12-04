@@ -153,3 +153,65 @@ fn counts_follow_the_rule() {
         assert!(free.is_empty(), "{stem}: unmatched {free:?}");
     }
 }
+
+/// O1 (the other analytic faces): no trim of a cone, sphere or torus face is a `Seam`, and each `Brep` passes the
+/// full check. Its loops that turn are none, or two that turn opposite ways in one direction. The files hold a face of each of
+/// the three kinds, so the test cannot pass by finding none.
+///
+/// oracle: property the topology of a closed band; reference the file's own bounds (every file read through the
+/// full check)
+#[test]
+#[ignore = "#2691: M2's acceptance test, skipped until #2684 to #2687 make `read` give these faces no seam edge"]
+fn analytic_faces_read_with_no_seam_edge() {
+    let (mut cones, mut spheres, mut tori) = (0, 0, 0);
+    for path in all_files() {
+        let (stem, model) = read_file(&path);
+        for (k, s) in model.solids.iter().enumerate() {
+            let b = &s.brep;
+            let report = b.validate();
+            assert!(report.is_pass(), "{stem} {k}: {report}");
+            for f in faces(b) {
+                let face = b.face(f);
+                match b.surface(face.surface).analytic() {
+                    Some(Analytic::Cone { .. }) => cones += 1,
+                    Some(Analytic::Sphere { .. }) => spheres += 1,
+                    Some(Analytic::Torus { .. }) => tori += 1,
+                    _ => continue,
+                }
+                let seams = face
+                    .loops
+                    .iter()
+                    .flat_map(|&l| b.loop_(l).trims.iter())
+                    .filter(|&&t| b.trim(t).kind == TrimKind::Seam)
+                    .count();
+                assert_eq!(
+                    seams, 0,
+                    "{stem} {k}: an analytic face has {seams} seam trims"
+                );
+                // The loops that turn: none, or two that turn opposite ways in one direction.
+                let mut turning = Vec::new();
+                for &l in &face.loops {
+                    let t = query::turns(b, l).unwrap_or_else(|e| panic!("{stem} {k}: {e}"));
+                    if t != [0, 0] {
+                        turning.push(t);
+                    }
+                }
+                if !turning.is_empty() {
+                    let ([a, c], [d, e]) = (turning[0], *turning.get(1).unwrap_or(&[9, 9]));
+                    assert!(
+                        turning.len() == 2
+                            && (a + d, c + e) == (0, 0)
+                            && ((a == 0) != (c == 0))
+                            && a.abs() + c.abs() == 1,
+                        "{stem} {k}: turning loops {turning:?}, want none or two opposite in one direction"
+                    );
+                }
+            }
+        }
+    }
+    println!("{cones} cone, {spheres} sphere, {tori} torus faces read with no seam edge");
+    assert!(
+        cones > 0 && spheres > 0 && tori > 0,
+        "a kind of face is in no file"
+    );
+}
