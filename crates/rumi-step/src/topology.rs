@@ -893,9 +893,8 @@ struct Solid<'a> {
     used_vertices: HashSet<usize>,
     used_edges: HashSet<usize>,
     inner_loops: usize,
-    /// Per face read with turning loops, one: the seam edge its closing would have had (the genus count, spec E3-06).
-    seams: usize,
     /// Per cylinder face read with turning loops, the seam edges the file gave it, per closed direction.
+    /// Its length is the seam term of the genus count (spec E3-06): one seam edge per face its closing replaced.
     seam_pieces: Vec<(rumi_brep::FaceId, [usize; 2])>,
     /// `FACE_BOUND`s whose loops the edge-use repair reverses.
     reversed: HashSet<u64>,
@@ -940,7 +939,6 @@ fn solid(
         used_vertices: HashSet::new(),
         used_edges: HashSet::new(),
         inner_loops: 0,
-        seams: 0,
         seam_pieces: Vec::new(),
         reversed: HashSet::new(),
         split_at: HashMap::new(),
@@ -970,7 +968,7 @@ fn solid(
     }
     let (v, e, f, r) = (
         s.used_vertices.len(),
-        s.used_edges.len() + s.seams,
+        s.used_edges.len() + s.seam_pieces.len(),
         ids.len(),
         s.inner_loops,
     );
@@ -1408,7 +1406,6 @@ impl Solid<'_> {
         if cut.is_some() {
             // The second rim is a loop of the face, not a hole: the genus counts the seam it replaces instead.
             self.inner_loops -= 1;
-            self.seams += 1;
             self.seam_pieces.push((face, [dropped, 0]));
         }
         Ok(face)
@@ -5168,6 +5165,21 @@ END-ISO-10303-21;
         assert_eq!(s.inner_loops, 1);
     }
 
+    #[test]
+    fn a_seam_free_cylinder_face_counts_one_seam_piece_for_the_genus() {
+        // oracle: spec E3-06 genus count, V - E + F - (L - F) = 2 - 2G, on the seamless cylinder fixture: two
+        // rims (2 edges) plus the one seam the reader replaced (`seam_pieces.len()`) make the 3 edges of
+        // V = 2, F = 3 (Euler 2 - 3 + 3 = 2); the closing adds no inner loop.
+        let step = seamless_cylinder_step();
+        let file = part21::parse(step.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mut s = solid_over(&g);
+        s.face(120).unwrap();
+        assert_eq!(s.seam_pieces.len(), 1);
+        assert_eq!(s.inner_loops, 0);
+        assert_eq!(s.used_edges.len() + s.seam_pieces.len(), 3);
+    }
+
     /// A `Solid` over `g`, to run one face of it.
     fn solid_over<'a>(g: &'a Geometry) -> Solid<'a> {
         Solid {
@@ -5182,7 +5194,6 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
-            seams: 0,
             seam_pieces: Vec::new(),
             reversed: HashSet::new(),
             split_at: HashMap::new(),
@@ -5500,7 +5511,6 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
-            seams: 0,
             seam_pieces: Vec::new(),
             reversed: HashSet::new(),
             split_at: HashMap::new(),
