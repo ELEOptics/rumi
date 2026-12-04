@@ -344,8 +344,7 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
     }
 }
 
-/// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
-/// the same arguments (`run.hit`, nothing is meshed), that keeps `input.step`,
+/// Meshes the STEP file `step` into a new run under `runs_root` (tool `inhouse`) that keeps `input.step`,
 /// `params.json`, `tags.json` and `mesh.vtk`. The STEP is read with `spec.import_tolerance`. A missing or unreadable file is
 /// `Error::Failed` with `what` `"io"`, naming the path; a `<stem>.faces.json` or `<stem>.heal.json` beside it is
 /// `Error::Failed` with `what` `"sidecar"`, naming the file (this mesher reads neither); the rest is [`mesh_solids`].
@@ -367,6 +366,14 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
             });
         }
     }
+    let model =
+        rumi_step::read(&bytes, DistTol::new(spec.import_tolerance), BrepChecks).map_err(|e| {
+            Error::Failed {
+                what: "step",
+                detail: format!("{}: {e}", step.display()),
+            }
+        })?;
+    let mesh = mesh_solids(&model, spec)?;
     let params = serde_json::json!({
         "max_edge_mm": spec.max_edge.value(),
         "import_tolerance_mm": spec.import_tolerance.value(),
@@ -374,46 +381,13 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
     })
     .to_string();
     let inputs: [(&str, &[u8]); 2] = [("input.step", &bytes), ("params.json", params.as_bytes())];
-    let run =
-        Run::start(runs_root, TOOL, env!("CARGO_PKG_VERSION"), &inputs, &[]).map_err(|e| {
-            io(
-                runs_root,
-                match e {
-                    rumi_jobs::StartError::Io(e) => e,
-                    // No upstream is passed, so this never happens.
-                    stale @ rumi_jobs::StartError::Stale { .. } => {
-                        std::io::Error::other(stale.to_string())
-                    }
-                },
-            )
-        })?;
-    if run.hit {
-        let mesh = open_mesh(&run.dir)?;
-        return Ok((run, mesh));
+    let run = Run::create(runs_root, TOOL, env!("CARGO_PKG_VERSION"), &inputs, &[])
+        .map_err(|e| io(runs_root, e))?;
+    for (name, content) in inputs {
+        let path = run.dir.join(name);
+        std::fs::write(&path, content).map_err(|e| io(&path, e))?;
     }
-    // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
-    let built = (|| {
-        let model = rumi_step::read(&bytes, DistTol::new(spec.import_tolerance), BrepChecks)
-            .map_err(|e| Error::Failed {
-                what: "step",
-                detail: format!("{}: {e}", step.display()),
-            })?;
-        let mesh = mesh_solids(&model, spec)?;
-        for (name, content) in inputs {
-            let path = run.dir.join(name);
-            std::fs::write(&path, content).map_err(|e| io(&path, e))?;
-        }
-        run::write_mesh_files(&run.dir, &mesh)?;
-        Ok(mesh)
-    })();
-    let mesh = match built {
-        Ok(mesh) => mesh,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&run.dir);
-            return Err(e);
-        }
-    };
-    let run = run.finish().map_err(|e| io(runs_root, e))?;
+    run::write_mesh_files(&run.dir, &mesh)?;
     Ok((run, mesh))
 }
 

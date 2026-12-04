@@ -49,25 +49,3 @@ fn an_inhouse_run_reads_back_as_written() {
         }
     }
 }
-
-/// Given `bar.step` meshed in-house into a fresh root; when `mesh_step` runs again with the same arguments; then the
-/// first run is a miss, the second a hit with the same id, and its mesh equals the first's.
-/// oracle: spec E2-04 (a hit is the existing run, untouched)
-#[test]
-fn mesh_step_twice_is_a_hit() {
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
-    let spec = Spec {
-        max_edge: Length::new(5.0),
-        import_tolerance: IMPORT_BOOLEAN.length(),
-    };
-    let dir = scratch("mesh_step_twice_is_a_hit");
-    let step = dir.join("bar.step");
-    std::fs::copy(fixtures.join("bar.step"), &step).unwrap();
-    let root = dir.join("runs");
-    let (first, mesh1) = mesh_step(&step, &spec, &root).unwrap();
-    let (second, mesh2) = mesh_step(&step, &spec, &root).unwrap();
-    assert!(!first.hit, "the first run is a miss");
-    assert!(second.hit, "the second run is a hit");
-    assert_eq!(first.id, second.id);
-    assert!(mesh1 == mesh2, "the hit's mesh differs");
-}
