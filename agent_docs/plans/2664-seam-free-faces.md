@@ -173,3 +173,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 CR #2818 (user, #2820): accept
 - 2026-12-03 headless: CR #2818 accepted on #2820 becomes #2821 in M1 (spec E3-05's cut term) (row: milestone scope within the plan, from the user's answer).
 - 2026-12-03 headless: CR #2822 (#2675 needs `rumi-predicates` in `rumi-mesh-surf`) accepted and #2675 widened to the dependency, `Cargo.lock` and `edges.rs`'s `allow(dead_code)`; `orient2d` reads `orient3d` at z = 0, as spec E3-05 does, no predicates API change (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-03 headless: #2677 records its areas at `5f0dcc85`, not `cc6a3c00`, because five NIST files did not mesh there; `boss` already meshes at that head, noted for #2681 (`boss_meshes`, #2064) (row: Split, CR triage, commit order, wave dispatch).
