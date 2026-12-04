@@ -598,11 +598,25 @@ fn inspect_of_an_inhouse_run_with_mismatched_tags_is_io() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
     let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    let tags = runs.join(&meshed.run_id).join("tags.json");
+    std::fs::write(&tags, r#"{"regions":["x"],"boundary":{}}"#).expect("overwrite tags.json");
+    // The run's manifest records the edited file's new hash, so the run matches its own files (CR #2905).
+    let sha = std::process::Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&tags)
+        .output()
+        .expect("shasum");
+    let hash = String::from_utf8(sha.stdout).unwrap();
+    let hash = hash.split_whitespace().next().expect("a digest");
+    let manifest_path = runs.join(&meshed.run_id).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["outputs"]["tags.json"] = hash.into();
     std::fs::write(
-        runs.join(&meshed.run_id).join("tags.json"),
-        r#"{"regions":["x"],"boundary":{}}"#,
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
     )
-    .expect("overwrite tags.json");
+    .unwrap();
 
     let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &inspect.to_string(), &runs).expect_err("damaged run");
