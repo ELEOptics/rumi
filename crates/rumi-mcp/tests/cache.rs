@@ -50,7 +50,6 @@ fn set_manifest(dir: &Path, m: &serde_json::Value) {
 /// says `hit: true` with the same `run_id`, and every file of the run directory has the same bytes and mtime
 /// before and after.
 #[test]
-#[ignore = "#2798: unskipped by #2806 once Run::start and the mesh hit exist"]
 fn a_repeated_mesh_is_a_hit() {
     let runs = root("a_repeated_mesh_is_a_hit");
     let first = call("mesh", &mesh_request(), &runs).expect("first mesh");
@@ -67,7 +66,6 @@ fn a_repeated_mesh_is_a_hit() {
 /// Given the run of `mesh` with its manifest's `build` changed (another build); when `mesh` runs again; then
 /// `hit: false` and the manifest lists every output with its SHA-256.
 #[test]
-#[ignore = "#2798: unskipped by #2806 once Run::start and the mesh hit exist"]
 fn another_builds_run_is_rebuilt() {
     let runs = root("another_builds_run_is_rebuilt");
     let first = call("mesh", &mesh_request(), &runs).expect("first mesh");
@@ -85,7 +83,6 @@ fn another_builds_run_is_rebuilt() {
 /// Given the run of `mesh` with its manifest's `outputs` removed (a run from before this plan); when `mesh`
 /// runs again; then `hit: false` and the manifest lists every output with its SHA-256.
 #[test]
-#[ignore = "#2798: unskipped by #2806 once Run::start and the mesh hit exist"]
 fn a_run_listing_no_outputs_is_rebuilt() {
     let runs = root("a_run_listing_no_outputs_is_rebuilt");
     let first = call("mesh", &mesh_request(), &runs).expect("first mesh");
