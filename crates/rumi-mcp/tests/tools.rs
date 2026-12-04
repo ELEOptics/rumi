@@ -435,6 +435,21 @@ fn mesh_boolean_tolerance_reaches_the_run() {
     assert_eq!(params["boolean_tolerance_mm"], 0.002);
 }
 
+/// Given a `mesh` request; when `call` runs it twice on one runs root; then the first result says
+/// `hit` false and the second `hit` true with the same `run_id`.
+/// oracle: spec E8-01 Outputs (the `mesh` result's `hit`)
+#[test]
+fn mesh_result_says_hit() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_result_says_hit");
+    let _ = std::fs::remove_dir_all(&runs);
+    let request = serde_json::json!({ "step_path": bar(), "size_mm": 5.0 }).to_string();
+    let first = call("mesh", &request, &runs).expect("first mesh call");
+    assert_eq!(first.result["hit"], false);
+    let second = call("mesh", &request, &runs).expect("second mesh call");
+    assert_eq!(second.result["hit"], true);
+    assert_eq!(second.result["run_id"], first.run_id.as_str());
+}
+
 /// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or `1e999` (the JSON parse rejects it
 /// as out of f64 range); when `call` runs each; then each is `invalid_request` and no run is created (as `size_mm`).
 /// oracle: spec E8-01 invalid_request row

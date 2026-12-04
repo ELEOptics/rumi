@@ -398,6 +398,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     Ok(ToolOutput {
         result: json!({
             "run_id": run_id,
+            "hit": run.hit,
             "nodes": mesh.nodes.len(),
             "tets": mesh.tets.len(),
             "regions": regions,
