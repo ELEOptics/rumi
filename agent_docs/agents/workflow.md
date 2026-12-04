@@ -49,9 +49,11 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
    `Review M<k>: <b> blocking`. Later rounds review only the fixes since the last round and the carried CRs.
    The reviewer reads `agent_docs/adr/` first; a finding inside a risk an ADR explicitly accepts is never blocking.
    A dispute is yours: a carried CR the reviewer raises again, or a finding still open after its fix landed,
-   goes to you as `CR #<c>: accept / reject <reason>`. A review whose count (blocking plus items pulled in that
-   round) stays above 0 and does not fall for two rounds in a row is stuck: the orchestrator asks you with
-   `Review M<k> stuck: <table>`. Then you demo and say go.
+   goes to you as `CR #<c>: accept / reject <reason>`, except a prose-only residual of an accepted CR at its first
+   return: the orchestrator files the fix and logs it, and you may reverse it with `reject`. A review whose count
+   (blocking plus items pulled in that round) stays above 0 and does not fall for two rounds in a row is stuck:
+   the orchestrator asks you with `Review M<k> stuck: <table>`, except when the last two rounds had
+   0 blocking: later small findings go to backlog, and the milestone ticks on `0 blocking`. Then you demo and say go.
    When the plan's `Course check:` line names this milestone (a planned check), the orchestrator pauses once, at the
    demo stop, with the check: two `course-reviewer` passes (the first sees only counts and
    states from `director/course.sh evidence`, the second also sees that opinion and the plan file), then, headless,
@@ -170,6 +172,8 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   fields, plots, a before and after), Context opens with the question in one plain sentence and, after the question, an image or graphic of it, one per option where they
   differ, captioned and hosted as in Writing for review; a demo request's question is whether M<k> passes its demo, with the go/no-go image after it.
   Text-only only when nothing can be drawn, and Context says so.
+  An Options row may carry `label <name> on #<n>`: on an approver's coded choice of that row the run applies the label
+  (`escalate.sh effects`), before the answer, if `DECISION_LABELS` in the default branch's `scripts/workflow.env` lists it. A listed label the repo lacks, or a failed add, stops the answer until the approver posts the decision again; one off the list or on another repo is skipped and logged. A repo whose rule needs a label typed by the user opts in by its own CR.
   A planned course check (Flow, step 3) is one escalation titled `Course check M<k>: <recommendation>`, with the
   demo request's Context first when the milestone has a demo, then a plain-words summary of the course
   reviewer's report (its recommendation, what fired and why, what each option changes), then the report itself folded
@@ -181,6 +185,7 @@ roadmap's Decision rights give you (ADR-0003 in `itrumper/cure`). Each run's pro
   Between plans (a row drop is yours) the escalation has no plan issue: `/roadmap` writes `Waiting on: #<e>`
   in `roadmap.md`, the director runs no `/roadmap` until #<e> has an answer (a `question:` there gets the answer run), and the run that applies it clears
   the line.
+  A headless `/orchestrate` or `/plan` stop whose class is transient (`docker`, `timeout`, `network`, `classifier`, `disk`) is retried once first: `director/escalate.sh stop` posts a `transient stop <class> at <sha7>` comment on the plan issue and the next tick reruns it, and only a second stop of that class at the same HEAD (or a fourth since the last `waiting on`) escalates, with "retried once" (or "retried 3 times") in Context; a stop of any other class, or a stop on a ready PR, escalates at once.
 - **Answer** with a comment `decision: <choice> <code>`, `<choice>` a word from the Choice column, e.g.
   `decision: drop <code>`, from an approver's login (`APPROVERS` in `settings.env`; ADR-0016). A `decision:` comment by any other login
   gets one "Not applied: `<login>` is not an approver" reply, with or without the code, and is never applied. The prefix matches in any case; the code is case-sensitive and must be the last word. It comes
