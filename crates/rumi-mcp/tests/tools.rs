@@ -619,7 +619,7 @@ fn inspect_of_a_rewritten_mesh_is_stale_run() {
 
 /// Given an in-house `mesh` run whose `mesh.vtk` had a byte appended; when `inspect` runs on its id; then the
 /// `stale_run` detail starts `inspect: inhouse run ` (the mesh tool without its `rumi-` prefix) and names `mesh.vtk`.
-/// oracle: spec E8-01:115, the `stale_run` row (detail format of `check_upstream`)
+/// oracle: property the stale detail names the upstream by its manifest tool without the rumi- prefix (check_upstream doc, rumi-mesh-inhouse TOOL)
 #[test]
 fn inspect_stale_detail_names_the_mesh_tool() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_stale_detail");
