@@ -581,7 +581,7 @@ fn join_rims(
 mod tests {
     use super::*;
     use crate::refine::Cdt;
-    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
+    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, TrimKind, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
     use std::f64::consts::{FRAC_PI_2, TAU};
@@ -956,6 +956,101 @@ mod tests {
         let sh = b.add_shell(vec![f], 0);
         b.add_solid(vec![sh]);
         (b.build().unwrap(), f)
+    }
+
+    /// A radius 10 mm sphere cap above latitude `lat0`, with no seam edge: its rim turns `+1` as one trim, and
+    /// its pole is a loop of one `Singular` trim turning `-1`.
+    fn pole_cap(lat0: f64) -> (Brep, FaceId) {
+        use rumi_core::units::Vector3;
+        use rumi_nurbs::{Frame, circle_arc_3d, sphere_patch};
+        let r = 10.0;
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let dir = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let sid = b.add_surface(
+            sphere_patch(
+                &frame,
+                Length::new(r),
+                (p(0.), p(TAU)),
+                (p(lat0), p(FRAC_PI_2)),
+            )
+            .unwrap(),
+        );
+        let uv = |u: f64, v: f64| Point2 {
+            x: Length::new(u),
+            y: Length::new(v),
+        };
+        let mut line = |a: [f64; 2], z: [f64; 2]| {
+            b.add_curve2d(
+                Curve2D::new(1, knots(), vec![uv(a[0], a[1]), uv(z[0], z[1])], None).unwrap(),
+            )
+        };
+        let (c_rim, c_pole) = (
+            line([0., lat0], [TAU, lat0]),
+            line([TAU, FRAC_PI_2], [0., FRAC_PI_2]),
+        );
+        let rim_frame = Frame {
+            origin: p3(0., 0., r * lat0.sin()),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let c3 = b.add_curve3d(
+            circle_arc_3d(&rim_frame, Length::new(r * lat0.cos()), p(0.), p(TAU)).unwrap(),
+        );
+        let vr = b.add_vertex(p3(r * lat0.cos(), 0., r * lat0.sin()));
+        let vp = b.add_vertex(p3(0., 0., r));
+        let e = b.add_edge(c3, (p(0.), p(TAU)), [vr, vr]);
+        let mk = |edge, v, kind, curve| TrimInput {
+            edge,
+            vertices: [v, v],
+            reversed: false,
+            kind,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let t_rim = b.add_trim(mk(Some(e), vr, None, c_rim));
+        let t_pole = b.add_trim(mk(None, vp, Some(TrimKind::Singular), c_pole));
+        let l_rim = b.add_loop(LoopKind::Outer, vec![t_rim]);
+        let l_pole = b.add_loop(LoopKind::Inner, vec![t_pole]);
+        let f = b.add_face(sid, false, vec![l_rim, l_pole], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    /// oracle: closed form. The cap of a radius 10 mm sphere above latitude 60 degrees has area 2 pi r^2 (1 - sin 60);
+    /// the pole's node is a corner of the mesh.
+    #[test]
+    fn a_pole_loop_meshes() {
+        let params = Params::default();
+        let (brep, f) = pole_cap(60f64.to_radians());
+        let vs: Vec<VertexId> = brep
+            .face(f)
+            .loops
+            .iter()
+            .flat_map(|&l| brep.loop_(l).trims.clone())
+            .flat_map(|t| crate::trim_vertices(&brep, t))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
+        let (area, _, ok) = mesh_facts(&cache, &tris);
+        let exact = TAU * 100.0 * (1.0 - 60f64.to_radians().sin());
+        assert!(within_chord(area, exact), "{area} against {exact}");
+        assert!(ok);
+        let pole = brep
+            .trim(brep.loop_(brep.face(f).loops[1]).trims[0])
+            .vertices[0];
+        let node = cache.vertex_node(pole).unwrap();
+        assert!(tris.iter().any(|t| t.contains(&node)));
     }
 
     /// The area of `tris` in mm^2, and whether each edge is used once or twice with no directed edge twice.

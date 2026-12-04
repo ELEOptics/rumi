@@ -100,6 +100,16 @@ pub struct SplitPiece {
     pub node: usize,
 }
 
+/// The vertices of `trim` that get a mesh node: its edge's, or a `Singular` trim's own, a pole no edge reaches.
+pub(crate) fn trim_vertices(brep: &Brep, trim: rumi_brep::TrimId) -> Vec<rumi_brep::VertexId> {
+    let t = brep.trim(trim);
+    match t.edge {
+        Some(e) => brep.edge(e).vertices.to_vec(),
+        None if t.kind == TrimKind::Singular => vec![t.vertices[0]],
+        None => Vec::new(),
+    }
+}
+
 /// As [`mesh`], and the [`SplitReport`] of the boundary-piece splits.
 ///
 /// # Errors
@@ -155,9 +165,7 @@ pub(crate) fn mesh_capped(
                 if brep.trim(t).kind == TrimKind::Slit {
                     return Err(SLIT);
                 }
-                if let Some(e) = brep.trim(t).edge {
-                    vertices.extend(brep.edge(e).vertices);
-                }
+                vertices.extend(trim_vertices(brep, t));
             }
         }
     }
