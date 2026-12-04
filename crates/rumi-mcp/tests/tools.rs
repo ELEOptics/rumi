@@ -921,6 +921,7 @@ fn structural_on_an_invalid_inhouse_run_is_invalid_mesh() {
     let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
     m.tets[0].swap(0, 1);
     std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
+    rewrite_listed_mesh_vtk(&runs, &thermal, &mesh_run);
     let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
     let err = call("structural_static", &request, &runs).expect_err("invalid mesh");
     assert_eq!(err.kind, "invalid_mesh", "{}", err.detail);
@@ -959,6 +960,34 @@ fn structural_on_a_missing_mesh_run_is_run_not_found() {
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
     assert!(err.detail.contains("no run"), "{}", err.detail);
+}
+
+/// Writes the SHA-256 of the mesh run's current `mesh.vtk` wherever the mesh run's `outputs` and the thermal run's
+/// `upstream_outputs` list it, so both manifests match the file on disk (CR #2885).
+fn rewrite_listed_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str) {
+    let out = std::process::Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(runs.join(mesh_run).join("mesh.vtk"))
+        .output()
+        .expect("shasum");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let hash = text.split_whitespace().next().unwrap();
+    for (run, key) in [(mesh_run, "outputs"), (thermal, "upstream_outputs")] {
+        let path = runs.join(run).join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let listed = if key == "outputs" {
+            manifest.get_mut("outputs")
+        } else {
+            manifest
+                .get_mut("upstream_outputs")
+                .and_then(|u| u.get_mut(mesh_run))
+        };
+        if let Some(entry) = listed.and_then(|o| o.get_mut("mesh.vtk")) {
+            *entry = serde_json::json!(hash);
+            std::fs::write(path, manifest.to_string()).unwrap();
+        }
+    }
 }
 
 /// Records `mesh.vtk` of the in-house mesh run `mesh_run`, as it is now, in the thermal run's `upstream_outputs`:
