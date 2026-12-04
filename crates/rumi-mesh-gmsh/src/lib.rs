@@ -258,13 +258,38 @@ fn mesh_step_ordered(
     if let Some(heal) = &heal_bytes {
         inputs.push(("heal.json", heal));
     }
-    let run = Run::create(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])?;
-    for (name, bytes) in &inputs {
-        std::fs::write(run.dir.join(name), bytes)?;
+    let run = Run::start(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])
+        .map_err(|rumi_jobs::StartError::Io(e)| Error::Io(e))?;
+    if run.hit {
+        let mesh = open_mesh(&run.dir)?;
+        return Ok((run, mesh));
+    }
+    // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
+    // invalid run is never complete and is rebuilt.
+    let built = build_in(python, &run.dir, &inputs).and_then(|status| open_run(&run.dir, status));
+    let mesh = match built {
+        Ok(mesh) => mesh,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&run.dir);
+            return Err(e);
+        }
+    };
+    let run = run.finish()?;
+    Ok((run, mesh))
+}
+
+/// Writes the inputs into `dir` and runs `mesh.py` there.
+fn build_in(
+    python: &OsStr,
+    dir: &Path,
+    inputs: &[(&str, &[u8])],
+) -> Result<std::process::ExitStatus, Error> {
+    for (name, bytes) in inputs {
+        std::fs::write(dir.join(name), bytes)?;
     }
     let out = Command::new(python)
         .args(["-I", "mesh.py"])
-        .current_dir(&run.dir)
+        .current_dir(dir)
         .output()?;
     if !out.status.success() {
         return Err(Error::GmshFailed {
@@ -272,15 +297,18 @@ fn mesh_step_ordered(
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         });
     }
-    // A face-map problem `open_mesh` finds is a failure of this Gmsh run.
-    let mesh = open_mesh(&run.dir).map_err(|e| match e {
+    Ok(out.status)
+}
+
+/// [`open_mesh`] on a run this process just built: a face-map problem is a failure of that Gmsh run.
+fn open_run(dir: &Path, status: std::process::ExitStatus) -> Result<VolumeMesh, Error> {
+    open_mesh(dir).map_err(|e| match e {
         Error::FaceMap { detail } => Error::GmshFailed {
-            status: out.status,
+            status,
             stderr: detail,
         },
         e => e,
-    })?;
-    Ok((run, mesh))
+    })
 }
 
 /// Runs a read of `path`, putting the path in the error text.
