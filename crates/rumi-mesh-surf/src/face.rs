@@ -1081,7 +1081,8 @@ mod tests {
     }
 
     /// oracle: closed form. A hole over every `u` meets every line a search would try, so the search fails with "no
-    /// free cut"; a cut the cache holds already is taken first, so the face meshes and the search never runs.
+    /// free cut"; a cut the cache holds already is taken first, so the search never runs, and the face fails on the
+    /// crossing instead (the held cut at `u = 0` runs through the hole that spans every `u`).
     #[test]
     fn a_held_cut_is_taken_without_the_search() {
         let hole = Some(([0.0, TAU], [4.0, 8.0]));
@@ -1100,7 +1101,7 @@ mod tests {
         cache.cut(f, [end(n0, 0.0), end(n1, 12.0)]).unwrap();
         let err = triangulate(&brep, f, &mut cache, &params);
         assert!(
-            !matches!(&err, Err(Error::Failed { detail, .. }) if detail.contains("no free cut")),
+            matches!(&err, Err(Error::Failed { detail, .. }) if detail.contains("crosses another constraint")),
             "{err:?}"
         );
     }
