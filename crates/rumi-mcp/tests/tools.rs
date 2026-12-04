@@ -305,6 +305,23 @@ fn inspect_of_an_invalid_run_is_invalid_mesh() {
     totals[3] = "999999".into();
     lines[at + 1] = totals.join(" ");
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    // The run's manifest records the edited file's new hash, so the mesh run matches its own files.
+    let sha = std::process::Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&path)
+        .output()
+        .expect("shasum");
+    let hash = String::from_utf8(sha.stdout).unwrap();
+    let hash = hash.split_whitespace().next().expect("a digest");
+    let manifest_path = runs.join(&meshed.run_id).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["outputs"]["mesh.msh"] = hash.into();
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
 
     let request = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &request.to_string(), &runs).expect_err("an invalid mesh");
