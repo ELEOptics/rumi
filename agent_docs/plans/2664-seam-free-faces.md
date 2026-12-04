@@ -181,3 +181,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-03 CR #2827 (user, #2828): accept
 - 2026-12-03 headless: CR #2827 accepted on #2828 becomes #2829 in M1 (spec E3-06's pairing rule) (row: milestone scope within the plan, from the user's answer).
 - 2026-12-03 headless: CR #2830 (#2680's unskip meets the seeded `beyond_far` defect, whose gap refusal at the default chord is by design and outside O3's files) accepted; #2680 asserts that refusal in `seam_free_faces_mesh_watertight` and goes on, no assertion changed (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-03 headless: CR #2832 accepted: `seam_free_faces_mesh_watertight` skips `cut_hole` (O6's test covers it against OCCT; recording areas from the code under test is no oracle) and `rational` (fails at the merge-base `cc6a3c00`, backlog #2831), both outside O3's given files (row: Split, CR triage, commit order, wave dispatch).
