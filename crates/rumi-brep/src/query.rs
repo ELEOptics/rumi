@@ -1280,6 +1280,60 @@ mod tests {
     }
 
     #[test]
+    fn seam_free_cylinder_closest_point_and_bbox() {
+        // oracle: closed-form the nearest point of the cylinder of radius 10 over z in 0..12 to (r, a, z) with
+        // z in range is (10, a, z) at r - 10; above the top rim it is the rim point (10, a, 12) at
+        // hypot(r - 10, z - 12); the box is [-10, 10] in x and y and [0, 12] in z
+        let b = cylinder_band(None);
+        let id = b.shells()[0].faces[0];
+        let tol = ORACLE_BBOX.length().value();
+        for (angle, z, want_z) in [(0.0, 6.0, 6.0), (0.0, 13.0, 12.0), (3.0, 13.0, 12.0)] {
+            let c = closest_point(&b, id, polar(15., angle, z)).unwrap();
+            let want = polar(10., angle, want_z);
+            for (g, w) in [
+                (c.point.x, want.x),
+                (c.point.y, want.y),
+                (c.point.z, want.z),
+            ] {
+                assert!((g.value() - w.value()).abs() <= tol, "{angle} {z}: {c:?}");
+            }
+            let d = 5.0_f64.hypot(z - want_z);
+            assert!((c.distance.value() - d).abs() <= tol, "{angle} {z}: {c:?}");
+        }
+        let (lo, hi) = bbox(&b, b.solid_ids().next().unwrap()).unwrap();
+        for (g, w) in [
+            (lo.x, -10.),
+            (lo.y, -10.),
+            (lo.z, 0.),
+            (hi.x, 10.),
+            (hi.y, 10.),
+            (hi.z, 12.),
+        ] {
+            assert!((g.value() - w).abs() <= tol, "box {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn seam_free_cylinder_closing_line_and_past_a_rim() {
+        // oracle: closed-form a point of the cylinder of radius 10 at angle 0 (the closing line), or at 2 pi,
+        // is on the face over z in 0..12; one above the top rim or below the bottom rim is not
+        let b = cylinder_band(None);
+        let id = b.shells()[0].faces[0];
+        for angle in [0.0, TAU] {
+            assert!(
+                point_on_face(&b, id, polar(10., angle, 6.0)).unwrap(),
+                "{angle}"
+            );
+            for z in [13.0, -1.0] {
+                assert!(
+                    !point_on_face(&b, id, polar(10., angle, z)).unwrap(),
+                    "{angle} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn seam_free_sphere_answers() {
         // oracle: closed-form a point of the sphere of radius 10 between the latitudes +-0.5 is on the face
         // the two rims bound, and one above the top rim is not
