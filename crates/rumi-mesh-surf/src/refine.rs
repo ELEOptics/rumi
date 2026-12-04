@@ -2228,8 +2228,18 @@ mod tests {
                     p.node
                 );
             } else {
+                // A piece on a cut (plan #2664, ADR-0057 E) is on no edge: its midpoint is in the one face
+                // whose loops turn, a seam or a cut edge carrying one tag as ADR-0050 says.
+                let on_cut = tags.len() == 1
+                    && brep.faces().iter().enumerate().any(|(i, f)| {
+                        let tag = f.tag.clone().unwrap_or_else(|| format!("brep:{i}"));
+                        tags.contains(tag.as_str())
+                            && f.loops.iter().any(|&l| {
+                                rumi_brep::query::turns(&brep, l).is_ok_and(|t| t[0] != 0)
+                            })
+                    });
                 assert!(
-                    tags.len() >= 2,
+                    tags.len() >= 2 || on_cut,
                     "the midpoint {} is in faces {tags:?} only",
                     p.node
                 );

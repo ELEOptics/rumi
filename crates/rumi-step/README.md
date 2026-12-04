@@ -4,7 +4,7 @@ STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cylinder, cone, torus or closed-in-u B-spline face.
+`Singular` trims, the synthesised sphere seam and the synthesised seam of a seamless cone, torus or closed-in-u B-spline face (a cylinder face has none, below).
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
 constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
@@ -55,13 +55,21 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
   A sphere face of three edges with a vertex at a pole (an octant, Plan #1752 case A) closes its loop at the pole whatever the `u` there, and `insert_pole_trims` adds the `Singular` trim between the two meridians.
   A B-spline face's collapsed row (found at any of the four ends of its domain by `pcurve::poles`, NIST CTC 2 ap242-e2's `#2891`) gets its `Singular` trim the same way, where two trims meet at the row with different coordinates along it.
-  A cylinder, cone or torus face bounded by two closed circles and no seam edge gets a synthesised seam at the first
+  A cylinder face has no seam edge (plan #2664, spec E3-06 "Seam-free analytic faces"): an edge the face uses twice in
+  opposite senses is dropped and the rest of that bound relinks end vertex to start vertex into loops (`relink`), so a
+  bound that starts mid-rim and a hole across the seam both come out closed. Each loop is lifted and its turns summed
+  (`pcurve::lift_loop`'s `turns`); the loops that turn are none or one `+1` and one `-1` (`pair_rims`), the one that turns
+  `+1` (`-1` on a reversed face) `Outer`, the other `Inner`, both starting at the angle of the `Outer` rim's first vertex
+  that the other has a vertex at too. A rim with no partner is `LoopNotClosed` when the file had a seam, else
+  `Error::Unsupported` naming the surface; two rims at one height are `Error::Unsupported` naming the `ADVANCED_FACE`. A rim at another
+  angle than the other's is split there (`plan_split`, still run). A bound of several arcs that round a full turn
+  beside a closed circle is two rims too. A cone or torus face bounded by two closed circles and no seam edge still gets a synthesised seam at the first
   circle's vertex angle (a `LINE`, or a tube arc on the torus); when the second circle's vertex has another angle,
   that circle is split at the seam's end (`plan_split`, `synthesise_seam`) and the loop runs its two parts. Bounds beside
   those two circles that are not a lone circle about the axis (NIST FTC 10 rb's cross holes, closed B-spline edges) are
-  holes in the wall and stay inner loops of their own (`split_holes`). A cylinder, cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
+  holes in the wall and stay inner loops of their own (`split_holes`). A cone or torus face bounded by one closed circle (about the axis) and one bound of several arcs that round a
   full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
-  `synthesise_seam`); a circle at another angle than the first arc's start is split at the seam's end (`plan_split`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
+  `synthesise_seam`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
   A cone and a torus read as the analytic `Surface::cone` and `Surface::torus`. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`, read as 0), or whose edges reach it within the import tolerance (`Quadric::at_apex`, by `frame_along_axis`), is framed at the apex, so the reader's apex row is `v = 0`,
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
   generator seam (rim, seam, seam back) on the cone's reference direction; a rim whose vertex is elsewhere is split
@@ -104,7 +112,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
 - Declared uncertainty is a ceiling, not noise: 7 of the 8 `PcurveFit` files measured edge curves 1e-3 to 2e-2 mm off their face's surface, above the import tolerance and inside the `UNCERTAINTY_MEASURE_WITH_UNIT` the file declares. `read` no longer refuses on it (ADR-0045): the gap is widened and reported in `StepSolid::widened`, against the file's `declared` value (roadmap Facts, "Row Z's count by case").
 - A cone's apex is a point, not a loop: a radius with `|r| <= COINCIDENT` at the placement is read as 0, the apex. A face bounded by its rim alone has the apex implicit. An anchor at the apex takes the neighbouring anchor's `u` on the same edge (`lift_anchors`), and the trim there is `Singular`.
 - `ELLIPSE` occurs only as an edge curve between a plane and a cylinder or B-spline face, never free, so it needs no free-curve path.
-- Seamless periodic faces carry no seam edge in the file. A cylinder, cone or torus face bounded by two closed circles gets a synthesised seam, and a rim whose vertex is elsewhere is split there. A sphere cap reaches an implicit pole, and a hemisphere splits at the far pole (see Covered above). The hemisphere's rim is split into two meridian halves (`hemisphere_split`, no seam edge), each lifted like any sphere trim, with `Singular` trims at the poles (#1717 fitted them before the lift).
+- Seamless periodic faces carry no seam edge in the file. A cylinder face bounded by two closed circles reads as two rims and no seam; a cone or torus face gets a synthesised seam, and a rim whose vertex is elsewhere is split there. A sphere cap reaches an implicit pole, and a hemisphere splits at the far pole (see Covered above). The hemisphere's rim is split into two meridian halves (`hemisphere_split`, no seam edge), each lifted like any sphere trim, with `Singular` trims at the poles (#1717 fitted them before the lift).
 - A periodic loop that does not close widens the edge where it fails (ADR-0045). An edge used the same way twice that no loop reversal repairs is refused as `BadParameter` on its `EDGE_CURVE`. The remaining failures are the circle-cursor `LoopNotClosed` (a whole turn) and other typed errors; see Facts, "Row Z's scoreboard run".
 
 ## Test
