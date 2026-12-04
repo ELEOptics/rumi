@@ -24,7 +24,7 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 `rumi_validate::inspect`, and writes an inspect run (upstream the mesh run) with `report.txt` and `quality.vtk`
 (`min_dihedral_rad` and `aspect_ratio` cell data, via `rumi_mesh::vtk::write_vtk_cells`). It returns the run id and the report text. A repeated call of the same build reuses the complete run (`Run::start`, spec E2-04), writes nothing, and the result says `hit`.
 
-`structural_static` reads either mesher's thermal run: it finds the mesh run the thermal run names and matches on its tool: `gmsh` solves through `rumi_structural::run_static_with`, `inhouse` opens the mesh with `rumi_mesh_inhouse::open_mesh` (validated, `invalid_mesh` otherwise) and solves through `run_static_on_mesh`. A `gmsh:<id>` mount on an in-house mesh is `unknown_face`.
+`structural_static` reads either mesher's thermal run: it finds the mesh run the thermal run names and matches on its tool: `gmsh` solves through `rumi_structural::run_static_with`, `inhouse` opens the mesh with `rumi_mesh_inhouse::open_mesh` (validated, `invalid_mesh` otherwise) and solves through `run_static_on_mesh`. A thermal run whose mesh run changed since is `stale_run`, checked before the mesh is opened. A `gmsh:<id>` mount on an in-house mesh is `unknown_face`.
 
 Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
 
