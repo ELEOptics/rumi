@@ -448,78 +448,102 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     let req: InspectRequest = parse(req)?;
     let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
-    // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
-    // `open_mesh` judges its own (#646).
-    let mesh = read_mesh_run(&mesh_run)?;
-    let got = inspect_mesh(&mesh);
-    let ran = got.report().ran();
-    if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
-        let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
-        return Err(err(gmsh_error_kind(&e), e.to_string()));
-    }
-    // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
-    let mut ranked = got.tets().to_vec();
-    ranked.sort_by(|x, y| {
-        (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
-    });
-    let mut report = format!("{}\n", got.report());
-    let _ = writeln!(
-        report,
-        "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
-        worst.min(ranked.len()),
-        got.tets().len()
-    );
-    for q in ranked.iter().take(worst) {
-        let _ = writeln!(
-            report,
-            "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
-            q.tet,
-            q.aspect_ratio.value(),
-            q.min_dihedral.radians().to_degrees(),
-            q.max_dihedral.radians().to_degrees()
-        );
-    }
-    report.push_str("dihedral histogram (10 degree bins from 0):\n");
-    for (k, n) in got.histogram().iter().enumerate() {
-        let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
-    }
-    let lows: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.min_dihedral.radians()))
-        .collect();
-    let aspects: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.aspect_ratio.value()))
-        .collect();
-    if lows.len() != mesh.tets.len() {
-        return Err(err(
-            "invalid_mesh",
-            format!(
-                "{} of {} tets have quality values; the cell data need one per tet",
-                lows.len(),
-                mesh.tets.len()
-            ),
-        ));
-    }
-    let cells: [(&str, &[Ratio]); 2] = [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
-    let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
     let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
     let worst_text = worst.to_string();
-    let run = Run::create(
+    let run = Run::start(
         runs_root,
         "rumi-inspect",
         env!("CARGO_PKG_VERSION"),
         &[("worst", worst_text.as_bytes())],
-        &[mesh_run.id],
+        std::slice::from_ref(&mesh_run.id),
     )
-    .map_err(io)?;
-    std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
-    std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+    .map_err(|e| err("io", format!("inspect run directory: {e}")))?;
+    if run.hit {
+        let report = std::fs::read_to_string(run.dir.join("report.txt")).map_err(io)?;
+        let run_id = run.id.as_str().to_string();
+        return Ok(ToolOutput {
+            result: json!({ "run_id": run_id, "hit": true, "report": report }),
+            run_id,
+        });
+    }
+    // A miss built in a temporary directory: any failure removes it, so a failed run leaves nothing.
+    let built = (|| -> Result<String, ToolError> {
+        // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
+        // `open_mesh` judges its own (#646).
+        let mesh = read_mesh_run(&mesh_run)?;
+        let got = inspect_mesh(&mesh);
+        let ran = got.report().ran();
+        if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
+            let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
+            return Err(err(gmsh_error_kind(&e), e.to_string()));
+        }
+        // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
+        let mut ranked = got.tets().to_vec();
+        ranked.sort_by(|x, y| {
+            (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
+        });
+        let mut report = format!("{}\n", got.report());
+        let _ = writeln!(
+            report,
+            "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
+            worst.min(ranked.len()),
+            got.tets().len()
+        );
+        for q in ranked.iter().take(worst) {
+            let _ = writeln!(
+                report,
+                "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
+                q.tet,
+                q.aspect_ratio.value(),
+                q.min_dihedral.radians().to_degrees(),
+                q.max_dihedral.radians().to_degrees()
+            );
+        }
+        report.push_str("dihedral histogram (10 degree bins from 0):\n");
+        for (k, n) in got.histogram().iter().enumerate() {
+            let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
+        }
+        let lows: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.min_dihedral.radians()))
+            .collect();
+        let aspects: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.aspect_ratio.value()))
+            .collect();
+        if lows.len() != mesh.tets.len() {
+            return Err(err(
+                "invalid_mesh",
+                format!(
+                    "{} of {} tets have quality values; the cell data need one per tet",
+                    lows.len(),
+                    mesh.tets.len()
+                ),
+            ));
+        }
+        let cells: [(&str, &[Ratio]); 2] =
+            [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
+        let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
+        std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
+        std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+        Ok(report)
+    })();
+    let report = match built {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&run.dir);
+            return Err(e);
+        }
+    };
+    let run = match run.finish() {
+        Ok(run) => run,
+        Err(e) => return Err(io(e)),
+    };
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
-        result: json!({ "run_id": run_id, "report": report }),
+        result: json!({ "run_id": run_id, "hit": false, "report": report }),
         run_id,
     })
 }

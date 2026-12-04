@@ -385,6 +385,44 @@ fn inspect_writes_report_and_cells() {
     assert!(tools().iter().any(|t| t.name == "inspect"));
 }
 
+/// Given the `mesh` run of `bar.step`; when `inspect` runs twice on it; then the first result says `hit` false and
+/// the second `hit` true, with the same `run_id` and the same report.
+/// oracle: plan #2794 O1 (a repeated step is a hit)
+#[test]
+fn inspect_twice_is_a_hit() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_twice_is_a_hit");
+    let _ = std::fs::remove_dir_all(&runs);
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id}).to_string();
+    let first = call("inspect", &request, &runs).expect("first inspect");
+    assert_eq!(first.result["hit"], false);
+    let second = call("inspect", &request, &runs).expect("second inspect");
+    assert_eq!(second.result["hit"], true);
+    assert_eq!(second.run_id, first.run_id);
+    assert_eq!(second.result["report"], first.result["report"]);
+}
+
+/// Given the `mesh` run of `bar.step` whose `mesh.msh` then holds garbage; when `inspect` runs on it; then it
+/// fails and the runs root holds no `.tmp-` entry.
+/// oracle: plan #2794 (a failed miss leaves nothing behind)
+#[test]
+fn failed_inspect_leaves_no_temporary_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("failed_inspect_leaves_no_tmp");
+    let _ = std::fs::remove_dir_all(&runs);
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+    std::fs::write(runs.join(&meshed.run_id).join("mesh.msh"), "garbage\n").unwrap();
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id}).to_string();
+    call("inspect", &request, &runs).expect_err("a damaged mesh");
+    let tmp: Vec<_> = std::fs::read_dir(&runs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".tmp-"))
+        .collect();
+    assert!(tmp.is_empty(), "{tmp:?}");
+}
+
 /// Given a well-formed 64-hex `mesh_run_id` with no run under the runs root; when `call` runs `inspect`; then it is
 /// `run_not_found` and its detail starts with the field's name.
 /// oracle: issue #649 Behaviour: a missing run's error names the request field that is wrong
