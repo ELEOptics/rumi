@@ -4777,9 +4777,10 @@ END-ISO-10303-21;
     #[test]
     fn a_mid_loop_discontinuity_widens_its_edge() {
         // oracle: ADR-0045 (plan #2051 O3, CR #2123): a fitted periodic loop that cannot close widens its edge
-        // and never panics the checker, wherever in the loop the discontinuity sits. Fixture: the closed shell of
-        // `periodic_seam_first_loop_closes` whose top rim starts at angle pi (its vertex at (-10, 0, 5)) and whose
-        // seam is the chord from (10, 0, 0) to it, off the cylinder: the break is mid-loop, not last-to-first.
+        // and never panics the checker. Fixture: `mid_loop_break_step`, the closed shell of
+        // `periodic_seam_first_loop_closes` whose top rim is 0.01 mm off the cylinder (radius 10.01 against 10).
+        // The seam is a line on the cylinder that `relink` drops (plan #2664), so what is left is a one-trim rim
+        // loop whose closing joint, its end to its start, is the break; CR #2849.
         let step = mid_loop_break_step();
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(m.solids.len(), 1);
