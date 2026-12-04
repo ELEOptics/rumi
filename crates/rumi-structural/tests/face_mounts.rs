@@ -26,6 +26,7 @@ fn fixed_and_prescribed_series_column() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("face_mounts");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let t_ref = 300.0;
     let (l_m, l_g) = (30.0, 20.0);
     // E in Pa; ν = 0 for the exact 1D solution; δ in mm.
@@ -168,6 +169,7 @@ fn no_constraint_is_an_elastic_solve_error() {
     // writing a displacement. Meshes `two_slab.step`, so it needs Gmsh.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("face_mounts_unconstrained");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let t = Temperature::new(300.0);
     let plane = |at: f64| FacePlane {
         axis: Axis::Z,

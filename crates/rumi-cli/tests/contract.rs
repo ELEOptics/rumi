@@ -67,6 +67,7 @@ fn guide_matches_tools() {
 
     let guide_errors = table_names(&guide, "Errors");
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("contract_runs");
+    let _ = std::fs::remove_dir_all(&runs);
     let mut seen = 0;
     for entry in std::fs::read_dir(manifest().join("tests/fail")).expect("tests/fail") {
         let path = entry.unwrap().path();

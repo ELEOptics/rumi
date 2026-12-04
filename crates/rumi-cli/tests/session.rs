@@ -74,6 +74,7 @@ fn read_json(path: &Path) -> serde_json::Value {
 fn bar_session() {
     let bar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_session_runs");
+    let _ = std::fs::remove_dir_all(&runs);
     let mut ids: Vec<String> = Vec::new();
     for tool in ["mesh", "thermal_steady", "structural_static"] {
         let request = bar.join(format!("{tool}.json"));
@@ -151,6 +152,7 @@ fn bar_session_inhouse() {
     let bar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar-inhouse");
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let runs = tmp.join("bar_session_inhouse_runs");
+    let _ = std::fs::remove_dir_all(&runs);
     let empty_path = tmp.join("bar_session_inhouse_empty_path");
     let _ = std::fs::remove_dir_all(&empty_path);
     std::fs::create_dir_all(&empty_path).expect("empty PATH dir");

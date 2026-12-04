@@ -18,6 +18,7 @@ use common::upstream_of;
 fn run_static_on_mesh_is_run_static_with() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("on_mesh");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let t = Temperature::new(300.0);
     let plane = |at: f64| FacePlane {
         axis: Axis::Z,

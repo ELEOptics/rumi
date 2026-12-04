@@ -22,6 +22,7 @@ fn bar_linear_profile() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("o1_bar_steady");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t0, t1, length, area_m2) = (300.0, 400.0, 100.0, 1e-4);
     let k = 1.0;
     let plane = |z: f64| FacePlane {

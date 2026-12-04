@@ -31,6 +31,7 @@ fn sphere_with_convection() {
     // Solid sphere R = 10 mm at the origin, one face named `sphere:outer` (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sphere_convection");
+    let _ = std::fs::remove_dir_all(&runs_root);
     // k in W/(m·K), q in W/m³, h in W/(m²·K), T∞ in K: 3.33 K rise at the surface, 5.00 K at the centre.
     let (k, q, h, t_inf) = (1.0, 1e5, 100.0, 300.0);
     let radius_m = Length::new(10.0).m();

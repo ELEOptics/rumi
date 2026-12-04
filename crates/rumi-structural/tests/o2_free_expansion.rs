@@ -17,6 +17,7 @@ fn bar_free_expansion() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md). Aluminium-like material.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("o2_free_expansion");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t0, dt, length) = (293.15, 100.0, 100.0);
     let (e, nu, alpha) = (69e9, 0.33, 2.3e-5);
     let plane = |axis, at: f64| FacePlane {

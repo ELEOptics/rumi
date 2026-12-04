@@ -21,6 +21,7 @@ use common::{read_json, upstream_of};
 fn tet10_constrained_bar_under_uniform_heating() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("constrained_bar");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_ref, t_hot, length_mm) = (293.15, 313.15, 100.0);
     let dt = t_hot - t_ref;
     let (e, nu, alpha) = (69e9, 0.33, 2.3e-5);
@@ -124,6 +125,7 @@ fn tet10_nodal_stress_covers_every_node() {
     // Goodier, thermal stress); every node of the region, mid-edge nodes included, carries it.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("constrained_bar_nodal_stress");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_ref, t_hot, length_mm) = (293.15, 313.15, 100.0);
     let (e, nu, alpha) = (69e9, 0.33, 2.3e-5);
     let plane = |axis, at: f64| FacePlane {

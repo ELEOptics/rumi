@@ -26,6 +26,7 @@ fn rod_parabolic_profile() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("o2_rod_generation");
+    let _ = std::fs::remove_dir_all(&runs_root);
     // q in W/m³, k in W/(m·K), the section A in m², lengths in mm: a 12.5 K peak rise.
     let (t0, length_mm, area_m2) = (300.0, 100.0, 1e-4);
     let (q, k) = (1e5, 10.0);

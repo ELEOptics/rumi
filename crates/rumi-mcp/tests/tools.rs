@@ -24,6 +24,7 @@ fn bar() -> PathBuf {
 #[test]
 fn requests_match_core_calls() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("requests_match_core_calls");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = bar();
     let spec = MeshSpec {
         size: Length::new(5.0),
@@ -88,6 +89,7 @@ fn requests_match_core_calls() {
 fn structural_request_matches_core_call() {
     let runs =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_request_matches_core_call");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = bar();
     let thermal_json = serde_json::json!({
         "mesh": {"step_path": step, "size_mm": 5.0, "order": "linear"},
@@ -177,6 +179,7 @@ fn structural_request_matches_core_call() {
 #[test]
 fn singular_thermal_is_solve_failed() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("singular_thermal_is_solve_failed");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
         "fixed": [],
@@ -193,6 +196,7 @@ fn singular_thermal_is_solve_failed() {
 #[test]
 fn omitted_order_is_linear() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("omitted_order_is_linear");
+    let _ = std::fs::remove_dir_all(&runs);
     let with = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let without = serde_json::json!({"step_path": bar(), "size_mm": 5.0});
     let a = call("mesh", &with.to_string(), &runs).expect("explicit linear");
@@ -206,6 +210,7 @@ fn omitted_order_is_linear() {
 #[test]
 fn overflowing_number_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overflowing_number");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = r#"{"step_path": "x.step", "size_mm": 1e999}"#;
     let err = call("mesh", request, &runs).expect_err("overflow");
     assert_eq!(err.kind, "invalid_request", "{}", err.detail);
@@ -217,6 +222,7 @@ fn overflowing_number_is_invalid_request() {
 #[test]
 fn step_path_directory_is_step_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("step_path_directory");
+    let _ = std::fs::remove_dir_all(&runs);
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let request = serde_json::json!({"step_path": dir, "size_mm": 5.0});
     let err = call("mesh", &request.to_string(), &runs).expect_err("directory");
@@ -229,6 +235,7 @@ fn step_path_directory_is_step_not_found() {
 #[test]
 fn uppercase_run_id_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("uppercase_run_id");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "thermal_run_id": "A".repeat(64), "t_ref_k": 293.15, "materials": {}, "rollers": []
     });
@@ -269,6 +276,7 @@ fn unreadable_step_is_step_not_found() {
 #[test]
 fn inspect_of_an_invalid_run_is_invalid_mesh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_invalid_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
     let path = runs.join(&meshed.run_id).join("mesh.msh");
@@ -311,6 +319,7 @@ fn inspect_of_an_invalid_run_is_invalid_mesh() {
 #[test]
 fn inspect_writes_report_and_cells() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_writes_report_and_cells");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
 
@@ -382,6 +391,7 @@ fn inspect_writes_report_and_cells() {
 #[test]
 fn run_not_found_names_field() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_not_found_names_field");
+    let _ = std::fs::remove_dir_all(&runs);
     let missing = serde_json::json!({"mesh_run_id": "0".repeat(64)});
     let err = call("inspect", &missing.to_string(), &runs).expect_err("no such run");
     assert_eq!(err.kind, "run_not_found");
@@ -394,6 +404,7 @@ fn run_not_found_names_field() {
 #[test]
 fn run_id_error_names_field() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_id_error_names_field");
+    let _ = std::fs::remove_dir_all(&runs);
     let inspect = serde_json::json!({"mesh_run_id": "xyz"});
     let err = call("inspect", &inspect.to_string(), &runs).expect_err("malformed mesh_run_id");
     assert_eq!(err.kind, "invalid_request");
@@ -412,6 +423,7 @@ fn run_id_error_names_field() {
 #[test]
 fn mesh_boolean_tolerance_reaches_the_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_boolean_tolerance");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "step_path": bar(), "size_mm": 5.0, "boolean_tolerance_mm": 0.002
     });
@@ -465,6 +477,7 @@ fn negative_h_is_invalid_request() {
 #[test]
 fn inspect_of_a_thermal_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_thermal_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
         "fixed": [
@@ -487,6 +500,7 @@ fn inspect_of_a_thermal_run_is_run_not_found() {
 #[test]
 fn structural_on_a_mesh_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_mesh_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let mesh = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
     let request = serde_json::json!({
@@ -794,6 +808,7 @@ fn inhouse_structural_request(
 #[test]
 fn structural_on_an_inhouse_run_solves() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run_solves");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
     let mounts = serde_json::json!([{"face": "brep:0", "u_mm": [0.0, 0.0, 0.0]}]);
     let request = inhouse_structural_request(&thermal, &regions, mounts);
@@ -815,6 +830,7 @@ fn structural_on_an_inhouse_run_solves() {
 #[test]
 fn inhouse_structural_gmsh_face_is_unknown_face() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_structural_gmsh_face");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, _, regions) = inhouse_prism_thermal(&runs);
     let mounts = serde_json::json!([{"face": "gmsh:1", "u_mm": [0.0, 0.0, 0.0]}]);
     let request = inhouse_structural_request(&thermal, &regions, mounts);
@@ -829,6 +845,7 @@ fn inhouse_structural_gmsh_face_is_unknown_face() {
 #[test]
 fn structural_on_an_invalid_inhouse_run_is_invalid_mesh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_invalid_inhouse");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
     let dir = runs.join(&mesh_run);
     let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
