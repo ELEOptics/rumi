@@ -147,3 +147,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-04 CR #2879 (user, #2880): accept; work item #2884 rewrites the edited `mesh.vtk` and `tags.json` hashes in the in-house test run's manifest, assertion unchanged; #2809 runs after it and is re-dispatched (ff38374a reapplies, with `Run::start` after the STEP parse).
 - 2026-12-04 #2886 (user): accept
 - 2026-12-04 CR #2885 (user, #2886): accept; work item #2888 rewrites the edited `mesh.vtk` hash in the in-house mesh run's `outputs` and the thermal run's `upstream_outputs`, assertion unchanged; #2809 runs after it and is re-dispatched.
+- 2026-12-04 #2894 (user): continue
+- 2026-12-04 course check M2 triggered (user, #2894): continue (mid-milestone: M2 stays open, the loop goes on with its next wave)
