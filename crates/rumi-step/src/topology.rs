@@ -1250,7 +1250,19 @@ impl Solid<'_> {
             apex = self.cap_pole(&quadric, *rim, same_sense)?;
         }
         // A cylinder face has no seam: its bounds relink into loops and the rims pair (spec E3-06, "Seam-free analytic faces").
-        let cylinder_face = apex.is_none() && matches!(quadric.shape, Shape::Cylinder(_));
+        // A cone band: a cone whose edges reach the apex keeps the apex rules until the apex item (#2687).
+        let mut at_apex = false;
+        if matches!(quadric.shape, Shape::Cone(..)) {
+            let tol = self.tol.length().value();
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                for p in sample_points(&self.edge(t.edge)?.curve)? {
+                    at_apex |= quadric.lateral(p) <= tol;
+                }
+            }
+        }
+        let cylinder_face = apex.is_none()
+            && !at_apex
+            && matches!(quadric.shape, Shape::Cylinder(_) | Shape::Cone(..));
         let mut dropped = 0;
         if cylinder_face {
             (bounds, dropped) = self.relink(id, bounds)?;
@@ -3875,6 +3887,55 @@ mod tests {
     }
 
     #[test]
+    fn an_off_circle_cone_rim_is_lifted() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step, solid 4's cone band: two whole rims that are fitted
+        // B-splines (not circles); read as the cylinder's are (spec E3-06, "Seam-free analytic faces" and
+        // "Pcurves"), every trim is the lifted kind and none is a seam.
+        let path = format!(
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let m = read(&std::fs::read(path).unwrap(), IMPORT_COOKE, BrepChecks).unwrap();
+        let mut seen = 0;
+        for s in &m.solids {
+            let b = &s.brep;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !matches!(
+                    b.surface(face.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Cone { .. })
+                ) {
+                    continue;
+                }
+                for &l in &face.loops {
+                    for &t in &b.loop_(l).trims {
+                        let trim = b.trim(t);
+                        if trim.kind != rumi_brep::TrimKind::Singular {
+                            seen += 1;
+                            assert!(
+                                b.curve2d(trim.curve).lifted().is_some(),
+                                "{}: a cone trim is a fitted curve, not the lifted kind",
+                                s.product
+                            );
+                            assert_ne!(
+                                trim.kind,
+                                rumi_brep::TrimKind::Seam,
+                                "{}: a cone seam",
+                                s.product
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
     fn the_whole_sphere_seam_is_lifted() {
         // oracle: spec E3-06 ("Poles, seams, the whole sphere": the whole sphere's seam is a lifted pcurve of
         // the meridian); fixture sphere.step (R 10): the face is on `Surface::sphere` and each of its two seam
@@ -5562,7 +5623,7 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn seamless_cone_reads_with_a_synthesised_seam() {
+    fn seamless_cone_reads_with_no_seam() {
         // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
         // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
         // height, so the semi-angle is atan(0.2).
@@ -5580,7 +5641,7 @@ END-ISO-10303-21;
         assert_eq!(m.solids.len(), 1);
         let b = &m.solids[0].brep;
         passes("seamless cone", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 2));
     }
 
     /// `step` with each `(from, to)` applied, each asserted to change it.
