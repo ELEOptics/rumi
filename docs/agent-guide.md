@@ -37,10 +37,12 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id, and `hit` |
-| `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, and `hit`, then the report |
+| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
+| `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
+
+Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
