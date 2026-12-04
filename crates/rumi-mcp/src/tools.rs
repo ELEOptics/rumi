@@ -312,7 +312,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::InvalidMesh(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
-        E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+        E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
 }
@@ -330,6 +330,7 @@ fn gmsh_kind(text: &str) -> &'static str {
     } else if text.starts_with("gmsh run directory")
         || text.starts_with("gmsh output")
         || text.starts_with("gmsh names.json read:")
+        || text.starts_with("gmsh summary.json read:")
     {
         "io"
     } else {
@@ -367,6 +368,7 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
                 "material" => "unknown_region",
                 "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
+                "stale run" => "stale_run",
                 "step" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => "internal",
@@ -673,6 +675,27 @@ fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
         .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))
 }
 
+/// Refuses `run` as `stale_run` when a file an upstream run wrote has changed since `run` read it, before any
+/// of those files is opened. The detail is `<run's tool> run <id>: <upstream's tool> run <id>: <file> changed
+/// since it was read`, each tool from its manifest without the `rumi-` prefix.
+fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
+    let Err(stale) = rumi_jobs::check_upstream(runs_root, run) else {
+        return Ok(());
+    };
+    let label = |tool: &str| tool.strip_prefix("rumi-").unwrap_or(tool).to_string();
+    let upstream_tool = Run::open(runs_root, &stale.upstream)
+        .map(|u| label(&u.manifest.tool))
+        .unwrap_or_else(|_| "upstream".to_string());
+    Err(err(
+        "stale_run",
+        format!(
+            "{} run {}: {upstream_tool} {stale}",
+            label(&run.manifest.tool),
+            run.id.as_str()
+        ),
+    ))
+}
+
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
@@ -694,6 +717,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         }
         _ => None,
     };
+    check_upstream(&thermal, runs_root)?;
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
@@ -1019,6 +1043,17 @@ mod tests {
         });
         assert_eq!(gmsh_error_kind(&e), "io");
         assert_eq!(gmsh_kind(&e.to_string()), gmsh_error_kind(&e));
+    }
+
+    /// Given a `Summary` error, direct and flattened to its Display text; when `gmsh_error_kind` and `gmsh_kind`
+    /// map it; then both give `io` (the plan names `tests/tools.rs`, but both functions are private).
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn summary_error_is_io() {
+        let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let e = rumi_mesh_gmsh::Error::Summary(json_err);
+        assert_eq!(gmsh_error_kind(&e), "io");
+        assert_eq!(gmsh_kind(&e.to_string()), "io");
     }
 
     /// Given a `Names` error flattened to its Display text; when `gmsh_kind` and `gmsh_error_kind` map it;
