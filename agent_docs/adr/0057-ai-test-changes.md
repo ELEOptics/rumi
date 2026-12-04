@@ -39,7 +39,7 @@ figure.
 
 | Test | File | Now | Becomes |
 | -- | -- | -- | -- |
-| `analytic_fixtures_match_the_oracle`, `cooke_matches_the_oracle`, `apex_matches_the_oracle` | `crates/rumi-step/tests/fixtures.rs` | the summary's `edges` equals OCCT's volume | `edges + turns` equals it (the scratch run: `triplet` solid 0 has 14 edges against OCCT's 21 before the term) |
+| `analytic_fixtures_match_the_oracle`, `cooke_matches_the_oracle`, `apex_matches_the_oracle`, `octant_matches_the_oracle`, and the helper `matches_the_records` (called by `seam_fillet`, `closure_gap`, `band`, `pole_row` and `band_skew`) | `crates/rumi-step/tests/fixtures.rs` | the summary's `edges` equals OCCT's volume | `edges + turns` equals it (the scratch run: `triplet` solid 0 has 14 edges against OCCT's 21 before the term) |
 | `boss_matches_the_oracle` | `crates/rumi-step/tests/coverage.rs` | the same | the same |
 | `scores_occt_refused_and_mismatched`, `tolerance_follows_the_solid_not_the_name`, `scores_a_tier_of_fixtures`, `off_surface_edges_widen_within_the_uncertainty`, `cylinder_file_matches`, `committed_tier_scores`, `committed_tier_matches` | `crates/rumi-step/tests/corpus.rs` | the scorer compares `edges` (`Mismatched("counts")` otherwise) | the scorer compares `edges + turns`; each test's expectation (`Matched`, the tier counts) is unchanged |
 | `boss_reads_and_validates` | `crates/rumi-step/src/topology.rs` | the boss's face and edge counts with seams | the counts without them (scratch; the item prints them) |
