@@ -155,7 +155,6 @@ fn readme_names_boundary_and_guide() {
 /// cached"), the Errors table has `stale_run`, and the README's `rumi-jobs` line names the reuse rule.
 /// oracle: spec E8-01 (the guide is its user doc, E8-06)
 #[test]
-#[ignore = "#2814: O4 is unskipped when #2813 has rewritten the guide and README"]
 fn guide_says_runs_are_reused() {
     let guide =
         std::fs::read_to_string(manifest().join("../../docs/agent-guide.md")).expect("guide");

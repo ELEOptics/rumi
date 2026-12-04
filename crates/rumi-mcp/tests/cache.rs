@@ -157,7 +157,6 @@ fn assert_thermal_reuses_the_mesh(name: &str, mesh: serde_json::Value, region: &
 
 /// O2, Gmsh: guide steps 1 and 3 on `bar.step`.
 #[test]
-#[ignore = "#2814: O2 is unskipped when #2808 to #2812 have built the reuse"]
 fn thermal_steady_reuses_the_mesh_run() {
     let mesh: serde_json::Value = serde_json::from_str(&mesh_request()).unwrap();
     assert_thermal_reuses_the_mesh("thermal_steady_reuses_the_mesh_run", mesh, "gmsh:1");
@@ -165,7 +164,6 @@ fn thermal_steady_reuses_the_mesh_run() {
 
 /// O2, `mesher: inhouse`: guide steps 1 and 3 on `bar.step`.
 #[test]
-#[ignore = "#2814: O2 is unskipped when #2808 to #2812 have built the reuse"]
 fn an_inhouse_pipeline_meshes_once() {
     let mut mesh: serde_json::Value = serde_json::from_str(&mesh_request()).unwrap();
     mesh["mesher"] = "inhouse".into();
@@ -207,7 +205,6 @@ fn assert_stale_mesh_is_refused(
 
 /// O2, Gmsh: `mesh.msh` rewritten to other bytes (a valid header and no nodes).
 #[test]
-#[ignore = "#2814: O2 is unskipped when #2808 to #2812 have built the reuse"]
 fn a_stale_mesh_under_a_thermal_run_is_refused() {
     let mesh: serde_json::Value = serde_json::from_str(&mesh_request()).unwrap();
     assert_stale_mesh_is_refused(
@@ -222,7 +219,6 @@ fn a_stale_mesh_under_a_thermal_run_is_refused() {
 /// O2, `mesher: inhouse`: the mesh run's `mesh.vtk` (the in-house mesh file; there is no `mesh.msh`) rewritten to
 /// bytes that no longer parse; the check runs before the mesh is opened, so the kind is still `stale_run`.
 #[test]
-#[ignore = "#2814: O2 is unskipped when #2808 to #2812 have built the reuse"]
 fn a_stale_inhouse_mesh_under_a_thermal_run_is_refused() {
     let mut mesh: serde_json::Value = serde_json::from_str(&mesh_request()).unwrap();
     mesh["mesher"] = "inhouse".into();
