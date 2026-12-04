@@ -42,8 +42,9 @@ enum Origin {
 ///
 /// # Errors
 /// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
-/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, or the
-/// face is over its insertion budget.
+/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, the
+/// face is over its insertion budget, its turning loops are not one `+1` and one `-1`, or there is no free cut (the line
+/// from every start point of the `Outer` turning loop to the other rim's nearest sample meets a hole).
 pub fn triangulate(
     brep: &Brep,
     face: FaceId,
