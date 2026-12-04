@@ -990,6 +990,21 @@ mod tests {
         std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
         let tags = json!({"regions": m.regions, "boundary": m.boundary});
         std::fs::write(dir.join("tags.json"), tags.to_string()).unwrap();
+        // The run's own manifest must match its edited files, so only the mesh is invalid, not the upstream.
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        for name in ["mesh.vtk", "tags.json"] {
+            if manifest["outputs"].get(name).is_some() {
+                let out = std::process::Command::new("shasum")
+                    .args(["-a", "256"])
+                    .arg(dir.join(name))
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8(out.stdout).unwrap();
+                manifest["outputs"][name] = json!(text.split_whitespace().next().unwrap());
+            }
+        }
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         let e = inspect(&json!({"mesh_run_id": meshed.run_id}).to_string(), &root).unwrap_err();
         assert_eq!(e.kind, "invalid_mesh", "{}", e.detail);
     }
