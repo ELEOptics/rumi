@@ -54,38 +54,12 @@ pub struct Manifest {
 pub enum StartError {
     /// The filesystem failed.
     Io(io::Error),
-    /// An upstream's file on disk does not hash as that upstream's own manifest lists: the first
-    /// mismatch in id then file order, a missing file included. The caller must not build on it.
-    Stale(Stale),
 }
-
-/// An upstream output that no longer hashes as recorded ([`check_upstream`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stale {
-    /// The upstream run.
-    pub upstream: RunId,
-    /// Its output file, relative to the run directory.
-    pub file: String,
-}
-
-impl std::fmt::Display for Stale {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "run {}: {} changed since it was read",
-            self.upstream.as_str(),
-            self.file
-        )
-    }
-}
-
-impl std::error::Error for Stale {}
 
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StartError::Io(e) => e.fmt(f),
-            StartError::Stale(s) => s.fmt(f),
         }
     }
 }
@@ -154,20 +128,6 @@ impl Run {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let (id, manifest) = identify(tool, tool_version, inputs, upstream);
         let dir = root.join(id.as_str());
-        let mut manifest = manifest;
-        for up in upstream {
-            let own = Run::open(root, up)?.manifest.outputs;
-            let disk = first_mismatch(&root.join(up.as_str()), &own);
-            if let Some(file) = disk {
-                return Err(StartError::Stale(Stale {
-                    upstream: up.clone(),
-                    file,
-                }));
-            }
-            manifest
-                .upstream_outputs
-                .insert(up.as_str().to_string(), own);
-        }
         if let Some(manifest) = complete(&dir) {
             return Ok(Run {
                 id,
@@ -273,30 +233,6 @@ impl Run {
     }
 }
 
-/// Re-hashes the files each of `run.manifest.upstream_outputs` records, under `root`, and returns the
-/// first (in id then file order) that differs or is missing. The upstream's own manifest is not read.
-pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
-    for (up, files) in &run.manifest.upstream_outputs {
-        if let Some(file) = first_mismatch(&root.join(up), files) {
-            return Err(Stale {
-                upstream: RunId(up.clone()),
-                file,
-            });
-        }
-    }
-    Ok(())
-}
-
-/// The first of `files` (relative path to hex SHA-256) that is missing under `dir` or hashes differently.
-fn first_mismatch(dir: &Path, files: &BTreeMap<String, String>) -> Option<String> {
-    files
-        .iter()
-        .find(|(name, hash)| {
-            !std::fs::read(dir.join(name)).is_ok_and(|bytes| sha256_hex(&bytes) == **hash)
-        })
-        .map(|(name, _)| name.clone())
-}
-
 /// The id of a run and its manifest before any file is written.
 fn identify(
     tool: &str,
@@ -341,12 +277,13 @@ fn complete(dir: &Path) -> Option<Manifest> {
     if manifest.outputs.is_empty() || manifest.build.as_deref() != Some(this) {
         return None;
     }
-    let root = dir.parent()?;
-    let upstream_ok = manifest
-        .upstream_outputs
+    manifest
+        .outputs
         .iter()
-        .all(|(up, files)| first_mismatch(&root.join(up), files).is_none());
-    (first_mismatch(dir, &manifest.outputs).is_none() && upstream_ok).then_some(manifest)
+        .all(|(name, hash)| {
+            std::fs::read(dir.join(name)).is_ok_and(|bytes| sha256_hex(&bytes) == *hash)
+        })
+        .then_some(manifest)
 }
 
 /// Hashes every regular file under `dir` except the top `manifest.json`, keyed relative to `top`.

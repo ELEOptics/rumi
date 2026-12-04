@@ -258,13 +258,8 @@ fn mesh_step_ordered(
     if let Some(heal) = &heal_bytes {
         inputs.push(("heal.json", heal));
     }
-    let run = Run::start(runs_root, "gmsh", GMSH_VERSION, &inputs, &[]).map_err(|e| match e {
-        rumi_jobs::StartError::Io(e) => Error::Io(e),
-        // Gmsh passes no upstream, so this never happens; no downcast through `io::Error`.
-        stale @ rumi_jobs::StartError::Stale { .. } => {
-            Error::Io(std::io::Error::other(stale.to_string()))
-        }
-    })?;
+    let run = Run::start(runs_root, "gmsh", GMSH_VERSION, &inputs, &[])
+        .map_err(|rumi_jobs::StartError::Io(e)| Error::Io(e))?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
         return Ok((run, mesh));
