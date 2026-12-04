@@ -140,7 +140,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      same node ids, exactly as a seam edge's two trims; in the chart of a face with a pole the cut is the interior line a seam is. A hole
      loop the cut would cross is a refusal of that start: the cut then starts at the **next node of the `Outer` loop** in order and the
      test repeats, until one start crosses no hole (the hole across the closing line, #1733); when every start crosses one the face is
-     `Failed { what: "mesh-surf face", detail: "no cut clear of a hole" }` and nothing is meshed, a typed error on a builder-made face
+     `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
      (a file's, spike [#2666], measured three of six stand-ins).
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
      the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's

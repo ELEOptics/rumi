@@ -215,7 +215,16 @@ pub fn triangulate(
     let pair = (0..2).find_map(|k| {
         let find = |n: i32| turning.iter().position(|t| t[k] == n && t[1 - k] == 0);
         match (find(1), find(-1), periods[k]) {
-            (Some(a), Some(b), Some(w)) => Some((k, a.min(b), a.max(b), w.value())),
+            // The cut starts at the `Outer` rim, whatever its place in `f.loops` (the `+1` loop when neither is).
+            (Some(a), Some(b), Some(w)) => {
+                let outer = |n: usize| brep.loop_(f.loops[n]).kind == LoopKind::Outer;
+                let (ia, ib) = if outer(b) && !outer(a) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                Some((k, ia, ib, w.value()))
+            }
             _ => None,
         }
     });
@@ -240,14 +249,9 @@ pub fn triangulate(
                 holes.push(build(cache, l, Some(centre(box_a)))?.0);
             }
         }
-        let point = |uv: [f64; 2]| {
-            let q = eval(uv[0], uv[1]).map_err(|e| fail(format!("surface: {e}")))?;
-            Ok::<_, Error>([q.x.value(), q.y.value(), q.z.value()])
-        };
         let joined = join_rims(
             face,
             cache,
-            &point,
             Rims {
                 k,
                 period,
@@ -445,10 +449,10 @@ fn crosses(ring: &[Pt], k: usize, period: f64, a: [f64; 2], c: [f64; 2]) -> bool
     })
 }
 
-/// The one closed ring of a face with two turning rims `a` and `b` (opposite ways, in direction `rims.k`): `a` from
-/// its start `a0`, then the cut a period on, then `b` from the cut's end all the way round, then the cut back. The
-/// cut is the line in uv from the first start of `a` (`a0` first, the next points after it) to the point of `b`
-/// nearest it in 3D, moved by whole periods to the copy nearest the start, that meets no hole of `holes`
+/// The one closed ring of a face with two turning rims `a` (the `Outer` one) and `b` (opposite ways, in direction
+/// `rims.k`): `a` from its start `a0`, then the cut a period on, then `b` from the cut's end all the way round, then
+/// the cut back. The cut is the line in uv from the first start of `a` (`a0` first, the next points after it) to the
+/// point of `b` nearest it in `u` modulo the period (spec E4-05), moved by whole periods to the copy nearest the start, that meets no hole of `holes`
 /// at any of its periods. Its samples are the face's cut in `cache` ([`EdgeCache::cut`]), so both copies share the
 /// nodes. A cut the cache already holds is the one used, whatever starts it.
 ///
@@ -457,7 +461,6 @@ fn crosses(ring: &[Pt], k: usize, period: f64, a: [f64; 2], c: [f64; 2]) -> bool
 fn join_rims(
     face: FaceId,
     cache: &mut EdgeCache<'_>,
-    point: &dyn Fn([f64; 2]) -> Result<[f64; 3], Error>,
     rims: Rims,
     (a, b): (&[Pt], &[Pt]),
     holes: &[Vec<Pt>],
@@ -473,16 +476,12 @@ fn join_rims(
         c[k] += period * ((from[k] - c[k]) / period).round();
         c
     };
-    let on_b = b
-        .iter()
-        .map(|q| point(q.uv))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut chosen = None;
     for (i, start) in a.iter().enumerate() {
-        let p = point(start.uv)?;
-        let dist = |q: &[f64; 3]| (0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>();
+        // The distance in `k` to the copy of `q` nearest the start, whole periods apart.
+        let gap = |q: &Pt| (near(q.uv, start.uv)[k] - start.uv[k]).abs();
         let j = (0..b.len())
-            .min_by(|&x, &y| dist(&on_b[x]).total_cmp(&dist(&on_b[y])))
+            .min_by(|&x, &y| gap(&b[x]).total_cmp(&gap(&b[y])))
             .ok_or_else(|| fail("a rim has no points".to_string()))?;
         let c = near(b[j].uv, start.uv);
         if !holes.iter().any(|h| crosses(h, k, period, start.uv, c)) {
@@ -828,11 +827,16 @@ mod tests {
     /// top rim (`v = 12`) turns `-1` from `u = pi/2 + 2 pi`; with `hole`, a clockwise rectangle over `u` in the
     /// first pair (multiples of pi/2) and `v` in the second, each edge one trim, its arcs quarter turns.
     fn seam_free_cylinder(hole: Option<([f64; 2], [f64; 2])>) -> (Brep, FaceId) {
-        seam_free_cylinder_with(hole, false)
+        seam_free_cylinder_with(hole, false, false)
     }
 
-    /// `seam_free_cylinder`, and with `third` a further `+1` rim loop at `v = 6`, a third turning loop.
-    fn seam_free_cylinder_with(hole: Option<([f64; 2], [f64; 2])>, third: bool) -> (Brep, FaceId) {
+    /// `seam_free_cylinder`, and with `third` a further `+1` rim loop at `v = 6`, a third turning loop, and with
+    /// `outer_last` the loops listed in the reverse order (the `Outer` rim after the `Inner` one).
+    fn seam_free_cylinder_with(
+        hole: Option<([f64; 2], [f64; 2])>,
+        third: bool,
+        outer_last: bool,
+    ) -> (Brep, FaceId) {
         use rumi_core::units::Vector3;
         use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
         let (r, h) = (10.0, 12.0);
@@ -938,6 +942,9 @@ mod tests {
                 piece(&mut b, [step(i), v0], [step(i + 1), v0], [step(i + 1), v0]);
             }
             loops.push(b.add_loop(LoopKind::Inner, trims));
+        }
+        if outer_last {
+            loops.reverse();
         }
         let f = b.add_face(sid, false, loops, None);
         let sh = b.add_shell(vec![f], 0);
@@ -1071,7 +1078,7 @@ mod tests {
     /// `mass` fails it, not meshed with the third as a hole.
     #[test]
     fn three_turning_loops_are_failed() {
-        let (brep, f) = seam_free_cylinder_with(None, true);
+        let (brep, f) = seam_free_cylinder_with(None, true, false);
         let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
         let mut cache = EdgeCache::new(&brep, vs, &Params::default());
         let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
@@ -1079,6 +1086,54 @@ mod tests {
             matches!(&err, Error::Failed { detail, .. } if detail.contains("turning loops")),
             "{err:?}"
         );
+    }
+
+    /// oracle: spec E4-05, the cut: it starts at the first node of the `Outer` loop whatever its place in `f.loops`.
+    /// The `Outer` rim is the bottom one (`u = 0`, `v = 0`); here it is listed second.
+    #[test]
+    fn the_cut_starts_at_the_outer_rim() {
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder_with(None, false, true);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        triangulate(&brep, f, &mut cache, &params).unwrap();
+        let outer = brep
+            .face(f)
+            .loops
+            .iter()
+            .find(|&&l| brep.loop_(l).kind == LoopKind::Outer)
+            .unwrap();
+        let first = brep.trim(brep.loop_(*outer).trims[0]);
+        let first = cache.vertex_node(brep.edge(first.edge.unwrap()).vertices[0]);
+        let end = |node: usize| crate::edges::CutEnd { node, uv: [0.0; 2] };
+        let cut = cache.cut(f, [end(0), end(0)]).unwrap();
+        assert_eq!(Some(cut.nodes[0]), first);
+    }
+
+    /// oracle: spec E4-05, the cut: it ends at the sample of the other rim nearest the start in `u` modulo the
+    /// period. The start is `(0, 0)`; the rim has `(0.1, 12)`, 0.1 away in `u`, and `(1, 0.5)`, nearer in 3D when
+    /// `(u, v)` is read as a point (a slanted rim).
+    #[test]
+    fn the_cut_ends_nearest_in_u() {
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder(None);
+        let mut cache = EdgeCache::new(&brep, Vec::new(), &params);
+        let pt = |u: f64, v: f64, node: usize| Pt {
+            uv: [u, v],
+            node,
+            origin: Origin::Cut(0),
+        };
+        let a = [pt(0.0, 0.0, 100)];
+        let b = [pt(0.1, 12.0, 200), pt(1.0, 0.5, 201)];
+        let rims = Rims {
+            k: 0,
+            period: TAU,
+            turn: 1,
+        };
+        join_rims(f, &mut cache, rims, (&a, &b), &[]).unwrap();
+        let end = |node: usize| crate::edges::CutEnd { node, uv: [0.0; 2] };
+        let cut = cache.cut(f, [end(0), end(0)]).unwrap();
+        assert_eq!(cut.nodes.last(), Some(&200));
     }
 
     #[test]
