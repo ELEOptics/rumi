@@ -62,7 +62,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: a repeated `mesh` is a hit GitHub: `P2794 M1: a repeated mesh is a hit`
+### M1: a repeated `mesh` is a hit ✅ done 2026-12-03 GitHub: `P2794 M1: a repeated mesh is a hit`
 
 Demo: on an empty runs root, `rumi mesh mesh.json --runs r/` twice prints the same id; `stat -f '%m %z %N' r/<id>/*` and `shasum -a 256 r/<id>/*` print the same lines before and after the second call; over MCP the second result has `"hit": true`. Edit `r/<id>/manifest.json`'s `build` and run again: `"hit": false`, the manifest rewritten with `outputs`. Proves: O1 (O3's evidence is the spike's issue comment and Facts entry, M1)
 
@@ -82,7 +82,7 @@ Demo: on an empty runs root, `rumi mesh mesh.json --runs r/` twice prints the sa
 | #2837 | Guide's Prints cells and `rumi-mcp` README match what is built (CR #2835, CR #2836) | the cells go back to what the CLI prints and `hit` gets a sentence of its own, because the column is "Prints" and spec E8-01 keeps the CLI's output to the id; considered retitling the column "Result", which would describe the MCP result in a table about the CLI | `docs/agent-guide.md`, `crates/rumi-mcp/README.md` | none (docs; reference `crates/rumi-cli/src/main.rs:76-83`, spec E8-01 Outputs) |  |
 | #2838 | `rumi-jobs` `build.rs` watches only git paths that exist (review M1 round 1, finding 4) | guard each git-path rerun line with `exists()` (and watch `reftable` when present), because Cargo reruns on a missing path; considered watching `.git`, which changes on every index write | `crates/rumi-jobs/build.rs` | `the_build_names_head_and_marks_a_dirty_tree` green; probe: a second `cargo build -p rumi-jobs -v` without `packed-refs` is `Fresh` |  |
 | #2839 | `Run::start` makes a fresh temporary directory; a failed `Run::finish` removes it (review M1 round 1, findings 5 and 6) | both inside `rumi-jobs`, because it owns the temporary directory and every caller then gets them; considered cleaning up in each caller, which every M2 writer would repeat | `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/tests/cache.rs` | `rumi-jobs` `tests/cache.rs::a_leftover_temporary_directory_is_not_reused`, `::a_failed_finish_leaves_no_temporary_directory` (oracle: spec E2-04 Algorithm step 4) |  |
-| #2846 | `rumi-jobs` start/finish simplified; doc and README say what they do (CR #2842, CR #2843; review M1 round 2, findings 3 and 5) | the reviewer's sketches, because each is strictly smaller and behaves the same; considered leaving the duplicated `format!` and the always-true guard | `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/README.md` | none new; `rumi-jobs` `tests/cache.rs::a_leftover_temporary_directory_is_not_reused`, `::a_failed_finish_leaves_no_temporary_directory` stay green |  |
+| #2846 | `rumi-jobs` start/finish simplified; doc and README say what they do (CR #2842, CR #2843; review M1 round 2, findings 3 and 5) | the reviewer's sketches, because each is strictly smaller and behaves the same; considered leaving the duplicated `format!` and the always-true guard | `crates/rumi-jobs/src/lib.rs`, `crates/rumi-jobs/README.md`, `crates/rumi-jobs/tests/cache.rs` | `rumi-jobs` `tests/cache.rs::two_misses_of_one_id_get_their_own_temporary_directories` (oracle: spec E2-04 step 4); `::a_leftover_temporary_directory_is_not_reused`, `::a_failed_finish_leaves_no_temporary_directory` stay green |  |
 
 ### M2: the pipeline meshes once and refuses a stale upstream GitHub: `P2794 M2: the pipeline meshes once and refuses a stale upstream`
 
@@ -127,3 +127,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-03 headless: backlog #2839 into M1 (row: milestone acceptance within the plan).
 - 2026-12-03 headless: review M1 round 2 (2 blocking, 3 backlog). CR #2842 and CR #2843 (necessity) were accepted by the orchestrator and are fixed by #2846. Findings 3 (the doc claim) and 5 (README) are folded into #2846, the same two files. The `.old-` leftover behind finding 3 goes to backlog #2844, and finding 4 to backlog #2845 (an unusual setup). Carried CRs #2823, #2835 and #2836 are resolved (row: milestone acceptance within the plan).
 - 2026-12-03 headless: backlog into M1 through #2846 (findings 3 and 5) (row: milestone acceptance within the plan).
+- 2026-12-03 review M1 round 3: 0 blocking, nothing pulled in, all five CRs resolved. Finding 1 (#2846's row missed its new test) is fixed in this commit.
+- 2026-12-03 headless: M1 accepted, every acceptance test has a machine oracle (O1: spec E2-04 and a property; O3: measurement) and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
