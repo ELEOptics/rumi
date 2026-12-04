@@ -368,11 +368,15 @@ round has no edge where it closes; the reader gives it none. The seam of a B-spl
    The same sum is `rumi_brep::query::turns` (E3-05) on the built loop. A loop of `0` turns is a hole or the bound of a partial face.
 3. **The pairing rule.** The face's turning loops are none, or exactly two that turn by one period each in one closed direction, in
    opposite senses. Two rims, or a rim and a pole loop (a cap, an apex cone, the whole sphere's two pole loops). A rim with no partner turns by
-   one period, so it is not closed: `LoopNotClosed { face, gap }` as the integer test gives it; two rims that turn the same way
-   (a reversed `ORIENTED_EDGE` of one rim, "Edge-use repair") are `LoopNotClosed` too, with that face's `gap` of the
-   turn; two opposite rims at one position along the other direction (a cylinder's two circles at one height, a swapped surface:
-   "The surface swap") or turning loops in both directions at once (a torus closed in `u` and `v`, no fixture has one) are `Unsupported`:
-   the `ADVANCED_FACE`'s id for the first, the surface's for the second. Three or more turning loops are `Unsupported` with the surface's id.
+   one period, so it is not closed: `LoopNotClosed { face, gap }` as the integer test gives it, except a lone rim on a face whose file
+   gave no seam edge, which is `Unsupported` with the surface's id (`seamless_face_with_one_bound_is_unsupported_naming_its_surface`).
+   Two rims that turn the same way (a reversed `ORIENTED_EDGE` of one rim, "Edge-use repair") are `Unsupported` with the surface's id
+   when they are fitted B-spline circles (`a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused`, `unpaired_rims_are_unsupported`),
+   and `LoopNotClosed` with that face's `gap` of the turn when they are plain circles or the file had a seam edge. Any other rim with
+   no partner stays `LoopNotClosed` (`triplet`, `nist_ftc_11`, `gap.rs`). Two opposite rims at one position along the other direction
+   (a cylinder's two circles at one height, a swapped surface: "The surface swap") are `Unsupported` with the `ADVANCED_FACE`'s id;
+   turning loops in both directions at once (a torus closed in `u` and `v`, no fixture has one) are `Unsupported` with the
+   surface's id. Three or more turning loops are `Unsupported` with the surface's id.
 4. **Which rim is `Outer`.** The loop that turns `+1` is `Outer` on a face that is not `reversed`, the one that turns `-1` `Inner`; on a
    `reversed` face the two swap (E1-06, `CONVENTIONS.md`). `loops` is `Outer`, `Inner`, then holes (`Inner`). The first rim of the `Outer`
    loop is the file's first rim bound that turns that way.
