@@ -71,7 +71,6 @@ fn is_cylinder(b: &Brep, f: FaceId) -> bool {
 /// oracle: property the topology of a closed band; reference the file's own bounds (every file read through the
 /// full check)
 #[test]
-#[ignore = "#2678: read still gives a full-turn cylinder face a seam edge"]
 fn cylinders_read_with_no_seam_edge() {
     let mut bands = 0;
     for path in all_files() {
@@ -120,7 +119,6 @@ fn cylinders_read_with_no_seam_edge() {
 ///
 /// oracle: reference OCCT through Gmsh (`<stem>.oracle.json`, ADR-0004)
 #[test]
-#[ignore = "#2678: read still gives a full-turn cylinder face a seam edge"]
 fn counts_follow_the_rule() {
     for path in all_files() {
         let (stem, model) = read_file(&path);
