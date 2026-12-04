@@ -476,25 +476,6 @@ fn join_rims(
         c[k] += period * ((from[k] - c[k]) / period).round();
         c
     };
-    let mut chosen = None;
-    for (i, start) in a.iter().enumerate() {
-        // The distance in `k` to the copy of `q` nearest the start, whole periods apart.
-        let gap = |q: &Pt| (near(q.uv, start.uv)[k] - start.uv[k]).abs();
-        let j = (0..b.len())
-            .min_by(|&x, &y| gap(&b[x]).total_cmp(&gap(&b[y])))
-            .ok_or_else(|| fail("a rim has no points".to_string()))?;
-        let c = near(b[j].uv, start.uv);
-        if !holes.iter().any(|h| crosses(h, k, period, start.uv, c)) {
-            chosen = Some((i, j));
-            break;
-        }
-    }
-    let Some((i, j)) = chosen else {
-        return Err(fail(
-            "no free cut: the line from every point of the first rim to the second meets a hole"
-                .to_string(),
-        ));
-    };
     let ends = |i: usize, j: usize| {
         let uv = a[i].uv;
         [
@@ -508,7 +489,31 @@ fn join_rims(
             },
         ]
     };
-    let samples = cache.cut(face, ends(i, j))?.clone();
+    // A cut held already is the one used: no rim evaluation or start search.
+    let samples = if let Some(held) = cache.held_cut(face) {
+        held.clone()
+    } else {
+        let mut chosen = None;
+        for (i, start) in a.iter().enumerate() {
+            // The distance in `k` to the copy of `q` nearest the start, whole periods apart.
+            let gap = |q: &Pt| (near(q.uv, start.uv)[k] - start.uv[k]).abs();
+            let j = (0..b.len())
+                .min_by(|&x, &y| gap(&b[x]).total_cmp(&gap(&b[y])))
+                .ok_or_else(|| fail("a rim has no points".to_string()))?;
+            let c = near(b[j].uv, start.uv);
+            if !holes.iter().any(|h| crosses(h, k, period, start.uv, c)) {
+                chosen = Some((i, j));
+                break;
+            }
+        }
+        let Some((i, j)) = chosen else {
+            return Err(fail(
+                "no free cut: the line from every point of the first rim to the second meets a hole"
+                    .to_string(),
+            ));
+        };
+        cache.cut(face, ends(i, j))?.clone()
+    };
     // A cut made earlier (a rim split since) keeps its ends: find them among the rims' points by node.
     let find = |ring: &[Pt], node: usize| {
         ring.iter()
@@ -1070,6 +1075,31 @@ mod tests {
         let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
         assert!(
             matches!(&err, Error::Failed { detail, .. } if detail.contains("no free cut")),
+            "{err:?}"
+        );
+    }
+
+    /// oracle: closed form. A hole over every `u` meets every line a search would try, so the search fails with "no
+    /// free cut"; a cut the cache holds already is taken first, so the face meshes and the search never runs.
+    #[test]
+    fn a_held_cut_is_taken_without_the_search() {
+        let hole = Some(([0.0, TAU], [4.0, 8.0]));
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder(hole);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let rim = |l: usize| {
+            let t = brep.trim(brep.loop_(brep.face(f).loops[l]).trims[0]);
+            cache
+                .vertex_node(brep.edge(t.edge.unwrap()).vertices[0])
+                .unwrap()
+        };
+        let (n0, n1) = (rim(0), rim(1));
+        let end = |node, v| crate::edges::CutEnd { node, uv: [0.0, v] };
+        cache.cut(f, [end(n0, 0.0), end(n1, 12.0)]).unwrap();
+        let err = triangulate(&brep, f, &mut cache, &params);
+        assert!(
+            !matches!(&err, Err(Error::Failed { detail, .. }) if detail.contains("no free cut")),
             "{err:?}"
         );
     }

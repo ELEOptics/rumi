@@ -236,6 +236,11 @@ impl<'a> EdgeCache<'a> {
         Ok(&self.cuts[&face].samples)
     }
 
+    /// The samples of `face`'s cut when the cache already holds one, without making it.
+    pub(crate) fn held_cut(&self, face: FaceId) -> Option<&EdgeSamples> {
+        self.cuts.get(&face).map(|c| &c.samples)
+    }
+
     /// The samples of `edge`, made on first use and cached.
     ///
     /// # Errors
