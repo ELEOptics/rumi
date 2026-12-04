@@ -149,3 +149,47 @@ fn readme_names_boundary_and_guide() {
         "Layout does not name docs/agent-guide.md"
     );
 }
+
+/// Given `docs/agent-guide.md` and `README.md`; then step 3 says the mesh run is reused (no "meshes again"), the
+/// rules say how to recompute and that a runs root from before the reuse is rebuilt once (no "nothing is
+/// cached"), the Errors table has `stale_run`, and the README's `rumi-jobs` line names the reuse rule.
+/// oracle: spec E8-01 (the guide is its user doc, E8-06)
+#[test]
+#[ignore = "#2814: O4 is unskipped when #2813 has rewritten the guide and README"]
+fn guide_says_runs_are_reused() {
+    let guide =
+        std::fs::read_to_string(manifest().join("../../docs/agent-guide.md")).expect("guide");
+    let readme = std::fs::read_to_string(manifest().join("../../README.md")).expect("README.md");
+    assert!(
+        !guide.contains("meshes again"),
+        "step 3 still says it meshes again"
+    );
+    assert!(
+        !guide.contains("nothing is cached"),
+        "the rules still say nothing is cached"
+    );
+    assert!(
+        guide.contains("reused"),
+        "the guide never says a run is reused"
+    );
+    assert!(
+        guide.contains("delete `<runs>/<id>`"),
+        "the guide does not say how to recompute"
+    );
+    assert!(
+        guide.contains("before"),
+        "the guide does not say an old runs root is rebuilt once"
+    );
+    assert!(
+        table_names(&guide, "Errors").contains("stale_run"),
+        "no `stale_run` row"
+    );
+    let jobs = readme
+        .lines()
+        .find(|l| l.contains("rumi-jobs"))
+        .expect("rumi-jobs line");
+    assert!(
+        jobs.contains("reuse of a same-build run"),
+        "README's rumi-jobs line: {jobs}"
+    );
+}
