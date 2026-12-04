@@ -1,0 +1,367 @@
+// oracle: reference cylinder-face areas of today's mesh, recorded (spike table of plan #2664, base cc6a3c00; the five NIST files that did not mesh there are recorded at the head of #2786); reference OCCT `cut_hole.mass.json` (ADR-0004); property `Check::SURFACE`
+//! Plan #2664 M1 acceptance tests (O3 for cylinders, O6), skipped until #2678 makes `read` give a full-turn
+//! cylinder face no seam edge and #2679 adds `fixtures/step/cut_hole.step`. M2 adds every other full-turn face and
+//! `boss_meshes` (#2064): `boss.step`'s band is left out of the table until then.
+//!
+//! Run them with `cargo test -p rumi-mesh-surf --test seam_free -- --ignored --nocapture`.
+
+use std::path::PathBuf;
+
+use rumi_brep::{Brep, FaceId, query};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL, MESH_OCCT_REL};
+use rumi_mesh_surf::{Params, mesh};
+use rumi_nurbs::Analytic;
+use rumi_validate::{BrepChecks, Check, Validate};
+use serde::Deserialize;
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
+}
+
+fn files(dir: PathBuf, ext: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == ext))
+        .collect();
+    v.sort();
+    v
+}
+
+/// The area of `tris`, a face's triangles of `m`.
+fn area(m: &rumi_mesh::SurfaceMesh, tris: &[[usize; 3]]) -> f64 {
+    tris.iter()
+        .map(|tri| {
+            let [a, b, c] = tri.map(|i| {
+                let p = m.nodes[i];
+                [p.x.value(), p.y.value(), p.z.value()]
+            });
+            let (u, w) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+        })
+        .sum()
+}
+
+/// The cylinder faces of `solid` whose loops turn: two that go round in `u`, one each way. The seam-free band.
+fn bands(b: &Brep, solid: rumi_brep::SolidId) -> Vec<FaceId> {
+    b.solid(solid)
+        .shells
+        .iter()
+        .flat_map(|&sh| b.shell(sh).faces.clone())
+        .filter(|&f| {
+            let face = b.face(f);
+            matches!(
+                b.surface(face.surface).analytic(),
+                Some(Analytic::Cylinder { .. })
+            ) && face
+                .loops
+                .iter()
+                .filter(|&&l| query::turns(b, l).is_ok_and(|t| t[0] != 0))
+                .count()
+                == 2
+        })
+        .collect()
+}
+
+/// Each full-turn cylinder face's area on the default mesh of today's seam mesher, sorted, per file and solid
+/// (rounded to 1e-6 mm^2), recorded by `cargo test` at the base. `boss` (M2) is not in it.
+const AREAS: &[(&str, usize, &[f64])] = &[
+    ("Cooke Triplet Barrel Demo", 2, &[11.417064]),
+    ("Cooke Triplet Barrel Demo", 3, &[68.939169]),
+    (
+        "Cooke Triplet Barrel Demo",
+        4,
+        &[
+            95.275752,
+            97.645492,
+            120.403071,
+            177.806837,
+            341.634758,
+            1459.285163,
+        ],
+    ),
+    (
+        "triplet",
+        0,
+        &[
+            106.291189,
+            162.632935,
+            173.505766,
+            209.020657,
+            258.004391,
+            412.182084,
+            1950.750736,
+        ],
+    ),
+    ("triplet", 1, &[107.198253]),
+    ("triplet", 2, &[74.830724]),
+    ("triplet", 3, &[95.427824]),
+    (
+        "nist_ctc_01_asme1_rd",
+        0,
+        &[
+            2827.147665,
+            2827.147665,
+            3926.593979,
+            3926.593979,
+            3926.593979,
+            3926.593979,
+            10994.463140,
+            10994.463140,
+            10994.463140,
+            10994.463140,
+        ],
+    ),
+    (
+        "nist_ctc_03_asme1_rc",
+        0,
+        &[
+            28.800807, 28.800807, 28.800807, 28.800807, 66.643193, 66.643193, 66.643193, 66.643193,
+            95.108193, 95.108193, 95.108193, 95.108193, 163.242755, 228.299317, 304.399090,
+        ],
+    ),
+    (
+        "nist_ftc_06_asme1_rd",
+        0,
+        &[
+            253.251348,
+            253.251348,
+            253.251348,
+            253.251348,
+            253.251348,
+            253.251348,
+            630.595856,
+            630.595856,
+            630.595856,
+            630.595856,
+            633.210340,
+            633.210340,
+            633.210340,
+            633.210340,
+            676.054473,
+            676.054473,
+            676.054473,
+            676.054473,
+            783.496358,
+            783.496358,
+            926.231001,
+            926.231001,
+            1173.657897,
+            1173.657897,
+            1203.308651,
+            1203.308651,
+            3405.143730,
+            3405.144189,
+            3405.144713,
+            3405.144809,
+        ],
+    ),
+    (
+        "nist_ftc_07_asme1_rd",
+        0,
+        &[
+            131.296653, 131.296653, 131.296653, 131.296653, 151.950809, 151.950809, 151.950809,
+            151.950809, 151.950809, 151.950809, 151.950809, 151.950809, 256.189064, 256.189064,
+            256.189064, 256.189064, 265.913915, 265.913915, 265.913915, 265.913915, 450.864593,
+            450.864593, 450.864593, 450.864593, 664.548243, 664.548243, 664.548243,
+        ],
+    ),
+    (
+        "nist_ftc_10_asme1_rb",
+        0,
+        &[
+            20.499248,
+            20.499248,
+            20.499248,
+            20.499248,
+            20.499248,
+            20.499248,
+            20.499248,
+            20.499248,
+            62.806460,
+            62.806460,
+            62.806460,
+            62.806460,
+            92.552361,
+            92.552361,
+            92.552361,
+            92.552361,
+            92.552361,
+            92.552361,
+            104.934308,
+            104.935660,
+            104.937238,
+            113.051628,
+            113.051628,
+            113.051628,
+            113.051628,
+            115.920370,
+            115.920646,
+            115.921265,
+            314.032299,
+            314.032299,
+            314.032299,
+            314.032299,
+            314.032299,
+            314.032299,
+            314.032299,
+            314.032299,
+            444.370229,
+            573.858392,
+            1198.901519,
+            1198.905558,
+            1198.910766,
+            1198.914891,
+        ],
+    ),
+    ("nist_ftc_11_asme1_rb", 0, &[150.781209, 296.860111]),
+];
+
+/// O3 (cylinders): in every file, each solid meshes at default `Params` with `Check::SURFACE` passing, and its
+/// full-turn cylinder faces' areas equal the recorded ones within `MESH_OCCT_REL` (the chord bound), pair by pair
+/// in order. `nist_ctc_05_asme1_rd` is read with `read_healed` (#2786). The table's faces are found, so the test
+/// cannot pass by reading a seam and finding none.
+///
+/// oracle: reference areas recorded at the base; property `Check::SURFACE`
+#[test]
+#[ignore = "#2678: read still gives a full-turn cylinder face a seam edge"]
+fn seam_free_faces_mesh_watertight() {
+    let rel = MESH_OCCT_REL.ratio().value();
+    let mut found = 0;
+    let mut paths = files(fixtures(), "step");
+    paths.extend(files(fixtures().join("nist"), "stp"));
+    for path in paths {
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        if stem == "boss" {
+            continue; // M2's `boss_meshes` (#2064)
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let model = if stem == "nist_ctc_05_asme1_rd" {
+            rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks).map(|h| h.model)
+        } else {
+            let import = if stem.starts_with("Cooke") {
+                IMPORT_COOKE
+            } else {
+                IMPORT_BOOLEAN
+            };
+            rumi_step::read(&bytes, import, BrepChecks)
+        }
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        for (k, s) in model.solids.iter().enumerate() {
+            let b = &s.brep;
+            let solid = b.solid_ids().next().unwrap();
+            let m =
+                mesh(b, solid, &Params::default()).unwrap_or_else(|e| panic!("{stem} {k}: {e}"));
+            let report = m.validate();
+            assert!(report.is_pass(), "{stem} {k}: {report}");
+            assert_eq!(report.ran(), Check::SURFACE, "{stem} {k}");
+            let mut got: Vec<f64> = bands(b, solid)
+                .into_iter()
+                .map(|f| {
+                    let tag = b
+                        .face(f)
+                        .tag
+                        .clone()
+                        .unwrap_or_else(|| format!("brep:{}", f.index()));
+                    area(&m, m.boundary.get(&tag).map_or(&[][..], Vec::as_slice))
+                })
+                .collect();
+            got.sort_by(f64::total_cmp);
+            let want: &[f64] = AREAS
+                .iter()
+                .find(|(n, i, _)| *n == stem && *i == k)
+                .map_or(&[], |r| r.2);
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "{stem} {k}: full-turn cylinder faces {got:?}"
+            );
+            for (g, w) in got.iter().zip(want) {
+                assert!(
+                    (g - w).abs() <= rel * w.max(1.0),
+                    "{stem} {k}: area {g} vs recorded {w}"
+                );
+            }
+            found += got.len();
+            println!(
+                "{stem} / solid {k}: {} full-turn cylinder faces, areas {got:?}",
+                got.len()
+            );
+        }
+    }
+    let recorded: usize = AREAS.iter().map(|r| r.2.len()).sum();
+    assert_eq!(found, recorded);
+}
+
+/// `<stem>.mass.json`, recorded by `step_import`: one entry per OCCT volume.
+#[derive(Debug, Deserialize)]
+struct MassRecord {
+    volumes: Vec<MassVolume>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MassVolume {
+    volume: f64,
+}
+
+/// O6: `cut_hole.step` holds a cylinder with a radial hole over the file's seam angle and the same hole clear of
+/// it. Both read, both mesh with `Check::SURFACE` passing, and each solid's mesh volume is within `MESH_OCCT_REL`
+/// of one of OCCT's, so the mesher moved its cut off the hole.
+///
+/// oracle: reference OCCT (`cut_hole.mass.json`); property `Check::SURFACE`
+#[test]
+#[ignore = "#2679: fixtures/step/cut_hole.step is written after #2678 (the reader)"]
+fn a_hole_across_the_cut_is_meshed() {
+    let rel = MESH_OCCT_REL.ratio().value();
+    let dir = fixtures();
+    let bytes = std::fs::read(dir.join("cut_hole.step")).unwrap();
+    let model =
+        rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
+    let text = std::fs::read_to_string(dir.join("cut_hole.mass.json")).unwrap();
+    let record: MassRecord = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        model.solids.len(),
+        2,
+        "the hole over the seam and the hole clear of it"
+    );
+    assert_eq!(model.solids.len(), record.volumes.len());
+    let mut free: Vec<f64> = record.volumes.iter().map(|v| v.volume).collect();
+    for (k, s) in model.solids.iter().enumerate() {
+        let b = &s.brep;
+        let solid = b.solid_ids().next().unwrap();
+        let m = mesh(b, solid, &Params::default()).unwrap_or_else(|e| panic!("{k}: {e}"));
+        let report = m.validate();
+        assert!(report.is_pass(), "{k}: {report}");
+        assert_eq!(report.ran(), Check::SURFACE, "{k}");
+        let volume: f64 = m
+            .boundary
+            .values()
+            .flatten()
+            .map(|tri| {
+                let [a, b, c] = tri.map(|i| {
+                    let p = m.nodes[i];
+                    [p.x.value(), p.y.value(), p.z.value()]
+                });
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                    / 6.0
+            })
+            .sum();
+        let Some(at) = free
+            .iter()
+            .position(|w| (volume - w).abs() <= rel * w.abs().max(1.0))
+        else {
+            panic!("solid {k}: volume {volume} matches none of {free:?}");
+        };
+        println!("cut_hole / solid {k}: volume {volume} OCCT {}", free[at]);
+        free.remove(at);
+    }
+}
