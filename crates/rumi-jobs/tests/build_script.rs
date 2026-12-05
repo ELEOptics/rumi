@@ -19,3 +19,32 @@ fn every_watched_path_exists() {
         assert!(Path::new(p).exists(), "watched path is missing: {p}");
     }
 }
+
+/// oracle: url https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed (a directory path is watched recursively, so a new branch ref reruns the script).
+#[test]
+#[ignore = "#2923: red until #2845 watches refs/heads"]
+fn watches_refs_heads() {
+    let git_in = |dir: &str, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let top = git_in(
+        env!("CARGO_MANIFEST_DIR"),
+        &["rev-parse", "--show-toplevel"],
+    );
+    // `--git-path` is relative to the directory git runs in: the build script runs it in the toplevel.
+    let want = Path::new(&top).join(git_in(&top, &["rev-parse", "--git-path", "refs/heads"]));
+    let output = Path::new(env!("OUT_DIR")).parent().unwrap().join("output");
+    let text = std::fs::read_to_string(&output).unwrap();
+    let hit = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("cargo:rerun-if-changed="))
+        .any(|p| Path::new(p) == want);
+    assert!(hit, "{want:?} is not watched in {output:?}");
+    assert!(want.is_dir(), "{want:?} is not a directory");
+}

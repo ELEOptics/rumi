@@ -231,11 +231,15 @@ impl Run {
                 n.to_string_lossy().replace(".tmp-", ".old-")
             });
             let old = root.join(name);
-            std::fs::rename(&target, &old)
-                .and_then(|()| std::fs::rename(&self.dir, &target))
-                .inspect(|()| {
-                    let _ = std::fs::remove_dir_all(&old);
-                })
+            std::fs::rename(&target, &old).and_then(|()| {
+                #[cfg(test)]
+                if let Some(hook) = BETWEEN_RENAMES.with(|h| h.borrow_mut().take()) {
+                    hook();
+                }
+                std::fs::rename(&self.dir, &target)?;
+                let _ = std::fs::remove_dir_all(&old);
+                Ok(())
+            })
         } else {
             std::fs::rename(&self.dir, &target)
         };
@@ -394,6 +398,15 @@ fn git_commit() -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// A test's step run by `publish` between its two renames, taken before the call.
+#[cfg(test)]
+type Hook = Box<dyn FnOnce()>;
+
+#[cfg(test)]
+thread_local! {
+    static BETWEEN_RENAMES: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,5 +494,37 @@ mod tests {
         assert_eq!(json["tool"], "rumi-thermal");
         assert_eq!(json["version"], "0.1.0");
         assert_eq!(json["upstream"][0], mesh.id.as_str());
+    }
+
+    /// oracle: spec E2-04 step 5 as amended (#2922): a failed second rename, lost to a complete run, leaves no old run.
+    #[test]
+    #[ignore = "#2923: red until #2844 removes the old run after a failed second rename"]
+    fn a_failed_second_rename_leaves_no_old_run() {
+        let root = root("second-rename");
+        let args = ("gmsh", "4.15.2", [("geo", b"box".as_slice())]);
+        // An incomplete run at `<id>`: `create` lists no outputs.
+        let stale = Run::create(&root, args.0, args.1, &args.2, &[]).unwrap();
+        let run = Run::start(&root, args.0, args.1, &args.2, &[]).unwrap();
+        assert!(!run.hit);
+        let planted = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = planted.clone();
+        let hook_root = root.clone();
+        BETWEEN_RENAMES.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let other = Run::start(&hook_root, args.0, args.1, &args.2, &[]).unwrap();
+                std::fs::write(other.dir.join("out.txt"), b"planted").unwrap();
+                *slot.borrow_mut() = Some(other.finish().unwrap().manifest);
+            }));
+        });
+        let done = run.finish().unwrap();
+        let planted = planted.borrow_mut().take().expect("the hook ran");
+        assert_eq!(done.dir, root.join(stale.id.as_str()));
+        assert_eq!(done.manifest, planted);
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".old-"))
+            .collect();
+        assert!(left.is_empty(), "old runs left: {left:?}");
     }
 }
