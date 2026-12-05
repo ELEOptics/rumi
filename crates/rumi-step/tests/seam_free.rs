@@ -161,7 +161,6 @@ fn counts_follow_the_rule() {
 /// oracle: property the topology of a closed band; reference the file's own bounds (every file read through the
 /// full check)
 #[test]
-#[ignore = "#2691: M2's acceptance test, skipped until #2684 to #2687 make `read` give these faces no seam edge"]
 fn analytic_faces_read_with_no_seam_edge() {
     let (mut cones, mut spheres, mut tori) = (0, 0, 0);
     for path in all_files() {

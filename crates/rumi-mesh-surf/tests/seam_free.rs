@@ -486,7 +486,6 @@ fn nist_cylinder_areas_match_closed_form() {
 ///
 /// oracle: closed form (O3, AF's table); property `Check::SURFACE`
 #[test]
-#[ignore = "#2691: M2's acceptance test, skipped until the whole milestone's seam-free faces are in"]
 fn boss_meshes() {
     use std::f64::consts::PI;
     let rel = MESH_OCCT_REL.ratio().value();
