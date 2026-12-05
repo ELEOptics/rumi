@@ -25,6 +25,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `read_run(run_dir) -> Result<VolumeMesh, Error>`: `open_mesh` without the validation: the same read, `Error::FaceMap`
   and `Error::RegionName` errors, and the named mesh returned whatever `rumi-validate` thinks of it. For a caller that
   validates itself (the `inspect` tool), so the mesh is checked once.
+  Both drop every node no tet uses (Gmsh meshes the orphan surfaces `occ.cut` leaves, #2928), the rest keeping their order,
+  and every boundary triangle on a dropped node; a boundary tag left with no triangle is removed.
 - `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message
