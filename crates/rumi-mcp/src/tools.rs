@@ -379,6 +379,24 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
     }
 }
 
+/// The in-house mesher's error as a tool error (for now `core_error`).
+fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
+    core_error(e)
+}
+
+/// Meshes `step` in-house at `spec`'s size; the one call of `mesh_step`, so every in-house failure maps alike.
+fn inhouse_mesh(
+    step: &Path,
+    spec: &MeshSpec,
+    runs_root: &Path,
+) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
+    let inhouse = rumi_mesh_inhouse::Spec {
+        max_edge: spec.size,
+        import_tolerance: spec.boolean_tolerance,
+    };
+    rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| inhouse_mesh_error(&e))
+}
+
 /// `mesh`.
 pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: MeshRequest = parse(req)?;
@@ -387,13 +405,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let (run, mesh) = match req.mesher {
         MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
-        MesherDto::Inhouse => {
-            let inhouse = rumi_mesh_inhouse::Spec {
-                max_edge: spec.size,
-                import_tolerance: spec.boolean_tolerance,
-            };
-            rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| core_error(&e))?
-        }
+        MesherDto::Inhouse => inhouse_mesh(step, &spec, runs_root)?,
     };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
@@ -618,12 +630,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             runs_root,
         ),
         MesherDto::Inhouse => {
-            let inhouse = rumi_mesh_inhouse::Spec {
-                max_edge: spec.size,
-                import_tolerance: spec.boolean_tolerance,
-            };
-            let (mesh_run, mesh) = rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root)
-                .map_err(|e| core_error(&e))?;
+            let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
             rumi_thermal::run_steady_on_mesh(
                 &mesh,
                 &mesh_run.id,
@@ -905,6 +912,52 @@ mod tests {
             let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
             assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
         }
+    }
+
+    /// Given `Error::Failed` with `what` `mesh-tet`, each `mesh-surf` tag (`edge`, `face`, `gap`, `params`,
+    /// `surface check`, `tag`), `mesh-inhouse overlay`, `inhouse`, `boundary` and `mesh-surf not-yet-written`; when
+    /// the in-house mapping maps each; then the kind is `invalid_mesh`, never `internal`, and `detail` is the
+    /// error's text. Given `Failed` `io`, `run`, `sidecar`, `step`, `invalid mesh` and `NotImplemented { what:
+    /// "rumi_mesh_surf::mesh: slit loop or trim" }`; then `io`, `io`, `invalid_request`, `invalid_request`,
+    /// `invalid_mesh`, `not_implemented`, as today.
+    /// oracle: spec E8-01 Error kinds (the `invalid_mesh` row as amended), roadmap row AN
+    #[test]
+    #[ignore = "#2914: in-house fallback lands in M1 item 3"]
+    fn inhouse_mesher_failures_are_invalid_mesh() {
+        for what in [
+            "mesh-tet",
+            "mesh-surf edge",
+            "mesh-surf face",
+            "mesh-surf gap",
+            "mesh-surf params",
+            "mesh-surf surface check",
+            "mesh-surf tag",
+            "mesh-inhouse overlay",
+            "inhouse",
+            "boundary",
+            "mesh-surf not-yet-written",
+        ] {
+            let e = inhouse_mesh_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "invalid_mesh", "{what}");
+            assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
+        }
+        for (what, kind) in [
+            ("io", "io"),
+            ("run", "io"),
+            ("sidecar", "invalid_request"),
+            ("step", "invalid_request"),
+            ("invalid mesh", "invalid_mesh"),
+        ] {
+            assert_eq!(
+                inhouse_mesh_error(&failed(what, "boom")).kind,
+                kind,
+                "{what}"
+            );
+        }
+        let ni = rumi_core::Error::NotImplemented {
+            what: "rumi_mesh_surf::mesh: slit loop or trim",
+        };
+        assert_eq!(inhouse_mesh_error(&ni).kind, "not_implemented");
     }
 
     /// Given an in-house `thermal_steady` and an in-house `mesh` of the same STEP path, which does not exist; when

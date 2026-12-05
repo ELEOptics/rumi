@@ -192,3 +192,24 @@ fn guide_says_runs_are_reused() {
         "README's rumi-jobs line: {jobs}"
     );
 }
+
+/// Given `docs/agent-guide.md`; when the `## Errors` row for `invalid_mesh` is read; then its Fix names
+/// `mesher: inhouse`, a smaller `size_mm` and `mesher: gmsh`.
+/// oracle: roadmap row AN (exit criterion: "a smaller `size_mm`, or `mesher: gmsh`")
+#[test]
+#[ignore = "#2914: in-house fallback lands in M1 item 3"]
+fn guide_gives_inhouse_invalid_mesh_fix() {
+    let guide =
+        std::fs::read_to_string(manifest().join("../../docs/agent-guide.md")).expect("guide");
+    let row = guide
+        .lines()
+        .skip_while(|l| l.trim_end() != "## Errors")
+        .skip(1)
+        .take_while(|l| !l.starts_with("## "))
+        .find(|l| l.starts_with("| `invalid_mesh`"))
+        .expect("an `invalid_mesh` row");
+    let fix = row.split('|').nth(3).expect("a Fix cell");
+    for needle in ["mesher: inhouse", "smaller `size_mm`", "mesher: gmsh"] {
+        assert!(fix.contains(needle), "Fix lacks {needle}: {fix}");
+    }
+}
