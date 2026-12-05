@@ -1627,8 +1627,8 @@ impl Solid<'_> {
     /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
     /// the quadric (`classify` says `Other`): `face` lifts such a cylinder's trims and fits any other kind's.
     fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
-        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves, an apex cone's
-        // two halves and two seams go through `periodic_trims`' lifted trims.
+        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves and a cap's or apex
+        // cone's rim and one-trim pole loop (`cap_face`, no seam) go through `periodic_trims`' lifted trims.
         if !matches!(bound.trims.as_slice(), [_, s, _, z] if s.edge == SYNTHESISED_SEAM && z.edge == SYNTHESISED_SEAM)
         {
             return Ok(false);
@@ -2172,7 +2172,7 @@ impl Solid<'_> {
     }
 
     /// Where an apex cone's or a sphere cap's rim must split: its closed rim's point on the reference direction (angle 0,
-    /// where OCCT puts the seam), `None` when the rim's vertex is already there. The rim is the face's only
+    /// where OCCT splits it), `None` when the rim's vertex is already there. The rim is the face's only
     /// other bound, one closed edge; any other form is none. Reads the entity, so the rim is not yet built.
     fn apex_rim_split(
         &mut self,
@@ -2271,7 +2271,7 @@ impl Solid<'_> {
         }
         let (bounds, _) = self.split_holes(&q, bounds)?;
         if apex {
-            // An apex cone: its seam runs on the reference direction, so a rim vertex elsewhere splits the rim.
+            // An apex cone: OCCT splits its rim at the reference direction (angle 0), so a rim vertex elsewhere splits the rim.
             if let Some((edge, w)) = self.apex_rim_split(&q, &bounds)? {
                 self.split_at.entry(edge).or_insert(w);
             }
@@ -6492,9 +6492,9 @@ END-ISO-10303-21;
     #[test]
     fn hemisphere_bounded_by_its_equator_alone_reads_its_seam_on_the_edge() {
         // oracle: closed form. The cap test's re-cut with the sphere centred on the rim's plane (centre (0, 0, 10),
-        // radius 5): a hemisphere whose face holds its equator alone, as NIST STC 6 e3's face #1954. The seam
-        // `apex_seam` synthesises is a quarter-circle meridian, a rational quadratic, so a straight pcurve leaves
-        // it. Volume 2 pi R^3 / 3, area 3 pi R^2.
+        // radius 5): a hemisphere whose face holds its equator alone, as NIST STC 6 e3's face #1954. It
+        // reads as a cap (`cap_face`): two loops, the equator's lifted trims and one `Singular` trim along the pole
+        // row, with no seam and no meridian halves. Volume 2 pi R^3 / 3, area 3 pi R^2.
         let swap = |t: &str, from: &str, to: &str| {
             assert!(t.contains(from), "apex.step lacks {from:?}");
             t.replace(from, to)
