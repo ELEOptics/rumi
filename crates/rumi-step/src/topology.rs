@@ -776,6 +776,8 @@ struct Cut {
     starts: Vec<f64>,
     /// The bound that is `Outer`.
     outer: usize,
+    /// The bound that is the other rim.
+    other: usize,
 }
 
 /// A face bound as the file states it.
@@ -1262,10 +1264,20 @@ impl Solid<'_> {
         }
         let cylinder_face = apex.is_none()
             && !at_apex
-            && matches!(quadric.shape, Shape::Cylinder(_) | Shape::Cone(..));
+            && matches!(
+                quadric.shape,
+                Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..)
+            );
         let mut dropped = 0;
         if cylinder_face {
             (bounds, dropped) = self.relink(id, bounds)?;
+            // A torus closed in both directions has only its two seams: nothing left to bound a patch.
+            if bounds.is_empty() && matches!(quadric.shape, Shape::Torus(..)) {
+                return Err(Error::Unsupported {
+                    entity: name_of(self.ix, sid)?.to_string(),
+                    id: sid,
+                });
+            }
         } else {
             let holes;
             (bounds, holes) = self.split_holes(&quadric, bounds)?;
@@ -1339,6 +1351,9 @@ impl Solid<'_> {
                         !same_sense,
                         dropped > 0,
                     )?;
+                    if let Some(c) = &cut {
+                        self.tube_cut_between_rims(&mut quadric, &bounds, [c.outer, c.other])?;
+                    }
                 }
                 self.periodic_surface_at(
                     id,
@@ -1616,6 +1631,7 @@ impl Solid<'_> {
             anchor,
             starts,
             outer,
+            other,
         }))
     }
 
@@ -2143,11 +2159,7 @@ impl Solid<'_> {
         q: &Quadric,
         bounds: Vec<Bound>,
     ) -> Result<(Vec<Bound>, Vec<Bound>), Error> {
-        if !matches!(
-            q.shape,
-            Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..)
-        ) || bounds.len() < 3
-        {
+        if !matches!(q.shape, Shape::Cylinder(_) | Shape::Cone(..)) || bounds.len() < 3 {
             return Ok((bounds, Vec::new()));
         }
         let (mut rims, mut holes) = (Vec::new(), Vec::new());
@@ -2960,36 +2972,43 @@ impl Solid<'_> {
         )
     }
 
-    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc (with no seam, opposite the circular
-    /// mean of the samples' tube angles), so the face's `v` samples never straddle the cut. Other shapes are untouched.
+    /// Set a torus's tube cut opposite the circular mean of the samples' tube angles, so a rim on the default cut at
+    /// +-pi does not straddle it (a band's cut comes from its rims, `tube_cut_between_rims`). Other shapes are untouched.
     fn set_tube_cut(&mut self, q: &mut Quadric, bounds: &[Bound]) -> Result<(), Error> {
         if !matches!(q.shape, Shape::Torus(..)) {
             return Ok(());
         }
-        let mut seen = HashSet::new();
-        let seam = bounds
-            .iter()
-            .flat_map(|b| &b.trims)
-            .find(|t| !seen.insert(t.edge))
-            .map(|t| t.edge);
-        if let Some(e) = seam {
-            let mid = trim_point(&self.edge(e)?.curve, false, 0.5)?;
-            q.tube_cut = q.coords(mid)[1] + PI;
-        } else {
-            // No seam: a partial-turn face. The cut goes opposite the circular mean of the samples' tube
-            // angles, so a rim on the default cut at +-pi does not straddle it.
-            let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
-            for t in bounds.iter().flat_map(|b| &b.trims) {
-                for p in sample_points(&self.edge(t.edge)?.curve)? {
-                    let (s, c) = q.coords(p)[1].sin_cos();
-                    sin += s;
-                    cos += c;
-                }
-            }
-            if sin.hypot(cos) > 0.0 {
-                q.tube_cut = sin.atan2(cos) + PI;
+        let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            for p in sample_points(&self.edge(t.edge)?.curve)? {
+                let (s, c) = q.coords(p)[1].sin_cos();
+                sin += s;
+                cos += c;
             }
         }
+        if sin.hypot(cos) > 0.0 {
+            q.tube_cut = sin.atan2(cos) + PI;
+        }
+        Ok(())
+    }
+
+    /// Set a torus band's tube cut opposite the middle of its tube range: from the `Outer` rim's tube angle on to
+    /// the other rim's (the face lies on the side the `Outer` rim turns with, spec E3-06, "Seam-free analytic
+    /// faces"), so a band past half the tube reads on the side the rims say (#1648). Other shapes are untouched.
+    fn tube_cut_between_rims(
+        &mut self,
+        q: &mut Quadric,
+        bounds: &[Bound],
+        [outer, other]: [usize; 2],
+    ) -> Result<(), Error> {
+        if !matches!(q.shape, Shape::Torus(..)) {
+            return Ok(());
+        }
+        let mut at = [0.0; 2];
+        for (a, i) in at.iter_mut().zip([outer, other]) {
+            *a = q.coords(self.travel(&bounds[i].trims[0])?.3[0])[1];
+        }
+        q.tube_cut = at[0] + 0.5 * (at[1] - at[0]).rem_euclid(TAU) + PI;
         Ok(())
     }
 
@@ -4022,10 +4041,11 @@ mod tests {
     #[test]
     fn a_torus_fillet_lifts_across_its_tube_cut() {
         // oracle: spec E3-06 ("Pcurves"); fixture boss.step's two fillet faces #168 and #485 (torus R 6, r 1), each
-        // of two rims and two seams across the tube cut: every trim is the lifted kind (4 trims a face, 8 in all).
+        // of two rims and no seam (the tube cut is opposite the middle of the band): every trim is the lifted kind
+        // (2 trims a face, 4 in all).
         let m = read_fixture("boss");
         let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Torus { .. }));
-        assert_eq!(got.0, 8, "a torus trim is not lifted");
+        assert_eq!(got.0, 4, "a torus trim is not lifted");
     }
 
     #[test]
@@ -5734,7 +5754,80 @@ END-ISO-10303-21;
             let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
             let b = &m.solids[0].brep;
             passes("torus at differing angles", b);
-            assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
+            assert_eq!((b.faces().len(), b.edges().len()), (3, 3), "{top}");
+        }
+    }
+
+    #[test]
+    fn a_torus_band_past_half_the_tube_reads() {
+        // oracle: spec E3-06, "Seam-free analytic faces", the rims' direction; closed form: a torus band (major 10,
+        // minor 2) from the tube angle 0 (the outer equator, radius 12 at z = 0) to 270 degrees (radius 10 at
+        // z = -2), the `Outer` rim turning with the face, so its tube range is 3 pi / 2, past half of 2 pi. The face
+        // read reversed (`.F.`, both rims the other way) is the same band, so the same range.
+        for reversed in [false, true] {
+            let mut edits = vec![
+                (
+                    "#41 = CARTESIAN_POINT('',(0.,0.,5.));",
+                    "#41 = CARTESIAN_POINT('',(0.,0.,-2.));",
+                ),
+                (
+                    "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                    "#50 = CARTESIAN_POINT('',(12.,0.,0.));",
+                ),
+                (
+                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                    "#51 = CARTESIAN_POINT('',(10.,0.,-2.));",
+                ),
+                ("#60 = CIRCLE('',#44,10.);", "#60 = CIRCLE('',#44,12.);"),
+                (
+                    "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                    "#72 = TOROIDAL_SURFACE('',#44,10.,2.);",
+                ),
+            ];
+            if reversed {
+                edits.extend([
+                    (
+                        "#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);",
+                        "#120 = ADVANCED_FACE('',(#121,#124),#72,.F.);",
+                    ),
+                    (
+                        "#123 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                        "#123 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                    ),
+                    (
+                        "#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                        "#126 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                    ),
+                    (
+                        "#103 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                        "#103 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                    ),
+                    (
+                        "#113 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                        "#113 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                    ),
+                ]);
+            }
+            let step = edited(seamless_cylinder_step(), &edits);
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let b = &m.solids[0].brep;
+            passes("torus band past half the tube", b);
+            let mut seen = 0;
+            for f in b.faces() {
+                let s = b.surface(f.surface);
+                if matches!(s.analytic(), Some(rumi_nurbs::Analytic::Torus { .. })) {
+                    seen += 1;
+                    let (_, (v0, v1)) = s.domains();
+                    assert!(
+                        (v1.value() - v0.value() - 1.5 * PI).abs()
+                            <= KNOT_ROUND_OFF.param().value() * 1.5 * PI,
+                        "reversed {reversed}: tube range {} to {}",
+                        v0.value(),
+                        v1.value()
+                    );
+                }
+            }
+            assert_eq!(seen, 1);
         }
     }
 
@@ -6723,7 +6816,7 @@ END-ISO-10303-21;
         let m = read_fixture("boss");
         let b = &m.solids[0].brep;
         passes("boss", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (10, 18));
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 16));
     }
 
     #[test]
