@@ -944,7 +944,6 @@ mod tests {
     /// `invalid_mesh`, `not_implemented`, as today.
     /// oracle: spec E8-01 Error kinds (the `invalid_mesh` row as amended), roadmap row AN
     #[test]
-    #[ignore = "#2914: in-house fallback lands in M1 item 3"]
     fn inhouse_mesher_failures_are_invalid_mesh() {
         for what in [
             "mesh-tet",

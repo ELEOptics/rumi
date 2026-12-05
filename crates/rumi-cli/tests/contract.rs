@@ -197,7 +197,6 @@ fn guide_says_runs_are_reused() {
 /// `mesher: inhouse`, a smaller `size_mm` and `mesher: gmsh`.
 /// oracle: roadmap row AN (exit criterion: "a smaller `size_mm`, or `mesher: gmsh`")
 #[test]
-#[ignore = "#2914: in-house fallback lands in M1 item 3"]
 fn guide_gives_inhouse_invalid_mesh_fix() {
     let guide =
         std::fs::read_to_string(manifest().join("../../docs/agent-guide.md")).expect("guide");
