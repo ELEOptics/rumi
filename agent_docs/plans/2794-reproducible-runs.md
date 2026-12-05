@@ -1,6 +1,6 @@
 # Plan #2794: Reproducible runs
 
-Status: approved 2026-12-03
+Status: done 2026-12-04
 Branch: `plan/2794-reproducible-runs` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AM
 Course check: M1 — M1 builds the build identity and the hit rule that every M2 writer rests on. Switch signal: M1's review raises more than 2 blocking findings on the build identity or the hit rule, or the build-identity item's probe (edit one line under `crates/rumi-thermal`, rebuild, `mesh` into a fresh root) leaves the manifest's `build` unchanged
 
@@ -168,3 +168,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-04 headless: backlog #2912 into M2 (row: milestone acceptance within the plan).
 - 2026-12-04 headless: review M2 round 4: 0 blocking, nothing pulled in, all nine carried CRs resolved; M2 ticked.
 - 2026-12-04 headless: M2 accepted, every acceptance test has a machine oracle (O2: spec E2-04 and spec E8-01's kind table; O4: spec E8-01) and M2 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-12-04 headless: `CLAUDE.md` commands re-verified on MacMini2: `scripts/setup.sh`, `check.sh` (with `--fast`, the docs-only path and `scripts/docs-only.sh`, `DOCS_RE` in `scripts/workflow.env`), `push.sh`, `lint-predicates.sh`, `check-immutable.sh`, `test-scripts.sh`, the Gmsh venv `PATH`, `tools/oracle-onshape/mass.py`, `rumi tools` (lists `mesh`, `inspect`, `thermal_steady`, `structural_static`) and the `rumi-mcp-mesh`, `-thermal`, `-structural` binaries exist; the full gate is green on the catch-up merge b30f4d2c.
+- 2026-12-04 headless: plan done; roadmap row AM marked done (row: milestone acceptance within the plan).
+- 2026-12-04 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
