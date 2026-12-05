@@ -1,7 +1,7 @@
 # Plan #2913: In-house failures have a kind
 
-Status: approved 2026-12-04
-Branch: `plan/2913-inhouse-failure-kind` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AN
+Status: done 2026-12-04
+Branch: `plan/2913-inhouse-failure-kind` PR: #2918 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AN
 Course check: none — one milestone. Switch signal: M1's review finds one or more of the ten in-house tags is a postcondition of rumi's own code (`boundary` is the candidate) or an input fault no smaller `size_mm` affects (`inhouse`), and so should not read as `invalid_mesh`
 
 ## Problem
@@ -92,3 +92,6 @@ without its `triplet.faces.json`, `{"step_path": …, "size_mm": 5, "mesher": "i
 - 2026-12-04 headless: #2920 added `core_error_falls_back_to_internal` because the pre-commit hook refused the refactor without a test (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-04 headless: review M1 round 2: 0 blocking, nothing pulled in; M1 ticked.
 - 2026-12-04 headless: M1 accepted: both acceptance tests have machine oracles (spec E8-01, roadmap row AN), no `proposed` ADR exercised (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-12-04 headless: `CLAUDE.md` commands re-verified on MacMini2: `scripts/setup.sh` (all done), `scripts/check.sh` full (on each push) and `--fast`, `scripts/push.sh`, the Gmsh venv `PATH`, `rumi tools` (lists `mesh`, ...), and the `rumi-mcp-mesh`, `-thermal`, `-structural` binaries exist; main had not moved, so there was no catch-up.
+- 2026-12-04 headless: done; roadmap row AN done.
+- 2026-12-04 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
